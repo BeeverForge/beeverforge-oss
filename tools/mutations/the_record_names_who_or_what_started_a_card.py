@@ -16,7 +16,8 @@ MUTATIONS = [
      "                 if person else \"the Tech Lead\",",
      "    return Actor(id=\"techlead\", display=\"the Tech Lead\","),
     ("a comment's order reaches the Tech Lead in its own name", COMMENTS,
-     "            world = await _live_world(project, Actor(id=by, display=by, via=\"comment\"),\n",
+     "            world = await _live_world(project, Actor(id=by, display=by, via=\"comment\",\n"
+     "                                                     roles=frozenset({REQUESTER})),\n",
      "            world = await _live_world(project, Actor(id=\"techlead\", display=\"the Tech "
      "Lead\", via=\"techlead\", admin=True, scopes=None),\n"),
     ("a start is recorded by the factory whatever started it", STARTED,

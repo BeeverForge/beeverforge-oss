@@ -148,7 +148,9 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     `approver`; OIDC `product` maps to `requester`, `floor` to `operator`, a role name to that
     role, and an uncovered subject to `admin`. A panel credential keeps its product-area reads and
     gains no product-owner write; the CLI is the break-glass path. Role names also work in
-    `BEEVERFORGE_OIDC_GROUPS` (`eng-leads=operator,release-board=approver`).
+    `BEEVERFORGE_OIDC_GROUPS` (`eng-leads=operator,release-board=approver`). A project's
+    registry entry may also carry `roles: {operator: [...], product-owner: [...], approver: [...]}`,
+    read beside its `admins` and `product.admins` aliases.
   - **`BEEVERFORGE_PRODUCT_TOKENS` / `BEEVERFORGE_PRODUCT_TOKEN` — a credential that is NOT an operator's** (the `requester` role).
     Same two shapes as above, for somebody who writes requirements and does not run the floor —
     a business analyst, typically. A caller presenting one may use the five product actions
@@ -204,8 +206,8 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     were opened with again every few seconds, whatever the identity provider, and close with a
     typed `ended` event once it is revoked, expired or no longer allowed their path.
     `--product` scopes them to the product surface, exactly as a
-    `BEEVERFORGE_PRODUCT_TOKENS` row would, and `--board` (both deprecated for one minor release)
-    to the board, as an `BEEVERFORGE_BOARD_TOKENS` row would (an invitation with neither is the administrator's); `beeverforge people list` shows who is registered and
+    `BEEVERFORGE_PRODUCT_TOKENS` row would, and `--board` (deprecated for one minor release) to
+    the board, as an `BEEVERFORGE_BOARD_TOKENS` row would (an invitation with neither is the administrator's); `beeverforge people list` shows who is registered and
     which links are still open (a link lasts 7 days, a session 30). `beeverforge people revoke
     <id>` (the `people_revoke` action) takes a person off again — their registration, every
     session they hold and any link still open for them — and refuses the last person registered

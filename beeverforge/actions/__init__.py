@@ -353,6 +353,18 @@ def _policy_project(name: object):
         return None
 
 
+def _old_way_approval(found, by: Actor, params: dict[str, object]) -> bool:
+    """ADR-0057 D5 release 1: an approval presented as a login and password from the approver store
+    is authenticated by the row itself, even though the row's role gate refused the credential's
+    own roles — the shared panel token is `admin`, and `admin` never approves in its own name."""
+    if getattr(found, "role", "") != "approver" or not params.get("password"):
+        return False
+    if params.get("approver"):
+        return True
+    subject = getattr(by, "subject", None)
+    return subject is not None and bool(getattr(subject, "known", False))
+
+
 async def perform(name: str, /, *, by: Actor, **params: object) -> Outcome:
     """Run one action. Always returns an `Outcome`; only what is not an `Exception` passes through.
 
@@ -456,7 +468,7 @@ async def perform(name: str, /, *, by: Actor, **params: object) -> Outcome:
         subject = _policy_subject(by)
         project_grants = _policy_project(params.get("project"))
         decision = authz.may(subject, action=found, project=project_grants, env=os.environ)
-        if not decision.allowed:
+        if not decision.allowed and not _old_way_approval(found, by, params):
             log.warning("DENIED %s by %s (%s)", key, by, _loggable(key, params))
             return refused(DENIED, decision.why, reason=NOT_ROLE, role=found.role)
         by = replace(by, roles=frozenset(authz.roles_of(subject, project_grants,

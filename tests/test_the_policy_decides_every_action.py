@@ -139,3 +139,77 @@ def test_the_cli_is_the_break_glass_path_that_outranks_every_gate(monkeypatch):
     assert ran == []
     ok = asyncio.run(actions.perform("approve_prod", by=_cli_actor("shell"), **params))
     assert ok.ok and ran == ["approve_prod"]
+
+
+def test_every_place_that_builds_an_actor_is_enumerated_and_carries_its_roles_or_subject():
+    """#40's criterion, read from the source tree: a new place that builds an `Actor` fails here,
+    and every transport that serves a person hands over `roles` or a `subject` rather than the
+    legacy `admin=True` boolean."""
+    found: dict[str, list[set[str]]] = {}
+    for path in sorted((ROOT / "beeverforge").rglob("*.py")):
+        for node in ast.walk(parsed(path)):
+            if not (isinstance(node, ast.Call) and (
+                    (isinstance(node.func, ast.Name) and node.func.id == "Actor")
+                    or (isinstance(node.func, ast.Attribute) and node.func.attr == "Actor"))):
+                continue
+            rel = str(path.relative_to(ROOT))
+            found.setdefault(rel, []).append(
+                {kw.arg for kw in node.keywords if kw.arg})
+    explicit = {
+        "beeverforge/api/app.py",
+        "beeverforge/cli.py",
+        "beeverforge/product/blockers_told.py",
+        "beeverforge/product/queueing.py",
+        "beeverforge/product/shared_files.py",
+        "beeverforge/techlead/comments.py",
+    }
+    expected = explicit | {
+        "beeverforge/actions/base.py",
+        "beeverforge/actions/catalog.py",
+        "beeverforge/runtime/later_deploy.py",
+        "beeverforge/runtime/temporal/activities.py",
+    }
+    assert set(found) == expected, sorted(set(found) ^ expected)
+    for rel in sorted(explicit):
+        for kwargs in found[rel]:
+            assert kwargs & {"roles", "subject"}, (rel, kwargs)
+
+
+def test_an_old_way_approval_reaches_the_row_when_the_credential_holds_admin_not_approver(
+        monkeypatch):
+    """ADR-0057 D5 release 1: the shared panel token stays `admin` and still reaches the old
+    approver-login-and-password path, authenticated by the row itself."""
+    from beeverforge.api.app import _actor
+    from beeverforge.login_names import CLOSING_ENVS, SHARED_ENV
+
+    for name in (*CLOSING_ENVS, "BEEVERFORGE_PROD_APPROVERS", "BEEVERFORGE_APPROVERS",
+                 "BEEVERFORGE_IDENTITY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(SHARED_ENV, "shared-panel-secret")
+    ran = []
+
+    async def spy(**_kw):
+        ran.append("approve_prod")
+        return actions.done("approved")
+
+    monkeypatch.setattr(catalog, "CATALOG", {
+        "approve_prod": dataclasses.replace(catalog.CATALOG["approve_prod"], run=spy)})
+    by = _actor(_request("shared-panel-secret"))
+    assert by.roles == frozenset({"admin"})
+    params = {"project": "demo", "issue": "1", "version": "1.0.0"}
+    denied = asyncio.run(actions.perform("approve_prod", by=by, **params))
+    assert not denied.ok and denied.code == actions.DENIED
+    assert denied.data["reason"] == base.NOT_ROLE and denied.data["role"] == "approver"
+    assert ran == []
+    ok = asyncio.run(actions.perform("approve_prod", by=by, approver="alice", password="pw",
+                                     **params))
+    assert ok.ok and ran == ["approve_prod"]
+
+
+def test_the_front_end_contract_names_the_role_refusal_and_the_role_fields():
+    from pathlib import Path
+
+    contract = (Path(__file__).resolve().parents[1] / "docs" / "reference" /
+                "the-front-end-api.md").read_text(encoding="utf-8")
+    assert "`not_role`" in contract and "`not_admin`" not in contract
+    assert "`roles`" in contract and "`role`" in contract

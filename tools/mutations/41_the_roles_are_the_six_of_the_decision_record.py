@@ -50,4 +50,33 @@ MUTATIONS = [
      '            "roles": sorted(authz.roles_of(subject, env=os.environ)),',
      '            "roles": [],',
      TEST + "::test_whoami_lists_the_roles_of_the_credential_asking"),
+    ("an anonymous credential matches a grant by group name", AUTHZ,
+     '    if not getattr(subject, "known", bool(getattr(subject, "id", ""))):\n'
+     "        return set()\n",
+     "",
+     TEST + "::test_an_anonymous_credential_cannot_match_a_group_named_grant"),
+    ("a project's roles map grants nothing", AUTHZ,
+     "    if isinstance(by_role, dict):\n",
+     "    if False and isinstance(by_role, dict):\n",
+     TEST + "::test_a_projects_roles_map_grants_the_roles_it_names"),
+    ("a role does not belong to its row's scope", CATALOG,
+     '    if spec.name in _APPROVER_ROWS:\n        return "approver"\n',
+     '    if spec.name in _APPROVER_ROWS or spec.name == "product_say":\n'
+     '        return "approver"\n',
+     TEST + "::test_every_rows_role_belongs_to_its_scope"),
+    ("a board token logs no deprecation line", LOCAL,
+     "    def _board_token_deprecated(self) -> None:\n",
+     "    def _board_token_deprecated(self) -> None:\n        return\n",
+     TEST + "::test_a_board_token_says_it_is_deprecated"),
+    ("people invite deprecates the product option too", CLI,
+     "    if board:\n"
+     '        typer.echo("people invite: --board is deprecated for one release.", err=True)\n',
+     "    if product or board:\n"
+     '        typer.echo("people invite: --board is deprecated for one release.", err=True)\n',
+     TEST + "::test_people_invite_deprecates_only_the_board_option"),
+    ("the front end contract still names not_admin", "docs/reference/the-front-end-api.md",
+     "`not_role`", "`not_admin`",
+     TEST.replace("test_the_roles_are_the_six_of_the_decision_record.py",
+                  "test_the_policy_decides_every_action.py") + "::test_the_front_end_contract_"
+     "names_the_role_refusal_and_the_role_fields"),
 ]

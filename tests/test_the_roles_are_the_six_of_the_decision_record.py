@@ -41,6 +41,13 @@ def test_the_roles_are_the_six_the_decision_record_names():
     assert not vocabulary.satisfies(vocabulary.ADMIN, vocabulary.APPROVER)
 
 
+def test_every_rows_role_belongs_to_its_scope():
+    """ADR-0057 D3: a row whose role's area does not hold its scope can never be reached."""
+    for name, spec in catalog.CATALOG.items():
+        assert vocabulary.satisfies(spec.role, spec.role), name
+        assert spec.scope in vocabulary.ROLE_AREAS[spec.role], (name, spec.role, spec.scope)
+
+
 def test_every_row_declares_a_role_and_every_installation_row_needs_admin():
     assert all(spec.role in vocabulary.ROLES for spec in catalog.CATALOG.values())
     assert {n: spec.role for n, spec in catalog.CATALOG.items()
@@ -99,6 +106,69 @@ def test_per_project_lists_keep_working_as_lists_of_role_holders(monkeypatch):
     admin = Subject(id="root", via="local", roles=("admin",))
     for row in ("product_accept", "approve_prod"):
         assert not authz.may(admin, action=catalog.CATALOG[row], project=project).allowed
+
+
+def test_an_anonymous_credential_cannot_match_a_group_named_grant(monkeypatch):
+    """ADR-0057 D1: an anonymous subject holds exactly its own row's role, never a grant by group
+    name; the shared product token stays a requester where the project lists `product`."""
+    for env in ("BEEVERFORGE_PROD_APPROVERS", "BEEVERFORGE_APPROVERS"):
+        monkeypatch.delenv(env, raising=False)
+    project = SimpleNamespace(admins=["floor"],
+                              product=SimpleNamespace(admins=["product"], enabled=True), roles=None)
+    shared = LocalIdentity(env={PRODUCT_SHARED_ENV: "ptok"}).identify(credential="ptok")
+    found = authz.roles_of(shared, project)
+    assert found == frozenset({"requester"})
+    denied = authz.may(shared, action=catalog.CATALOG["product_accept"], project=project)
+    assert not denied.allowed and "product-owner" in denied.why
+    named = LocalIdentity(env={PRODUCT_PEOPLE_ENV: "ptok:ana:Ana"}).identify(credential="ptok")
+    assert authz.roles_of(named, project) == frozenset({"requester", "product-owner"})
+
+
+def test_a_projects_roles_map_grants_the_roles_it_names(monkeypatch):
+    from beeverforge.contracts.project import Project
+
+    for env in ("BEEVERFORGE_PROD_APPROVERS", "BEEVERFORGE_APPROVERS"):
+        monkeypatch.delenv(env, raising=False)
+    project = Project(name="demo", repo_path="/tmp/demo",
+                      roles={"operator": ["u-op"], "product-owner": ["u-po"],
+                             "approver": ["u-ap"]})
+    for ident, row in (("u-op", "merge"), ("u-po", "product_accept"),
+                       ("u-ap", "approve_prod")):
+        who = Subject(id=ident, via="local")
+        assert authz.may(who, action=catalog.CATALOG[row], project=project).allowed, (ident, row)
+    assert not authz.may(Subject(id="nobody", via="local"),
+                         action=catalog.CATALOG["merge"], project=project).allowed
+
+
+def test_a_board_token_says_it_is_deprecated(caplog):
+    for env, value in ((BOARD_PEOPLE_ENV, "btok:leo:Leo"), (BOARD_SHARED_ENV, "btok")):
+        caplog.clear()
+        with caplog.at_level("WARNING", logger="beeverforge.identity"):
+            who = LocalIdentity(env={env: value}).identify(credential="btok")
+        assert who is not None and who.roles == ("operator",)
+        assert "BEEVERFORGE_BOARD_TOKEN_DEPRECATED" in caplog.text, env
+
+
+def test_people_invite_deprecates_only_the_board_option(monkeypatch):
+    from typer.testing import CliRunner
+
+    from beeverforge import actions, cli
+    from beeverforge.cli import app as cli_app
+
+    monkeypatch.setattr(cli, "_shell_user", lambda: "roberto")
+
+    def fake_perform(name, **params):
+        return actions.done("invited", link="/auth/register?invite=tok")
+
+    monkeypatch.setattr(cli, "_perform", fake_perform)
+    help_text = CliRunner().invoke(cli_app, ["people", "invite", "--help"]).output
+    product_help = next(line for line in help_text.splitlines() if "--product" in line)
+    board_help = next(line for line in help_text.splitlines() if "--board" in line)
+    assert "DEPRECATED" not in product_help and "DEPRECATED" in board_help, help_text
+    product = CliRunner().invoke(cli_app, ["people", "invite", "ana", "--product"]).output
+    board = CliRunner().invoke(cli_app, ["people", "invite", "ana", "--board"]).output
+    assert "deprecated" not in product, product
+    assert "--board is deprecated" in board, board
 
 
 @pytest.mark.parametrize(("row", "role", "held"), [

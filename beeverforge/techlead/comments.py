@@ -1223,12 +1223,14 @@ def live_world(project, tracker, *, reply: Callable | None = None, language: str
     def ask_queue(card: str, by: str) -> dict:
         from beeverforge.actions import Actor
         from beeverforge.actions.catalog import _live_world
+        from beeverforge.policy.vocabulary import REQUESTER
         from beeverforge.product import techlead_asks
 
         async def run() -> dict:
             # IN THE WRITER'S NAME, THROUGH THE TECH LEAD: the move's authority is the Tech Lead's
             # (`catalog._tech_lead_actor`), and the card's record names whose ask it was
-            world = await _live_world(project, Actor(id=by, display=by, via="comment"),
+            world = await _live_world(project, Actor(id=by, display=by, via="comment",
+                                                     roles=frozenset({REQUESTER})),
                                       language=language)
             return await techlead_asks.ask_queue(world, card, by=by)
 
@@ -1440,11 +1442,12 @@ def live_world(project, tracker, *, reply: Callable | None = None, language: str
         """A floor row performed as who wrote the comment, once the one rule let them: the door,
         its checks and its audit line are the button's."""
         from beeverforge import actions
+        from beeverforge.policy.vocabulary import OPERATOR
 
         person = person_of(project, tracker, pending.author) or pending.author
         out = asyncio.run(actions.perform(row, project=name, issue=pending.card, by=actions.Actor(
-            id=person, display=person or "an operator", via="card", admin=True,
-            scopes=frozenset({actions.base.FLOOR})), **params))
+            id=person, display=person or "an operator", via="card",
+            roles=frozenset({OPERATOR}), scopes=frozenset({actions.base.FLOOR})), **params))
         return out.ok, out.message
 
     def start(pending: Pending) -> tuple[bool, str]:

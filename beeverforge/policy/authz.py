@@ -75,6 +75,12 @@ def __getattr__(name: str):
 
 
 def _names(subject: Subject) -> set[str]:
+    # AN ANONYMOUS SUBJECT HAS NO NAME TO MATCH a project's `admins`, `product.admins` or `roles:`
+    # entry or the host's approver list (ADR-0057 D1): its groups scope the credential, they do not
+    # grant it a role by name, or a shared product token would become a product-owner wherever a
+    # project lists the group `product`.
+    if not getattr(subject, "known", bool(getattr(subject, "id", ""))):
+        return set()
     names = {str(getattr(subject, "id", "") or ""),
              *(str(g) for g in (getattr(subject, "groups", ()) or ()))}
     names.discard("")

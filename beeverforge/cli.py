@@ -3761,8 +3761,8 @@ def people_invite(
     person: str = typer.Argument(..., help="their id — an email or a handle, spelled the way a "
                                            "project's `admins` will spell it"),
     display: str = typer.Option("", help="how the team will see them (they may change it)"),
-    product: bool = typer.Option(False, "--product", help="DEPRECATED for one release: scope them "
-                                                          "to the product surface"),
+    product: bool = typer.Option(False, "--product", help="scope them to the product surface — a "
+                                                          "requirement-writer, refused the floor"),
     board: bool = typer.Option(False, "--board", help="DEPRECATED for one release: scope them to "
                                                       "the board"),
     by: str = typer.Option(None, "--by", hidden=True, help="gone: the login that runs it vouches"),
@@ -3787,9 +3787,8 @@ def people_invite(
                    "stand behind the invitation, and nothing was issued. Run it as a user this "
                    "machine knows by name, or invite from the panel, signed in.", err=True)
         raise typer.Exit(code=1)
-    if product or board:
-        typer.echo("people invite: --product and --board are deprecated for one release.",
-                   err=True)
+    if board:
+        typer.echo("people invite: --board is deprecated for one release.", err=True)
     outcome = _perform("people_invite", person=person, display=display,
                        product="yes" if product else "", board="yes" if board else "")
     if not outcome.ok:

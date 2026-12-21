@@ -36,10 +36,11 @@ not publish is added here first, for any front end to read (ADR-0059 D5). Its RE
 identity provider) every route
 answers without one: the local-development posture, never the production one.
 
-**Areas.** A credential may act in the **floor** (the factory: jobs, boards, projects), in the
-**product** area (the product role, its documents and attachments), or in both (an unscoped
-credential). `GET /api/whoami` answers which, for any credential, and is how a screen decides what
-to draw for itself. The product area is every path under `/api/product/` and every catalogue row
+**Areas and roles.** A credential may act in the **floor** (the factory: jobs, boards, projects),
+in the **product** area (the product role, its documents and attachments), or in both (an unscoped
+credential), and holds roles out of `viewer`, `requester`, `product-owner`, `operator`, `approver`
+and `admin`. `GET /api/whoami` answers its areas and its `roles`, and each row of
+`GET /api/v1/actions` carries the `role` it needs; a screen decides what to draw from those. The product area is every path under `/api/product/` and every catalogue row
 named `product_*`; every other path under `/api/` is the floor, with one read the product area
 makes too: `GET /api/board/{project}` for a project with a product role, never with `?pr=` (#562).
 
@@ -65,7 +66,8 @@ A refusal from `POST /api/act/{name}` is the action's whole outcome — `ok`, `m
 `data` and `detail` — and `data.reason` says why in a word a program branches on: the `code` itself
 where nothing finer applies, or one of `bad_parameters`, `bad_ref`, `out_of_scope`,
 `not_the_installations` (a credential scoped to an area, refused a row that changes the
-installation), `not_admin`, `no_code_yet` (a row that needs the project's code, on a product that
+installation), `not_role` (the credential lacks the role the row needs; `data.role` names it and
+the sentence names it), `no_code_yet` (a row that needs the project's code, on a product that
 started before its code), `engine_unreachable`, `raised`, `reported_nothing`, `memory_present`,
 `archive_mismatch` and `archive_newer` (a project's memory moved between deployments, below), and
 `unknown_action` for a name no action has.

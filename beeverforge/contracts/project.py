@@ -533,6 +533,10 @@ class Project(BaseModel):
     #: prod-release/merge/deploy (ADR-0016).
     admins: list[str] = Field(default_factory=list)
 
+    #: Per-project role grants (ADR-0057 D3): role name → subject ids or group names. The legacy
+    #: `admins` remains the `operator` alias and `product.admins` the `product-owner` alias.
+    roles: dict[str, list[str]] = Field(default_factory=dict)
+
     # Run the Knowledge Layer A/B on this project: each ticket is assigned an arm so BOTH run under
     # the same platform version, ticket mix and week (beeverforge/knowledge/experiment.py). Without
     # it,

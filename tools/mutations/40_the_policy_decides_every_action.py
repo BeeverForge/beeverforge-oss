@@ -16,9 +16,21 @@ MUTATIONS = [
      "env=os.environ)\n",
      "        decision = authz.Decision(True, '')\n",
      TEST + "::test_perform_asks_the_policy_for_every_catalogued_action"),
-    ("perform stops refusing", PERFORM, "        if not decision.allowed:\n",
-     "        if False and not decision.allowed:\n",
+    ("perform stops refusing", PERFORM,
+     "        if not decision.allowed and not _old_way_approval(found, by, params):\n",
+     "        if False and not decision.allowed and not _old_way_approval(found, by, params):\n",
      TEST + "::test_every_transport_that_builds_an_actor_is_held_to_the_policy"),
+    ("the old approver login and password no longer reach their row",
+     PERFORM, "        if not decision.allowed and not _old_way_approval(found, by, params):\n",
+     "        if not decision.allowed:\n",
+     TEST + "::test_an_old_way_approval_reaches_the_row_when_the_credential_holds_admin_not_"
+     "approver"),
+    ("a new place builds an actor outside the enumerated transports", "beeverforge/doctor.py",
+     "from __future__ import annotations\n",
+     "from __future__ import annotations\n\n\ndef _unlisted_actor():\n"
+     "    from beeverforge.actions.base import Actor\n    return Actor(id=\"x\")\n",
+     TEST + "::test_every_place_that_builds_an_actor_is_enumerated_and_carries_its_roles_or_"
+     "subject"),
     ("a cli credential is granted every role without carrying one", AUTHZ,
      "    roles: set[str] = set(getattr(subject, \"roles\", ()) or ())\n",
      "    roles: set[str] = set(getattr(subject, \"roles\", ()) or ())\n"

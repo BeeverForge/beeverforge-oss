@@ -343,7 +343,11 @@ def ask_to_queue(project, card: str, *, by: str) -> Written:
 
     language = getattr(project, "language", None)
     try:
-        got = _run(actions.perform("product_ask_queue", by=Actor(id=by, via="product"),
+        from beeverforge.policy.vocabulary import REQUESTER
+
+        got = _run(actions.perform("product_ask_queue",
+                                   by=Actor(id=by, via="product",
+                                            roles=frozenset({REQUESTER})),
                                    project=getattr(project, "name", ""), card=f"#{card}",
                                    language=str(language or "")))
     except Exception as exc:  # noqa: BLE001 — said

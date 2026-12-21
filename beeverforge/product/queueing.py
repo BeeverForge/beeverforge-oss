@@ -831,7 +831,10 @@ def _ask(row: str, project, card: str, *, by: str, **where: str) -> dict:
     from beeverforge.product.door import _run
 
     try:
-        got = _run(actions.perform(row, by=Actor(id=by, via="product"),
+        from beeverforge.policy.vocabulary import REQUESTER
+
+        got = _run(actions.perform(row, by=Actor(id=by, via="product",
+                                                 roles=frozenset({REQUESTER})),
                                    project=getattr(project, "name", ""), card=f"#{card}", **where))
     except Exception as exc:  # noqa: BLE001 — said to the person, in their language
         log.warning("BEEVERFORGE_QUEUE_ASK_FAILED row=%s card=%s (%s)", row, card, str(exc)[:160])
