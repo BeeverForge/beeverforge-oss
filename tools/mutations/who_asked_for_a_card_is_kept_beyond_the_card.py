@@ -9,6 +9,7 @@ TEST = "tests/test_who_asked_for_a_card_is_kept_beyond_the_card.py"
 MODULE = "beeverforge/product/module.py"
 CATALOG = "beeverforge/actions/catalog.py"
 RECORD = "beeverforge/requester_record.py"
+APP = "beeverforge/api/app.py"
 
 MUTATIONS = [
     ("the requested card opens without a requester record", MODULE,
@@ -59,4 +60,24 @@ MUTATIONS = [
     ("a card with no record is not told it has none", CATALOG,
      "    if record is None:\n",
      "    if False:\n"),
+    ("a card filed with no project crashes instead of being left unrecorded", RECORD,
+     "    if project is None:\n"
+     "        log.error(\"BEEVERFORGE_REQUESTER_RECORD_UNWRITTEN project=? card=%s — no project "
+     "to keep \"\n"
+     "                  \"the record beside\", ref)\n"
+     "        return False\n",
+     "",
+     "tests/test_filed_work_is_reachable.py"),
+    ("the requester record read is demanded of the role's files instead of withheld by name",
+     "beeverforge/product/model.py",
+     "        paths=(\"/api/v1/card/{project}/{issue}/requester:*\",)),\n",
+     "        ),\n",
+     "tests/test_the_read_model.py"),
+    ("the requester read refuses an unknown project in the action's roster sentence", APP,
+     "    _project_or_404(project)\n"
+     "    outcome = await actions.perform(\"card_requester\", by=_actor(request), "
+     "project=project,\n",
+     "    outcome = await actions.perform(\"card_requester\", by=_actor(request), "
+     "project=project,\n",
+     "tests/test_a_project_nobody_registered_is_never_a_500.py"),
 ]

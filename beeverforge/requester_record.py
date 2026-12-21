@@ -112,6 +112,10 @@ def record_opened(project, card: object, *, requester: object = "",
     ref = canonical_ref(card)
     if not ref:
         return False
+    if project is None:
+        log.error("BEEVERFORGE_REQUESTER_RECORD_UNWRITTEN project=? card=%s — no project to keep "
+                  "the record beside", ref)
+        return False
     path = store_path(project)
     record = Record(card=ref, requester=_identity(requester),
                     conversation=str(conversation or "").strip(), at=at or _now())

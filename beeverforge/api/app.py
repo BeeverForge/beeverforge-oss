@@ -1742,6 +1742,7 @@ async def card_requester_read(project: str, issue: str, request: Request) -> dic
     card's text, which anybody who can edit the card can change. A card with no record answers
     `recorded: false` with the three fields null: it was opened by hand, or before the record
     existed."""
+    _project_or_404(project)
     outcome = await actions.perform("card_requester", by=_actor(request), project=project,
                                     issue=issue)
     _raise_unless_ok(outcome)
