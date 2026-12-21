@@ -41,9 +41,10 @@ MUTATIONS = [
     ("the delivered pull request is handed back as armed for auto-merge — a merge nobody gated, "
      "on gates and a review that are not in hand",
      MACHINE,
-     "            ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch, pr_url=pr,\n",
-     "            ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch, pr_url=pr,\n"
-     "            auto_merge=True,\n"),
+     # RE-PINNED 2026-12-21 (#574): the open-pull-request resume reaches `_auto_merge`, which
+     # clears the arming and leaves the merge to a person
+     "            result.state, result.auto_merge = JobState.PR_OPEN, False\n",
+     "            result.state, result.auto_merge = JobState.PR_OPEN, True\n"),
 
     ("the card is left where the run found it — the board does not say a person is needed",
      MACHINE,
@@ -53,8 +54,9 @@ MUTATIONS = [
 
     ("the journal never says why this run did nothing",
      MACHINE,
-     "                       f\"▶ {pr} is already open from `{branch}` — the attempt that opened "
-     "it \"\n",
+     # RE-PINNED 2026-12-21 (#574): the open-pull-request resume says why, before its gates run
+     "                       f\"▶ {delivered.pr_url} is already open from `{branch}` — its gates "
+     "run \"\n",
      "                       f\"▶ {branch} \"\n"),
 
     # ── claim 2: open is delivered, and nothing else is ──────────────────────────────────────
