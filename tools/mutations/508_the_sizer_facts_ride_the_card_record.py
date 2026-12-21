@@ -8,7 +8,9 @@ TEST = "tests/test_the_sizer_facts_ride_the_card_record.py"
 
 _ACTS = "beeverforge/runtime/temporal/activities.py"
 _CARD = "beeverforge/lifecycle/card.py"
+_ENDINGS = "beeverforge/runtime/endings.py"
 _METRICS = "docs/reference/metrics.md"
+_OPERATIONS = "docs/operations.md"
 
 MUTATIONS = [
     ("the record is never written after the sizer answers",
@@ -55,4 +57,18 @@ MUTATIONS = [
      '        moved = transition(project, str(ticket.id), CardEvent.SIZED, by="the sizer",\n',
      "tests/test_a_card_note_names_the_platform_in_the_project_s_language.py"
      "::test_every_platform_actor_the_code_passes_to_the_door_has_a_voice_entry"),
+    ("a sized record lifts what stopped the card",
+     _ENDINGS,
+     '                      "sized", "skipped", "stopped", "discarded", "question_asked", '
+     '"picked_up",\n',
+     '                      "skipped", "stopped", "discarded", "question_asked", "picked_up",\n',
+     "tests/test_a_card_that_stopped_unchanged_is_not_started_again.py::"
+     "test_a_sized_record_after_an_ending_lifts_nothing"),
+    ("the operations page names a split child as never sized",
+     _OPERATIONS,
+     "A card the sizer never judged — one born\nready with no rehearsal, one whose pre-flight "
+     "is off, or one whose answer could not be read —\ncarries none of these facts.\n",
+     "A card the sizer never judged carries none of\nthese facts, and a card that never runs — "
+     "a split child or one born ready — carries none either.\n",
+     TEST + "::test_the_operations_page_does_not_say_a_split_child_is_never_sized"),
 ]

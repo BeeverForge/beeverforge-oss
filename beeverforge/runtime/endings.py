@@ -250,9 +250,10 @@ class Ending:
 #: other event after an ending LIFTS it — a change through the platform (`edited`: a correction,
 #: a split corrected, a waits decision), an answer landed, a resume, a pull request, a delivery.
 #: A COMMENT READ AS AN INSTRUCTION (`instructed`) lifts nothing by itself: it is what a comment
-#: lifts a hold by, and only while its author's word may (`_who_lifts`).
+#: lifts a hold by, and only while its author's word may (`_who_lifts`). A SIZING (`sized`) is a
+#: record-only fact on the card and lifts nothing either.
 _NEUTRAL = frozenset({"promoted", "reordered", "filed", "promised", "parked", "refused",
-                      "skipped", "stopped", "discarded", "question_asked", "picked_up",
+                      "sized", "skipped", "stopped", "discarded", "question_asked", "picked_up",
                       "instructed", "amended"})
 
 

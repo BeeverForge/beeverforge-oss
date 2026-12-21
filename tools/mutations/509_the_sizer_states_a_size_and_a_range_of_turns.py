@@ -57,6 +57,11 @@ MUTATIONS = [
      "        if type(low) is not int or type(high) is not int:\n"
      '            reason = "low and high must be whole numbers of turns"\n',
      '        if False:\n            reason = "low and high must be whole numbers of turns"\n'),
+    ("a range above the maximum high is accepted",
+     _ACTS,
+     "        elif high > _MAX_EXPECTED_TURNS:\n"
+     '            reason = f"high is above {_MAX_EXPECTED_TURNS} turns"\n',
+     '        elif False:\n            reason = ""\n'),
     ("the refused size is not logged",
      _ACTS,
      '    activity.logger.warning("BEEVERFORGE_SIZER_SIZE_REFUSED %r is not one of xs, s, m, '
