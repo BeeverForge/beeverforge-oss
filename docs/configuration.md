@@ -691,8 +691,9 @@ predicted file's own directory (the root for a file at the repository's root) an
 directory with what is under it. So two cards predicting different files in a directory with a hot
 path meet on that path. A history shorter than the configured minimum has none, and a history that
 cannot be read gives none and says so; neither is a refusal, and the hold compares predicted paths
-alone. The scan reads the record, and the board's lane reading carries each hot path and how many
-cards waited behind it (`lanes.reading(... )["hot_paths"]`). With one lane, or with
+alone. The scan reads the record, the board's lane reading carries each hot path and how many
+cards waited behind it (`lanes.reading(... )["hot_paths"]`), and the panel's board shows each path
+and the cards that waited behind it. With one lane, or with
 `hold_overlap: false`, nothing is recorded, read or computed. A path the project declared in
 `derived_files` does not hold a card at the start, hot or not.
 

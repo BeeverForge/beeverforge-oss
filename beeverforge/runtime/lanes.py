@@ -416,6 +416,19 @@ def _hold_overlap_of(project: str) -> bool | None:
         return None
 
 
+def hot_paths_shown(project: str, lane: int) -> dict:
+    """`{"hot_paths": [{path, waited}]}` when the hold is on, else `{}` (#1304 part c) — each hot
+    path and how many cards waited behind it; one lane or `hold_overlap: false` reads none."""
+    if int(lane) <= 1 or _hold_overlap_of(project) is False:
+        return {}
+    from beeverforge.runtime import hot_paths
+
+    learned = hot_paths.read(project)
+    behind = recorded_hot(project)
+    return {"hot_paths": [{"path": str(p), "waited": behind.get(str(p), 0)}
+                          for p in learned.get("paths") or ()]}
+
+
 def reading(project: str, lane: int, jobs: list[dict], waits: dict[str, list[str]], *,
             overlaps: dict | None = None, language=None) -> dict:
     """What the board shows of one project's lane: `lane`, `running` (the count and the cards),
@@ -447,13 +460,7 @@ def reading(project: str, lane: int, jobs: list[dict], waits: dict[str, list[str
     shown = {"lane": lane, "running": len(live), "cards": cards, "waiting": waiting,
              "parked": [{"card": c, "said": said_holds(project, c, language=language)}
                         for c in parked]}
-    if int(lane) > 1 and _hold_overlap_of(project) is not False:
-        from beeverforge.runtime import hot_paths
-
-        learned = hot_paths.read(project)
-        behind = recorded_hot(project)
-        shown["hot_paths"] = [{"path": str(p), "waited": behind.get(str(p), 0)}
-                              for p in learned.get("paths") or ()]
+    shown.update(hot_paths_shown(project, lane))
     return shown
 
 

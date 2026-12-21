@@ -8199,6 +8199,9 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
         read["card"] = {**read["card"], "state": _real_state_facts(
             proj, await _real_state(proj, read["card"]["ref"], board,
                                     thread=kept.get("thread")))}
+    from beeverforge.product import board_view
+    read["lane"] = await asyncio.to_thread(
+        board_view.lane_of, proj, None, language=str(getattr(proj, "language", "") or "en"))
     count ="could not be read" if read["cards"] is None else f"{len(read['cards'])} open"
     return done(f"{proj.name}'s board — {count}", project=proj.name, **read)
 

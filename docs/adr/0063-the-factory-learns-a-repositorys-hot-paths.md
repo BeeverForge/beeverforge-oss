@@ -46,10 +46,11 @@ card to touch the hot paths of the directories it predicts.**
    the hot paths a card is taken to touch, hot or not; a card whose every predicted path was
    derived compares with nothing. A conflict in a derived file is still settled at the merge by
    its command.
-5. **The board's lane reading carries them.** The scan reads the record only when the hold is on
-   (a lane above one and `hold_overlap` not false) and the comparison is by paths. The lane reading
-   in the board's answer carries each hot path and how many cards waited behind it
-   (`lanes.reading(... )["hot_paths"]`); the panel front end draws none of them.
+5. **The board shows them.** The scan reads the record only when the hold is on (a lane above one
+   and `hold_overlap` not false) and the comparison is by paths. The lane reading in the board's
+   answer carries each hot path and how many cards waited behind it
+   (`lanes.reading(... )["hot_paths"]`), and the panel's board draws each path and the cards that
+   waited behind it, for a lane above one and with at least one hot path.
 6. **One lane is unchanged.** With one lane, or `hold_overlap: false`, the refresh records no hot
    paths and the scan and board read none of it: nothing new is read or computed.
 

@@ -20,7 +20,7 @@ reading and computing nothing. The claims, each a row:
   4. the scan reads the record and a card is taken to touch the hot paths of the directories it
      predicts (a file's own directory, a predicted directory's subtree, never a nested one for a
      root file), the board's lane reading carries them with the count behind each, reading none
-     with `hold_overlap: false`, and no panel front end draws them;
+     with `hold_overlap: false`, and the panel's board draws each path and the count behind it;
   5. a path declared as a derived file holds no card at the start, hot or not;
   6. a one-lane scan reads no hot-path record.
 """
@@ -32,6 +32,8 @@ HISTORY = "beeverforge/observability/lane_history.py"
 AREAS = "beeverforge/areas.py"
 ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
 LANES = "beeverforge/runtime/lanes.py"
+BOARD_VIEW = "beeverforge/product/board_view.py"
+CATALOG = "beeverforge/actions/catalog.py"
 
 MUTATIONS = [
     # 1. the threshold, the settings and the minimum
@@ -98,14 +100,26 @@ MUTATIONS = [
      'clean.startswith(directory + "/"))) or \\\n',
      "            if (is_dir and False) or \\\n"),
     ("the board's lane reading carries no hot paths", LANES,
-     '        shown["hot_paths"] = [{"path": str(p), "waited": behind.get(str(p), 0)}\n'
-     '                              for p in learned.get("paths") or ()]\n',
-     '        shown["hot_paths"] = []\n'),
-    ("a panel front end draws the hot paths", "beeverforge/api/panel.html", "",
-     "\n<!-- hot_paths -->\n"),
+     '    return {"hot_paths": [{"path": str(p), "waited": behind.get(str(p), 0)}\n'
+     '                          for p in learned.get("paths") or ()]}\n',
+     '    return {"hot_paths": []}\n'),
+    ("the panel stops drawing the hot paths", "beeverforge/api/panel.html",
+     "  if(Number(lane.lane)>1&&hs.length){\n",
+     "  if(false){\n"),
+    ("the panel drops the count of cards that waited behind a hot path",
+     "beeverforge/api/panel.html",
+     '  const waited=n=>n===1?"1 card waited":n>0?`${n} cards waited`:"no card waited";\n',
+     '  const waited=n=>"";\n'),
     ("the board reads the hot-path record with hold_overlap off", LANES,
-     "    if int(lane) > 1 and _hold_overlap_of(project) is not False:\n",
-     "    if int(lane) > 1:\n"),
+     "    if int(lane) <= 1 or _hold_overlap_of(project) is False:\n",
+     "    if int(lane) <= 1:\n"),
+    ("the board answer drops the hot paths with the jobs unread", BOARD_VIEW,
+     '                "read": False, **lanes.hot_paths_shown(project.name, size)}\n',
+     '                "read": False}\n'),
+    ("the product board answer carries no lane reading", CATALOG,
+     '    read["lane"] = await asyncio.to_thread(\n'
+     '        board_view.lane_of, proj, None, language=str(getattr(proj, "language", "") or "en"))\n',
+     '    read["lane"] = {}\n'),
     ("the board counts no card waiting behind a hot path", LANES,
      "            counts[str(path)] = counts.get(str(path), 0) + 1\n",
      "            counts[str(path)] = 0\n"),

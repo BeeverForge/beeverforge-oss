@@ -145,5 +145,6 @@ different files there meet on the file most changes pass through. A history too 
 a history that cannot be read gives none and says so; neither is a refusal, and the hold compares
 predicted paths alone. A path the project declared in its manifest's `derived_files` (#1303) holds
 no card at the start, hot or not. The board's lane reading carries the hot paths and how many
-cards waited behind each. A project with one lane, or with `hold_overlap: false`, reads and computes
+cards waited behind each, and the panel's board shows them. A project with one lane, or with
+`hold_overlap: false`, reads and computes
 nothing new.
