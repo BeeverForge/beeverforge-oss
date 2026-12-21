@@ -7,6 +7,8 @@ so a field added to a local row later is not sent until somebody adds it to the 
 
 from __future__ import annotations
 
+import ast
+import asyncio
 import json
 
 from beeverforge.api.metrics_view import dashboard
@@ -178,3 +180,149 @@ def test_existing_readers_of_the_job_row_keep_working(tmp_path, monkeypatch):
     by_ticket = {task["ticket"]: task for task in dashboard(sink.scan(), project="acme")["tasks"]}
     assert by_ticket["7"]["state"] == "merged"
     assert by_ticket["7"]["wall_s"] == 12.5 and by_ticket["7"]["title"] == SECRET_TITLE
+
+
+def test_an_effect_outcome_row_is_not_forwarded(tmp_path, monkeypatch):
+    sink = _sink(tmp_path, monkeypatch)
+    row = record.Row(
+        card="7", seq=1, event_id="picked_up-card-7", event="picked_up", by="ana",
+        why=SECRET_WHY, before="todo", after="running", effects=("column:running",),
+        facts={"title": SECRET_TITLE}, ts=TS)
+    assert record.write(sink, "acme", row)
+    record.write_outcome(sink, "acme", row, 0, "applied")
+
+    sent = forwarding.forward_rows(sink.scan())
+
+    assert sent == [{
+        "project": "acme", "ticket": "7", "ts": TS, "kind": "card_transition",
+        "event": "picked_up", "before": "todo", "after": "running",
+        "effects": ["column:running"],
+    }]
+
+
+def test_an_older_metrics_payload_without_spent_turns_sums_the_runs(tmp_path, monkeypatch):
+    from beeverforge.runtime.temporal import activities as act
+    from beeverforge.runtime.temporal.io import JobMetricsInput
+
+    sink = _sink(tmp_path, monkeypatch)
+    monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(tmp_path / "registry.yaml"))
+    monkeypatch.delenv("BEEVERFORGE_JOBS_PER_PROJECT", raising=False)
+    inp = JobMetricsInput(
+        project="acme", issue="7", ts=TS, state="merged",
+        agent_runs=[{"role": "executor", "num_turns": 10},
+                    {"role": "repair", "num_turns": 5}])
+    assert "spent_turns" not in inp.model_fields_set, (
+        "this payload is shaped like one written before the field existed")
+
+    asyncio.run(act.record_job_metrics(inp))
+
+    (job,) = sink.records_of_kind("acme", "job")
+    assert job["turns_total"] == 15
+    assert job["repair_passes"] == 1
+
+
+class _Starter:
+    def __init__(self, *, busy: tuple[str, ...] = ()) -> None:
+        self.busy = set(busy)
+        self.params = []
+
+    async def start_workflow(self, _name, params, **_kw):
+        if params.issue in self.busy:
+            raise type("AlreadyStartedError", (Exception,), {})("already started")
+        self.params.append(params)
+
+
+def _poller_start(monkeypatch, tmp_path, issues: list[str], *, busy=(), unread=()):
+    from beeverforge.contracts.project import Project, ProviderRef
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime import job_branch
+    from beeverforge.runtime.temporal import activities as act
+    from beeverforge.runtime.temporal.io import StartJobsInput
+
+    monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(tmp_path / "registry.yaml"))
+    monkeypatch.setenv("BEEVERFORGE_OWN_WORK", "1")
+    monkeypatch.delenv("BEEVERFORGE_DEPLOYMENT", raising=False)
+    ProjectRegistry().add(Project(
+        name="p", repo_path=str(tmp_path), tracker=ProviderRef(kind="local", repo="p",
+                                                               options={})))
+    engine = _Starter(busy=busy)
+    monkeypatch.setattr(act, "engine_client", lambda: engine)
+    monkeypatch.setattr(act, "_resolved_image", lambda project, sandbox: "img")
+
+    def for_a_new_job(project, issue):
+        if issue in unread:
+            raise job_branch.PullRequestUnread("the forge did not answer")
+        return ""
+
+    monkeypatch.setattr(job_branch, "for_a_new_job", for_a_new_job)
+    asyncio.run(act.start_jobs(StartJobsInput(project="p", issues=issues, sandbox="worktree")))
+    return engine.params
+
+
+def test_the_poller_numbers_a_card_by_the_order_it_STARTED_it(tmp_path, monkeypatch):
+    params = _poller_start(monkeypatch, tmp_path, ["1", "2"], unread=("1",))
+
+    assert [(p.issue, p.queue_position) for p in params] == [("2", 1)]
+
+
+def test_a_second_scan_numbers_a_new_card_by_the_order_it_STARTED_it(tmp_path, monkeypatch):
+    params = _poller_start(monkeypatch, tmp_path, ["1", "2"], busy=("1",))
+
+    assert [(p.issue, p.queue_position) for p in params] == [("2", 1)]
+
+
+def test_a_result_charged_with_turns_carries_them_on_a_park():
+    from beeverforge.contracts.run import RunResult
+    from beeverforge.orchestrator.machine import JobRunner
+
+    runner = JobRunner.__new__(JobRunner)
+    runner._agent_runs = []
+    runner._turns = 37
+    parked = runner._charged(RunResult(ticket_id="7", state="on_hold"))
+    assert parked.spent_turns == 37
+
+
+def _calls_in(path: str, function: str, called: str) -> list[ast.Call]:
+    from tests.the_tree_read_once import parsed
+
+    for node in ast.walk(parsed(path)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == function:
+            return [call for call in ast.walk(node)
+                    if isinstance(call, ast.Call)
+                    and (getattr(call.func, "id", None) == called
+                         or getattr(call.func, "attr", None) == called)]
+    raise AssertionError(f"{function} is not in {path}")
+
+
+def _keywords(call: ast.Call) -> dict[str, ast.expr]:
+    return {kw.arg: kw.value for kw in call.keywords if kw.arg}
+
+
+def test_every_driver_records_the_jobs_turns_and_budget():
+    for path, function in (
+        ("beeverforge/cli.py", "_drive_one"),
+        ("beeverforge/runtime/temporal/activities.py", "record_job_metrics"),
+    ):
+        calls = _calls_in(path, function, "record_job")
+        assert calls, f"{path}::{function} no longer calls record_job"
+        for call in calls:
+            fields = _keywords(call)
+            for field in ("spent_turns", "effort_budget_turns"):
+                assert field in fields, f"{path}::{function} records a job without {field}"
+    (input_call,) = _calls_in("beeverforge/runtime/temporal/workflow.py",
+                              "_run_job_once", "JobMetricsInput")
+    fields = _keywords(input_call)
+    for field in ("spent_turns", "effort_budget_turns", "queue_position"):
+        assert field in fields, f"the workflow records a job without {field}"
+
+
+def test_both_pickup_doors_stamp_the_queue_position():
+    for path, function in (
+        ("beeverforge/runtime/temporal/activities.py", "start_jobs"),
+        ("beeverforge/actions/catalog.py", "_scan"),
+    ):
+        calls = _calls_in(path, function, "JobParams")
+        assert calls, f"{path}::{function} no longer builds JobParams"
+        for call in calls:
+            assert "queue_position" in _keywords(call), (
+                f"{path}::{function} starts a job without the pickup position")

@@ -59,8 +59,9 @@ def forward_row(row: Any) -> dict[str, Any] | None:
     """The allowlisted payload of ONE local row, or None for a kind that is not forwarded.
 
     Only fields named in `JOB_FIELDS` or `CARD_RECORD_FIELDS` are copied. `queue_position` is
-    omitted when None: "could not be read" is absent, never a position of 0. The source row is
-    never modified, so the cell's own store and panel keep every field they had."""
+    omitted when None: "could not be read" is absent, never a position of 0. A `card_transition`
+    row without an `event` is an effect's outcome, not a transition, and is not forwarded. The
+    source row is never modified, so the cell's own store and panel keep every field they had."""
     plain = _plain(row)
     if plain is None:
         return None
@@ -73,6 +74,9 @@ def forward_row(row: Any) -> dict[str, Any] | None:
         return None
     extra = plain.get("extra")
     extra = extra if isinstance(extra, Mapping) else {}
+    # An effect's outcome shares the kind but has no `event`: not a transition, never forwarded.
+    if kind == CARD_TRANSITION and not (plain.get("event") or extra.get("event")):
+        return None
     out: dict[str, Any] = {}
     for field in fields:
         if field in plain:

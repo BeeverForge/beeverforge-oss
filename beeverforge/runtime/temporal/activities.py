@@ -8840,7 +8840,7 @@ async def start_jobs(inp: StartJobsInput) -> list[str]:
 
     claims_first = shared_board(project)
     started: list[str] = []
-    for position, issue in enumerate(inp.issues, start=1):
+    for issue in inp.issues:
         # THE PREFIX OF THE JOB'S BRANCH (#742), stamped as the image is. A setting that is no
         # prefix is about the deployment: refused for every card, as the box is above. A card whose
         # open pull request could not be asked about waits for the next tick, alone
@@ -8860,7 +8860,7 @@ async def start_jobs(inp: StartJobsInput) -> list[str]:
                           branch_prefix=prefix,
                           language=str(getattr(project, "language", "") or ""), box=traits,
                           adjust_passes=project.adjust_passes, shared_board=claims_first,
-                          queue_position=position),
+                          queue_position=len(started) + 1),
                 id=f"beeverforge-{inp.project}-{issue}",
                 task_queue=TASK_QUEUE,
                 # THE ONLY WORKFLOW WITHOUT A CEILING, and the only one that holds a floor. The

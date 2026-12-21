@@ -1418,8 +1418,9 @@ class JobMetricsInput(BaseModel):
     # each: {role, model, harness, cost_usd, num_turns, input_tokens, output_tokens}
     agent_runs: list[dict] = []
     #: THE JOB'S OWN NUMBERS (#507): its cumulative turns and the budget they are read against,
-    #: and the lane/queue context it ran in. Defaults keep a payload written before them valid.
-    spent_turns: int = 0
+    #: and the lane/queue context it ran in. Defaults keep a payload written before them valid;
+    #: an absent `spent_turns` stays None so the row sums the runs rather than reading 0.
+    spent_turns: int | None = None
     effort_budget_turns: int | None = None
     lanes: int | None = None
     queue_position: int | None = None

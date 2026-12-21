@@ -2783,7 +2783,7 @@ class JobWorkflow:
                         pr_url=result.pr_url or "",
                         knowledge=result.knowledge,
                         agent_runs=[m.model_dump() for m in result.agent_runs],
-                        spent_turns=int(getattr(result, "spent_turns", 0) or 0),
+                        spent_turns=getattr(result, "spent_turns", None),
                         effort_budget_turns=getattr(result, "effort_budget_turns", None),
                         queue_position=params.queue_position,
                     ),

@@ -8,6 +8,10 @@ total taken from one attempt instead of the ticket, effort budget, lanes and que
 or zero. The local store (rows 14-15): the cell's store and panel losing the title or `why`.
 Other kinds (row 16): an `agent_run` row forwarded as if it were a job row.
 The missing manifest (row 17): charging a park reads a manifest the runner may not have.
+An outcome row and an older payload (rows 18-19): an effect outcome forwarded as a transition,
+and an absent `spent_turns` read as 0. The pickup and the drivers (rows 20-25): a card numbered
+before it was started, a pickup door or driver dropping the position, turns or budget, and a
+parked result forgetting the turns it spent.
 """
 
 TEST = "tests/test_forwarded_telemetry_carries_the_jobs_numbers_and_no_free_text.py"
@@ -15,6 +19,11 @@ FORWARDING = "beeverforge/observability/forwarding.py"
 JOB_RECORD = "beeverforge/observability/job_record.py"
 CARD_RECORD = "beeverforge/lifecycle/record.py"
 MACHINE = "beeverforge/orchestrator/machine.py"
+CLI = "beeverforge/cli.py"
+ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
+CATALOG = "beeverforge/actions/catalog.py"
+WORKFLOW = "beeverforge/runtime/temporal/workflow.py"
+IO = "beeverforge/runtime/temporal/io.py"
 
 MUTATIONS = [
     ("a job row's title is on the allowlist", FORWARDING,
@@ -70,4 +79,40 @@ MUTATIONS = [
      "        if manifest is not None:\n"
      "            result.effort_budget_turns = int(manifest.effort_budget_turns)\n",
      "        result.effort_budget_turns = int(self.manifest.effort_budget_turns)\n"),
+    ("an effect outcome row is forwarded as if it were a transition", FORWARDING,
+     '    if kind == CARD_TRANSITION and not (plain.get("event") or extra.get("event")):\n'
+     "        return None\n",
+     ""),
+    ("an older payload without spent_turns records zero turns", IO,
+     "    spent_turns: int | None = None\n",
+     "    spent_turns: int | None = 0\n"),
+    ("the poller numbers a card by every issue it looked at, not by the started cards",
+     ACTIVITIES,
+     "                          queue_position=len(started) + 1),\n",
+     "                          queue_position=len(inp.issues)),\n"),
+    ("the poller starts a card without the pickup position", ACTIVITIES,
+     "                          adjust_passes=project.adjust_passes, shared_board=claims_first,\n"
+     "                          queue_position=len(started) + 1),\n",
+     "                          adjust_passes=project.adjust_passes, shared_board=claims_first"
+     "),\n"),
+    ("the manual scan starts a card without the pickup position", CATALOG,
+     "                              shared_board=shared_board(proj),\n"
+     "                              queue_position=len(started) + 1),  # #507, #749\n",
+     "                              shared_board=shared_board(proj)),  # #507, #749\n"),
+    ("the attended driver records a job without its ticket-wide turns", CLI,
+     "               spent_turns=getattr(result, \"spent_turns\", None),\n"
+     "               effort_budget_turns=getattr(result, \"effort_budget_turns\", None))\n",
+     "               effort_budget_turns=getattr(result, \"effort_budget_turns\", None))\n"),
+    ("the metrics activity records a job without its ticket-wide turns", ACTIVITIES,
+     "                   spent_turns=inp.spent_turns, "
+     "effort_budget_turns=inp.effort_budget_turns,\n",
+     "                   effort_budget_turns=inp.effort_budget_turns,\n"),
+    ("the workflow records a job without the pickup position", WORKFLOW,
+     "                        queue_position=params.queue_position,\n",
+     ""),
+    ("a parked result forgets the turns the ticket spent", MACHINE,
+     "        turns = int(getattr(self, \"_turns\", 0) or 0)\n"
+     "        if turns:\n"
+     "            result.spent_turns = max(int(getattr(result, \"spent_turns\", 0) or 0), turns)\n",
+     ""),
 ]

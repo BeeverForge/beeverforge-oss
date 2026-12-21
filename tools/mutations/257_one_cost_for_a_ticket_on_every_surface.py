@@ -43,16 +43,12 @@ MUTATIONS = [
     # ── claim 2: the total is the sum, and cannot drift from the rows ─────────────────────────
     ("the rows are refreshed and the total is not — the two drift, which is how this began",
      MACHINE,
-     # re-pinned 2026-12-21: the budget stamp reads a manifest that may be absent (#507)
+     # re-pinned 2026-12-21: the turns stamp rides beside the total (#507)
      "        result.total_cost_usd = self._reported_cost()\n"
-     "        # the budget the ticket-wide turn count is read against, carried to its job row "
-     "(#507);\n"
-     "        # a runner built without a manifest (a test double, a parked result) leaves it "
-     "None\n",
-     "        # the budget the ticket-wide turn count is read against, carried to its job row "
-     "(#507);\n"
-     "        # a runner built without a manifest (a test double, a parked result) leaves it "
-     "None\n"),
+     "        # the ticket-wide turns, on a park's result too (#507)\n"
+     "        # its job row says what the attempt spent\n",
+     "        # the ticket-wide turns, on a park's result too (#507)\n"
+     "        # its job row says what the attempt spent\n"),
 
     # ── claim 3: unknown is not free ──────────────────────────────────────────────────────────
     ("a pass that reported no price is counted as zero, so a harness with no cost looks FREE",

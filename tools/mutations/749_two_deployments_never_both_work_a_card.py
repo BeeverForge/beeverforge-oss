@@ -85,9 +85,9 @@ MUTATIONS = [
      ACTS,
      # re-pinned 2026-12-20: the pickup position rides after the shared board (#507)
      "adjust_passes=project.adjust_passes, shared_board=claims_first,\n"
-     "                          queue_position=position),",
+     "                          queue_position=len(started) + 1),",
      "adjust_passes=project.adjust_passes, shared_board=False,\n"
-     "                          queue_position=position),"),
+     "                          queue_position=len(started) + 1),"),
 
     ("a card started by name does not say the board is shared",
      CATALOG,
