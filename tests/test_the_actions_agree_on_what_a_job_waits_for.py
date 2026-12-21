@@ -1,4 +1,5 @@
-"""`resume`, `skip`, `merge` and what closes a card say the same about what a job waits for (#574).
+"""`resume`, `skip`, `merge`, what closes a card and the panel say the same about what a job waits
+for (#574).
 
 Seen on a deployment: `resume` answered that a job "is not parked waiting for anybody" while
 `card_close` refused to close its card because "its job is waiting on a person's merge". Both were
@@ -102,11 +103,23 @@ async def _ask(action: str):
     return await catalog._signal_parked(project="p", issue="12", by=ANA, action=action)
 
 
+async def _panel(env, h):
+    """What the panel's own reader (`view._domain_state`) says about this live job."""
+    from temporalio.client import WorkflowExecutionStatus
+
+    wf = SimpleNamespace(id=h.id, run_id=(await h.describe()).run_id,
+                         status=WorkflowExecutionStatus.RUNNING)
+    return await tv._domain_state(env.client, wf)
+
+
 async def test_a_job_only_a_merge_moves_is_never_said_to_be_not_parked(env):
     _RED[0] = False
     async with Worker(env.client, task_queue=gate.TQ, workflows=[JobWorkflow], activities=MOCKS):
         h = await _job(env, JobWorkflow.awaiting_merge)
         on_the_card = await catalog._live_on_the_card("p", "12")  # what `card_close` is told
+        state, panel_action, live = await _panel(env, h)
+        assert (state, live) == ("awaiting_your_merge", True), state
+        assert panel_action and panel_action["kind"] == tv.MERGE_WAIT, panel_action
 
         for action in ("resume", "skip"):
             said = await _ask(action)
@@ -124,6 +137,9 @@ async def test_a_job_parked_on_red_gates_takes_the_resume_and_merge_names_it(env
     async with Worker(env.client, task_queue=gate.TQ, workflows=[JobWorkflow], activities=MOCKS):
         h = await _job(env, JobWorkflow.awaiting_action)
         on_the_card = await catalog._live_on_the_card("p", "12")
+        state, panel_action, live = await _panel(env, h)
+        assert (state, live) == ("on_hold", True), state
+        assert panel_action and panel_action.get("kind") == "impediment", panel_action
 
         said = await _ask("merge")
         assert not said.ok and on_the_card["waiting_on"] in said.message, said.message

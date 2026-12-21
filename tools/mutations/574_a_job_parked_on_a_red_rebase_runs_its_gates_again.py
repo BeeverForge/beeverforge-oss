@@ -4,8 +4,8 @@ running them again, and merges nothing on red ones.
 ROWS 1-3 ARE THE HOLD, which must carry the change and its red gates and nothing else's. ROWS 4-8
 ARE THE RESUME: it goes on from the rebase, never merges what no review read, quotes no secret, and
 starts over when the pull request was closed. ROWS 9-10 ARE ITS PARK'S CAUSE, which is never what
-the gate printed, and a gate that could not run, which failed nothing. ROWS 11-12 ARE THE ACTIONS,
-which say the same of a job that waits at a gate.
+the gate printed, and a gate that could not run, which failed nothing. ROWS 11-14 ARE THE ACTIONS
+AND THE PANEL, which say the same of a job that waits at a gate.
 """
 
 TEST = "tests/test_a_job_parked_on_a_red_rebase_runs_its_gates_again.py"
@@ -15,6 +15,7 @@ AGREE = "tests/test_the_actions_agree_on_what_a_job_waits_for.py"
 MACHINE = "beeverforge/orchestrator/machine.py"
 CATALOG = "beeverforge/actions/catalog.py"
 WORKFLOW = "beeverforge/runtime/temporal/workflow.py"
+VIEW = "beeverforge/runtime/temporal/view.py"
 
 MUTATIONS = [
     ("the hold forgets the change, so its Resume waits for a person's merge with no gate run",
@@ -61,6 +62,12 @@ MUTATIONS = [
     ("the refusal of a resume names no way to move the job", CATALOG,
      "                                     f\"Answer it with `{how}`.\")\n",
      "                                     \"\")\n", AGREE),
+    ("the panel calls a pull request only a merge moves something else", VIEW,
+     "                state = \"merging\" if mw.get(\"auto\") else \"awaiting_your_merge\"\n",
+     "                state = \"merging\"\n", AGREE),
+    ("the panel drops the state of a job parked on red gates", VIEW,
+     "                return (act.get(\"state\") or \"on_hold\"), act, True\n",
+     "                return \"running\", act, True\n", AGREE),
     ("the first red-rebase park names no gate or last lines", MACHINE,
      "        shown = \"\" if not red else _failing_gates_said(\n"
      "            validations, self._in_the_gates_reach())\n",
