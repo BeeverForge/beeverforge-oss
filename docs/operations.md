@@ -352,9 +352,11 @@ rebases the branch onto the latest base; if the base moved it re-runs every gate
 rebased result and re-pushes, then merges. A textual conflict, or a rebase whose gates fail,
 gets one builder pass first. What that pass wrote is validated and reviewed again before it may
 merge; a conflict only in files the manifest names as `derived_files` is settled by their commands
-instead, with no model. What is not settled holds for a human — it never crashes. A pull request that
-conflicts later, while it waits to merge, gets the same pass from the merge watch, under either
-policy; with `human`, the person still merges.
+instead, with no model. If that does not settle it, the card is built once more from the current
+base, and the branch it had is kept aside. What is still not settled holds for a human, who is asked
+whether the factory tries again or skips the card, and never for a rebase. It never crashes. A pull
+request that conflicts later, while it waits to merge, gets the same pass from the merge watch,
+under either policy; with `human`, the person still merges.
 
 ### Branches the platform creates in a driven repo
 

@@ -1195,6 +1195,9 @@ def _do_run_job(inp: RunJobInput, run_id: str | None = None,
                         **({} if inp.tried_again is None else {"tried_again": inp.tried_again}),
                         # #952: a finished change whose pull request is still to open
                         **({"finished": inp.finished} if inp.finished else {}),
+                        # #1303: built again from the current base, once
+                        **({"starts_over": True} if inp.starts_over else {}),
+                        **({"may_start_over": True} if inp.may_start_over else {}),
                         # a job begun before criteria named their tests is read per card
                         names_tests=inp.names_tests)
     # which A/B arm this run was in (ADR-0017's gate) — see the box path for why it's stamped
@@ -1313,6 +1316,14 @@ def _the_prefix_env(branch_prefix: str) -> dict[str, str]:
     return {"BEEVERFORGE_BRANCH_PREFIX": branch_prefix} if branch_prefix else {}
 
 
+def _the_start_over_env(*, starts_over: bool = False, may_start_over: bool) -> dict[str, str]:
+    """Whether a remote box builds the card again, and whether it may ask for that (#1303) — said
+    only where it is so. A box image that reads neither finds the pull request open and goes back
+    to the merge, where the person is asked."""
+    return {**({"BEEVERFORGE_STARTS_OVER": "1"} if starts_over else {}),
+            **({"BEEVERFORGE_MAY_START_OVER": "1"} if may_start_over else {})}
+
+
 def _the_change_env(change: int, another_pass: str = "") -> dict[str, str]:
     """WHICH CHANGE OF THE CARD, AND WHAT IS STILL WRONG WITH THE LAST ONE, for a remote box
     (#448 slice 4) — as variables the box reads itself (`boxed_job.config_from_env`), so they
@@ -1350,6 +1361,8 @@ def _run_remote(inp: RunJobInput, run_id: str | None = None) -> RunResult:
                    **_the_prefix_env(inp.branch_prefix),
                    **_the_names_env(inp.names_tests), **_the_tries_env(inp.tried_again),
                    **_the_finished_env(inp.finished),
+                   **_the_start_over_env(starts_over=inp.starts_over,
+                                         may_start_over=inp.may_start_over),
                    **_the_said_env(_said_since(project, inp.issue,
                                                _tracker_for_the_card(project, inp.issue)))},
     )
@@ -5730,7 +5743,8 @@ def _run_conflict_pass(inp: ConflictPassInput, run_id: str | None = None) -> Run
             branch_prefix=inp.branch_prefix,
         ))
         return runner.settle_a_conflict(inp.issue, inp.pr_url, auto=inp.auto,
-                                        decided_from=inp.decided_from)
+                                        decided_from=inp.decided_from,
+                                        may_start_over=inp.may_start_over)
 
     from beeverforge.observability.registry import journal_for
     from beeverforge.paths import events_file
@@ -5756,6 +5770,7 @@ def _run_conflict_pass(inp: ConflictPassInput, run_id: str | None = None) -> Run
         project, inp.sandbox, box, variant="-conflict",
         extra_env={"BEEVERFORGE_PR": inp.pr_url, "BEEVERFORGE_CI_REPAIR": "1",
                    "BEEVERFORGE_CONFLICT": "auto" if inp.auto else "person",
+                   **_the_start_over_env(may_start_over=inp.may_start_over),
                    **_the_decided_env(inp.decided_from), **_the_change_env(inp.change),
                    **_the_prefix_env(inp.branch_prefix)},
         journal=journal_for(events_file(project, inp.issue), dedup=True),
@@ -8624,7 +8639,8 @@ def _do_diagnose(inp: HoldSyncInput) -> bool:
                             note=diagnosis.with_the_whole_cause(inp.note, inp.failure),
                             tracker=tracker, branch=inp.branch,
                             ci_log=_the_failing_log(project, inp),
-                            declared_checks=list(inp.declared_checks))
+                            declared_checks=list(inp.declared_checks),
+                            **({"asks": inp.asks} if inp.asks else {}))
     if ho is None:
         logs.announce(activity.logger, f"BEEVERFORGE_TECHLEAD: no parseable handoff for "
                                        f"{inp.project}#{inp.issue}", logging.WARNING)

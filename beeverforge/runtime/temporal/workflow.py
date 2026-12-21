@@ -59,12 +59,14 @@ with workflow.unsafe.imports_passed_through():
         advisory_note,
         nothing_ran_note,
     )
+    from beeverforge.contracts.decision import SKIP
     from beeverforge.contracts.project import ADJUST_PASSES
     from beeverforge.contracts.review import not_a_verdict
     from beeverforge.contracts.review_threads import ThreadAnswer
     from beeverforge.contracts.run import (
         FAILURE_MAX,
         FROM_THE_FORGE,
+        ConflictRecord,
         DeliveredDocument,
         FinishedChange,
         PassAccount,
@@ -267,6 +269,7 @@ with workflow.unsafe.imports_passed_through():
         TRY_AGAIN_SECONDS,
         TRY_FOR_SECONDS,
         classify,
+        conflict_question,
         given_up,
         next_try,
         remedy_for,
@@ -517,6 +520,9 @@ def _why_unread(exc: BaseException) -> str:
 #: source), asked where its first run starts: a job whose first run is in its history without it
 #: began before the rule, and every later attempt of it is read per card, as it began.
 _NAMES_ITS_TESTS = "each-criterion-names-its-test"
+#: THE MARKER OF A JOB THAT BUILDS ITS CARD AGAIN FROM THE CURRENT BASE, once, when the merge step's
+#: passes do not settle a conflict (#1303): asked where a run starts, as the one above.
+_A_CONFLICT_STARTS_OVER = "a-conflict-nothing-settles-starts-the-card-over"
 #: THE MARKER OF A JOB THAT FILES THE DOCUMENTS ITS CARD DELIVERS into the product's context
 #: repository (T7, `JobWorkflow._file_the_documents`). Asked only when a run handed some back, so a
 #: job of any other card records no marker.
@@ -2047,6 +2053,13 @@ class JobWorkflow:
         # while `review_pr` is out, cleared when it answers or fails for any other reason. Kept so
         # the worker that replaces it reads the same head instead of reporting it unread.
         self._head_read_pending: tuple[RunResult, str, str, tuple, tuple] | None = None
+        #: whether the card was built again from the current base already (#1303), and whether the
+        #: next run is that build
+        self._started_over, self._starts_over = False, False
+        #: whether the run in hand is a conflict question's "try again" on an auto project (#1303):
+        #: its conflict passes are asked to merge by the machine again, while no first decision
+        #: stands to merge on, so only a reading of the head admits it
+        self._retrying_the_conflict_auto = False
         # The job's params (project/issue), stored so _wait_operator can tell the project's
         # tech-lead coordinator which ticket parked on a decision.
         self._params: JobParams | None = None
@@ -2565,6 +2578,9 @@ class JobWorkflow:
                 resumed=self._waited or params.change > 0,
                 # #952: the finished change whose pull request was not opened (an input too)
                 finished=finished,
+                starts_over=self._starts_over,
+                may_start_over=(workflow.patched(_A_CONFLICT_STARTS_OVER)
+                                and not self._started_over),
             ),
             # strictly MORE than the agent's own wall, so the wall fires first and the
             # stop arrives as a diagnosis rather than a silent cancel — see timeouts.py
@@ -3220,12 +3236,15 @@ class JobWorkflow:
     async def _decide_merge(
         self, params: JobParams, result: RunResult, kind: str, *,
         asked: CiDecision | None = None, heard: bool = False,
+        met: ConflictRecord | None = None,
     ) -> tuple[str, str | None, bool]:
         """Park a stuck merge on a DecisionRequest with EXECUTABLE options and return
         (act, choice, answered-by-a-person) — held until a human/bot answers (no silent
         forever-wait; the factory acts on the choice). kind='behind' (busy-main starvation →
         wait / merge-now / skip), 'dirty' (conflict → resolve-then-recheck / skip) or 'check'
-        (a blocking check no repair can settle → settle-then-recheck / skip, #184).
+        (a blocking check no repair can settle → settle-then-recheck / skip, #184). A `dirty`
+        with `met` is a conflict the passes settled and met again: the conflict's own question,
+        whose answers need no git (#1303).
 
         `heard` is the loop's marker (`_ci_merge_loop`): only a loop that consumes a stored answer
         at its top may publish that this park hears `adjust` (#746), or the answer would sit
@@ -3269,6 +3288,9 @@ class JobWorkflow:
                                    consequence="free the floor; leave the PR for a human")],
                 default="wait")
             note = "PR can't auto-merge — it keeps falling behind a busy base"
+        elif met is not None:
+            note = "the pull request conflicts with its base again, after its passes were used"
+            dr = conflict_question.asked(result.ticket_id, met, params.language, context=note)
         else:  # dirty
             # THE CAUSE IS NOT ASSERTED, because the platform did not measure it (ADR-0049 D4).
             # `dirty` is the forge's word for *not mergeable right now*, and this said "a textual
@@ -3459,6 +3481,7 @@ class JobWorkflow:
         pause_resumes = 0
         rebases = 0  # times we've auto-updated a BEHIND PR (bounded by _REBASE_MAX)
         conflicts = 0  # passes given to a pull request in conflict (bounded, _CONFLICT_PASS_MAX)
+        met: ConflictRecord | None = None       # and what the last of them settled
         quiet_since = None  # since when no check has reported on the PR (#184), or None
         # A DECLARED REVIEW CHECK WAITED ON (#1206): the head whose review is awaited and since
         # when; when a re-run was ordered and what the forge said of it. State, not commands.
@@ -3795,6 +3818,7 @@ class JobWorkflow:
                     if conflicts < _CONFLICT_PASS_MAX and workflow.patched(_A_CONFLICT_GETS_A_PASS):
                         conflicts += 1
                         rep = await self._a_conflict_pass(params, result, pr_url, conflicts)
+                        met = rep.conflicts[-1] if rep.conflicts else None
                         if rep.state == JobState.PAUSED:
                             ended = await self._a_pass_waits_out_its_limit(
                                 params, result, rep, pause_resumes, "a conflict pass")
@@ -3824,7 +3848,7 @@ class JobWorkflow:
                     # What the pass could not settle, or a cause that is no conflict: ASK a human
                     # (resolve-then-recheck / skip) rather than silently hold.
                     act, choice, by_a_person = await self._decide_merge(
-                        params, result, "dirty", heard=heard)
+                        params, result, "dirty", heard=heard, met=met)
                     if act == "skip" or choice == "skip":
                         return await self._skip(
                             params, result,
@@ -3832,6 +3856,7 @@ class JobWorkflow:
                             by_a_person=by_a_person)
                     if act == "resume":
                         self._it_moves_soon()   # they say they cleared it: the branch was updated
+                        conflicts, met = 0, None    # or asked for it to be tried again
                     continue  # 'resume' → re-check mergeability (human resolved the conflict)
                 elif settled and not result.auto_merge and not unverified:
                     # A CHANGE THE FACTORY'S OWN REVIEW COULD NOT VERIFY, AND THE CHECK THE
@@ -4025,7 +4050,8 @@ class JobWorkflow:
         self._conflict_runs += 1
         self._the_reviewed_code_is_gone(
             f"a conflict pass rewrote the pull request (attempt {attempt})")
-        auto = bool(result.auto_merge) or self._merged_by_the_machine
+        merges = bool(result.auto_merge) or self._merged_by_the_machine
+        auto = merges or self._retrying_the_conflict_auto
         self._merge_wait = {"pr_url": pr_url, "auto": auto, "working": True,
                             "note": "the pull request conflicts with its base — pass "
                                     f"{attempt} of {_CONFLICT_PASS_MAX}"}
@@ -4036,7 +4062,9 @@ class JobWorkflow:
                     project=params.project, issue=params.issue, pr_url=pr_url,
                     sandbox=params.sandbox, attempt=self._conflict_runs, change=params.change,
                     branch_prefix=params.branch_prefix, review=params.review, auto=auto,
-                    decided_from=result.decision_inputs()),
+                    decided_from=result.decision_inputs(),
+                    may_start_over=(workflow.patched(_A_CONFLICT_STARTS_OVER)
+                                    and not self._started_over)),
                 start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
                 heartbeat_timeout=timedelta(seconds=120),
                 retry_policy=(_RETRY_REATTACHING if params.traits().idempotent else _ONCE),
@@ -4045,7 +4073,7 @@ class JobWorkflow:
             if is_cancelled_exception(exc) or _the_job_lost_its_worker(exc):
                 # IT MAY HAVE PUSHED (#1125): the watch that goes on merges nothing by itself until
                 # a pass made again, asked what this one was, comes back having read the head
-                self._merged_by_the_machine, result.auto_merge = auto, False
+                self._merged_by_the_machine, result.auto_merge = merges, False
                 raise
             # A PASS THAT BROKE MAY HAVE PUSHED, and says nothing of what it pushed
             workflow.logger.warning("#%s: the conflict pass did not run to its end (%s)",
@@ -4054,7 +4082,7 @@ class JobWorkflow:
         if rep.code_changed is not False:
             # THE MACHINE MERGES ONLY A HEAD THE PASS CAME BACK HAVING READ: this watch merges
             # whatever it finds clean, and the verdict it carries is of the code before
-            result.auto_merge, self._merged_by_the_machine = auto and rep.auto_merge, False
+            result.auto_merge, self._merged_by_the_machine = merges and rep.auto_merge, False
         self._merge_wait = {"pr_url": pr_url, "auto": bool(result.auto_merge),
                             "note": "the conflict pass is over — reading the pull request again"}
         self._the_reviewed_code_is_still_here(rep)
@@ -4980,7 +5008,7 @@ class JobWorkflow:
         except Exception:
             workflow.logger.info("no title stamped for %s#%s", params.project, params.issue)
 
-    async def _preflight(self, params: JobParams) -> RunResult | None:
+    async def _preflight(self, params: JobParams, *, again: bool = False) -> RunResult | None:
         """ADR-0013 D2/D3 — size the ticket on the worker BEFORE any Fargate. Returns:
         None → fit/degraded/error: run the job exactly as before;
         SPLIT → the ticket was SPLIT (children created, parent closed): complete, free floor;
@@ -4991,7 +5019,11 @@ class JobWorkflow:
         and without holding the floor;
         SKIPPED → `waits` / `undecided` (#1025): the Tech Lead decided the card waits for a card
         not delivered yet, or could not decide what it waits for yet. The card stays in its queue,
-        where the pickup holds it on its decision or the next poll asks again."""
+        where the pickup holds it on its decision or the next poll asks again.
+
+        `again`: the card is about to be built a second time, under the pull request it has open
+        (#1303). What makes it unbuildable as written still stops it. It is not split, which would
+        close the parent over that pull request, and it left the door's queue at its first build."""
         try:
             v = await workflow.execute_activity(
                 preflight_check,
@@ -5004,6 +5036,8 @@ class JobWorkflow:
             workflow.logger.warning("#%s: the pre-flight gate did not run (%s) — the job proceeds "
                                     "ungated, so an oversized ticket will not be caught here",
                                     params.issue, exc)
+            return None
+        if again and v.verdict in ("split", "unverified"):
             return None
         if v.verdict == "unverified":
             # NOT VERIFIED BEFORE THE LANE (ready-before-the-lane): the card changed between its
@@ -5345,12 +5379,17 @@ class JobWorkflow:
         # (ADR-0049 slice 3d). It carries the live PR result, never a rebuilt one, so the
         # post-merge tail still has the branch, the manifest facts and the auto-merge flag.
         resume_into_merge: RunResult | None = None
+        # THE PULL REQUEST A CONFLICT'S "TRY AGAIN" GOES BACK TO ON AN AUTO PROJECT (#1303): the
+        # run it re-enters finds the pull request open and reads it again, since the conflict's
+        # hold came from the machine's own merge step. "" when the next run is not that retry.
+        retrying_the_conflict = ""
         # A RESUME OF A PARK WHOSE CAUSE WAS THE FILING (T7): back to `_file_the_documents` with
         # the result it parked from (`_unfiled`)
         resume_into_filing = False
         lost_in_a_row = 0       # steps that ended with their worker, none finished between (#1125)
         while True:
             began = workflow.now()      # what the run cost in time, for whoever runs it again
+            self._retrying_the_conflict_auto = False
             # the step this pass of the loop is at: the run, or the pull request it watches
             step, watched = "", None
             self._in_hand = self._bounds = None     # an earlier watch's are nothing to this step
@@ -5374,7 +5413,7 @@ class JobWorkflow:
                     lost_in_a_row = 0
                 elif result is None and pre_pending:
                     pre_pending = False
-                    result = await self._preflight(params)
+                    result = await self._preflight(params, again=self._starts_over)
                     if result is not None and result.state == JobState.SPLIT:
                         return result  # split completed — children exist, the parent is closed
                     if result is not None and result.state == JobState.SKIPPED:
@@ -5407,6 +5446,11 @@ class JobWorkflow:
                                                       spent_turns, decision, finished)
                     finished = result.finished
                     step, lost_in_a_row = "", 0
+                    self._starts_over = False
+                    if retrying_the_conflict:
+                        pr_url, retrying_the_conflict = retrying_the_conflict, ""
+                        if result.state == JobState.PR_OPEN and result.pr_url == pr_url:
+                            self._retrying_the_conflict_auto = True
                     decision = ""  # consumed — a resumed choice applies to exactly one run
                     attempt += 1
                     spent_turns = max(spent_turns, result.spent_turns)
@@ -5493,6 +5537,15 @@ class JobWorkflow:
                 if self._pr_end:
                     result = None
                     continue
+
+            if result.state == JobState.ON_HOLD and result.starts_over and not self._started_over:
+                # THE CARD IS BUILT AGAIN FROM THE BASE AS IT IS NOW, once and before anybody is
+                # called (#1303). The pre-flight reads it first: what the base brought may have made
+                # it impossible as written, and that is a question about the card. No marker here:
+                # the hold says so only to a job that was handed the one above.
+                self._started_over = self._starts_over = pre_pending = True
+                self._refused_merge, resume_handle, result = None, None, None
+                continue
 
             if result.state == JobState.PAUSED:  # rate-limit / usage cap (token ran out)
                 # SOON, AND FOR SIX HOURS (`_the_next_try`) — a job that paused before this keeps
@@ -5729,7 +5782,8 @@ class JobWorkflow:
                                           # THE WHOLE CAUSE, which `note` is the short sentence
                                           # of: only the input changes, so no new command
                                           failure=parked.failure or "",
-                                          declared_checks=list(parked.declared_checks)),
+                                          declared_checks=list(parked.declared_checks),
+                                          asks=conflict_question.asked_by(parked.decision)),
                             start_to_close_timeout=timedelta(minutes=10), retry_policy=_ONCE)
                     except Exception:  # noqa: BLE001 — the diagnosis is additive; never block the park
                         # THE ONE THAT COST EIGHTEEN HOURS. When this failed it took the only Slack
@@ -5744,7 +5798,8 @@ class JobWorkflow:
                 # @mention later (same API). New command → its own patch guard.
                 if workflow.patched("park-says-needs-action"):
                     who = _who_is_named(parked, author)
-                    note = ci_park.short(parked.note or "needs your input")
+                    note = (conflict_question.asked_by(parked.decision)
+                            or ci_park.short(parked.note or "needs your input"))
                     # THE ALERT, and it no longer DEPENDS on the diagnosis above having worked.
                     # That diagnosis is best-effort and its failure is swallowed by design, so
                     # routing the only Slack message through it made a parked job silent whenever
@@ -5800,6 +5855,8 @@ class JobWorkflow:
                     ways = (f"{steer}\n{commands}"
                             if steer and not remedy_here.teaches_the_verbs
                             else steer or commands)
+                    if conflict_question.asked_by(parked.decision):
+                        ways = conflict_question.answers(params.language)  # neither verb does
                     await self._coord_say(
                         tl_voice.say(tl_voice.NARRATION, "park.needs-you", params.language,
                                      issue=params.issue, who=who, note=note, ways=ways),
@@ -5816,6 +5873,14 @@ class JobWorkflow:
                 if act == "ended":
                     result = None               # its pull request ended: acted on at the top
                     continue
+                if conflict_question.asked_by(parked.decision):
+                    # its two answers ARE the verbs: nothing of them is the builder's to read
+                    act, choice = ("skip" if choice == SKIP else act), None
+                    # an in-run hold's "try again" re-runs the job on the open pull request; that
+                    # run is handed back as a person's gate (`_already_delivered`), so the machine
+                    # is told here that it still merges this pull request, as before the conflict
+                    if act == "resume" and not parked.merge_refused and parked.pr_url:
+                        retrying_the_conflict = parked.pr_url
                 if act == "resume" and parked.documents_unfiled and self._unfiled is not None:
                     # THE PARK WAS THE FILING (T7): the resume files the documents again
                     resume_into_filing, result = True, None

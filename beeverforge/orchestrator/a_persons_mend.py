@@ -17,7 +17,10 @@ committer are the job's bot (`_commit` writes both). The mend is the run of newe
 commits, walking back from the tip, that are not: it stops at the first commit the bot made. So a
 tip the bot made (an earlier run's own work), a branch with nothing past the base and a branch that
 does not exist are no mend, and the run starts as it always did. A branch that cannot be read is
-no mend either, said in the log: unknown never changes how a run starts. The run history is not
+no mend either, said in the log: an ordinary run starts as it always did. The one run that builds
+under an open pull request (#1303) asks this of a branch it would replace: there an unread branch
+is not known to be nobody's commit, so it is taken as a person's and holds for a person. The run
+history is not
 read: whether the person's commit is newer than the card's last ending adds nothing a bot-made tip
 does not already say, because a run that ended wrote its own tip and a person's commit comes after
 it.
@@ -46,6 +49,14 @@ class Commit:
     sha: str       # twelve hex
     by: str        # the author's NAME, never an address
     subject: str
+
+
+@dataclass(frozen=True)
+class Read:
+    """What asking `branch` came to: `known` is False when the branch or its commits could not be
+    asked for or read, which is a different fact from `mend is None` (nobody committed)."""
+    known: bool
+    mend: Mend | None
 
 
 @dataclass(frozen=True)
@@ -78,17 +89,24 @@ def _is_the_bot(name: str, email: str, bot) -> bool:
 def find(url: str | None, branch: str, base: str, bot) -> Mend | None:
     """The person's mend on `branch` at `url`, or None. One `ls-remote`, and a fetch into a
     throwaway bare repository only when the branch exists; nothing of the run's tree is touched."""
+    return probe(url, branch, base, bot).mend
+
+
+def probe(url: str | None, branch: str, base: str, bot) -> Read:
+    """The person's mend on `branch` at `url`, and whether the branch could be read at all: a
+    branch that could not be asked for or read is `known=False`, not the same fact as no
+    person's commit."""
     from beeverforge import gitcredential, gitowner, gitpin
     from beeverforge.preview.demand import ls_remote, redact
 
     if not url or not branch or not base:
-        return None
+        return Read(known=False, mend=None)
     tip = ls_remote(url, branch)
     if not tip:
         if tip is None:
-            log.info("BEEVERFORGE_MEND_UNREAD the branch %s could not be asked for, so the run "
-                     "starts as a first run", branch)
-        return None
+            log.info("BEEVERFORGE_MEND_UNREAD the branch %s could not be asked for, so whether a "
+                     "person committed to it is not known", branch)
+        return Read(known=tip is not None, mend=None)
     import os
 
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
@@ -105,10 +123,10 @@ def find(url: str | None, branch: str, base: str, bot) -> Mend | None:
                 done = subprocess.run(command, capture_output=True, text=True, timeout=120,
                                       check=False, env=gitcredential.cleared_for(url, env))
                 if done.returncode:
-                    log.info("BEEVERFORGE_MEND_UNREAD %s could not be read against %s (%s), so the "
-                             "run starts as it always did", branch, base,
+                    log.info("BEEVERFORGE_MEND_UNREAD %s could not be read against %s (%s), so "
+                             "whether a person committed to it is not known", branch, base,
                              redact(done.stderr.strip()[:160]))
-                    return None
+                    return Read(known=False, mend=None)
             done = subprocess.run(
                 gitpin.argv(["-C", tmp, "log", "--first-parent", f"--max-count={READ}",
                              f"--format=%H{_SEP}%an{_SEP}%ae{_SEP}%cn{_SEP}%ce{_SEP}%s",
@@ -117,11 +135,11 @@ def find(url: str | None, branch: str, base: str, bot) -> Mend | None:
             if done.returncode:
                 log.info("BEEVERFORGE_MEND_UNREAD the commits of %s could not be listed (%s)",
                          branch, redact(done.stderr.strip()[:160]))
-                return None
+                return Read(known=False, mend=None)
     except (OSError, subprocess.SubprocessError, gitowner.Refused) as exc:
-        log.info("BEEVERFORGE_MEND_UNREAD %s could not be read (%s), so the run starts as it "
-                 "always did", branch, redact(str(exc)[:160]))
-        return None
+        log.info("BEEVERFORGE_MEND_UNREAD %s could not be read (%s), so whether a person "
+                 "committed to it is not known", branch, redact(str(exc)[:160]))
+        return Read(known=False, mend=None)
     theirs: list[Commit] = []
     for line in done.stdout.splitlines():
         sha, an, ae, cn, ce, subject = (line.split(_SEP, 5) + [""] * 6)[:6]
@@ -129,4 +147,4 @@ def find(url: str | None, branch: str, base: str, bot) -> Mend | None:
             break
         theirs.append(Commit(sha=sha[:12], by=_plain(an)[:80] or "somebody",
                              subject=_plain(subject)[:200]))
-    return Mend(tip=tip, commits=tuple(theirs)) if theirs else None
+    return Read(known=True, mend=Mend(tip=tip, commits=tuple(theirs)) if theirs else None)

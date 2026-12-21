@@ -109,7 +109,17 @@ no setting to turn it on: a project that wants a person at every merge has `merg
   merges (`merge_policy: human`, or a change held for one) the pass brings the pull request back
   to mergeable and the person still merges. A job that was already parked on the
   question when its worker was upgraded stays parked on it.
+- **What the passes do not settle builds the card again, once**, from the base as it is now, before a
+  person is called. The pre-flight reads the card first, since the base may have made it impossible
+  as written. The new build goes under the same pull request, an armed merge is withdrawn before it
+  starts, and what the branch held is kept on a branch of its own. It does not happen where a second
+  build would not help or may not be spent: git itself failed, the base fails the same tests, the
+  budget is used, a person committed to the branch (a branch that cannot be read counts as one), or
+  the conflict is in a workflow file.
+- **Each conflict is recorded**: the files, the cards it met, what was tried and what ended it, the
+  gates, its cost and its time (`contracts.ConflictRecord`). The card's journal carries the line.
 
-What a pass leaves unresolved still holds for a person, with the branch as it was and the files
-named, and a clean rebase is unchanged. The pass spends what the job has left: at its effort budget
-or cost ceiling no pass is made, and the hold says so.
+What is then still unresolved holds for a person, with the branch as it was. The person is asked one
+question, in the project's language, that names both cards and the files, and whose two answers need
+no git: *try again* or *skip*. A clean rebase is unchanged. The pass spends what the job has left:
+at its effort budget or cost ceiling no pass is made, and the hold says so.

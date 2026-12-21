@@ -292,7 +292,7 @@ def test_a_conflict_the_builder_does_not_resolve_pushes_nothing_and_holds_naming
 
     assert _held(result) and not forge.merged
     assert result.note.startswith("PR https://forge/pr/1 conflicts with main and cannot be "
-                                  "auto-rebased — needs a human rebase")
+                                  "auto-rebased — the factory did not settle it")
     assert "for a builder pass" in result.note
     for sentence in says:
         assert sentence in result.note, result.note

@@ -203,13 +203,13 @@ MUTATIONS = [
 
     ("the park after a rebase that failed a gate declares no cause", MACHINE,
      "            JobState.ON_HOLD, branch=branch, pr_url=pr,\n"
-     "            hold_cause=PROJECT if absent else _cause_at_the_merge(said))\n",
-     "            JobState.ON_HOLD, branch=branch, pr_url=pr)\n"),
+     "            hold_cause=PROJECT if absent else _cause_at_the_merge(said),\n",
+     "            JobState.ON_HOLD, branch=branch, pr_url=pr,\n"),
 
     ("the park after a rebase of a gate that could not run is called the change's fault",
      MACHINE,
-     "            hold_cause=PROJECT if absent else _cause_at_the_merge(said))\n",
-     "            hold_cause=CODE if absent else _cause_at_the_merge(said))\n"),
+     "            hold_cause=PROJECT if absent else _cause_at_the_merge(said),\n",
+     "            hold_cause=CODE if absent else _cause_at_the_merge(said),\n"),
 
     # Q3: a gate that failed with tests beside one that could not run is still named
     ("a failing gate beside one that could not run is left unnamed on the first gates", MACHINE,

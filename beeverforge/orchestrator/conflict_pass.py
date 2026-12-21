@@ -32,7 +32,7 @@ log = logging.getLogger("beeverforge.orchestrator")
 
 
 def on_an_open_pull_request(job: JobRunner, ticket_ref: str, pr_url: str, *, auto: bool,
-                            decided_from: dict | None) -> RunResult:
+                            decided_from: dict | None, may_start_over: bool) -> RunResult:
     """Put the pull request's branch on the latest base, with the passes the merge step gives.
 
     `auto` is whether the machine merges this pull request; the merge is then asked for again on
@@ -42,9 +42,11 @@ def on_an_open_pull_request(job: JobRunner, ticket_ref: str, pr_url: str, *, aut
     `code_changed` on what comes back says whether a new head was pushed. A hold carries
     `merge_refused`, so a resume goes back to the watch and not through the card's build: the pull
     request is already open, whether or not this pass pushed to it."""
+    job._may_start_over = may_start_over
     job._names_tests, job._handed = _named(decided_from)
     job._no_mend_yet()
     job._agent_runs, job._cost_on_the_pr = [], 0.0  # this call's spend and nothing else (#310)
+    job._conflicts = []
     ticket = job.tracker.get_ticket(ticket_ref)
     owner = job._owner_of(ticket_ref)
     base = ticket.base_branch or job.manifest.base_branch

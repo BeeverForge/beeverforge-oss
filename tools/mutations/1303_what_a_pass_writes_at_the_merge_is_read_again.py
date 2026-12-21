@@ -58,7 +58,7 @@ MUTATIONS = [
      "        ws.base_commit = started.base_sha  #", "        pass  #"),
 
     ("after a repaired rebase the base's change is read as the card's", MACHINE,
-     "                ws.base_commit = onto.under  #", "                pass  #"),
+     "ws.base_commit, met.gates = onto.under, \"green\"", "met.gates = \"green\""),
 
     ("the base is measured from its tip, not from where the branch stands", HOST,
      "        under = said(\"git merge-base\", run([*here, \"merge-base\", tip, commit], env=env))\n",
@@ -114,8 +114,8 @@ MUTATIONS = [
 
     ("a gate's output decides the hold after a rebase", MACHINE,
      "            JobState.ON_HOLD, branch=branch, pr_url=pr,\n"
-     "            hold_cause=PROJECT if absent else _cause_at_the_merge(said))\n",
-     "            JobState.ON_HOLD, branch=branch, pr_url=pr)\n", CONFLICT),
+     "            hold_cause=PROJECT if absent else _cause_at_the_merge(said),\n",
+     "            JobState.ON_HOLD, branch=branch, pr_url=pr,\n", CONFLICT),
 
     ("a push the forge refuses fails the job instead of holding it", MACHINE,
      "            except RuntimeError as exc:  # a merge commit",

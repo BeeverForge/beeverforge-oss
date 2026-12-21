@@ -86,6 +86,7 @@ from beeverforge.contracts.run import (
     PR_NOTES_HEADING,
     PR_NOTES_MAX,
     SETUP_REPAIR_FILES,
+    ConflictRecord,
     FinishedChange,
     HandedBack,
     NamedTest,
@@ -99,6 +100,7 @@ from beeverforge.orchestrator import (
     base_red,
     base_red_hold,
     base_rules,
+    conflict_record,
     derived_files,
     integration,
     merge_conflict,
@@ -141,6 +143,7 @@ from beeverforge.policy.protected import violations as protected_violations
 from beeverforge.product.delivery import BOTH, DOCUMENTS, OUTBOX, Delivery, Undecided
 from beeverforge.product.model import WITHHELD_CREDENTIAL, scrub_credentials
 from beeverforge.review import threads
+from beeverforge.techlead import conflict_question
 from beeverforge.techlead import voice as tl_voice
 from beeverforge.techlead.classify import (
     CODE,
@@ -3018,22 +3021,37 @@ class JobRunner:
         """The commits on the card's branch that a person made after the factory's last (None when
         there are none, or when the branch could not be read): `a_persons_mend.find`, asked of the
         remote `publish_branch` pushes to, else of the repository's own `origin`."""
+        return self._whether_a_person_committed(ticket, branch, base).mend
+
+    def _whether_a_person_committed(self, ticket: Ticket, branch: str, base: str):
+        """`a_persons_mend.Read`: the commits a person made on the branch, and whether it could be
+        asked at all. Unread is known=False — an ordinary run reads that as no mend, and the one
+        run that builds under an open pull request takes it as a person's commit (#1303)."""
         from beeverforge.orchestrator import a_persons_mend
 
         try:
             url = self.forge.push_remote() or _origin_url(self.repo_path)
-            mend = a_persons_mend.find(url, branch, base, self.bot)
+            read = a_persons_mend.probe(url, branch, base, self.bot)
+            if not read.known:
+                return read
+            mend = read.mend
             # A BRANCH WHOSE PULL REQUEST MERGED IS NO MEND: its work is in the base, squashed as
             # often as not, and a card asked for again would be built on top of its own past
             if mend is not None and (pr := self.forge.pr_for_head(branch)) != "":
-                if pr is None or self.forge.pr_merged(pr=pr):
+                if pr is None:
+                    log.info("BEEVERFORGE_MEND_UNREAD %s on %s: its pull request could not be "
+                             "read", branch, ticket.id)
+                    return a_persons_mend.Read(known=False, mend=None)
+                if self.forge.pr_merged(pr=pr):
                     log.info("BEEVERFORGE_MEND_NOT_USED %s on %s: its pull request %s", branch,
-                             ticket.id, "merged" if pr else "could not be read")
-                    return None
-            return mend
+                             ticket.id, "merged")
+                    return a_persons_mend.Read(known=True, mend=None)
+            return read
         except Exception as exc:  # noqa: BLE001 — unknown never changes how a run starts
             log.warning("BEEVERFORGE_MEND_UNREAD %s on %s: %s", branch, ticket.id, str(exc)[:160])
-            return None
+            from beeverforge.orchestrator import a_persons_mend
+
+            return a_persons_mend.Read(known=False, mend=None)
 
     def _job_branch(self, ticket: Ticket) -> str:
         """The branch this job works on — fresh work, a CI repair and a C2 resume alike.
@@ -3051,7 +3069,7 @@ class JobRunner:
         return namespace.job_branch(ticket.id, change=self.change, prefix=self.branch_prefix)
 
     def _already_delivered(self, ticket: Ticket, owner: str | None, branch: str, *,
-                           landing: bool = False) -> RunResult | None:
+                           landing: bool = False, starts_over: bool = False) -> RunResult | None:
         """The pull request this ticket's work is already in, as the result the attempt that
         opened it would have handed back — a hold when the forge could not be read — or None, and
         the run goes on (#302).
@@ -3084,6 +3102,11 @@ class JobRunner:
         policy says, the merge watch waits for somebody, and a merge the forge already armed still
         lands and is seen there.
 
+        `starts_over` IS THE ONE RUN THAT BUILDS UNDER AN OPEN ONE (#1303): its conflict with the
+        base is what the merge step could not settle. What the branch holds is kept on a branch of
+        its own when this run publishes (`_publish`). An armed merge is withdrawn first, or it would
+        take whatever is pushed; and a commit a person made there is not built over.
+
         COULD NOT LOOK IS NOT "THERE IS NONE". Going on after a failed read is this defect arriving
         through the one door left open: a branch rebuilt under a pull request that may be open. So
         the run holds, having run nothing and touched nothing, and says which read failed. A double
@@ -3107,6 +3130,23 @@ class JobRunner:
                 JobState.ON_HOLD, branch=branch)
         if status != "open":
             return None
+        if starts_over:
+            why = ""
+            read = self._whether_a_person_committed(
+                ticket, branch, ticket.base_branch or self.manifest.base_branch)
+            if not read.known:
+                why = (f"conflicts with the base, and it could not be read whether `{branch}` "
+                       "holds a commit a person made, so the card was not built again over it")
+            elif read.mend is not None:
+                why = (f"conflicts with the base, and `{branch}` holds a commit a person made, so "
+                       "the card was not built again over it")
+            if why := why or self._withdrew_the_merge(pr):
+                return self._hold(ticket, owner, f"PR {pr} {why}", JobState.ON_HOLD, branch=branch,
+                                  pr_url=pr)
+            self._emit(ticket, "note", f"▶ {pr} conflicts with the base and no pass settled it: "
+                       "the card is built again from the base as it is now, and what the branch "
+                       "holds is kept aside", url=pr)
+            return None
         if not landing:  # its gates run again first: it is not back at the merge yet (#574)
             self._emit(ticket, "note",
                        f"▶ {pr} is already open from `{branch}` — the attempt that opened it "
@@ -3116,6 +3156,7 @@ class JobRunner:
             self._set_state(ticket, JobState.PR_OPEN, needs_person=True)
         return self._charged(RunResult(
             ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch, pr_url=pr,
+            no_decision=True,  # no gate or review of this attempt was read; nothing merges on it
             # what the workflow's tail reads after the merge — the promotion chain and the deploy
             # watch — exactly as the attempt that opened the pull request set them
             environments=list(self.manifest.environments.keys()),
@@ -3164,6 +3205,7 @@ class JobRunner:
         decision: str = "", another_pass: str = "", said_since: list | None = None,
         outbox: list | None = None, names_tests: bool = True, tried_again: int | None = None,
         finished: FinishedChange | None = None,
+        starts_over: bool = False, may_start_over: bool = False,
     ) -> RunResult:
         """Drive one ticket to a PR. `resume_handle` (C2) is an OPAQUE token from a prior
         rate-limit PAUSE: when set, we RESTORE the paused attempt's partial worktree from its
@@ -3186,8 +3228,11 @@ class JobRunner:
         `tried_again`: the job around this run tries a service that did not answer again by itself,
         and did so that many times already; None when nothing does (`_the_job_tries_again`).
         `finished` is the change an earlier attempt finished and could not open a pull request for
-        (#952): while it is still what was reviewed, this run opens it and builds nothing."""
-        self._tried_again = tried_again
+        (#952): while it is still what was reviewed, this run opens it and builds nothing.
+        `starts_over`: the card is built again from the current base, under the pull request it has
+        open, whose conflict the merge step's passes did not settle (#1303). `may_start_over`: the
+        job around this run does that by itself when such a conflict is met, so nobody is called."""
+        self._tried_again, self._may_start_over = tried_again, may_start_over
         vars(self).pop("_quiet_progress", None)  # a run's own, never the previous one's
         self._left_to_open = finished  # …until this run opens it or builds (`_hold`, #952)
         self._turns = spent_turns  # cumulative effort; bumped by _count() after each agent call
@@ -3196,7 +3241,7 @@ class JobRunner:
         # attempts spent is kept only for the pull request's `Cost:` line and the ceiling.
         self._agent_runs: list[AgentRunMetric] = []
         self._spent_before = _the_earlier_cost(finished)
-
+        self._conflicts: list[ConflictRecord] = []
         self._decision = decision  # a resolved human choice to feed the planner/executor (once)
         self._another_pass = another_pass  # what is still wrong with the last change (#448)
         self._said_since = list(said_since or [])  # what lifted the card's hold (K7)
@@ -3367,7 +3412,8 @@ class JobRunner:
         # …UNLESS THE LAST ATTEMPT LEFT IT OPEN WITH RED GATES (#574): those run again below
         landing = finished if finished is not None and finished.result.pr_url else None
         delivered = self._already_delivered(ticket, owner, branch,
-                                            landing=landing is not None or finished is None)
+                                            landing=landing is not None or finished is None,
+                                            starts_over=starts_over)
         # A PARK FROM BEFORE A FINISHED CHANGE WAS RECORDED (#574): it names its pull request and
         # nothing else of the change, so its gates run again on the branch as the forge has it
         # before it may go back to the merge. No stored park is migrated: the change is read from
@@ -5203,13 +5249,15 @@ class JobRunner:
             self._drop_published_bundle()
 
     def settle_a_conflict(self, ticket_ref: str, pr_url: str, *, auto: bool = False,
-                          decided_from: dict | None = None) -> RunResult:
+                          decided_from: dict | None = None,
+                          may_start_over: bool = False) -> RunResult:
         """One pass on an open pull request the forge reports in conflict (#1303), asked for by the
         merge watch: `conflict_pass.on_an_open_pull_request`."""
         from beeverforge.orchestrator import conflict_pass
 
         return conflict_pass.on_an_open_pull_request(
-            self, ticket_ref, pr_url, auto=auto, decided_from=decided_from)
+            self, ticket_ref, pr_url, auto=auto, decided_from=decided_from,
+            may_start_over=may_start_over)
 
     def _the_adjusted_change_passes_its_gates(
         self, ticket: Ticket, owner: str | None, ws: Workspace, branch: str, base: str,
@@ -5849,6 +5897,7 @@ class JobRunner:
         FREE — it would win every comparison this telemetry exists to make.
         """
         result.agent_runs = list(getattr(self, "_agent_runs", []))
+        result.conflicts = list(getattr(self, "_conflicts", []))  # each, whatever way out it took
         result.total_cost_usd = self._reported_cost()
         return result
 
@@ -5989,11 +6038,15 @@ class JobRunner:
         plan read as unpriced beside the plan's own row; and the holds after the review passed
         `result.total_cost_usd`, taken before the review ran, beside rows that included it. A
         park is a way out like any other, so it is charged at its own door."""
-        if self._the_job_tries_again(reason, state, str(extra.get("hold_cause") or "")):
+        if extra.get("starts_over"):
+            self._emit(ticket, "warning", "the card is built again from the current base before "
+                       f"anybody is called: {reason}")
+        elif self._the_job_tries_again(reason, state, str(extra.get("hold_cause") or "")):
             self._emit(ticket, "warning", f"stopped, and the job tries it again: {reason}")
         else:
             self._call_a_person(ticket, owner, reason, state,
-                                operators_only=bool(extra.get("operators_only")))
+                                operators_only=bool(extra.get("operators_only")),
+                                asked=extra.get("decision"))
         if "documents" not in extra:
             # T7: what the builder wrote in its outbox travels with the hold, never lost
             extra.update(self._the_outbox_carried(getattr(self, "_ws", None)))
@@ -6051,13 +6104,17 @@ class JobRunner:
                           branch=branch, hold_cause=ENVIRONMENT, **extra)
 
     def _call_a_person(self, ticket: Ticket, owner: str | None, reason: str, state: JobState, *,
-                       operators_only: bool) -> None:
+                       operators_only: bool, asked: DecisionRequest | None = None) -> None:
         """The outward half of a hold (`_hold`): the card says why, goes back to its owner and
-        into its column, and the panel raises the alarm."""
+        into its column, and the panel raises the alarm. A conflict's question (`asked`) comes
+        before the reason, with how it is answered: the reason is what was tried (#1303)."""
+        language = str(getattr(self.project, "language", "") or "")
+        head = (f"{question}\n\n{conflict_question.answers(language)}\n\n"
+                if (question := conflict_question.asked_by(asked)) else "")
         verb = self._say("job.verb.needs-refinement"
                          if state == JobState.NEEDS_REFINEMENT else "job.verb.on-hold")
         mention = f"@{owner} " if owner else ""
-        said = self._say("job.hold", mention=mention, verb=verb, reason=reason)
+        said = self._say("job.hold", mention=mention, verb=verb, reason=head + reason)
         if operators_only:
             said += "\n\n" + self._say("job.hold.operators-only")
         self._say_on_ticket(ticket.id, said)
@@ -6075,7 +6132,7 @@ class JobRunner:
                           str(exc)[:160])
         self._set_state(ticket, state, reason=reason)
         self._notify(self._say("job.needs-you", ticket=ticket.id, state=state.value,
-                               reason=reason), "action_required")
+                               reason=head + reason), "action_required")
 
     def _the_job_tries_again(self, reason: str, state: JobState, cause: str = "") -> bool:
         """Whether this hold is a service that did not answer, in a run whose job tries such a one
@@ -7279,6 +7336,7 @@ class JobRunner:
             return self._charged(result)
         return self._merge_it(ticket, ws, pr, base, branch, result, owner)
 
+    @conflict_record.closes
     def _onto_the_current_base(
         self, ticket: Ticket, ws: Workspace, pr: str, base: str, branch: str,
         result: RunResult, owner: str | None, *, watched: bool = False,
@@ -7451,6 +7509,31 @@ class JobRunner:
         paused.pr_url = pr
         return paused
 
+    def _the_question_about(self, ticket: Ticket, met: ConflictRecord,
+                            tried: str) -> DecisionRequest:
+        """What a person is asked about a conflict no step settled: never for git (#1303)."""
+        return conflict_question.asked(
+            ticket.id, met, str(getattr(self.project, "language", "") or ""), context=tried)
+
+    def _starts_over(self, passed: bool) -> bool:
+        """Whether this hold at the merge is followed by the card's second build and calls nobody
+        (#1303): the merge step `passed` what it had without settling it, the job does build again
+        by itself, and it may still spend a build."""
+        return (passed and getattr(self, "_may_start_over", False)
+                and not self._why_no_more_passes())
+
+    def _starts_over_with_its_merge_withdrawn(self, pr: str, passed: bool) -> tuple[bool, str]:
+        """Whether the card starts over, withdrawing the pull request's automatic merge first —
+        and the sentence to add to the hold when that could not be done. An armed merge would take
+        what the second build pushes, and a pre-flight stop before that build must not leave it
+        armed (#1303): so it is withdrawn where the second build is asked for, not only when it
+        starts."""
+        if not self._starts_over(passed):
+            return False, ""
+        if why := self._withdrew_the_merge(pr):
+            return False, f"\n\nPR {pr} {why}"
+        return True, ""
+
     def _a_conflict_gets_a_builder_pass(
         self, ticket: Ticket, owner: str | None, ws: Workspace, pr: str, base: str, branch: str,
         result: RunResult,
@@ -7463,7 +7546,8 @@ class JobRunner:
         a merge commit that passed them (the caller publishes it and has it read again), else the
         hold, with the tree put back where it was: nothing half merged is ever pushed. One pass:
         `_auto_merge` runs once and this has no loop. A WORKFLOW FILE IN CONFLICT GETS NONE."""
-        tried = ""
+        tried, passed = "", False
+        met = conflict_record.opened(self, "conflict")
 
         def hold(said: str, shown: str = "", *, put_back: bool = True,
                  declared: str | None = None) -> RunResult:
@@ -7473,11 +7557,13 @@ class JobRunner:
                 cause = declared
             if put_back and not merge_conflict.put_back(self.sandbox, ws, tip):
                 shown += " The workspace could not be put back as it was; nothing was pushed."
+            starts_over, why = self._starts_over_with_its_merge_withdrawn(pr, passed)
             return self._hold(
                 ticket, owner,
-                f"PR {pr} conflicts with {base} and cannot be auto-rebased — needs a human "
-                f"rebase\n\n{tried}{said}{shown}", JobState.ON_HOLD, branch=branch, pr_url=pr,
-                hold_cause=cause)
+                f"PR {pr} conflicts with {base} and cannot be auto-rebased — the factory did not "
+                f"settle it\n\n{tried}{said}{shown}{why}", JobState.ON_HOLD, branch=branch,
+                pr_url=pr, hold_cause=cause, starts_over=starts_over,
+                decision=self._the_question_about(ticket, met, tried + said + shown))
 
         tip = self._head(ws)
         if not tip:
@@ -7489,11 +7575,14 @@ class JobRunner:
         started = merge_conflict.start(self.sandbox, ws, base=base,
                                        remote_url=self.forge.push_remote(),
                                        as_the_bot=_as_the_bot(self.bot))
+        theirs = integration.what_was_merged(self, ws, tip, started)
+        met.files, met.cards = list(started.files), integration.cards(theirs, but=ticket.id)
         tried = (f"What was tried: the latest `{base}` merged into the branch for a builder pass"
                  " — ")
         if started.ok and (commands := derived_files.commands_for(
                 self.manifest.derived_files, started.files)):
             # ONLY DERIVED FILES: their commands settle it, with no model, before any pass is made
+            met.steps.append("derived")
             why = derived_files.settle(self, ticket, ws, tip, started, commands,
                                        timeout=_VALIDATION_TIMEOUT, result=result)
             ran = ", ".join(f"`{c}`" for c in commands)
@@ -7501,7 +7590,7 @@ class JobRunner:
                 self._emit(ticket, "pr", f"{base} advanced and conflicts with this change only in "
                            f"derived files, rebuilt by {ran} — the merge re-validated: "
                            + ", ".join(f"`{f}`" for f in started.files), url=pr)
-                ws.base_commit = started.base_sha
+                ws.base_commit, met.gates = started.base_sha, "green"
                 return None
             self._emit(ticket, "warning", f"the derived files in conflict were not settled by "
                        f"{ran}: {why}", url=pr)
@@ -7514,7 +7603,6 @@ class JobRunner:
                                            as_the_bot=_as_the_bot(self.bot))
         if not started.ok:
             return hold(f"that could not be done ({started.said}), and the branch is as it was.")
-        passed = False
         conflicted = ", ".join(f"`{f}`" for f in started.files)
         if started.files:
             mine = [f for f in started.files if f.startswith(f"{merge_conflict.WORKFLOWS}/")]
@@ -7531,12 +7619,13 @@ class JobRunner:
                 merge_conflict.put_back(self.sandbox, ws, tip)
                 raise
             self._set_state(ticket, JobState.REPAIRING)
+            met.steps.append("pass")
             try:
                 rep = self._repair(
                     ws, self._build_context(ticket, ws).model_copy(
                         update={"pass_role": "integrator"}),
                     _conflict_brief(started.files, base, integration.the_other_side(
-                        self, ws, tip, started, base)))
+                        self, ws, theirs, started, base)))
             except Exception:
                 merge_conflict.put_back(self.sandbox, ws, tip)  # then the job fails as it would
                 raise
@@ -7560,8 +7649,11 @@ class JobRunner:
         if passed:
             result.agent_passes.append(PassAccount(
                 kind="conflict repair", words=_pass_words(rep), head=self._head(ws)))
+        else:
+            met.steps.append("merge")
         self._set_state(ticket, JobState.VALIDATING)
         _, result.validations = self._validate(ws, ticket)
+        met.gates = "green" if _all_passed(result.validations) else "red"
         if not _all_passed(result.validations):
             absent = _never_ran(result.validations)
             shown = _failing_gates_said(result.validations, self._in_the_gates_reach())
@@ -7587,8 +7679,9 @@ class JobRunner:
         only what the commit drops, one the new base has too (#1143), the effort budget and the cost
         ceiling. None when the gates are green after it (the caller publishes it and has it read
         again), else the hold, with the gates that failed and whether a pass was made."""
-        said = ""
-        made = False
+        said, made, used = "", False, False
+        met = conflict_record.opened(self, "red")
+        met.gates = "red"
         validations = result.validations
         limit = self._why_no_more_passes()
         if _never_ran(validations):
@@ -7596,6 +7689,7 @@ class JobRunner:
         elif result.repair_attempts >= self.manifest.repair_max_attempts:
             said = (f"no repair pass was made: the job is at its pass limit (its "
                     f"{self.manifest.repair_max_attempts} repair attempt(s) are used)")
+            used = True
         elif limit:
             said = f"no repair pass was made: {limit}"
         elif self._failures_read_only_dropped_paths(ws, validations):
@@ -7609,9 +7703,10 @@ class JobRunner:
             said = f"no repair pass was made: these tests fail on `{base}` too"
         else:
             self._unless_stopped("repair after a rebase")
+            met.steps.append("repair")
             result.repair_attempts += 1
             attempts = result.repair_attempts
-            made = True
+            made, used = True, True
             self._set_state(ticket, JobState.REPAIRING)
             rep = self._repair(ws, self._build_context(ticket, ws),
                                _gates_brief(validations, compared))
@@ -7641,25 +7736,31 @@ class JobRunner:
             _, result.validations = self._validate(ws, ticket)
             validations = result.validations
             if _all_passed(validations):
-                ws.base_commit = onto.under  # the change is now this branch against the new base
+                # the change is now this branch against the new base
+                ws.base_commit, met.gates = onto.under, "green"
                 return None
             said = ("one repair pass was made, and "
                     + _never_ran_reason(validations, repaired=True)
                     if _never_ran(validations)
                     else "one repair pass was made and the gates still fail")
+            used = True
         absent = _never_ran_reason(validations, repaired=made)
         red = _failing_gates(validations)
         gates = ", ".join(f"`{v.name}`" for v in red[:_GATES_NAMED])
         more = f" and {len(red) - _GATES_NAMED} more" if len(red) > _GATES_NAMED else ""
         shown = "" if not red else _failing_gates_said(
             validations, self._in_the_gates_reach())
+        tried = f"{said}:\n\n" + _failing_gates_said(validations, self._in_the_gates_reach())
+        starts_over, why = self._starts_over_with_its_merge_withdrawn(pr, used)
         return self._hold(
             ticket, owner,
             f"PR {pr} rebased onto {base} but validations then failed — needs a human"
             + (f": {gates}{more}" if gates else "")
-            + f"\n\n{said}:" + (f"\n\n{shown}" if shown else ""),
+            + f"\n\n{said}:" + (f"\n\n{shown}" if shown else "") + why,
             JobState.ON_HOLD, branch=branch, pr_url=pr,
-            hold_cause=PROJECT if absent else _cause_at_the_merge(said))
+            hold_cause=PROJECT if absent else _cause_at_the_merge(said),
+            starts_over=starts_over,
+            decision=self._the_question_about(ticket, met, tried))
 
     def _decided_again(
         self, ticket: Ticket, owner: str | None, ws: Workspace, pr: str, base: str, branch: str,
@@ -7744,7 +7845,9 @@ class JobRunner:
             JobState.ON_HOLD, branch=branch, pr_url=pr, validations=result.validations,
             review=result.review, added_suppressions=result.added_suppressions,
             suppression_details=result.suppression_details,
-            checks_loosened=result.checks_loosened, hold_cause=_cause_at_the_merge(unread))
+            checks_loosened=result.checks_loosened, hold_cause=_cause_at_the_merge(unread),
+            # what the new reading refused is the resolution's; what no reading said is nobody's
+            starts_over=self._starts_over(bool(written) and not unread))
 
     def _over_cost_ceiling(self, cost: float) -> bool:
         """True once cumulative agent spend passes the manifest ceiling (ADR-0002) — the

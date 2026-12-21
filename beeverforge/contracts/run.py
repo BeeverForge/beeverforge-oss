@@ -70,6 +70,28 @@ class AgentRunResult(BaseModel):
     missed_results: int = 0
 
 
+class ConflictRecord(BaseModel):
+    """One time the merge step met a change that did not fit its base (#1303): what it tried and
+    how it ended (`orchestrator/conflict_record.py`)."""
+
+    #: "conflict": the same lines; "red": a clean rebase whose gates then failed
+    kind: str = "conflict"
+    files: list[str] = Field(default_factory=list)
+    #: the cards whose change was merged to the base in those files, where a commit names its card
+    cards: list[str] = Field(default_factory=list)
+    #: what was tried, in order: "derived" (the files' own command), "pass" (the integrator's),
+    #: "repair" (a red gate's), "merge" (git alone)
+    steps: list[str] = Field(default_factory=list)
+    #: the gates on the result: "green", "red", or "not run"
+    gates: str = "not run"
+    #: the step that settled it, or what came after: "again" (the card is built again), "stopped"
+    #: (a usage limit; it is taken up again), "person" (one was asked), or "failed" (the step
+    #: raised, and the job ended or held as it would have)
+    ended: str = ""
+    cost_usd: float | None = None
+    seconds: float = 0.0
+
+
 class AgentRunMetric(BaseModel):
     """The cost/effort of ONE agent invocation within a job — the per-model / per-harness detail
     the orchestrator collects so the telemetry sink can persist spend by dimension. Kept in the
@@ -449,6 +471,8 @@ class RunResult(BaseModel):
     # ran, each tagged with model/harness/role/cost/turns/tokens. The workflow persists these on
     # completion so the cost dashboard can slice by model and harness. Empty for pre-telemetry jobs.
     agent_runs: list[AgentRunMetric] = Field(default_factory=list)
+    #: each conflict with the base this attempt met, and how it ended (#1303)
+    conflicts: list[ConflictRecord] = Field(default_factory=list)
     # WHICH A/B ARM this attempt ran in (ADR-0017's gate). Deliberately records what the agent
     # actually SAW, not what was configured:
     #   ""            — pre-instrumentation run (unknown; excluded from the comparison)
@@ -636,6 +660,14 @@ class RunResult(BaseModel):
     #: findings are and never suggests `skip` for it. Empty on every other hold, and on every
     #: result recorded before this field.
     declared_checks: list[str] = Field(default_factory=list)
+    #: THE MERGE STEP'S PASSES DID NOT SETTLE IT, and the job was asked to build the card again from
+    #: the current base before a person is called (#1303): nobody was called about this hold. False
+    #: on every other, and on one whose job was not asked (`JobRunner.run(may_start_over=…)`).
+    starts_over: bool = False
+    #: THIS PULL REQUEST WAS ALREADY OPEN AND NO DECISION WAS READ OF THIS ATTEMPT (#1303): the
+    #: run found it open and handed it back without a gate or a review (`_already_delivered`), so
+    #: `decision_inputs` answers nothing and nothing may merge on it by itself.
+    no_decision: bool = False
     # the manifest's declared environments (e.g. ["staging","prod"]) — lets the workflow
     # decide POST-PR promotion from the project's CONFIG, not a start-time flag (A2)
     environments: list[str] = Field(default_factory=list)
@@ -729,7 +761,11 @@ class RunResult(BaseModel):
         the look, and the tests named for its criteria, which are looked for again at the head the
         re-review reads. A re-review is handed these, so the decision it asks again on its new
         verdict is `should_auto_merge` with every input the first one had. The gates' logs are left
-        out."""
+        out. A result no decision was made on — an open pull request handed back without its gates,
+        as `_already_delivered` hands one back — answers no inputs at all: nothing read is not the
+        same fact as everything clean."""
+        if self.no_decision:
+            return {}
         return self.model_dump(mode="json", include={
             "ticket_id": True, "added_suppressions": True, "checks_loosened": True,
             "touched_components": True,

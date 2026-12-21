@@ -36,7 +36,7 @@ MUTATIONS = [
      "self._refused_merge = None\n"),
 
     ("the watch merges a head the pass did not say it read", WATCH,
-     " = auto and rep.auto_merge, False\n", " = auto, False\n"),
+     " = merges and rep.auto_merge, False\n", " = merges, False\n"),
 
     ("a head pushed before the limit is read by nobody", WATCH,
      "                        if rep.code_changed and rep.review is None:\n",
@@ -104,11 +104,11 @@ MUTATIONS = [
      "            self._bounds = (deadline, attempts, pause_resumes, rebases, 0)\n"),
 
     ("the watch merges a head pushed by a pass whose worker went", WATCH,
-     "                self._merged_by_the_machine, result.auto_merge = auto, False\n", ""),
+     "                self._merged_by_the_machine, result.auto_merge = merges, False\n", ""),
 
     ("a pass made again leaves the merge to a person", WATCH,
-     "        auto = bool(result.auto_merge) or self._merged_by_the_machine\n",
-     "        auto = bool(result.auto_merge)\n"),
+     "        merges = bool(result.auto_merge) or self._merged_by_the_machine\n",
+     "        merges = bool(result.auto_merge)\n"),
 
     ("a pass whose agent still runs fails the step", PASS,
      "    except AgentStillRunning as exc:", "    except ZeroDivisionError as exc:"),

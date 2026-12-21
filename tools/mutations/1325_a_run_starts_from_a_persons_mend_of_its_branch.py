@@ -41,20 +41,22 @@ MUTATIONS = [
 
     # ── 2. when it is no mend ──────────────────────────────────────────────────────────────────
     ("a branch whose pull request merged is a mend", MACHINE,
-     "if pr is None or self.forge.pr_merged(pr=pr):",
-     "if False:"),
+     "                if self.forge.pr_merged(pr=pr):\n",
+     "                if False:\n"),
 
     ("a pull request that cannot be read is taken for one that did not merge", MACHINE,
-     "if pr is None or self.forge.pr_merged(pr=pr):",
-     "if self.forge.pr_merged(pr=pr):"),
+     "                if pr is None:\n"
+     "                    log.info(\"BEEVERFORGE_MEND_UNREAD %s on %s: its pull request could not be \"\n",
+     "                if False:\n"
+     "                    log.info(\"BEEVERFORGE_MEND_UNREAD %s on %s: its pull request could not be \"\n"),
 
     ("the factory's own tip is a person's mend", MEND,
      "        if _is_the_bot(an, ae, bot) and _is_the_bot(cn, ce, bot):\n            break\n",
      ""),
 
     ("a branch with nothing past the factory's last commit is a mend of no commits", MEND,
-     "    return Mend(tip=tip, commits=tuple(theirs)) if theirs else None",
-     "    return Mend(tip=tip, commits=tuple(theirs))"),
+     "    return Read(known=True, mend=Mend(tip=tip, commits=tuple(theirs)) if theirs else None)",
+     "    return Read(known=True, mend=Mend(tip=tip, commits=tuple(theirs)))"),
 
     # ── 3. what the builder is told ────────────────────────────────────────────────────────────
     ("the commits' words may carry control characters and line breaks into the brief", MEND,
