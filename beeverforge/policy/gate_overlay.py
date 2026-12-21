@@ -45,6 +45,7 @@ from typing import Any
 
 from yaml import YAMLError
 
+from beeverforge import environ
 from beeverforge.contracts.manifest import DEPLOYMENT_ROLE_PREFIX
 from beeverforge.util import yaml_io
 
@@ -491,8 +492,8 @@ def _refused_state(code: str, text: str, remedy: str = "") -> OverlayState:
 
 @lru_cache(maxsize=1)
 def state() -> OverlayState:
-    reference = (os.environ.get(ENV_VAR) or "").strip()
-    kind = (os.environ.get(KIND_VAR) or "").strip().lower()
+    reference = environ.deployment_setting(ENV_VAR)
+    kind = environ.deployment_setting(KIND_VAR).lower()
     if not reference:
         return OverlayState()
     try:

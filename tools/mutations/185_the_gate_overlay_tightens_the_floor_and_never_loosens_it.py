@@ -79,4 +79,11 @@ MUTATIONS = [
      _DOCTOR,
      '    if answer.status == "refused":\n',
      "    if False:\n"),
+    ("the gate overlay reads the process environment from a kernel module",
+     _OVERLAY,
+     "    reference = environ.deployment_setting(ENV_VAR)\n"
+     "    kind = environ.deployment_setting(KIND_VAR).lower()\n",
+     '    reference = (os.environ.get(ENV_VAR) or "").strip()\n'
+     '    kind = (os.environ.get(KIND_VAR) or "").strip().lower()\n',
+     "tests/test_kernel_names_no_vendor.py::test_the_kernel_reads_no_environment"),
 ]

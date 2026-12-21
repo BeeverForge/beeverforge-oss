@@ -23,6 +23,9 @@ from beeverforge.contracts import Component, Manifest
 from beeverforge.orchestrator.validation import applicable_validations, as_gate
 from beeverforge.policy import gate_overlay, presets, protected
 from beeverforge.policy.conformance import _effective_validation, inherited_floor_roles
+from tests import the_git_bed
+
+git_bed = the_git_bed.git_bed
 
 ENV = gate_overlay.ENV_VAR
 KIND = gate_overlay.KIND_VAR
@@ -297,14 +300,12 @@ def test_an_unknown_kind_refuses_naming_the_installed_kinds(monkeypatch, tmp_pat
         gate_overlay.build_overlay("ftp")
 
 
-def test_a_checkout_directory_stamps_the_short_commit_beside_the_digest(monkeypatch, tmp_path):
+def test_a_checkout_directory_stamps_the_short_commit_beside_the_digest(monkeypatch, tmp_path,
+                                                                        git_bed):
     import subprocess
 
-    root = _write_overlay(tmp_path / "overlay", "protected_paths: ['infra/**']\n")
-    subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True)
-    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
-    subprocess.run(["git", "-C", str(root), "-c", "user.email=t@t", "-c", "user.name=t",
-                    "commit", "-qm", "overlay"], check=True)
+    source = _write_overlay(tmp_path / "overlay-source", "protected_paths: ['infra/**']\n")
+    root = the_git_bed.a_served_tree(git_bed, source, tmp_path / "overlay")
     head = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"],
                           capture_output=True, text=True, check=True).stdout.strip()
     _use(monkeypatch, root)
