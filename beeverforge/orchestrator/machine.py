@@ -7225,8 +7225,21 @@ class JobRunner:
             held = self._onto_the_current_base(ticket, ws, pr, base, branch, result, owner)
         except AgentStillRunning as exc:  # and its pull request stays as the review read it (#455)
             held = self._beside_a_running_agent(ticket, owner, ws, branch, exc, pr_url=pr)
-        return held if held is not None else self._merge_it(
-            ticket, ws, pr, base, branch, result, owner)
+        if held is not None:
+            return held
+        if not should_auto_merge(self.manifest, result, profile=getattr(self, "_profile", None)):
+            # THE POLICY IS ASKED AGAIN ON THE MANIFEST OF NOW (#574): a job parked on red gates
+            # carries the result that passed the policy when its pull request opened, so a
+            # project that switched `merge_policy` to `human` (or changed its profile or review
+            # rule) must not have its resumed job merge by itself.
+            self._emit(ticket, "note", f"▶ {pr} is on the {base} of now; the merge is left to a "
+                       f"person", url=pr)
+            self._unless_stopped("request_reviewers")
+            self.forge.request_reviewers(pr=pr, reviewers=self.manifest.reviewers)
+            result.state, result.auto_merge = JobState.PR_OPEN, False
+            self._set_state(ticket, JobState.PR_OPEN, needs_person=True)
+            return self._charged(result)
+        return self._merge_it(ticket, ws, pr, base, branch, result, owner)
 
     def _onto_the_current_base(
         self, ticket: Ticket, ws: Workspace, pr: str, base: str, branch: str,
@@ -7376,7 +7389,7 @@ class JobRunner:
         if self._over_effort():
             return (f"the job is at its pass limit (effort budget exhausted, "
                     f"{getattr(self, '_turns', 0)}/{self.manifest.effort_budget_turns} turns)")
-        cost = self._reported_cost() or 0.0
+        cost = _the_ticket_cost(self) or 0.0
         if self._over_cost_ceiling(cost):
             return (f"the job is at its pass limit (cost ceiling reached, ${cost:.2f} > "
                     f"${self.manifest.max_cost_usd:.2f})")

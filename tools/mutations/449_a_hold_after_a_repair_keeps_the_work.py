@@ -91,4 +91,10 @@ MUTATIONS = [
      "                kept=(None, _THE_PULL_REQUEST_IS_AS_IT_WAS) if pr else None)\n",
      "                kept=None)\n",
      "tests/test_what_a_pass_writes_at_the_merge_is_read_before_it_merges.py"),
+
+    ("a new keep call in machine.py has no mutation row of its own", MACHINE,
+     "    def _park_on_a_red_gate(",
+     "    def _another_keep(self) -> None:\n"
+     "        self._kept_for_a_hold(None, None, \"\", None)\n\n"
+     "    def _park_on_a_red_gate("),
 ]

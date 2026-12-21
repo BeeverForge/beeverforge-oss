@@ -66,18 +66,20 @@ class _Reviewer(spine.FakeReviewer):
 
 
 class _Job:
-    def __init__(self, repo, tmp_path, *, repair_max_attempts: int = 0) -> None:
+    def __init__(self, repo, tmp_path, *, repair_max_attempts: int = 0,
+                 merge_policy: str = "auto", max_cost_usd: float | None = None) -> None:
         self.repo, self.origin = repo, tmp_path / "origin.git"
         self.gates = tmp_path / "gate-runs"
         self.forge, self.agent, self.reviewer = _Forge(), _Agent(), _Reviewer()
+        self.merge_policy, self.max_cost_usd = merge_policy, max_cost_usd
         self.tracker = spine.FakeTracker(Ticket(
             id="#9", title="feature", objective="add a feature", repo="o/app",
             acceptance_criteria=[AcceptanceCriterion(text="the feature exists")]))
         self.make = lambda: spine._runner(
             repo, self.tracker,
             Manifest(validate={"test": f"echo ran >> {self.gates}; {GATE}", "security": "true"},
-                     merge_policy="auto", review_mode="advisory",
-                     repair_max_attempts=repair_max_attempts),
+                     merge_policy=self.merge_policy, review_mode="advisory",
+                     repair_max_attempts=repair_max_attempts, max_cost_usd=self.max_cost_usd),
             tmp_path, agent=self.agent, reviewer=self.reviewer, forge=self.forge)
 
     def ran(self) -> int:
@@ -169,6 +171,43 @@ def test_a_resume_that_repairs_again_keeps_the_repair_it_already_paid_for(repo, 
     assert third.total_cost_usd is None and third.agent_runs == []
     assert third.finished.spent_usd == pytest.approx(0.05)
     assert third.finished.result.repair_attempts == 2
+
+
+def test_the_merge_policy_of_now_decides_again_on_a_resume(repo, tmp_path):
+    """A project that switched to a person's merge while the job was parked is obeyed."""
+    job, parked = _parked(repo, tmp_path)
+    job.base(broken=None)
+    job.merge_policy = "human"
+    before = job.ran()
+
+    done = job.resume(parked)
+
+    assert job.ran() == before + 1, "the resume ran no gate"
+    assert job.forge.merge_calls == 0, "the resume merged under a person's merge policy"
+    assert done.state is JobState.PR_OPEN and done.pr_url == PR and not done.auto_merge
+    assert done.finished is None
+    assert (job.agent.passes, job.reviewer.reviews) == (1, 1), "the card was paid for twice"
+
+
+def test_the_cost_ceiling_counts_what_the_earlier_attempt_spent(repo, tmp_path):
+    """A resume cannot buy another repair once the ticket it continues is over its ceiling."""
+    job = _Job(repo, tmp_path, repair_max_attempts=2, max_cost_usd=0.015)
+    opens = job.forge.open_pr
+
+    def the_base_moves_meanwhile(**asked):
+        job.base(broken="x")
+        return opens(**asked)
+
+    job.forge.open_pr = the_base_moves_meanwhile
+    first = job.make().run("#9")
+    assert first.state is JobState.ON_HOLD and job.agent.repairs == 1
+    assert first.finished.spent_usd == pytest.approx(0.03)
+
+    again = job.resume(first)
+
+    assert again.state is JobState.ON_HOLD and job.agent.repairs == 1
+    assert "cost ceiling reached" in again.note, again.note
+    assert again.finished.spent_usd == pytest.approx(0.03)
 
 
 def _somebody_pushes(job, tmp_path, **files: str) -> None:

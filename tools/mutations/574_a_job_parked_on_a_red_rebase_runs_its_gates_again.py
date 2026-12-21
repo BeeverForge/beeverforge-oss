@@ -95,4 +95,11 @@ MUTATIONS = [
      MACHINE,
      "            spent_usd=_the_ticket_cost(self),\n",
      "            spent_usd=None,\n"),
+    ("a merge policy switched to a person's while parked is not asked again on resume", MACHINE,
+     "        if not should_auto_merge(self.manifest, result, "
+     "profile=getattr(self, \"_profile\", None)):\n",
+     "        if False:\n"),
+    ("the cost ceiling on a resume forgets what the earlier attempt spent", MACHINE,
+     "        cost = _the_ticket_cost(self) or 0.0\n",
+     "        cost = self._reported_cost() or 0.0\n"),
 ]
