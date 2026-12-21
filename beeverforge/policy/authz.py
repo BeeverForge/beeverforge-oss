@@ -31,7 +31,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from dataclasses import dataclass
 
 from beeverforge.identity.base import Subject
@@ -100,15 +99,16 @@ def _project_roles(project, subject: Subject) -> set[str]:
     return roles
 
 
-def _host_approver_roles(subject: Subject) -> set[str]:
+def _host_approver_roles(subject: Subject, env=None) -> set[str]:
     names = _names(subject)
     if not names:
         return set()
     roles: set[str] = set()
-    raw = str(os.environ.get(PROD_APPROVERS_ENV, "") or "")
+    source = env if env is not None else {}
+    raw = str(source.get(PROD_APPROVERS_ENV, "") or "")
     if any(name.strip() in names for name in raw.split(",") if name.strip()):
         roles.add(APPROVER)
-    stored = str(os.environ.get(APPROVERS_ENV, "") or "").strip()
+    stored = str(source.get(APPROVERS_ENV, "") or "").strip()
     if stored:
         try:
             parsed = json.loads(stored)
@@ -119,20 +119,17 @@ def _host_approver_roles(subject: Subject) -> set[str]:
     return roles
 
 
-def roles_of(subject: Subject | None, project=None) -> frozenset[str]:
+def roles_of(subject: Subject | None, project=None, *, env=None) -> frozenset[str]:
     """Every role `subject` holds here; never raises, an empty set means nobody."""
     if subject is None:
         return frozenset()
     roles: set[str] = set(getattr(subject, "roles", ()) or ())
     for group in tuple(getattr(subject, "groups", ()) or ()):
         roles.update(roles_from_group(group))
-    via = str(getattr(subject, "via", "") or "")
-    if via == "cli" or (via == "internal" and str(getattr(subject, "id", "")) == "system"):
-        roles.update(ROLES)
     try:
         if project is not None:
             roles.update(_project_roles(project, subject))
-        roles.update(_host_approver_roles(subject))
+        roles.update(_host_approver_roles(subject, env))
     except Exception as exc:  # noqa: BLE001
         log.warning("BEEVERFORGE_AUTHZ_GRANTS_UNREAD a grant source could not be read (%s); "
                     "granting nothing from it", type(exc).__name__)
@@ -167,7 +164,7 @@ def _denied_role(subject, role: str, name: str) -> Decision:
 
 
 def may(subject: Subject, *, action=None, project=None, scope: str | None = None,
-        on=None) -> Decision:
+        on=None, env=None) -> Decision:
     if action is not None:
         role = str(getattr(action, "role", "") or "")
         wanted = str(getattr(action, "scope", "") or FLOOR)
@@ -181,7 +178,7 @@ def may(subject: Subject, *, action=None, project=None, scope: str | None = None
             return Decision(False, f"unknown authorization role {role!r}")
         if wanted == PRODUCT and _product_off(project):
             return Decision(False, "the product role is not enabled on this project")
-        held = roles_of(subject, project)
+        held = roles_of(subject, project, env=env)
         if any(satisfies(h, role) and wanted in ROLE_AREAS.get(h, ()) for h in held):
             return Decision(True)
         return _denied_role(subject, role, str(getattr(action, "name", "this action")))
@@ -192,7 +189,7 @@ def may(subject: Subject, *, action=None, project=None, scope: str | None = None
         return Decision(False, f"unknown authorization scope {wanted!r}")
     if wanted == PRODUCT and _product_off(project):
         return Decision(False, "the product role is not enabled on this project")
-    held = roles_of(subject, project)
+    held = roles_of(subject, project, env=env)
     needed = PRODUCT_OWNER if wanted == PRODUCT else OPERATOR
     if any(satisfies(role, needed) and wanted in ROLE_AREAS.get(role, ()) for role in held):
         return Decision(True)
@@ -202,5 +199,5 @@ def may(subject: Subject, *, action=None, project=None, scope: str | None = None
     return Decision(False, f"{who} is not on this project's {wanted} allowlist")
 
 
-def is_admin(subject: Subject, project, *, scope: str | None = None) -> bool:
-    return bool(may(subject, project=project, scope=FLOOR if scope is None else scope))
+def is_admin(subject: Subject, project, *, scope: str | None = None, env=None) -> bool:
+    return bool(may(subject, project=project, scope=FLOOR if scope is None else scope, env=env))

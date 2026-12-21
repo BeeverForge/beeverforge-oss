@@ -122,18 +122,17 @@ def test_a_card_already_closed_answers_409_with_the_modules_sentence(
 
 def test_a_promotion_the_person_may_not_make_answers_403_not_500(
         client, deployment, tracker, board):  # noqa: F811 — the imported fixtures
-    """Criterion 1, second instance: `product_promote` leaves `may_act` to `ProductModule.promote`,
-    whose "not yours" came back as a one-result list the row rendered as FAILED — measured on
-    620bb577, a product-scoped stranger's promote answered HTTP 500 / `failed`."""
-    from beeverforge.product.module import unauthorized_message
-
+    """Criterion 1, second instance: `product_promote` is a product-owner row, so the policy
+    refuses a product-scoped stranger before the row runs — 403 `denied`, naming the role, never
+    HTTP 500 / `failed` as it answered on 620bb577."""
     ref = _opened_by_product(tracker, board)
     r = _post(client, "product_promote", who=STRANGER, numbers=ref, yes=True)
 
     said = r.json()
     assert (r.status_code, said["code"]) == (403, "denied"), (r.status_code, said)
-    assert said["message"] == unauthorized_message(deployment), said
-    assert said["data"]["refusal"] == "not_yours", said
+    assert said["data"]["reason"] == "not_role", said
+    assert said["data"]["role"] == "product-owner" and "product-owner" in said["message"], said
+    assert "product_promote" in said["message"], said
 
 
 def test_a_promotion_of_a_card_outside_the_projects_slice_answers_409_with_the_modules_sentence(
@@ -183,17 +182,17 @@ def test_a_reorder_of_a_card_outside_the_projects_slice_answers_409_with_the_mod
 
 def test_a_reorder_the_person_may_not_make_answers_403_not_500(
         client, deployment, tracker, board):  # noqa: F811 — the imported fixtures
-    """Criterion 1, second instance: `product_reorder` rendered `ProductModule.reorder`'s "not
-    yours" as FAILED — measured on 620bb577, HTTP 500 / `failed` for a product-scoped stranger."""
-    from beeverforge.product.module import unauthorized_message
-
+    """Criterion 1, second instance: `product_reorder` is a product-owner row, so the policy
+    refuses a product-scoped stranger before the row runs — 403 `denied`, naming the role, never
+    HTTP 500 / `failed` as it answered on 620bb577."""
     first, second = _opened_by_product(tracker, board), _opened_by_product(tracker, board)
     r = _post(client, "product_reorder", who=STRANGER, numbers=f"{second},{first}", yes=True)
 
     said = r.json()
     assert (r.status_code, said["code"]) == (403, "denied"), (r.status_code, said)
-    assert said["message"] == unauthorized_message(deployment), said
-    assert said["data"]["refusal"] == "not_yours", said
+    assert said["data"]["reason"] == "not_role", said
+    assert said["data"]["role"] == "product-owner" and "product-owner" in said["message"], said
+    assert "product_reorder" in said["message"], said
 
 
 def test_a_breakdown_whose_every_front_was_refused_answers_that_refusal(

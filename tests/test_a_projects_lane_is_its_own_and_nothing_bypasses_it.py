@@ -267,7 +267,7 @@ async def test_a_forced_start_that_needed_no_force_says_nothing_of_it(start, cap
 
 async def test_someone_who_is_no_admin_of_the_product_cannot_force(start, monkeypatch):
     client = start(["beeverforge-tar-56"])
-    nobody = actions.Actor(id="U9", via="slack", admin=True)
+    nobody = actions.Actor(id="U9", via="slack", admin=True, roles=frozenset({"admin"}))
     monkeypatch.setattr("beeverforge.product.module.may_act", lambda *a, **k: False)
 
     out = await _start("58", by=nobody, force="yes")

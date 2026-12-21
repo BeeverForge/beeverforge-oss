@@ -45,6 +45,7 @@ import asyncio
 import hashlib
 import inspect
 import logging
+import os
 import re
 from collections.abc import Callable
 from dataclasses import replace
@@ -454,11 +455,12 @@ async def perform(name: str, /, *, by: Actor, **params: object) -> Outcome:
 
         subject = _policy_subject(by)
         project_grants = _policy_project(params.get("project"))
-        decision = authz.may(subject, action=found, project=project_grants)
+        decision = authz.may(subject, action=found, project=project_grants, env=os.environ)
         if not decision.allowed:
             log.warning("DENIED %s by %s (%s)", key, by, _loggable(key, params))
             return refused(DENIED, decision.why, reason=NOT_ROLE, role=found.role)
-        by = replace(by, roles=frozenset(authz.roles_of(subject, project_grants)))
+        by = replace(by, roles=frozenset(authz.roles_of(subject, project_grants,
+                                                         env=os.environ)))
 
         # WHO FIRST, THEN WHAT THE PROJECT IS (#992): a row that needs the code is refused, by name
         # and before it runs, on a project whose product started before its code — a refusal

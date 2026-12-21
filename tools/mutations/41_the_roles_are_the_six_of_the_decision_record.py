@@ -47,7 +47,7 @@ MUTATIONS = [
      '        typer.echo(f"{entry.name:<30}{entry.role[:0]:<14}{takes:<44}{entry.summary}{mark}")',
      TEST + "::test_the_catalogue_and_the_command_line_list_each_rows_role"),
     ("whoami lists no roles", APP,
-     '            "roles": sorted(authz.roles_of(subject)),',
+     '            "roles": sorted(authz.roles_of(subject, env=os.environ)),',
      '            "roles": [],',
      TEST + "::test_whoami_lists_the_roles_of_the_credential_asking"),
 ]

@@ -561,7 +561,8 @@ def test_the_explicit_door_refuses_somebody_who_may_not_act_BEFORE_any_engine(
     mod, _h, _t = _module(origin, monkeypatch)
     _through_the_catalog(mod, monkeypatch)
     assert mod.accept(OBSERVED_N, actor=ADMIN).ok
-    outsider = Actor(id="U0RANDOM", display="Somebody", via="api", admin=True)
+    outsider = Actor(id="U0RANDOM", display="Somebody", via="api", admin=True,
+                     roles=frozenset({"admin"}))
 
     out = asyncio.run(catalog._product_break_down(project="books", number=str(OBSERVED_N),
                                                   by=outsider, yes=True))

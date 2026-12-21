@@ -898,7 +898,8 @@ def test_an_admin_on_the_products_list_forces_an_unchanged_card_through_the_real
     _refined(deployment, ref)
 
     with caplog.at_level(logging.WARNING, logger="beeverforge.endings"):
-        out = _start(ref, by=actions.Actor(id=who[0], via=who[1], admin=True), force="yes")
+        out = _start(ref, by=actions.Actor(id=who[0], via=who[1], admin=True,
+                                    roles=frozenset({"admin"})), force="yes")
 
     assert out.ok, out.message
     assert out.data["forced_unchanged"] is True
@@ -918,7 +919,8 @@ def test_somebody_off_the_products_list_is_refused_the_force_through_the_real_ch
     ref = _queued(deployment)
     _refined(deployment, ref)
 
-    out = _start(ref, by=actions.Actor(id=who[0], via=who[1], admin=True), force="yes")
+    out = _start(ref, by=actions.Actor(id=who[0], via=who[1], admin=True,
+                                    roles=frozenset({"admin"})), force="yes")
 
     assert out.code == actions.DENIED and engine.launched == []
 
@@ -932,7 +934,8 @@ def test_a_project_with_no_product_admins_lets_nobody_but_the_command_line_force
     ref = _queued(deployment)
     _refined(deployment, ref)
 
-    out = _start(ref, by=actions.Actor(id=ADMIN, via="panel", admin=True), force="yes")
+    out = _start(ref, by=actions.Actor(id=ADMIN, via="panel", admin=True,
+                                    roles=frozenset({"admin"})), force="yes")
 
     assert out.code == actions.DENIED and engine.launched == []
 

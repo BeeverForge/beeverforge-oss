@@ -1333,13 +1333,13 @@ def _actor_of(connection, subject, *, label: str = "", credential: str = "") -> 
     from beeverforge.policy.vocabulary import ADMIN, ROLES
 
     known = getattr(subject, "known", False)
-    roles = authz.roles_of(subject)
+    roles = authz.roles_of(subject, env=os.environ)
     if not roles and not known:
         subject = type(subject)(id="", display=subject.display or subject.id or "panel",
                                 via=subject.via,
                                 groups=tuple(getattr(subject, "groups", ()) or ()),
                                 roles=tuple(ROLES))
-        roles = authz.roles_of(subject)
+        roles = authz.roles_of(subject, env=os.environ)
     scopes = _scopes_of(subject)
     admin = any(authz.satisfies(role, ADMIN) for role in roles)
     return actions.Actor(id=(subject.id or "") if known else "",
@@ -1389,7 +1389,7 @@ def _scopes_of(subject) -> frozenset[str] | None:
     from beeverforge.policy import authz
     from beeverforge.policy.vocabulary import areas_of
 
-    roles = authz.roles_of(subject)
+    roles = authz.roles_of(subject, env=os.environ)
     if roles:
         areas = areas_of(roles)
         return None if set(actions.SCOPES) <= set(areas) else (frozenset(areas) or None)
@@ -4403,7 +4403,7 @@ def whoami(request: Request) -> dict:
     return {"id": subject.id, "display": subject.display or subject.id or "",
             "known": subject.known,
             "scopes": sorted(scopes) if scopes is not None else None,
-            "roles": sorted(authz.roles_of(subject)),
+            "roles": sorted(authz.roles_of(subject, env=os.environ)),
             # WHERE TO END THIS SESSION, when the deployment has a login to end (#33). Null on a
             # token deployment: there is nothing to sign out of, and a page must not draw a door.
             "logout": _sso.LOGOUT_PATH

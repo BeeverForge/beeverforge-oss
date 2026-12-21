@@ -43,7 +43,7 @@ async def test_perform_asks_the_policy_for_every_catalogued_action(name, monkeyp
             return actions.done("ran")
         return run
 
-    def policy(subject, *, action=None, project=None, scope=None, on=None):
+    def policy(subject, *, action=None, project=None, scope=None, on=None, env=None):
         asked.append(getattr(action, "name", ""))
         return authz.Decision(False, "policy said no")
 
@@ -98,7 +98,7 @@ def test_every_transport_that_builds_an_actor_is_held_to_the_policy(monkeypatch)
             return actions.done("ran")
         return run
 
-    def policy(subject, *, action=None, project=None, scope=None, on=None):
+    def policy(subject, *, action=None, project=None, scope=None, on=None, env=None):
         asked.append(subject)
         return authz.Decision(False, "policy said no")
 

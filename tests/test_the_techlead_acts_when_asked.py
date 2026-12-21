@@ -476,7 +476,7 @@ async def test_the_yes_to_a_staged_merge_goes_through_run_staged_with_the_yes_sa
 
 # -- review of #1084, third round: the list that refused is the list named --------------------------
 
-def _a_project_with_two_lists(product=("carla",), project=("ana", "bruno")):
+def _a_project_with_two_lists(product=("carla",), project=("ana", "bruno"), enabled=True):
     """`ana` and `bruno` may make the Tech Lead act; `carla` alone approves for the product."""
     from beeverforge.contracts.product import ProductConfig
     from beeverforge.contracts.project import Project
@@ -484,7 +484,7 @@ def _a_project_with_two_lists(product=("carla",), project=("ana", "bruno")):
     return Project(name="podbeam", repo_path="/t", language="en", channel_id="C0OPS",
                    admins=list(project),
                    product=ProductConfig(docs_repo="a/b", channel_id="C0PROD", agent_name="Nina",
-                                         admins=list(product)))
+                                         admins=list(product), enabled=enabled))
 
 
 @pytest.mark.asyncio
@@ -542,9 +542,10 @@ async def test_somebody_on_both_lists_is_the_one_named_for_a_product_row(monkeyp
 
 @pytest.mark.asyncio
 async def test_a_product_admin_the_door_refuses_is_not_sent_to_themselves(monkeypatch):
-    """`carla` is the product's only approver and no admin of the project: the door refuses her,
-    and nobody is on both lists. Naming her would send her to herself."""
-    said = await _refused_at_the_door(monkeypatch, "reorder #5 #3 #9", by="carla")
+    """`carla` is the product's only approver and no admin of the project, and the product role
+    is disabled: the door refuses her, and nobody is on both lists. Naming her would send her to
+    herself."""
+    said = await _refused_at_the_door(monkeypatch, "reorder #5 #3 #9", by="carla", enabled=False)
 
     assert "Who may: carla" not in said
     assert said.endswith("Who may: nobody yet. It takes an admin of this project who is also "
