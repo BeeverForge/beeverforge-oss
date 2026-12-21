@@ -100,8 +100,9 @@ JOB_MARKER = "beeverforge-job"
 #: tree whose directory is still there, so a marker that held for ever would freeze its key's
 #: served tree for good. It is derived from the configured ceiling (#94): a day, or the longest job
 #: the timeouts let run (`sandbox.timeouts.ACTIVITY_CEILING`, which follows
-#: `BEEVERFORGE_AGENT_TIMEOUT`) plus a margin, whichever is larger. With the defaults that is a
-#: day, and a crash costs a day of a stale cache, not a stale cache for ever.
+#: `BEEVERFORGE_AGENT_TIMEOUT`) plus a margin, whichever is larger. With the defaults that is
+#: 38 h (the ceiling is 37 h with five repairs), and a crash costs that long of a stale cache, not a
+#: stale cache for ever.
 JOB_MARKER_MAX_AGE = job_marker_max_age()
 
 #: A PRODUCT TURN'S HOLD, ONE MARKER PER TURN (#92). Two turns of one product share the views'

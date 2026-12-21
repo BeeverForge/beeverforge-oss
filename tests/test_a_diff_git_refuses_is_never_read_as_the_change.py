@@ -77,6 +77,7 @@ class _RejectsOnce:
         self.asked += 1
         if self.asked == 1:
             return ReviewResult(decision="rejected", score=40, summary="VALUE is wrong",
+                                cost_usd=0.25,
                                 findings=[Finding(severity="high", description="VALUE is wrong",
                                                   file="feature.py")])
         return ReviewResult(decision="approved", score=90, summary="fixed")
@@ -162,6 +163,17 @@ def test_the_work_of_a_run_held_on_an_unread_diff_is_kept(repo, tmp_path):
         capture_output=True, text=True)
     assert pushed.stdout == "VALUE = 42\n", pushed.stderr
     assert f"`{result.branch}`" in result.note and "fix the gate" not in result.note
+
+
+def test_a_hold_on_the_second_read_keeps_what_the_run_had_spent_and_the_review_it_had(repo,
+                                                                                      tmp_path):
+    """The read after a review repair: two agent passes and a review were paid for, and the
+    verdict is what the repair was made for. The holds of the repair loop carry both."""
+    result, *_ = _run(repo, tmp_path, _review_repair, 2)
+
+    assert result.review is not None and result.review.summary == "VALUE is wrong"
+    assert result.total_cost_usd == pytest.approx(0.28), "0.01 written, 0.25 read, 0.02 repaired"
+    assert [r.role for r in result.agent_runs] == ["executor", "review", "review_repair"]
 
 
 def test_a_diff_git_answered_is_read_as_before(repo, tmp_path):

@@ -48,7 +48,8 @@ pull request to the card and takes `work_items=` on `open_pr`. The job hands it 
 only when the forge declares it AND owns the card, so a local board's `#12` is never attached to
 somebody else's work item, and a row that declares nothing is never handed the argument — an
 out-of-tree `open_pr` that takes none keeps working. Linking attaches and moves nothing: it is not
-closing, and the card's state stays its tracker row's.
+closing, and the card's state stays its tracker row's. GitHub links the two by the closing keyword,
+and its row declares this too for what the keyword leaves out: the issue's milestone (#901).
 """
 
 from __future__ import annotations

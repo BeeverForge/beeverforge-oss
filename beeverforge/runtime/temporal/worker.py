@@ -115,6 +115,7 @@ from beeverforge.runtime.temporal.activities import (
     say_who_acts,
     scan_projects,
     scan_todo,
+    settle_conflict,
     settle_ticket,
     split_ticket,
     start_jobs,
@@ -147,6 +148,7 @@ from beeverforge.runtime.temporal.connection import (
 )
 from beeverforge.runtime.temporal.conversation import ConversationWorkflow
 from beeverforge.runtime.temporal.interceptors import AboutItsProject
+from beeverforge.runtime.temporal.merge_turn import MERGE_TURN_ACTIVITIES, MergeTurnWorkflow
 from beeverforge.runtime.temporal.poller import PollWorkflow
 from beeverforge.runtime.temporal.vocabulary import WORKER_ROLE
 from beeverforge.runtime.temporal.workflow import (
@@ -218,7 +220,7 @@ WORKER_ACTIVITIES = [
     # answers the gate, hours later, with an unknown-activity-type error.
     # …and #181's fourth: re-review. Same rule — a person presses it hours later, and an
     # unregistered activity fails at exactly that moment.
-    merge_pr_now, merge_pr_saying_why, close_pr, adjust_pr, review_pr,
+    merge_pr_now, merge_pr_saying_why, close_pr, adjust_pr, review_pr, settle_conflict,
     answer_review_threads,  # …and #1273's: the threads a pass answered, replied to and resolved
     # K8: what a re-review came to, said on the card — the same rule as the line above
     say_the_re_review,
@@ -301,6 +303,8 @@ WORKER_ACTIVITIES = [
     *CARD_COMMENT_ACTIVITIES,
     # …and the project's pipeline run for a card's tests, after a person's yes.
     *CARD_TEST_ACTIVITIES,
+    # …and the line of jobs ready to merge into one repository (#1324).
+    *MERGE_TURN_ACTIVITIES,
 ]
 
 
@@ -562,6 +566,8 @@ async def main() -> None:
                    CardCommentsWorkflow, CardCommentWorkflow,
                    # the project's pipeline, run for the evidence of a card's tests
                    CardTestsWorkflow,
+                   # one repository's merges, one at a time (#1324)
+                   MergeTurnWorkflow,
                    KnowledgeRefreshWorkflow,
                    # an asked refresh of a product's knowledge, one flight per product (#1004)
                    ProductKnowledgeRefreshWorkflow,

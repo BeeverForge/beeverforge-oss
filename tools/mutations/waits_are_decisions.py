@@ -100,7 +100,7 @@ MUTATIONS = [
      "                            material=material, waits_to_judge=[],"),
 
     ("the harness brief drops the question", TECHLEAD,
-     "    parts += waits_section(context.waits_to_judge)\n",
+     "    parts += waits_section(context.waits_to_judge, context.waits_not_looked_up)\n",
      ""),
 
     ("the sizer's instructions no longer ask the question", SIZER_MD,

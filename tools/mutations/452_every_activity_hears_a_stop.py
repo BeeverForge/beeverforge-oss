@@ -10,6 +10,7 @@ ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
 MACHINE = "beeverforge/orchestrator/machine.py"
 WORKFLOW = "beeverforge/runtime/temporal/workflow.py"
 VOICE = "beeverforge/techlead/voice.py"
+BOXED = "beeverforge/runtime/boxed_job.py"
 DOCS = "docs/configuration.md"
 
 TEST = "tests/test_every_activity_hears_a_stop.py"
@@ -43,8 +44,6 @@ ENGINE = ("tests/test_a_stopped_job_ends_its_agent_and_publishes_nothing.py::"
 _CUT = "tests/test_a_conflict_gets_a_builder_pass_before_anybody_is_called.py::test_an_attempt"
 CONFLICT = _CUT + "_that_runs_out_of_time_in_the_pass_pushes_no_half_merge"
 FINISHED = _CUT + "_that_runs_out_of_time_after_the_merge_was_checked_keeps_it"
-_PAUSE = ("tests/test_a_conflict_gets_a_builder_pass_before_anybody_is_called.py::"
-          "test_a_timed_out_keep_after_a_paused_conflict_pass_does_not_drop_what_the_pause_kept")
 
 
 def _unheard(which: str, says: str, test: str, comma: str = "") -> tuple:
@@ -57,6 +56,7 @@ MUTATIONS = [
     _unheard("a CI repair", "ci-repair", _LOCAL + "[ci-repair]"),
     _unheard("an adjust pass", "adjust", _LOCAL + "[adjust]"),
     _unheard("a re-review", "re-review", _LOCAL + "[re-review]"),
+    _unheard("a conflict pass", "conflict", _LOCAL + "[conflict]"),
     _unheard("the staging phase", "staging", _REMOTE + "[staging]", ","),
     _unheard("the release phase", "release", _REMOTE + "[release]", ","),
     ("a job's own run does not name its remote box", ACTIVITIES,
@@ -69,8 +69,18 @@ MUTATIONS = [
     ("the re-review's runner is not told of the stop", ACTIVITIES,
      "        return _hearing_the_stop(build_runner(\n", "        return (build_runner(\n",
      _LOCAL + "[re-review]"),
+    ("the conflict pass's runner is not told of the stop", ACTIVITIES,
+     "        runner = _hearing_the_stop(build_runner(\n", "        runner = (build_runner(\n",
+     _LOCAL + "[conflict]"),
+    ("a conflict pass in a remote box is built without the stop", BOXED,
+     "        stop=Stop(), **_of_the_change(cfg),\n    ).settle_a_conflict(",
+     "        **_of_the_change(cfg),\n    ).settle_a_conflict(",
+     TEST + "::test_a_new_pass_cannot_be_written_without_the_stop"),
 
     # ── the steps on the forge ──
+    ("a conflict pass pushes the branch after the stop", MACHINE,
+     '            self._unless_stopped("publish_branch after a rebase")\n', "",
+     TEST + "::test_a_conflict_pass_merges_nothing_after_the_stop"),
     ("a repair is pushed after the stop", MACHINE,
      'self._unless_stopped("publish_branch after a repair")', "pass", PUSH),
     ("reviewers are asked after the stop", MACHINE,
@@ -197,11 +207,6 @@ MUTATIONS = [
      '        self._before_the_merge = ""\n',
      "        ws.base_commit = started.base_sha  # the change is now this branch against the new "
      "base\n", FINISHED),
-    ("a later keep undoes what a paused conflict pass kept", MACHINE,
-     "        if kept:\n"
-     "            # THE MERGE IS UNDONE; a later keep must not put the tree back over what the "
-     "pause\n"
-     "            # itself commits and pushes (#452)\n"
-     '            self._before_the_merge = ""\n',
-     "", _PAUSE),
+    # RETIRED 2026-12-20: a pass over an open pull request that met its usage limit pushes nothing
+    # (#449), so there is no kept work a later keep could drop by putting the tree back.
 ]

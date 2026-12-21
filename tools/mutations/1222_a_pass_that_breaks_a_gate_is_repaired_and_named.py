@@ -95,8 +95,8 @@ MUTATIONS = [
      "                said = out\n"),
 
     ("a value only the box knows to be a credential reaches the journal", MACHINE,
-     "                                              reach=self._in_the_gates_reach)\n",
-     "                                              )\n"),
+     "                                    reach=self._in_the_gates_reach)\n",
+     "                                    )\n"),
 
     ("an adjust pass's hold declares no cause, so what the project printed steers it", MACHINE,
      "            JobState.ON_HOLD, hold_cause=PROJECT if absent else REQUIREMENT "
@@ -110,14 +110,18 @@ MUTATIONS = [
      "else REQUIREMENT if costly else CODE,\n", "else CODE if costly else CODE,\n"),
 
     ("the park at the cost ceiling says the price and not the gate", MACHINE,
-     "                    \"\\n\\n\".join(x for x in "
-     "(self._cost_reason(total_cost), said) if x),\n",
-     "                    self._cost_reason(total_cost),\n"),
+     "                    ticket, owner, \"\\n\\n\".join(\n"
+     "                        x for x in (self._cost_reason(total_cost), said, where) if x),\n",
+     "                    ticket, owner, self._cost_reason(total_cost),\n"),
 
     ("the park at the cost ceiling declares no cause", MACHINE,
-     "                    JobState.ON_HOLD, branch=branch, hold_cause=REQUIREMENT,\n"
+     "                    spent_turns=self._turns, validations=validations, "
+     "repair_attempts=attempts,\n"
+     "                    hold_cause=REQUIREMENT,\n"
      "                )\n",
-     "                    JobState.ON_HOLD, branch=branch,\n                )\n"),
+     "                    spent_turns=self._turns, validations=validations, "
+     "repair_attempts=attempts,\n"
+     "                )\n"),
 
     ("the event keeps every failing test's name", MACHINE,
      "{\"failing_tests\": tests[:GATE_EVENT_TESTS], \"failing_count\": count}",
@@ -199,13 +203,13 @@ MUTATIONS = [
 
     ("the park after a rebase that failed a gate declares no cause", MACHINE,
      "            JobState.ON_HOLD, branch=branch, pr_url=pr,\n"
-     "            hold_cause=PROJECT if absent else _cause_at_the_merge(said))\n",
-     "            JobState.ON_HOLD, branch=branch, pr_url=pr)\n"),
+     "            hold_cause=PROJECT if absent else _cause_at_the_merge(said),\n",
+     "            JobState.ON_HOLD, branch=branch, pr_url=pr,\n"),
 
     ("the park after a rebase of a gate that could not run is called the change's fault",
      MACHINE,
-     "            hold_cause=PROJECT if absent else _cause_at_the_merge(said))\n",
-     "            hold_cause=CODE if absent else _cause_at_the_merge(said))\n"),
+     "            hold_cause=PROJECT if absent else _cause_at_the_merge(said),\n",
+     "            hold_cause=CODE if absent else _cause_at_the_merge(said),\n"),
 
     # Q3: a gate that failed with tests beside one that could not run is still named
     ("a failing gate beside one that could not run is left unnamed on the first gates", MACHINE,

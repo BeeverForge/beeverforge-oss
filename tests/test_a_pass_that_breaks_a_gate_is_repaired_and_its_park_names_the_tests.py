@@ -679,10 +679,12 @@ def test_the_park_after_a_rebase_repair_that_git_will_not_commit_names_the_gate(
 #: read-only call (`only_read=True`, which runs no gate). A new place fails here until it is named
 #: and held to the park that names its gate, its tests and its cause.
 GATE_CALL_SITES = {
-    "run": [False, False],
+    "run": [False],
+    "_gates_on_a_repair": [False, False],
     "_the_gates_after": [False],
-    "_the_adjusted_change_passes_its_gates": [False, False],
-    "_auto_merge": [False],
+    "_land_again": [False],
+    "_the_adjusted_change_passes_its_gates": [False],
+    "_onto_the_current_base": [False],
     "_a_conflict_gets_a_builder_pass": [False],
     "_repair_a_rebase_that_validated_red": [False],
     "_decided_again": [True],

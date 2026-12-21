@@ -53,7 +53,8 @@ log = logging.getLogger("beeverforge.techlead")
 
 
 def diagnose(project, *, issue: str, state: str = "", note: str = "", tracker=None,
-             branch: str = "", ci_log: str = "", declared_checks: Sequence[str] = ()):
+             branch: str = "", ci_log: str = "", declared_checks: Sequence[str] = (),
+             asks: str = ""):
     """The tech-lead's `HandOff` for a parked job, or None when it could not produce a readable one.
 
     Publishes NOTHING. The caller decides who should see it — see the module docstring.
@@ -64,7 +65,11 @@ def diagnose(project, *, issue: str, state: str = "", note: str = "", tracker=No
 
     `declared_checks` ARE THE REVIEW CHECKS A SPENT CI BUDGET IS ABOUT (#1206): their findings are
     in the comment the project declared, not in a log, so the model is told where they are and a
-    `skip` it suggests anyway is dropped (`never_skip_findings`)."""
+    `skip` it suggests anyway is dropped (`never_skip_findings`).
+
+    `asks` is the conflict's question this park puts to a person (#1303). The diagnosis recommends
+    one of its two answers: a bare `resume` is refused there, and a rebase is not asked of anybody
+    (`_answers_the_question`)."""
     from beeverforge.adapters.agent import build_techlead
     from beeverforge.adapters.sandbox.base import Workspace
     from beeverforge.adapters.sandbox.registry import judging_worktree
@@ -73,7 +78,7 @@ def diagnose(project, *, issue: str, state: str = "", note: str = "", tracker=No
     num = str(issue or "").lstrip("#")
     ref = f"#{num}"
     situation = _situation(project, issue=issue, state=state, note=note, tracker=tracker,
-                           ci_log=ci_log)
+                           ci_log=ci_log, asks=asks)
     tmp, cloned = _checkout(project, ref, branch=branch)
     # WHICH CODE IT READS, by the checkout's own word: the card's branch, or — when that could not
     # be cloned — the base that stood in, by its name, never a "main" assumed for it
@@ -105,7 +110,8 @@ def diagnose(project, *, issue: str, state: str = "", note: str = "", tracker=No
             situation=situation)
         # `issue=num`: any suggested command must target THIS ticket, or it is dropped — an
         # operator is never instructed, in the factory's voice, to act on a hallucinated ref.
-        return never_skip_findings(parse_handoff(_final_text(res), issue=num), declared_checks)
+        ho = never_skip_findings(parse_handoff(_final_text(res), issue=num), declared_checks)
+        return _answers_the_question(ho, asks, getattr(project, "language", None))
     except Exception as exc:  # noqa: BLE001 — an unreadable handoff is no handoff
         log.warning("the tech-lead's diagnosis of %s could not be read (%s)", ref, str(exc)[:120])
         return None
@@ -191,13 +197,30 @@ def with_the_whole_cause(note: str, failure: str | None) -> str:
     return f"{note}\n\nThe whole text of the error, its end kept:\n{scrubbed(whole)}"
 
 
+def _answers_the_question(ho, asks: str, language: str | None):
+    """`ho` with no `resume` to reply with, where the park asks the conflict's question: the way to
+    answer it is said instead, after what the Tech Lead recommends."""
+    from beeverforge.techlead import conflict_question
+
+    if ho is None or not asks:
+        return ho
+    return ho.model_copy(update={
+        "suggested_command": "",
+        "recommendation": f"{ho.recommendation} {conflict_question.answers(language)}".strip()})
+
+
 def _situation(project, *, issue: str, state: str, note: str, tracker=None,
-               ci_log: str = "") -> str:
+               ci_log: str = "", asks: str = "") -> str:
     """Everything the tech-lead is told before it opens a file."""
     num = str(issue or "").lstrip("#")
     ref = f"#{num}"
     parts = [f"A job PARKED on an impediment (state={state}) on ticket {ref} and needs a human.\n\n"
              f"Raw failure / note:\n{note}\n\n"]
+    if asks:
+        parts.append(f"The person is asked this, and nothing else: {asks}\nTheir answers are "
+                     "`retry` (the factory puts the change and the base together again) and "
+                     "`skip`. Recommend one of the two and say why. Do not recommend `resume`, a "
+                     "rebase or any git command: whoever reads this may not be a developer.\n\n")
     if ci_log.strip():
         parts.append("The failing CI log of its pull request (the lines around each error; say "
                      "which step failed and why, and who has to act):\n"

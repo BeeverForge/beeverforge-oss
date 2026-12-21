@@ -22,6 +22,10 @@ from pydantic import BaseModel, Field
 
 from beeverforge.contracts.commands import normalize_command
 
+#: THE QUESTION OF A CONFLICT NOTHING SETTLED (#1303, `techlead/conflict_question.py`): its stage,
+#: and the keys of its two answers. `resume` alone answers it on no surface.
+CONFLICT, TRY_AGAIN, SKIP = "conflict", "retry", "skip"
+
 
 class DecisionOption(BaseModel):
     key: str  # short selector the human/bot returns: "A", "B", "C" (or "retry"/"skip")

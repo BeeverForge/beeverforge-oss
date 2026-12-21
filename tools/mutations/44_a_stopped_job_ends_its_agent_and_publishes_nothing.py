@@ -53,8 +53,11 @@ MUTATIONS = [
     ("the pull request is merged after a stop that arrived while its review was posted", MACHINE,
      'self._unless_stopped("merge_pr")', "pass", _case("review_pr_auto")),
 
+    # RE-PINNED 2026-12-20: `_auto_merge` asks reviewers too when the policy of now leaves the
+    # merge to a person (#574); the anchor keeps the indentation of `_open_and_hand_over`'s call
     ("reviewers are requested after a stop that arrived while the review was posted", MACHINE,
-     'self._unless_stopped("request_reviewers")', "pass", _case("review_pr_human")),
+     '                self._unless_stopped("request_reviewers")', "pass",
+     _case("review_pr_human")),
 
     ("the ticket is told the pull request is ready after a stop", MACHINE,
      'self._unless_stopped("say_on_ticket")', "pass", _case("request_reviewers")),

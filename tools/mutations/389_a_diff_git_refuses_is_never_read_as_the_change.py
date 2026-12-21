@@ -55,8 +55,16 @@ MUTATIONS = [
      "        where = _where_the_work_is("),
 
     ("the hold declares no cause, so git's words are classified as prose", MACHINE,
-     "            validations=result.validations, hold_cause=ENVIRONMENT)\n",
-     "            validations=result.validations)\n"),
+     "            validations=result.validations, review=result.review, hold_cause=ENVIRONMENT)\n",
+     "            validations=result.validations, review=result.review)\n"),
+
+    ("the hold drops the review the repair was made for", MACHINE,
+     "            validations=result.validations, review=result.review, hold_cause=ENVIRONMENT)\n",
+     "            validations=result.validations, hold_cause=ENVIRONMENT)\n"),
+
+    ("a hold is not charged for what the run had spent", MACHINE,
+     "        return self._charged(  # the spend before the park\n            RunResult(",
+     "        return (  # the spend before the park\n            RunResult("),
 
     ("the workflow listing reads git's refusal as a file name again", MACHINE,
      "        if rc != 0:\n            # GIT'S WORDS ARE NOT A LIST OF FILES",

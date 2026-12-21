@@ -125,6 +125,11 @@ DEFAULT_DOOR = SHADOW
 #: How many doors in a row may find the rehearsal unable to run before the operators are told.
 TRIES = 3
 
+#: The most of a split's refusal sentence kept from the exception, and the same as the door says
+#: it: each is cut with no mark, the refusal being the sentence.
+SPLIT_REFUSAL_MAX_CHARS = 900
+SPLIT_REFUSAL_SAID_MAX_CHARS = 1200
+
 #: What the log says, by name.
 UNRECORDED = "BEEVERFORGE_READINESS_UNRECORDED"
 COULD_NOT_RUN = "BEEVERFORGE_REHEARSAL_COULD_NOT_RUN"
@@ -565,7 +570,7 @@ def _the_split_refused(exc: BaseException, error: type[BaseException]) -> str:
     while cur is not None and id(cur) not in seen:
         seen.add(id(cur))
         if isinstance(cur, error) and getattr(cur, "type", "") == "SplitRefused":
-            return str(getattr(cur, "message", ""))[:900]
+            return str(getattr(cur, "message", ""))[:SPLIT_REFUSAL_MAX_CHARS]
         cur = cur.__cause__
     return ""
 
@@ -586,7 +591,7 @@ def _split_refused_at_the_door(project, ref: str, card: str, refusal: str, acts)
     except Exception as exc:  # noqa: BLE001 — the door never raises; the refusal still holds it
         log.warning("BEEVERFORGE_SPLIT_REFUSED_AT_THE_DOOR %s %s — it could not be routed for "
                     "refinement (%s)", name, card, str(exc)[:160])
-    return Ready(ok=False, card=card, said=refusal[:1200], kind="not_ready")
+    return Ready(ok=False, card=card, said=refusal[:SPLIT_REFUSAL_SAID_MAX_CHARS], kind="not_ready")
 
 
 def _split_failed(project, ref: str, children: list, why: str, *, by_hand) -> Ready:

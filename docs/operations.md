@@ -36,9 +36,11 @@ less than `BEEVERFORGE_SOURCES_FRESH_SECONDS` ago (60 unset) costs no question a
 two displaced snapshots; the purge runs whether or not a sync succeeded; a filesystem that cannot
 hardlink is said out loud. A job on the worktree box whose project is registered by clone URL
 adds its worktree to that key's served checkout, so the cache keeps the checkout as it is while
-the job's worktree is on disk — until the box removes it, for at most a day — and says so with an
-`BEEVERFORGE_CACHE_HELD` line naming the worktree (#747). Jobs that start meanwhile are given a
-second checkout of the key, under `.beside/` in the same directory, at the base as it is now (#93). In compose the cache has a volume of its own (`beeverforge_repos`) for
+the job's worktree is on disk — until the box removes it, for at most the run's ceiling plus an
+hour, about 38 h at the defaults — and says so with an `BEEVERFORGE_CACHE_HELD` line naming the
+worktree (#747). Jobs that start meanwhile are given a second checkout of the key, under
+`.beside/` in the same directory, at the base as it is now (#93). In compose the cache has a volume
+of its own (`beeverforge_repos`) for
 the toolbox's reason — a cache that fills must not take the registry and the board with it — and
 the one-machine door names it under `~/.beeverforge/repos` rather than the system's temporary
 directory. `tools/measure_a_turns_footprint.py` measures all of it, turn after turn.
@@ -53,6 +55,10 @@ the platform's.
 
 Maps 1:1 to the `JobState` machine. `beeverforge run <project> <issue>` drives:
 
+A whole run may last up to 36.5 hours at the defaults (18.5 hours with the old two repairs):
+`setup:`, the agent's call, five repairs, and six validations of four gates at their 30-minute
+default; it moves with `BEEVERFORGE_AGENT_TIMEOUT` (`docs/configuration.md`).
+
 1. **get_ticket** — host: `gh issue view` → parsed into a `Ticket`.
 2. **SPEC_VALIDATION** — host, deterministic: acceptance criteria present? no
    scope contradiction? Fail → `gh` labels the issue `beeverforge:needs_refinement` + a
@@ -60,8 +66,9 @@ Maps 1:1 to the `JobState` machine. `beeverforge run <project> <issue>` drives:
 3. **PREPARING** — the sandbox is created: an ephemeral clone/worktree on a fresh
    `beeverforge/<issue>` branch off the manifest's `base_branch`. On the worktree box the worktree
    is marked as a running job's, and the repository cache does not swap the checkout it stands on
-   until the worktree is removed (at most a day; `BEEVERFORGE_CACHE_HELD` in the log says so); a
-   job that starts meanwhile gets a second checkout (#93).
+   until the worktree is removed (at most the run's ceiling plus an hour, about 38 h at the
+   defaults; `BEEVERFORGE_CACHE_HELD` in the log says so); a job that starts meanwhile gets a
+   second checkout (#93).
 4. **IMPLEMENTING** — the **executor** role runs *inside* the sandbox, on whichever harness
    this project declares, and edits code.
 5. commit — the orchestrator commits the agent's work on the branch. New, untracked binaries
@@ -72,8 +79,16 @@ Maps 1:1 to the `JobState` machine. `beeverforge run <project> <issue>` drives:
    commands in the sandbox and reads exit codes. Touched components come from the
    real diff.
 6b. **REPAIRING** (bounded) — if validation fails, the agent gets up to
-   `repair_max_attempts` fix passes (each: repair → commit → re-validate). Only if it
-   still fails does the job fail.
+   `repair_max_attempts` fix passes (5 unless the project says otherwise; each: repair →
+   commit → re-validate). Only if it still fails does the job fail.
+   Where the red gate runs `pytest`, a repair is checked first on the tests that failed and the
+   test files of what it changed, by the gate's own command. Green there, every gate runs in
+   full, and only that run lets the pull request open. The journal's `validation` event carries
+   the command that ran, and says `only the tests the repair can have changed` for a narrowed
+   one. The gates run in full straight away when a changed file cannot be matched to its tests.
+   Each pass is handed the gate's output: for a `pytest` gate, everything it printed about the
+   failed tests, at most 40,000 characters for each gate (past that the middle of the longest
+   tracebacks is left out, and the text says so); for any other, its last 40 lines.
 7. **REVIEWING** (optional) — the **reviewer** role, read-only, gets only
    spec+diff+validations → a structured verdict.
 8. **push + PR_OPEN** — host pushes the branch and opens the PR (`gh pr create`);
@@ -336,7 +351,12 @@ Under `auto`, the bot **merges on the current base** (ADR-0003): right before me
 rebases the branch onto the latest base; if the base moved it re-runs every gate on the
 rebased result and re-pushes, then merges. A textual conflict, or a rebase whose gates fail,
 gets one builder pass first. What that pass wrote is validated and reviewed again before it may
-merge; what it does not settle holds for a human — it never crashes.
+merge; a conflict only in files the manifest names as `derived_files` is settled by their commands
+instead, with no model. If that does not settle it, the card is built once more from the current
+base, and the branch it had is kept aside. What is still not settled holds for a human, who is asked
+whether the factory tries again or skips the card, and never for a rebase. It never crashes. A pull
+request that conflicts later, while it waits to merge, gets the same pass from the merge watch,
+under either policy; with `human`, the person still merges.
 
 ### Branches the platform creates in a driven repo
 

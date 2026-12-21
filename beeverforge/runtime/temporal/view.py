@@ -1992,7 +1992,8 @@ async def approve_job(
 
 @_a_write
 async def answer_merge_gate(client: Client, project: str, issue: str, *, answer: str,
-                            instruction: str = "", by: str = "", head: str = "") -> dict:
+                            instruction: str = "", by: str = "", head: str = "",
+                            override: bool = False) -> dict:
     """Deliver a human's answer to a PR waiting on them (#68). Returns the merge-wait dict.
 
     QUERY BEFORE SIGNAL, exactly as `approve_job` does above and for the same reason: a signal is
@@ -2007,7 +2008,11 @@ async def answer_merge_gate(client: Client, project: str, issue: str, *, answer:
     ONE PARK HEARS `adjust` ALL THE SAME (#746): the question the merge watch asks when a check
     only a person settles holds a pull request that went to people. It publishes `hears_adjust`,
     and the answer travels this same seam, seal and signal to the same pass and budget. Every
-    other answer to it, and an adjust to any other park, is still "not waiting on a merge"."""
+    other answer to it, and an adjust to any other park, is still "not waiting on a merge".
+
+    AND ONE HEARS `merge` (#574): the park on a pull request whose last gates were red. It is
+    refused there, naming them (`GatesAreRed`), unless `override` says the merge is over them; the
+    sealed answer then carries that sentence, so the job's own history says it."""
     if answer not in ("merge", "adjust", "address", "discard", "review"):
         raise ValueError("answer must be 'merge', 'adjust', 'address', 'discard' or 'review'")
     from beeverforge import gate_seal
@@ -2026,6 +2031,10 @@ async def answer_merge_gate(client: Client, project: str, issue: str, *, answer:
         # the requester's "not yet" confirmed, then dropped. `adjusts_left` absent is a job whose
         # binary predates the number: delivered, as before, and its own branch decides.
         raise AdjustsSpent(int(gate.get("adjust_passes") or 0))
+    if answer == "merge" and (red := [str(g) for g in gate.get("red_gates") or []]):
+        if not override:
+            raise GatesAreRed(red)
+        instruction = "over red gates: " + ", ".join(red)
     # Sealed for `approve_job`'s reason above.
     # THE CHECKED COMMIT TRAVELS ONLY WHEN THERE IS ONE, AND SEALED WITH THE REST: a worker from
     # before it takes four arguments, and the merge acts on it (`gate_seal`)
@@ -2037,11 +2046,17 @@ async def answer_merge_gate(client: Client, project: str, issue: str, *, answer:
 
 
 async def _where_it_hears(handle, answer: str) -> dict | None:
-    """The merge gate this job holds — or, for `adjust` with no gate open, the park in the merge
-    watch that hears one (#746). None when neither waits for this answer."""
+    """The merge gate this job holds — or, with no gate open, the park that hears this answer:
+    `adjust` in the merge watch (#746), `merge` on red gates (#574). None when neither waits for
+    it."""
     gate = await handle.query(JobWorkflow.awaiting_merge)
-    if gate or answer != "adjust":
+    if gate or answer not in ("adjust", "merge"):
         return gate
+    if answer == "merge":
+        parked = await handle.query(JobWorkflow.awaiting_action)
+        if not isinstance(parked, dict) or parked.get("hears_merge") is not True:
+            return None
+        return {key: parked.get(key) for key in ("pr_url", "red_gates")}
     return await _a_park_that_hears_adjust(handle)
 
 
@@ -2143,6 +2158,16 @@ class AdjustsSpent(RuntimeError):
     def __init__(self, passes: int) -> None:
         self.passes = passes
         super().__init__(f"the {passes} extra passes this project allows for one change are spent")
+
+
+class GatesAreRed(RuntimeError):
+    """The job's last validations failed, and the merge did not say it is over them (#574). The
+    gates are carried, so the refusal names them and what each way out does. A subclass of
+    `RuntimeError` like `GateDeaf`, so a caller that knows neither still refuses."""
+
+    def __init__(self, gates: list[str]) -> None:
+        self.gates = gates
+        super().__init__("the last validations failed: " + ", ".join(gates))
 
 
 class NotThisParksAnswer(RuntimeError):

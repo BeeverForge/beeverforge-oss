@@ -37,16 +37,15 @@ MUTATIONS = [
      "        read = len(result.agent_passes)  #", "        read = 10**6  #"),
 
     ("the old verdict stands while the change cannot be read", MACHINE,
-     "        result.review, held, unread = None, None, \"\"\n",
-     "        held, unread = None, \"\"\n"),
+     "        result.review = None if asks else result.review\n", ""),
 
     ("a review that could not run lets the merge through", MACHINE,
-     "        if not unread and not gone and should_auto_merge(\n",
-     "        if not gone and should_auto_merge(\n"),
+     "        if not unread and not gone and (theirs or",
+     "        if not gone and (theirs or"),
 
     ("the tests the card added may go", MACHINE,
-     "        if not unread and not gone and should_auto_merge(\n",
-     "        if not unread and should_auto_merge(\n"),
+     "        if not unread and not gone and (theirs or",
+     "        if not unread and (theirs or"),
 
     ("suppressions and loosened checks are read from the old diff", MACHINE,
      "            _what_the_diff_holds(result, diff)\n            try:\n                held =",
@@ -59,7 +58,7 @@ MUTATIONS = [
      "        ws.base_commit = started.base_sha  #", "        pass  #"),
 
     ("after a repaired rebase the base's change is read as the card's", MACHINE,
-     "                ws.base_commit = onto.under  #", "                pass  #"),
+     "ws.base_commit, met.gates = onto.under, \"green\"", "met.gates = \"green\""),
 
     ("the base is measured from its tip, not from where the branch stands", HOST,
      "        under = said(\"git merge-base\", run([*here, \"merge-base\", tip, commit], env=env))\n",
@@ -106,9 +105,8 @@ MUTATIONS = [
      "                return self._paused(ticket, rep.pause_reason, rep.retry_at, branch=branch, "
      "ws=ws, resume_handle=rep.resume_handle)\n", CONFLICT),
 
-    ("a tree that could not be put back is pushed", MACHINE,
-     "                              ws=ws if kept else None, resume_handle",
-     "                              ws=ws, resume_handle", CONFLICT),
+    # RETIRED 2026-12-20: `_paused` never preserves a pass over an open pull request, whatever
+    # the tree put-back said (#449); a limit pause no longer pushes its half on either road.
 
     ("a file's name or a gate's output decides a conflict's hold", MACHINE,
      "            cause = _cause_at_the_merge(said)\n",
@@ -116,8 +114,8 @@ MUTATIONS = [
 
     ("a gate's output decides the hold after a rebase", MACHINE,
      "            JobState.ON_HOLD, branch=branch, pr_url=pr,\n"
-     "            hold_cause=PROJECT if absent else _cause_at_the_merge(said))\n",
-     "            JobState.ON_HOLD, branch=branch, pr_url=pr)\n", CONFLICT),
+     "            hold_cause=PROJECT if absent else _cause_at_the_merge(said),\n",
+     "            JobState.ON_HOLD, branch=branch, pr_url=pr,\n", CONFLICT),
 
     ("a push the forge refuses fails the job instead of holding it", MACHINE,
      "            except RuntimeError as exc:  # a merge commit",

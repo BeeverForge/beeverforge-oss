@@ -18,6 +18,7 @@ from beeverforge.contracts.review_threads import ThreadAnswer
 from beeverforge.contracts.run import (
     DeliveredDocument,
     ExpectedArtefact,
+    FinishedChange,
     PassAccount,
     RunResult,
     SetupRepair,
@@ -220,6 +221,18 @@ class RunJobInput(BaseModel):
     #: a later change of its card. The activity then asks again which image the deployment uses
     #: (`activities._image_of_the_pass`). False is the pass that follows the launch.
     resumed: bool = False
+    #: THE CHANGE AN EARLIER ATTEMPT FINISHED AND COULD NOT OPEN A PULL REQUEST FOR (#952), as its
+    #: park carried it (`RunResult.finished`): the run opens it instead of building it again. None
+    #: on every other attempt.
+    finished: FinishedChange | None = None
+    #: THE CARD IS BUILT AGAIN FROM THE CURRENT BASE under its open pull request, whose conflict the
+    #: merge step's passes did not settle (#1303), and whether this run may ask for that itself
+    #: (`RunResult.starts_over`): once a job. False is every job recorded before it.
+    starts_over: bool = False
+    may_start_over: bool = False
+    #: whether the job waits for its repository's turn to merge (#1324): with more than one lane
+    #: the run then opens its pull request and merges nothing. False is every job recorded before.
+    merges_in_turn: bool = False
 
 
 class PreflightInput(BaseModel):
@@ -421,6 +434,24 @@ class CiRepairInput(BaseModel):
     change: int = 0
     #: `JobParams.branch_prefix` (#742), the other half of that name
     branch_prefix: str = ""
+
+
+class ConflictPassInput(CiRepairInput):
+    """One pass on an open pull request the forge reports in conflict with its base (#1303)."""
+
+    #: whether the machine merges this pull request, and what its first decision read
+    #: (`RunResult.decision_inputs`): a pass rewrites the change, so the merge is decided again
+    auto: bool = False
+    decided_from: dict | None = None
+    #: whether the job runs with a reviewer, as its first attempt did
+    review: bool = True
+    #: as `RunJobInput.may_start_over`
+    may_start_over: bool = False
+    #: the job has its repository's turn (#1324): the change is merged on the base it was checked
+    #: on, also when that base had not moved
+    in_turn: bool = False
+    #: the pass before this one ended with its worker, and may have pushed what no review read
+    unread: bool = False
 
 
 class AdjustedInput(BaseModel):
@@ -1151,6 +1182,9 @@ class HoldSyncInput(BaseModel):
     #: diagnosis to say their findings are in the declared comment and never to suggest `skip`.
     #: Empty for every other park, and on an input recorded before this field.
     declared_checks: list[str] = []
+    #: THE CONFLICT'S QUESTION this park asks (#1303), for the diagnosis to recommend one of its
+    #: answers: `resume` answers it on no surface. `""` for every other park.
+    asks: str = ""
     #: WHAT THE BUILDER SAID IT LACKED, part by part (`RunResult.refinement_finding`, as a mapping),
     #: and WHY THE RUN DELIVERED NOTHING (`refinement.cause_of`) — for the end of a run that found
     #: its card needs refinement (`end_for_refinement`), which routes it by that cause and builds

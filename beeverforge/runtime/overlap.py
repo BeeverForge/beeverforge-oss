@@ -59,13 +59,15 @@ class Hold(NamedTuple):
     (`SERIAL_KINDS`, #1323) `area` is the kind; `detail` is the serial path, what a failing read
     answered, or the entry the manifest's list was refused for; and `cause` is which read failed or
     why the list was refused — a word each reader says in its own language, never a sentence in
-    one (review F3)."""
+    one (review F3). `hot` is the hot paths (#1304 part c) both cards were taken to touch when
+    this hold was made, for the board's count behind each; empty when none."""
     behind: str
     area: str
     unread: str = ""
     detail: str = ""
     cause: str = ""
     path: bool = False
+    hot: tuple[str, ...] = ()
 
 
 def is_on(project, lane: int) -> bool:
@@ -114,6 +116,33 @@ def _a_path_meets(a: str, b: str) -> bool:
     return a.strip("/") == b.strip("/")
 
 
+def shared_paths(mine, theirs) -> list[str]:
+    """The predicted paths of two cards that meet, for a wait's lifecycle record (#1304): each
+    matching path of either side, once, in the order it was predicted. An area is recorded as its
+    name; an unknown or unread prediction names no path."""
+    one, other = _as_prediction(mine), _as_prediction(theirs)
+    if one.kind == "unread" or other.kind == "unread":
+        return []
+    if one.kind == "unknown" or other.kind == "unknown":
+        return []
+    if not one.values or not other.values:
+        return []
+    if ((one.kind == "areas" and UNKNOWN in one.values)
+            or (other.kind == "areas" and UNKNOWN in other.values)):
+        return []
+    if one.kind == "paths" and other.kind == "paths":
+        found = [p for p in one.values if any(_a_path_meets(p, q) for q in other.values)]
+        found += [q for q in other.values if any(_a_path_meets(p, q) for p in one.values)]
+        return list(dict.fromkeys(found))
+    if one.kind == "areas" and other.kind == "areas":
+        return list(dict.fromkeys(a for a in one.values if a in other.values))
+    if one.kind == "areas":
+        return list(dict.fromkeys(
+            _area_of(p) for p in other.values if _area_of(p) in one.values))
+    return list(dict.fromkeys(
+        p for p in one.values if _area_of(p) in other.values))
+
+
 def _shared(mine: Prediction, theirs: Prediction) -> tuple[str, str, str]:
     """`(what two cards share, cause, detail)`, or `("", "", "")` when they share none (#1304).
 
@@ -121,6 +150,8 @@ def _shared(mine: Prediction, theirs: Prediction) -> tuple[str, str, str]:
     (the waiting card's own, or the other's) with the cause the sentence names. An area is compared
     with an area, and with a path widened to its area — the path's top-level directory, `area_of`
     with no map; paths are compared by `_a_path_meets`."""
+    if mine.kind == "none" or theirs.kind == "none":
+        return "", "", ""
     if mine.kind == "unread" or theirs.kind == "unread":
         which = mine if mine.kind == "unread" else theirs
         return UNREAD, which.cause, which.detail

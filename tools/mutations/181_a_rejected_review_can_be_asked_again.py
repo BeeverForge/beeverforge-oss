@@ -48,25 +48,13 @@ MUTATIONS = [
 
     ("the read pass runs an agent — the one thing it promises it will not do",
      "beeverforge/orchestrator/machine.py",
-     # re-pinned 2026-12-12: the head is read before the review (proof at the source)
-     "            head = self._what_the_head_is(ticket, ws, base, diff)\n"
-     "            review = self._review(\n"
-     "                sandbox=self.sandbox, workspace=ws,\n"
-     "                review_input=ReviewInput(ticket=ticket, diff=diff, validations=[],\n"
-     "                                         **self._review_constraints(ticket, diff, [])),\n"
-     "                ran=_gates_decided(decided_from),\n"
-     "            )\n"
-     "            self._count_review(review)",
-     "            head = self._what_the_head_is(ticket, ws, base, diff)\n"
+     # re-pinned for #818: the gates are read between the head and the review
+     "            gates = list(ran) if ran and at and self._head(ws) == at else []\n"
+     "            review = self._review(\n",
+     "            gates = list(ran) if ran and at and self._head(ws) == at else []\n"
      "            self.agent.repair(sandbox=self.sandbox, workspace=ws,\n"
      "                              context=self._build_context(ticket, ws), failure_log='')\n"
-     "            review = self._review(\n"
-     "                sandbox=self.sandbox, workspace=ws,\n"
-     "                review_input=ReviewInput(ticket=ticket, diff=diff, validations=[],\n"
-     "                                         **self._review_constraints(ticket, diff, [])),\n"
-     "                ran=_gates_decided(decided_from),\n"
-     "            )\n"
-     "            self._count_review(review)"),
+     "            review = self._review(\n"),
 
     ("a deployment with no reviewer gets silence instead of a sentence",
      "beeverforge/orchestrator/machine.py",

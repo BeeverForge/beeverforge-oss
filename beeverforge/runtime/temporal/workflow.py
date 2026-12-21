@@ -26,6 +26,7 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import (
     ActivityError,
     ApplicationError,
+    FailureError,
     TimeoutType,
     WorkflowAlreadyStartedError,
     is_cancelled_exception,
@@ -59,12 +60,17 @@ with workflow.unsafe.imports_passed_through():
         advisory_note,
         nothing_ran_note,
     )
+    from beeverforge.contracts.decision import SKIP
     from beeverforge.contracts.project import ADJUST_PASSES
+    from beeverforge.contracts.review import not_a_verdict
     from beeverforge.contracts.review_threads import ThreadAnswer
     from beeverforge.contracts.run import (
         FAILURE_MAX,
         FROM_THE_FORGE,
+        OLD_RED_REBASE_PARK,
+        ConflictRecord,
         DeliveredDocument,
+        FinishedChange,
         PassAccount,
     )
     from beeverforge.contracts.state import (
@@ -167,6 +173,7 @@ with workflow.unsafe.imports_passed_through():
         run_job,
         say_the_re_review,
         say_who_acts,
+        settle_conflict,
         settle_ticket,
         split_ticket,
         stop_job,
@@ -196,6 +203,7 @@ with workflow.unsafe.imports_passed_through():
         CiRepairInput,
         ClaimId,
         ClaimInput,
+        ConflictPassInput,
         CoordinatorInput,
         CoordinatorItem,
         CoordinatorSayInput,
@@ -246,6 +254,12 @@ with workflow.unsafe.imports_passed_through():
         mergeable_state_at,
         settled_at,
     )
+    from beeverforge.runtime.temporal.merge_turn import (
+        Turn,
+        TurnInput,
+        ask_for_the_merge_turn,
+        withdraw_the_merge,
+    )
 
     # WHAT THE STANDING PR WAIT IS ON, in one definition the page can read (#148, #178). It was
     # defined in this file until #178, and this file imports `temporalio` — so the panel's page,
@@ -266,6 +280,7 @@ with workflow.unsafe.imports_passed_through():
         TRY_AGAIN_SECONDS,
         TRY_FOR_SECONDS,
         classify,
+        conflict_question,
         given_up,
         next_try,
         remedy_for,
@@ -302,6 +317,15 @@ def _who_is_named(parked: RunResult, author: str) -> str:
     park that is the operators' alone (`RunResult.operators_only`), which the creator can do
     nothing about."""
     return f" @{author}" if author and not parked.operators_only else ""
+
+
+def _the_handle_a_park_resumes_with(parked: RunResult) -> str | None:
+    """What the next run is handed to resume `parked`: its own session handle, or the marker for
+    a park written before a finished change was recorded (#574), whose gates run again."""
+    if (parked.state is JobState.ON_HOLD and parked.finished is None and parked.pr_url
+            and "validations then failed" in (parked.note or "")):
+        return OLD_RED_REBASE_PARK
+    return parked.resume_handle
 
 
 def _the_park_of_a_failed_run_job(exc: BaseException, params: JobParams) -> RunResult:
@@ -397,6 +421,11 @@ _DEAF_WHILE_RED = (
     "failing, so none can reach it right now — merge or close the pull request on the forge "
     "itself, or answer once the checks stop failing")
 _CI_REPAIR_MAX = 2
+#: How many passes one watch gives a pull request that conflicts with its base before a person is
+#: asked (#1303): each is a paid builder pass, and a base that moves again is another of them.
+_CONFLICT_PASS_MAX = 2
+#: The patch a job must carry to make them: one that was already asking a person goes on asking.
+_A_CONFLICT_GETS_A_PASS = "a-conflict-gets-a-pass-before-a-person"
 #: HOW LONG THE WATCH WAITS FOR A DECLARED REVIEW CHECK TO SPEAK ABOUT A HEAD (#1206): for the
 #: comment to name the head a repair pushed, or for a re-run to give a verdict. A review queues
 #: behind others and reads a whole diff, so this is longer than a build; past it a person is asked,
@@ -412,9 +441,12 @@ _NOTHING_RAN_GRACE = timedelta(minutes=10)
 # this many times, then hand it to a human — never a silent forever-wait (owner invariant).
 _REBASE_MAX = 6
 #: What a park hears besides `resume` and `skip`: nothing, for every park but the merge watch's
-#: question about a pull request that went to people (#746, `_hears_adjust`). Read-only, because
-#: it is every park's default.
+#: question about a pull request that went to people (#746, `_hears_adjust`) and the one on a pull
+#: request whose last gates were red (#574, `_hears_merge`). Read-only, because it is every park's
+#: default.
 _HEARS_NOTHING: Mapping[str, object] = MappingProxyType({})
+#: The marker of the park on red gates that hears a `merge` (#574, `_hears_merge`).
+_RED_GATES_HEAR_A_MERGE = "a-park-on-red-gates-hears-a-merge"
 # After the PR has been open a while, WIDEN the merge-watch poll. A human-gated PR can sit for
 # days; at the 2-min poll that is ~11.6k Temporal history events/day, crossing the server's
 # hard ~51.2k-event ceiling around day ~4-5 — which TERMINATES the workflow before the 14-day
@@ -525,6 +557,17 @@ def _why_unread(exc: BaseException) -> str:
 #: source), asked where its first run starts: a job whose first run is in its history without it
 #: began before the rule, and every later attempt of it is read per card, as it began.
 _NAMES_ITS_TESTS = "each-criterion-names-its-test"
+#: THE MARKER OF A JOB THAT BUILDS ITS CARD AGAIN FROM THE CURRENT BASE, once, when the merge step's
+#: passes do not settle a conflict (#1303): asked where a run starts, as the one above.
+_A_CONFLICT_STARTS_OVER = "a-conflict-nothing-settles-starts-the-card-over"
+#: The patch of a job that waits for its repository's turn to merge (#1324): one that began before
+#: it merges in its run, as it did.
+_MERGES_IN_ITS_TURN = "a-change-merges-in-its-repositorys-turn"
+#: How often a job that waits for the turn asks for it again: the line may have been stopped, and
+#: an ask starts it again with the job's place in it.
+_TURN_ASKED_AGAIN = timedelta(minutes=15)
+#: The ask's retries: about six minutes, then the job parks and says what stopped it.
+_TURN_RETRY = RetryPolicy(maximum_attempts=6, initial_interval=timedelta(seconds=10))
 #: THE MARKER OF A JOB THAT FILES THE DOCUMENTS ITS CARD DELIVERS into the product's context
 #: repository (T7, `JobWorkflow._file_the_documents`). Asked only when a run handed some back, so a
 #: job of any other card records no marker.
@@ -2000,12 +2043,13 @@ class JobWorkflow:
         # WHAT A STEP DONE AGAIN TAKES UP (#1125, `_take_up_what_was_in_hand`). The answer the watch
         # is acting on, with the passes counted before it: a worker that goes away in the middle of
         # what a person asked for must not take the asking with it. The bounds of the watch (until
-        # when, and the repairs, pauses and rebases spent) as its last look found them: with an
-        # install a day, a watch that started them again would never reach one. And how many steps
-        # were done again, which tells a launcher the second of one pass from the first.
+        # when, and the repairs, pauses, rebases and conflict passes spent) as its last look found
+        # them: with an install a day, a watch that started them again would never reach one. And
+        # how many steps were done again, which tells a launcher the second of one pass from the
+        # first.
         self._in_hand: tuple[dict, int, int] | None = None
-        self._bounds: tuple[datetime, int, int, int] | None = None
-        self._bounds_kept: tuple[datetime, int, int, int] | None = None
+        self._bounds: tuple[datetime, int, int, int, int] | None = None
+        self._bounds_kept: tuple[datetime, int, int, int, int] | None = None
         self._done_again = 0
         #: A MERGE SOMEBODY ORDERED AND THE FORGE DID NOT ANSWER: ordered again when the job tries
         #: again by itself, never by a person's later `resume`
@@ -2045,10 +2089,30 @@ class JobWorkflow:
         # HOW MANY NEW HEADS THE PLATFORM HAS READ AT A PERSON'S GATE (`_a_new_head_is_read`): the
         # key of each read's marker. State, not a command.
         self._head_reads = 0
+        #: every conflict pass this job launched, past the bound of one watch: its number names the
+        #: box's run, and a number used twice would be answered by the run before it
+        self._conflict_runs = 0
+        #: whether the machine merged the pull request a conflict pass lost its worker on (#1125)
+        self._merged_by_the_machine = False
         # THE READ OF A NEW HEAD THAT LOST ITS WORKER (#1125): `(result, pr_url, why, gates, named)`
         # while `review_pr` is out, cleared when it answers or fails for any other reason. Kept so
         # the worker that replaces it reads the same head instead of reporting it unread.
         self._head_read_pending: tuple[RunResult, str, str, tuple, tuple] | None = None
+        #: whether the card was built again from the current base already (#1303), and whether the
+        #: next run is that build
+        self._started_over, self._starts_over = False, False
+        #: whether the run in hand is a conflict question's "try again" on an auto project (#1303):
+        #: its conflict passes are asked to merge by the machine again, while no first decision
+        #: stands to merge on, so only a reading of the head admits it
+        self._retrying_the_conflict_auto = False
+        #: the job's place in its repository's line to merge, and the line (#1324); how many times
+        #: it asked; whether the turn is its own, whether others wait for it, whether the change
+        #: was put on the current base and its merge asked for in this turn, and whether that
+        #: merge was left armed to land on its own
+        self._turn: Turn | None = None
+        self._turn_line, self._turn_pr = "", ""
+        self._turns = self._turn_pauses = 0
+        self._my_turn = self._turn_wanted = self._merged_in_turn = self._armed_in_turn = False
         # The job's params (project/issue), stored so _wait_operator can tell the project's
         # tech-lead coordinator which ticket parked on a decision.
         self._params: JobParams | None = None
@@ -2172,7 +2236,9 @@ class JobWorkflow:
         ONE PARK HEARS `adjust` WITHOUT A GATE OPEN (#746): the merge watch's question about a
         pull request that went to people, which says so with `hears_adjust`. Only `adjust` is
         stored there; its `_decide_merge` wakes for it and the loop runs the one pass the gate
-        runs. Every other answer with no gate open is still dropped."""
+        runs. AND ONE HEARS `merge` (#574): the park on a pull request whose last gates were red,
+        which says so with `hears_merge` and names them. Every other answer with no gate open is
+        still dropped."""
         if self._hears(answer):
             # `head`, when the answerer checked a commit: the merge is of THAT commit (a default,
             # so an answer recorded before it existed replays without one)
@@ -2181,10 +2247,11 @@ class JobWorkflow:
 
     def _hears(self, answer: str) -> bool:
         """Whether `human_merge_gate` stores this answer: any of the gate's while the gate is
-        open, and only `adjust` at a park that says it hears one (#746)."""
+        open, and only `adjust` (#746) or `merge` (#574) at a park that says it hears it."""
         if self._merge_wait is not None:
             return answer in ("merge", "adjust", "address", "discard", "review")
-        return answer == "adjust" and (self._paused or {}).get("hears_adjust") is True
+        return (answer in ("adjust", "merge")
+                and (self._paused or {}).get(f"hears_{answer}") is True)
 
     @workflow.query
     def awaiting_action(self) -> dict | None:
@@ -2293,8 +2360,14 @@ class JobWorkflow:
         # this pass has just rewritten, which is the whole reason this method exists. A person's
         # adjust pass runs the gates since #448, and brings its own: those are the live check.
         if self._verdict is not None and not getattr(result, "validations", None):
-            self._verdict = {**self._verdict,
-                             "gates_note": "the forge's own CI is the live check"}
+            # NO SCORE WHERE NONE WAS GIVEN: a reading that judged nothing — paused, did not
+            # complete, or could not be read — is not a score the gates would have changed (#818),
+            # as `_scored_without_gates` says on the pull request and in the journal.
+            said = "the forge's own CI is the live check"
+            if not not_a_verdict(result.review):
+                said += (", and this score was given without them: do not compare it "
+                         "with one given with them")
+            self._verdict = {**self._verdict, "gates_note": said}
         return True
 
     def _the_reviewed_code_is_gone(self, why: str) -> None:
@@ -2537,9 +2610,113 @@ class JobWorkflow:
                 "CLEANUP FAILED for #%s — a sandbox task may still be running and billing",
                 params.issue)
 
+    @workflow.signal
+    def merge_turn(self, number: int) -> None:
+        """The repository's turn to merge is this job's (`MergeTurnWorkflow`). One given to a place
+        it has left since is not taken."""
+        self._my_turn = self._my_turn or (self._turn is not None and self._turn.number == number)
+
+    @workflow.signal
+    def merge_turn_wanted(self, number: int) -> None:
+        """This job had the turn for long and others wait for it."""
+        self._turn_wanted = self._turn is not None and self._turn.number == number
+
+    def _not_merged(self, result: RunResult, pr_url: str | None, note: str) -> RunResult:
+        """The park of a merge that was not made, and what its resume goes back to: the watch on
+        the open pull request, never the builder (slice 3d).
+
+        THE MARK, AND NOT THE SENTENCE BESIDE IT. `merge_refused` is what the resume path reads,
+        and this is its one writer here; the note is prose, in the forge's words or ours, and
+        either may be rewritten by a card about wording without anybody thinking about this."""
+        self._refused_merge = result
+        return RunResult(ticket_id=result.ticket_id, state=JobState.ON_HOLD, pr_url=pr_url,
+                         merge_refused=True, note=note)
+
+    async def _waits_for_its_turn(self, params: JobParams, result: RunResult) -> RunResult | None:
+        """Ask for the turn and wait for it, or for an ending or an answer: None, and the watch
+        looks again. A JOB THAT CANNOT ASK DOES NOT MERGE: the park that says why, and what to
+        do."""
+        if self._turn is None:
+            self._turns += 1
+            info = workflow.info()
+            self._turn = Turn(workflow_id=info.workflow_id, run_id=info.run_id, card=params.issue,
+                              number=self._turns)
+            self._turn_pr = result.pr_url or ""
+        self._merge_wait = {"pr_url": result.pr_url, "auto": bool(result.auto_merge),
+                            "note": "ready — waiting for its turn: the changes of this repository "
+                                    "merge one at a time"}
+        try:
+            self._turn_line = await workflow.execute_activity(
+                ask_for_the_merge_turn,
+                TurnInput(project=params.project, issue=params.issue, turn=self._turn),
+                start_to_close_timeout=timedelta(minutes=1), retry_policy=_TURN_RETRY)
+        except ActivityError as exc:
+            if is_cancelled_exception(exc):
+                raise
+            # A RE-ASK THAT FAILS GIVES ITS PLACE BACK: the line still holds the turn against
+            # this job from an earlier ask, and a parked job would keep every other one waiting.
+            await self._gives_up_its_turn(params)
+            self._turn = None
+            return self._not_merged(
+                result, result.pr_url,
+                note="the change was not merged, because the factory could not put it in its "
+                     f"repository's line to merge ({describe(exc, limit=160)}): check that the "
+                     "engine answers and the project is still registered, then resume")
+        with contextlib.suppress(TimeoutError):
+            await workflow.wait_condition(
+                lambda: self._my_turn or bool(self._pr_end) or self._gate is not None,
+                timeout=_TURN_ASKED_AGAIN)
+        return None
+
+    async def _merges_in_its_turn(self, params: JobParams, result: RunResult,
+                                  pr_url: str) -> RunResult | None:
+        """The rebase, the gates and the merge of a change whose repository merges one at a time
+        (#1324, ADR-0064), in one pass and only with the turn. None when the watch goes on."""
+        if not self._my_turn:
+            return await self._waits_for_its_turn(params, result)
+        rep = await self._a_conflict_pass(params, result, pr_url, 1, in_turn=True)
+        if rep.state == JobState.PAUSED:
+            self._turn_pauses += 1
+            return await self._a_pass_waits_out_its_limit(
+                params, result, rep, self._turn_pauses - 1, "the pass before the merge")
+        if rep.state == JobState.ON_HOLD:
+            self._refused_merge = result if rep.merge_refused else None
+            return rep
+        self._merged_in_turn = True
+        self._armed_in_turn = rep.state is JobState.PR_OPEN and bool(rep.auto_merge)
+        return None
+
+    async def _gives_up_its_turn(self, params: JobParams, *, merged: bool = False) -> None:
+        """Leave the line: the change merged, or the job is about to wait for something that is not
+        its merge. An automatic merge it left armed is withdrawn first. One that could not be may
+        still land, so the job keeps the turn and nobody merges beside it."""
+        if self._turn is None:
+            return
+        if self._armed_in_turn and not merged:
+            try:
+                await workflow.execute_activity(
+                    withdraw_the_merge,
+                    MergeCheckInput(project=params.project, pr_url=self._turn_pr),
+                    start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY)
+            except ActivityError as exc:
+                if is_cancelled_exception(exc):
+                    raise
+                workflow.logger.warning(
+                    "#%s keeps its turn to merge: the automatic merge of %s could not be withdrawn "
+                    "(%s)", params.issue, self._turn_pr, describe(exc, limit=160))
+                return
+        turn, line = self._turn, self._turn_line
+        self._turn, self._turn_line = None, ""
+        self._my_turn = self._turn_wanted = self._merged_in_turn = self._armed_in_turn = False
+        if line:
+            try:
+                await workflow.get_external_workflow_handle(line).signal("leave", turn)
+            except FailureError:
+                workflow.logger.info("#%s leaves a line to merge that is over", params.issue)
+
     async def _run_job_once(
         self, params: JobParams, resume_handle: str | None = None, attempt: int = 0,
-        spent_turns: int = 0, decision: str = "",
+        spent_turns: int = 0, decision: str = "", finished: FinishedChange | None = None,
     ) -> RunResult:
         result = await workflow.execute_activity(
             run_job,
@@ -2567,6 +2744,12 @@ class JobWorkflow:
                 # the image was stamped at the launch, and this pass is not the launch's (#694): the
                 # activity asks for the current one. An input, which replay does not compare
                 resumed=self._waited or params.change > 0,
+                # #952: the finished change whose pull request was not opened (an input too)
+                finished=finished,
+                starts_over=self._starts_over,
+                may_start_over=(workflow.patched(_A_CONFLICT_STARTS_OVER)
+                                and not self._started_over),
+                merges_in_turn=workflow.patched(_MERGES_IN_ITS_TURN),
             ),
             # strictly MORE than the agent's own wall, so the wall fires first and the
             # stop arrives as a diagnosis rather than a silent cancel — see timeouts.py
@@ -2626,7 +2809,8 @@ class JobWorkflow:
         `hears` (#746) is what a park in the merge watch adds to its payload when it hears the
         merge gate's `adjust` too. Such a park also wakes on a stored answer (`_gate`), and returns
         the act `adjust` — never `default`, which on a question is `skip` and would discard the
-        job. Its caller's loop consumes the answer. Empty is every other park, as before.
+        job. Its caller's loop consumes the answer. The park on red gates hears `merge` the same
+        way (#574). Empty is every other park, as before.
 
         `acting` is who acts on it by itself, since when and what is next (`_the_next_try`), or
         who it passed to and what was tried: published as it is, and absent when a person is
@@ -2644,6 +2828,8 @@ class JobWorkflow:
         #
         # `workflow.now()` is replay-deterministic and neither line issues a command, so an
         # in-flight job replays unchanged and this needs no `workflow.patched()`.
+        if self._params is not None:
+            await self._gives_up_its_turn(self._params)     # nobody merges behind a person's answer
         parked_at = workflow.now()
         self._waited = True
         self._paused = {"kind": kind, "state": result.state.value, "note": result.note or "",
@@ -2743,16 +2929,51 @@ class JobWorkflow:
         return act, choice, answered
 
     def _answered(self, hears: Mapping[str, object]) -> bool:
-        """Whether a park has its answer: a resume or a skip, or — at a park that hears the merge
-        gate's `adjust` (#746) — a stored answer, which its caller's loop consumes."""
+        """Whether a park has its answer: a resume or a skip, or — at a park that hears one of the
+        merge gate's (#746, #574) — a stored answer, which its caller's loop consumes."""
         return self._action is not None or (bool(hears) and self._gate is not None)
 
     @staticmethod
     def _unasked(hears: Mapping[str, object], default: str) -> str:
         """The act a park returns when no resume or skip came: `adjust` at a park woken by one
-        (#746) — never `default`, which on a question is `skip` and would discard the job — and
-        `default` at every other, whose wait only ends that way on its timeout."""
-        return "adjust" if hears else default
+        (#746), `merge` at one that hears it (#574) — never `default`, which on a question is
+        `skip` and would discard the job — and `default` at every other, whose wait only ends that
+        way on its timeout."""
+        return "merge" if hears.get("hears_merge") else "adjust" if hears else default
+
+    async def _wait_at_the_park(
+        self, parked: RunResult, timeout: timedelta, default: str,
+        hears: Mapping[str, object], acting: dict | None,
+    ) -> tuple[str, str | None, bool]:
+        """`_wait_operator` for the impediment park, which lets a `merge` through only when it
+        carries the panel's seal (#574).
+
+        THE SEAL IS CHECKED AT THE PARK, NOT IN THE WATCH THE ANSWER GOES TO. There an answer that
+        fails its seal is dropped and the watch goes on: the job would have left its park, with
+        the gates that failed behind it, for an ordinary merge gate, because of a signal the panel
+        never made. Here it is dropped and the job stays parked, for what is left of its deadline,
+        and is published again, with the time it was waited at again as `parked_at`. A sealed one is
+        handed to the watch as an answer already judged (`_held_pass`), which is
+        acted on at once, and without asking the seal a second time: a seal is single-use."""
+        began = workflow.now()
+        while True:
+            act, choice, by_a_person = await self._wait_operator(
+                "impediment", parked, timeout - (workflow.now() - began), default,
+                hears=hears, acting=acting)
+            if act != "merge" or not hears.get("hears_merge"):
+                return act, choice, by_a_person
+            gate, self._gate = self._gate, None
+            if gate and await self._gate_sealed(
+                    "human_merge_gate",
+                    [gate.get("answer") or "", gate.get("instruction") or "",
+                     gate.get("by") or "", *([gate["head"]] if gate.get("head") else [])],
+                    gate.get("seal") or ""):
+                # A PERSON ANSWERED: what follows is theirs, not the Tech Lead's to precede
+                self._a_person_answered, self._lead, self._re_review_said = True, None, ""
+                self._held_pass = dict(gate)
+                return act, choice, by_a_person
+            if workflow.now() - began >= timeout:
+                return default, None, False
 
     def _a_service_stop_is_tried_soon(self) -> bool:
         """The marker of one stop on a service that did not answer, asked once per such stop."""
@@ -2801,8 +3022,9 @@ class JobWorkflow:
     def _a_try_is_free(self, parked: RunResult, costly: bool, ran: timedelta) -> bool:
         """Whether trying this stop again pays for no agent's pass a second time: the pull request
         is open, so the run goes back to its merge; the agent itself was stopped and what it wrote
-        is kept to go on from; or the run stopped too soon to have paid for anything."""
-        if self._job_pr or parked.merge_refused:
+        is kept to go on from; or the run stopped too soon to have paid for anything. Or the change
+        is finished and only its pull request is missing (#952)."""
+        if self._job_pr or parked.merge_refused or parked.finished is not None:
             return True
         return bool(parked.resume_handle) if costly else ran <= _A_RUN_THAT_COST_NOTHING
 
@@ -2845,6 +3067,7 @@ class JobWorkflow:
         # cancelled release left running could tag prod uncontrolled (R1).
         try:
             result = await self._lifecycle(params)
+            await self._gives_up_its_turn(params, merged=True)  # an ending that left on its own
         except asyncio.CancelledError:
             await self._cleanup(params, shield=True)  # workflow cancelled → stop tasks
             await self._journal_outcome(params, JobState.ON_HOLD.value, A_CANCELLED_JOB,
@@ -3240,12 +3463,15 @@ class JobWorkflow:
     async def _decide_merge(
         self, params: JobParams, result: RunResult, kind: str, *,
         asked: CiDecision | None = None, heard: bool = False,
+        met: ConflictRecord | None = None,
     ) -> tuple[str, str | None, bool]:
         """Park a stuck merge on a DecisionRequest with EXECUTABLE options and return
         (act, choice, answered-by-a-person) — held until a human/bot answers (no silent
         forever-wait; the factory acts on the choice). kind='behind' (busy-main starvation →
         wait / merge-now / skip), 'dirty' (conflict → resolve-then-recheck / skip) or 'check'
-        (a blocking check no repair can settle → settle-then-recheck / skip, #184).
+        (a blocking check no repair can settle → settle-then-recheck / skip, #184). A `dirty`
+        with `met` is a conflict the passes settled and met again: the conflict's own question,
+        whose answers need no git (#1303).
 
         `heard` is the loop's marker (`_ci_merge_loop`): only a loop that consumes a stored answer
         at its top may publish that this park hears `adjust` (#746), or the answer would sit
@@ -3289,6 +3515,9 @@ class JobWorkflow:
                                    consequence="free the floor; leave the PR for a human")],
                 default="wait")
             note = "PR can't auto-merge — it keeps falling behind a busy base"
+        elif met is not None:
+            note = "the pull request conflicts with its base again, after its passes were used"
+            dr = conflict_question.asked(result.ticket_id, met, params.language, context=note)
         else:  # dirty
             # THE CAUSE IS NOT ASSERTED, because the platform did not measure it (ADR-0049 D4).
             # `dirty` is the forge's word for *not mergeable right now*, and this said "a textual
@@ -3361,6 +3590,21 @@ class JobWorkflow:
         return {"hears_adjust": True, "pr_url": result.pr_url,
                 "adjust_passes": params.adjust_passes,
                 "adjusts_left": max(0, params.adjust_passes - self._adjust_passes)}
+
+    def _hears_merge(self, parked: RunResult) -> Mapping[str, object]:
+        """What the park on a pull request whose last gates were red publishes (#574), or empty:
+        that it hears `merge`, and the gates. IT IS AN OVERRIDE THERE, and the seam
+        (`view.answer_merge_gate`) refuses one that does not say so, naming them. Before this the
+        park refused every merge as "not waiting on a merge", so a person who had read the failure
+        and judged it could only merge outside the factory.
+
+        PATCHED, at the park, for `_hears_adjust`'s reason: what a woken park does next is commands
+        a job parked before this never recorded. Asked only of a park it changes."""
+        red = [v.name for v in parked.validations if not v.passed and not v.advisory]
+        if not (red and parked.pr_url and parked.finished is not None
+                and workflow.patched(_RED_GATES_HEAR_A_MERGE)):
+            return _HEARS_NOTHING
+        return {"hears_merge": True, "pr_url": parked.pr_url, "red_gates": red}
 
     def _it_moves_soon(self) -> bool:
         """SOMETHING JUST HAPPENED THAT MAKES THE PULL REQUEST MOVE SOON — a pass pushed a new
@@ -3478,17 +3722,20 @@ class JobWorkflow:
         attempts = 0
         pause_resumes = 0
         rebases = 0  # times we've auto-updated a BEHIND PR (bounded by _REBASE_MAX)
+        conflicts = 0  # passes given to a pull request in conflict (bounded, _CONFLICT_PASS_MAX)
+        met: ConflictRecord | None = None       # and what the last of them settled
         quiet_since = None  # since when no check has reported on the PR (#184), or None
         # A DECLARED REVIEW CHECK WAITED ON (#1206): the head whose review is awaited and since
         # when; when a re-run was ordered and what the forge said of it. State, not commands.
         waiting_head, waiting_since = "", None
         rerun_at, rerun_said = None, ""
         if self._bounds_kept is not None:  # the same watch, on another worker (#1125)
-            deadline, attempts, pause_resumes, rebases = self._bounds_kept
+            deadline, attempts, pause_resumes, rebases, conflicts = self._bounds_kept
             self._bounds_kept = None
+        settling = False    # its turn is for a merge a named check settles (#1324)
         while workflow.now() < deadline:
             self._in_hand = None  # whatever was asked for was acted on
-            self._bounds = (deadline, attempts, pause_resumes, rebases)
+            self._bounds = (deadline, attempts, pause_resumes, rebases, conflicts)
             self._watch_the_ending(params, pr_url)
             status = await self._or_it_ended(self._pr_status(params, pr_url))
             if status == "merged":
@@ -3510,6 +3757,16 @@ class JobWorkflow:
                     note="PR was closed without merging — needs a human",
                 )
             await self._answer_the_threads(params, pr_url)  # what an earlier try left undone
+            if self._turn_wanted or (
+                    self._turn is not None and not result.auto_merge and not settling):
+                # others waited long, or the merge is a person's now: nobody waits behind either
+                await self._gives_up_its_turn(params)
+            if (result.merges_in_turn and result.auto_merge and not self._merged_in_turn
+                    and self._gate is None and self._held_pass is None):
+                over = await self._merges_in_its_turn(params, result, pr_url)
+                if over is not None:
+                    return over
+                continue
             # WHAT THE CHECKS ARE, NOT ONLY THAT ONE IS RED (#184). `check_ci_status` answers one
             # word, and `failure` went straight to a repair below — so on a live Azure DevOps
             # deployment a rejected OPTIONAL policy (work-item linking, on a team that links none)
@@ -3732,27 +3989,10 @@ class JobWorkflow:
                     # that auto-retries on the backoff, with the operator able to Retry-now or
                     # Skip — never a blind sleep the panel can't see or act on. A pause does
                     # NOT consume a repair attempt.
-                    if pause_resumes >= _MAX_PAUSE_RESUMES:
-                        return RunResult(
-                            ticket_id=result.ticket_id, state=JobState.ON_HOLD,
-                            pr_url=result.pr_url,
-                            note=f"still rate-limited during CI repair "
-                                 f"after {pause_resumes} resumes",
-                        )
-                    act, _, by_a_person = await self._wait_operator(
-                        "rate_limit", rep,
-                        (nap := self._pause_backoff(pause_resumes, rep.retry_at)), "resume",
-                        # at the pace it always had: the pass speaks on the card at each try
-                        acting={"who": "factory", "doing": "trying_again",
-                                "since": workflow.now().isoformat(), "until": "",
-                                "next_at": (workflow.now() + nap).isoformat(),
-                                "tries": pause_resumes})
-                    if act == "skip":
-                        self._skipped = True  # completes directly — no second park outside
-                        return await self._skip(
-                            params, result,
-                            "rate-limited during CI repair — skipped by operator",
-                            by_a_person=by_a_person)
+                    ended = await self._a_pass_waits_out_its_limit(
+                        params, result, rep, pause_resumes, "CI repair")
+                    if ended is not None:
+                        return ended
                     pause_resumes += 1
                     attempts -= 1
                     continue
@@ -3843,10 +4083,45 @@ class JobWorkflow:
                         self._it_moves_soon()
                     await self._rest(_CI_POLL, heard)  # let the update re-trigger CI
                 elif mstate == "dirty":
-                    # A textual conflict with the base — the machine can't safely auto-resolve it,
-                    # so ASK a human (resolve-then-recheck / skip) rather than silently hold.
+                    # A CONFLICT IS THE FACTORY'S TO SETTLE BEFORE IT IS A PERSON'S (#1303): the
+                    # merge step's own pass, on the pull request as it stands. A pass that pushed
+                    # goes back to the checks; one that found nothing to settle (the forge says
+                    # `dirty` of more than conflicts) leaves the question below as it was. PATCHED:
+                    # a job already parked on that question replays it, and answers as before.
+                    if conflicts < _CONFLICT_PASS_MAX and workflow.patched(_A_CONFLICT_GETS_A_PASS):
+                        conflicts += 1
+                        rep = await self._a_conflict_pass(params, result, pr_url, conflicts)
+                        met = rep.conflicts[-1] if rep.conflicts else None
+                        if rep.state == JobState.PAUSED:
+                            ended = await self._a_pass_waits_out_its_limit(
+                                params, result, rep, pause_resumes, "a conflict pass")
+                            if ended is not None:
+                                return ended
+                            pause_resumes += 1
+                            if not rep.code_changed:
+                                conflicts -= 1
+                                continue
+                        if rep.state == JobState.ON_HOLD:
+                            # a resume of a hold from the pass comes back to this watch
+                            self._refused_merge = result if rep.merge_refused else None
+                            return rep
+                        if rep.code_changed and rep.review is None:
+                            # nothing was written but the base's, or the review paused: where a
+                            # person holds the merge, a new head is read (a no-op elsewhere)
+                            answered = await self._a_new_head_is_read(
+                                params, result, pr_url,
+                                why="a conflict pass pushed to the pull request",
+                                gates=rep.validations, named=rep.named_tests or ())
+                            if answered is not None:
+                                return answered
+                        if rep.code_changed is not False:  # pushed, or broke and may have
+                            self._it_moves_soon()
+                            await self._rest(_CI_POLL, heard)  # let the checks of the push start
+                            continue
+                    # What the pass could not settle, or a cause that is no conflict: ASK a human
+                    # (resolve-then-recheck / skip) rather than silently hold.
                     act, choice, by_a_person = await self._decide_merge(
-                        params, result, "dirty", heard=heard)
+                        params, result, "dirty", heard=heard, met=met)
                     if act == "skip" or choice == "skip":
                         return await self._skip(
                             params, result,
@@ -3854,6 +4129,7 @@ class JobWorkflow:
                             by_a_person=by_a_person)
                     if act == "resume":
                         self._it_moves_soon()   # they say they cleared it: the branch was updated
+                        conflicts, met = 0, None    # or asked for it to be tried again
                     continue  # 'resume' → re-check mergeability (human resolved the conflict)
                 elif settled and not result.auto_merge and not unverified:
                     # A CHANGE THE FACTORY'S OWN REVIEW COULD NOT VERIFY, AND THE CHECK THE
@@ -3861,6 +4137,14 @@ class JobWorkflow:
                     # for that one reason and every other hold is clear; the check is the
                     # verification the reviewer could not give. This is the person's merge made by
                     # the machine, so it is read back like the self-heal's below.
+                    if result.merges_in_turn and not self._merged_in_turn:
+                        # IN ITS TURN, like every merge the machine makes (#1324): the pass puts it
+                        # on the latest base, and the named check passes on that head first
+                        settling = True
+                        over = await self._merges_in_its_turn(params, result, pr_url)
+                        if over is not None:
+                            return over
+                        continue
                     self._merge_wait = {"pr_url": pr_url, "auto": True,
                                         "note": "the named verifying check passed on the head — "
                                                 "merging it now"}
@@ -4064,6 +4348,82 @@ class JobWorkflow:
             note=f"PR not merged within {params.merge_deadline_days}d (CI watch)",
         )
 
+    async def _a_pass_waits_out_its_limit(self, params: JobParams, result: RunResult,
+                                          rep: RunResult, resumes: int,
+                                          what: str) -> RunResult | None:
+        """A pass of the watch hit a usage limit: a VISIBLE park that tries again by itself on the
+        backoff, with Retry now and Skip for the operator. None when the watch goes on."""
+        if resumes >= _MAX_PAUSE_RESUMES:
+            return RunResult(ticket_id=result.ticket_id, state=JobState.ON_HOLD,
+                             pr_url=result.pr_url,
+                             note=f"still rate-limited during {what} after {resumes} resumes")
+        act, _, by_a_person = await self._wait_operator(
+            "rate_limit", rep, (nap := self._pause_backoff(resumes, rep.retry_at)), "resume",
+            # at the pace it always had: the pass speaks on the card at each try
+            acting={"who": "factory", "doing": "trying_again",
+                    "since": workflow.now().isoformat(), "until": "",
+                    "next_at": (workflow.now() + nap).isoformat(), "tries": resumes})
+        if act != "skip":
+            return None
+        self._skipped = True  # completes directly — no second park outside
+        return await self._skip(params, result, f"rate-limited during {what} — skipped by operator",
+                                by_a_person=by_a_person)
+
+    async def _a_conflict_pass(self, params: JobParams, result: RunResult, pr_url: str,
+                               attempt: int, *, in_turn: bool = False) -> RunResult:
+        """The merge step's pass on a pull request in conflict (`settle_conflict`), and what it
+        read put where the gate's surfaces look for it, as after a repair of a red check."""
+        self._conflict_runs += 1
+        self._the_reviewed_code_is_gone(
+            f"a conflict pass rewrote the pull request (attempt {attempt})")
+        merges = bool(result.auto_merge) or self._merged_by_the_machine
+        auto = merges or self._retrying_the_conflict_auto
+        self._merge_wait = {"pr_url": pr_url, "auto": auto, "working": True,
+                            "note": "its turn to merge — on the latest base, through the gates"
+                            if in_turn else "the pull request conflicts with its base — pass "
+                                    f"{attempt} of {_CONFLICT_PASS_MAX}"}
+        try:
+            rep = await workflow.execute_activity(
+                settle_conflict,
+                ConflictPassInput(
+                    project=params.project, issue=params.issue, pr_url=pr_url,
+                    sandbox=params.sandbox, attempt=self._conflict_runs, change=params.change,
+                    branch_prefix=params.branch_prefix, review=params.review, auto=auto,
+                    decided_from=result.decision_inputs(),
+                    may_start_over=(workflow.patched(_A_CONFLICT_STARTS_OVER)
+                                    and not self._started_over),
+                    in_turn=in_turn, unread=self._merged_by_the_machine),
+                start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
+                heartbeat_timeout=timedelta(seconds=120),
+                retry_policy=(_RETRY_REATTACHING if params.traits().idempotent else _ONCE),
+            )
+        except ActivityError as exc:
+            if is_cancelled_exception(exc) or _the_job_lost_its_worker(exc):
+                # IT MAY HAVE PUSHED (#1125): the watch that goes on merges nothing by itself until
+                # a pass made again, asked what this one was, comes back having read the head. In
+                # its turn only the pass merges, so the job stays in the line
+                self._merged_by_the_machine, result.auto_merge = merges, auto and in_turn
+                raise
+            # A PASS THAT BROKE MAY HAVE PUSHED, and says nothing of what it pushed
+            workflow.logger.warning("#%s: the conflict pass did not run to its end (%s)",
+                                    params.issue, str(exc.cause or exc)[:160])
+            rep = RunResult(ticket_id=result.ticket_id, state=JobState.PR_OPEN, pr_url=pr_url)
+        if rep.code_changed is not False or rep.review is not None:
+            # THE MACHINE MERGES ONLY A HEAD THE PASS CAME BACK HAVING READ: this watch merges
+            # whatever it finds clean, and the verdict it carries is of the code before
+            result.auto_merge, self._merged_by_the_machine = merges and rep.auto_merge, False
+        self._merge_wait = {"pr_url": pr_url, "auto": bool(result.auto_merge),
+                            "note": "the conflict pass is over — reading the pull request again"}
+        self._the_reviewed_code_is_still_here(rep)
+        if self._reviewed_again(rep):
+            # WHAT WAS READ IS WHAT THE JOB CARRIES FROM HERE, as `_the_reading_is_in` has it: the
+            # description refreshed before the merge, and a re-review, are made from these
+            result.review, result.validations = rep.review, list(rep.validations)
+            result.agent_passes = [*result.agent_passes, *rep.agent_passes]
+            for field in _WHAT_A_HEAD_IS:
+                setattr(result, field, getattr(rep, field))
+        return rep
+
     #: How many `adjust` passes one job may spend WHEN ITS PROJECT SAYS NOTHING. Mirrors
     #: `_CI_REPAIR_MAX` and for the same reason: each pass is a paid agent run holding the
     #: single-slot floor, so an uncapped one is a human-driven infinite loop with only the 14-day
@@ -4143,8 +4503,9 @@ class JobWorkflow:
             # `--admin` would ride straight through the client's own branch protection: their
             # required reviews, their required checks. The platform must not be the way somebody
             # gets around rules their own organisation set.
+            over = f" ({said})" if (said := gate.get("instruction")) else ""   # red gates (#574)
             self._merge_wait = {"pr_url": pr_url, "auto": False,
-                                "note": f"{who} approved the merge — landing it"}
+                                "note": f"{who} approved the merge{over} — landing it"}
             # THE FORGE'S OWN SENTENCE, WHERE THERE IS ONE (ADR-0049 D4). A SECOND activity rather
             # than a wider return on `merge_pr_now`: activity results are recorded in history, so
             # a job parked at this gate today holds a `false` that a `str`-shaped reader cannot
@@ -4205,16 +4566,10 @@ class JobWorkflow:
             # directory on this machine, where there is no protection to satisfy and git's own
             # sentence names the file in the way. Today's wording is the FALLBACK, so a hosted
             # deployment whose forge said nothing keeps its hint word for word.
-            # WHAT WAS REFUSED, so the resume has something to go back to (slice 3d).
-            self._refused_merge = result
-            # …AND THE ORDER, WHERE NOBODY REFUSED IT: the forge did not answer
+            # THE ORDER STANDS WHERE NOBODY REFUSED IT: the forge did not answer
             self._ordered = dict(gate) if unanswered(refusal) is not None else None
-            return RunResult(
-                ticket_id=result.ticket_id, state=JobState.ON_HOLD, pr_url=pr_url,
-                # THE MARK, AND NOT THE SENTENCE UNDER IT. `merge_refused` is what the resume path
-                # reads; the note below is prose, in the forge's words or ours, and either may be
-                # rewritten by a card about wording without anybody thinking about this branch.
-                merge_refused=True,
+            return self._not_merged(
+                result, pr_url,
                 note=(f"{who} approved the merge and the forge refused it:\n{refusal}\n"
                       f"Clear what is in the way and answer again."
                       if refusal else
@@ -4373,6 +4728,7 @@ class JobWorkflow:
             answered = await self._a_new_head_is_read(params, result, pr_url,
                                                       why=f"{who} {asked}",
                                                       gates=passed.validations,
+                                                      gates_at=passed.validated_head,
                                                       named=passed.named_tests or ())
             if answered is not None:
                 return answered
@@ -4472,7 +4828,8 @@ class JobWorkflow:
             "answer": "merge", "instruction": "", "by": _BY_THE_POLICY, "seal": ""})
 
     async def _a_new_head_is_read(self, params: JobParams, result: RunResult, pr_url: str, *,
-                                  why: str, gates=(), named=()) -> RunResult | None:
+                                  why: str, gates=(), gates_at: str = "",
+                                  named=()) -> RunResult | None:
         """A PASS PUSHED A NEW HEAD WHILE A PERSON HOLDS THE MERGE, so the platform reads it (the
         stop of 2026-12-12). The one path every head change at a person's gate takes — the
         requester's or an operator's adjust, the pass on the review's comments, a repair of a red
@@ -4495,6 +4852,7 @@ class JobWorkflow:
             # THE PASS RAN THE PROJECT'S GATES ON THE NEW HEAD (#448): those are the head's, and
             # the old head's say nothing about it
             result.validations = list(gates)
+            result.validated_head = gates_at
         if named and result.named_tests is not None:
             # A TEST THE PASS MOVED IS NAMED WHERE IT IS NOW: the reading looks for that one, and
             # for the first decision's where the pass named none
@@ -4984,7 +5342,7 @@ class JobWorkflow:
         except Exception:
             workflow.logger.info("no title stamped for %s#%s", params.project, params.issue)
 
-    async def _preflight(self, params: JobParams) -> RunResult | None:
+    async def _preflight(self, params: JobParams, *, again: bool = False) -> RunResult | None:
         """ADR-0013 D2/D3 — size the ticket on the worker BEFORE any Fargate. Returns:
         None → fit/degraded/error: run the job exactly as before;
         SPLIT → the ticket was SPLIT (children created, parent closed): complete, free floor;
@@ -4995,7 +5353,11 @@ class JobWorkflow:
         and without holding the floor;
         SKIPPED → `waits` / `undecided` (#1025): the Tech Lead decided the card waits for a card
         not delivered yet, or could not decide what it waits for yet. The card stays in its queue,
-        where the pickup holds it on its decision or the next poll asks again."""
+        where the pickup holds it on its decision or the next poll asks again.
+
+        `again`: the card is about to be built a second time, under the pull request it has open
+        (#1303). What makes it unbuildable as written still stops it. It is not split, which would
+        close the parent over that pull request, and it left the door's queue at its first build."""
         try:
             v = await workflow.execute_activity(
                 preflight_check,
@@ -5008,6 +5370,8 @@ class JobWorkflow:
             workflow.logger.warning("#%s: the pre-flight gate did not run (%s) — the job proceeds "
                                     "ungated, so an oversized ticket will not be caught here",
                                     params.issue, exc)
+            return None
+        if again and v.verdict in ("split", "unverified"):
             return None
         if v.verdict == "unverified":
             # NOT VERIFIED BEFORE THE LANE (ready-before-the-lane): the card changed between its
@@ -5341,17 +5705,25 @@ class JobWorkflow:
         pre_pending = not params.another_pass
         spent_turns = 0  # ticket-wide effort total, carried across every attempt (D4)
         decision = ""  # a resolved human choice to inject into the NEXT run (a resumed blocker)
+        # #952: the finished change the last attempt could not open a pull request for. Kept when
+        # the attempt that was to open it is lost: the runner opens it only if it is still the work
+        finished: FinishedChange | None = None
         result: RunResult | None = None
         # THE PULL REQUEST A RESUME GOES BACK TO, when the hold was the forge refusing a merge
         # (ADR-0049 slice 3d). It carries the live PR result, never a rebuilt one, so the
         # post-merge tail still has the branch, the manifest facts and the auto-merge flag.
         resume_into_merge: RunResult | None = None
+        # THE PULL REQUEST A CONFLICT'S "TRY AGAIN" GOES BACK TO ON AN AUTO PROJECT (#1303): the
+        # run it re-enters finds the pull request open and reads it again, since the conflict's
+        # hold came from the machine's own merge step. "" when the next run is not that retry.
+        retrying_the_conflict = ""
         # A RESUME OF A PARK WHOSE CAUSE WAS THE FILING (T7): back to `_file_the_documents` with
         # the result it parked from (`_unfiled`)
         resume_into_filing = False
         lost_in_a_row = 0       # steps that ended with their worker, none finished between (#1125)
         while True:
             began = workflow.now()      # what the run cost in time, for whoever runs it again
+            self._retrying_the_conflict_auto = False
             # the step this pass of the loop is at: the run, or the pull request it watches
             step, watched = "", None
             self._in_hand = self._bounds = None     # an earlier watch's are nothing to this step
@@ -5375,7 +5747,7 @@ class JobWorkflow:
                     lost_in_a_row = 0
                 elif result is None and pre_pending:
                     pre_pending = False
-                    result = await self._preflight(params)
+                    result = await self._preflight(params, again=self._starts_over)
                     if result is not None and result.state == JobState.SPLIT:
                         return result  # split completed — children exist, the parent is closed
                     if result is not None and result.state == JobState.SKIPPED:
@@ -5405,8 +5777,14 @@ class JobWorkflow:
                 if result is None:
                     step = "run"
                     result = await self._run_job_once(params, resume_handle, attempt,
-                                                      spent_turns, decision)
+                                                      spent_turns, decision, finished)
+                    finished = result.finished
                     step, lost_in_a_row = "", 0
+                    self._starts_over = False
+                    if retrying_the_conflict:
+                        pr_url, retrying_the_conflict = retrying_the_conflict, ""
+                        if result.state == JobState.PR_OPEN and result.pr_url == pr_url:
+                            self._retrying_the_conflict_auto = True
                     decision = ""  # consumed — a resumed choice applies to exactly one run
                     attempt += 1
                     spent_turns = max(spent_turns, result.spent_turns)
@@ -5486,6 +5864,8 @@ class JobWorkflow:
                 self._job_pr = result.pr_url
             if result.state == JobState.MERGED or result.documents_unfiled:
                 self._the_ending_is_acted_on()      # whichever look saw the merge, this is it
+            await self._gives_up_its_turn(
+                params, merged=result.state == JobState.MERGED or result.documents_unfiled)
             if result.state in _A_PARK and not result.documents_unfiled and not self._skipped:
                 # A PARK THAT HAS A PULL REQUEST HEARS IT END, as the merge watch does. One that
                 # ended while a pass was running is acted on now, before anybody is asked anything
@@ -5493,6 +5873,15 @@ class JobWorkflow:
                 if self._pr_end:
                     result = None
                     continue
+
+            if result.state == JobState.ON_HOLD and result.starts_over and not self._started_over:
+                # THE CARD IS BUILT AGAIN FROM THE BASE AS IT IS NOW, once and before anybody is
+                # called (#1303). The pre-flight reads it first: what the base brought may have made
+                # it impossible as written, and that is a question about the card. No marker here:
+                # the hold says so only to a job that was handed the one above.
+                self._started_over = self._starts_over = pre_pending = True
+                self._refused_merge, resume_handle, result = None, None, None
+                continue
 
             if result.state == JobState.PAUSED:  # rate-limit / usage cap (token ran out)
                 # SOON, AND FOR SIX HOURS (`_the_next_try`) — a job that paused before this keeps
@@ -5577,7 +5966,7 @@ class JobWorkflow:
                             params, parked, parked.note or "skipped between two tries of a "
                             "service that did not answer", by_a_person=by_a_person)
                     self._one_more_try()
-                    result, resume_handle = None, parked.resume_handle
+                    result, resume_handle = None, _the_handle_a_park_resumes_with(parked)
                     if parked.documents_unfiled and self._unfiled is not None:
                         resume_into_filing = True       # THE PARK WAS THE FILING (T7)
                     elif parked.merge_refused and self._refused_merge is not None:
@@ -5664,7 +6053,7 @@ class JobWorkflow:
                             #
                             # No `patched` marker: this changes the next activity's INPUT, which
                             # replay records rather than compares, and not the command sequence.
-                            resume_handle = parked.resume_handle
+                            resume_handle = _the_handle_a_park_resumes_with(parked)
                             result = None
                             continue
                         if act == "skip":
@@ -5729,7 +6118,8 @@ class JobWorkflow:
                                           # THE WHOLE CAUSE, which `note` is the short sentence
                                           # of: only the input changes, so no new command
                                           failure=parked.failure or "",
-                                          declared_checks=list(parked.declared_checks)),
+                                          declared_checks=list(parked.declared_checks),
+                                          asks=conflict_question.asked_by(parked.decision)),
                             start_to_close_timeout=timedelta(minutes=10), retry_policy=_ONCE)
                     except Exception:  # noqa: BLE001 — the diagnosis is additive; never block the park
                         # THE ONE THAT COST EIGHTEEN HOURS. When this failed it took the only Slack
@@ -5744,7 +6134,8 @@ class JobWorkflow:
                 # @mention later (same API). New command → its own patch guard.
                 if workflow.patched("park-says-needs-action"):
                     who = _who_is_named(parked, author)
-                    note = ci_park.short(parked.note or "needs your input")
+                    note = (conflict_question.asked_by(parked.decision)
+                            or ci_park.short(parked.note or "needs your input"))
                     # THE ALERT, and it no longer DEPENDS on the diagnosis above having worked.
                     # That diagnosis is best-effort and its failure is swallowed by design, so
                     # routing the only Slack message through it made a parked job silent whenever
@@ -5800,6 +6191,8 @@ class JobWorkflow:
                     ways = (f"{steer}\n{commands}"
                             if steer and not remedy_here.teaches_the_verbs
                             else steer or commands)
+                    if conflict_question.asked_by(parked.decision):
+                        ways = conflict_question.answers(params.language)  # neither verb does
                     await self._coord_say(
                         tl_voice.say(tl_voice.NARRATION, "park.needs-you", params.language,
                                      issue=params.issue, who=who, note=note, ways=ways),
@@ -5808,13 +6201,29 @@ class JobWorkflow:
                 # always human — no timeout-default); a plain impediment keeps the deadline+skip.
                 deadline = timedelta(days=3650 if parked.decision else
                                      params.impediment_deadline_days)
-                act, choice, by_a_person = await self._wait_operator(
-                    "impediment", parked, deadline, "skip",
-                    acting=self._it_passed_to_the_operators() if self._given_up else None)
+                act, choice, by_a_person = await self._wait_at_the_park(
+                    parked, deadline, "skip", self._hears_merge(parked),
+                    self._it_passed_to_the_operators() if self._given_up else None)
                 # WHOEVER ANSWERED STARTS IT AGAIN: a service that stops it next has its own hours
                 self._tries, self._given_up = None, False
                 if act == "ended":
                     result = None               # its pull request ended: acted on at the top
+                    continue
+                if conflict_question.asked_by(parked.decision):
+                    # its two answers ARE the verbs: nothing of them is the builder's to read
+                    act, choice = ("skip" if choice == SKIP else act), None
+                    # an in-run hold's "try again" re-runs the job on the open pull request; that
+                    # run is handed back as a person's gate (`_already_delivered`), so the machine
+                    # is told here that it still merges this pull request, as before the conflict
+                    if act == "resume" and not parked.merge_refused and parked.pr_url:
+                        retrying_the_conflict = parked.pr_url
+                if act == "merge" and parked.finished is not None:
+                    # A MERGE OVER RED GATES (#574): its seal was checked at the park, and the
+                    # watch acts on the answer first — the forge's refusal and what follows a
+                    # merge are its own
+                    resume_into_merge = parked.finished.result.model_copy(update={
+                        "state": JobState.PR_OPEN, "pr_url": parked.pr_url, "auto_merge": False})
+                    finished, result = None, None
                     continue
                 if act == "resume" and parked.documents_unfiled and self._unfiled is not None:
                     # THE PARK WAS THE FILING (T7): the resume files the documents again
@@ -5825,7 +6234,7 @@ class JobWorkflow:
                     # ADR-0013 D1: a hold that CARRIES a handle is resumable — the stop preserved
                     # partial work (turn cap / agent stop / cost ceiling), so Resume CONTINUES it.
                     # A hold without one (spec refinement etc.) restarts clean as before.
-                    resume_handle = parked.resume_handle
+                    resume_handle = _the_handle_a_park_resumes_with(parked)
                     # THE HOLD THE FORGE CAUSED IS ANSWERED WHERE IT HAPPENED (slice 3d). Asked
                     # ONLY when the mark is set, so an ordinary resume emits no marker it never
                     # had; `patched` because skipping `run_job` is a different COMMAND SEQUENCE,

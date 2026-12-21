@@ -60,8 +60,14 @@ MUTATIONS = [
      "handle.id, answer, instruction, by, *checked)\n", "handle.id, answer, instruction, by)\n"),
 
     ("the job does not ask that the commit be sealed", WORKFLOW,
-     "gate.get(\"by\") or \"\", *([gate[\"head\"]] if gate.get(\"head\") else [])],\n",
-     "gate.get(\"by\") or \"\"],\n"),
+     "                    sealed = await self._gate_sealed(\n"
+     "                        \"human_merge_gate\",\n"
+     "                        [gate.get(\"answer\") or \"\", gate.get(\"instruction\") or \"\",\n"
+     "                         gate.get(\"by\") or \"\", *([gate[\"head\"]] if gate.get(\"head\") else [])],\n",
+     "                    sealed = await self._gate_sealed(\n"
+     "                        \"human_merge_gate\",\n"
+     "                        [gate.get(\"answer\") or \"\", gate.get(\"instruction\") or \"\",\n"
+     "                         gate.get(\"by\") or \"\"],\n"),
 
     ("the activity drops the commit", ACT,
      "            merge_pr_at(forge, pr=inp.pr_url, head=inp.head)\n"
@@ -114,9 +120,9 @@ MUTATIONS = [
 
     ("the merge row does not declare the refusal its gate can answer", CATALOG,
      "            run=_merge,\n"
-     "            refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),\n",
+     "            refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),\n",
      "            run=_merge,\n"
-     "            refuses=(NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),\n", LAYER),
+     "            refuses=(DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),\n", LAYER),
 
     ("Azure DevOps arms the merge of a named commit", AZURE,
      "        if head:\n            client.call(\"PATCH\", path, body={\n",

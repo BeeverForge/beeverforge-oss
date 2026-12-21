@@ -35,6 +35,7 @@ from beeverforge.runtime.temporal import activities as act
 from beeverforge.runtime.temporal.io import (
     AdjustInput,
     CiRepairInput,
+    ConflictPassInput,
     HoldSyncInput,
     JobParams,
     ReviewPassInput,
@@ -610,7 +611,8 @@ def test_every_pass_a_job_is_handed_and_every_runner_built_carries_the_prefix():
                 continue
             name = node.func.id
             where = f"{path.relative_to(root)}:{node.lineno}"
-            if name in ("CiRepairInput", "AdjustInput", "ReviewPassInput", "JobParams"):
+            if name in ("CiRepairInput", "ConflictPassInput", "AdjustInput", "ReviewPassInput",
+                        "JobParams"):
                 sites.append(where)
                 if "branch_prefix" not in {kw.arg for kw in node.keywords}:
                     missing.append(f"{where} {name} has no branch_prefix")
@@ -719,7 +721,7 @@ def worker_side(monkeypatch):
         def passed(issue, *_a, **_kw):
             return RunResult(ticket_id=issue, state=JobState.PR_OPEN)
         return SimpleNamespace(run=passed, repair_ci=passed, review_pr=passed,
-                               knowledge_arm=lambda: None)
+                               settle_a_conflict=passed, knowledge_arm=lambda: None)
 
     monkeypatch.setattr(act, "build_runner", runner)
     return built
@@ -734,8 +736,9 @@ def test_the_worker_builds_every_runner_with_the_jobs_prefix(worker_side, monkey
                                 branch_prefix="feature"))
     act._run_adjust(AdjustInput(**pr, instruction="move it"))  # noqa: SLF001
     act._run_review_pass(ReviewPassInput(**pr))  # noqa: SLF001
+    act._run_conflict_pass(ConflictPassInput(**pr))  # noqa: SLF001
 
-    assert worker_side == ["feature"] * 3
+    assert worker_side == ["feature"] * 4
 
 
 def test_a_remote_box_works_under_the_jobs_prefix_and_not_its_own_machines(monkeypatch):
@@ -764,9 +767,10 @@ def test_a_remote_box_works_under_the_jobs_prefix_and_not_its_own_machines(monke
                                     branch_prefix=prefix))
         act._run_adjust(AdjustInput(**pr, instruction="x", branch_prefix=prefix))  # noqa: SLF001
         act._run_review_pass(ReviewPassInput(**pr, branch_prefix=prefix))  # noqa: SLF001
+        act._run_conflict_pass(ConflictPassInput(**pr, branch_prefix=prefix))  # noqa: SLF001
 
     built = [_of_the_change(config_from_env({**box, **handed})) for handed in launched]
-    assert built == [{"change": 0, "branch_prefix": "feature"}] * 3 + [{}] * 3
+    assert built == [{"change": 0, "branch_prefix": "feature"}] * 4 + [{}] * 4
 
 
 def test_a_repair_pushes_to_the_branch_the_open_pull_request_follows(

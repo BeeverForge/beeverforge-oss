@@ -71,14 +71,17 @@ def _a_git_that_knows_nobody(world, tmp_path, monkeypatch):
     assert refused.returncode == 128, "this git knows somebody, and would hide what a box refuses"
 
 
-def _base_moves(origin: Path, tmp_path: Path, files: dict[str, str],
+def _base_moves(origin: Path, tmp_path: Path, files: dict[str, str | None],
                 message: str = "the base moves") -> None:
-    """A person merges to `main` while the card is built."""
+    """A person merges to `main` while the card is built (None: a file they delete)."""
     other = tmp_path / "other"
     _git("clone", "-q", str(origin), str(other), cwd=tmp_path)
     for name, text in files.items():
         (other / name).parent.mkdir(parents=True, exist_ok=True)
-        (other / name).write_text(text)
+        if text is None:
+            (other / name).unlink()
+        else:
+            (other / name).write_text(text)
     _git("add", "-A", cwd=other)
     _git("-c", "user.name=A Person", "-c", "user.email=a@example.invalid", "commit", "-qm",
          message, cwd=other)
@@ -200,7 +203,8 @@ def the_job(tmp_path, world, *, base_files, builder, validate=None, stop=None, *
     tracker = skeleton.FakeTracker(skeleton._sizing_ticket_id("#41"))
     runner = JobRunner(
         tracker=tracker, forge=forge, agent=builder, sandbox=box, repo_path=repo,
-        manifest=Manifest(merge_policy="auto", validate=validate or {"test": "true"}, **manifest),
+        manifest=Manifest(**{"merge_policy": "auto", "validate": validate or {"test": "true"},
+                             **manifest}),
         events=NullEventSink())
     if stop is not None:
         runner.stop = stop
@@ -288,7 +292,7 @@ def test_a_conflict_the_builder_does_not_resolve_pushes_nothing_and_holds_naming
 
     assert _held(result) and not forge.merged
     assert result.note.startswith("PR https://forge/pr/1 conflicts with main and cannot be "
-                                  "auto-rebased — needs a human rebase")
+                                  "auto-rebased — the factory did not settle it")
     assert "for a builder pass" in result.note
     for sentence in says:
         assert sentence in result.note, result.note
@@ -475,11 +479,14 @@ def test_a_clean_rebase_makes_the_calls_it_always_made(tmp_path, world):
 
     assert result.state is JobState.DONE and forge.merged and builder.briefs == []
     assert result.agent_passes == [] and result.repair_attempts == 0
-    # THE SEQUENCE RECORDED ON THE TREE BEFORE THIS CHANGE: the rebase, the project's gate, the
-    # secret scan the gates end with, and the re-publish. No merge, no reset, no read of the
-    # fetched base, no extra commit.
+    # THE REBASE MOVED THE HEAD THE GATES RAN ON: its result records the new commit, not the old
+    assert result.validated_head == _branch_tip(origin) != box.tip_before_the_merge
+    # THE SEQUENCE RECORDED ON THE TREE: the rebase, the project's gate, the secret scan the
+    # gates end with, the re-publish, and the read of the commit those gates ran on. No merge, no
+    # reset, no read of the fetched base, no extra commit.
     after = box.calls[box.calls.index("rebase_onto_base"):]
-    assert [c[:14] for c in after] == ["rebase_onto_ba", "true", "raw=$(git grep", "publish_branch"]
+    assert [c[:14] for c in after] == [
+        "rebase_onto_ba", "true", "raw=$(git grep", "publish_branch", "git rev-parse "]
     assert forge.merge_calls == 1
 
 
@@ -578,17 +585,16 @@ class WritesANewFileAndPauses(Builder):
         return AgentRunResult(ok=False, pause_reason="rate_limit", resume_handle="a-session")
 
 
-def test_a_timed_out_keep_after_a_paused_conflict_pass_does_not_drop_what_the_pause_kept(
-        tmp_path, world, monkeypatch):
-    """The pause puts the tree back before pushing its new file; a keep arriving during it must
-    not put the tree back again, because the new file was tracked by then and the reset would
-    drop it."""
+def test_a_paused_conflict_pass_that_wrote_a_new_file_pushes_nothing(tmp_path, world, monkeypatch):
+    """A pass on a conflict that met its usage limit is unfinished work over an open pull request:
+    nothing is committed or pushed, so the branch stays at the commit that was read and no later
+    keep has an untracked file of its own to drop."""
     stop = Stop()
-    runner, box, forge, _, origin = the_job(
+    runner, box, forge, tracker, origin = the_job(
         tmp_path, world, base_files={"shared.py": THE_BASES},
         builder=WritesANewFileAndPauses())
     runner.hears(stop)
-    put_back, commit = merge_conflict.put_back, runner._commit
+    put_back = merge_conflict.put_back
     armed = []
 
     def time_out(sandbox, ws, tip):
@@ -597,20 +603,17 @@ def test_a_timed_out_keep_after_a_paused_conflict_pass_does_not_drop_what_the_pa
             armed.append(True)
         return ok
 
-    def commit_then_time_out(ws, ticket, **kw):
-        commit(ws, ticket, **kw)
-        if armed:
-            armed.clear()
-            stop.request("this attempt ran past its time limit", keep=True)
-
     monkeypatch.setattr(merge_conflict, "put_back", time_out)
-    monkeypatch.setattr(runner, "_commit", commit_then_time_out)
 
-    with pytest.raises(JobStopped):
-        runner.run("#41")
+    result = runner.run("#41")
 
+    assert armed, "the pause never put the tree back"
+    assert result.state is JobState.PAUSED and result.resume_handle == "a-session"
     assert not forge.merged
-    assert "extra.py" in _git("ls-tree", "--name-only", _branch_tip(origin), cwd=origin)
+    assert set(box.pushed_tips) == {box.tip_before_the_merge}
+    assert _branch_tip(origin) == box.tip_before_the_merge
+    assert "extra.py" not in _git("ls-tree", "--name-only", _branch_tip(origin), cwd=origin)
+    assert any("Nothing was pushed" in c for c in tracker.comments), tracker.comments
 
 
 @pytest.mark.parametrize(("base", "gate"), [({"shared.py": THE_BASES}, {"test": "true"}),

@@ -151,7 +151,7 @@ def _rendered(context: AgentContext, kept: list[InlinedDocument],
     if t.context:
         parts += ["", "## Context", t.context]
     # WHAT IT WAITS FOR, WHEN NOBODY DECIDED (#1025): asked in this call, never a second one
-    parts += waits_section(context.waits_to_judge)
+    parts += waits_section(context.waits_to_judge, context.waits_not_looked_up)
     # …AND WHICH CARDS IT MEANS, WHERE ITS WRITER LEFT WORDS THAT NAME NONE — in this call too
     parts += unread_waits_section(context, _brief_nonce(context, ""))
     # …AND WHAT THE BUILDER WILL BE LENT OF THE PRODUCT (ready-before-the-lane): the rehearsal plans

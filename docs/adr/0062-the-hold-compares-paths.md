@@ -80,3 +80,52 @@ paths.
 - **Directories are coarse only when a prediction names one.** A directory named by an unsure
   prediction meets other directories, not the files beneath them; comparing one with every file
   beneath it would make the file rule as coarse as the top-level default.
+
+## Measurement of the hold (part b)
+
+**The hold is measured from the card's own record, per project, and the history it reads adds what
+more lanes would give.** The decision of part (b)'s first half:
+
+1. **Each wait is a lifecycle record.** Every wait for a lane writes one `held_behind` row when
+   the scan first leaves the card waiting and one `hold_lifted` row when the card starts or leaves
+   the queue, never one per scan. Its cause is `overlap` — a path or area overlap, a serial path's,
+   an unknown or unread one — or `lane_full` (every lane is busy), with the card it waited behind
+   and, for an overlap, the paths that held it. A conflict at a rebase keeps its record from #1303.
+   A project whose recording turns off (one lane, or `hold_overlap: false`) lifts any wait already
+   recorded on its first pass, and a wait recorded only by the panel's scan button is lifted by
+   the next pass that no longer leaves the card waiting. A panel scan lifts the wait of each card
+   it starts and leaves open a recorded overlap wait of every card it does not start that is still
+   admitted, because it does not cut the lane, and the recorded wait for a full lane of every card
+   it did not start; the next poller pass records the new cause of a wait whose card lost the last
+   free place; two passes recording at once serialize their read and write of the recorded waits
+   under one lock per project.
+2. **The card's record keeps its prediction and its change.** A card's prediction is recorded
+   where the hold computes it (at its start and with its outcomes), and the paths its run changed
+   (`changed_paths`, `changed_count`) travel on the outcome rows. A project with one lane, or
+   `hold_overlap: false`, reads and computes neither.
+3. **One function answers both surfaces.** `observability/lane_measure.py::measure` reads only
+   those records and answers: what share of cards whose record holds a prediction had a usable one
+   (paths or areas, never unknown or unread), how often a card changed a path nobody predicted
+   (predicted paths against the run's `changed_paths`, with an area under the declared map
+   covering its paths), and what share of the time cards waited for a lane was the lane free for an
+   overlap — the overlap waits with a free lane over every wait of both causes (`overlap` and
+   `lane_full`), not over the span of the records, because a quiet night would shrink a span share
+   to nothing. No wait gives no share and the panel says no card waited; `--days` narrows the rows, and a
+   wait that began before the window counts from its start.
+   The panel and `beeverforge autonomy` draw its `lane_measure` block, in the project's language.
+4. **Too few cards says so.** Fewer cards than the configured minimum is a sentence and no
+   percentage. The minimum is a deployment setting beside the others the maintainer set on #1304
+   (the history reading's `BEEVERFORGE_LANE_HISTORY_*` and `BEEVERFORGE_LANE_HOT_SHARE` settings):
+   `BEEVERFORGE_LANE_MEASURE_MIN_CARDS`, 8 by default, the smallest sample of the issue's
+   prediction table, which is why the reading keeps 8 and does not take a project's number.
+5. **The records go with the project.** They are `card_transition` rows and the lane's state file,
+   both deleted by `project forget`.
+
+## Consequences added by the measurement
+
+- An operator sees from the factory's own record whether the prediction, the hold and the lane it
+  frees are worth building hot paths on (part (c)) and repairing collisions for (#1303, part (d)).
+- A wait is two rows over any length of waiting, not one per scan, and a card whose wait did not
+  change writes nothing; a card that leaves the queue before starting still has its wait lifted.
+- The idle share is read of the time cards waited for a lane, both causes counted, so a long quiet
+  period between waits does not dilute it.

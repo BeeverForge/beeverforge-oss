@@ -295,7 +295,9 @@ def test_an_error_built_with_a_sentence_alone_has_no_status() -> None:
 
 # ── the declaration ─────────────────────────────────────────────────────────────────────────────
 
-def test_the_azure_forge_declares_the_capability_and_no_other_shipped_row_does(tmp_path) -> None:
+def test_the_hosted_forges_declare_the_capability_and_the_local_one_does_not(tmp_path) -> None:
+    """GitHub since #901, for the milestone of the card's issue
+    (`test_a_pull_request_carries_its_cards_milestone.py`)."""
     from unittest.mock import MagicMock
 
     from beeverforge.adapters.forge.github import GitHubForge
@@ -303,7 +305,7 @@ def test_the_azure_forge_declares_the_capability_and_no_other_shipped_row_does(t
     from beeverforge.contracts.item_space import links_work_items
 
     assert links_work_items(_ado_forge("acme")) is True
-    assert links_work_items(GitHubForge("acme/api", token="t")) is False
+    assert links_work_items(GitHubForge("acme/api", token="t")) is True
     assert links_work_items(LocalForge("shop", str(tmp_path / "repo"),
                                        db_path=tmp_path / "board.db")) is False
     # a double is not a declaration, and neither is a row that says nothing

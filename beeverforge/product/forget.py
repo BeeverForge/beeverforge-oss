@@ -90,7 +90,10 @@ RECORD_KINDS = {"card_verdict": "card verdicts", "preview": "preview records",
                 # …and the holds at a merge the start check could have known (proof at the
                 # source, `runtime/escapes.py`): a card, a criterion's words and the reason —
                 # about cards that go with the project.
-                "readiness_escape": "start-check escapes"}
+                "readiness_escape": "start-check escapes",
+                # …and each conflict of a card's change with its base (#1303): the files, the cards
+                # on the other side and what ended it, about cards that go with the project.
+                "conflict": "conflicts"}
 
 #: What is kept, said before anything is deleted.
 KEPT = (
@@ -445,8 +448,12 @@ def _loops(t: Target, **_flags) -> Went:
 
 def _records(t: Target, **_flags) -> Went:
     sink = _sink()
-    return Went(RECORDS, FORGOTTEN, {label: sink.forget(t.name, kind=kind)
-                                     for kind, label in RECORD_KINDS.items()})
+    counts = {label: sink.forget(t.name, kind=kind)
+              for kind, label in RECORD_KINDS.items()}
+    from beeverforge.runtime import lanes
+
+    lanes.forget(t.name)
+    return Went(RECORDS, FORGOTTEN, counts)
 
 
 def _intake(t: Target, **_flags) -> Went:

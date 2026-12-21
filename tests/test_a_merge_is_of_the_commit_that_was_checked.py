@@ -549,15 +549,17 @@ def test_a_real_repair_pass_records_the_head_it_pushed_on_its_pass_account(repo,
 @pytest.mark.whole_tree
 def test_every_production_runner_has_a_merge_watch_except_the_attended_driver():
     """A runner on a forge that cannot arm a pinned merge needs either a durable watch or a merge
-    in hand. Every runner built in `beeverforge` goes through `build_runner` (whose one `JobRunner`
-    call forwards `merge_watch`): only the attended driver turns the watch off with
-    `merge_watch=False`."""
+    in hand. Every production runner built in `beeverforge` goes through `build_runner` (whose
+    one `JobRunner` call forwards `merge_watch`): only the attended driver turns the watch off
+    with `merge_watch=False`. The offline test harness under `beeverforge/testing/` builds its
+    own runner to substitute doubles, and may not turn the watch off either."""
     import ast
     import pathlib
 
     calls: dict[str, int] = {}
     off: list[str] = []
     direct: list[str] = []
+    harness: list[str] = []
     forwarded = False
     for path in sorted(pathlib.Path("beeverforge").rglob("*.py")):
         for node in ast.walk(parsed(path)):
@@ -573,6 +575,9 @@ def test_every_production_runner_has_a_merge_watch_except_the_attended_driver():
                     and kws["merge_watch"].value is False:
                 off.append(str(path))
             if named == "JobRunner":
+                if str(path).startswith("beeverforge/testing/"):
+                    harness.append(str(path))
+                    continue
                 direct.append(str(path))
                 if str(path) == "beeverforge/factory.py":
                     mw = kws.get("merge_watch")
@@ -581,6 +586,7 @@ def test_every_production_runner_has_a_merge_watch_except_the_attended_driver():
     assert sorted(off) == ["beeverforge/cli.py"], (
         "the attended driver must be the only runner that turns the durable merge watch off")
     assert direct == ["beeverforge/factory.py"], direct
+    assert harness == ["beeverforge/testing/local_flow.py"], harness
     assert forwarded, "the factory must forward merge_watch to JobRunner"
     assert "beeverforge/runtime/temporal/activities.py" in calls
     assert "beeverforge/runtime/boxed_job.py" in calls

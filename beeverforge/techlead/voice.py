@@ -456,6 +456,35 @@ NARRATION: dict[str, dict[str, str]] = {
               "Reply `decision: <option>` ({keys}) — or use the panel.",
         "pt-BR": "⏸ #{issue}: {question}\n{note}\n"
                  "Responda `decisão: <opção>` ({keys}) — ou use o painel."},
+    # ── a conflict with the base that nothing settled (`techlead/conflict_question.py`, #1303) ────
+    "conflict.asked": {
+        "en": "{card} and {theirs} changed the same lines of {files}, and the factory could not "
+              "put the two together by itself: should it try again, or skip this card?",
+        "pt-BR": "{card} e {theirs} mexeram nas mesmas linhas de {files}, e a fábrica não "
+                 "conseguiu juntar os dois sozinha: ela tenta de novo, ou pula este card?"},
+    "conflict.asked.red": {
+        "en": "{card} no longer passes its checks with what was merged since it was built, and "
+              "the factory could not repair it by itself: should it try again, or skip this card?",
+        "pt-BR": "{card} não passa mais nas verificações com o que entrou depois que ficou pronto, "
+                 "e a fábrica não conseguiu consertar sozinha: ela tenta de novo, ou pula este "
+                 "card?"},
+    "conflict.theirs": {"en": "what was merged since", "pt-BR": "o que entrou depois"},
+    "conflict.files": {"en": "files that could not be listed",
+                       "pt-BR": "arquivos que não puderam ser listados"},
+    "conflict.more": {"en": " and {count} more", "pt-BR": " e mais {count}"},
+    "conflict.retry": {"en": "Try again", "pt-BR": "Tentar de novo"},
+    "conflict.retry.then": {
+        "en": "the factory puts the two together again, on the base as it is now",
+        "pt-BR": "a fábrica junta os dois de novo, sobre a base como está agora"},
+    "conflict.skip": {"en": "Skip this card", "pt-BR": "Pular este card"},
+    "conflict.skip.then": {
+        "en": "the next card runs, and this pull request stays open",
+        "pt-BR": "o próximo card roda, e este pull request fica aberto"},
+    "conflict.answers": {
+        "en": "Reply `decision: {retry}` for it to try again, or `decision: {skip}` for the next "
+              "card to run, or use the panel. Neither asks you for git.",
+        "pt-BR": "Responda `decisão: {retry}` para ela tentar de novo, ou `decisão: {skip}` para o "
+                 "próximo card rodar, ou use o painel. Nenhuma das duas pede git a você."},
     # ── who acts now, said on the card (`say_who_acts`) ──────────────────────────────────────────
     "service.trying": {
         "en": "⏳ This stopped on {detail}. The factory tries again by itself, in {minutes} min "
@@ -1480,6 +1509,12 @@ AUTONOMY: dict[str, dict[str, str]] = {
     "parks.none": {
         "en": "No park recorded{window}.",
         "pt-BR": "Nenhuma parada registrada{window}."},
+    "conflicts": {
+        "en": "{count} time(s) a change did not fit its base at the merge{window}.",
+        "pt-BR": "{count} vez(es) em que uma mudança não coube na base na hora do merge{window}."},
+    "conflicts.none": {
+        "en": "Every change fitted its base at the merge{window}.",
+        "pt-BR": "Toda mudança coube na base na hora do merge{window}."},
     #: the store would not answer: said with its cause and what to check, never as an empty record
     "unread": {
         "en": "The card record could not be read, so nothing is measured: {cause}. Check that "
@@ -1503,6 +1538,9 @@ AUTONOMY: dict[str, dict[str, str]] = {
                     "pt-BR": "por que os cards pararam — classificado pela nota registrada"},
     "label.cause": {"en": "cause", "pt-BR": "causa"},
     "label.count": {"en": "parks", "pt-BR": "paradas"},
+    "label.conflicts": {"en": "conflicts with the base, and what ended each",
+                        "pt-BR": "conflitos com a base, e o que encerrou cada um"},
+    "label.ended": {"en": "ended by", "pt-BR": "encerrado por"},
     # ── the Cost panel's product section (#605): the product role's calls, apart from the board's ─
     "label.board": {"en": "board", "pt-BR": "board"},
     "label.product": {"en": "product owner — calls, not tasks",
@@ -1525,6 +1563,17 @@ AUTONOMY: dict[str, dict[str, str]] = {
     "cause.gate": {"en": "a check only a person settles",
                    "pt-BR": "uma verificação que só uma pessoa resolve"},
     "cause.unknown": {"en": "nobody could tell", "pt-BR": "ninguém soube dizer"},
+    # ── what ended a conflict with the base (`contracts.ConflictRecord.ended`) ───────────────────
+    "ended.merge": {"en": "git alone", "pt-BR": "o git sozinho"},
+    "ended.derived": {"en": "the files' own command", "pt-BR": "o comando dos próprios arquivos"},
+    "ended.pass": {"en": "a pass that kept both sides", "pt-BR": "uma passada que manteve os dois"},
+    "ended.repair": {"en": "a repair of the failing checks",
+                     "pt-BR": "um reparo das verificações que falharam"},
+    "ended.again": {"en": "building the card again", "pt-BR": "a construção do card de novo"},
+    "ended.stopped": {"en": "a usage limit, then tried again",
+                      "pt-BR": "um limite de uso, e depois tentado de novo"},
+    "ended.person": {"en": "a question to a person", "pt-BR": "uma pergunta a uma pessoa"},
+    "ended.failed": {"en": "a step that raised", "pt-BR": "uma etapa que deu erro"},
 }
 
 #: What the reading from history says to an operator (#1304, part b): what a second and a third
@@ -1614,4 +1663,49 @@ LANE_HISTORY: dict[str, dict[str, str]] = {
     "label.changes": {"en": "changes read", "pt-BR": "mudanças lidas"},
     "label.file": {"en": "neighbouring changes sharing a file",
                    "pt-BR": "mudanças vizinhas que compartilham um arquivo"},
+}
+
+#: What the overlap hold did, measured from the card's record (#1304, part b): how many cards had a
+#: usable prediction, how often a card changed a path nobody predicted, and what share of the time
+#: cards waited for a lane was the lane free for an overlap. `observability/lane_measure.py`
+#: decides the numbers and these frame them, in the project's language.
+LANE_MEASURE: dict[str, dict[str, str]] = {
+    "title": {
+        "en": "{project} — what the overlap hold did, read from the card record",
+        "pt-BR": "{project} — o que a retenção por sobreposição fez, lida do registro dos cards"},
+    "too_few": {
+        "en": "Only {cards} card(s) are measured; fewer than {needed} is too few to give a share.",
+        "pt-BR": "Só {cards} card(s) foram medidos; menos de {needed} é pouco demais para dar uma "
+                 "proporção."},
+    "usable": {
+        "en": "{usable} of {cards} cards had a usable prediction ({pct}%).",
+        "pt-BR": "{usable} de {cards} cards tiveram uma previsão utilizável ({pct}%)."},
+    "changed": {
+        "en": "{missed} of {known} cards with a usable prediction changed a path nobody predicted "
+              "({pct}%).",
+        "pt-BR": "{missed} de {known} cards com previsão utilizável mudaram um caminho que "
+                 "ninguém previu ({pct}%)."},
+    "changed.none": {
+        "en": "No card with a usable prediction has a recorded change yet, so no share is given.",
+        "pt-BR": "Nenhum card com previsão utilizável tem uma mudança registrada ainda, então "
+                 "nenhuma proporção é dada."},
+    "idle": {
+        "en": "For {pct}% of the time cards waited for a lane ({idle} of {wait}), the lane was "
+              "free and a card was held only because its paths overlapped a running card's.",
+        "pt-BR": "Em {pct}% do tempo em que cartões esperaram por uma fila ({idle} de {wait}), a "
+                 "fila estava livre e um cartão ficou retido apenas porque seus caminhos se "
+                 "sobrepunham aos de um cartão em execução."},
+    "idle.none": {
+        "en": "No card waited for a lane in the recorded time, so no share is given.",
+        "pt-BR": "Nenhum cartão esperou por uma fila no tempo registrado, então nenhuma proporção "
+                 "é dada."},
+    "label.title": {"en": "What the overlap hold did — from the card record",
+                    "pt-BR": "O que a retenção por sobreposição fez — do registro dos cards"},
+    "label.usable": {"en": "cards with a usable prediction",
+                     "pt-BR": "cards com previsão utilizável"},
+    "label.changed": {"en": "changed a path nobody predicted",
+                      "pt-BR": "mudaram um caminho não previsto"},
+    "label.idle": {"en": "wait with a free lane for an overlap",
+                   "pt-BR": "espera com fila livre por sobreposição"},
+    "label.cards": {"en": "cards measured", "pt-BR": "cards medidos"},
 }

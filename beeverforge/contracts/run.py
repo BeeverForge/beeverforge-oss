@@ -70,6 +70,28 @@ class AgentRunResult(BaseModel):
     missed_results: int = 0
 
 
+class ConflictRecord(BaseModel):
+    """One time the merge step met a change that did not fit its base (#1303): what it tried and
+    how it ended (`orchestrator/conflict_record.py`)."""
+
+    #: "conflict": the same lines; "red": a clean rebase whose gates then failed
+    kind: str = "conflict"
+    files: list[str] = Field(default_factory=list)
+    #: the cards whose change was merged to the base in those files, where a commit names its card
+    cards: list[str] = Field(default_factory=list)
+    #: what was tried, in order: "derived" (the files' own command), "pass" (the integrator's),
+    #: "repair" (a red gate's), "merge" (git alone)
+    steps: list[str] = Field(default_factory=list)
+    #: the gates on the result: "green", "red", or "not run"
+    gates: str = "not run"
+    #: the step that settled it, or what came after: "again" (the card is built again), "stopped"
+    #: (a usage limit; it is taken up again), "person" (one was asked), or "failed" (the step
+    #: raised, and the job ended or held as it would have)
+    ended: str = ""
+    cost_usd: float | None = None
+    seconds: float = 0.0
+
+
 class AgentRunMetric(BaseModel):
     """The cost/effort of ONE agent invocation within a job — the per-model / per-harness detail
     the orchestrator collects so the telemetry sink can persist spend by dimension. Kept in the
@@ -113,6 +135,14 @@ class ValidationResult(BaseModel):
     exit_code: int
     passed: bool
     output_tail: str = ""  # last N lines, for the PR/report
+    #: What a red gate said about each failed test (`failed_tests_said`, #1124), for the pass that
+    #: repairs it. NOT SERIALIZED: it is read in the process that ran the gate, and the result
+    #: crosses the engine, which keeps every copy of what crosses it. The journal keeps its own.
+    failures: str = Field(default="", exclude=True, repr=False)
+    #: The tests and test files it ran, when it was not the whole gate: the check of a repair on
+    #: what the repair can have changed (`scoped_gate`, #1124). `command` stays the gate's own.
+    #: PASSED WITH THIS SET IS NO VERDICT: the whole gate is run before anything is opened.
+    ran_only: list[str] = Field(default_factory=list)
     #: Reported, never blocking (C-37). The field is on the RESULT and not only on the manifest
     #: because everything downstream — the merge decision, the repair loop, the PR body, the panel
     #: — reads results, and a consumer that had to re-derive the policy from the manifest is a
@@ -271,6 +301,11 @@ class DeliveredDocument(BaseModel):
 #: HERE, so the runner's holds and the workflow's own park of a timed-out attempt (#259) carry the
 #: one spelling.
 FROM_THE_FORGE = "worktree-only"
+
+#: The handle a resume carries when the park it resumes was written before a finished change was
+#: recorded (#574): a park whose gates failed after a rebase and that names only its pull request.
+#: Truthy, so the run restores the branch; it is never handed to an agent as a session handle.
+OLD_RED_REBASE_PARK = "old-red-rebase-park"
 
 
 #: How much of a criterion's text a result keeps beside its proof — enough to match the review's
@@ -431,12 +466,18 @@ class RunResult(BaseModel):
     #: argument, so the two numbers answer different questions. Same split as `undeclared_count`.
     test_census_gone_count: int = 0
     validations: list[ValidationResult] = Field(default_factory=list)
+    #: THE COMMIT `validations` RAN ON (#818), set where a run or a person's pass pushes it: a
+    #: re-review of that same commit reads those results, and one of any other reads none. "" on
+    #: a result from before it, and where git could not say.
+    validated_head: str = ""
     repair_attempts: int = 0
     total_cost_usd: float | None = None
     # per-invocation cost telemetry (observability.metrics): one entry per agent pass this attempt
     # ran, each tagged with model/harness/role/cost/turns/tokens. The workflow persists these on
     # completion so the cost dashboard can slice by model and harness. Empty for pre-telemetry jobs.
     agent_runs: list[AgentRunMetric] = Field(default_factory=list)
+    #: each conflict with the base this attempt met, and how it ended (#1303)
+    conflicts: list[ConflictRecord] = Field(default_factory=list)
     # WHICH A/B ARM this attempt ran in (ADR-0017's gate). Deliberately records what the agent
     # actually SAW, not what was configured:
     #   ""            — pre-instrumentation run (unknown; excluded from the comparison)
@@ -628,6 +669,18 @@ class RunResult(BaseModel):
     #: findings are and never suggests `skip` for it. Empty on every other hold, and on every
     #: result recorded before this field.
     declared_checks: list[str] = Field(default_factory=list)
+    #: THE MERGE STEP'S PASSES DID NOT SETTLE IT, and the job was asked to build the card again from
+    #: the current base before a person is called (#1303): nobody was called about this hold. False
+    #: on every other, and on one whose job was not asked (`JobRunner.run(may_start_over=…)`).
+    starts_over: bool = False
+    #: THIS PULL REQUEST WAS ALREADY OPEN AND NO DECISION WAS READ OF THIS ATTEMPT (#1303): the
+    #: run found it open and handed it back without a gate or a review (`_already_delivered`), so
+    #: `decision_inputs` answers nothing and nothing may merge on it by itself.
+    no_decision: bool = False
+    #: THIS CHANGE MERGES IN ITS TURN (#1324): the project runs more than one card, so the run left
+    #: the rebase and the merge to the job, which does them when its repository's turn is its own.
+    #: False for a lane of one, whose run merges by itself, and for a run not told to wait.
+    merges_in_turn: bool = False
     # the manifest's declared environments (e.g. ["staging","prod"]) — lets the workflow
     # decide POST-PR promotion from the project's CONFIG, not a start-time flag (A2)
     environments: list[str] = Field(default_factory=list)
@@ -710,6 +763,9 @@ class RunResult(BaseModel):
     #: history, or from a box image older than the worker, parses and is answered as it always
     #: was. `[]` is a box that reached no outcome (a re-review with no reviewer to run).
     handed_back: list[HandedBack] | None = None
+    #: THE CHANGE WAS READY AND ITS PULL REQUEST COULD NOT BE OPENED (#952): what the Resume of
+    #: this park opens, with no agent pass, gate or review run again. None on every other end.
+    finished: FinishedChange | None = None
 
     def decision_inputs(self) -> dict:
         """WHAT THE MERGE DECISION READ of this attempt, besides its verdict and what the change is
@@ -718,7 +774,11 @@ class RunResult(BaseModel):
         the look, and the tests named for its criteria, which are looked for again at the head the
         re-review reads. A re-review is handed these, so the decision it asks again on its new
         verdict is `should_auto_merge` with every input the first one had. The gates' logs are left
-        out."""
+        out. A result no decision was made on — an open pull request handed back without its gates,
+        as `_already_delivered` hands one back — answers no inputs at all: nothing read is not the
+        same fact as everything clean."""
+        if self.no_decision:
+            return {}
         return self.model_dump(mode="json", include={
             "ticket_id": True, "added_suppressions": True, "checks_loosened": True,
             "touched_components": True,
@@ -727,6 +787,7 @@ class RunResult(BaseModel):
             "test_census_after": True, "knowledge_stance": True,
             "knowledge_unreadable": True, "preview_required": True,
             "named_tests": True,
+            "validated_head": True,
             "validations": {"__all__": {"name", "command", "exit_code", "passed", "advisory",
                                         "unrunnable"}}})
 
@@ -754,3 +815,27 @@ class RunResult(BaseModel):
         """
         blocking = [v for v in self.validations if not v.advisory]
         return bool(blocking) and all(v.passed for v in blocking)
+
+
+class FinishedChange(BaseModel):
+    """A change that was committed, validated, reviewed and pushed, and whose pull request the
+    forge did not open (#952). It travels from the attempt that built it to the one that resumes
+    the job, which opens it only if the branch and the card are still what was reviewed
+    (`JobRunner._still_as_reviewed`)."""
+
+    #: the commit that was reviewed, which is the tip of the job's branch
+    head: str
+    #: the card as that attempt read it (`endings.digest`)
+    card: str
+    #: the pull request's text, written by the attempt that spent the money it states
+    body: str
+    #: what the ticket had been charged through the attempt that made this change, for the pull
+    #: request's `Cost:` line: `result` holds that attempt's own rows and total (each attempt
+    #: reports only its own spend). None on one made before this field, whose body or result
+    #: answers instead.
+    spent_usd: float | None = None
+    #: what that attempt found, as the merge decision reads it: the gates without their logs
+    result: RunResult
+
+
+RunResult.model_rebuild()

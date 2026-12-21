@@ -99,6 +99,7 @@ from beeverforge.runtime.temporal.io import (
     CiRepairInput,
     ClaimId,
     ClaimInput,
+    ConflictPassInput,
     CoordinatorInput,
     CoordinatorItem,
     CoordinatorSayInput,
@@ -162,6 +163,7 @@ from beeverforge.util import yaml_io
 from beeverforge.util.bounded import BoundedDict
 
 if TYPE_CHECKING:
+    from beeverforge.contracts.run import FinishedChange
     from beeverforge.runtime.boxed_job import BoxConfig
 
 
@@ -951,6 +953,11 @@ def _the_worker_applies(project_name: str, issue: str, event_id: str, result: Ru
     A RESULT WITH NOTHING HANDED BACK is applied as nothing: a box from before #414 wrote its own
     outcomes, and an older result in a job's history replays as it always did. NEVER RAISES — the
     job's result is the workflow's to act on whatever the door managed."""
+    if getattr(result, "conflicts", None):
+        from beeverforge.observability.job_record import record_conflicts
+
+        record_conflicts(project=project_name, issue=issue, conflicts=result.conflicts,
+                         event_id=event_id)
     if not getattr(result, "handed_back", None):
         return result
     try:
@@ -1194,6 +1201,12 @@ def _do_run_job(inp: RunJobInput, run_id: str | None = None,
                         **({"outbox": list(inp.outbox)} if inp.outbox else {}),
                         # a stop the job tries again by itself is put to nobody
                         **({} if inp.tried_again is None else {"tried_again": inp.tried_again}),
+                        # #952: a finished change whose pull request is still to open
+                        **({"finished": inp.finished} if inp.finished else {}),
+                        # #1303: built again from the current base, once
+                        **({"starts_over": True} if inp.starts_over else {}),
+                        **({"may_start_over": True} if inp.may_start_over else {}),
+                        **({"merges_in_turn": True} if _in_its_turn(project, inp) else {}),
                         # a job begun before criteria named their tests is read per card
                         names_tests=inp.names_tests)
     # which A/B arm this run was in (ADR-0017's gate) — see the box path for why it's stamped
@@ -1289,11 +1302,48 @@ def _the_tries_env(tried_again: int | None) -> dict[str, str]:
     return {} if tried_again is None else {"BEEVERFORGE_TRIED_AGAIN": str(tried_again)}
 
 
+def _the_finished_env(finished: FinishedChange | None) -> dict[str, str]:
+    """The finished change a remote box is left to open a pull request for (#952). WHOLE OR NOT AT
+    ALL: one larger than what may travel (`SAID_ENV_MAX_CHARS`) is not sent, and the box builds
+    the card again, as it did before; a cut one would be a pull request that says half of what
+    its gates and its review found."""
+    if finished is None:
+        return {}
+    whole = finished.model_dump_json()
+    if len(whole) > SAID_ENV_MAX_CHARS:
+        activity.logger.warning("BEEVERFORGE_FINISHED_TOO_LARGE the finished change at %s is %d "
+                                "characters, more than a box's variable carries — the box builds "
+                                "it again", finished.head[:12], len(whole))
+        return {}
+    return {"BEEVERFORGE_FINISHED": whole}
+
+
 def _the_prefix_env(branch_prefix: str) -> dict[str, str]:
     """The prefix of the branch a remote box works on, as the job STARTED under it (#742), for a job
     whose prefix is not the product's own. In a variable of its own and never the deployment's
     setting: the box's machine may carry that one too, and it may have changed since."""
     return {"BEEVERFORGE_BRANCH_PREFIX": branch_prefix} if branch_prefix else {}
+
+
+def _the_start_over_env(*, starts_over: bool = False, may_start_over: bool) -> dict[str, str]:
+    """Whether a remote box builds the card again, and whether it may ask for that (#1303) — said
+    only where it is so. A box image that reads neither finds the pull request open and goes back
+    to the merge, where the person is asked."""
+    return {**({"BEEVERFORGE_STARTS_OVER": "1"} if starts_over else {}),
+            **({"BEEVERFORGE_MAY_START_OVER": "1"} if may_start_over else {})}
+
+
+def _in_its_turn(project, inp: RunJobInput) -> bool:
+    """Whether the run leaves its merge to the job's turn (#1324): the job can wait for one, and the
+    project runs more than one card. A lane of one merges in its run, as it always did."""
+    from beeverforge.runtime import lanes
+
+    return inp.merges_in_turn and lanes.lane_of(project) > 1
+
+
+def _the_turn_env(in_turn: bool) -> dict[str, str]:
+    """The same for a remote box. An image that does not read it merges in its run, unordered."""
+    return {"BEEVERFORGE_MERGES_IN_TURN": "1"} if in_turn else {}
 
 
 def _the_change_env(change: int, another_pass: str = "") -> dict[str, str]:
@@ -1332,6 +1382,10 @@ def _run_remote(inp: RunJobInput, run_id: str | None = None) -> RunResult:
         extra_env={**extra_env, **_the_change_env(inp.change, inp.another_pass),
                    **_the_prefix_env(inp.branch_prefix),
                    **_the_names_env(inp.names_tests), **_the_tries_env(inp.tried_again),
+                   **_the_finished_env(inp.finished),
+                   **_the_start_over_env(starts_over=inp.starts_over,
+                                         may_start_over=inp.may_start_over),
+                   **_the_turn_env(_in_its_turn(project, inp)),
                    **_the_said_env(_said_since(project, inp.issue,
                                                _tracker_for_the_card(project, inp.issue)))},
     )
@@ -1422,10 +1476,12 @@ def _record_the_areas(tracker, ticket, area_map: dict[str, list[str]], *,
 
 class _QueueMap(NamedTuple):
     """What the queue reads of a project's manifest, in ONE read: its area map (#1162), its serial
-    paths and, when the serial list was refused, `[cause, entry]` (#1323)."""
+    paths and, when the serial list was refused, `[cause, entry]` (#1323), and the files a command
+    writes (`derived_files`, #1303) — a path declared there does not hold a card at the start."""
     areas: dict[str, list[str]]
     serial: list[str]
     refused: list[str]
+    derived: dict[str, str]
 
 
 def _the_queue_map_of(project) -> _QueueMap | None:
@@ -1443,7 +1499,7 @@ def _the_queue_map_of(project) -> _QueueMap | None:
 
         manifest = load_manifest(project)
         return _QueueMap(dict(manifest.areas), list(manifest.serial_paths),
-                         list(manifest.serial_paths_refused))
+                         list(manifest.serial_paths_refused), dict(manifest.derived_files))
     except Exception as exc:
         activity.logger.info("no area map read for %s (%s)", getattr(project, "name", "?"),
                              str(exc)[:120])
@@ -1594,30 +1650,189 @@ async def _what_each_card_touches_on_a_serial_path(
     return serials, causes
 
 
-def _record_the_serial_waits(project, tracker, admitted: list[str], held: dict,
-                             last: dict | None) -> None:
-    """The waits on a serial path begun in this scan, and those that ended, on the cards' records
-    (`lifecycle/serial_hold.py`, #1323). Never raises.
-
-    ONLY WHAT MAY HAVE CHANGED IS READ (review F4): a card held now is recorded (its record read to
-    write the wait once); a card not held now is let go only when `last` — what the last pass
-    left held, `lanes.last_holds` — had it held on a serial path, since no other card has a wait to
-    end. Every admitted card's record was read on every scan. `last` None (no record of the last
-    pass, or one that cannot be read) is not knowing, and every card is looked at once."""
+def _lift_the_waits(project, tracker, previous: dict[str, str],
+                    current: set[str]) -> set[str]:
+    """Lift every wait in `previous` whose card is not in `current`, naming its cause, and return
+    the cards whose lift was written. The one place a wait's `hold_lifted` row is written from
+    what an earlier pass left waiting."""
     from beeverforge.lifecycle import serial_hold
+
+    lifted: set[str] = set()
+    for ref, cause in previous.items():
+        if ref not in current:
+            if serial_hold.record_lifted(project, ref, tracker=tracker, cause=cause):
+                lifted.add(str(ref))
+    return lifted
+
+
+#: How long a scan waits for another scan's read-modify-write of the recorded waits.
+_WAITS_LOCK_SECONDS = 30.0
+
+
+def _acquire_the_waits_lock(project):
+    """The per-project lock over `lanes.recorded_waits` / `lanes.note_recorded_waits`, or None
+    when it cannot be had within the wait; never raises."""
+    from beeverforge.runtime import lanes
+    from beeverforge.util.filelock import Waited
+
+    lock = lanes.waits_lock(project.name)
+    try:
+        lock.acquire(timeout=_WAITS_LOCK_SECONDS)
+    except (OSError, Waited) as exc:
+        _log.warning("BEEVERFORGE_SERIAL_WAITS_UNRECORDED project=%s — the recorded waits "
+                     "could not be locked (%s)",
+                     getattr(project, "name", "?"), str(exc)[:120])
+        return None
+    return lock
+
+
+def _record_the_serial_waits(project, tracker, admitted: list[str], held: dict,
+                             last: dict | None, predictions: dict | None = None, *,
+                             lane_idle: bool = True, lane_full: dict | None = None,
+                             last_lane_full: dict | None = None, lane: int = 1) -> None:
+    """The waits for a lane begun in this scan, and those that ended, on the cards' records
+    (`lifecycle/serial_hold.py`, #1323, #1304). Never raises.
+
+    EVERY WAIT IS A RECORD — a path or area overlap, a serial path's, an unknown or unread one,
+    and a wait because every lane is busy (`lane_full`) — with its cause (`overlap` or `lane_full`),
+    the card it waited for and, for an overlap, the paths that held it, once when it begins and
+    once when it ends. ONLY WHAT MAY HAVE CHANGED IS READ (review F4): a card waiting now is
+    recorded (its record read to write the wait once); a card not waiting now is let go only when
+    `last`, `last_lane_full` or `lanes.recorded_waits` — what the last pass left waiting, on the
+    board's lane record or on the cards by any start door, the panel button's included — had it
+    waiting, since no other card has a wait to end. Every admitted card's record was read on every
+    scan. `last` None (no record of the last pass, or one that cannot be read) is not knowing, and
+    every card is looked at once for an overlap; a panel scan that never records a full lane does
+    not lift one, keeps a recorded overlap wait of a card still admitted open because it does not
+    cut the lane, and lifts only the own recorded wait of a card it starts.
+
+    A CARD THAT LEFT THE QUEUE IS STILL LET GO: every card the last pass left waiting enters the
+    pass, admitted or not, so a card dragged out of TO-DO or removed by an earlier gate gets its
+    `hold_lifted` row and its wait does not run open to the end of the record. A PROJECT THAT
+    STOPS RECORDING — its lane lowered to one, or `hold_overlap` turned off — lifts the waits
+    already recorded here on its first pass, so a one-lane period adds no wait time and a card
+    that goes back to two lanes does not carry an old wait open. A card that is still waiting but
+    whose cause changed keeps one open wait: the new `held_behind` row states the new cause and no
+    lift is written between them. `lane_idle` is whether the lane was left idle by the waits this
+    pass holds: false when the lane is full (or the cards kept this pass fill it), so a wait for
+    the overlap is not measured as time with a free lane when it was not."""
+    lock = _acquire_the_waits_lock(project)
+    if lock is None:
+        return
+    try:
+        _record_the_waits_locked(project, tracker, admitted, held, last, predictions,
+                                 lane_idle=lane_idle, lane_full=lane_full,
+                                 last_lane_full=last_lane_full, lane=lane)
+    finally:
+        lock.release()
+
+
+def _record_the_waits_locked(project, tracker, admitted: list[str], held: dict,
+                             last: dict | None, predictions: dict | None = None, *,
+                             lane_idle: bool = True, lane_full: dict | None = None,
+                             last_lane_full: dict | None = None, lane: int = 1) -> None:
+    """The body of `_record_the_serial_waits`, run with `lanes.waits_lock(project)` held."""
+    from beeverforge.lifecycle import lane_prediction, serial_hold
     from beeverforge.runtime import lanes, overlap
 
+    open_waits = lanes.recorded_waits(project.name)
+    if not lane_prediction.recording_on(project):
+        if open_waits:
+            lifted = _lift_the_waits(project, tracker, open_waits, set())
+            if lifted:
+                lanes.note_recorded_waits(
+                    project.name,
+                    {ref: cause for ref, cause in open_waits.items() if ref not in lifted})
+        return
     language = getattr(project, "language", None)
-    for ref in admitted:
-        hold = held.get(ref)
-        was = None if last is None else last.get(ref)
-        if hold is not None and hold.area in overlap.SERIAL_KINDS:
-            said = lanes.said_overlaps(project.name, ref, hold.behind, hold.area,
-                                       unread=hold.unread, detail=hold.detail, cause=hold.cause,
-                                       language=language)
-            serial_hold.record_held(project, ref, hold, said=said, tracker=tracker)
-        elif last is None or (was is not None and was.area in overlap.SERIAL_KINDS):
-            serial_hold.record_lifted(project, ref, tracker=tracker)
+    predictions = predictions or {}
+    lane_full_was_read = lane_full is not None
+    lane_full = lane_full or {}
+    now_open = dict(open_waits)
+    for ref, hold in held.items():
+        said = lanes.said_overlaps(project.name, ref, hold.behind, hold.area,
+                                   unread=hold.unread, detail=hold.detail, cause=hold.cause,
+                                   language=language)
+        paths = overlap.shared_paths(predictions.get(ref), predictions.get(hold.behind))
+        prediction = lane_prediction.as_facts(predictions.get(ref))
+        if serial_hold.record_held(project, ref, hold, said=said, tracker=tracker,
+                                   paths=paths, prediction=prediction or None,
+                                   lane_idle=lane_idle):
+            now_open[str(ref)] = serial_hold.OVERLAP
+    for ref, ahead in lane_full.items():
+        behind = str(ahead[0]) if ahead else ""
+        said = lanes.said_waits(project.name, lane, ref, list(ahead), language=language)
+        if serial_hold.record_lane_full(project, ref, behind, said=said, tracker=tracker):
+            now_open[str(ref)] = serial_hold.LANE_FULL
+    current = {str(ref) for ref in (*held, *lane_full)}
+    keep_open = ({str(ref) for ref, cause in open_waits.items()
+                  if cause == serial_hold.OVERLAP and str(ref) in admitted}
+                 if not lane_full_was_read else set())
+    previous: dict[str, str] = {}
+    for ref, cause in open_waits.items():
+        if not lane_full_was_read and cause == serial_hold.LANE_FULL:
+            continue
+        previous[str(ref)] = cause
+    for ref in (last or {}):
+        previous.setdefault(str(ref), serial_hold.OVERLAP)
+    for ref in (last_lane_full or {}):
+        previous.setdefault(str(ref), serial_hold.LANE_FULL)
+    for ref in _lift_the_waits(project, tracker, previous, current | keep_open):
+        now_open.pop(ref, None)
+    if last is None:
+        for ref in admitted:
+            if str(ref) in current or str(ref) in previous:
+                continue
+            serial_hold.record_lifted(project, ref, tracker=tracker,
+                                      cause=serial_hold.OVERLAP)
+    if now_open != open_waits:
+        lanes.note_recorded_waits(project.name, now_open)
+
+
+def _lift_the_started_waits(project, tracker, started: list[str]) -> None:
+    """Lift the recorded wait of each card the panel scan has just started, naming the cause the
+    recorded wait had — a panel scan that never records a full lane does not lift another card's
+    wait for the lane. Never raises."""
+    from beeverforge.lifecycle import serial_hold
+    from beeverforge.runtime import lanes
+
+    if not started:
+        return
+    lock = _acquire_the_waits_lock(project)
+    if lock is None:
+        return
+    try:
+        open_waits = lanes.recorded_waits(project.name)
+        now_open = dict(open_waits)
+        for ref in started:
+            wait_cause = now_open.get(str(ref))
+            if wait_cause is None:
+                continue
+            if serial_hold.record_lifted(project, ref, tracker=tracker, cause=wait_cause):
+                now_open.pop(str(ref), None)
+        if now_open != open_waits:
+            lanes.note_recorded_waits(project.name, now_open)
+    finally:
+        lock.release()
+
+
+async def _let_go_the_waits(project) -> None:
+    """Lift every wait the last pass left and clear the lane record — for a scan that reaches
+    neither the board nor the lane (no cards, no board, or the box gate held), so an open wait
+    does not run to the latest recorded time. A project whose recording is off still has the waits
+    recorded before: `lanes.recorded_waits` names them and they are lifted too."""
+    from beeverforge.lifecycle import lane_prediction
+    from beeverforge.runtime import lanes
+
+    recording = lane_prediction.recording_on(project)
+    last = lanes.last_holds(project.name) if recording else None
+    last_cuts = lanes.last_lane_full(project.name) if recording else None
+    open_waits = lanes.recorded_waits(project.name)
+    if last or last_cuts or open_waits:
+        left = _tracker_for(project)
+        await asyncio.to_thread(_record_the_serial_waits, project, left, [], {}, last, None,
+                                lane_full={}, last_lane_full=last_cuts)
+        lanes.record(project.name, {})
 
 
 def _tracker_for(project):
@@ -1652,7 +1867,6 @@ def _sizer_result_text(res) -> str:
     from beeverforge.adapters.agent.base import final_text
 
     return final_text(res)
-
 
 def _harness_failure_line(res) -> str:
     """The first non-empty line of a sizer harness failure, for the card and the impediment (#247).
@@ -1700,13 +1914,15 @@ def _the_sizer_harness_worked(project) -> None:
                         evidence="the sizer harness answered and produced a verdict")
 
 
-def _parse_verdict(text: str) -> PreflightVerdict | None:
+def _parse_verdict(text: str, *, criteria: int = 0) -> PreflightVerdict | None:
     """Extract the sizer's LAST fenced JSON block. None → caller degrades to fit. Tolerates
-    prose around the block and minor sloppiness; never raises."""
+    prose around the block and minor sloppiness; never raises. `criteria` is how many the card has:
+    its plan is bounded by them (`rehearsal.steps_kept`)."""
     import json as _json
     import re as _re
 
     from beeverforge.areas import keeping_a_directory
+    from beeverforge.runtime import rehearsal
 
     try:
         blocks = _re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, _re.DOTALL)
@@ -1720,6 +1936,9 @@ def _parse_verdict(text: str) -> PreflightVerdict | None:
         v = str(d.get("verdict", "")).lower()
         if v not in ("fit", "split", "unclear"):
             return None
+        steps, left_out = rehearsal.steps_kept(d.get("plan"), criteria)
+        missing = [m for m in d.get("missing") if isinstance(m, dict)][:12] if isinstance(
+            d.get("missing"), list) else []
         return PreflightVerdict(
             verdict=v,
             estimated_files=d.get("estimated_files"),
@@ -1731,10 +1950,8 @@ def _parse_verdict(text: str) -> PreflightVerdict | None:
             waits=_waits_answered(d.get("waits")),
             # THE PLAN, IN THE SAME ANSWER (ready-before-the-lane): kept as the model gave it,
             # bounded, and verified by the platform before anything is taken from it
-            steps=[s for s in d.get("plan") if isinstance(s, dict)][:20]
-            if isinstance(d.get("plan"), list) else [],
-            missing=[m for m in d.get("missing") if isinstance(m, dict)][:12]
-            if isinstance(d.get("missing"), list) else [],
+            steps=steps,
+            missing=[*rehearsal.said_left_out(left_out), *missing],
             planned=isinstance(d.get("plan"), list) or isinstance(d.get("missing"), list),
         )
     except Exception as exc:  # noqa: BLE001 — a malformed verdict degrades, never crashes
@@ -1964,8 +2181,9 @@ def _what_stops_it(project, ticket, manifest, checkout, *, reach=None,
     return list(verdict.missing)
 
 
-#: The most cards one card's criteria are looked up for; past it the rest are not looked up, so they
-#: are not taken for cards (a number the board does not know is no card).
+#: The most cards one card's text names that are looked up on the board. The rest are named to the
+#: Tech Lead as not looked up (`_waits_not_looked_up`): a number the board was not asked about is
+#: not known to be a card.
 _REFS_LOOKED_UP = 8
 #: The most answers read about what a card waits for in words (`waits.Unread`), one per wait.
 _WORDS_READ = 30
@@ -2364,11 +2582,14 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     read = read_size_rule(manifest, checkout)
     if read.problem:
         return unsized(f"size rule: {read.problem}")
+    to_judge(ticket)    # reads the card under the reference it was asked by (`judging["ticket"]`)
+    more = _waits_not_looked_up(project, judging["ticket"])
     material = product_material.lend(project, ticket, for_a_run=False)
     try:
         res = rehearsal.ask(project, ticket, checkout=checkout, manifest=manifest,
                             material=material, waits_to_judge=[r for r, _ in to_judge(ticket)],
                             **({"waits_unread": words} if words else {}),
+                            **({"waits_not_looked_up": more} if more else {}),
                             explore=bool(manifest.preflight.code_check) and checkout is not None,
                             said_since=said)
         if not res.ok:
@@ -2383,7 +2604,7 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
             _a_sizing_failed_in_the_harness(project, inp.issue, error)
             return unsized(f"harness failed: {error}")
         sizer_text = _sizer_result_text(res)
-        verdict = _parse_verdict(sizer_text)
+        verdict = _parse_verdict(sizer_text, criteria=len(ticket.acceptance_criteria or []))
         if verdict is None:
             # Log the tail so a genuinely malformed verdict is diagnosable without a rerun.
             logs.announce(activity.logger, f"BEEVERFORGE_PREFLIGHT: unparseable verdict "
@@ -2405,18 +2626,31 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     ticket, digest, said = _read_again(project, tracker, inp.issue, ticket, digest, said)
     spoken = ready.spoken(said)
 
+    # THE PLAN IS READ BEFORE THE WAITS DECISION: what the sizer said is a missing dependency on
+    # a card past the looked-up ones is a decided wait, as its answer about a looked-up card is,
+    # and holds the card in either door mode (#1298).
+    plan = rehearsal.parse({"plan": verdict.steps if verdict.planned else None,
+                            "missing": verdict.missing if verdict.planned else None},
+                           criteria=len(ticket.acceptance_criteria or []))
+    needed = _not_looked_up_needs(plan, more, reach)
     # THE TECH LEAD'S DECISION ABOUT WHAT THE CARD WAITS FOR (#1025), written once on the card with
     # one comment; a card that now waits for a card not delivered stays in its queue, unstarted
     asked = to_judge(ticket)
-    if asked or words:
-        from beeverforge.runtime.waits import judged, meant
+    if asked or words or needed:
+        from beeverforge.runtime.waits import SENTENCE_LIMIT, judged, meant
 
         decided = judged(verdict.waits, asked) if asked else ([], "")
         settled = meant(verdict.waits, words) if words else []
         if decided is None or settled is None:
             return not_settled("the judgement left a card it was asked about unanswered")
-        held = _decide_the_waits(project, tracker, judging["ticket"], asked, *decided, lang=_lang,
-                                 words=words, settled=settled)
+        waits_for, because = decided
+        if needed:
+            says = list(waits_for)
+            waits_for = list(dict.fromkeys([*waits_for, *(ref for ref, _ in needed)]))
+            because = " / ".join(dict.fromkeys([*([because] if says and because else []),
+                                                *(why for _, why in needed)]))[:SENTENCE_LIMIT]
+        held = _decide_the_waits(project, tracker, judging["ticket"], asked, waits_for, because,
+                                 lang=_lang, words=words, settled=settled)
         if held:
             _pf_emit(events, inp.project, inp.issue, "note", f"waits — {held}", verdict="waits")
             return PreflightVerdict(verdict="waits", reasons=held, waits=list(verdict.waits))
@@ -2499,8 +2733,6 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
         return verdict
 
     # ── THE PLATFORM VERIFIES THE PLAN, IT DOES NOT TRUST IT ─────────────────────────────────────
-    plan = rehearsal.parse({"plan": verdict.steps if verdict.planned else None,
-                            "missing": verdict.missing if verdict.planned else None})
     checked = rehearsal.verify(plan, ticket, reach)
     if would_hold or not checked.ok:
         # ROUTED BY WHAT THE CARD NEEDS, when it needs anything; else by the rehearsal's own
@@ -2757,13 +2989,9 @@ def _addressed(card, ref):
     return card
 
 
-def _waits_to_judge(project, tracker, ticket) -> list[tuple[str, str]]:
-    """`(ref, the sentence naming it)` for the cards OPEN on this board that `ticket`'s text names,
-    when nobody decided what it waits for (#1025) — `[]` when it is decided or names none open.
-
-    A card closed, unknown to the board or of another repository needs no decision; one that could
-    not be read just now (a rate limit) is asked about, since what the judge decides about a card
-    already delivered holds nothing. At most `_REFS_LOOKED_UP` cards are looked up."""
+def _named_and_undecided(project, ticket) -> list[tuple[str, str]]:
+    """`(ref, the sentence naming it)` for every card `ticket`'s text names, when nobody decided
+    what it waits for — less the ones it waits for already."""
     from beeverforge.runtime import waits
     from beeverforge.runtime.card_repo import _ref_repo
 
@@ -2773,12 +3001,57 @@ def _waits_to_judge(project, tracker, ticket) -> list[tuple[str, str]]:
     # A CARD IT WAITS FOR ALREADY is no question: an undecided card carries some beside the words
     # its writer could not say as a card (`waits.unread_of`)
     certain = {ref_label(w).lower() for w in waits.waits_of(ticket)}
-    out: list[tuple[str, str]] = []
-    for ref, sentence in waits.named_in(ticket, repo=repo)[:_REFS_LOOKED_UP]:
-        if "/" in str(ticket.id) and ref.startswith("#"):
-            ref = f"{repo}{ref}"     # a bare number is a card of the card's OWN repository
-        if ref_label(ref).lower() in certain:
+    # a bare number is a card of the card's OWN repository
+    named = [(f"{repo}{ref}" if "/" in str(ticket.id) and ref.startswith("#") else ref, sentence)
+             for ref, sentence in waits.named_in(ticket, repo=repo)]
+    return [(ref, sentence) for ref, sentence in named if ref_label(ref).lower() not in certain]
+
+
+def _waits_not_looked_up(project, ticket) -> list[str]:
+    """The cards `ticket`'s text names past the `_REFS_LOOKED_UP` that are looked up (#1298). Left
+    out in silence, the ninth was never asked about and the card could start before it: the Tech
+    Lead is told of them in the same call, and says one this card needs first as missing."""
+    more = [ref for ref, _sentence in _named_and_undecided(project, ticket)[_REFS_LOOKED_UP:]]
+    if more:
+        activity.logger.warning("BEEVERFORGE_WAITS_NAMED_NOT_LOOKED_UP %s names %d cards and %d "
+                                "are looked up; the Tech Lead is told of the rest: %s", ticket.id,
+                                len(more) + _REFS_LOOKED_UP, _REFS_LOOKED_UP,
+                                ", ".join(more)[:200])
+    return more
+
+
+def _not_looked_up_needs(plan, more: list[str], reach) -> list[tuple[str, str]]:
+    """The not-looked-up cards the Tech Lead named as this card's missing dependency, each with
+    what it needs — a card the board already shows delivered is not one (#1298). `_do_preflight`
+    folds them into the waits decision, so they hold the card before its lane in either mode."""
+    from beeverforge.contracts import refinement
+    from beeverforge.product import contract
+    from beeverforge.product.readiness import ref_key
+
+    if not more:
+        return []
+    allowed = {ref_key(ref): ref for ref in more}
+    found: dict[str, str] = {}
+    for item in plan.missing:
+        if item.cause != refinement.WAIT or not item.card:
             continue
+        key = ref_key(item.card)
+        ref = allowed.get(key)
+        if ref is None or key in found or contract.delivered(reach, item.card):
+            continue
+        found[key] = item.needed
+    return [(allowed[key], why) for key, why in found.items()]
+
+
+def _waits_to_judge(project, tracker, ticket) -> list[tuple[str, str]]:
+    """`(ref, the sentence naming it)` for the cards OPEN on this board that `ticket`'s text names,
+    when nobody decided what it waits for (#1025) — `[]` when it is decided or names none open.
+
+    A card closed, unknown to the board or of another repository needs no decision; one that could
+    not be read just now (a rate limit) is asked about, since what the judge decides about a card
+    already delivered holds nothing. At most `_REFS_LOOKED_UP` cards are looked up."""
+    out: list[tuple[str, str]] = []
+    for ref, sentence in _named_and_undecided(project, ticket)[:_REFS_LOOKED_UP]:
         try:
             named = tracker.get_ticket(ref)
         except Exception as exc:  # noqa: BLE001 — see the docstring
@@ -5750,6 +6023,69 @@ async def repair_ci(inp: CiRepairInput) -> RunResult:
     )
 
 
+@activity.defn
+async def settle_conflict(inp: ConflictPassInput) -> RunResult:
+    """One pass on an open pull request that conflicts with its base (#1303): the branch put on the
+    latest base, validated and reviewed. Idempotent by job tag, one task per attempt, as
+    `repair_ci`."""
+    run_id = _the_pass_is_called("c", inp)
+    applied = _this_activitys_event("handed-back")
+    return await _heartbeat_while(
+        lambda: _the_worker_applies(inp.project, inp.issue, applied,
+                                    _run_conflict_pass(inp, run_id)),
+        f"{inp.project}#{inp.issue} conflict", stop=Stop(), box=inp
+    )
+
+
+def _run_conflict_pass(inp: ConflictPassInput, run_id: str | None = None) -> RunResult:
+    project = ProjectRegistry().get(inp.project)
+    if not installed_box_traits(inp.sandbox).remote:
+        view, repo_key = _runner_view(project, inp.issue)
+        runner = _hearing_the_stop(build_runner(
+            view, inp.issue, sandbox=inp.sandbox,
+            image=_resolved_image(project, sandbox=inp.sandbox), review=inp.review,
+            repo_key=repo_key, change=inp.change,
+            branch_prefix=inp.branch_prefix,
+        ))
+        return runner.settle_a_conflict(inp.issue, inp.pr_url, auto=inp.auto,
+                                        decided_from=inp.decided_from,
+                                        may_start_over=inp.may_start_over, in_turn=inp.in_turn,
+                                        unread=inp.unread)
+
+    from beeverforge.observability.registry import journal_for
+    from beeverforge.paths import events_file
+    from beeverforge.runtime.boxed_job import BoxConfig
+
+    repo, _ = _ref_repo(project, inp.issue)  # C-18: where the card's pull request lives
+
+    def box(references):
+        return BoxConfig(
+            project=inp.project, issue=inp.issue, repo=repo, review=inp.review,
+            board_owner=project.tracker.options.get("board_owner"),
+            board_number=project.tracker.options.get("board_number"),
+            tracker_kind=project.tracker.kind,
+            forge_kind=(project.forge.kind if project.forge else None) or project.tracker.kind,
+            # #162, as in `_box_for`
+            tracker_options=box_options(project, "tracker", references=references),
+            forge_options=box_options(project, "forge", references=references),
+        )
+
+    # THE REPAIR'S FLAG TOO: a box image from before this pass reads that one alone, asks what
+    # there is to repair and launches nothing, where no flag it knows would build the card again
+    return _remote_launch(
+        project, inp.sandbox, box, variant="-conflict",
+        extra_env={"BEEVERFORGE_PR": inp.pr_url, "BEEVERFORGE_CI_REPAIR": "1",
+                   "BEEVERFORGE_CONFLICT": "auto" if inp.auto else "person",
+                   **({"BEEVERFORGE_UNREAD": "1"} if inp.unread else {}),
+                   **_the_start_over_env(may_start_over=inp.may_start_over),
+                   **_the_turn_env(inp.in_turn),
+                   **_the_decided_env(inp.decided_from), **_the_change_env(inp.change),
+                   **_the_prefix_env(inp.branch_prefix)},
+        journal=journal_for(events_file(project, inp.issue), dedup=True),
+        timeout=1800, run_id=run_id,
+    )
+
+
 def _the_checks_went_red(inp: CiRepairInput) -> None:
     """THE PRODUCT ROLE HEARS IT WHEN IT HAPPENS (#267 slice 3): the merge watch sends a pull
     request here because a check that blocks it failed on the code, and the card's requester is
@@ -7362,6 +7698,7 @@ async def scan_todo(inp: ScanInput) -> list[str]:
         # whether an unreadable API budget is a safety net anybody needs yet, and one condition
         # written twice is how two answers to one question start to drift.
         if not _bp.foreign_proofs_recorded(inp.project):
+            await _let_go_the_waits(project)
             return []
     else:
         announce_reproven(inp.project, registry_name=inp.project)  # only if the worker proved it
@@ -7380,6 +7717,7 @@ async def scan_todo(inp: ScanInput) -> list[str]:
         activity.logger.warning("no board configured for %s/%s — the pickup queue is empty by "
                                 "configuration, not because nothing is waiting",
                                 inp.board_owner, inp.board_number)
+        await _let_go_the_waits(project)
         return []
     # THE LABELS COME WITH THE COLUMN, AND ONLY WHEN THE PROJECT NAMES SOME (`pickup_priority`):
     # with the setting empty the queue is read exactly as it always was, so the forge sees the
@@ -7400,6 +7738,7 @@ async def scan_todo(inp: ScanInput) -> list[str]:
             lambda: [str(n) for n in board.items_in_status(inp.pickup_status)]
         )
     if not candidates:
+        await _let_go_the_waits(project)
         return []
     # A CLOSED ISSUE IN THE PICKUP COLUMN IS A STALE CARD, NOT WORK (found live, 2026-08-04):
     # fx-py-simple#1 merged, its card stayed in TO-DO (the board move had failed on that
@@ -7438,6 +7777,8 @@ async def scan_todo(inp: ScanInput) -> list[str]:
 
     # A CARD THAT TOUCHES THE SAME AREAS AS ONE RUNNING WAITS, inside the lane's own read of what
     # runs, so no second question is asked of the engine (#1163)
+    seen: dict = {}
+
     async def beside(running: list, lane: int, ordered: list[str]):
         from beeverforge.runtime import lanes
 
@@ -7445,7 +7786,19 @@ async def scan_todo(inp: ScanInput) -> list[str]:
         # serial path can have a wait to end (#1323)
         return await not_beside_an_overlapping_card(project, lane, running, ordered, read,
                                                     tracker=tracker, queue_map=queue_map,
-                                                    last=lanes.last_holds(project.name))
+                                                    last=lanes.last_holds(project.name),
+                                                    record=False, state_out=seen)
+
+    async def record_waits(kept_now: list[str], cut_waits: dict, held_now: dict,
+                           running_now: list, lane_now: int):
+        from beeverforge.runtime import lanes
+
+        touched = list(dict.fromkeys([*kept_now, *cut_waits, *held_now]))
+        await asyncio.to_thread(
+            _record_the_serial_waits, project, tracker, touched, held_now,
+            lanes.last_holds(project.name), seen.get("predictions"),
+            lane_idle=seen.get("lane_idle", True), lane_full=cut_waits,
+            last_lane_full=lanes.last_lane_full(project.name), lane=lane_now)
 
     # C-18'S HALF OF THE GATE (2026-08-13). The project-level gate at the top answered for the
     # DEFAULT repository — it runs before the board is read, so no card and therefore no repo is
@@ -7512,7 +7865,8 @@ async def scan_todo(inp: ScanInput) -> list[str]:
     # `admitted`, so the lane keeps the cards `pickup_priority` puts first, as the floor's cut does.
     if priority:
         admitted = _in_pickup_order(open_refs, admitted, labels_of, read, priority)
-    admitted = await _within_the_projects_lane(inp.project, admitted, beside=beside)
+    admitted = await _within_the_projects_lane(inp.project, admitted, beside=beside,
+                                              record_waits=record_waits)
     return await _no_more_than_the_floor_has_free(admitted)
 
 
@@ -8098,10 +8452,29 @@ async def _no_more_than_the_floor_has_free(admitted: list[str]) -> list[str]:
 _READ_THE_MAP = object()
 
 
+async def _the_hot_paths_in_its_budget(project) -> tuple[str, ...]:
+    """The hot paths the knowledge refresh last recorded for `project` (#1304 part c), off the
+    event loop and bounded. None, a record that cannot be read or no record give none: never a
+    refusal, and the hold of (a) stands alone."""
+    from beeverforge.runtime import hot_paths
+
+    try:
+        got = await asyncio.wait_for(
+            asyncio.to_thread(hot_paths.read, project), timeout=30)
+    except Exception as exc:  # noqa: BLE001 — no hot paths, never a refusal
+        activity.logger.warning("BEEVERFORGE_HOT_PATHS_UNREAD %s (%s) — the hold compares the "
+                                "predicted paths alone", getattr(project, "name", "?"),
+                                str(exc)[:120])
+        return ()
+    return tuple(got.get("paths") or ())
+
+
 async def not_beside_an_overlapping_card(project, lane: int, running: list, admitted: list[str],
                                          read: dict[str, object], *, tracker,
                                          queue_map=_READ_THE_MAP,
-                                         last: dict | None = None) -> tuple[list[str], dict]:
+                                         last: dict | None = None,
+                                         record: bool = True,
+                                         state_out: dict | None = None) -> tuple[list[str], dict]:
     """`(admitted, holds)`: `admitted` without the cards whose predicted paths or areas overlap a
     running card's, or an earlier card's of this scan, and for each held card the `Hold` that says
     behind which card and in which area or path (#1163, #1304). The running cards are those whose
@@ -8144,11 +8517,29 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
     from beeverforge.runtime import overlap
     from beeverforge.runtime.waits import waits_of as card_waits
 
-    if not admitted or not overlap.is_on(project, lane):
+    if not admitted:
+        if state_out is not None:
+            state_out.setdefault("predictions", {})
+            state_out.setdefault("lane_idle", True)
+        if record and last:
+            await asyncio.to_thread(_record_the_serial_waits, project, tracker, [], {}, last,
+                                    None, lane=lane)
+        return admitted, {}
+    if not overlap.is_on(project, lane):
+        if state_out is not None:
+            state_out.setdefault("predictions", {})
+            state_out.setdefault("lane_idle", True)
+        if record and last:
+            await asyncio.to_thread(_record_the_serial_waits, project, tracker, [], {}, last,
+                                    None, lane=lane)
         return admitted, {}
     if queue_map is _READ_THE_MAP:
         queue_map = await _the_queue_map_in_its_budget(project)
     area_map = None if queue_map is None else queue_map.areas
+    derived = tuple(queue_map.derived) if queue_map is not None else ()
+    # THE HOT PATHS THE KNOWLEDGE REFRESH RECORDED (#1304 part c), read only when the hold
+    # compares paths, and never for a one-lane project (the guard above returned already)
+    hot = await _the_hot_paths_in_its_budget(project) if area_map == {} else ()
     # EVERY RUNNING CARD, those still in the column too: one that sits behind a card overlapping
     # it must hold that card, not be held behind it (review of #1163, F1)
     theirs = [str(r) for r in running if r not in (None, "")]
@@ -8189,6 +8580,7 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
                    and not _areas.has_its_own_areas(cards[ref])]
     verdicts = await _the_recorded_verdicts(project, record_refs)
     predictions: dict[str, object] = {}
+    from beeverforge.runtime import hot_paths as _hot
     for ref in all_refs:
         card = cards.get(ref)
         if card is None:
@@ -8210,9 +8602,12 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
                 changed_unread = changed_causes.get(ref, ("forge", ""))
             predictions[ref] = _areas.prediction_of(
                 card, area_map, sizer_paths=sizer, changed=running_changed,
-                changed_unread=changed_unread)
+                changed_unread=changed_unread, derived=derived)
         else:
-            predictions[ref] = _areas.prediction_of(card, area_map, sizer_paths=sizer)
+            predictions[ref] = _areas.prediction_of(card, area_map, sizer_paths=sizer,
+                                                    derived=derived)
+        if hot:
+            predictions[ref] = _hot.touching(predictions[ref], hot, derived=derived)
     serials: dict[str, list[str] | None] | None = None
     causes: dict[str, tuple[str, str]] = {}
     if globs and not refused:
@@ -8220,8 +8615,27 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
             globs, area_map or {}, admitted, theirs, cards, changed, changed_causes)
     kept, held = overlap.decide(admitted, theirs, predictions, depends_on=depends, serials=serials,
                                 serial_cause=causes, serial_refused=refused or None)
-    if globs or refused:
-        await asyncio.to_thread(_record_the_serial_waits, project, tracker, admitted, held, last)
+    room = max(0, int(lane) - len(running))
+    lane_idle = len(kept) < room
+    if hot:
+        hot_set = set(hot)
+        for ref, hold in list(held.items()):
+            if hold.area in overlap.SERIAL_KINDS:
+                continue
+            mine = predictions.get(ref)
+            theirs_card = predictions.get(hold.behind)
+            if getattr(mine, "kind", "") != "paths" or getattr(theirs_card, "kind", "") != "paths":
+                continue
+            shared = tuple(h for h in hot
+                           if h in hot_set and h in mine.values and h in theirs_card.values)
+            if shared:
+                held[ref] = hold._replace(hot=shared)
+    if state_out is not None:
+        state_out["predictions"] = predictions
+        state_out["lane_idle"] = lane_idle
+    if record:
+        await asyncio.to_thread(_record_the_serial_waits, project, tracker, admitted, held, last,
+                                predictions, lane_idle=lane_idle, lane=lane)
     for ref, hold in held.items():
         activity.logger.info("BEEVERFORGE_OVERLAP_WAITS #%s waits behind #%s: %s", ref.lstrip("#"),
                              hold.behind.lstrip("#"), hold.area)
@@ -8229,7 +8643,7 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
 
 
 async def _within_the_projects_lane(project_name: str, admitted: list[str], *,
-                                    beside=None) -> list[str]:
+                                    beside=None, record_waits=None) -> list[str]:
     """`admitted`, cut to what this project's lane has room for, its first cards kept (#473).
 
     HERE, in the activity, for the reason the box gate above is here: a change to the workflow body
@@ -8249,6 +8663,10 @@ async def _within_the_projects_lane(project_name: str, admitted: list[str], *,
     from beeverforge.runtime.temporal.view import parse_job_id
 
     if not admitted:
+        if record_waits is not None:
+            await record_waits([], {}, {}, [], 1)  # let go every wait the last pass left
+        elif beside is not None:
+            await beside([], 1, [])  # still let go any wait the last pass left on a card's record
         lanes.record(project_name, {})  # nothing waits: the board must not keep saying it does
         return admitted
     try:
@@ -8272,10 +8690,12 @@ async def _within_the_projects_lane(project_name: str, admitted: list[str], *,
     held: dict = {}
     if beside is not None:
         admitted, held = await beside(running, lane, admitted)
-    kept, waits = lanes.cut(lane, running, admitted)
-    waits = {**{ref: [hold.behind] for ref, hold in held.items()}, **waits}
+    kept, cut_waits = lanes.cut(lane, running, admitted)
+    if record_waits is not None:
+        await record_waits(kept, cut_waits, held, running, lane)
+    waits = {**{ref: [hold.behind] for ref, hold in held.items()}, **cut_waits}
     # WHAT WAITS BEHIND WHAT, left for the board (it reads it in the panel's process).
-    lanes.record(project_name, waits, held)
+    lanes.record(project_name, waits, held, lane_full=cut_waits)
     if waits:
         activity.logger.info("BEEVERFORGE_PROJECT_LANE %s: %d of %d running; %d of %d TO-DO "
                              "card(s) wait their turn", project_name, len(running), lane,
@@ -8611,7 +9031,8 @@ def _do_diagnose(inp: HoldSyncInput) -> bool:
                             note=diagnosis.with_the_whole_cause(inp.note, inp.failure),
                             tracker=tracker, branch=inp.branch,
                             ci_log=_the_failing_log(project, inp),
-                            declared_checks=list(inp.declared_checks))
+                            declared_checks=list(inp.declared_checks),
+                            **({"asks": inp.asks} if inp.asks else {}))
     if ho is None:
         logs.announce(activity.logger, f"BEEVERFORGE_TECHLEAD: no parseable handoff for "
                                        f"{inp.project}#{inp.issue}", logging.WARNING)
@@ -9753,6 +10174,23 @@ def _not_checked_out(repo: str, branch: str = "") -> str:
             f"worker's log says why at BEEVERFORGE_CACHE")
 
 
+def _record_the_hot_paths(project, checkout: Path | None = None, branch: str = "") -> str:
+    """Learn and keep `project`'s hot paths from its base branch's history (#1304 part c), with the
+    knowledge refresh (after a merge and on its schedule). NEVER RAISES: a history too short or
+    unreadable is a record with no paths and its cause said, never a refusal, and a project with
+    one lane reads and computes nothing here."""
+    from beeverforge.runtime import hot_paths
+
+    try:
+        if isinstance(project, str):
+            project = ProjectRegistry().get(project)
+        return hot_paths.record_for(project, checkout=checkout, branch=branch)
+    except Exception as exc:  # noqa: BLE001 — learning hot paths never fails a refresh
+        activity.logger.warning("BEEVERFORGE_HOT_PATHS_UNREAD %s (%s)",
+                                getattr(project, "name", project), str(exc)[:160])
+        return hot_paths.UNREAD
+
+
 def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
     """The Knowledge Pipeline (§11), post-merge: regenerate the module map from the base branch's
     NEW state and publish it into the project's CONTEXT repository (D-2/D-3 — never the client's
@@ -9865,13 +10303,36 @@ def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
 
     manifest = load_manifest(project.model_copy(update={"repo_path": str(repo_path)}))
     if not manifest.knowledge_map:
-        freshness.note_not_kept(project, "off")
-        return "off"
+        # NOTHING PAID FOR A PROJECT THAT KEEPS NO MAP AND HAS NO HOLD (#1304 review F1): a
+        # one-lane project, or one with `hold_overlap: false`, leaves "off" before a second sync
+        # and before any history is read.
+        from beeverforge.runtime import lanes, overlap
+
+        try:
+            keep_hot_paths = overlap.is_on(project, lanes.lane_of(project))
+        except Exception as exc:  # noqa: BLE001 — a lane not known is the default, one
+            activity.logger.info("BEEVERFORGE_HOT_PATHS_NONE %s: the lane could not be read (%s)",
+                                 getattr(project, "name", "?"), str(exc)[:120])
+            keep_hot_paths = False
+        if not keep_hot_paths:
+            freshness.note_not_kept(project, "off")
+            return "off"
     declared = manifest.declared_base_branch     # the FILE's word, never the schema default
     if declared and declared != current_branch(repo_path):
         repo_path = RepoCache().sync(key, url, declared)
         if repo_path is None:
+            if not manifest.knowledge_map:
+                # NO MAP TO CALL BEHIND: a failed sync costs only the hot-path step (#1304 review
+                # N1) — the round is "off", as ADR-0063 §2 says, never a failed refresh.
+                freshness.note_not_kept(project, "off")
+                return "off"
             return _not_checked_out(repo, declared)
+    # THE HOT PATHS (#1304 part c): learned with the refresh, of the base branch's history, even
+    # when the project keeps no code map — deterministic, no model, any language, nothing declared
+    _record_the_hot_paths(project, Path(repo_path), declared or current_branch(repo_path))
+    if not manifest.knowledge_map:
+        freshness.note_not_kept(project, "off")
+        return "off"
 
     published: Path | None = None
     over: BundleOverCeiling | None = None
@@ -10074,6 +10535,8 @@ async def refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
     def both() -> str:
         with rounds.running(round_), rounds.alone(inp.project):
             outcome = _do_refresh_knowledge(inp)
+            if outcome == "no-context":
+                _record_the_hot_paths(inp.project)
             if outcome in ("off", "no-context"):
                 return outcome
             try:

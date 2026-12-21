@@ -190,9 +190,13 @@ OUTSIDE_THE_LOG = {
     "beeverforge/observability/health.py": {
         "probe": "the probe a healthcheck runs, a process of its own (`python -m "
                  "beeverforge.observability.health`) whose stderr `docker inspect` shows"},
+    "beeverforge/orchestrator/session_guard.py": {
+        "_the_cap": "a pytest plugin, copied into an agent's box and loaded only by the pytest the "
+                    "agent starts there: it speaks to that terminal, and no process of the "
+                    "deployment imports it"},
     "beeverforge/runtime/boxed_job.py": dict.fromkeys(
         ("_options", "_no_identity", "_a_count", "_said", "run_boxed", "run_ci_repair",
-         "_told_the_declared_checks", "run_review_pass", "_emit"),
+         "_told_the_declared_checks", "run_conflict_pass", "run_review_pass", "_emit"),
         "the program a remote box runs (`python -m beeverforge.runtime.boxed_job`), reached from "
         "its `main` only: its stdout is the box's log, whose result line the host parses"),
     "beeverforge/runtime/temporal/schedule.py": {
@@ -543,6 +547,9 @@ LINE_LEVELS = {
      "BEEVERFORGE_RESUME: restored state lacks session "): NEVER_SILENT,
     ("beeverforge/adapters/agent/claude_code.py", "ClaudeCodeAdapter._resume_session_for",
      "BEEVERFORGE_RESUME: continuing "): SAID_FOR_THE_RECORD,
+    # a change whose pull request was left to open, unread: its box pays for the card again (#952)
+    ("beeverforge/runtime/boxed_job.py", "_finished",
+     "BEEVERFORGE_WARN: could not read the change left to open ("): NEVER_SILENT,
     ("beeverforge/observability/events.py", "StdoutEventSink.emit", ""): SAID_FOR_THE_RECORD,
     ("beeverforge/runtime/temporal/worker.py", "main",
      "beeverforge worker up · "): SAID_FOR_THE_RECORD,

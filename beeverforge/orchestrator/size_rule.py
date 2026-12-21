@@ -19,10 +19,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from beeverforge.contracts import Manifest
+from beeverforge.util.cut import first_of
 
 _log = logging.getLogger(__name__)
 
-#: The most of the document the brief carries — a rule is a paragraph, not a handbook.
+#: The most of the document the brief carries — a rule is a paragraph, not a handbook. Past it the
+#: rule says it was cut and where the rest is: the whole document binds.
 _MAX_RULE_CHARS = 4000
 
 _LINES = re.compile(r"^[\s>*-]*\**lines\**\s*:\s*~?\s*([\d,]+)", re.IGNORECASE | re.MULTILINE)
@@ -94,8 +96,9 @@ def read_size_rule(manifest: Manifest, repo_path: Path | None) -> RuleRead:
         return RuleRead(problem=f"docs.size_rule {named!r} could not be read: {str(exc)[:120]}")
     if not text:
         return RuleRead(problem=f"docs.size_rule {named!r} is empty")
-    return RuleRead(SizeRule(text[:_MAX_RULE_CHARS],
-                             getattr(manifest.docs, "size_rule_max_lines", None)))
+    text = first_of(text, _MAX_RULE_CHARS, "this rule",
+                    f"The rest binds too: read it in `{named}`.")
+    return RuleRead(SizeRule(text, getattr(manifest.docs, "size_rule_max_lines", None)))
 
 
 def rule_block(rule: SizeRule) -> str:
