@@ -192,11 +192,14 @@ def _sheets(archive: zipfile.ZipFile) -> tuple[str, list[str]]:
         if len(rows) > SHEET_ROWS:
             notes.append(f"sheet {sheet.get('name', '')!r}: only the first {SHEET_ROWS} of "
                          f"{len(rows)} rows were read")
+        beyond: set[int] = set()
         for row in rows[:SHEET_ROWS]:
             cells: dict[int, str] = {}
             for cell in row.iter(f"{_S}c"):
                 col = _column(cell.get("r", ""))
                 if col >= SHEET_COLUMNS:
+                    if cell.find(f"{_S}v") is not None or cell.find(f"{_S}is") is not None:
+                        beyond.add(col)
                     continue
                 kind = cell.get("t", "")
                 value = cell.find(f"{_S}v")
@@ -212,6 +215,9 @@ def _sheets(archive: zipfile.ZipFile) -> tuple[str, list[str]]:
             if cells:
                 width = max(cells) + 1
                 out.append(" | ".join(cells.get(i, "") for i in range(width)))
+        if beyond:
+            notes.append(f"sheet {sheet.get('name', '')!r}: only the first {SHEET_COLUMNS} of "
+                         f"{max(beyond) + 1} columns were read")
         out.append("")
     return "\n".join(out), notes
 
