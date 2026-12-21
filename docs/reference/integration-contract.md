@@ -11,12 +11,12 @@ is attached to every GitHub Release as `integration-contract.json`, and carries:
 ```json
 {
   "schema": "beeverforge.integration-contract/1",
-  "release": "0.3.15.dev0",
+  "release": "0.3.16.dev0",
   "actions": {
     "resume": {
       "required": ["project", "issue"],
       "optional": ["choice"],
-      "refusals": ["bad_parameters", "bad_ref", "not_found", "conflict", "unavailable", "failed"],
+      "refusals": ["bad_parameters", "bad_ref", "out_of_scope", "not_admin", "no_code_yet", "engine_unreachable", "raised", "reported_nothing", "not_found", "conflict", "unavailable", "failed"],
       "needs_admin": true,
       "installation": false
     }
