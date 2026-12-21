@@ -136,24 +136,10 @@ def test_the_workflow_resumes_a_park_written_before_finished_was_recorded_by_run
     assert _the_handle_a_park_resumes_with(held) == "session-1"
 
 
-def test_a_park_written_before_finished_was_recorded_runs_its_gates_again(repo, tmp_path):
-    """A park from before this release carries its pull request and no finished change: its
-    resume takes the branch as the forge has it, runs the gates again, and parks again naming the
-    failing check instead of going back to the merge."""
-    job, parked = _parked(repo, tmp_path)
-    old = parked.model_copy(update={"finished": None})
-    before = job.ran()
-
-    again = job.resume(old)
-
-    assert job.ran() == before + 1, "the resume ran no gate"
-    assert again.state is JobState.ON_HOLD and again.pr_url == PR, again.note
-    assert [v.name for v in again.validations if not v.passed] == ["test"]
-    assert "`test`" in again.note.splitlines()[0], again.note
-    assert job.forge.merge_calls == 0
-
-
-def test_a_park_written_before_finished_was_recorded_merges_once_its_gates_pass(repo, tmp_path):
+def test_a_park_written_before_finished_was_recorded_runs_its_gates_and_merges_by_a_person(
+        repo, tmp_path):
+    """A park from before this release carries its pull request and no reviewed head: its resume
+    treats the branch as changed since, runs the gates again, and leaves the merge to a person."""
     job, parked = _parked(repo, tmp_path)
     old = parked.model_copy(update={"finished": None})
     job.base(broken=None)
@@ -162,7 +148,41 @@ def test_a_park_written_before_finished_was_recorded_merges_once_its_gates_pass(
     done = job.resume(old)
 
     assert job.ran() == before + 1, "the resume ran no gate"
-    assert done.state is JobState.DONE and job.forge.merge_calls == 1, done.note
+    assert done.state is JobState.PR_OPEN and done.pr_url == PR, done.note
+    assert not done.auto_merge and job.forge.merge_calls == 0
+    assert (job.agent.passes, job.reviewer.reviews) == (1, 1), "the card was paid for twice"
+
+
+def test_a_park_written_before_finished_was_recorded_parks_again_when_its_gate_is_red(
+        repo, tmp_path):
+    """A park from before this release names the failing check again when its branch is red."""
+    job, parked = _parked(repo, tmp_path)
+    old = parked.model_copy(update={"finished": None})
+    _somebody_pushes(job, tmp_path, broken="y")
+    before = job.ran()
+
+    again = job.resume(old)
+
+    assert job.ran() == before + 1, "the resume ran no gate"
+    assert again.state is JobState.ON_HOLD and again.pr_url == PR, again.note
+    assert [v.name for v in again.validations if not v.passed] == ["test"]
+    assert "`test`" in again.note.splitlines()[0], again.note
+    assert job.forge.merge_calls == 0 and again.finished is not None
+
+
+def test_a_push_on_a_park_written_before_finished_was_recorded_is_left_to_a_person(repo, tmp_path):
+    """What somebody pushed on an old park is validated as it stands and never merged by itself."""
+    job, parked = _parked(repo, tmp_path)
+    old = parked.model_copy(update={"finished": None})
+    _somebody_pushes(job, tmp_path, fix="1")
+    job.base(broken=None)
+    before = job.ran()
+
+    done = job.resume(old)
+
+    assert job.ran() == before + 1, "the resume ran no gate"
+    assert done.state is JobState.PR_OPEN and done.pr_url == PR and not done.auto_merge
+    assert job.forge.merge_calls == 0
     assert (job.agent.passes, job.reviewer.reviews) == (1, 1), "the card was paid for twice"
 
 

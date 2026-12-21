@@ -4401,8 +4401,9 @@ class JobRunner:
         validated, pushed and merged, or held again. The rebased commits were never pushed, so the
         branch is still the one that was read.
 
-        A CHANGE SOMEBODY MADE SINCE IS VALIDATED AS IT STANDS, and its merge is a person's, as for
-        any open pull request a run finds: no review has read it."""
+        A CHANGE SOMEBODY MADE SINCE, OR ONE FROM A PARK THAT RECORDED NO REVIEWED HEAD, IS
+        VALIDATED AS IT STANDS, and its merge is a person's, as for any open pull request a run
+        finds: no review is known to have read it."""
         pr = delivered.pr_url or ""
         if self._still_as_reviewed(ticket, ws, left):
             self._emit(ticket, "note", f"▶ {pr} stopped at its gates after a rebase — running "
@@ -4415,8 +4416,13 @@ class JobRunner:
             return self._with_its_red_gates(
                 held, result,
                 self._as_finished(ticket, ws, result, left.body, head=left.head))
-        self._emit(ticket, "note", f"▶ {pr} changed since its gates were red — running them on "
-                   f"what `{branch}` holds now", url=pr)
+        if left.head:
+            self._emit(ticket, "note", f"▶ {pr} changed since its gates were red — running them "
+                       f"on what `{branch}` holds now", url=pr)
+        else:
+            self._emit(ticket, "note", f"▶ {pr} was parked before the commit it reviewed was "
+                       f"recorded — running its gates on what `{branch}` holds as it stands; its "
+                       f"merge is a person's", url=pr)
         _, delivered.validations = self._validate(ws, ticket)
         if _all_passed(delivered.validations):
             self._set_state(ticket, JobState.PR_OPEN, needs_person=True)
@@ -4437,9 +4443,9 @@ class JobRunner:
 
     def _the_forge_branch_as_the_change(self, ticket: Ticket, ws: Workspace, delivered: RunResult,
                                         landing: FinishedChange) -> FinishedChange:
-        """The change an old-shape red-rebase park left (#574): the branch the forge has, read as
-        the one that was reviewed, so `_land_again` rebases it, runs its gates again and goes on
-        to the review and the merge decision as a park that records its finished change does."""
+        """The change an old-shape red-rebase park left (#574): the branch the forge has, with no
+        reviewed head recorded, so `_land_again` treats it as changed since — its gates run on
+        what the branch holds and its merge is left to a person."""
         from beeverforge.runtime import endings
 
         body = ""
@@ -4451,7 +4457,7 @@ class JobRunner:
                 log.warning("could not read the open pull request's description (%s)",
                             str(exc)[:120])
         return landing.model_copy(update={
-            "head": self._head(ws), "card": endings.digest(ticket), "body": body,
+            "head": "", "card": endings.digest(ticket), "body": body,
             "spent_usd": _the_ticket_cost(self) or delivered.total_cost_usd,
             "result": delivered})
 

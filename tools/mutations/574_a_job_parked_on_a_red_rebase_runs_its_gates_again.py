@@ -108,6 +108,10 @@ MUTATIONS = [
      "                       and delivered.state is JobState.PR_OPEN)\n",
      "        old_landing = (False and delivered is not None and landing is None\n"
      "                       and delivered.state is JobState.PR_OPEN)\n"),
+    ("a park written before its reviewed head was recorded calls the branch's head reviewed, "
+     "so its merge is not a person's", MACHINE,
+     "            \"head\": \"\", \"card\": endings.digest(ticket), \"body\": body,\n",
+     "            \"head\": self._head(ws), \"card\": endings.digest(ticket), \"body\": body,\n"),
     ("a job parked before the finished change was recorded is resumed without its gates marked",
      WORKFLOW,
      "    if (parked.state is JobState.ON_HOLD and parked.finished is None and parked.pr_url\n"
