@@ -758,6 +758,12 @@ def _first_waits_section(prompt: str) -> str:
     return found.group("refs") if found else ""
 
 
+def _writes(moves):
+    """The door's rows that change or speak on the card, without the sizer's `sized` record row,
+    which moves nothing and tells nobody (#508)."""
+    return [m for m in moves if m[1] != "SIZED"]
+
+
 def test_a_card_that_says_another_card_owns_a_part_is_decided_to_wait_for_nothing(start):
     board = _Board([card(BELONGS, id="#134"), card("x", id="#146")])
     sizer = _Sizer(_judged(("#146", False, BELONGS)))
@@ -772,7 +778,7 @@ def test_a_card_that_says_another_card_owns_a_part_is_decided_to_wait_for_nothin
     [note] = board.on("134")
     assert "no other card" in note and BELONGS in note
     assert "product owner" in note and "#134 waits for #146" in note
-    assert [m[1] for m in moves] == ["EDITED"], "the decision went around the card's door"
+    assert [m[1] for m in _writes(moves)] == ["EDITED"], "the decision went around the card's door"
 
 
 def test_a_card_that_works_once_two_cards_are_delivered_waits_for_both_and_is_not_started(
@@ -783,7 +789,7 @@ def test_a_card_that_works_once_two_cards_are_delivered_waits_for_both_and_is_no
     verdict, moves = start(board, sizer)
 
     assert verdict.verdict == "waits", "a card that waits for open cards was started"
-    assert [m[1] for m in moves] == ["EDITED"], "the card was returned, not left in its queue"
+    assert [m[1] for m in _writes(moves)] == ["EDITED"], "the card was returned, not left in its queue"
     assert board.cards["53"].depends_on == ["#47", "#48"]
     [note] = board.on("53")
     assert note == waits.said_waits(["#47", "#48"], decision=board.cards["53"].waits_decided,
@@ -842,7 +848,7 @@ def test_a_card_named_that_is_not_open_on_this_board_needs_no_decision(start, se
 
     assert verdict.verdict == "fit"
     assert _first_waits_section(sizer.prompts[0]) == "", "the judge was asked about no open card"
-    assert board.bodies == [] and board.said == [] and moves == []
+    assert board.bodies == [] and board.said == [] and _writes(moves) == []
     assert board.cards["134"].waits_decided is None
 
 
@@ -857,7 +863,7 @@ def test_the_decision_is_written_exactly_once(start):
     # ITS VERDICT HOLDS FOR ITS TEXT AND ITS TREES (ready-before-the-lane): the second door asks
     # no model at all, so nothing is judged again
     assert len(sizer.prompts) == 1, "a card with a verdict for its text was asked again"
-    assert len(board.bodies) == 1 and len(board.on("134")) == 1 and len(moves) == 1
+    assert len(board.bodies) == 1 and len(board.on("134")) == 1 and len(_writes(moves)) == 1
 
 
 def test_a_decided_card_is_never_judged_whatever_its_text_names(start):
@@ -867,7 +873,7 @@ def test_a_decided_card_is_never_judged_whatever_its_text_names(start):
 
     verdict, moves = start(board, sizer)
 
-    assert verdict.verdict == "fit" and moves == [] and board.said == []
+    assert verdict.verdict == "fit" and _writes(moves) == [] and board.said == []
     assert _first_waits_section(sizer.prompts[0]) == ""
 
 
@@ -920,7 +926,7 @@ def test_an_answer_that_leaves_a_named_card_out_is_no_decision(start):
     verdict, moves = start(board, sizer)
 
     assert verdict.verdict == "undecided", "a half answer was taken for a decision"
-    assert board.bodies == [] and moves == []
+    assert board.bodies == [] and _writes(moves) == []
     assert board.cards["53"].waits_decided is None
 
 
