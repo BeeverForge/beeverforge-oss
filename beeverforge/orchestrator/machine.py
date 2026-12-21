@@ -3556,7 +3556,8 @@ class JobRunner:
                            f"validated and reviewed — only its pull request is left to open")
                 return self._open_and_hand_over(
                     ticket, owner, ws, base, branch, finished.result.model_copy(deep=True),
-                    card=card_reference_for(self, ticket), body=finished.body)
+                    card=card_reference_for(self, ticket), body=finished.body,
+                    merges_in_turn=merges_in_turn)
 
             # PLAN → the planner investigates (read-only) and drafts a testable plan. Optional:
             # an adapter that doesn't split roles simply has no plan() and we go straight to
@@ -4231,6 +4232,7 @@ class JobRunner:
             return self._open_and_hand_over(
                 ticket, owner, ws, base, branch, result, card=card,
                 body=self._pr_body(ticket, result, card=card),
+                merges_in_turn=merges_in_turn,
             )
         except AgentStillRunning as exc:
             return self._beside_a_running_agent(ticket, owner, ws, branch, exc, keeps=building)
@@ -4252,7 +4254,7 @@ class JobRunner:
 
     def _open_and_hand_over(self, ticket: Ticket, owner: str | None, ws: Workspace, base: str,
                             branch: str, result: RunResult, *, card: CardReference,
-                            body: str) -> RunResult:
+                            body: str, merges_in_turn: bool = False) -> RunResult:
         """Open the pull request of the finished change on `branch` and hand it to whoever merges
         it. The last step of a run, and the only one of a run that resumes here (#952)."""
         try:
