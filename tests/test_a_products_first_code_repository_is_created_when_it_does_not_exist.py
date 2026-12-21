@@ -118,6 +118,18 @@ def _write_context_document(rel: str, text: str) -> None:
         _git("push", "-q", "origin", "HEAD:main", cwd=work)
 
 
+def _write_requirement(number: int, *, accepted: bool = False) -> None:
+    from beeverforge.product.authoring import _set_status_accepted, render_requirement
+    from beeverforge.product.role import RequirementDraft
+
+    text = render_requirement(RequirementDraft(title=f"Export {number}",
+                                              why="the month closes",
+                                              must_be_true=["it exports"]), number=number)
+    if accepted:
+        text, _ = _set_status_accepted(text, accepted_by="ana", day="2026-10-21")
+    _write_context_document(f"requirements/{number:04d}-export.md", text)
+
+
 class _CreatingForge:
     """The forge port over the local bare context repository: it records what it was asked to
     create, can refuse by name, and answers "found" on a second ask."""
@@ -248,6 +260,52 @@ def test_a_repository_in_another_organisation_is_refused_before_anything_is_crea
     assert forge.calls == [] and _registry(local_started)["myapp"]["repo_path"] == ""
 
 
+def test_a_repository_url_on_another_forge_is_refused_before_anything_is_created(
+        local_started, monkeypatch, onboarding):
+    forge = _hosted(local_started, monkeypatch, onboarding)
+
+    out = _act("product_first_source", project="myapp",
+               repo_path="https://gitlab.com/acme/myapp.git", create=True,
+               language="Python", framework="FastAPI", build="pip install -e .")
+
+    assert not out.ok and out.code == base.INVALID, (out.code, out.message)
+    assert "forge" in out.message, out.message
+    assert forge.calls == [] and _registry(local_started)["myapp"]["repo_path"] == ""
+
+
+def test_on_this_machine_an_address_on_another_forge_makes_no_directory(
+        local_started, monkeypatch, onboarding):
+    outside = local_started / "where-the-run-stands"
+    outside.mkdir()
+    monkeypatch.chdir(outside)
+
+    out = _act("product_first_source", project="myapp",
+               repo_path="https://github.com/acme/myapp.git", create=True,
+               language="Python", framework="FastAPI", build="pip install -e .")
+
+    assert not out.ok and out.code == base.INVALID, (out.code, out.message)
+    assert "forge" in out.message, out.message
+    assert list(outside.iterdir()) == [], "a directory was made for an address on another forge"
+    assert _registry(local_started)["myapp"]["repo_path"] == ""
+
+
+def test_a_template_fills_a_directory_that_already_exists_and_is_empty(
+        local_started, monkeypatch, onboarding):
+    where = local_started / "new-code"
+    where.mkdir()
+    template = local_started / "skeleton"
+    template.mkdir()
+    (template / "README.md").write_text("# skeleton\n", encoding="utf-8")
+
+    out = _act("product_first_source", project="myapp", repo_path=str(where), create=True,
+               template=str(template), language="Python", framework="FastAPI",
+               build="pip install -e .")
+
+    assert out.ok and out.data["created"], out.message
+    assert (where / "README.md").read_text(encoding="utf-8") == "# skeleton\n"
+    assert _registry(local_started)["myapp"]["repo_path"] == str(where)
+
+
 def test_on_this_machine_create_makes_the_repository_at_the_path_named(
         local_started, monkeypatch, onboarding):
     where = local_started / "new-code"
@@ -295,6 +353,7 @@ def test_a_second_run_finds_the_repository_and_says_so_without_creating_twice(
 
     assert again.ok and again.data["found"] and not again.data["created"], again.message
     assert "found" in again.message.lower() or "already" in again.message.lower(), again.message
+    assert "None" not in again.message, again.message
     assert len(forge.calls) == calls, "the forge was asked to create a second time"
     assert _git("--git-dir", str(_context_bare()), "rev-parse", "main").stdout == tip
 
@@ -326,6 +385,35 @@ def test_with_no_document_and_no_names_the_plan_refuses_and_guesses_nothing(
     assert not out.ok and out.code == base.INVALID, out.message
     assert all(word in out.message.lower() for word in ("language", "framework", "build")), \
         out.message
+    assert forge.calls == [] and (local_started / "registry.yaml").read_text() == before
+
+
+def test_a_markdown_heading_in_the_context_document_names_what_the_repository_holds(
+        local_started, monkeypatch, onboarding):
+    _write_context_document(
+        "docs/architecture.md",
+        "# Architecture\n\n## Language: Python\n\n## Framework: FastAPI\n\n"
+        "## Build: pip install -e .\n")
+    _hosted(local_started, monkeypatch, onboarding)
+
+    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True)
+
+    assert out.ok, out.message
+    assert out.data["plan"]["holds"] == {"language": "Python", "framework": "FastAPI",
+                                         "build": "pip install -e ."}
+
+
+def test_a_context_document_that_disagrees_with_a_complete_caller_is_refused_by_name(
+        local_started, monkeypatch, onboarding):
+    _write_context_document("docs/architecture.md", HOLDS_DOC)
+    forge = _hosted(local_started, monkeypatch, onboarding)
+    before = (local_started / "registry.yaml").read_text()
+
+    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True,
+               language="Ruby", framework="Rails", build="bundle install")
+
+    assert not out.ok and out.code == base.CONFLICT, (out.code, out.message)
+    assert all(word in out.message for word in ("language", "Python", "Ruby")), out.message
     assert forge.calls == [] and (local_started / "registry.yaml").read_text() == before
 
 
@@ -363,6 +451,104 @@ def test_onboarding_runs_on_the_created_repository_without_touching_the_context(
     assert onboarding == [{"project": "myapp", "by": ADMIN, "skip_context": True}], onboarding
     assert out.data["onboarding"]["handle"] == "h1"
     assert "onboarding" in out.message.lower()
+
+
+def test_on_this_machine_a_proven_box_opens_the_breakdown_before_the_manifest_merges(
+        local_started, monkeypatch, onboarding):
+    from beeverforge.box_prove import Proof, save
+    from beeverforge.product.before_code import breakdown_wait, onboarding_missing_step
+    from beeverforge.registry import ProjectRegistry
+
+    where = local_started / "new-code"
+    assert _act("product_first_source", project="myapp", repo_path=str(where), create=True,
+                language="Python", framework="FastAPI", build="pip install -e .").ok
+    project = ProjectRegistry().get("myapp")
+    assert onboarding_missing_step(project) == "manifest"
+
+    save(Proof(project="myapp", image="img:1", ok=True, findings=[]))
+
+    project = ProjectRegistry().get("myapp")
+    assert onboarding_missing_step(project) == "", "a proven box still waits for the manifest"
+    assert breakdown_wait(project, 1, "en") == "", "the breakdown still waits after the proof"
+
+
+def test_an_onboarding_that_does_not_start_is_refused_with_its_data(
+        local_started, monkeypatch, onboarding):
+    _hosted(local_started, monkeypatch, onboarding)
+
+    async def refused_here(*, project, by, **params):
+        return actions.refused(base.INVALID, "the onboarding cannot run on this box")
+
+    monkeypatch.setattr(catalog, "_onboard", refused_here)
+
+    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True,
+               language="Python", framework="FastAPI", build="pip install -e .")
+
+    assert not out.ok and out.code == base.FAILED, (out.code, out.message)
+    assert out.data["project"] == "myapp" and out.data["created"] is True
+    assert out.data["onboarding_ok"] is False and out.data["reason"] == base.FAILED, out.data
+    assert "Onboarding did not finish" in out.message and "cannot run" in out.message, out.message
+
+
+def test_an_onboarding_that_failed_in_the_shell_is_reported_as_not_finished(
+        local_started, monkeypatch, onboarding):
+    _hosted(local_started, monkeypatch, onboarding)
+
+    async def failed_document(*, project, by, **params):
+        return actions.done("the onboarding of myapp failed at proof", ok=False,
+                            state="onboarded",
+                            steps=[{"step": "proof", "state": "failed", "said": "red"}])
+
+    monkeypatch.setattr(catalog, "_onboard", failed_document)
+
+    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True,
+               language="Python", framework="FastAPI", build="pip install -e .")
+
+    assert not out.ok and out.code == base.FAILED, (out.code, out.message)
+    assert out.data["onboarding_ok"] is False and out.data["onboarding"]["ok"] is False
+    assert out.data["created"] is True
+    assert "Onboarding did not finish" in out.message, out.message
+
+
+def test_every_door_into_the_breakdown_says_the_wait_while_the_box_is_unproven(
+        local_started, monkeypatch, onboarding):
+    from beeverforge.product import breaking, confirm, door
+    from beeverforge.product import module as product_module
+    from beeverforge.product.before_code import onboarding_missing_step
+    from beeverforge.product.module import ProductModule
+    from beeverforge.product.voice import breakdown_waits_for_onboarding
+    from beeverforge.registry import ProjectRegistry
+
+    where = local_started / "new-code"
+    assert _act("product_first_source", project="myapp", repo_path=str(where), create=True,
+                language="Python", framework="FastAPI", build="pip install -e .").ok
+    project = ProjectRegistry().get("myapp")
+    step = onboarding_missing_step(project)
+    assert step == "manifest"
+    waits = breakdown_waits_for_onboarding(number=4, step=step)
+
+    async def _no_engine():
+        raise AssertionError("the engine was asked while the box was not proven")
+
+    monkeypatch.setattr(door, "_engine", _no_engine)
+    assert breaking.start_now(project, 4, actor="ana", asked_for=True) == breaking.WAITS
+    assert confirm._confirm_breakdown(project, {"number": 4}, module=None, user="ana",
+                                      lang="en") == waits
+    assert confirm._also_broke_it_down(4, "ana", "Agreed.", "en", project) == f"Agreed.\n\n{waits}"
+
+    _write_requirement(1, accepted=True)
+    monkeypatch.setattr(product_module.ProductModule, "_role", lambda self: (_ for _ in ()).throw(
+        AssertionError("a model was asked while the box was not proven")))
+    results = ProductModule(ProjectRegistry().get("myapp"),
+                            via="cli").break_down(1, actor="ana", asked_for=True)
+    assert [(r.ok, r.waits_for_code) for r in results] == [(False, True)]
+    assert breakdown_waits_for_onboarding(number=1, step=step,
+                                          language=None) in results[0].detail
+
+    _write_requirement(2)
+    accepted = _act("product_accept", project="myapp", number="2", yes=True)
+    assert accepted.ok and accepted.data["waits_for_code"] and accepted.data["filed"] == []
+    assert breakdown_waits_for_onboarding(number=2, step=step) in accepted.message
 
 
 def test_the_breakdown_waits_for_the_box_proof_and_names_the_missing_step(

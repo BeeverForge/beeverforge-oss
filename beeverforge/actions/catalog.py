@@ -7379,10 +7379,11 @@ async def _product_first_source(*, project: str, repo_path: str, by: Actor,
                     f"({got.repo_path})")
         else:
             said = f"{got.project}'s code repository is {got.entry} ({got.repo_path})"
-        holds = dict(got.plan.get("holds") or {})
-        shape = (f"from the template {got.template}" if got.template else "empty")
-        said += (f". Plan: {shape}, holding language: {holds.get('language')}, "
-                 f"framework: {holds.get('framework')}, build: {holds.get('build')}")
+        if not got.plan.get("existing"):
+            holds = dict(got.plan.get("holds") or {})
+            shape = (f"from the template {got.template}" if got.template else "empty")
+            said += (f". Plan: {shape}, holding language: {holds.get('language')}, "
+                     f"framework: {holds.get('framework')}, build: {holds.get('build')}")
         listed = ("listed in `sources:` of" if got.listed_now
                   else "already listed in `sources:` of")
         said += f"; {listed} {got.docs_repo} and recorded as its code repository"
@@ -7401,19 +7402,18 @@ async def _product_first_source(*, project: str, repo_path: str, by: Actor,
         if step:
             onboard_out = await _onboard(project=found.name, by=by, skip_context=True)
             onboarding_data = dict(onboard_out.data)
-            if onboard_out.ok:
+            if onboard_out.ok and onboard_out.data.get("ok") is not False:
                 said += f". Onboarding: {onboard_out.message}"
             else:
-                return Outcome(
-                    False, f"{said}. Onboarding did not finish: {onboard_out.message}",
-                    onboard_out.code or FAILED,
-                    {"project": got.project, "repo_path": got.repo_path, "entry": got.entry,
-                     "docs_repo": got.docs_repo, "listed_now": got.listed_now,
-                     "waiting": list(got.waiting), "created": got.created, "found": got.found,
-                     "template": got.template, "holds": dict(got.holds),
-                     "hold_sources": dict(got.hold_sources), "plan": dict(got.plan),
-                     "step": step, "onboarding": onboarding_data, "onboarding_ok": False})
-        else:
+                return refused(
+                    FAILED, f"{said}. Onboarding did not finish: {onboard_out.message}",
+                    project=got.project, repo_path=got.repo_path, entry=got.entry,
+                    docs_repo=got.docs_repo, listed_now=got.listed_now,
+                    waiting=list(got.waiting), created=got.created, found=got.found,
+                    template=got.template, holds=dict(got.holds),
+                    hold_sources=dict(got.hold_sources), plan=dict(got.plan),
+                    step=step, onboarding=onboarding_data, onboarding_ok=False)
+        elif getattr(getattr(current, "product", None), "awaiting_box_proof", False):
             said += ". Its box is already proven, so onboarding needs nothing more"
     if got.waiting:
         numbers = ", ".join(str(n) for n in got.waiting)

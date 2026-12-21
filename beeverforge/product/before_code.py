@@ -516,8 +516,8 @@ def _waiting(project) -> tuple[int, ...]:
 #: What a code repository needs to say it is to hold, before a person agrees to create it.
 _HOLDS = ("language", "framework", "build")
 _HOLD_LINE = re.compile(
-    r"^\s*(?:[-*+]\s*)?(?:\*\*|__)?(language|framework|build)(?:\*\*|__)?\s*[:=]\s*(.+?)\s*$",
-    re.IGNORECASE)
+    r"^\s*(?:(?:#{1,6}|[-*+])\s+)?(?:\*\*|__)?(language|framework|build)(?:\*\*|__)?\s*[:=]\s*"
+    r"(.+?)\s*$", re.IGNORECASE)
 _HOLD_TABLE = re.compile(
     r"^\s*\|\s*(?:\*\*)?(language|framework|build)(?:\*\*)?\s*\|\s*(.+?)\s*\|", re.IGNORECASE)
 _HOLD_EXTENSIONS = frozenset({".md", ".markdown", ".txt", ".yaml", ".yml", ".json", ".toml"})
@@ -544,7 +544,7 @@ def _holds_in_document(rel: str, text: str) -> dict[str, tuple[str, str]]:
 
     ONLY A LABEL SOMEBODY WROTE: an unlabelled guess from prose is exactly what the rule forbids.
     A YAML/JSON mapping is read by its own keys; a text line is read when it begins with one of the
-    three labels (optionally as a bullet, in bold, or in a Markdown table)."""
+    three labels (optionally as a bullet, a Markdown heading, in bold, or in a Markdown table)."""
     found: dict[str, tuple[str, str]] = {}
 
     def keep(key: str, value: object, where: str) -> None:
@@ -637,10 +637,9 @@ def _creation_holds(project, *, language: str, framework: str, build: str
     values: dict[str, str] = {}
     sources: dict[str, str] = {}
     from_context: dict[str, tuple[str, str]] = {}
-    if not all(str(named[k] or "").strip() for k in _HOLDS):
-        from_context, conflict = _holds_from_context(project)
-        if conflict:
-            raise Refused(CONFLICT, conflict)
+    from_context, conflict = _holds_from_context(project)
+    if conflict:
+        raise Refused(CONFLICT, conflict)
     for key in _HOLDS:
         said = _clean_hold(named[key])
         if said:
@@ -794,20 +793,19 @@ def _create_local_repository(path: str, template: str) -> tuple[str, bool]:
     if where.exists():
         if gitowner.is_repository(where):
             return str(where), False
-        if where.is_dir() and not any(where.iterdir()):
-            pass
-        else:
+        if not (where.is_dir() and not any(where.iterdir())):
             raise Refused(CONFLICT, f"{where} already exists and is not a git repository — "
                                     f"nothing was created; choose another path or move what is "
                                     f"there")
-    elif template:
+    if template:
         source = Path(template).expanduser()
         if not source.is_dir():
             raise Refused(INVALID, f"this machine's local forge cannot create from the template "
                                    f"{template!r} — it is not a directory here; create the "
                                    f"repository without `template` or name a local directory")
-        shutil.copytree(source, where, ignore=shutil.ignore_patterns(".git"))
-    else:
+        shutil.copytree(source, where, ignore=shutil.ignore_patterns(".git"),
+                        dirs_exist_ok=True)
+    elif not where.exists():
         where.mkdir(parents=True, exist_ok=True)
     made = subprocess.run(gitpin.argv(["init", "-q", "-b", "main", str(where)]),
                           capture_output=True, text=True, timeout=_GIT_TIMEOUT, check=False)
@@ -855,6 +853,16 @@ def create_first_source(name: str, ref: str, *, token_env: str = "", board_owner
                                f"its forge names it or a path on this machine")
     if ref.startswith("-"):
         raise Refused(INVALID, f"a repository is named `owner/name` or a path, not {ref!r}")
+    from beeverforge import doors
+
+    try:
+        foreign = doors.foreign_host(ref, provider=kind)
+    except ValueError:
+        foreign = ref
+    if foreign:
+        raise Refused(INVALID, f"{ref!r} belongs to another forge — {kind} is the forge that "
+                               f"{name}'s context repository is read through, and its code is "
+                               f"created on the same forge so one credential reads both")
     if not before_its_code(project):
         if not _same_repository(project, kind, ref):
             raise Refused(CONFLICT, f"{name} already has its code repository "
@@ -935,6 +943,11 @@ def onboarding_missing_step(project) -> str:
     cfg = getattr(project, "product", None)
     if not getattr(cfg, "awaiting_box_proof", False):
         return ""
+    from beeverforge import box_prove
+
+    proof = box_prove.load(getattr(project, "name", "?") or "?")
+    if proof is not None and proof.ok and not proof.stale:
+        return ""
     raw = str(getattr(project, "repo_path", "") or "").strip()
     if raw and "://" not in raw and not raw.startswith("git@"):
         try:
@@ -948,12 +961,7 @@ def onboarding_missing_step(project) -> str:
             log.info("could not read %s's manifest to see whether onboarding put it there (%s)",
                      getattr(project, "name", "?"), str(exc)[:160])
             return "manifest"
-    from beeverforge import box_prove
-
-    proof = box_prove.load(getattr(project, "name", "?") or "?")
-    if proof is None or not proof.ok or proof.stale:
-        return "box proof"
-    return ""
+    return "box proof"
 
 
 def breakdown_wait(project, number: int, language: str | None = None) -> str:
