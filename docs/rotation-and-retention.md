@@ -251,9 +251,10 @@ durable engine's UI lists it beside the poller.
 ### Audit records are kept for a year
 
 Every call to an action — allowed or refused — writes one append-only row of kind `audit` in the
-deployment's metrics store (`observability/audit.py`), under one deployment-wide partition. The
-row carries the actor, identity provider and transport, action, redacted parameters, outcome,
-reason, correlation id, deployment, project and product when there is one, and time. The local
+deployment's metrics store (`beeverforge/observability/audit.py`), under one deployment-wide
+partition. The row carries the actor, identity provider and transport, action, redacted
+parameters, outcome, reason, correlation id, deployment, project and product when there is one,
+and time. The local
 default is the shared sqlite file (`BEEVERFORGE_METRICS_SINK=sqlite` on compose), so `beeverforge
 audit` and `GET /api/v1/audit` read it without a shell; a deployment with no store configured
 drops the row and behaves as it did. **A row is kept for 365 days** (`audit.RETENTION_DAYS`):

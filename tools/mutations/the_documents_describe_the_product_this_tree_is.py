@@ -90,6 +90,11 @@ MUTATIONS = [
      "| **30** |",
      "| **10** |"),
 
+    ("the audit retention page cites a path no package in this tree carries",
+     "docs/rotation-and-retention.md",
+     "`beeverforge/observability/audit.py`",
+     "`observability/audit.py`"),
+
     # ── (d) the agents page ────────────────────────────────────────────────────────────────────
     ("a fourth harness leaves the registry while the page still lists it",
      "beeverforge/adapters/agent/registry.py",

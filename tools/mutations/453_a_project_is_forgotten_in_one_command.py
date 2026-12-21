@@ -56,6 +56,11 @@ MUTATIONS = [
      'RECORD_KINDS = {"card_verdict": "card verdicts", "preview": "preview records",',
      'RECORD_KINDS = {"card_verdict": "card verdicts",'),
 
+    ("the project forget also deletes the deployment's kept audit records", FORGET,
+     'RECORD_KINDS = {"card_verdict": "card verdicts", "preview": "preview records",',
+     'RECORD_KINDS = {"audit": "audit records", "card_verdict": "card verdicts", '
+     '"preview": "preview records",'),
+
     ("the acceptances leave the list of what is forgotten (#483)", FORGET,
      '                "card_accepted": "acceptances",\n',
      ''),
@@ -78,7 +83,8 @@ MUTATIONS = [
      '    closed = tracker.list_tickets(state="all")'),
 
     ("a person's file under conversations/ is taken for a distillate", AUTHORING,
-     '        distillates = tuple(p for p in listed.split("\\0") if p and distillate_of(p) is not None)',
+     '        distillates = tuple(p for p in listed.split("\\0") if p '
+     'and distillate_of(p) is not None)',
      '        distillates = tuple(p for p in listed.split("\\0") if p)'),
 
     ("a requirement written by hand is reported as the role's", AUTHORING,

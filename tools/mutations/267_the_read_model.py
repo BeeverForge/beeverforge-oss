@@ -142,6 +142,17 @@ MUTATIONS = [
      "    for name in []:\n        combos = [{**c, name: v} for c in combos for v in "
      "_fill(name, member)]"),
 
+    ("the bed forgets how to fill the audit read's filters, so the route is never read",
+     GUARD,
+     '    if name in ("actor", "action", "outcome", "since", "until"):\n'
+     "        # THE AUDIT READ'S FILTERS (#203): each is optional, and the empty value asks for "
+     "every\n"
+     "        # record — the bed plants no audit row, so the route answers its empty list and is "
+     "walked.\n"
+     '        return [""]\n'
+     '    raise LookupError(f"the bed cannot fill the query parameter {name!r}")',
+     '    raise LookupError(f"the bed cannot fill the query parameter {name!r}")'),
+
     ("every route reads as a stream, so nothing is walked and every one must be withheld whole",
      GUARD,
      '    return "StreamingResponse" in str(route.endpoint.__annotations__.get("return", ""))',
