@@ -124,6 +124,15 @@ def test_the_integrator_pass_is_counted_as_conflict_repair():
     assert "conflict_repair" in tags and "integrator" in roles
 
 
+def test_the_merge_watch_conflict_pass_goes_through_the_worker_that_writes_its_rows():
+    from beeverforge.runtime.temporal import activities
+
+    tree = ast.parse(textwrap.dedent(inspect.getsource(activities.settle_conflict)))
+    called = {node.func.id for node in ast.walk(tree)
+              if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
+    assert {"_the_worker_applies", "_run_conflict_pass"} <= called
+
+
 def test_the_attended_driver_records_them_too(store, monkeypatch):
     from beeverforge import cli
 

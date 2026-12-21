@@ -28,6 +28,13 @@ MUTATIONS = [
      "    record_conflicts(project=view.name, issue=str(issue), conflicts=[],\n",
      f"{TEST}::test_the_attended_driver_records_them_too"),
 
+    ("the merge watch conflict pass skips the worker that writes its rows",
+     "beeverforge/runtime/temporal/activities.py",
+     "        lambda: _the_worker_applies(inp.project, inp.issue, applied,\n"
+     "                                    _run_conflict_pass(inp, run_id)),\n",
+     "        lambda: _run_conflict_pass(inp, run_id),\n",
+     f"{TEST}::test_the_merge_watch_conflict_pass_goes_through_the_worker_that_writes_its_rows"),
+
     ("the door guard forgets that a conflict is not a product turn's write",
      "tests/test_every_door_a_write_goes_through_counts_it_on_the_turn.py",
      '    ("observability/job_record.py", "record_conflicts"):\n'
