@@ -42,10 +42,12 @@ MUTATIONS = [
      '        [sys.executable, "-m", "beeverforge.cli", "run", found.name, issue, '
      '"--sandbox", sandbox],\n'),
     ("a job's events are written outside the action's correlation scope", ACTIVITIES,
-     '    with audit.correlation_scope(getattr(inp, "correlation_id", "")):\n'
-     "        return await _run_job(inp)\n",
-     '    with audit.correlation_scope(""):\n'
-     "        return await _run_job(inp)\n"),
+     '    it (#43)."""\n'
+     '    from beeverforge.observability import audit\n\n'
+     '    with audit.correlation_scope(getattr(inp, "correlation_id", "")):\n',
+     '    it (#43)."""\n'
+     '    from beeverforge.observability import audit\n\n'
+     '    with audit.correlation_scope(""):\n'),
     ("two calls overwrite one audit row instead of appending", AUDIT,
      '    return f"audit#{record.ts}#{next(_SEQ):016x}#{uuid.uuid4().hex}"\n',
      '    return "audit#one"\n'),

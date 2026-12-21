@@ -25,10 +25,10 @@ MUTATIONS = [
      "    if why:\n        return False, why\n    return True, \"\"",
      "    return True, \"\""),
     ("the activity never starts it", ACT,
-     "        await asyncio.wait_for(_a_preview_starts_on_its_own(inp.project, inp.issue, "
+     "            await asyncio.wait_for(_a_preview_starts_on_its_own(inp.project, inp.issue, "
      "result),\n"
-     "                               timeout=_A_PREVIEW_STARTS_WITHIN)\n",
-     "        pass\n"),
+     "                                   timeout=_A_PREVIEW_STARTS_WITHIN)\n",
+     "            pass\n"),
     ("any job's end starts one, not only a pull request handed to a person", ACT,
      '    if getattr(result, "state", None) != JobState.PR_OPEN or not getattr(result, "pr_url", ""):',
      '    if not getattr(result, "pr_url", ""):'),
@@ -70,10 +70,10 @@ MUTATIONS = [
      "    return found is not None and found.live"),
     # ── the review of #408: the tails are bounded, and the daemon is asked last ──
     ("the start that follows the job is not bounded — a preview that hangs holds the job", ACT,
-     "        await asyncio.wait_for(_a_preview_starts_on_its_own(inp.project, inp.issue, "
+     "            await asyncio.wait_for(_a_preview_starts_on_its_own(inp.project, inp.issue, "
      "result),\n"
-     "                               timeout=_A_PREVIEW_STARTS_WITHIN)\n",
-     "        await _a_preview_starts_on_its_own(inp.project, inp.issue, result)\n"),
+     "                                   timeout=_A_PREVIEW_STARTS_WITHIN)\n",
+     "            await _a_preview_starts_on_its_own(inp.project, inp.issue, result)\n"),
     ("the telling that follows the up step is not bounded — a tracker that hangs holds it", ACT,
      "            await asyncio.wait_for(\n"
      "                asyncio.to_thread(_the_preview_is_up, inp.step.project, inp.step.unit),\n"

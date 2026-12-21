@@ -128,11 +128,11 @@ MUTATIONS = [
     # RE-PINNED (#44): the call now hands the runner the job's stop as well
     # RE-PINNED: the result then goes on to be compared with the plan its door recorded
     ("run_job no longer applies its box's outcomes", ACTIVITIES,
-     "        lambda: _its_plan_is_compared(inp.project, inp.issue, _the_worker_applies(\n"
-     "            inp.project, inp.issue, applied, _do_run_job(inp, run_id, watch=watch, "
+     "            lambda: _its_plan_is_compared(inp.project, inp.issue, _the_worker_applies(\n"
+     "                inp.project, inp.issue, applied, _do_run_job(inp, run_id, watch=watch, "
      "stop=stop))),\n",
-     "        lambda: _its_plan_is_compared(inp.project, inp.issue, _do_run_job(\n"
-     "            inp, run_id, watch=watch, stop=stop)),\n"),
+     "            lambda: _its_plan_is_compared(inp.project, inp.issue, _do_run_job(\n"
+     "                inp, run_id, watch=watch, stop=stop)),\n"),
 
     ("repair_ci no longer applies its box's outcomes", ACTIVITIES,
      "        lambda: _the_worker_applies(inp.project, inp.issue, applied, "

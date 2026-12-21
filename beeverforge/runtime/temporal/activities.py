@@ -894,55 +894,52 @@ def _watch_for(inp: RunJobInput) -> HarnessWatch | None:
         return None
 
 
-async def _run_job(inp: RunJobInput) -> RunResult:
+@activity.defn
+async def run_job(inp: RunJobInput) -> RunResult:
     """Drive one ticket to a PR: get_ticket → sandbox → execute → validate →
     review → open PR. The whole existing JobRunner, as one durable step.
 
     A REMOTE box (`installed_box_traits(kind).remote`) runs the whole job on another machine
-    through the row's own runner; a local one runs the JobRunner here (container/worktree)."""
-    # Discriminates THIS run's tasks (R8) AND this lifecycle-loop iteration: an operator
-    # "Resume" after an impediment must launch a FRESH task, not reconcile the previous
-    # iteration's stale stopped result (same shape as repair_ci's -r{attempt}).
-    run_id = activity.info().workflow_run_id
-    if inp.attempt:
-        run_id = f"{run_id}-a{inp.attempt}"
-    # THE WATCHER IS BUILT HERE BECAUSE THIS IS THE ONLY PLACE THAT IS AWAKE (C-39). `_do_run_job`
-    # blocks a worker thread for the whole pass; the heartbeat loop below is the one thing still
-    # running, so it is what pulls on the box. `watch` is None for a box that cannot be read, and
-    # `_watch_for` says so in the log rather than attaching a watcher that would see nothing.
-    watch = _watch_for(inp)
-    applied = _this_activitys_event("handed-back")
-    # WHAT THE RUNNER THREAD HEARS WHEN THE JOB IS STOPPED (#44): the loop below requests it on a
-    # cancel that ends the work, and `_do_run_job` hands it to the runner and its box
-    stop = Stop()
-    result = await _heartbeat_while(
-        lambda: _its_plan_is_compared(inp.project, inp.issue, _the_worker_applies(
-            inp.project, inp.issue, applied, _do_run_job(inp, run_id, watch=watch, stop=stop))),
-        f"{inp.project}#{inp.issue} via {inp.sandbox}",
-        tick=watch.tick if watch else None,
-        stop=stop, box=inp,
-    )
-    try:
-        # BOUNDED, BECAUSE NOTHING BEATS FOR IT: the loop above stopped beating when the job
-        # returned, and the engine is still counting (`_A_PREVIEW_STARTS_WITHIN`)
-        await asyncio.wait_for(_a_preview_starts_on_its_own(inp.project, inp.issue, result),
-                               timeout=_A_PREVIEW_STARTS_WITHIN)
-    except TimeoutError:
-        activity.logger.warning(
-            "BEEVERFORGE_PREVIEW_AUTO_START_CUT %s#%s — starting its preview outlived %ss; the "
-            "job's result is returned without it, and the card's button starts one",
-            inp.project, inp.issue, _A_PREVIEW_STARTS_WITHIN)
-    return result
-
-
-@activity.defn
-async def run_job(inp: RunJobInput) -> RunResult:
-    """Drive one ticket to a PR, with the correlation id of the action that started it (#43): every
-    event the pass writes into the journal carries it."""
+    through the row's own runner; a local one runs the JobRunner here (container/worktree). Every
+    event the pass writes into the journal carries the correlation id of the action that started
+    it (#43)."""
     from beeverforge.observability import audit
 
     with audit.correlation_scope(getattr(inp, "correlation_id", "")):
-        return await _run_job(inp)
+        # Discriminates THIS run's tasks (R8) AND this lifecycle-loop iteration: an operator
+        # "Resume" after an impediment must launch a FRESH task, not reconcile the previous
+        # iteration's stale stopped result (same shape as repair_ci's -r{attempt}).
+        run_id = activity.info().workflow_run_id
+        if inp.attempt:
+            run_id = f"{run_id}-a{inp.attempt}"
+        # THE WATCHER IS BUILT HERE BECAUSE THIS IS THE ONLY PLACE THAT IS AWAKE (C-39).
+        # `_do_run_job` blocks a worker thread for the whole pass; the heartbeat loop below is the
+        # one thing still running, so it is what pulls on the box. `watch` is None for a box that
+        # cannot be read, and `_watch_for` says so in the log rather than attaching a watcher that
+        # would see nothing.
+        watch = _watch_for(inp)
+        applied = _this_activitys_event("handed-back")
+        # WHAT THE RUNNER THREAD HEARS WHEN THE JOB IS STOPPED (#44): the loop below requests it
+        # on a cancel that ends the work, and `_do_run_job` hands it to the runner and its box
+        stop = Stop()
+        result = await _heartbeat_while(
+            lambda: _its_plan_is_compared(inp.project, inp.issue, _the_worker_applies(
+                inp.project, inp.issue, applied, _do_run_job(inp, run_id, watch=watch, stop=stop))),
+            f"{inp.project}#{inp.issue} via {inp.sandbox}",
+            tick=watch.tick if watch else None,
+            stop=stop, box=inp,
+        )
+        try:
+            # BOUNDED, BECAUSE NOTHING BEATS FOR IT: the loop above stopped beating when the job
+            # returned, and the engine is still counting (`_A_PREVIEW_STARTS_WITHIN`)
+            await asyncio.wait_for(_a_preview_starts_on_its_own(inp.project, inp.issue, result),
+                                   timeout=_A_PREVIEW_STARTS_WITHIN)
+        except TimeoutError:
+            activity.logger.warning(
+                "BEEVERFORGE_PREVIEW_AUTO_START_CUT %s#%s — starting its preview outlived %ss; the "
+                "job's result is returned without it, and the card's button starts one",
+                inp.project, inp.issue, _A_PREVIEW_STARTS_WITHIN)
+        return result
 
 
 def _the_worker_applies(project_name: str, issue: str, event_id: str, result: RunResult

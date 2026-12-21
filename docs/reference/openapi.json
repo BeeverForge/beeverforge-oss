@@ -5615,7 +5615,7 @@
         "additionalProperties": true,
         "type": "object",
         "title": "AuditRecordRow",
-        "description": "One durable audit record of a call to an action (`observability/audit.py`): who asked, through\nwhich identity provider and transport, the action and its redacted parameters, the outcome\n(`ok`, `code`, `reason`), the correlation id, the deployment, the project and its product when\nthere is one, and the time."
+        "description": "One durable audit record of a call to an action (`observability/audit.py`): who asked,\nthrough which identity provider and transport, the action and its redacted parameters, the\noutcome (`ok`, `code`, `reason`), the correlation id, the deployment, the project and its\nproduct when there is one, and the time."
       },
       "BoardCard": {
         "properties": {

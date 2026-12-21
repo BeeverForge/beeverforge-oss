@@ -418,7 +418,7 @@ async def test_run_job_writes_its_correlation_id_into_the_job_events(monkeypatch
 
     seen = []
 
-    async def heartbeat(fn, detail, *, tick=None, stop=None):
+    async def heartbeat(fn, detail, *, tick=None, stop=None, box=None):
         return fn()
 
     def do_run_job(inp, run_id=None, watch=None, stop=None):

@@ -396,6 +396,9 @@ NOT_A_TURNS = {
     ("product/memory_archive.py", "_write_rows"):
         "a project's memory restored by an operator (`project_memory_import`, from the command "
         "line or the deployment's import endpoint), which is refused while a turn runs on it",
+    ("observability/audit.py", "emit"):
+        "an action's durable record, written on the deployment's metrics store by the action call "
+        "itself and never inside a product turn",
 }
 
 #: The vendors' own trackers, whose `create_ticket` IS the write the doors above make.

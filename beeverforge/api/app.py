@@ -1264,7 +1264,7 @@ def _correlation_of(connection) -> str:
 
     try:
         return sanitize_correlation_id(connection.headers.get(CORRELATION_HEADER) or "")
-    except Exception:  # noqa: BLE001 — a connection without headers names no correlation id
+    except (AttributeError, TypeError):  # a connection without headers names no correlation id
         return ""
 
 

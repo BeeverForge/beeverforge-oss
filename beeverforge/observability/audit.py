@@ -172,7 +172,9 @@ def _product_of(project: str) -> str:
         from beeverforge.registry import ProjectRegistry
 
         return str(product_key(ProjectRegistry().get(project)) or "")
-    except Exception:  # noqa: BLE001 — an unregistered project simply has no product here
+    except Exception as exc:  # noqa: BLE001 — an unregistered project simply has no product here
+        log.info("no product could be read for project %s in an audit record (%s)",
+                 project, str(exc)[:120])
         return ""
 
 

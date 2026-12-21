@@ -246,10 +246,10 @@ MUTATIONS = [
      'facts={"gate": "last" if gate.merged else "merge",\n',
      'facts={"gate": "merge",\n'),
     ("a new change's start is recorded beside its pull request", ACTIVITIES,
-     '    watch = _watch_for(inp)\n    applied = _this_activitys_event("handed-back")\n',
-     '    watch = _watch_for(inp)\n'
-     '    _a_job_started(ProjectRegistry().get(inp.project), inp.issue)\n'
-     '    applied = _this_activitys_event("handed-back")\n'),
+     '        watch = _watch_for(inp)\n        applied = _this_activitys_event("handed-back")\n',
+     '        watch = _watch_for(inp)\n'
+     '        _a_job_started(ProjectRegistry().get(inp.project), inp.issue)\n'
+     '        applied = _this_activitys_event("handed-back")\n'),
 
     # ── the guard's new forms ────────────────────────────────────────────────────────────────
     ("the walk stops seeing the loop's notices", GUARD_TEST,

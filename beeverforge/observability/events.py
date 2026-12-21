@@ -28,12 +28,9 @@ EventKind = Literal[
 
 def _correlation_id() -> str:
     """The correlation id of the work in this context (#43), or `""` outside one."""
-    try:
-        from beeverforge.observability.audit import current_correlation_id
+    from beeverforge.observability.audit import current_correlation_id
 
-        return current_correlation_id()
-    except Exception:  # noqa: BLE001 — a journal line must never fail over a label
-        return ""
+    return current_correlation_id()
 
 
 class JobEvent(BaseModel):
