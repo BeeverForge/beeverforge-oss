@@ -307,6 +307,14 @@ def _waits_path(project: str) -> Path:
     return _state_dir() / "lanes" / f"{project}.recorded.json"
 
 
+def waits_lock(project: str):
+    """The lock that serializes the read-modify-write of the recorded-waits file, one project's at
+    a time: the poller and the panel's scan button can record a wait at the same moment (#1304)."""
+    from beeverforge.util.filelock import lock_beside
+
+    return lock_beside(_waits_path(project))
+
+
 def recorded_waits(project: str) -> dict[str, str]:
     """The waits with a `held_behind` row on a card's record and no `hold_lifted` row yet, as
     `{card: cause}`, as `note_recorded_waits` last left them (#1304); `{}` when none or unread.

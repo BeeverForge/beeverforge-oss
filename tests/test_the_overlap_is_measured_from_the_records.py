@@ -301,6 +301,70 @@ def test_a_wait_only_the_panel_button_recorded_is_lifted_when_its_card_leaves(
     assert lanes.recorded_waits("shop") == {}
 
 
+def test_the_panel_scan_lifts_the_full_lane_wait_of_the_card_it_starts_and_no_other(
+        monkeypatch, tmp_path):
+    from beeverforge.runtime import lanes
+    from tests.test_a_card_waits_while_a_running_card_touches_the_same_areas import (
+        _a_board,
+        _press,
+        _the_button,
+    )
+
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
+    monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
+    refs = _a_board(monkeypatch, tmp_path, lane="3",
+                    running={"X": "a", "W": "b", "V": "c"},
+                    in_todo={"Y": "d", "Z": "e"})
+    assert _scan() == []                     # the lane of three is full: Y and Z wait for it
+    assert lanes.recorded_waits("shop") == {refs["Y"]: "lane_full",
+                                            refs["Z"]: "lane_full"}
+    _the_button(monkeypatch, [f"beeverforge-shop-{refs['X']}",
+                              f"beeverforge-shop-{refs['W']}"])
+    out = _press()
+
+    assert out.ok, out.message
+    assert out.data["started"] == [refs["Y"]]
+    assert refs["Z"] in out.data["skipped"]
+    rows = list(record.read(record.keyed_sink(), "shop", refs["Y"]).rows)
+    assert [r.event for r in rows] == ["held_behind", "hold_lifted"]
+    assert rows[1].facts["cause"] == "lane_full"
+    rows = list(record.read(record.keyed_sink(), "shop", refs["Z"]).rows)
+    assert [r.event for r in rows] == ["held_behind"]
+    assert lanes.recorded_waits("shop") == {refs["Z"]: "lane_full"}
+
+
+def test_a_scan_waits_for_the_recorded_waits_lock_before_writing(monkeypatch, tmp_path):
+    import threading
+
+    from beeverforge.runtime import lanes, overlap
+    from beeverforge.runtime.temporal import activities as act
+
+    shop = _a_project(monkeypatch, tmp_path, lane="2",
+                      in_todo={"Waiting": _body("Change api/orders.py")})
+    ref = shop.refs["Waiting"]
+    hold = overlap.Hold(behind="1", area="api/orders.py", path=True)
+    monkeypatch.setattr(act, "_WAITS_LOCK_SECONDS", 0.05)
+    errors: list[BaseException] = []
+
+    def _record_wait():
+        try:
+            act._record_the_serial_waits(shop.project, shop.tracker, [ref], {ref: hold}, None, {})
+        except BaseException as exc:  # noqa: BLE001 — reported by the test, not swallowed
+            errors.append(exc)
+
+    with lanes.waits_lock("shop").held(timeout=1.0):
+        worker = threading.Thread(target=_record_wait)
+        worker.start()
+        worker.join(timeout=5)
+        assert not worker.is_alive()
+        assert errors == []
+        assert _rows(shop, "Waiting") == []
+        assert lanes.recorded_waits("shop") == {}
+    act._record_the_serial_waits(shop.project, shop.tracker, [ref], {ref: hold}, None, {})
+    assert [r.event for r in _rows(shop, "Waiting")] == ["held_behind"]
+    assert lanes.recorded_waits("shop") == {ref: "overlap"}
+
+
 def test_a_wait_the_box_gate_interrupts_is_lifted(monkeypatch, tmp_path):
     from beeverforge.runtime import lanes
 

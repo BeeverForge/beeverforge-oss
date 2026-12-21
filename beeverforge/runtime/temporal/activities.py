@@ -1627,6 +1627,27 @@ def _lift_the_waits(project, tracker, previous: dict[str, str],
     return lifted
 
 
+#: How long a scan waits for another scan's read-modify-write of the recorded waits.
+_WAITS_LOCK_SECONDS = 30.0
+
+
+def _acquire_the_waits_lock(project):
+    """The per-project lock over `lanes.recorded_waits` / `lanes.note_recorded_waits`, or None
+    when it cannot be had within the wait; never raises."""
+    from beeverforge.runtime import lanes
+    from beeverforge.util.filelock import Waited
+
+    lock = lanes.waits_lock(project.name)
+    try:
+        lock.acquire(timeout=_WAITS_LOCK_SECONDS)
+    except (OSError, Waited) as exc:
+        _log.warning("BEEVERFORGE_SERIAL_WAITS_UNRECORDED project=%s — the recorded waits "
+                     "could not be locked (%s)",
+                     getattr(project, "name", "?"), str(exc)[:120])
+        return None
+    return lock
+
+
 def _record_the_serial_waits(project, tracker, admitted: list[str], held: dict,
                              last: dict | None, predictions: dict | None = None, *,
                              lane_idle: bool = True, lane_full: dict | None = None,
@@ -1644,7 +1665,7 @@ def _record_the_serial_waits(project, tracker, admitted: list[str], held: dict,
     waiting, since no other card has a wait to end. Every admitted card's record was read on every
     scan. `last` None (no record of the last pass, or one that cannot be read) is not knowing, and
     every card is looked at once for an overlap; a panel scan that never records a full lane does
-    not lift one.
+    not lift one, and one that starts a card lifts only that card's own recorded wait.
 
     A CARD THAT LEFT THE QUEUE IS STILL LET GO: every card the last pass left waiting enters the
     pass, admitted or not, so a card dragged out of TO-DO or removed by an earlier gate gets its
@@ -1656,6 +1677,22 @@ def _record_the_serial_waits(project, tracker, admitted: list[str], held: dict,
     lift is written between them. `lane_idle` is whether the lane was left idle by the waits this
     pass holds: false when the lane is full (or the cards kept this pass fill it), so a wait for
     the overlap is not measured as time with a free lane when it was not."""
+    lock = _acquire_the_waits_lock(project)
+    if lock is None:
+        return
+    try:
+        _record_the_waits_locked(project, tracker, admitted, held, last, predictions,
+                                 lane_idle=lane_idle, lane_full=lane_full,
+                                 last_lane_full=last_lane_full, lane=lane)
+    finally:
+        lock.release()
+
+
+def _record_the_waits_locked(project, tracker, admitted: list[str], held: dict,
+                             last: dict | None, predictions: dict | None = None, *,
+                             lane_idle: bool = True, lane_full: dict | None = None,
+                             last_lane_full: dict | None = None, lane: int = 1) -> None:
+    """The body of `_record_the_serial_waits`, run with `lanes.waits_lock(project)` held."""
     from beeverforge.lifecycle import lane_prediction, serial_hold
     from beeverforge.runtime import lanes, overlap
 
@@ -1670,6 +1707,7 @@ def _record_the_serial_waits(project, tracker, admitted: list[str], held: dict,
         return
     language = getattr(project, "language", None)
     predictions = predictions or {}
+    lane_full_was_read = lane_full is not None
     lane_full = lane_full or {}
     now_open = dict(open_waits)
     for ref, hold in held.items():
@@ -1690,6 +1728,8 @@ def _record_the_serial_waits(project, tracker, admitted: list[str], held: dict,
     current = {str(ref) for ref in (*held, *lane_full)}
     previous: dict[str, str] = {}
     for ref, cause in open_waits.items():
+        if not lane_full_was_read and cause == serial_hold.LANE_FULL:
+            continue
         previous[str(ref)] = cause
     for ref in (last or {}):
         previous.setdefault(str(ref), serial_hold.OVERLAP)
@@ -1705,6 +1745,33 @@ def _record_the_serial_waits(project, tracker, admitted: list[str], held: dict,
                                       cause=serial_hold.OVERLAP)
     if now_open != open_waits:
         lanes.note_recorded_waits(project.name, now_open)
+
+
+def _lift_the_started_waits(project, tracker, started: list[str]) -> None:
+    """Lift the recorded wait of each card the panel scan has just started, naming the cause the
+    recorded wait had — a panel scan that never records a full lane does not lift another card's
+    wait for the lane. Never raises."""
+    from beeverforge.lifecycle import serial_hold
+    from beeverforge.runtime import lanes
+
+    if not started:
+        return
+    lock = _acquire_the_waits_lock(project)
+    if lock is None:
+        return
+    try:
+        open_waits = lanes.recorded_waits(project.name)
+        now_open = dict(open_waits)
+        for ref in started:
+            wait_cause = now_open.get(str(ref))
+            if wait_cause is None:
+                continue
+            if serial_hold.record_lifted(project, ref, tracker=tracker, cause=wait_cause):
+                now_open.pop(str(ref), None)
+        if now_open != open_waits:
+            lanes.note_recorded_waits(project.name, now_open)
+    finally:
+        lock.release()
 
 
 async def _let_go_the_waits(project) -> None:
