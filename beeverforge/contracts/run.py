@@ -302,6 +302,11 @@ class DeliveredDocument(BaseModel):
 #: one spelling.
 FROM_THE_FORGE = "worktree-only"
 
+#: The handle a resume carries when the park it resumes was written before a finished change was
+#: recorded (#574): a park whose gates failed after a rebase and that names only its pull request.
+#: Truthy, so the run restores the branch; it is never handed to an agent as a session handle.
+OLD_RED_REBASE_PARK = "old-red-rebase-park"
+
 
 #: How much of a criterion's text a result keeps beside its proof — enough to match the review's
 #: check to it (`review/plan.py::checks_by_criterion` reads the first 120 characters).

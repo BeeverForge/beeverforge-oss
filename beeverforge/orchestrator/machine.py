@@ -82,6 +82,7 @@ from beeverforge.contracts.run import (
     CRITERIA_KEPT,
     FAILURE_MAX,
     FROM_THE_FORGE,
+    OLD_RED_REBASE_PARK,
     PR_NOTES_FILE,
     PR_NOTES_HEADING,
     PR_NOTES_MAX,
@@ -3233,6 +3234,9 @@ class JobRunner:
         open, whose conflict the merge step's passes did not settle (#1303). `may_start_over`: the
         job around this run does that by itself when such a conflict is met, so nobody is called."""
         self._tried_again, self._may_start_over = tried_again, may_start_over
+        old_red_rebase_park = resume_handle == OLD_RED_REBASE_PARK
+        if old_red_rebase_park:
+            resume_handle = None
         vars(self).pop("_quiet_progress", None)  # a run's own, never the previous one's
         self._left_to_open = finished  # …until this run opens it or builds (`_hold`, #952)
         self._turns = spent_turns  # cumulative effort; bumped by _count() after each agent call
@@ -3412,13 +3416,13 @@ class JobRunner:
         # …UNLESS THE LAST ATTEMPT LEFT IT OPEN WITH RED GATES (#574): those run again below
         landing = finished if finished is not None and finished.result.pr_url else None
         delivered = self._already_delivered(ticket, owner, branch,
-                                            landing=landing is not None or finished is None,
+                                            landing=landing is not None or old_red_rebase_park,
                                             starts_over=starts_over)
         # A PARK FROM BEFORE A FINISHED CHANGE WAS RECORDED (#574): it names its pull request and
         # nothing else of the change, so its gates run again on the branch as the forge has it
-        # before it may go back to the merge. No stored park is migrated: the change is read from
-        # the branch on this resume.
-        old_landing = (delivered is not None and landing is None
+        # before it may go back to the merge. The workflow says so with OLD_RED_REBASE_PARK on the
+        # resume only; every other run that finds a pull request open hands it back as delivered.
+        old_landing = (old_red_rebase_park and delivered is not None and landing is None
                        and delivered.state is JobState.PR_OPEN)
         if old_landing:
             self._emit(ticket, "note",
@@ -4404,7 +4408,8 @@ class JobRunner:
             self._emit(ticket, "note", f"▶ {pr} stopped at its gates after a rebase — running "
                        f"them again on the {base} of now", url=pr)
             result = left.result.model_copy(deep=True)
-            held = self._auto_merge(ticket, ws, pr, base, branch, result, owner)
+            held = self._auto_merge(ticket, ws, pr, base, branch, result, owner,
+                                    recheck_policy=True)
             if held is None:
                 return self._charged(result)
             return self._with_its_red_gates(
@@ -7306,7 +7311,7 @@ class JobRunner:
 
     def _auto_merge(
         self, ticket: Ticket, ws: Workspace, pr: str, base: str, branch: str,
-        result: RunResult, owner: str | None,
+        result: RunResult, owner: str | None, *, recheck_policy: bool = False,
     ) -> RunResult | None:
         """Merge on the CURRENT base (merge-queue-lite; the framework is serial). Rebase onto
         the latest base first: if the base moved while the ticket ran, re-validate the merged
@@ -7322,7 +7327,8 @@ class JobRunner:
             held = self._beside_a_running_agent(ticket, owner, ws, branch, exc, pr_url=pr)
         if held is not None:
             return held
-        if not should_auto_merge(self.manifest, result, profile=getattr(self, "_profile", None)):
+        if recheck_policy and not should_auto_merge(
+                self.manifest, result, profile=getattr(self, "_profile", None)):
             # THE POLICY IS ASKED AGAIN ON THE MANIFEST OF NOW (#574): a job parked on red gates
             # carries the result that passed the policy when its pull request opened, so a
             # project that switched `merge_policy` to `human` (or changed its profile or review

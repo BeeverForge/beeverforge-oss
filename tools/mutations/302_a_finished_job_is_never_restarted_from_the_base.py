@@ -33,19 +33,19 @@ MUTATIONS = [
     ("THE DEFECT ITSELF: nothing asks the forge, so a resume after a delivered attempt runs the "
      "ticket again over a branch rebuilt from the base",
      MACHINE,
-     # RE-PINNED 2026-12-21: an old-shape park is read from the forge and runs its gates
+     # RE-PINNED 2026-12-21 (#574): only the marked resume of an old park suppresses the mount note
      "        delivered = self._already_delivered(ticket, owner, branch,\n"
-     "                                            landing=landing is not None or finished is None,\n"
+     "                                            landing=landing is not None or "
+     "old_red_rebase_park,\n"
      "                                            starts_over=starts_over)\n",
      "        delivered = None\n"),
 
     ("the delivered pull request is handed back as armed for auto-merge — a merge nobody gated, "
      "on gates and a review that are not in hand",
      MACHINE,
-     # RE-PINNED 2026-12-21 (#574): the open-pull-request resume reaches `_auto_merge`, which
-     # clears the arming and leaves the merge to a person
-     "            result.state, result.auto_merge = JobState.PR_OPEN, False\n",
-     "            result.state, result.auto_merge = JobState.PR_OPEN, True\n"),
+     "            ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch, pr_url=pr,\n",
+     "            ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch, pr_url=pr,\n"
+     "            auto_merge=True,\n"),
 
     ("the card is left where the run found it — the board does not say a person is needed",
      MACHINE,
@@ -55,9 +55,8 @@ MUTATIONS = [
 
     ("the journal never says why this run did nothing",
      MACHINE,
-     # RE-PINNED 2026-12-21 (#574): the open-pull-request resume says why, before its gates run
-     "                       f\"▶ {delivered.pr_url} is already open from `{branch}` — its gates "
-     "run \"\n",
+     "                       f\"▶ {pr} is already open from `{branch}` — "
+     "the attempt that opened it \"\n",
      "                       f\"▶ {branch} \"\n"),
 
     # ── claim 2: open is delivered, and nothing else is ──────────────────────────────────────
@@ -83,6 +82,6 @@ MUTATIONS = [
     # which assigns the handle to `resume_handle` in the same sentence as `result`
     ("the self-heal drops the parked attempt's handle, so preserved work is rebuilt from the base",
      WORKFLOW,
-     "                    result, resume_handle = None, parked.resume_handle\n",
+     "                    result, resume_handle = None, _the_handle_a_park_resumes_with(parked)\n",
      "                    result, resume_handle = None, None\n"),
 ]

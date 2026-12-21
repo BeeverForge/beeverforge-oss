@@ -86,9 +86,11 @@ class _Job:
         return len(self.gates.read_text().splitlines()) if self.gates.exists() else 0
 
     def resume(self, parked: RunResult) -> RunResult:
+        from beeverforge.runtime.temporal.workflow import _the_handle_a_park_resumes_with
+
         parked = RunResult.model_validate_json(parked.model_dump_json())
-        return self.make().run("#9", resume_handle=parked.resume_handle,
-                               finished=parked.finished)
+        return self.make().run(
+            "#9", resume_handle=_the_handle_a_park_resumes_with(parked), finished=parked.finished)
 
     def base(self, **files: str | None) -> None:
         """Commit on the forge's base: a name with None is deleted."""
@@ -115,6 +117,23 @@ def _parked(repo, tmp_path) -> tuple[_Job, RunResult]:
     assert "`test` exited 1" in parked.note and "the base broke it" in parked.note, parked.note
     assert job.forge.merge_calls == 0
     return job, parked
+
+
+def test_the_workflow_resumes_a_park_written_before_finished_was_recorded_by_running_its_gates():
+    """The workflow marks the resume of that old park only: a paused attempt and an ordinary hold
+    keep their own session handle."""
+    from beeverforge.contracts.run import OLD_RED_REBASE_PARK
+    from beeverforge.runtime.temporal.workflow import _the_handle_a_park_resumes_with
+
+    old = RunResult(ticket_id="#9", state=JobState.ON_HOLD, pr_url=PR,
+                    note=f"PR {PR} rebased onto main but validations then failed — needs a human")
+    paused = RunResult(ticket_id="#9", state=JobState.PAUSED, pr_url=PR, note="rate limited")
+    held = RunResult(ticket_id="#9", state=JobState.ON_HOLD, pr_url=PR, note="could not merge",
+                     resume_handle="session-1")
+
+    assert _the_handle_a_park_resumes_with(old) == OLD_RED_REBASE_PARK
+    assert _the_handle_a_park_resumes_with(paused) is None
+    assert _the_handle_a_park_resumes_with(held) == "session-1"
 
 
 def test_a_park_written_before_finished_was_recorded_runs_its_gates_again(repo, tmp_path):

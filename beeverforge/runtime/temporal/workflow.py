@@ -66,6 +66,7 @@ with workflow.unsafe.imports_passed_through():
     from beeverforge.contracts.run import (
         FAILURE_MAX,
         FROM_THE_FORGE,
+        OLD_RED_REBASE_PARK,
         ConflictRecord,
         DeliveredDocument,
         FinishedChange,
@@ -296,6 +297,15 @@ def _who_is_named(parked: RunResult, author: str) -> str:
     park that is the operators' alone (`RunResult.operators_only`), which the creator can do
     nothing about."""
     return f" @{author}" if author and not parked.operators_only else ""
+
+
+def _the_handle_a_park_resumes_with(parked: RunResult) -> str | None:
+    """What the next run is handed to resume `parked`: its own session handle, or the marker for
+    a park written before a finished change was recorded (#574), whose gates run again."""
+    if (parked.state is JobState.ON_HOLD and parked.finished is None and parked.pr_url
+            and "validations then failed" in (parked.note or "")):
+        return OLD_RED_REBASE_PARK
+    return parked.resume_handle
 
 
 def _the_park_of_a_failed_run_job(exc: BaseException, params: JobParams) -> RunResult:
@@ -5630,7 +5640,7 @@ class JobWorkflow:
                             params, parked, parked.note or "skipped between two tries of a "
                             "service that did not answer", by_a_person=by_a_person)
                     self._one_more_try()
-                    result, resume_handle = None, parked.resume_handle
+                    result, resume_handle = None, _the_handle_a_park_resumes_with(parked)
                     if parked.documents_unfiled and self._unfiled is not None:
                         resume_into_filing = True       # THE PARK WAS THE FILING (T7)
                     elif parked.merge_refused and self._refused_merge is not None:
@@ -5717,7 +5727,7 @@ class JobWorkflow:
                             #
                             # No `patched` marker: this changes the next activity's INPUT, which
                             # replay records rather than compares, and not the command sequence.
-                            resume_handle = parked.resume_handle
+                            resume_handle = _the_handle_a_park_resumes_with(parked)
                             result = None
                             continue
                         if act == "skip":
@@ -5890,7 +5900,7 @@ class JobWorkflow:
                     # ADR-0013 D1: a hold that CARRIES a handle is resumable — the stop preserved
                     # partial work (turn cap / agent stop / cost ceiling), so Resume CONTINUES it.
                     # A hold without one (spec refinement etc.) restarts clean as before.
-                    resume_handle = parked.resume_handle
+                    resume_handle = _the_handle_a_park_resumes_with(parked)
                     # THE HOLD THE FORGE CAUSED IS ANSWERED WHERE IT HAPPENED (slice 3d). Asked
                     # ONLY when the mark is set, so an ordinary resume emits no marker it never
                     # had; `patched` because skipping `run_job` is a different COMMAND SEQUENCE,

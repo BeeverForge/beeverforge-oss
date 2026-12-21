@@ -14,6 +14,7 @@ AGREE = "tests/test_the_actions_agree_on_what_a_job_waits_for.py"
 
 MACHINE = "beeverforge/orchestrator/machine.py"
 CATALOG = "beeverforge/actions/catalog.py"
+WORKFLOW = "beeverforge/runtime/temporal/workflow.py"
 
 MUTATIONS = [
     ("the hold forgets the change, so its Resume waits for a person's merge with no gate run",
@@ -96,15 +97,22 @@ MUTATIONS = [
      "            spent_usd=_the_ticket_cost(self),\n",
      "            spent_usd=None,\n"),
     ("a merge policy switched to a person's while parked is not asked again on resume", MACHINE,
-     "        if not should_auto_merge(self.manifest, result, "
-     "profile=getattr(self, \"_profile\", None)):\n",
+     "        if recheck_policy and not should_auto_merge(\n"
+     "                self.manifest, result, profile=getattr(self, \"_profile\", None)):\n",
      "        if False:\n"),
     ("the cost ceiling on a resume forgets what the earlier attempt spent", MACHINE,
      "        cost = _the_ticket_cost(self) or 0.0\n",
      "        cost = self._reported_cost() or 0.0\n"),
     ("a park written before the finished change was recorded goes back to the merge wait", MACHINE,
-     "        old_landing = (delivered is not None and landing is None\n"
+     "        old_landing = (old_red_rebase_park and delivered is not None and landing is None\n"
      "                       and delivered.state is JobState.PR_OPEN)\n",
      "        old_landing = (False and delivered is not None and landing is None\n"
      "                       and delivered.state is JobState.PR_OPEN)\n"),
+    ("a job parked before the finished change was recorded is resumed without its gates marked",
+     WORKFLOW,
+     "    if (parked.state is JobState.ON_HOLD and parked.finished is None and parked.pr_url\n"
+     "            and \"validations then failed\" in (parked.note or \"\")):\n"
+     "        return OLD_RED_REBASE_PARK\n",
+     "    if False:\n"
+     "        return OLD_RED_REBASE_PARK\n"),
 ]
