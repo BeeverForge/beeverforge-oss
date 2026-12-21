@@ -45,6 +45,10 @@ MUTATIONS = [
     ("every document of a review is said to be cut", "beeverforge/orchestrator/context.py",
      "    if not doc.truncated:\n        return doc\n", ""),
 
+    ("a caller of the review's fit is not one of the review's two", "beeverforge/orchestrator/context.py",
+     "    return _fit(_constraint_documents(manifest, repo_path, records=records), measure, budget,",
+     "    return _fit_other(_constraint_documents(manifest, repo_path, records=records), measure, budget,"),
+
     # ── the project's size rule ─────────────────────────────────────────────────────────────────
     ("the rule is cut, and where the rest is is not said", "beeverforge/orchestrator/size_rule.py",
      'f"The rest binds too: read it in `{named}`."', '""'),
