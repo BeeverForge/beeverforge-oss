@@ -178,9 +178,13 @@ class _Azure:
 
 
 @pytest.fixture
-def azure(tmp_path, monkeypatch):
+def azure(tmp_path, monkeypatch, a_remote_that_never_answers):  # noqa: F811 — the docs repo is fake
     """`open(states, options, language) -> (project, tracker, board, site)`: a registered Azure
-    DevOps project, its tracker and board built by the registry rows, the site behind them fake."""
+    DevOps project, its tracker and board built by the registry rows, the site behind them fake.
+
+    The project's documentation repository is never stood up: after a card writes, the board's
+    publication schedules one requirements read, and that read clones `acme/acme-docs`
+    (`a_remote_that_never_answers` answers the sync with None)."""
     from beeverforge.adapters.azure_devops import AzureDevOpsClient
     from beeverforge.product import events
 
