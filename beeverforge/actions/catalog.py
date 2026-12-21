@@ -2688,7 +2688,8 @@ async def _merge(*, project: str, issue: str, by: Actor, comment: str = "",
         return refused(DENIED, f"#{issue}: merging over gates that failed is a person's to decide "
                                f"and to ask for, not the Tech Lead's.")
     gate, bad = await _answer_gate(project=project, issue=issue, by=by, answer="merge",
-                                   head=head, override=over)
+                                   **({"head": head} if head else {}),
+                                   **({"override": True} if over else {}))
     if bad:
         return bad
     red = [str(g) for g in (gate or {}).get("red_gates") or []]
