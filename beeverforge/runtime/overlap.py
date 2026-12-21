@@ -28,7 +28,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import NamedTuple
 
-from beeverforge.areas import UNKNOWN
+from beeverforge.areas import UNKNOWN, Prediction
 
 __all__ = ["SERIAL", "SERIAL_KINDS", "SERIAL_REFUSED", "SERIAL_UNREAD", "UNREAD", "UNREAD_CAUSES",
            "Hold", "decide", "is_on"]
@@ -51,18 +51,23 @@ SERIAL_KINDS = (SERIAL, SERIAL_UNREAD, SERIAL_REFUSED)
 
 
 class Hold(NamedTuple):
-    """Why a card waits: the card it waits behind and the area they share — an area's name, or
-    `unknown` (one of them has none) or `unread` (one of them could not be read). For `unread`,
-    `unread` names WHICH card could not be read — the one ahead, or the waiting card itself — so
-    its sentence says which; "" otherwise. For a serial hold (`SERIAL_KINDS`, #1323) `area` is the
-    kind; `detail` is the serial path, what a failing read answered, or the entry the manifest's
-    list was refused for; and `cause` is which read failed or why the list was refused — a word
-    each reader says in its own language, never a sentence in one (review F3)."""
+    """Why a card waits: the card it waits behind and the area or path they share — an area's name,
+    a repository path (`path=True`, #1304), or `unknown` (one of them has none) or `unread` (one of
+    them could not be read). `unread` names WHICH card's read failed — the one ahead, or the
+    waiting card itself — for an `unread` hold and for an `unknown` one with a `cause` (its
+    prediction could not be read), so its sentence says which; "" otherwise. For a serial hold
+    (`SERIAL_KINDS`, #1323) `area` is the kind; `detail` is the serial path, what a failing read
+    answered, or the entry the manifest's list was refused for; and `cause` is which read failed or
+    why the list was refused — a word each reader says in its own language, never a sentence in
+    one (review F3). `hot` is the hot paths (#1304 part c) both cards were taken to touch when
+    this hold was made, for the board's count behind each; empty when none."""
     behind: str
     area: str
     unread: str = ""
     detail: str = ""
     cause: str = ""
+    path: bool = False
+    hot: tuple[str, ...] = ()
 
 
 def is_on(project, lane: int) -> bool:
@@ -72,16 +77,119 @@ def is_on(project, lane: int) -> bool:
     return int(lane) > 1 and getattr(project, "hold_overlap", None) is not False
 
 
-def _shared(mine: Sequence[str] | None, theirs: Sequence[str] | None) -> str:
-    """The area two cards share, "" when they share none."""
-    if mine is None or theirs is None:
-        return UNREAD
-    if UNKNOWN in mine or UNKNOWN in theirs or not mine or not theirs:
-        return UNKNOWN
-    for area in mine:
-        if area in theirs:
-            return area
-    return ""
+def _as_prediction(value) -> Prediction:
+    """A value the hold reads as a prediction: a `Prediction` as it is, `None` as a card whose
+    areas could not be read (#1163), else #1163's list of area names — `unknown` or empty is
+    unknown."""
+    if isinstance(value, Prediction):
+        return value
+    if value is None:
+        return Prediction("unread")
+    values = tuple(str(v) for v in value)
+    if UNKNOWN in values or not values:
+        return Prediction("unknown", values)
+    return Prediction("areas", values)
+
+
+def _is_a_directory(path: str) -> bool:
+    return str(path).endswith("/")
+
+
+def _a_directory_meets(a: str, b: str) -> bool:
+    """Two directory predictions meet when they name the same directory, or one is under the
+    other."""
+    one, other = a.strip("/"), b.strip("/")
+    return one == other or one.startswith(other + "/") or other.startswith(one + "/")
+
+
+def _a_path_meets(a: str, b: str) -> bool:
+    """Whether two predicted paths meet (#1304): a directory only with another directory (the same
+    one, or one under the other), never with a file beneath it; two other paths when equal, or when
+    either is a glob and some path falls under both."""
+    a, b = str(a), str(b)
+    if _is_a_directory(a) or _is_a_directory(b):
+        return _is_a_directory(a) and _is_a_directory(b) and _a_directory_meets(a, b)
+    if any(ch in a or ch in b for ch in "*?["):
+        from beeverforge.orchestrator.validation import globs_overlap
+
+        return globs_overlap(a.rstrip("/"), b.rstrip("/"))
+    return a.strip("/") == b.strip("/")
+
+
+def shared_paths(mine, theirs) -> list[str]:
+    """The predicted paths of two cards that meet, for a wait's lifecycle record (#1304): each
+    matching path of either side, once, in the order it was predicted. An area is recorded as its
+    name; an unknown or unread prediction names no path."""
+    one, other = _as_prediction(mine), _as_prediction(theirs)
+    if one.kind == "unread" or other.kind == "unread":
+        return []
+    if one.kind == "unknown" or other.kind == "unknown":
+        return []
+    if not one.values or not other.values:
+        return []
+    if ((one.kind == "areas" and UNKNOWN in one.values)
+            or (other.kind == "areas" and UNKNOWN in other.values)):
+        return []
+    if one.kind == "paths" and other.kind == "paths":
+        found = [p for p in one.values if any(_a_path_meets(p, q) for q in other.values)]
+        found += [q for q in other.values if any(_a_path_meets(p, q) for p in one.values)]
+        return list(dict.fromkeys(found))
+    if one.kind == "areas" and other.kind == "areas":
+        return list(dict.fromkeys(a for a in one.values if a in other.values))
+    if one.kind == "areas":
+        return list(dict.fromkeys(
+            _area_of(p) for p in other.values if _area_of(p) in one.values))
+    return list(dict.fromkeys(
+        p for p in one.values if _area_of(p) in other.values))
+
+
+def _shared(mine: Prediction, theirs: Prediction) -> tuple[str, str, str]:
+    """`(what two cards share, cause, detail)`, or `("", "", "")` when they share none (#1304).
+
+    An `unknown` prediction (or no prediction) overlaps everything, and a failed read is `unread`
+    (the waiting card's own, or the other's) with the cause the sentence names. An area is compared
+    with an area, and with a path widened to its area — the path's top-level directory, `area_of`
+    with no map; paths are compared by `_a_path_meets`."""
+    if mine.kind == "none" or theirs.kind == "none":
+        return "", "", ""
+    if mine.kind == "unread" or theirs.kind == "unread":
+        which = mine if mine.kind == "unread" else theirs
+        return UNREAD, which.cause, which.detail
+    if mine.kind == "unknown" or theirs.kind == "unknown":
+        which = theirs if theirs.cause else mine
+        return UNKNOWN, which.cause, which.detail
+    if not mine.values or not theirs.values:
+        return UNKNOWN, "", ""
+    if ((mine.kind == "areas" and UNKNOWN in mine.values)
+            or (theirs.kind == "areas" and UNKNOWN in theirs.values)):
+        return UNKNOWN, "", ""
+    if mine.kind == "areas" and theirs.kind == "areas":
+        for area in mine.values:
+            if area in theirs.values:
+                return area, "", ""
+        return "", "", ""
+    if mine.kind == "paths" and theirs.kind == "paths":
+        for path in mine.values:
+            if any(_a_path_meets(path, other) for other in theirs.values):
+                return path, "", ""
+        return "", "", ""
+    if mine.kind == "areas":
+        for path in theirs.values:
+            area = _area_of(path)
+            if area in mine.values:
+                return area, "", ""
+        return "", "", ""
+    for path in mine.values:
+        area = _area_of(path)
+        if area in theirs.values:
+            return area, "", ""
+    return "", "", ""
+
+
+def _area_of(path: str) -> str:
+    from beeverforge.areas import area_of
+
+    return area_of(path, None)
 
 
 def _serial_hold(ref: str, other: str, serials: Mapping[str, Sequence[str] | None],
@@ -113,10 +221,11 @@ def decide(order: Sequence[str], running: Sequence[str],
     """`(kept, held)`: of `order`, the cards that start in this scan, in order, and for each card
     held for an overlap the `Hold` that says behind which card and in which area.
 
-    `running` are the cards whose jobs hold a place; `areas` is each card's areas, None for a card
-    whose areas could not be read. A card with nothing ahead of it has nothing to overlap, so a
-    card that cannot be read is held only when something is ahead of it. A card dropped for what it
-    `depends_on` is neither kept nor in `held`: its own wait says why.
+    `running` are the cards whose jobs hold a place; `areas` is each card's prediction — a
+    `areas.Prediction` (#1304: paths, areas, or unknown/unread), or a list of area names as #1163
+    read it, or None for a card whose areas could not be read. A card with nothing ahead of it has
+    nothing to overlap, so a card that cannot be read is held only when something is ahead of it. A
+    card dropped for what it `depends_on` is neither kept nor in `held`: its own wait says why.
 
     EVERY RUNNING CARD IS AHEAD OF EVERY CARD IN `order`, wherever it sits in the queue. A card
     whose job runs can still be in the column — it stays there until its job moves it, and a person
@@ -152,12 +261,19 @@ def decide(order: Sequence[str], running: Sequence[str],
                 hold = _serial_hold(ref, other, serials, serial_cause or {})
             if hold is not None:
                 break
+        mine = _as_prediction(areas.get(ref))
         for other in ahead if hold is None else ():
-            area = _shared(areas.get(ref), areas.get(other))
+            theirs = _as_prediction(areas.get(other))
+            area, cause, detail = _shared(mine, theirs)
             if area:
-                hold = Hold(behind=other, area=area,
-                            unread="" if area != UNREAD else
-                            str(ref) if areas.get(ref) is None else other)
+                if area == UNREAD:
+                    who = str(ref) if mine.kind == "unread" else other
+                elif area == UNKNOWN and cause:
+                    who = other if theirs.cause else str(ref)
+                else:
+                    who = ""
+                hold = Hold(behind=other, area=area, unread=who, detail=detail, cause=cause,
+                            path=mine.kind == "paths" and theirs.kind == "paths")
                 break
         if hold is None:
             kept.append(ref)

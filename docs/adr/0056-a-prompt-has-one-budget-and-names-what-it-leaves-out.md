@@ -340,3 +340,27 @@ other checkout it says where the records are, never that jobs run without them. 
 package and fails for a caller of `build_context`, `review_constraints`, `records_for`,
 `blank_card_fit`, `prompt_floor_bytes` or `inlined_document_bytes` that does not say where the
 records are.
+
+## Amended 2026-12-19 — the sizer reads the project's guidelines on every harness
+
+This record says each pass carries the declared documents, "the sizer, the planner, the executor
+and every repair". For the sizer that was true of one harness. Claude Code sizes with the brief
+(`ticket_brief`); every other harness sizes with the ticket's own text (`techlead._ticket_text`),
+which carried the size rule and no document, so a project's rule about how a card is split was not
+read by the sizer that split it.
+
+That text now carries the project's own guidelines (`docs.guidelines`, then each component's) under
+this record's rules: the same budget, measured on the whole text; the same fill order; the same
+notice for what is left out or cut; the same line in the job's log. The decision records, the
+operator tier and the framework baseline stay out of it: they are about how the work is built. A
+project that declares no guideline keeps the text it had, byte for byte.
+
+- **No file twice.** The rehearsal hands the sizer each file once, on every harness: one named
+  under two keys, or the size rule's document listed among the guidelines too. A size rule longer
+  than its own cut keeps the guideline, which is then the only whole copy; a decision record that
+  is the same file as the rule stays under Constraints, as it did before, unless a kept guideline
+  copy of that path already replaced it.
+- **A guideline nobody could read is named in the prompt**, with why (missing, refused, not UTF-8,
+  or not openable by the worker), in the sizer's text and in the brief. A document that raised out
+  of `build_context` — not UTF-8, or one the worker may not open in any tier — now costs itself, not
+  the card.

@@ -98,37 +98,44 @@ MUTATIONS = [
      "                step = \"files\"\n",
      "                pass\n"),
     ("the board's record forgets the cause", LANES,
-     "                         cause=str(h.get(\"cause\", \"\") or \"\"))\n",
-     "                         cause=\"\")\n"),
+     "                         cause=str(h.get(\"cause\", \"\") or \"\"),\n",
+     "                         cause=\"\",\n"),
 
     # 5. the scan
     ("the serial paths are not asked", ACTIVITIES,
      "    if globs and not refused:\n",
      "    if False:\n"),
     ("a running card's pull request is not asked", ACTIVITIES,
-     "            pr = await asyncio.wait_for(\n"
-     "                asyncio.to_thread(forge.pr_for_head, job_branch(ref.lstrip(\"#\"))), "
-     "timeout=30)\n",
+     # RE-PINNED (#742): the pull request is looked for under the prefix its card's job had
+     "            pr, _ = await asyncio.wait_for(\n"
+     "                asyncio.to_thread(job_branch.pull_request_of, project, ref.lstrip(\"#\"), "
+     "forge),\n                timeout=30)\n",
      "            pr = None\n"),
     ("REVIEW F4: the hold reads the manifest again for the serial paths", ACTIVITIES,
      "                                                    tracker=tracker, queue_map=queue_map,\n",
      "                                                    tracker=tracker,\n"),
     ("REVIEW F4: every card's record is read on every scan", ACTIVITIES,
-     "        elif last is None or (was is not None and was.area in overlap.SERIAL_KINDS):\n",
-     "        else:\n"),
+     "    if last is None:\n        for ref in admitted:\n",
+     "    if True:\n        for ref in admitted:\n"),
     ("REVIEW F4: the last pass is not handed in", ACTIVITIES,
-     "                                                    last=lanes.last_holds(project.name))\n",
-     "                                                    last=None)\n"),
+     "            lanes.last_holds(project.name), seen.get(\"predictions\"),\n",
+     "            None, seen.get(\"predictions\"),\n"),
     ("REVIEW F4: no record of the last pass is read as nothing held", LANES,
+     "    from beeverforge.runtime.overlap import Hold\n\n    try:\n"
+     "        data = json.loads(_record_path(project).read_text())\n"
      "    except FileNotFoundError:\n        return None\n",
+     "    from beeverforge.runtime.overlap import Hold\n\n    try:\n"
+     "        data = json.loads(_record_path(project).read_text())\n"
      "    except FileNotFoundError:\n        return {}\n"),
     ("a wait is written at every scan", SERIAL_HOLD,
      "                and all(last.facts.get(k, \"\") == facts[k] for k in _THE_WAIT)):\n",
      "                and False):\n"),
     ("a forge's changing answer is a new wait", SERIAL_HOLD,
-     "_THE_WAIT = (\"behind\", \"cause\", \"path\", \"reason\", \"unread\")\n",
-     "_THE_WAIT = (\"behind\", \"cause\", \"path\", \"reason\", \"unread\", \"detail\")\n"),
+     "_THE_WAIT = (\"behind\", \"cause\", \"area\", \"path\", \"reason\", \"unread\", "
+     "\"lane_idle\")\n",
+     "_THE_WAIT = (\"behind\", \"cause\", \"area\", \"path\", \"reason\", \"unread\", "
+     "\"lane_idle\", \"detail\")\n"),
     ("the end of a wait is never written", ACTIVITIES,
-     "            serial_hold.record_lifted(project, ref, tracker=tracker)\n",
-     "            pass\n"),
+     "            if serial_hold.record_lifted(project, ref, tracker=tracker, cause=cause):\n",
+     "            if False:\n"),
 ]

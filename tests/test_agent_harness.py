@@ -642,8 +642,10 @@ def test_the_techlead_roles_carry_the_ROLE_FILES_not_adapter_prose():
 
 
 def test_the_sizer_sees_the_SPEC_only():
-    """It judges the REQUEST, so it must not be handed plans, knowledge maps or guidelines — those
-    would make a big ticket look small because the map made it look easy."""
+    """It judges the REQUEST, so it must not be handed plans or knowledge maps — those would make a
+    big ticket look small because the map made it look easy — nor text that is no document of the
+    project's. The project's own declared guidelines it IS handed (#1008):
+    `test_the_sizer_sees_the_projects_guidelines_on_every_harness.py`."""
     from beeverforge.adapters.agent.techlead import HarnessTechLead
 
     h = _RecordingHarness()

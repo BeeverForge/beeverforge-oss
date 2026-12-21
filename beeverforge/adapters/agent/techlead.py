@@ -16,12 +16,19 @@ about HOW a tech lead should behave is not an adapter's business.
 from __future__ import annotations
 
 from beeverforge.adapters.agent.base import (
+    _DECLARED,
     AgentContext,
+    InlinedDocument,
     _brief_nonce,
+    _notice,
+    _unread,
     delivery_section,
+    fit_documents,
+    is_project_guideline,
     numbered_criterion,
     product_section,
     said_since_section,
+    say_what_was_left_out,
     unread_waits_section,
     waits_section,
 )
@@ -102,8 +109,25 @@ class HarnessTechLead:
 
 
 def _ticket_text(context: AgentContext) -> str:
-    """The ticket as the sizer needs to see it — spec only. The sizer judges the REQUEST, so it
-    deliberately does not receive plans, knowledge maps or guidelines — only the size rule."""
+    """The ticket as the sizer needs to see it: the REQUEST, and the project's own guidelines it is
+    judged and split under (#1008) — how large a card may be, what every story must state. It
+    deliberately does not receive plans, knowledge maps, or the rest of the declared documents,
+    which are about how the work is built.
+
+    UNDER THE BRIEF'S OWN RULES (ADR-0056): `fit_documents` fills the operator's prompt budget in
+    the brief's order, measured on this text whole; what does not fit, or is cut, is named by path
+    in the brief's own notice, and the job's log says how many were left out. A project that
+    declares no guideline gets the text it always got."""
+    own = context.model_copy(update={
+        "documents": [d for d in context.documents if is_project_guideline(d.source)]})
+    fit = fit_documents(own, render=lambda kept, left_out: _rendered(own, kept, left_out))
+    say_what_was_left_out(fit)
+    return _rendered(own, fit.kept, fit.left_out)
+
+
+def _rendered(context: AgentContext, kept: list[InlinedDocument],
+              left_out: list[InlinedDocument]) -> str:
+    """The sizer's text with `kept` inlined and `left_out` named — the one the fit measures."""
     t = context.ticket
     parts = []
     if context.size_rule:
@@ -139,4 +163,10 @@ def _ticket_text(context: AgentContext) -> str:
     parts += said_since_section(context.said_since, _brief_nonce(context, ""))
     # …AND WHERE A CARD THAT DELIVERS DOCUMENTS WRITES THEM, as the builder's brief says it
     parts += delivery_section(context.delivery)
+    # …AND THE PROJECT'S OWN GUIDELINES, as the brief carries them: the same words, the same notice
+    declared = ["", "### Project guidelines", *(d.text for d in kept)] if kept else []
+    declared += _notice(kept, left_out, context.prompt_budget)
+    declared += _unread(context.guidelines_unread)
+    if declared:
+        parts += ["", f"## Declared by this project — {_DECLARED}", *declared]
     return "\n".join(parts)

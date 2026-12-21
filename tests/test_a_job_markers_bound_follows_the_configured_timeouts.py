@@ -1,6 +1,6 @@
 """A job's worktree marker outlasts the longest job the CONFIGURED timeouts allow (#94).
 
-`JOB_MARKER_MAX_AGE` was a fixed day, longer than the default `ACTIVITY_CEILING` (4 h 30 min). An
+`JOB_MARKER_MAX_AGE` was a fixed day, longer than the default `ACTIVITY_CEILING` (4 h 30 then). An
 operator who raises `BEEVERFORGE_AGENT_TIMEOUT` past about 23.5 h made the marker expire while the
 job still ran, and the next sync swapped its `.git`. The bound is now derived from the ceiling: the
 larger of a day and the ceiling plus a margin.
@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib
 import os
 import time
+from pathlib import Path
 
 import pytest
 
@@ -26,6 +27,7 @@ from tests.test_a_cache_sync_never_pulls_the_git_directory_out_from_under_a_runn
     _marker,
 )
 
+ROOT = Path(__file__).resolve().parents[1]
 DAY = 24 * 60 * 60
 HOUR = 60 * 60
 
@@ -45,8 +47,10 @@ def raised_timeout(monkeypatch):
         importlib.reload(gitworktrees)
 
 
-def test_with_the_default_timeouts_the_job_markers_bound_is_one_day():
-    assert gitworktrees.JOB_MARKER_MAX_AGE == DAY
+def test_with_the_default_timeouts_the_job_markers_bound_outlasts_the_ceiling():
+    expected = timeouts.job_marker_max_age()
+    assert expected == max(DAY, timeouts.ACTIVITY_CEILING + timeouts.JOB_MARKER_MARGIN)
+    assert gitworktrees.JOB_MARKER_MAX_AGE == expected
 
 
 def test_the_bound_is_a_day_until_the_ceiling_plus_the_margin_passes_it():
@@ -79,3 +83,18 @@ def test_a_marker_younger_than_a_raised_ceiling_still_holds_the_cache(tmp_path, 
 
 def test_a_turns_marker_keeps_its_own_shorter_bound(raised_timeout):
     assert gitworktrees.TURN_MARKER_MAX_AGE == 30 * 60
+
+
+def test_the_operator_page_and_the_marker_comment_state_the_default_bounds():
+    """The two numbers five repairs move are the ones an operator reads, rendered from the code."""
+    page = " ".join((ROOT / "docs" / "operations.md").read_text(encoding="utf-8").split())
+    marker = f"{timeouts.job_marker_max_age() / HOUR:g}"
+    run = f"{timeouts.pipeline_seconds() / HOUR:g}"
+    held = f"at most the run's ceiling plus an hour, about {marker} h at the defaults"
+    assert page.count(held) == 2, "the cache hold is stated wrongly in docs/operations.md"
+    assert "at most a day" not in page
+    assert f"up to {run} hours at the defaults" in page, "the run limit is missing from operations"
+    source = " ".join((ROOT / "beeverforge" / "adapters" / "gitworktrees.py")
+                      .read_text(encoding="utf-8").split())
+    assert f"With the defaults that is #: {marker} h" in source
+    assert "With the defaults that is a #: day" not in source

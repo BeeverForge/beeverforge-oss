@@ -498,7 +498,7 @@ _SAFE = frozenset({
     "board_number", "board_owner", "card", "choice", "ci", "column", "cpus",
     "docs_repo", "durable", "enabled", "force", "head", "hours", "image", "in_favour_of", "issue",
     "labels", "language", "limit", "memory", "message_id", "model", "network", "number", "numbers",
-    "organization", "path", "people", "pickup", "pr", "product", "project", "promote",
+    "organization", "override", "path", "people", "pickup", "pr", "product", "project", "promote",
     "provider", "ref", "replace", "repo", "repo_path", "repository", "required", "role", "room",
     "sandbox", "session", "severity", "source", "target", "thread", "token_env", "unit", "version",
     "wait", "work_item_type", "write", "yes",
@@ -541,6 +541,12 @@ def _says(value: object) -> bool:
 
 def _loggable(key: str, params: dict[str, object],
               outcome: Outcome | None = None) -> dict[str, object]:
+    """What `perform` writes of a call's parameters, on the line of what ran and on every refusal's.
+
+    WHAT IS PRINTED AS GIVEN IS STILL SCRUBBED (#206): `target`, `repo_path`, `docs_repo` and
+    `source` take an address, and one written with its credential was logged with it."""
+    from beeverforge.runtime.failure_evidence import as_typed
+
     out = {k: ("***" if k in _SECRET else v if k in _SAFE or not _says(v) else _words(v))
            for k, v in params.items()}
     if key == "product_people_set" and "people" in out:
@@ -568,7 +574,7 @@ def _loggable(key: str, params: dict[str, object],
         for carried in ("counts", "present"):
             if carried in outcome.data:
                 out[carried] = outcome.data[carried]
-    return out
+    return {name: as_typed(value) for name, value in out.items()}
 
 
 def _check_params(found: ActionSpec, params: dict[str, object]) -> str:

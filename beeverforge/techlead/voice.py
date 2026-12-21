@@ -456,6 +456,35 @@ NARRATION: dict[str, dict[str, str]] = {
               "Reply `decision: <option>` ({keys}) — or use the panel.",
         "pt-BR": "⏸ #{issue}: {question}\n{note}\n"
                  "Responda `decisão: <opção>` ({keys}) — ou use o painel."},
+    # ── a conflict with the base that nothing settled (`techlead/conflict_question.py`, #1303) ────
+    "conflict.asked": {
+        "en": "{card} and {theirs} changed the same lines of {files}, and the factory could not "
+              "put the two together by itself: should it try again, or skip this card?",
+        "pt-BR": "{card} e {theirs} mexeram nas mesmas linhas de {files}, e a fábrica não "
+                 "conseguiu juntar os dois sozinha: ela tenta de novo, ou pula este card?"},
+    "conflict.asked.red": {
+        "en": "{card} no longer passes its checks with what was merged since it was built, and "
+              "the factory could not repair it by itself: should it try again, or skip this card?",
+        "pt-BR": "{card} não passa mais nas verificações com o que entrou depois que ficou pronto, "
+                 "e a fábrica não conseguiu consertar sozinha: ela tenta de novo, ou pula este "
+                 "card?"},
+    "conflict.theirs": {"en": "what was merged since", "pt-BR": "o que entrou depois"},
+    "conflict.files": {"en": "files that could not be listed",
+                       "pt-BR": "arquivos que não puderam ser listados"},
+    "conflict.more": {"en": " and {count} more", "pt-BR": " e mais {count}"},
+    "conflict.retry": {"en": "Try again", "pt-BR": "Tentar de novo"},
+    "conflict.retry.then": {
+        "en": "the factory puts the two together again, on the base as it is now",
+        "pt-BR": "a fábrica junta os dois de novo, sobre a base como está agora"},
+    "conflict.skip": {"en": "Skip this card", "pt-BR": "Pular este card"},
+    "conflict.skip.then": {
+        "en": "the next card runs, and this pull request stays open",
+        "pt-BR": "o próximo card roda, e este pull request fica aberto"},
+    "conflict.answers": {
+        "en": "Reply `decision: {retry}` for it to try again, or `decision: {skip}` for the next "
+              "card to run, or use the panel. Neither asks you for git.",
+        "pt-BR": "Responda `decisão: {retry}` para ela tentar de novo, ou `decisão: {skip}` para o "
+                 "próximo card rodar, ou use o painel. Nenhuma das duas pede git a você."},
     # ── who acts now, said on the card (`say_who_acts`) ──────────────────────────────────────────
     "service.trying": {
         "en": "⏳ This stopped on {detail}. The factory tries again by itself, in {minutes} min "
@@ -744,6 +773,43 @@ NARRATION: dict[str, dict[str, str]] = {
         "pt-BR": "O pull request {pr} foi mergeado em {base} antes de a parada chegar a este job, "
                  "então o código está em {base}. Mova este cartão para Done à mão para que ele não "
                  "seja pego de novo."},
+    # ── a repair pass the engine ended at its time limit, and what became of its work (#452) ─────
+    "job.repair-timed-out.pushed": {
+        "en": "The repair pass ran past its time limit and was ended. What it wrote is on the pull "
+              "request's branch `{branch}`. No gate and no review has read it, so its automatic "
+              "merge was withdrawn.",
+        "pt-BR": "A passada de reparo passou do limite de tempo e foi encerrada. O que ela "
+                 "escreveu está no branch do pull request, `{branch}`. Nenhum gate e nenhuma "
+                 "revisão leu isso, então o merge automático foi retirado."},
+    "job.repair-timed-out.not-kept": {
+        "en": "The repair pass ran past its time limit and was ended. {where}",
+        "pt-BR": "A passada de reparo passou do limite de tempo e foi encerrada. {where}"},
+    "job.repair-timed-out.asked": {
+        "en": "The repair pass ran past its time limit and was ended. Nothing was pushed, because "
+              "the project's gates did not run on what it wrote. The pull request is as it was.",
+        "pt-BR": "A passada de reparo passou do limite de tempo e foi encerrada. Nada foi "
+                 "enviado, porque os gates do projeto não rodaram sobre o que ela escreveu. O "
+                 "pull request está como estava."},
+    "job.repair-timed-out.armed": {
+        "en": "The repair pass ran past its time limit and was ended. Nothing was pushed, because "
+              "the pull request's automatic merge could not be withdrawn, and no gate and no "
+              "review has read what it wrote. The pull request is as it was.",
+        "pt-BR": "A passada de reparo passou do limite de tempo e foi encerrada. Nada foi "
+                 "enviado, porque o merge automático do pull request não pôde ser retirado, e "
+                 "nenhum gate e nenhuma revisão leu o que ela escreveu. O pull request está como "
+                 "estava."},
+    "job.repair-timed-out.local": {
+        "en": " Its work is committed on the local branch `{branch}` in the repository at "
+              "`{kept}` on this worker; push it to the forge by hand before resuming, because a "
+              "Resume starts from the forge's branch and deletes that local branch.",
+        "pt-BR": " O trabalho dela está no branch local `{branch}`, no repositório em `{kept}` "
+                 "deste worker; envie-o ao forge à mão antes de retomar, porque o Resume começa "
+                 "pelo branch do forge e apaga esse branch local."},
+    "job.repair-timed-out.lost": {
+        "en": " Its work was discarded with the workspace when the job ended, so nothing of it is "
+              "kept.",
+        "pt-BR": " O trabalho dela foi descartado com o workspace quando o job terminou, então "
+                 "nada dele foi guardado."},
     # ── the pull request's OWN review section, when a pass has rewritten the code under it ──────
     #
     # THE SAME FACT THE GATE SHOWS, ON THE OTHER SURFACE (#187). `review.verdict.headline` says
@@ -1443,6 +1509,12 @@ AUTONOMY: dict[str, dict[str, str]] = {
     "parks.none": {
         "en": "No park recorded{window}.",
         "pt-BR": "Nenhuma parada registrada{window}."},
+    "conflicts": {
+        "en": "{count} time(s) a change did not fit its base at the merge{window}.",
+        "pt-BR": "{count} vez(es) em que uma mudança não coube na base na hora do merge{window}."},
+    "conflicts.none": {
+        "en": "Every change fitted its base at the merge{window}.",
+        "pt-BR": "Toda mudança coube na base na hora do merge{window}."},
     #: the store would not answer: said with its cause and what to check, never as an empty record
     "unread": {
         "en": "The card record could not be read, so nothing is measured: {cause}. Check that "
@@ -1466,6 +1538,9 @@ AUTONOMY: dict[str, dict[str, str]] = {
                     "pt-BR": "por que os cards pararam — classificado pela nota registrada"},
     "label.cause": {"en": "cause", "pt-BR": "causa"},
     "label.count": {"en": "parks", "pt-BR": "paradas"},
+    "label.conflicts": {"en": "conflicts with the base, and what ended each",
+                        "pt-BR": "conflitos com a base, e o que encerrou cada um"},
+    "label.ended": {"en": "ended by", "pt-BR": "encerrado por"},
     # ── the Cost panel's product section (#605): the product role's calls, apart from the board's ─
     "label.board": {"en": "board", "pt-BR": "board"},
     "label.product": {"en": "product owner — calls, not tasks",
@@ -1488,4 +1563,149 @@ AUTONOMY: dict[str, dict[str, str]] = {
     "cause.gate": {"en": "a check only a person settles",
                    "pt-BR": "uma verificação que só uma pessoa resolve"},
     "cause.unknown": {"en": "nobody could tell", "pt-BR": "ninguém soube dizer"},
+    # ── what ended a conflict with the base (`contracts.ConflictRecord.ended`) ───────────────────
+    "ended.merge": {"en": "git alone", "pt-BR": "o git sozinho"},
+    "ended.derived": {"en": "the files' own command", "pt-BR": "o comando dos próprios arquivos"},
+    "ended.pass": {"en": "a pass that kept both sides", "pt-BR": "uma passada que manteve os dois"},
+    "ended.repair": {"en": "a repair of the failing checks",
+                     "pt-BR": "um reparo das verificações que falharam"},
+    "ended.again": {"en": "building the card again", "pt-BR": "a construção do card de novo"},
+    "ended.stopped": {"en": "a usage limit, then tried again",
+                      "pt-BR": "um limite de uso, e depois tentado de novo"},
+    "ended.person": {"en": "a question to a person", "pt-BR": "uma pergunta a uma pessoa"},
+    "ended.failed": {"en": "a step that raised", "pt-BR": "uma etapa que deu erro"},
+}
+
+#: What the reading from history says to an operator (#1304, part b): what a second and a third
+#: lane would have given, read from the repository's history alone — `observability/lane_history.py`
+#: decides the numbers and these frame them, in the project's language.
+LANE_HISTORY: dict[str, dict[str, str]] = {
+    "title": {
+        "en": "{project} — what a second and a third lane would give, read from the repository's "
+              "history",
+        "pt-BR": "{project} — o que uma segunda e uma terceira fila dariam, lidas do histórico do "
+                 "repositório"},
+    "headline": {
+        "en": "Of the {changes} changes read, {shared} of {pairs} neighbouring pairs share a file "
+              "({file}%).",
+        "pt-BR": "Das {changes} mudanças lidas, {shared} de {pairs} pares vizinhos compartilham um "
+                 "arquivo ({file}%)."},
+    "second": {
+        "en": "A second lane would have waited on {waiting} of {total} changes ({pct}%): each "
+              "shares a file with the one before it.",
+        "pt-BR": "Uma segunda fila teria esperado em {waiting} de {total} mudanças ({pct}%): cada "
+                 "uma compartilha um arquivo com a anterior."},
+    "third": {
+        "en": "A third lane would have waited on {waiting} of {total} changes ({pct}%): each "
+              "shares a file with one of the two before it.",
+        "pt-BR": "Uma terceira fila teria esperado em {waiting} de {total} mudanças ({pct}%): cada "
+                 "uma compartilha um arquivo com uma das duas anteriores."},
+    "hot": {
+        "en": "{hot} of {files} files are hot paths, changed in at least {share}% of the "
+              "changes: {names}.",
+        "pt-BR": "{hot} de {files} arquivos são caminhos quentes, alterados em pelo menos "
+                 "{share}% das mudanças: {names}."},
+    "hot.more": {
+        "en": " and {n} more",
+        "pt-BR": " e mais {n}"},
+    "hot.none": {
+        "en": "No file is a hot path: none changed in at least {share}% of the changes.",
+        "pt-BR": "Nenhum arquivo é um caminho quente: nenhum foi alterado em pelo menos {share}% "
+                 "das mudanças."},
+    "without_hot": {
+        "en": "Leaving hot paths out, {file}% of neighbouring pairs share a file; a second lane "
+              "would wait {second}% of the time and a third {third}%.",
+        "pt-BR": "Sem os caminhos quentes, {file}% dos pares vizinhos compartilham um arquivo; "
+                 "uma segunda fila esperaria {second}% das vezes e uma terceira {third}%."},
+    "too_short": {
+        "en": "Only {changes} changes could be read; fewer than {needed} is too little history "
+              "to say what a second or a third lane would give.",
+        "pt-BR": "Só {changes} mudanças puderam ser lidas; menos de {needed} é histórico curto "
+                 "demais para dizer o que uma segunda ou uma terceira fila dariam."},
+    "unread": {
+        "en": "The repository's history could not be read: {cause}.",
+        "pt-BR": "Não foi possível ler o histórico do repositório: {cause}."},
+    "no_commits": {
+        "en": "The repository has no commits yet, so there is no history to read.",
+        "pt-BR": "O repositório ainda não tem commits, então não há histórico para ler."},
+    "not_repo": {
+        "en": "The repository is not a git checkout, so its history could not be read.",
+        "pt-BR": "O repositório não é um checkout do git, então seu histórico não pôde ser lido."},
+    "not_cached": {
+        "en": "The repository has not been fetched to this machine yet, so there is no history "
+              "to read.",
+        "pt-BR": "O repositório ainda não foi buscado para esta máquina, então não há histórico "
+                 "para ler."},
+    "git_missing": {
+        "en": "`git` is not on this machine's PATH, so the repository's history could not be read.",
+        "pt-BR": "O `git` não está no PATH desta máquina, então o histórico do repositório não "
+                 "pôde ser lido."},
+    "no_code": {
+        "en": "The project has no code repository yet, so there is no history to read.",
+        "pt-BR": "O projeto ainda não tem repositório de código, então não há histórico para ler."},
+    "no_project": {
+        "en": "No project named {project} is registered here, so there is no repository history "
+              "to read.",
+        "pt-BR": "Nenhum projeto chamado {project} está registrado aqui, então não há histórico de "
+                 "repositório para ler."},
+    "no_project_any": {
+        "en": "No project is registered here, so there is no repository history to read.",
+        "pt-BR": "Nenhum projeto está registrado aqui, então não há histórico de repositório para "
+                 "ler."},
+    # ── what the panel's tiles and tables are headed ───────────────────────────────────────────
+    "label.title": {"en": "What more lanes would give — from the repository's history",
+                    "pt-BR": "O que mais filas dariam — do histórico do repositório"},
+    "label.second": {"en": "a second lane would have waited",
+                     "pt-BR": "uma segunda fila teria esperado"},
+    "label.third": {"en": "a third lane would have waited",
+                    "pt-BR": "uma terceira fila teria esperado"},
+    "label.hot": {"en": "hot paths", "pt-BR": "caminhos quentes"},
+    "label.changes": {"en": "changes read", "pt-BR": "mudanças lidas"},
+    "label.file": {"en": "neighbouring changes sharing a file",
+                   "pt-BR": "mudanças vizinhas que compartilham um arquivo"},
+}
+
+#: What the overlap hold did, measured from the card's record (#1304, part b): how many cards had a
+#: usable prediction, how often a card changed a path nobody predicted, and what share of the time
+#: cards waited for a lane was the lane free for an overlap. `observability/lane_measure.py`
+#: decides the numbers and these frame them, in the project's language.
+LANE_MEASURE: dict[str, dict[str, str]] = {
+    "title": {
+        "en": "{project} — what the overlap hold did, read from the card record",
+        "pt-BR": "{project} — o que a retenção por sobreposição fez, lida do registro dos cards"},
+    "too_few": {
+        "en": "Only {cards} card(s) are measured; fewer than {needed} is too few to give a share.",
+        "pt-BR": "Só {cards} card(s) foram medidos; menos de {needed} é pouco demais para dar uma "
+                 "proporção."},
+    "usable": {
+        "en": "{usable} of {cards} cards had a usable prediction ({pct}%).",
+        "pt-BR": "{usable} de {cards} cards tiveram uma previsão utilizável ({pct}%)."},
+    "changed": {
+        "en": "{missed} of {known} cards with a usable prediction changed a path nobody predicted "
+              "({pct}%).",
+        "pt-BR": "{missed} de {known} cards com previsão utilizável mudaram um caminho que "
+                 "ninguém previu ({pct}%)."},
+    "changed.none": {
+        "en": "No card with a usable prediction has a recorded change yet, so no share is given.",
+        "pt-BR": "Nenhum card com previsão utilizável tem uma mudança registrada ainda, então "
+                 "nenhuma proporção é dada."},
+    "idle": {
+        "en": "For {pct}% of the time cards waited for a lane ({idle} of {wait}), the lane was "
+              "free and a card was held only because its paths overlapped a running card's.",
+        "pt-BR": "Em {pct}% do tempo em que cartões esperaram por uma fila ({idle} de {wait}), a "
+                 "fila estava livre e um cartão ficou retido apenas porque seus caminhos se "
+                 "sobrepunham aos de um cartão em execução."},
+    "idle.none": {
+        "en": "No card waited for a lane in the recorded time, so no share is given.",
+        "pt-BR": "Nenhum cartão esperou por uma fila no tempo registrado, então nenhuma proporção "
+                 "é dada."},
+    "label.title": {"en": "What the overlap hold did — from the card record",
+                    "pt-BR": "O que a retenção por sobreposição fez — do registro dos cards"},
+    "label.usable": {"en": "cards with a usable prediction",
+                     "pt-BR": "cards com previsão utilizável"},
+    "label.changed": {"en": "changed a path nobody predicted",
+                      "pt-BR": "mudaram um caminho não previsto"},
+    "label.idle": {"en": "wait with a free lane for an overlap",
+                   "pt-BR": "espera com fila livre por sobreposição"},
+    "label.cards": {"en": "cards measured", "pt-BR": "cards medidos"},
 }

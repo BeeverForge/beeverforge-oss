@@ -213,19 +213,21 @@ def test_no_way_out_of_the_walk_hands_back_a_result_it_did_not_charge():
     guards across this suite parse a method's source with `ast.parse(src.lstrip())`, which any
     decorator turns into an `IndentationError`.
 
-    So the rule is held here instead: nothing inside `run` hands back the result it has been
-    filling without going through `_charged`. A branch nobody has written yet fails this rather
-    than under-reporting a ticket in silence."""
+    So the rule is held here instead: nothing inside `run`, or inside the last step it hands over
+    to (`_open_and_hand_over`, #952), hands back the result it has been filling without going
+    through `_charged`. A branch nobody has written yet fails this rather than under-reporting a
+    ticket in silence."""
     import ast
     import inspect
 
     from beeverforge.orchestrator.machine import JobRunner
 
-    tree = ast.parse(inspect.getsource(JobRunner.run).lstrip())
-    bare = [n.lineno for n in ast.walk(tree)
+    walk = (JobRunner.run, JobRunner._open_and_hand_over)  # noqa: SLF001
+    bare = [f"{step.__name__}:{n.lineno}" for step in walk
+            for n in ast.walk(ast.parse(inspect.getsource(step).lstrip()))
             if isinstance(n, ast.Return) and isinstance(n.value, ast.Name)
             and n.value.id == "result"]
 
     assert not bare, (
-        f"`return result` at line(s) {bare} of `run` hands back a result nobody charged — "
+        f"`return result` at {bare} hands back a result nobody charged — "
         f"the review's spend would be invisible to it. Use `return self._charged(result)`.")

@@ -41,7 +41,12 @@ from beeverforge.contracts.state import JobState
 from beeverforge.floor.ladder import answers_offered, need_kind, waits_on_a_person
 from beeverforge.listeners import ENGINE, ENGINE_UI
 from beeverforge.runtime.temporal import TASK_QUEUE
-from beeverforge.runtime.temporal.deadlines import read_deadline, unreachable_window
+from beeverforge.runtime.temporal.deadlines import (
+    job_deadline,
+    jobs_deadline,
+    read_deadline,
+    unreachable_window,
+)
 from beeverforge.runtime.temporal.io import JobParams, parse_breakdown_id
 
 # `tv.ATTENTION_STATES` and `tv.MERGE_WAIT` are the names every caller uses, so they are named
@@ -163,6 +168,74 @@ def _still_silent(what: str, left: float) -> EngineUnreachable:
     return EngineUnreachable(
         f"the engine did not answer {what} a moment ago, so this read did not wait for it "
         f"again ({left:.1f}s left before it is asked again)")
+
+
+#: What a person is told of a job that did not answer (#145), on its card and in the inbox.
+DID_NOT_ANSWER = ("It did not answer when it was asked what it is doing, usually because its "
+                  "worker is gone or is being restarted. Whether it waits for a person is not "
+                  "known until it answers.")
+
+
+class JobSilent(Exception):  # noqa: N818 — a job's silence, and never the engine's
+    """A running job did not answer its question in time (#145)."""
+
+
+async def ask_a_job(question, *, seconds: float | None = None):
+    """The answer to ONE question a job's worker answers, or `JobSilent` after `job_deadline()`.
+    Never `_within`, which remembers whoever was silent as the engine."""
+    try:
+        return await asyncio.wait_for(question, job_deadline() if seconds is None else seconds)
+    except TimeoutError:
+        raise JobSilent("it did not answer in time, usually because its worker is gone "
+                        "(BEEVERFORGE_ENGINE_DEADLINE)") from None
+
+
+class _AskingJobs:
+    """The engine's client for ONE read that also asks running jobs: every query ends after
+    `job_deadline()`, and all of them by `jobs_deadline()` after the read began (#145).
+
+    A QUERY IS ANSWERED BY THE JOB'S WORKER. With no bound of its own, one job whose worker was
+    gone held the job list until the engine's deadline, and `_within` then remembered the ENGINE as
+    silent: the floor, the inbox, the cards and the stream were refused although the engine had
+    listed every job. A query that runs out of time here raises `JobSilent`, which the readers
+    already degrade from, one job at a time; what the engine itself answers (the listing, a
+    describe) keeps the read's deadline, and only that opens the breaker.
+
+    THE SECOND BOUND IS FOR A FLOOR WHOSE EVERY WORKER IS GONE: fifty silent jobs, eight at a time,
+    are seven times the first one."""
+
+    def __init__(self, client) -> None:
+        self._client = client
+        self._until = asyncio.get_running_loop().time() + jobs_deadline()
+        #: the workflow ids that did not answer
+        self.silent: set[str] = set()
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
+
+    def get_workflow_handle(self, wf_id: str, **which):
+        return _AskedInTime(self._client.get_workflow_handle(wf_id, **which), wf_id, self)
+
+    async def ask(self, wf_id: str, question):
+        left = min(job_deadline(), self._until - asyncio.get_running_loop().time())
+        try:
+            return await ask_a_job(question, seconds=left)
+        except JobSilent:
+            self.silent.add(wf_id)
+            raise
+
+
+class _AskedInTime:
+    """A workflow's handle whose queries go through `_AskingJobs.ask`; the rest is the handle's."""
+
+    def __init__(self, handle, wf_id: str, asking: _AskingJobs) -> None:
+        self._handle, self._wf_id, self._asking = handle, wf_id, asking
+
+    def __getattr__(self, name):
+        return getattr(self._handle, name)
+
+    async def query(self, *asked, **how):
+        return await self._asking.ask(self._wf_id, self._handle.query(*asked, **how))
 
 
 def _bounded_read(what: str):
@@ -549,6 +622,9 @@ def is_wedged(row: dict, *, live: bool) -> bool:
     mutation replacing it with `False` passed every one of them while the Stop button vanished
     from a floor nobody could clear.
 
+    NOR IS ONE THAT COULD NOT BE ASKED (#145): whether it stands at a gate is what nobody knows, and
+    what is offered about a stuck job is to end it.
+
     THREE CONDITIONS, ALL LOAD-BEARING. `live` keeps a closed workflow from being offered a
     terminate. `action is None` is what separates wedged from WAITING: a job at a gate or in a
     park is the platform working, and it has its own verbs. The hours are the tech-lead's own
@@ -559,6 +635,7 @@ def is_wedged(row: dict, *, live: bool) -> bool:
     return (bool(live)
             and (row.get("action") or None) is None
             and row.get("state") != "merged"
+            and not row.get("unread")
             and _hours_since(row.get("start_time")) > _WEDGED)
 
 
@@ -864,6 +941,7 @@ async def job_detail(client: Client, project: str, issue: str, namespace: str) -
     """The card-click briefing: runtime, cost, PR, WHY it's in this state, the review verdict
     + findings, the added suppressions (with location), and the gate results. Reads the
     JobWorkflow's result once; running/older jobs return what's available."""
+    client = _AskingJobs(client)
     wf_id = job_id(project, issue)
     handle = job_handle(client, project, issue)
     out: dict = {"project": project, "issue": issue, "workflow_id": wf_id}
@@ -894,6 +972,10 @@ async def job_detail(client: Client, project: str, issue: str, namespace: str) -
         # look like an approved one). This is the same one-question-two-answers class as the floor
         # and the inbox (#164), and the poorer answer was on the deciding surface.
         state, action, _live = await _domain_state(client, desc)
+        # A JOB THAT DID NOT ANSWER IS NOT ASKED THE REST (#145): each question would wait again
+        out["unread"] = bool(client.silent)
+        if out["unread"]:
+            return {**out, "state": state, "action": None, "review": None, "why": DID_NOT_ANSWER}
         state, action = await _once_merged(project, issue, state, action)
         out["state"] = state
         out["action"] = action
@@ -1516,6 +1598,9 @@ async def _enriched(client: Client, wf, namespace: str,
     when visibility still lists a workflow that aged out (`gone`), which is not a card."""
     row = _row(wf, namespace, known_projects)
     row["state"], row["action"], live = await _domain_state(client, wf)
+    # `running` BECAUSE THAT IS ALL THE ENGINE SAYS OF IT (#145): its worker did not answer, so a
+    # gate or a park it may stand at is not known. Of this run alone: a closed one asks nothing
+    row["unread"] = live and wf.id in getattr(client, "silent", ())
     if row["state"] == "gone":
         return None  # visibility still lists it but the workflow aged out — not a real card
     row["state"], row["action"] = await _once_merged(row["project"], row["issue"], row["state"],
@@ -1700,6 +1785,7 @@ async def _scan(flight: _Flight, client: Client, namespace: str, limit: int, que
 
 async def _listed(client: Client, namespace: str, limit: int, query: str | None) -> list[dict]:
     """The job list as the engine answers it now, read side by side (see `list_jobs`)."""
+    client = _AskingJobs(client)
     base = 'WorkflowType = "JobWorkflow"'
     full = f"{base} AND ({query})" if query else base
     k = list_concurrency()
@@ -1736,6 +1822,7 @@ async def coordinator_messages(client: Client) -> list[dict]:
     """The recent updates the project tech-lead coordinators have NARRATED (pickup / merge /
     deploy), across projects — the panel toasts what's new; a Slack/PO bot reads the same feed.
     Each: {project, id, text, kind}. Best-effort per coordinator (a query miss is skipped)."""
+    client = _AskingJobs(client)
     out: list[dict] = []
     try:
         wfs = client.list_workflows(
@@ -1905,7 +1992,8 @@ async def approve_job(
 
 @_a_write
 async def answer_merge_gate(client: Client, project: str, issue: str, *, answer: str,
-                            instruction: str = "", by: str = "") -> dict:
+                            instruction: str = "", by: str = "",
+                            override: bool = False) -> dict:
     """Deliver a human's answer to a PR waiting on them (#68). Returns the merge-wait dict.
 
     QUERY BEFORE SIGNAL, exactly as `approve_job` does above and for the same reason: a signal is
@@ -1920,7 +2008,11 @@ async def answer_merge_gate(client: Client, project: str, issue: str, *, answer:
     ONE PARK HEARS `adjust` ALL THE SAME (#746): the question the merge watch asks when a check
     only a person settles holds a pull request that went to people. It publishes `hears_adjust`,
     and the answer travels this same seam, seal and signal to the same pass and budget. Every
-    other answer to it, and an adjust to any other park, is still "not waiting on a merge"."""
+    other answer to it, and an adjust to any other park, is still "not waiting on a merge".
+
+    AND ONE HEARS `merge` (#574): the park on a pull request whose last gates were red. It is
+    refused there, naming them (`GatesAreRed`), unless `override` says the merge is over them; the
+    sealed answer then carries that sentence, so the job's own history says it."""
     if answer not in ("merge", "adjust", "address", "discard", "review"):
         raise ValueError("answer must be 'merge', 'adjust', 'address', 'discard' or 'review'")
     from beeverforge import gate_seal
@@ -1939,6 +2031,10 @@ async def answer_merge_gate(client: Client, project: str, issue: str, *, answer:
         # the requester's "not yet" confirmed, then dropped. `adjusts_left` absent is a job whose
         # binary predates the number: delivered, as before, and its own branch decides.
         raise AdjustsSpent(int(gate.get("adjust_passes") or 0))
+    if answer == "merge" and (red := [str(g) for g in gate.get("red_gates") or []]):
+        if not override:
+            raise GatesAreRed(red)
+        instruction = "over red gates: " + ", ".join(red)
     # Sealed for `approve_job`'s reason above.
     seal = gate_seal.seal(gate_seal.MERGE_GATE, handle.id, answer, instruction, by)
     await handle.signal(JobWorkflow.human_merge_gate, args=[answer, instruction, by, seal])
@@ -1946,11 +2042,17 @@ async def answer_merge_gate(client: Client, project: str, issue: str, *, answer:
 
 
 async def _where_it_hears(handle, answer: str) -> dict | None:
-    """The merge gate this job holds — or, for `adjust` with no gate open, the park in the merge
-    watch that hears one (#746). None when neither waits for this answer."""
+    """The merge gate this job holds — or, with no gate open, the park that hears this answer:
+    `adjust` in the merge watch (#746), `merge` on red gates (#574). None when neither waits for
+    it."""
     gate = await handle.query(JobWorkflow.awaiting_merge)
-    if gate or answer != "adjust":
+    if gate or answer not in ("adjust", "merge"):
         return gate
+    if answer == "merge":
+        parked = await handle.query(JobWorkflow.awaiting_action)
+        if not isinstance(parked, dict) or parked.get("hears_merge") is not True:
+            return None
+        return {key: parked.get(key) for key in ("pr_url", "red_gates")}
     return await _a_park_that_hears_adjust(handle)
 
 
@@ -2052,6 +2154,16 @@ class AdjustsSpent(RuntimeError):
     def __init__(self, passes: int) -> None:
         self.passes = passes
         super().__init__(f"the {passes} extra passes this project allows for one change are spent")
+
+
+class GatesAreRed(RuntimeError):
+    """The job's last validations failed, and the merge did not say it is over them (#574). The
+    gates are carried, so the refusal names them and what each way out does. A subclass of
+    `RuntimeError` like `GateDeaf`, so a caller that knows neither still refuses."""
+
+    def __init__(self, gates: list[str]) -> None:
+        self.gates = gates
+        super().__init__("the last validations failed: " + ", ".join(gates))
 
 
 class NotThisParksAnswer(RuntimeError):

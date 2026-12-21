@@ -9,7 +9,8 @@ and a finding nobody could verify still asked for changes. The claims:
 
   1. a long file is read around its changed lines and the names asked for, whatever attributes the
      pull request gives it;
-  2. the files share one bounded room, and none gets less than the 16,000 bytes it had;
+  2. the files share one bounded room, and none gets less than the 16,000 bytes it had (its size is
+     held by `1197_the_review_gets_its_evidence.py`);
   3. what is left out is listed, by its lines or whole;
   4. the model has no tools, and is told that what it did not read is no defect and no pass;
   5. a refusal whose every finding is unverified becomes questions, never a pass; any other stays;
@@ -86,7 +87,7 @@ MUTATIONS = [
      GAPS),
     # 4. no tools, and the rule
     ("the model that reads strangers' text may open files", REVIEW,
-     '--restricted --model opus --tools "" ', '--restricted --model opus --tools "Read" ',
+     '--restricted --model "$model" --tools "" ', '--restricted --model "$model" --tools "Read" ',
      NO_TOOL),
     ("the review is not told that unread code is no defect", REVIEW,
      "          Code you have not read is not a defect. Never write",

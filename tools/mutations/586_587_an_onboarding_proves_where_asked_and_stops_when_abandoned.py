@@ -92,7 +92,7 @@ MUTATIONS = [
      TEST + "::test_the_worker_hands_the_run_the_event_its_cancellation_sets"),
 
     ("the body no longer hands the event to the onboarding", ACTIVITIES,
-     "        abandoned=abandoned)\n    activity.logger.info(\"BEEVERFORGE_ONBOARD",
-     "        )\n    activity.logger.info(\"BEEVERFORGE_ONBOARD",
+     "        abandoned=abandoned, approved_by=",
+     "        approved_by=",
      TEST + "::test_the_worker_s_body_hands_the_event_to_the_onboarding"),
 ]

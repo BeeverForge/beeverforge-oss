@@ -9,11 +9,11 @@ that answer what the deployment's did.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 
 import pytest
 
-from beeverforge.contracts import JobState, RunResult
+from beeverforge.contracts import JobState, RunResult, ValidationResult
 from beeverforge.orchestrator.machine import JobRunner
 
 PR = "https://github.com/acme/app/pull/12"
@@ -23,12 +23,28 @@ def _runner(rebase: str):
     def hold(ticket, owner, reason, state, **extra):
         return RunResult(ticket_id=ticket.id, state=state, note=reason, **extra)
 
-    return SimpleNamespace(
-        sandbox=SimpleNamespace(rebase_onto_base=lambda **_k: rebase),
+    # THE REAL METHODS THE TWO HOLDS NOW LEAVE THROUGH, bound to a holder that carries what they
+    # read: a box that cannot say its branch's commit (the conflict hold has nothing to undo), and
+    # a manifest that allows no repair pass (the red-gate hold is reached with no pass made).
+    runner = SimpleNamespace(
+        sandbox=SimpleNamespace(rebase_onto_base=lambda **_k: rebase,
+                                run=lambda **_k: (128, "")),
         forge=SimpleNamespace(push_remote=lambda: "origin"),
+        manifest=SimpleNamespace(repair_max_attempts=0, effort_budget_turns=400,
+                                 max_cost_usd=None),
         _hold=hold, _emit=lambda *a, **k: None, _set_state=lambda *a, **k: None,
+        _in_the_gates_reach=lambda: (),
         _validate=lambda ws, ticket: (
-            [], [SimpleNamespace(passed=False, advisory=False, name="test")]))
+            [], [ValidationResult(name="test", command="pytest", exit_code=1, passed=False,
+                                  output_tail="1 failed")]),
+        _reported_cost=lambda: None, _turns=0, project=None)
+    for name in ("_onto_the_current_base", "_a_conflict_gets_a_builder_pass",
+                 "_repair_a_rebase_that_validated_red", "_why_no_more_passes", "_head",
+                 "_over_effort", "_over_cost_ceiling", "_unless_stopped", "_starts_over",
+                 "_starts_over_with_its_merge_withdrawn", "_withdrew_the_merge",
+                 "_the_question_about"):
+        setattr(runner, name, MethodType(getattr(JobRunner, name), runner))
+    return runner
 
 
 @pytest.mark.parametrize("rebase", ["conflict", "rebased"])
@@ -86,18 +102,42 @@ def test_github_names_who_merged_a_pull_request(monkeypatch, said, who):
     assert asked and "mergedBy" in asked[0], asked
 
 
-@pytest.mark.parametrize(("data", "who"), [
+class _Rest:
+    """The Azure DevOps REST client, answering the two pull-request routes by method and path."""
+
+    def __init__(self, routes: dict[tuple[str, str], dict]):
+        self.routes = routes
+        self.calls: list[tuple[str, str]] = []
+
+    def call(self, method, path, **_kw):
+        self.calls.append((method, path))
+        if (method, path) not in self.routes:
+            raise AssertionError(f"an unrouted Azure DevOps route: {method} {path}")
+        return self.routes[(method, path)]
+
+
+@pytest.mark.parametrize(("data", "full", "who"), [
     ({"status": "completed", "closedBy": {"displayName": "Hermes F", "uniqueName": "h@x"}},
-     "Hermes F"),
-    ({"status": "abandoned", "closedBy": {"uniqueName": "h@x"}}, "h@x"),
-    ({"status": "active", "closedBy": {"displayName": "Hermes F"}}, ""),
+     {}, "Hermes F"),
+    ({"status": "abandoned", "closedBy": {"uniqueName": "h@x"}}, {}, "h@x"),
+    ({"status": "active", "closedBy": {"displayName": "Hermes F"}}, {}, ""),
+    ({"status": "completed", "repository": {"id": "repo-id"}},
+     {"closedBy": {"displayName": "Hermes F"}}, "Hermes F"),
+    ({"status": "completed", "repository": {"id": "repo-id"}},
+     {"autoCompleteSetBy": {"displayName": "Hermes F"}}, "Hermes F"),
 ])
-def test_azure_devops_names_who_completed_or_abandoned_a_pull_request(monkeypatch, data, who):
+def test_azure_devops_names_who_completed_or_abandoned_a_pull_request(data, full, who):
     from beeverforge.adapters.forge.azure_devops import AzureReposForge
 
-    monkeypatch.setattr(AzureReposForge, "_pr", lambda self, pr, **_k: data)
-    forge = object.__new__(AzureReposForge)
+    routes = {("GET", "git/pullrequests/12"): data}
+    if full:
+        routes[("GET", "git/repositories/repo-id/pullrequests/12")] = full
+    client = _Rest(routes)
+    forge = AzureReposForge("r", organization="o", project="p", token="t")
+    forge._client = lambda: client
     assert forge.pr_ended_by(pr="https://dev.azure.com/o/p/_git/r/pullrequest/12") == who
+    if full:
+        assert ("GET", "git/repositories/repo-id/pullrequests/12") in client.calls
 
 
 @pytest.mark.parametrize(("login", "who", "mine"), [

@@ -146,8 +146,8 @@ MUTATIONS = [
      "        while False:\n"),
 
     ("the note check that read no label is read", SCRIPT,
-     '            runs(), api(f"repos/{repo}/commits/{head}/statuses?per_page=100"), unlabelled\n',
-     '            runs(), api(f"repos/{repo}/commits/{head}/statuses?per_page=100"), frozenset()\n'),
+     "        seen = checks(listed, answers, unlabelled)\n",
+     "        seen = checks(listed, answers, frozenset())\n"),
 
     ("THE DEFECT: it merges though main moved under its notes", SCRIPT,
      "        if now != base:\n",

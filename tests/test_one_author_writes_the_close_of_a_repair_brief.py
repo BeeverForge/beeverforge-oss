@@ -235,7 +235,7 @@ KEEP_THE_TESTS = re.compile(r"(do not change|never silence)[^.]*\btests?\b", re.
 
 #: kind of words → (a piece of the stranger's words, a piece of the caller's close).
 WORDS = {
-    "gates": ("test -f fixed.txt", "validation gates FAILED on your change"),
+    "gates": ("$ test -f fixed.txt  (exit 1)", "validation gates FAILED on your change"),
     "check": (LOG, "FAILING on Azure DevOps"),
     "person": (COMMENT, "it is a review comment"),
     "suppression": ("feature.py: VALUE = 42", "ADDED gate-suppression comment(s)"),
@@ -413,6 +413,9 @@ def test_the_worker_hands_over_the_persons_words_and_nothing_around_them(
     ran: list[dict] = []
     project = SimpleNamespace(name="p")
     monkeypatch.setattr(acts, "ProjectRegistry", lambda: SimpleNamespace(get=lambda _n: project))
+    # the open review threads go after the words (#1271): a forge with none leaves them alone
+    monkeypatch.setattr(acts, "_forge_for",
+                        lambda _p: SimpleNamespace(review_comments=lambda *, pr: []))
     monkeypatch.setattr(acts, "_ref_repo", lambda _p, _i: ("acme/x", ""))
     monkeypatch.setattr(acts, "_runner_view", lambda _p, _i: (project, ""))
     monkeypatch.setattr(acts, "_resolved_image", lambda _p, sandbox: "")

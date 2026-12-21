@@ -29,7 +29,8 @@ MUTATIONS = [
      "first_of(text, _MAX_RULE_CHARS,", "first_of(text, 4000,"),
 
     ("a new unnamed cut keeps the END of a text, which is a cut too", RULE,
-     "text = doc.read_text().strip()\n", "text = doc.read_text().strip()[-4000:]\n"),
+     "text = doc.read_text(encoding=\"utf-8-sig\").strip()\n",
+     "text = doc.read_text(encoding=\"utf-8-sig\").strip()[-4000:]\n"),
 
     ("a row gives a value the code does not have", PAGE,
      "| `orchestrator/size_rule.py::_MAX_RULE_CHARS` | `4000` |",

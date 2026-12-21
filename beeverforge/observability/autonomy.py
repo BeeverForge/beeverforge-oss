@@ -20,7 +20,7 @@ THE DEFINITIONS, one decision each:
                     `accepted` are gates the design puts in the road, not somebody stepping in.
     yield           first-pass cards over measured merged cards — `None` when there are none,
                     never 0: a factory that merged nothing did not fail every card
-    rework rate     code-writing passes (the executor and the five repair roles) per measured
+    rework rate     code-writing passes (the executor and the six repair roles) per measured
                     merged card; 1 is one pass each. The planner and the reviewer write no code
                     and are not rework
     repair depth    how many measured merged cards took 0, 1, 2 and 3+ repair passes
@@ -29,6 +29,8 @@ THE DEFINITIONS, one decision each:
                     the recorded note", because the park did not declare its class (a park that
                     records one is a follow-up). A note nobody can read is `unknown`, never
                     `transient`: guessing "it passes on its own" is how a broken thing looks fine
+    conflicts       every `conflict` row (#1303): a time a change did not fit its base at the merge
+                    step, by what ended it. One card may meet several, and each counts
 
 A PASS BELONGS TO ITS CARD, NOT TO A WINDOW. The `agent_run` rows are written when the job ends,
 which on the attended driver is AFTER the merge it handed back went through the door
@@ -57,10 +59,10 @@ EXECUTOR = "executor"
 
 #: The passes that write code AGAIN because what was written did not hold — each tagged where it
 #: runs: a validation that failed (`repair`), a suppression the gate refused, a review's findings,
-#: a red CI, and a box that died mid-pass (`recovery`). Any one of them on a card means the card
-#: did not land on the factory's first try.
+#: a red CI, a conflict with the base, and a box that died mid-pass (`recovery`). Any one of them
+#: on a card means the card did not land on the factory's first try.
 REPAIR_ROLES = frozenset({"repair", "suppression_repair", "review_repair", "ci_repair",
-                          "recovery"})
+                          "recovery", "conflict_repair"})
 
 #: What counts as rework: every pass that writes code. The planner plans and the reviewer reads;
 #: counting them would make a project that turned review on look like it repairs more.
@@ -72,6 +74,10 @@ WRITES_CODE = frozenset({EXECUTOR, *REPAIR_ROLES})
 INTERVENTIONS = frozenset({"parked", "resumed", "adjusted"})
 
 PROMOTED, MERGED, PARKED = "promoted", "merged", "parked"
+
+#: What ends a conflict with the base (`contracts.ConflictRecord.ended`), as the table reads them
+CONFLICT, ENDINGS = "conflict", ("merge", "derived", "pass", "repair", "again", "stopped", "person",
+                                   "failed")
 
 #: The repair-depth buckets, in the order the table reads.
 DEPTHS = ("0", "1", "2", "3+")
@@ -117,21 +123,25 @@ def _decimal(value: float, language: str | None) -> str:
 
 def _labels(language: str | None) -> dict:
     keys = ("title", "yield", "rework", "measured", "before", "depth", "repairs", "cards",
-            "parks", "cause", "count")
+            "parks", "cause", "count", "conflicts", "ended")
     return {k: _said(f"label.{k}", language) for k in keys}
 
 
 def autonomy(records: Iterable[dict], project: str, *, since: object = None,
-             language: str | None = None) -> dict:
+             language: str | None = None, lane_history: dict | None = None) -> dict:
     """The autonomy block for `project`, from `records` — the store's rows as a scan returns them,
     every project and every kind (it keeps its own).
 
     `since` (a moment, or an ISO time) narrows it to the cards whose first merge — and the parks —
     happened from then on; `None` is the whole record. `language` is the project's: the numbers
-    are numbers, and every sentence and label beside them is in it."""
+    are numbers, and every sentence and label beside them is in it. `lane_history` is the reading
+    from the repository's history a caller already made (`observability/lane_history.py::reading`),
+    which both operator surfaces hand in so `beeverforge autonomy --json` and `/api/metrics` stay
+    one answer."""
     from beeverforge.contracts.refs import canonical_ref, ref_sort_key
     from beeverforge.contracts.state import PAST_THE_MERGE
     from beeverforge.lifecycle import record
+    from beeverforge.observability import lane_measure
     from beeverforge.techlead.classify import CLASSES, classify
 
     start = _moment(since) if since is not None else None
@@ -150,6 +160,8 @@ def autonomy(records: Iterable[dict], project: str, *, since: object = None,
             ts = str(row.get("ts") or "")
             job_merged[ticket] = min(job_merged.get(ticket, ts), ts)
 
+    conflicts = Counter(str(r.get("state") or "") for r in mine
+                        if r.get("kind") == CONFLICT and _within(r.get("ts"), start))
     measured: list[tuple[int, int, bool]] = []   # (repair passes, code passes, first-pass)
     before: list[str] = []
     reasons: Counter[str] = Counter()
@@ -202,6 +214,10 @@ def autonomy(records: Iterable[dict], project: str, *, since: object = None,
         "before_the_record": sorted(set(before), key=ref_sort_key),
         "parks": parks,
         "park_reasons": dict(sorted(reasons.items(), key=lambda kv: (-kv[1], kv[0]))),
+        "lane_measure": lane_measure.measure(mine, project, language=language, since=start),
+        **({"lane_history": lane_history} if lane_history is not None else {}),
+        "conflicts": sum(conflicts.values()),
+        "conflicts_ended": dict(sorted(conflicts.items(), key=lambda kv: (-kv[1], kv[0]))),
     }
     block["said"] = {
         "title": _said("title", language, project=project),
@@ -215,6 +231,9 @@ def autonomy(records: Iterable[dict], project: str, *, since: object = None,
         "scope": _said("scope", language),
         "parks": (_said("parks", language, count=parks, window=window) if parks
                   else _said("parks.none", language, window=window)),
+        "conflicts": _said("conflicts" if conflicts else "conflicts.none", language,
+                           count=sum(conflicts.values()), window=window),
+        "endings": {e: _said(f"ended.{e}", language) for e in ENDINGS},
         "labels": _labels(language),
         # EVERY CLASS THE CLASSIFIER HAS, each a word in the phrasebook — read from it, never a
         # copy, so the table never shows a class it cannot name (review of #545)
@@ -223,11 +242,13 @@ def autonomy(records: Iterable[dict], project: str, *, since: object = None,
     return block
 
 
-def unread(project: str, cause: object, *, language: str | None = None) -> dict:
+def unread(project: str, cause: object, *, language: str | None = None,
+           lane_history: dict | None = None) -> dict:
     """The block when the store would not answer: no number at all, and the sentence that says
     why and what to check. NEVER the empty record's block — "no card measured yet" from a store
     nobody could read is the factory claiming a fact it did not look at (#126)."""
     return {"project": project, "readable": False,
+            **({"lane_history": lane_history} if lane_history is not None else {}),
             "said": {"title": _said("title", language, project=project),
                      "headline": _said("unread", language, cause=str(cause).rstrip(".")),
                      "labels": _labels(language)}}

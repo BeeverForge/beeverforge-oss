@@ -29,6 +29,7 @@ import logging
 from collections.abc import Callable
 
 from beeverforge import plugins
+from beeverforge.contracts.forge_capabilities import can
 
 # No default. Removing the model default alone would not have removed the GitHub default:
 # these resolvers ended in `or DEFAULT_KIND`, so `kind: ""` still landed on GitHub AFTER the
@@ -51,6 +52,20 @@ def repo_of(project) -> str:
     forge = getattr(project, "forge", None)
     tracker = getattr(project, "tracker", None)
     return (getattr(forge, "repo", None) or getattr(tracker, "repo", None) or "")
+
+
+def home_of(project) -> tuple[str, str]:
+    """The organisation and the project this deployment's forge reads a bare repository name in,
+    in lower case; `("", "")` for a forge whose repositories have no such home. ASKED HERE, so a
+    core module that compares repository names imports no vendor (docs/core/07-extensibility.md
+    §10)."""
+    forge = getattr(project, "forge", None)
+    if getattr(forge, "kind", "") != "azure_devops":
+        return "", ""
+    from beeverforge.adapters.azure_devops import coordinates
+
+    organization, home = coordinates(project, ref=forge)
+    return organization.lower(), home.lower()
 
 
 def _github(project, **kw):
@@ -264,4 +279,4 @@ def lists_review_comments(project) -> bool:
             "the forge of %s could not be built to ask whether it lists review comments (%s)",
             getattr(project, "name", "?"), str(exc)[:160])
         return False
-    return callable(getattr(forge, "review_comments", None))
+    return can(forge, "review_comments")

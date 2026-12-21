@@ -23,7 +23,8 @@ log = logging.getLogger("beeverforge.factory")
 #: its credential scrub, and both are real. `guidelines`: the container mounts that directory
 #: read-only and the worktree already has it — the box is the host — so neither ignores it, and a
 #: warning naming it would send an operator to fix what works (#318, review of #328).
-_EVERY_BOX_HONOURS = frozenset({"extra_env", "guidelines"})
+#: `setup_credential`: each box hands it to `setup:` and looks for it afterwards (#570).
+_EVERY_BOX_HONOURS = frozenset({"extra_env", "guidelines", "setup_credential"})
 
 
 def _warn_if_a_pause_will_cost_a_second_pass(project, sandbox: str) -> None:
@@ -416,7 +417,8 @@ def resolve_box_image(project=None, *, explicit: str | None = None,
 
     NEVER CALL THIS FROM A WORKFLOW BODY. It reads the environment, so it would replay differently
     on a worker started with different configuration — the rule `adapters/sandbox/registry.py`
-    states. Resolve at launch, stamp the answer into the job input.
+    states. Resolve at launch, stamp the answer into the job input, and ask again in the activity
+    of a pass that starts after the job waited (#694, `activities._image_of_the_pass`).
     """
     import os
 
@@ -543,6 +545,12 @@ def box_knobs(project) -> dict:
 
     if (pull := pull_credential_of(declared)) is not None:
         knobs["pull_credential"] = pull
+    # WHAT `setup:` ALONE IS HANDED (#570): the variable and who mints it, refused by name here
+    # when this deployment's forge does not run as the machine's identity.
+    from beeverforge.credentials import setup_credential_of
+
+    if (lent := setup_credential_of(project)) is not None:
+        knobs["setup_credential"] = lent
     # The harness toolbox (ADR-0037 D2) is a DEPLOYMENT fact, not a project one: it is the same
     # volume for every project on this worker, and a client has no business naming it. Absent →
     # the box mounts nothing and the harness has to be in the image, which is the pre-D2 world and
@@ -709,7 +717,7 @@ def drain_queued_effects(project, *, tracker_for, clock=None) -> int:
 
 
 def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool, events=None,
-                 repo_key: str | None = None, change: int = 0):
+                 repo_key: str | None = None, change: int = 0, branch_prefix: str = "", stop=None):
     """Assemble a JobRunner for one ticket: tracker + forge + agent + sandbox +
     reviewer + manifest + bot identity, credentials from env. `events` overrides the
     default journal (e.g. a Tee that also streams to stdout in a Fargate task).
@@ -720,10 +728,16 @@ def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool,
     single-repo project has always used, so nothing moves for them.
 
     `change` is which change of the card the runner builds (#448 slice 4, `JobRunner.change`) —
-    the branch's name follows it, so every runner of one job must be handed the same number."""
+    the branch's name follows it, so every runner of one job must be handed the same number.
+    `branch_prefix` is the other half of that name (#742, `JobParams.branch_prefix`), for the same
+    reason the job's own and not read from the environment here; "" is the product's.
+
+    `stop` is the job's `Stop`, which the runner and its box are told of (`JobRunner.hears`): the
+    box then ends what each pass leaves running (#455). A driver that hands one ends the work when
+    it is itself ended, because a stoppable box's commands leave the driver's process group."""
     from beeverforge.adapters.agent import build_executor, build_reviewer
     from beeverforge.adapters.forge.registry import build_forge
-    from beeverforge.adapters.sandbox.registry import build_sandbox
+    from beeverforge.adapters.sandbox.registry import build_sandbox, installed_box_traits
     from beeverforge.adapters.tracker.registry import build_tracker
     from beeverforge.credentials import (
         axis_answer_for,
@@ -774,9 +788,12 @@ def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool,
     # 2026-08-24). Each axis now asks the credential registry for ITS vendor's provider, which
     # is the App minter for the reference vendor and None for a vendor that declares none.
     # THE JOB'S WRITES SURVIVE THE FORGE'S RATE LIMIT (#699): queued and applied after its reset
-    return JobRunner(
+    runner = JobRunner(
         project=project,  # ADR-0027: the gate needs to know whose board this is
         change=change,  # #448 slice 4: which change of the card — it names the branch
+        branch_prefix=branch_prefix,  # #742: the prefix this job was started under
+        # what the journal says the pass runs in: nothing, for a box that runs no image (#694)
+        box_image=image if installed_box_traits(sandbox).honours_image else "",
         # the REGISTRY decides which provider — the factory composes a runner, it does not pick
         # a vendor (a client on Jira changes one registry value and nothing here)
         tracker=deferring_tracker(
@@ -815,6 +832,9 @@ def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool,
         # The instruction was written down and not followed, in the file that wrote it.
         notifier=notifier_for_project(project),
     )
+    if stop is not None:
+        runner.hears(stop)
+    return runner
 
 
 def build_promotion_runner(project, issue: str):

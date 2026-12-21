@@ -110,10 +110,13 @@ request, and a planner that wrote and then hit a rate limit had its
 edit pushed to the job's branch by the pause. With `--sandbox worktree` that workspace is itself on
 the host. So the orchestrator now measures that workspace around a Kimi plan pass
 (`orchestrator/read_only_pass.py`: the tree `git add -A` would commit, written from a copy of the
-index, HEAD, the ref HEAD is on and the commit of the job's branch, the one that is pushed, before
-the pass and after it) and holds the job when the pass wrote, naming the
+index, HEAD, the ref HEAD is on, the commit of the job's branch, the one that is pushed, the git
+hooks and a hash of the repository's own git configuration, before the pass and after it) and holds
+the job when the pass wrote, naming the
 paths, before the pause, the commit or the push; the job stops before pushing anything, and the
-workspace is discarded with the sandbox. A workspace git cannot answer holds the job too, with
+workspace is discarded with the sandbox. A hook or a setting written with `--sandbox worktree` is
+in the repository its jobs share and outlives the workspace: the hold names it so that a person can
+undo it (#525). A workspace git cannot answer holds the job too, with
 git's exit code and its words, and before the pass is run when the first reading fails. The hold
 detects the write, it does not prevent or undo it, and it sees only what is there at the second
 reading: a process the planner leaves running that writes after it is not seen, and that write can
@@ -167,6 +170,11 @@ hour five. A turn-capped run still stops on turns first.
 
 Deliberately *not* a rate-limit pause: a pause auto-resumes on a timer because the limit lifts by
 itself, and a four-hour run does not get better by waiting. A human decides: resume, split, or drop.
+
+The wall ends everything the call started, not only the shell the box ran, and so does a call that
+returned: an agent still writing to the checkout would do it beside the next step. A job whose box
+cannot confirm that its agent ended parks and says so (#455, `run_the_pass` in
+`beeverforge/adapters/sandbox/base.py`), and ends everything else it runs before it keeps the work.
 
 The wall is the innermost of three nested clocks, and the ordering is load-bearing — only the
 innermost one produces an explanation. See `sdlc/adapters/sandbox/timeouts.py`.

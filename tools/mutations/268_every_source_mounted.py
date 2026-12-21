@@ -32,9 +32,10 @@ MUTATIONS = [
     # ── 1. every declared source is mounted ────────────────────────────────────────────────────
     ("the view is composed from the project's own source alone — the one-of-N mount again",
      MODULE,
-     "                ws = compose(docs_checkout=docs, sources=checkouts.placed, root=root)",
-     "                ws = compose(docs_checkout=docs, sources={r: p for r, p in "
-     "checkouts.placed.items() if r == checkouts.own}, root=root)"),
+     # RE-PINNED 2026-12-19 (#454): the call also says how a view is held
+     "                    docs_checkout=docs, sources=checkouts.placed, root=root,\n",
+     "                    docs_checkout=docs, sources={r: p for r, p in "
+     "checkouts.placed.items() if r == checkouts.own}, root=root,\n"),
 
     ("every source is fetched, and only the project's own is kept", SOURCES,
      "    for (coordinate, _), got in zip(found.sources, results, strict=True):\n"
@@ -67,8 +68,9 @@ MUTATIONS = [
      "    if False:"),
 
     ("the next turn clones every source again instead of bringing it up to date", CACHE,
-     '        if branch and (master / ".git").exists():',
-     "        if False:"),
+     # RE-PINNED 2026-12-19 (#400): nor one whose configuration an earlier version shared
+     '        if (branch and (master / ".git").exists()\n',
+     "        if (False\n"),
 
     # ── 3. a missing source is named, with why ─────────────────────────────────────────────────
     ("the prompt drops the list of sources that could not be opened", ROLE,

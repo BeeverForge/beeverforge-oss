@@ -14,7 +14,8 @@ that the toolbox can even execute in that image; run the client's own `setup:` a
 against untouched `main`; check the harness endpoint is reachable through whatever network the box
 has. Green means *your tests passed inside the factory* — and it costs **no agent work**: nothing
 here asks an agent to do anything. The one model call it makes is a one-word smoke (`_ONE_WORD`)
-inside the box, on every box kind, to show the harness accepts the credential it has there (#740).
+inside the box, on every box kind, to show the harness accepts the credential it has there (#740);
+the same word is asked of the worker's own copy, which the judging passes run (#247).
 
 ORDER MATTERS AND STOPPING MATTERS. An unpullable image would make the next six checks fail for the
 same reason and report it six different ways; a `setup:` that fails makes `validate:` a second,
@@ -44,22 +45,25 @@ import shlex
 import subprocess
 import threading
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from beeverforge import gitowner, namespace
+from beeverforge.adapters.sandbox.setup_credential import StillHeld, lent
 from beeverforge.adapters.sandbox.stopping import Stop
 from beeverforge.adapters.sandbox.timeouts import TIMEOUT_MARKER, timed_out
+from beeverforge.credentials import CredentialUnavailable
 from beeverforge.observability.job_record import record_one_pass
 from beeverforge.orchestrator.validation import advisory_gates, gate_commands, gate_timeout
 from beeverforge.util.filelock import FileLock, Waited
 
 if TYPE_CHECKING:
     from beeverforge.adapters.agent.base import DocumentFit
+    from beeverforge.runtime.judging_harness import Answer
 
 log = logging.getLogger("beeverforge.box_prove")
 
@@ -278,6 +282,10 @@ class Finding:
     #: A gate the PROJECT declared advisory. Not-ok and not a failure: recorded, rendered and
     #: reported, and deliberately unable to hold a pickup. See `Proof.failures`.
     advisory: bool = False
+    #: `message` without the commands' output: one line per command that failed, saying what its
+    #: output says first and how often (`_in_brief`). For a place with no room for the output.
+    #: Not recorded: it is read while the proof is at hand, and the record keeps `message`.
+    brief: str = ""
 
     @property
     def mark(self) -> str:
@@ -329,6 +337,12 @@ class Proof:
     #: `setup:` depends on has changed. Empty = the image does not carry one (a client's own
     #: toolbox image), and then the digest is the only thing there is to compare.
     toolchain: str = ""
+    #: THE HARNESS VERSIONS THE PROOF CHECKED: on a box that runs no image, the machine's harness
+    #: line (the same fact as `toolchain`); on a box that runs an image, the toolbox's recorded
+    #: harness packages (`runtime.toolbox.versions`). A moved harness re-checks only the harness
+    #: stations instead of expiring the whole proof (#497). Empty = not recorded (an older proof
+    #: or a toolbox with no package versions), and then today's comparison stands.
+    harness: str = ""
     #: None means "not recorded" (written before findings were persisted). Distinguishable from []
     #: (proven with zero findings recorded).
     findings: list[Finding] | None = field(default_factory=list)
@@ -463,6 +477,11 @@ class Probes:
     #: failed. The adapters already draw this line (`pause_reason` ∈ {rate_limit, auth}); this
     #: reads it instead of flattening it.
     harness_answers: Callable[[], tuple[bool, str, str] | None] | None = None
+    #: THE SAME QUESTION, ASKED OF THE OTHER COPY (#247): the passes that judge — the pre-flight's
+    #: sizer first — run the worker's own CLI and not the box's, so a box that answers says nothing
+    #: of them. One `judging_harness.Answer` per harness and model those roles run. None = an older
+    #: Probes; the station is skipped rather than invented.
+    judging_harnesses: Callable[[], list[Answer]] | None = None
     #: WHAT THIS MACHINE OFFERS THE CLIENT'S COMMANDS when the box runs no image: the harness's own
     #: version, which is what `toolchain` is for an image. It is the fact that can move underneath
     #: a host proof — an upgraded CLI is the same shape of change as a rebuilt image — and it is
@@ -500,6 +519,9 @@ class Probes:
     #: The commit the box's checkout is at, or "" when it cannot be said — what a stored red set
     #: is keyed by (#1144). Defaulted so an older `Probes` stores none.
     base_commit: Callable[[], str] = lambda: ""
+    #: What `setup:` runs inside (`setup_credential.lent`, #570), as a job's does. Answers the name
+    #: of the variable `setup:` was handed, or "". Defaulted so an older `Probes` hands nothing.
+    setup_credential: Callable[[], AbstractContextManager[str]] = lambda: nullcontext("")
 
 
 def component_gates(manifest) -> dict[str, str]:
@@ -698,6 +720,7 @@ def _box_did_not_start(p: Probes, out: str) -> Finding:
         "this is the container itself, before any of your commands ran — a name collision "
         "with a leftover container, an image that cannot keep alive, or a daemon that refused "
         "the run. `docker ps -a` and remove anything named beeverforge-<project>-*",
+        brief=_in_brief("the box did not start", out),
     )
 
 
@@ -744,371 +767,185 @@ def _record_the_red_set(proof: Proof, p: Probes, gates: dict[str, list[str]]) ->
         proof.red_gates, proof.red_commit, proof.red_image = gates, commit, proof.digest
 
 
-def prove(project: str, image: str, p: Probes, *,
-          on_stage: Callable[[str, str], None] | None = None) -> Proof:
-    """Prove this box can build and test this project. No agent is given work: the harness is
-    asked one read-only, one-word question (the `harness answer` station), and nothing else here
-    reaches a model.
+#: How NuGet names a source it could not read (`Strings.resx` of NuGet.Protocol:
+#: `Log_FailedToReadServiceIndex`, `Log_FailedToRetrievePackage`), and how .NET says, on the line
+#: after it, that the source answered and refused.
+_A_FEED = re.compile(r"(?:service index for source |from remote source ')(https?://[^\s']+?)'?\.?"
+                     r"(?=\s|$)")
+_IT_REFUSED = re.compile(r"does not indicate success: (40[13])\b")
+#: A source the restore went on without: NuGet says it in the same sentence, as a warning (NU1801),
+#: and what failed the command is something else.
+_WENT_ON = re.compile(r"\bwarning(?:\s+NU\d+)?\s*:", re.IGNORECASE)
 
-    `on_stage(kind, text)` REPORTS WHILE IT HAPPENS, and it is not decoration. This command pulls
-    an image, installs a client's dependencies and runs their whole test suite — up to 1800s per
-    command — and until this existed it printed NOTHING until every station had finished. The
-    scene it is built for is a room of the client's developers watching their factory come up for
-    the first time; a terminal that sits blank for four minutes is indistinguishable from one that
-    has hung, and somebody reaches for Ctrl-C. `_in_box` streams the command's own output through
-    the same callback, so what the room sees is their build, live, not a spinner.
 
-    `None` keeps the old behaviour exactly, so every existing caller and every test is unchanged.
+def _unread_feeds(out: str) -> dict[str, str]:
+    """The package feeds that FAILED a restore, each with the status it refused with ("" when it
+    gave none). Without what a source's address may carry before its host."""
+    feeds: dict[str, str] = {}
+    last = ""
+    for line in (out or "").splitlines():
+        if _WENT_ON.search(line):
+            continue
+        if named := _A_FEED.search(line):
+            last = re.sub(r"//[^/@]*@", "//", named.group(1))
+            feeds.setdefault(last, "")
+        elif last and (refused := _IT_REFUSED.search(line)):
+            feeds[last] = refused.group(1)
+    return feeds
 
-      kind      meaning
-      ────────  ──────────────────────────────────────────────────────────────────────────
-      `start`   a station has begun; `text` names it
-      `line`    one line of output from inside the box
-      `done`    a station finished; `text` is its one-line result
-    """
-    def _say(kind: str, text: str) -> None:
-        """Never let the reporting break the proof — a screen is not a result."""
-        if on_stage is None:
-            return
-        try:
-            on_stage(kind, text)
-        except Exception:  # noqa: BLE001 — a broken renderer must not fail a good box
-            log.debug("the box-prove reporter raised on %s", kind, exc_info=True)
 
-    setup, validate = p.setup_commands(), p.validate_commands()
-    per_component = p.component_gate_commands()
-    proof = Proof(project=project, image=image, at=_now(),
-                  commands_hash=_hash_commands(setup, validate, per_component))
+def _feeds_said(feeds: dict[str, str]) -> tuple[str, str]:
+    """What happened with each feed, and what to do about it (#1289)."""
+    said = "; ".join(f"the feed {feed} refused the box ({status})" if status
+                     else f"the box could not read the feed {feed}"
+                     for feed, status in feeds.items())
+    remedy = []
+    if any(feeds.values()):
+        remedy.append("a feed that refuses wants a credential, and the box is handed none of this "
+                      "deployment's by itself: name one scoped to reading that feed in the "
+                      "project's `box.env`, or have `setup:` alone handed the machine's identity "
+                      "with `box.setup_identity_env`, and have `setup:` hand it to the tool "
+                      "(docs/setup/azure-devops.md)")
+    if not all(feeds.values()):
+        remedy.append("a feed the box could not read has to answer from the box's own network: "
+                      "check its address, the proxy, the DNS and the certificates there, or take "
+                      "the source out of the configuration when the build does not need it")
+    return said, "; ".join(remedy)
 
-    # EVERY STATION REPORTS, AND NOBODY HAS TO REMEMBER TO MAKE IT. Instrumenting the fourteen
-    # `findings.append` sites by hand would have worked today and rotted at the fifteenth: a new
-    # station would land silent, and silence is the failure this whole change is about. The list
-    # itself announces, so a station cannot be added without being visible.
-    class _Reporting(list):
-        def append(self, finding):  # type: ignore[override]
-            super().append(finding)
-            mark = getattr(finding, "mark", "ok" if getattr(finding, "ok", False) else "FAIL")
-            _say("done", f"{mark}  {getattr(finding, 'check', '?')}  "
-                         f"{getattr(finding, 'message', '')}")
 
-    proof.findings = _Reporting(proof.findings)
-
-    # ── how many bytes the project's documents would inline (#7) ─────────────────────────────────
-    #
-    # FIRST, so it is in the output even when a station below stops the proof — the size is a fact
-    # about the manifest and the checkout, not about whether the box works. ok=True but in one
-    # case: a note, never a refusal (#360 already refuses an undeliverable prompt by name at pass
-    # time). It says nothing when the checkout could not be read (`None`) rather than inventing a
-    # zero. The one failure is an `BEEVERFORGE_PROMPT_BUDGET` nobody can read (#364): every job
-    # would hold on it before a pass, so a proof that passed over it would be proving nothing.
-    from beeverforge.orchestrator.context import (
-        PromptBudgetError,
-        inlined_document_summary,
-        prompt_budget,
-    )
-
-    try:
-        prompt_budget()
-    except PromptBudgetError as exc:
-        proof.findings.append(Finding("documents", False, str(exc)))
-        measured = None
-    else:
-        measured = p.inlined_documents() if p.inlined_documents else None
-    if measured is not None:
-        per_role, note, fit = measured
-        message = inlined_document_summary(per_role, fit)
-        proof.findings.append(Finding(
-            "documents", True, message + (f"\n{note}" if note else "")))
-
-    def _run(command: str, *, label: str, timeout: int | None = None) -> tuple[int, str]:
-        """One command inside the box, streamed when there is somebody watching.
-
-        The fallback is EXPLICIT rather than a `TypeError` handler around a wider call: a probe
-        set that cannot stream is an ordinary, correct thing (every test double is one), and
-        catching the exception a wrong signature would raise is how a real defect gets to look
-        like a supported configuration.
-
-        `timeout` is given to GATES only, and only reaches a probe set that can take one
-        (`run_gate`); everything else keeps the box's own limit (#70)."""
-        _say("start", label)
-        watched = on_stage is not None and p.run_streaming is not None
-        if timeout is not None and p.run_gate is not None:
-            relay = (lambda line: _say("line", line)) if watched else None
-            return p.run_gate(command, timeout, relay)
-        if on_stage is not None and p.run_streaming is not None:
-            return p.run_streaming(command, lambda line: _say("line", line))
-        return p.run_in_box(command)
-
-    # ── the box that runs NO image (ADR-0049 D9) ────────────────────────────────────────────────
-    #
-    # THREE STATIONS BELOW ARE ABOUT AN IMAGE: pulling it, whether the harness toolbox can execute
-    # in it, and whether it meets the box contract. A worktree box has none — it runs the client's
-    # commands in a git worktree on this machine, with the harness the person installed — so those
-    # three prove nothing here and would fail for a reason this box does not have. What CAN be
-    # proven is everything that follows: the client's own `setup:` and `validate:`, and one real
-    # answer from the harness. The proof says which box it is about, and says out loud that it is
-    # the weaker of the two.
-    if not p.honours_image:
-        proof.image = ""
-        proof.digest = ""
-        proof.toolchain = (p.machine_stamp() or "").strip()
-        proof.findings.append(Finding(
-            "image", True,
-            f"this box runs no image — the proof is about THIS MACHINE"
-            f"{f' ({proof.toolchain})' if proof.toolchain else ''}. It is the weaker of the two: "
-            f"a container proof pins a toolchain everybody shares, and this one pins yours"))
-    else:
-        _say("start", f"pulling {image}")
-        digest = p.resolve_digest(image)
-        if not digest:
-            proof.findings.append(Finding(
-                "image", False,
-                f"the image {image!r} could not be pulled, so nothing below could be checked",
-                "check the reference and whether this deployment can authenticate to that "
-                "registry — "
-                "the pull happens on the WORKER's daemon, not on your machine, so a `docker "
-                "login` you "
-                "did locally does not carry",
-            ))
-            return proof  # everything after this would fail for one reason and say it six ways
-        proof.digest = digest
-        # Recorded beside the digest, never instead of it: this is what makes a REBUILD of the same
-        # image distinguishable from a CHANGE to it (see `Proof.toolchain` and `gate_reason`).
-        try:
-            proof.toolchain = (p.toolchain_stamp(image) or "").strip()
-        except Exception as exc:  # noqa: BLE001 — a stamp is an optimisation, never a reason to fail
-            log.info("could not read %s's toolchain line (%s) — the proof pins its digest alone",
-                     image, str(exc)[:120])
-        proof.findings.append(Finding("image", True, f"{image} → {digest[:19]}…"))
-
-        # ── can the toolbox even run in it ───────────────────────────────────────────────────────
-        stamp = p.toolbox_stamp()
-        variant = stamp.get("variant") or ""
-        proof.toolbox = variant
-        img_os, img_arch, img_libc = p.image_platform(image)
-        wanted = f"{img_os}-{img_arch}-{img_libc}"
-        if not variant:
-            proof.findings.append(Finding(
-                "toolbox", False,
-                "this worker has no harness toolbox, so the box would start with no agent CLI "
-                "in it",
-                "the toolbox is baked by the worker image's `toolbox` build stage and copied to "
-                "its "
-                "volume on boot — rebuild the worker, or check the boot log for why populate() "
-                "found "
-                "nothing",
-            ))
-        elif variant != wanted:
-            # NAME THE DIMENSION THAT DIFFERS. The first version of this templated the libc sentence
-            # onto every mismatch and produced "a glibc image cannot run glibc-linked binaries",
-            # which is nonsense and exactly the kind of remedy that sends somebody the wrong way.
-            proof.findings.append(Finding(
-                "toolbox", False,
-                f"the toolbox is built for {variant} and this image is {wanted} — the harness "
-                "binaries cannot execute in it",
-                _variant_remedy(variant, (img_os, img_arch, img_libc)),
-            ))
-        else:
-            harnesses = ", ".join(stamp.get("harnesses") or []) or "nothing"
-            # THE VERSIONS THE BOXES RUN (#246): what the toolbox copied, so a reader can tell a
-            # bumped harness from the old one without running anything in the box.
-            from beeverforge.runtime.toolbox import versions
-
-            recorded = versions(stamp) or "versions not recorded"
-            proof.findings.append(Finding("toolbox", True,
-                                          f"{variant} — {harnesses} ({recorded})"))
-
-        # ── the image contract ───────────────────────────────────────────────────────────────────
-        broken = p.contract(image)
-        if broken:
-            proof.findings.append(Finding(
-                "contract", False,
-                "the image cannot host a box: "
-                + "; ".join(f"{k} ({v})" for k, v in sorted(broken.items())),
-                "a box needs a POSIX shell at /bin/sh, a keep-alive, git, a writable HOME and a "
-                "writable /workspace. A distroless or scratch image has neither a shell nor a "
-                "keep-alive and cannot be used; for the rest, install the missing tool in your "
-                "image",
-            ))
-        else:
-            proof.findings.append(Finding("contract", True, "shell, git and a writable workspace"))
-
-        if proof.failures():
-            return proof  # running commands in a box that cannot host one proves nothing
-
-    # ── does the box actually START ─────────────────────────────────────────────────────────────
-    # Asked before anything is blamed on the client's commands. A leftover container from a crashed
-    # run reported itself as a failing `setup:`, with a remedy about private package feeds.
-    rc, out = p.run_in_box("true")
-    if rc != 0:
-        proof.findings.append(_box_did_not_start(p, out))
-        return proof
-    proof.findings.append(Finding("box", True, "the box starts and runs commands"))
-
-    # ── the client's own setup, then their own gates ────────────────────────────────────────────
+def _setup_station(setup: list[str], image: str, run: Callable[..., tuple[int, str]], *,
+                   honours_image: bool) -> Finding:
+    """The client's `setup:` in the box, up to the first command that fails. One station, asked by
+    the proof and by `restore`, so the two never say the same failure in two ways."""
     for cmd in setup:
-        rc, out = _run(cmd, label=f"setup: {cmd}")
-        if rc != 0:
+        rc, out = run(cmd, label=f"setup: {cmd}")
+        if rc == 0:
+            continue
+        said = f"`{cmd}` exited {rc}"
+        # A FEED BEFORE A MISSING BINARY: one that answers `404 (Not Found)` carries the words a
+        # shell says of a command it has not got
+        feeds = _unread_feeds(out) if rc != 127 else {}
+        if feeds:
+            what, remedy = _feeds_said(feeds)
+            said = f"{said}: {what}"
+        elif _cannot_run(rc, out):
             # A MISSING BINARY IS THE BOX'S BUSINESS, and its remedy is different in kind from
             # a command that ran and failed: the second is the client's build, the first is a
             # stack the image does not speak — and the platform cannot know the stack, so the
             # remedy has to name the choice instead of leaking the shell's "not found"
+            remedy = _missing_tool_remedy(cmd, image, out, honours_image=honours_image)
+        else:
             # ONE CAUSE WAS ASSERTED WHERE THREE ARE COMMON. This read "a private feed needing
             # credentials is the usual cause" for EVERY setup failure — and the pilot's failure
             # was a command that runs in a subdirectory of the client's own repository, whose
             # output says so in the tool's own words. A remedy that names the wrong cause with
             # confidence is worse than one that names the candidates (2026-08-14).
-            remedy = (_missing_tool_remedy(cmd, image, out, honours_image=p.honours_image)
-                      if _cannot_run(rc, out) else
-                      "this is your `setup:` running in your image, from the repository ROOT. "
+            remedy = ("this is your `setup:` running in your image, from the repository ROOT. "
                       "Three usual causes, and the output above says which: a command that "
                       "expects a different working directory (your CI may `cd` first — give it "
                       "the path, or declare that directory as a component); a file it needs "
                       "that is not in the repository; or a private feed needing credentials, "
                       "whose environment variables go in the registry's `box.env`")
-            proof.findings.append(Finding(
-                "setup", False, f"`{cmd}` exited {rc}\n{_tail(out)}", remedy))
-            return proof  # validating a broken environment stacks a second, misleading error
-    proof.findings.append(Finding("setup", True, f"{len(setup)} command(s)"))
+        return Finding("setup", False, f"{said}\n{_tail(out)}", remedy, brief=_in_brief(said, out))
+    return Finding("setup", True, f"{len(setup)} command(s)")
 
-    advisory = p.advisory_gates()
-    failed_gates: list[str] = []
-    advisory_gates_failed: list[str] = []
-    #: (command, output) — the OUTPUT rides along because the remedy reads the binary's name out
-    #: of it; carrying the command alone is what forced `_missing_tool_remedy` to guess.
-    cannot_run: list[tuple[str, str]] = []
-    #: BLOCKING gates the box stopped at their limit: they did not fail, they ran out of time
-    stopped: list[str] = []
-    # EACH GATE GETS THE LIMIT A JOB GIVES IT (#70): its `timeout_minutes`, else the job's own
-    # default — one formula, `gate_timeout`, shared with `machine`. A name the probe set did not
-    # declare a gate for keeps the box's limit, as an older probe set always did.
-    from beeverforge.orchestrator.base_red import gate_key
-    from beeverforge.orchestrator.machine import _VALIDATION_TIMEOUT
 
-    gates = p.validation_gates()
-    #: THE RED SET IS KNOWN ONLY WHEN EVERY GATE RAN TO THE END AND NAMED EVERY TEST IT FAILED
-    #: (#1144): a gate stopped at its limit, one the box cannot run, or one whose output names
-    #: fewer tests than it counts says nothing about which tests are red, and a guess stored as a
-    #: fact would be read as one by every card on this commit.
-    #: ONLY A BLOCKING GATE DECIDES (as `_failing_gates` does for a card): an advisory gate that
-    #: fails without naming tests (mypy, a scanner) says nothing about the tests a card will be
-    #: compared on, and must not stop the blocking gates' sets being kept.
-    red: dict[str, list[str]] = {}
-    red_known = True
-    for name, cmd in sorted(validate.items()):
-        limit = gate_timeout(gates[name], _VALIDATION_TIMEOUT) if name in gates else None
-        rc, out = _run(cmd, label=f"{name}: {cmd}", timeout=limit)
-        blocking = name not in advisory  # an advisory gate never decides, run or not
-        if rc == 0:
-            if blocking:
-                red[gate_key(name, cmd)] = []
-            continue
-        named = _failing_test_ids(out) if not (timed_out(rc, out) or _cannot_run(rc, out)) else ()
-        if blocking:
-            if named:
-                red[gate_key(name, cmd)] = list(named)
-            else:
-                red_known = False
-        line = f"{name}: `{cmd}` exited {rc}\n{_tail(out)}"
-        if _cannot_run(rc, out) and not timed_out(rc, out):
-            # #690: SAID AS WHAT IT IS. A gate whose command is not in the box did not fail, it did
-            # not run — the scanner's own verdict was never read, so "FAIL … exited 127" blamed the
-            # wrong party. The name is the one the shell said, as the remedy below reads it.
-            missing = _missing_binary(out) or (cmd.split() or ["?"])[0]
-            line = (f"{name}: could not run: {missing} is not in the box; install it in the box "
-                    f"or remove the gate\n{_tail(out)}")
-        if timed_out(rc, out):
-            # THE LIMIT IS NAMED IN THE LINE, because the box writes it at the HEAD of the output
-            # and `_tail` keeps the end: a long suite stopped at its limit read as a plain
-            # `exited 124` (review of #434). A gate no declaration covers has no setting to raise.
-            stopped_at = limit if limit is not None else _killed_after(out)
-            raise_it = (f"raise validate.{name}.timeout_minutes" if limit is not None else
-                        "no gate is declared for it, so it ran with the box's own limit")
-            line = (f"{name}: `{cmd}` was stopped at its limit of {stopped_at}s "
-                    f"(exit {rc}); {raise_it}\n{_tail(out)}")
-        # A COMMAND THE BOX CANNOT EXECUTE IS NOT ADVISORY, whatever the project declared. The
-        # flag says "a finding here should not stop the work"; it cannot say "this image has the
-        # tool" when the shell just said it does not. That is the same asymmetry the per-component
-        # station below draws, and it is what keeps `advisory: true` from becoming a way to prove
-        # a box that cannot run its own gates. Since #690 the failure SAYS so (`could not run`,
-        # with its remedy), and the scaffold writes no gate the shipped box cannot run.
-        if name in advisory and not _cannot_run(rc, out):
-            advisory_gates_failed.append(line)
-            continue
-        failed_gates.append(line)
-        if timed_out(rc, out):
-            # counted only HERE, among the blocking failures: an advisory gate that ran out of
-            # time is the advisory finding's, not a reason to re-word the blocking one's remedy
-            stopped.append(name)
-        if _cannot_run(rc, out):
-            cannot_run.append((cmd, out))
-    if red_known and validate:
-        _record_the_red_set(proof, p, red)
-    if advisory_gates_failed:
-        # RECORDED BEFORE THE BLOCKING ONES, so a proof that stops below still carries it. This is
-        # the half of #11 that answers "a proof that ignores a red gate proves less": it is not
-        # ignored, it is reported — it simply does not authorise a halt.
-        proof.findings.append(Finding(
-            "validate", False, "\n".join(advisory_gates_failed),
-            "declared `advisory: true`, so this does NOT hold pickup and does NOT block a merge — "
-            "it is debt this project has chosen to carry visibly. Fix it or drop the gate; leaving "
-            "it is a decision, not an oversight",
-            advisory=True))
-    if failed_gates:
-        remedy = ("these are YOUR gates, on untouched `main`, inside the box. Failing here "
-                  "means the box cannot reproduce your build — fix that before a ticket does "
-                  "it for you")
-        # A GATE THAT RAN OUT OF TIME IS NOT A BUILD THE BOX CANNOT REPRODUCE, and the generic
-        # remedy sent the reader looking for a broken build that was never there.
-        timeout_remedy = ("a gate stopped at its limit did not fail, it ran out of time; if it "
-                          "passes in your CI given longer, give that gate a longer "
-                          "`timeout_minutes` under `validate:` — a job gives the gate the same "
-                          "limit")
-        if stopped and len(stopped) == len(failed_gates):
-            remedy = timeout_remedy
-        elif stopped:
-            remedy = f"{remedy}. And {timeout_remedy}"
-        if cannot_run:
-            remedy = _missing_tool_remedy(cannot_run[0][0], image, cannot_run[0][1],
-                                          honours_image=p.honours_image)
-        proof.findings.append(Finding(
-            "validate", False, "\n".join(failed_gates), remedy))
-        return proof
-    # THE COUNT SAYS WHAT WAS ACTUALLY GREEN, never the total. Reporting "12 gate(s) green" when
-    # one of them failed advisorily is the sentence a reader trusts and should not.
-    green = len(validate) - len(advisory_gates_failed)
-    proof.findings.append(Finding(
-        "validate", True, f"{green} gate(s) green on untouched main"
-        + (f"; {len(advisory_gates_failed)} advisory gate(s) failed and did not hold it"
-           if advisory_gates_failed else "")))
+def _setup_with_its_credential(p: Probes, setup: list[str], image: str,
+                               run: Callable[..., tuple[int, str]]) -> list[Finding]:
+    """The setup station INSIDE WHAT A JOB'S `setup:` RUNS INSIDE (#570): the credential the project
+    turned on, if any, is handed to these commands alone and shown to be gone before anything else
+    runs in the box. Asked by the proof and by `restore`, so neither answers for a `setup:` the job
+    would run another way."""
+    ran: Finding | None = None
+    try:
+        with p.setup_credential() if setup else nullcontext("") as handed:
+            ran = _setup_station(setup, image, run, honours_image=p.honours_image)
+    except (StillHeld, CredentialUnavailable) as exc:
+        held = Finding(
+            "setup credential", False, str(exc),
+            "a job stops here too, before its agent starts. The finding says what `setup:` has to "
+            "remove or end; for an identity that does not answer, see the forge line of "
+            "`beeverforge doctor`")
+        return [held] if ran is None or ran.ok else [held, ran]
+    if not handed:
+        return [ran]
+    return [Finding("setup credential", True, f"`setup:` was handed a token minted from this "
+                    f"machine's identity as `${handed}`, and nothing in the box was found to hold "
+                    f"it afterwards"), ran]
 
-    # ── the gates a DIFF would reach, which untouched main never does (C-35) ────────────────────
-    #
-    # EXECUTABILITY ONLY, and the asymmetry is deliberate. A per-component gate can be legitimately
-    # non-green on untouched main — `pytest -q services/api` exits 5 when that component has no
-    # tests yet — and this proof is a PRECONDITION OF PICKUP, so demanding green here would stop a
-    # working deployment from picking up any work at all. What is never legitimate is a command the
-    # box cannot execute: that is a tool the project declared and the image does not have, and it
-    # is the exact failure this check was written for.
-    missing = []
-    for label, cmd in sorted(per_component.items()):
-        rc, out = _run(cmd, label=f"{label}: {cmd}")
-        if _cannot_run(rc, out):
-            missing.append(f"{label}: `{cmd}` exited {rc}\n{_tail(out)}")
-    if missing:
-        proof.findings.append(Finding(
-            "component gates", False, "\n".join(missing),
-            "these gates run the moment a diff reaches that component — they never run on "
-            "untouched main, so nothing had ever checked the tools existed. Install them in "
-            "`setup:` (a `stack:` opts the component into that stack's preset gates, tools "
-            "included) or drop the gate from the component",
-        ))
-        return proof
-    proof.findings.append(Finding(
-        "component gates", True,
-        f"{len(per_component)} per-component gate(s) can run in this box"
-        if per_component else "none declared beyond the repo-wide gates"))
 
+#: The checks a harness-only re-check runs (and keeps old results for the rest).
+_HARNESS_CHECKS = frozenset({"harness", "harness auth", "harness answer", "network"})
+
+
+def harness_version(stamp: object) -> str:
+    """The toolbox's recorded harness package versions, or "" when none can be read."""
+    from beeverforge.runtime.toolbox import versions
+
+    return versions(stamp) if isinstance(stamp, dict) else ""
+
+
+def _one_harness_line(text: str) -> str:
+    """A harness version line made one line for a log/hold sentence; never empty."""
+    return " · ".join((text or "").splitlines()) or "unreadable"
+
+
+def recheck_harness(proof: Proof, p: Probes, *, at: str | None = None) -> Proof | None:
+    """Re-run ONLY the harness stations of a proof (`harness`, `harness auth`, `harness answer`,
+    `network`) after a harness-only change (#497), preserving every finding the box, setup,
+    validate and component-gate stations recorded.
+
+    Returns the refreshed proof (ok=True when every harness station passes; ok=False carrying the
+    failing station's finding and remedy when one fails), or None when the re-check cannot run —
+    the box cannot start or a probe it needs cannot be read. None is never a fabricated pass."""
+    try:
+        if p.box_start_error() or p.box_start_exception() is not None:
+            return None
+    except Exception as exc:  # noqa: BLE001 — cannot say is not a pass
+        log.info("could not ask whether the box for the harness re-check starts (%s)",
+                 str(exc)[:120])
+        return None
+    try:
+        new_harness = (harness_version(p.toolbox_stamp()) if proof.image
+                       else (p.machine_stamp() or "").strip())
+    except Exception as exc:  # noqa: BLE001 — unreadable harness version is not a verdict
+        log.info("could not read the harness version while re-checking %s (%s)",
+                 proof.project, str(exc)[:120])
+        return None
+    if not new_harness:
+        return None
+    updated = Proof(**{f.name: getattr(proof, f.name) for f in fields(Proof)})
+    kept = [f for f in (proof.findings or []) if f.check not in _HARNESS_CHECKS]
+    updated.findings = kept
+    try:
+        route = _harness_and_auth_findings(updated, p)
+        _network_finding(updated, p, route)
+    except Exception as exc:  # noqa: BLE001 — a probe that failed to run did not pass
+        log.info("the harness re-check of %s could not run (%s) — leaving today's answer",
+                 proof.project, str(exc)[:160])
+        return None
+    started = any(f.check == "harness" and not f.ok
+                  and "the box could not be started" in f.message
+                  for f in updated.findings if f not in kept)
+    if started:
+        return None
+    updated.ok = not updated.failures()
+    updated.at = at or _now()
+    old_harness = proof.harness if proof.image else proof.toolchain
+    if proof.image:
+        updated.harness = new_harness
+    else:
+        updated.toolchain = new_harness
+        updated.harness = new_harness
+    if updated.ok:
+        log.info("the harness of %s changed (%s → %s) — only its stations were re-checked and "
+                 "passed", proof.project, _one_harness_line(old_harness),
+                 _one_harness_line(new_harness))
+    return updated
+
+
+def _harness_and_auth_findings(proof: Proof, p: Probes):
+    """Append the `harness`, `harness auth` and `harness answer` findings; return the route."""
     # ── the harness: present, and reachable ─────────────────────────────────────────────────────
     name = p.harness_name()
     rc, out = p.run_in_box(f"{name} --version")
@@ -1255,6 +1092,425 @@ def prove(project: str, image: str, p: Probes, *,
                  "and everything else here was proven"),
                 advisory=True))
 
+    return route
+
+
+def _network_finding(proof: Proof, p: Probes, route) -> None:
+    """Append the `network` finding for `route`."""
+    # ── and can the box REACH it ─────────────────────────────────────────────────────────────────
+    if not route.endpoint:
+        # An honest gap, said out loud rather than probed against a guessed host: a wrong guess
+        # here REFUSES pickup for a deployment that works, which is the same damage as the bug
+        # this replaced, wearing a helmet.
+        proof.findings.append(Finding(
+            "network", True,
+            f"not proven — no endpoint known for the {route.name} route"
+            + (f" ({', '.join(route.unresolved)} is unset)" if route.unresolved else ""),
+        ))
+    else:
+        reachable, detail = p.harness_reachable()
+        if not reachable:
+            proof.findings.append(Finding(
+                "network", False,
+                f"the {route.name} endpoint {route.endpoint} is not reachable from inside the "
+                f"box: {detail}",
+                "`--version` opens no connection, so a proxy, an intercepting CA or an egress "
+                "policy passes a smoke test and kills the first real agent call. Set the box's "
+                "network (`box.network`) and make sure your image trusts your CA",
+            ))
+        else:
+            # SAY WHAT IT WAS PROVEN WITH. "api.anthropic.com answers" reads as "the agent can
+            # talk to the API", and it is not that claim: the probe is `curl`, on the system trust
+            # store, and the harness is a different runtime with a different one. On the
+            # deployment where #122 shipped this line was green while no agent call could
+            # complete, and three people read it as proof that the network was fine.
+            proof.findings.append(Finding(
+                "network", True,
+                f"{route.endpoint} answers ({route.name}) — to curl, from inside the box; the "
+                f"harness has its own runtime and is not proven to connect by this"))
+
+
+def prove(project: str, image: str, p: Probes, *,
+          on_stage: Callable[[str, str], None] | None = None) -> Proof:
+    """Prove this box can build and test this project. No agent is given work: the harness is
+    asked one read-only, one-word question (the `harness answer` station), the worker's own copy of
+    it is asked the same (`judging harness`), and nothing else here reaches a model.
+
+    `on_stage(kind, text)` REPORTS WHILE IT HAPPENS, and it is not decoration. This command pulls
+    an image, installs a client's dependencies and runs their whole test suite — up to 1800s per
+    command — and until this existed it printed NOTHING until every station had finished. The
+    scene it is built for is a room of the client's developers watching their factory come up for
+    the first time; a terminal that sits blank for four minutes is indistinguishable from one that
+    has hung, and somebody reaches for Ctrl-C. `_in_box` streams the command's own output through
+    the same callback, so what the room sees is their build, live, not a spinner.
+
+    `None` keeps the old behaviour exactly, so every existing caller and every test is unchanged.
+
+      kind      meaning
+      ────────  ──────────────────────────────────────────────────────────────────────────
+      `start`   a station has begun; `text` names it
+      `line`    one line of output from inside the box
+      `done`    a station finished; `text` is its one-line result
+    """
+    def _say(kind: str, text: str) -> None:
+        """Never let the reporting break the proof — a screen is not a result."""
+        if on_stage is None:
+            return
+        try:
+            on_stage(kind, text)
+        except Exception:  # noqa: BLE001 — a broken renderer must not fail a good box
+            log.debug("the box-prove reporter raised on %s", kind, exc_info=True)
+
+    setup, validate = p.setup_commands(), p.validate_commands()
+    per_component = p.component_gate_commands()
+    proof = Proof(project=project, image=image, at=_now(),
+                  commands_hash=_hash_commands(setup, validate, per_component))
+
+    # EVERY STATION REPORTS, AND NOBODY HAS TO REMEMBER TO MAKE IT. Instrumenting the fourteen
+    # `findings.append` sites by hand would have worked today and rotted at the fifteenth: a new
+    # station would land silent, and silence is the failure this whole change is about. The list
+    # itself announces, so a station cannot be added without being visible.
+    class _Reporting(list):
+        def append(self, finding):  # type: ignore[override]
+            super().append(finding)
+            mark = getattr(finding, "mark", "ok" if getattr(finding, "ok", False) else "FAIL")
+            _say("done", f"{mark}  {getattr(finding, 'check', '?')}  "
+                         f"{getattr(finding, 'message', '')}")
+
+    proof.findings = _Reporting(proof.findings)
+
+    # ── how many bytes the project's documents would inline (#7) ─────────────────────────────────
+    #
+    # FIRST, so it is in the output even when a station below stops the proof — the size is a fact
+    # about the manifest and the checkout, not about whether the box works. ok=True but in one
+    # case: a note, never a refusal (#360 already refuses an undeliverable prompt by name at pass
+    # time). It says nothing when the checkout could not be read (`None`) rather than inventing a
+    # zero. The one failure is an `BEEVERFORGE_PROMPT_BUDGET` nobody can read (#364): every job
+    # would hold on it before a pass, so a proof that passed over it would be proving nothing.
+    from beeverforge.orchestrator.context import (
+        PromptBudgetError,
+        inlined_document_summary,
+        prompt_budget,
+    )
+
+    try:
+        prompt_budget()
+    except PromptBudgetError as exc:
+        proof.findings.append(Finding("documents", False, str(exc)))
+        measured = None
+    else:
+        measured = p.inlined_documents() if p.inlined_documents else None
+    if measured is not None:
+        per_role, note, fit = measured
+        message = inlined_document_summary(per_role, fit)
+        proof.findings.append(Finding(
+            "documents", True, message + (f"\n{note}" if note else "")))
+
+    def _run(command: str, *, label: str, timeout: int | None = None) -> tuple[int, str]:
+        """One command inside the box, streamed when there is somebody watching.
+
+        The fallback is EXPLICIT rather than a `TypeError` handler around a wider call: a probe
+        set that cannot stream is an ordinary, correct thing (every test double is one), and
+        catching the exception a wrong signature would raise is how a real defect gets to look
+        like a supported configuration.
+
+        `timeout` is given to GATES only, and only reaches a probe set that can take one
+        (`run_gate`); everything else keeps the box's own limit (#70)."""
+        _say("start", label)
+        watched = on_stage is not None and p.run_streaming is not None
+        if timeout is not None and p.run_gate is not None:
+            relay = (lambda line: _say("line", line)) if watched else None
+            return p.run_gate(command, timeout, relay)
+        if on_stage is not None and p.run_streaming is not None:
+            return p.run_streaming(command, lambda line: _say("line", line))
+        return p.run_in_box(command)
+
+    # ── the box that runs NO image (ADR-0049 D9) ────────────────────────────────────────────────
+    #
+    # THREE STATIONS BELOW ARE ABOUT AN IMAGE: pulling it, whether the harness toolbox can execute
+    # in it, and whether it meets the box contract. A worktree box has none — it runs the client's
+    # commands in a git worktree on this machine, with the harness the person installed — so those
+    # three prove nothing here and would fail for a reason this box does not have. What CAN be
+    # proven is everything that follows: the client's own `setup:` and `validate:`, and one real
+    # answer from the harness. The proof says which box it is about, and says out loud that it is
+    # the weaker of the two.
+    if not p.honours_image:
+        proof.image = ""
+        proof.digest = ""
+        proof.toolchain = (p.machine_stamp() or "").strip()
+        proof.harness = proof.toolchain
+        proof.findings.append(Finding(
+            "image", True,
+            f"this box runs no image — the proof is about THIS MACHINE"
+            f"{f' ({proof.toolchain})' if proof.toolchain else ''}. It is the weaker of the two: "
+            f"a container proof pins a toolchain everybody shares, and this one pins yours"))
+    else:
+        _say("start", f"pulling {image}")
+        digest = p.resolve_digest(image)
+        if not digest:
+            proof.findings.append(Finding(
+                "image", False,
+                f"the image {image!r} could not be pulled, so nothing below could be checked",
+                "check the reference and whether this deployment can authenticate to that "
+                "registry — "
+                "the pull happens on the WORKER's daemon, not on your machine, so a `docker "
+                "login` you "
+                "did locally does not carry",
+            ))
+            return proof  # everything after this would fail for one reason and say it six ways
+        proof.digest = digest
+        # Recorded beside the digest, never instead of it: this is what makes a REBUILD of the same
+        # image distinguishable from a CHANGE to it (see `Proof.toolchain` and `gate_reason`).
+        try:
+            proof.toolchain = (p.toolchain_stamp(image) or "").strip()
+        except Exception as exc:  # noqa: BLE001 — a stamp is an optimisation, never a reason to fail
+            log.info("could not read %s's toolchain line (%s) — the proof pins its digest alone",
+                     image, str(exc)[:120])
+        proof.findings.append(Finding("image", True, f"{image} → {digest[:19]}…"))
+
+        # ── can the toolbox even run in it ───────────────────────────────────────────────────────
+        stamp = p.toolbox_stamp()
+        proof.harness = harness_version(stamp)
+        variant = stamp.get("variant") or ""
+        proof.toolbox = variant
+        img_os, img_arch, img_libc = p.image_platform(image)
+        wanted = f"{img_os}-{img_arch}-{img_libc}"
+        if not variant:
+            proof.findings.append(Finding(
+                "toolbox", False,
+                "this worker has no harness toolbox, so the box would start with no agent CLI "
+                "in it",
+                "the toolbox is baked by the worker image's `toolbox` build stage and copied to "
+                "its "
+                "volume on boot — rebuild the worker, or check the boot log for why populate() "
+                "found "
+                "nothing",
+            ))
+        elif variant != wanted:
+            # NAME THE DIMENSION THAT DIFFERS. The first version of this templated the libc sentence
+            # onto every mismatch and produced "a glibc image cannot run glibc-linked binaries",
+            # which is nonsense and exactly the kind of remedy that sends somebody the wrong way.
+            proof.findings.append(Finding(
+                "toolbox", False,
+                f"the toolbox is built for {variant} and this image is {wanted} — the harness "
+                "binaries cannot execute in it",
+                _variant_remedy(variant, (img_os, img_arch, img_libc)),
+            ))
+        else:
+            harnesses = ", ".join(stamp.get("harnesses") or []) or "nothing"
+            # THE VERSIONS THE BOXES RUN (#246): what the toolbox copied, so a reader can tell a
+            # bumped harness from the old one without running anything in the box.
+            from beeverforge.runtime.toolbox import versions
+
+            recorded = versions(stamp) or "versions not recorded"
+            proof.findings.append(Finding("toolbox", True,
+                                          f"{variant} — {harnesses} ({recorded})"))
+
+        # ── the image contract ───────────────────────────────────────────────────────────────────
+        broken = p.contract(image)
+        if broken:
+            proof.findings.append(Finding(
+                "contract", False,
+                "the image cannot host a box: "
+                + "; ".join(f"{k} ({v})" for k, v in sorted(broken.items())),
+                "a box needs a POSIX shell at /bin/sh, a keep-alive, git, a writable HOME and a "
+                "writable /workspace. A distroless or scratch image has neither a shell nor a "
+                "keep-alive and cannot be used; for the rest, install the missing tool in your "
+                "image",
+            ))
+        else:
+            proof.findings.append(Finding("contract", True, "shell, git and a writable workspace"))
+
+        if proof.failures():
+            return proof  # running commands in a box that cannot host one proves nothing
+
+    # ── does the box actually START ─────────────────────────────────────────────────────────────
+    # Asked before anything is blamed on the client's commands. A leftover container from a crashed
+    # run reported itself as a failing `setup:`, with a remedy about private package feeds.
+    rc, out = p.run_in_box("true")
+    if rc != 0:
+        proof.findings.append(_box_did_not_start(p, out))
+        return proof
+    proof.findings.append(Finding("box", True, "the box starts and runs commands"))
+
+    # ── the client's own setup, then their own gates ────────────────────────────────────────────
+    ran = _setup_with_its_credential(p, setup, image, _run)
+    for finding in ran:  # one at a time: only `append` announces (`_Reporting`)
+        proof.findings.append(finding)
+    if not all(f.ok for f in ran):
+        return proof  # validating a broken environment stacks a second, misleading error
+
+    advisory = p.advisory_gates()
+    failed_gates: list[str] = []
+    advisory_gates_failed: list[str] = []
+    #: (command, output) — the OUTPUT rides along because the remedy reads the binary's name out
+    #: of it; carrying the command alone is what forced `_missing_tool_remedy` to guess.
+    cannot_run: list[tuple[str, str]] = []
+    #: BLOCKING gates the box stopped at their limit: they did not fail, they ran out of time
+    stopped: list[str] = []
+    briefs: dict[str, str] = {}  # each line above, with its output said in brief
+    # EACH GATE GETS THE LIMIT A JOB GIVES IT (#70): its `timeout_minutes`, else the job's own
+    # default — one formula, `gate_timeout`, shared with `machine`. A name the probe set did not
+    # declare a gate for keeps the box's limit, as an older probe set always did.
+    from beeverforge.orchestrator.base_red import gate_key
+    from beeverforge.orchestrator.machine import _VALIDATION_TIMEOUT
+
+    gates = p.validation_gates()
+    #: THE RED SET IS KNOWN ONLY WHEN EVERY GATE RAN TO THE END AND NAMED EVERY TEST IT FAILED
+    #: (#1144): a gate stopped at its limit, one the box cannot run, or one whose output names
+    #: fewer tests than it counts says nothing about which tests are red, and a guess stored as a
+    #: fact would be read as one by every card on this commit.
+    #: ONLY A BLOCKING GATE DECIDES (as `_failing_gates` does for a card): an advisory gate that
+    #: fails without naming tests (mypy, a scanner) says nothing about the tests a card will be
+    #: compared on, and must not stop the blocking gates' sets being kept.
+    red: dict[str, list[str]] = {}
+    red_known = True
+    for name, cmd in sorted(validate.items()):
+        limit = gate_timeout(gates[name], _VALIDATION_TIMEOUT) if name in gates else None
+        rc, out = _run(cmd, label=f"{name}: {cmd}", timeout=limit)
+        blocking = name not in advisory  # an advisory gate never decides, run or not
+        if rc == 0:
+            if blocking:
+                red[gate_key(name, cmd)] = []
+            continue
+        named = _failing_test_ids(out) if not (timed_out(rc, out) or _cannot_run(rc, out)) else ()
+        if blocking:
+            if named:
+                red[gate_key(name, cmd)] = list(named)
+            else:
+                red_known = False
+        line = f"{name}: `{cmd}` exited {rc}\n{_tail(out)}"
+        if _cannot_run(rc, out) and not timed_out(rc, out):
+            # #690: SAID AS WHAT IT IS. A gate whose command is not in the box did not fail, it did
+            # not run — the scanner's own verdict was never read, so "FAIL … exited 127" blamed the
+            # wrong party. The name is the one the shell said, as the remedy below reads it.
+            missing = _missing_binary(out) or (cmd.split() or ["?"])[0]
+            line = (f"{name}: could not run: {missing} is not in the box; install it in the box "
+                    f"or remove the gate\n{_tail(out)}")
+        if timed_out(rc, out):
+            # THE LIMIT IS NAMED IN THE LINE, because the box writes it at the HEAD of the output
+            # and `_tail` keeps the end: a long suite stopped at its limit read as a plain
+            # `exited 124` (review of #434). A gate no declaration covers has no setting to raise.
+            stopped_at = limit if limit is not None else _killed_after(out)
+            raise_it = (f"raise validate.{name}.timeout_minutes" if limit is not None else
+                        "no gate is declared for it, so it ran with the box's own limit")
+            line = (f"{name}: `{cmd}` was stopped at its limit of {stopped_at}s "
+                    f"(exit {rc}); {raise_it}\n{_tail(out)}")
+        briefs[line] = _in_brief(line, out)
+        # A COMMAND THE BOX CANNOT EXECUTE IS NOT ADVISORY, whatever the project declared. The
+        # flag says "a finding here should not stop the work"; it cannot say "this image has the
+        # tool" when the shell just said it does not. That is the same asymmetry the per-component
+        # station below draws, and it is what keeps `advisory: true` from becoming a way to prove
+        # a box that cannot run its own gates. Since #690 the failure SAYS so (`could not run`,
+        # with its remedy), and the scaffold writes no gate the shipped box cannot run.
+        if name in advisory and not _cannot_run(rc, out):
+            advisory_gates_failed.append(line)
+            continue
+        failed_gates.append(line)
+        if timed_out(rc, out):
+            # counted only HERE, among the blocking failures: an advisory gate that ran out of
+            # time is the advisory finding's, not a reason to re-word the blocking one's remedy
+            stopped.append(name)
+        if _cannot_run(rc, out):
+            cannot_run.append((cmd, out))
+    if red_known and validate:
+        _record_the_red_set(proof, p, red)
+    if advisory_gates_failed:
+        # RECORDED BEFORE THE BLOCKING ONES, so a proof that stops below still carries it. This is
+        # the half of #11 that answers "a proof that ignores a red gate proves less": it is not
+        # ignored, it is reported — it simply does not authorise a halt.
+        proof.findings.append(Finding(
+            "validate", False, "\n".join(advisory_gates_failed),
+            "declared `advisory: true`, so this does NOT hold pickup and does NOT block a merge — "
+            "it is debt this project has chosen to carry visibly. Fix it or drop the gate; leaving "
+            "it is a decision, not an oversight",
+            advisory=True, brief="\n".join(briefs[said] for said in advisory_gates_failed)))
+    if failed_gates:
+        remedy = ("these are YOUR gates, on untouched `main`, inside the box. Failing here "
+                  "means the box cannot reproduce your build — fix that before a ticket does "
+                  "it for you")
+        # A GATE THAT RAN OUT OF TIME IS NOT A BUILD THE BOX CANNOT REPRODUCE, and the generic
+        # remedy sent the reader looking for a broken build that was never there.
+        timeout_remedy = ("a gate stopped at its limit did not fail, it ran out of time; if it "
+                          "passes in your CI given longer, give that gate a longer "
+                          "`timeout_minutes` under `validate:` — a job gives the gate the same "
+                          "limit")
+        if stopped and len(stopped) == len(failed_gates):
+            remedy = timeout_remedy
+        elif stopped:
+            remedy = f"{remedy}. And {timeout_remedy}"
+        if cannot_run:
+            remedy = _missing_tool_remedy(cannot_run[0][0], image, cannot_run[0][1],
+                                          honours_image=p.honours_image)
+        proof.findings.append(Finding(
+            "validate", False, "\n".join(failed_gates), remedy,
+            brief="\n".join(briefs[said] for said in failed_gates)))
+        return proof
+    # THE COUNT SAYS WHAT WAS ACTUALLY GREEN, never the total. Reporting "12 gate(s) green" when
+    # one of them failed advisorily is the sentence a reader trusts and should not.
+    green = len(validate) - len(advisory_gates_failed)
+    proof.findings.append(Finding(
+        "validate", True, f"{green} gate(s) green on untouched main"
+        + (f"; {len(advisory_gates_failed)} advisory gate(s) failed and did not hold it"
+           if advisory_gates_failed else "")))
+
+    # ── the gates a DIFF would reach, which untouched main never does (C-35) ────────────────────
+    #
+    # EXECUTABILITY ONLY, and the asymmetry is deliberate. A per-component gate can be legitimately
+    # non-green on untouched main — `pytest -q services/api` exits 5 when that component has no
+    # tests yet — and this proof is a PRECONDITION OF PICKUP, so demanding green here would stop a
+    # working deployment from picking up any work at all. What is never legitimate is a command the
+    # box cannot execute: that is a tool the project declared and the image does not have, and it
+    # is the exact failure this check was written for.
+    missing = []
+    for label, cmd in sorted(per_component.items()):
+        rc, out = _run(cmd, label=f"{label}: {cmd}")
+        if _cannot_run(rc, out):
+            missing.append(f"{label}: `{cmd}` exited {rc}\n{_tail(out)}")
+            briefs[missing[-1]] = _in_brief(missing[-1], out)
+    if missing:
+        proof.findings.append(Finding(
+            "component gates", False, "\n".join(missing),
+            "these gates run the moment a diff reaches that component — they never run on "
+            "untouched main, so nothing had ever checked the tools existed. Install them in "
+            "`setup:` (a `stack:` opts the component into that stack's preset gates, tools "
+            "included) or drop the gate from the component",
+            brief="\n".join(briefs[said] for said in missing),
+        ))
+        return proof
+    proof.findings.append(Finding(
+        "component gates", True,
+        f"{len(per_component)} per-component gate(s) can run in this box"
+        if per_component else "none declared beyond the repo-wide gates"))
+
+    route = _harness_and_auth_findings(proof, p)
+
+    # ── and the OTHER copy: the one the judging passes run, on the worker ─────────────────────────
+    #
+    # THE BOX'S HARNESS IS NOT THE SIZER'S (#247). Everything above is about the copy a job is
+    # given; the pre-flight sizes a card on the worker's own. Measured 2026-10-23: the proof passed,
+    # the worker's copy was too old for the model, and 23 of 23 cards went unsized.
+    #
+    # ADVISORY, WHATEVER IT SAID. A pickup is held by what a job needs, and the box just proved it
+    # can build and test. Where the sizer cannot run, the door before the lane already decides
+    # whether a card waits or starts unsized; holding every card here too would stop a deployment
+    # that works today, for a pass no job makes.
+    for asked in (p.judging_harnesses() if p.judging_harnesses is not None else []):
+        who = f"{asked.where}, which the worker runs for: {', '.join(asked.roles)}"
+        if asked.answered:
+            proof.findings.append(Finding("judging harness", True, f"{who} — answered"))
+            continue
+        proof.findings.append(Finding(
+            "judging harness", False, f"{who} — did not answer: {_tail(asked.detail)}",
+            ("wait for the window to reset and re-run this if you want the answer; those passes "
+             "pause on the same limit until then"
+             if asked.cause == "rate_limit" else
+             "this is the worker's own copy of the CLI, not the one the box runs: update it or "
+             "sign it in on the worker, or give the role a model it can run (`beeverforge project "
+             "set-model <project> <model> --role <role>`). Until it answers, those passes fail the "
+             "same way: the tech lead's is the one that sizes a card"),
+            advisory=True))
+
     # ── the trust store the harness will actually load ───────────────────────────────────────────
     #
     # THE ONE THAT SHIPPED. `v0.2.0` set `NODE_EXTRA_CA_CERTS` to a file the build created EMPTY,
@@ -1298,37 +1554,7 @@ def prove(project: str, image: str, p: Probes, *,
         for n in unknown:
             log.info("could not count the certificates in %s inside the box", n)
 
-    # ── and can the box REACH it ─────────────────────────────────────────────────────────────────
-    if not route.endpoint:
-        # An honest gap, said out loud rather than probed against a guessed host: a wrong guess
-        # here REFUSES pickup for a deployment that works, which is the same damage as the bug
-        # this replaced, wearing a helmet.
-        proof.findings.append(Finding(
-            "network", True,
-            f"not proven — no endpoint known for the {route.name} route"
-            + (f" ({', '.join(route.unresolved)} is unset)" if route.unresolved else ""),
-        ))
-    else:
-        reachable, detail = p.harness_reachable()
-        if not reachable:
-            proof.findings.append(Finding(
-                "network", False,
-                f"the {route.name} endpoint {route.endpoint} is not reachable from inside the "
-                f"box: {detail}",
-                "`--version` opens no connection, so a proxy, an intercepting CA or an egress "
-                "policy passes a smoke test and kills the first real agent call. Set the box's "
-                "network (`box.network`) and make sure your image trusts your CA",
-            ))
-        else:
-            # SAY WHAT IT WAS PROVEN WITH. "api.anthropic.com answers" reads as "the agent can
-            # talk to the API", and it is not that claim: the probe is `curl`, on the system trust
-            # store, and the harness is a different runtime with a different one. On the
-            # deployment where #122 shipped this line was green while no agent call could
-            # complete, and three people read it as proof that the network was fine.
-            proof.findings.append(Finding(
-                "network", True,
-                f"{route.endpoint} answers ({route.name}) — to curl, from inside the box; the "
-                f"harness has its own runtime and is not proven to connect by this"))
+    _network_finding(proof, p, route)
 
     proof.ok = not proof.failures()
     return proof
@@ -1578,6 +1804,49 @@ def _tail(out: str, lines: int = 20) -> str:
     return "\n".join((out or "").splitlines()[-lines:])
 
 
+#: The words the usual tools say a failure with; and a count of none (`0 Error(s)`), no failure.
+_A_FAILURE = re.compile(r"\b(?:error|errors|failed|failure|fatal|exception|denied|refused|cannot|"
+                        r"could not|unable to|not found|no such)\b", re.I)
+_NO_FAILURE = re.compile(r"\b0 (?:errors?|failed|failures?)\b|\b(?:errors?|failed|failures?): 0\b",
+                         re.I)
+#: What is kept of one line of a command's output, and of the command itself, in a finding's brief.
+_BRIEF_LINE = 240
+
+
+def _what_failed(line: str) -> str:
+    """The part of a failing line two projects of one solution share: from the word that says the
+    failure on, without MSBuild's trailing `[project]`. The path before it is each project's own."""
+    said = _A_FAILURE.search(line)
+    return re.sub(r"\s*\[[^\]]*\]$", "", line[said.start():] if said else line)
+
+
+def _in_brief(line: str, out: str) -> str:
+    """A finding's `line` with the command's output, which it ends with, said in one line: the first
+    line of the WHOLE output that says a failure, how many lines repeat it, and how many say
+    another. A restore that cannot reach its source says the same thing once per project, and the
+    twenty lines `message` keeps are twenty copies of it."""
+    def short(text: str) -> str:
+        text = " ".join(text.split()).replace("`", "'")
+        return text if len(text) <= _BRIEF_LINE else text[:_BRIEF_LINE - 1] + "…"
+
+    head = " ".join(line.removesuffix("\n" + _tail(out)).split())
+    head = head if len(head) <= 2 * _BRIEF_LINE else head[:2 * _BRIEF_LINE - 1] + "…"
+    printed = [row for row in (out or "").splitlines() if row.strip()]
+    if not printed:
+        return f"{head}. It printed nothing"
+    failing = [row for row in printed if _A_FAILURE.search(row) and not _NO_FAILURE.search(row)]
+    if not failing:
+        return f"{head}. The last line it printed: `{short(printed[-1])}`"
+    said = [_what_failed(row) for row in failing]
+    same = said.count(said[0]) - 1
+    others = len(said) - 1 - same
+    more = [f"{same} more line{'' if same == 1 else 's'} say{'s' if same == 1 else ''} the same"
+            ] * bool(same) + [f"{others} other line{'' if others == 1 else 's'} "
+                              f"say{'s' if others == 1 else ''} a failure"] * bool(others)
+    return (f"{head}. The first failure it printed: `{short(failing[0])}`"
+            + (f" ({', and '.join(more)})" if more else ""))
+
+
 def _killed_after(out: str) -> str:
     """The seconds the box's own timeout line says it stopped a command at, else `?`."""
     found = re.search(rf"{re.escape(TIMEOUT_MARKER)} killed after (\d+)s", out or "")
@@ -1655,7 +1924,7 @@ def save(proof: Proof, *, root: Path | None = None) -> Path | None:
             "project": proof.project, "image": proof.image, "ok": proof.ok,
             "digest": proof.digest, "toolbox": proof.toolbox,
             "commands_hash": proof.commands_hash, "at": proof.at,
-            "toolchain": proof.toolchain, "stale": proof.stale,
+            "toolchain": proof.toolchain, "harness": proof.harness, "stale": proof.stale,
         }
         if proof.findings is not None:
             doc["findings"] = [f.to_dict() for f in proof.findings]
@@ -1713,7 +1982,8 @@ def load(project: str, *, root: Path | None = None) -> Proof | None:
                  ok=bool(data.get("ok")), digest=data.get("digest", ""),
                  toolbox=data.get("toolbox", ""),
                  commands_hash=data.get("commands_hash", ""), at=data.get("at", ""),
-                 toolchain=data.get("toolchain", ""), findings=findings,
+                 toolchain=data.get("toolchain", ""), harness=data.get("harness", ""),
+                 findings=findings,
                  stale=str(data.get("stale", "") or ""), red_gates=red_gates, red_commit=red_commit,
                  red_image=red_image)
 
@@ -1968,6 +2238,27 @@ def prove_the_box(project, *, repo: str = "", ref: str = "", image: str = "",
     if not ref:
         _re_check_the_hold(key, proof)
     return Run(key=key, ref=ref, proof=proof, recorded_at=where)
+
+
+def restore(project) -> Finding | None:
+    """Run `project`'s `setup:` in its box now, and say how it went: the first half of a proof,
+    for whoever asks whether the feeds still answer (#1289). None when the manifest declares no
+    `setup:`. NOTHING IS RECORDED: the proof on record is what pickup reads, and this ran no gate.
+    Raises `ProveBusy` while a proof of the project runs, whose box it would take."""
+    from beeverforge.factory import resolve_box_image
+    from beeverforge.runtime.temporal.io import default_sandbox
+
+    box_kind = default_sandbox()
+    image = resolve_box_image(project, sandbox=box_kind)
+    with box_probes(project, image, key=project.name, sandbox=box_kind) as p:
+        setup = p.setup_commands()
+        if not setup:
+            return None
+        rc, out = p.run_in_box("true")
+        if rc != 0:
+            return _box_did_not_start(p, out)
+        ran = _setup_with_its_credential(p, setup, image, lambda cmd, label: p.run_in_box(cmd))
+        return next((f for f in ran if not f.ok), ran[-1])
 
 
 def _re_check_the_hold(key: str, proof: Proof) -> None:
@@ -2260,6 +2551,16 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
                            f"stopped"), ""
         return what_one_answer_means(got)
 
+    def _judges() -> list[Answer]:
+        """The worker's own harness, asked for each group of roles that judge on it (#247) — and
+        not for a proof the worker gave up on: this question does not go through `_in_box`."""
+        from beeverforge.runtime import judging_harness
+
+        if abandoned is not None and abandoned.is_set():
+            return []
+        return [judging_harness.ask(project, roles)
+                for roles in judging_harness.roles_on_this_worker(project)]
+
     def _trust_files() -> dict[str, int | None] | None:
         """Ask the box to count, and parse `NAME <count>` lines. Anything it did not print is a
         variable that is not set there — which is the correct answer, not a missing one."""
@@ -2392,6 +2693,7 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
             run_streaming=lambda cmd, on_line: _in_box(cmd, on_line),
             harness_reachable=_reachable,
             harness_answers=_answers,
+            judging_harnesses=_judges,
             setup_commands=lambda: list(manifest.setup),
             validate_commands=lambda: gate_commands(manifest.validation),
             advisory_gates=lambda: advisory_gates(manifest.validation),
@@ -2417,6 +2719,7 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
             inlined_documents=_inlined_documents,
             box_start_exception=lambda: start_exception,
             base_commit=_checkout_commit,
+            setup_credential=lambda: lent(box, workspace),
         )
     finally:
         finished.set()
@@ -2491,20 +2794,89 @@ class Expired(str):
     manifest not yet merged each need a person, and proving again would measure the same fault."""
 
 
+def _harness_recheck_file(project: str) -> Path:
+    """Where the harness-only re-check records the harness version it was attempted for."""
+    return _proof_dir() / f"{project}.harness-recheck"
+
+
+def _harness_recheck_attempted(proof: Proof, version: str) -> bool:
+    """Whether this new harness version was already re-checked (at most once per version)."""
+    if getattr(proof, "_harness_recheck_version", "") == version:
+        return True
+    try:
+        recorded = json.loads(_harness_recheck_file(proof.project).read_text())
+        return recorded.get("harness") == version
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _note_harness_recheck(proof: Proof, version: str) -> None:
+    """Record that the harness-only re-check was attempted for `version` — before it runs, so a
+    re-check that cannot start is not retried on every tick."""
+    try:
+        proof._harness_recheck_version = version
+    except Exception as exc:  # noqa: BLE001 — a proof double may refuse attributes; the file says
+        log.info("could not remember the harness re-check on the proof object of %s (%s)",
+                 proof.project, str(exc)[:120])
+    path = _harness_recheck_file(proof.project)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"harness": version}))
+    except OSError as exc:
+        log.info("could not record the harness re-check of %s (%s) — it may be tried again",
+                 proof.project, str(exc)[:120])
+
+
+def _forget_the_harness_recheck(proof: Proof) -> None:
+    """Take back the note of an attempt that did not happen: a proof of the box was running, so the
+    re-check was never made, and the next tick is to try it (#497)."""
+    try:
+        proof._harness_recheck_version = ""
+    except Exception as exc:  # noqa: BLE001 — see `_note_harness_recheck`
+        log.info("could not clear the harness re-check on the proof object of %s (%s)",
+                 proof.project, str(exc)[:120])
+    try:
+        _harness_recheck_file(proof.project).unlink(missing_ok=True)
+    except OSError as exc:
+        log.info("could not take back the harness re-check of %s (%s) — it stays noted",
+                 proof.project, str(exc)[:120])
+
+
+def _copy_the_proof(proof: Proof, updated: Proof) -> None:
+    """Refresh `proof` IN PLACE from the harness-only re-check's answer."""
+    proof.ok = updated.ok
+    proof.findings = updated.findings
+    proof.at = updated.at
+    proof.toolchain = updated.toolchain
+    proof.harness = updated.harness
+
+
 def _freshness_reason(proof: Proof, *, digest: str, variant: str, commands: str | None,
-                      run_it: str, machine: str = "") -> str | None:
+                      run_it: str, machine: str = "", harness: str = "",
+                      recheck: Callable[[Proof], Proof | None] | None = None) -> str | None:
     """Whether the recorded proof still describes the world, and which fact moved if not.
 
     ITS OWN FUNCTION because it is the whole of D5 and every branch is a judgement somebody has
     to be able to exercise without a docker daemon, a toolbox volume and a client checkout.
+
+    A HARNESS-ONLY CHANGE (#497) is re-checked, not re-proven: when the only fact that moved is
+    the harness (the host proof's `toolchain` line, or the image proof's recorded toolbox harness
+    versions), `recheck` runs only the harness stations; passing refreshes the proof in place,
+    failing expires it naming the station and its remedy. Any other moved fact expires the whole
+    proof, unchanged. With no `recheck` (or one that cannot start a box) this returns today's
+    expiry, never a fabricated pass.
     """
-    # A HOST PROOF PINS THIS MACHINE'S HARNESS, because that is what it was taken against
-    # (ADR-0049 D9): there is no image to compare, and an upgraded CLI is the same shape of change
-    # as a rebuilt one. Empty on either side is "cannot say", which is not a verdict — every other
-    # freshness check below still applies.
-    if machine and proof.toolchain and machine != proof.toolchain:
-        return Expired(f"the harness changed ({proof.toolchain} → {machine}), so the box is no "
-                       f"longer the one that was proven — {run_it}")
+    # WHICH HARNESS FACT MOVED, IF ANY. Empty on either side is "cannot say", which is not a
+    # verdict — every other freshness check below still applies. A host proof pins this machine's
+    # harness in `toolchain` (ADR-0049 D9); an image proof pins the toolbox's harness packages in
+    # `harness`, recorded since #497.
+    harness_moved, old_harness, new_harness = False, "", ""
+    if proof.image:
+        if proof.harness and harness and proof.harness != harness:
+            harness_moved, old_harness, new_harness = True, proof.harness, harness
+    elif proof.toolchain and machine and proof.toolchain != machine:
+        harness_moved, old_harness, new_harness = True, proof.toolchain, machine
+
     # THE TOOLBOX IS AN IMAGE-SIDE FACT, and a proof taken against no image never recorded one
     # (review of #105). Reading the worker's stamp against an empty field made a host proof report
     # a toolbox change on every tick — and `box prove`, the remedy in that very sentence, wrote the
@@ -2552,6 +2924,9 @@ def _freshness_reason(proof: Proof, *, digest: str, variant: str, commands: str 
         # asked once rather than every tick. Different, or unreadable on either side → today's
         # answer, because then this process genuinely cannot say the box is the one that was
         # proven.
+        #
+        # ASKED BEFORE THE HARNESS (#497): a harness change on a rebuilt image whose toolchain did
+        # not move is a harness-only change, and is re-checked below like any other.
         now = ""
         try:
             now = (_toolchain_of(proof.image) or "").strip()
@@ -2562,9 +2937,62 @@ def _freshness_reason(proof: Proof, *, digest: str, variant: str, commands: str 
                      proof.image, proof.digest[:19], digest[:19])
             proof.digest = digest
             save(proof)
-            return None
-        return Expired(f"the image {proof.image} changed ({proof.digest[:19]}… → "
-                       f"{digest[:19]}…) — {run_it}")
+        elif harness_moved:
+            # A HARNESS CHANGE TOGETHER WITH ANY OTHER MOVED FACT EXPIRES THE WHOLE PROOF (#497).
+            return Expired(
+                f"the harness changed ({_one_harness_line(old_harness)} → "
+                f"{_one_harness_line(new_harness)}) and the image {proof.image} changed "
+                f"({proof.digest[:19]}… → {digest[:19]}…) — {run_it}")
+        else:
+            return Expired(f"the image {proof.image} changed ({proof.digest[:19]}… → "
+                           f"{digest[:19]}…) — {run_it}")
+    if not harness_moved:
+        return None
+    old_said, new_said = _one_harness_line(old_harness), _one_harness_line(new_harness)
+    today = Expired(f"the harness changed ({old_said} → {new_said}), so the box is no longer "
+                    f"the one that was proven — {run_it}")
+    if _harness_recheck_attempted(proof, new_harness):
+        log.info("the harness of %s already re-checked %s — keeping today's answer",
+                 proof.project, new_said)
+        return today
+    if recheck is None:
+        # A READER'S ANSWER: the re-check is the poller's. A reader (`box status`, `doctor`, the
+        # panel, `env check`) starts no box, so it says what will happen, and not only that the
+        # whole box is to be proven
+        return Expired(f"the harness changed ({old_said} → {new_said}) and its stations have not "
+                       f"been re-checked yet: the factory does it the next time it looks for "
+                       f"work, and the proof stands if they pass — {run_it} proves the whole box "
+                       f"now")
+    _note_harness_recheck(proof, new_harness)
+    try:
+        updated = recheck(proof)
+    except ProveBusy:
+        # A PROOF OF THIS BOX IS RUNNING, so nothing was asked: not an attempt, or this version
+        # would never be re-checked, and the proof that is running may be one that saves nothing
+        # (`box answer`, an onboarding)
+        _forget_the_harness_recheck(proof)
+        log.info("a proof of %s is running, so its harness is not re-checked now — trying again "
+                 "next tick", proof.project)
+        return today
+    except Exception as exc:  # noqa: BLE001 — cannot run is today's answer, never a pass
+        log.info("the harness re-check of %s could not run (%s) — leaving today's answer",
+                 proof.project, str(exc)[:160])
+        return today
+    if updated is None:
+        log.info("the harness re-check of %s could not start a box — leaving today's answer: %s",
+                 proof.project, today)
+        return today
+    if not updated.ok:
+        # NOT RECORDED: a proof saved as failed is held for a person, and the hold of a harness
+        # change is an expiry, which the worker proves again by itself — as it does today. The
+        # recorded proof stays as it was, and the next tick says the plain expiry.
+        failed = _the_failure_said(updated, run_it).removeprefix("the last box proof FAILED — ")
+        return Expired(f"the harness changed ({old_said} → {new_said}) and its re-check failed — "
+                       f"{failed}")
+    _copy_the_proof(proof, updated)
+    save(proof)
+    log.info("the harness of %s changed (%s → %s) — only its stations were re-checked and passed; "
+             "the proof is refreshed in place", proof.project, old_said, new_said)
     return None
 
 
@@ -2605,11 +3033,20 @@ def foreign_proofs_recorded(project: str, *, root: Path | None = None) -> bool:
     `<project>--<owner>--<repo>.json`, while the default repo keeps `<project>.json` — so the
     default's own proof never matches this glob, which is the whole point of asking.
 
+    A PROOF FILED WITH A CREDENTIAL IN ITS NAME, by a release before #206, is no card's any more:
+    the key is made without it, and counting the file would have the board read for nothing.
+
     NEVER RAISES: it runs on the poller's tick, and an unreadable proof directory must answer
     "none recorded" rather than stop the tick for every other project.
     """
+    from beeverforge.runtime.card_repo import _without_userinfo
+
+    def is_a_key(proof: Path) -> bool:
+        repo = proof.stem.removeprefix(f"{project}--").replace("--", "/")
+        return _without_userinfo(repo) == repo
+
     try:
-        return any((root or _proof_dir()).glob(f"{project}--*.json"))
+        return any(map(is_a_key, (root or _proof_dir()).glob(f"{project}--*.json")))
     except OSError as exc:
         log.warning("could not list the proof directory for %s (%s)", project, exc)
         return False
@@ -2638,7 +3075,37 @@ def _the_failure_said(proof: Proof, run_it: str) -> str:
     return f"the last box proof FAILED — {what}{more} — {line(first.remedy) or run_it}"
 
 
-def gate_reason(project, *, sandbox: str, repo: str = "") -> str | None:
+def _recheck_in_a_box(project, view, *, key: str, sandbox: str, proof: Proof) -> Proof | None:
+    """Open the proof's box and run ONLY its harness stations (#497). None when the box cannot
+    start, which `_freshness_reason` answers with today's expiry. `ProveBusy` is raised, not
+    answered: a proof of this box is running, and nothing was asked.
+
+    THE PROOF'S LOCK IS HELD while the stations run, and the proof on record is read again under
+    it: a `box prove` that finished after this tick read the proof recorded a newer one, and the
+    answer here, which is about the older, is not to be saved over it (None, and the next tick
+    reads the newer)."""
+    from beeverforge.factory import resolve_box_image
+    from beeverforge.runtime.temporal.io import default_sandbox
+
+    kind = (sandbox or "").strip().lower() or default_sandbox()
+    try:
+        image = resolve_box_image(view, explicit=proof.image or None, sandbox=kind)
+        with box_probes(view, image, key=key, sandbox=kind) as probes:
+            recorded = load(key)
+            if recorded is None or recorded.at != proof.at:
+                log.info("the proof of %s was recorded again while its harness was being "
+                         "re-checked — the newer one stands", key)
+                return None
+            return recheck_harness(proof, probes)
+    except ProveBusy:
+        raise
+    except Exception as exc:  # noqa: BLE001 — cannot start is today's answer, never a pass
+        log.info("the harness re-check of %s could not run in a box (%s)",
+                 key, str(exc)[:160])
+        return None
+
+
+def gate_reason(project, *, sandbox: str, repo: str = "", may_recheck: bool = False) -> str | None:
     """Why this project may NOT be picked up, or None when it may (ADR-0037 D5).
 
     Configuration is a declaration; a proof is a fact — and a fact about a world that moves. Three
@@ -2660,6 +3127,12 @@ def gate_reason(project, *, sandbox: str, repo: str = "") -> str | None:
     strength of a proof about a different codebase, which is the gate looking closed while
     standing open. The key is `_checkout_key(project, repo)` — the default repo keeps today's
     filename byte for byte, so no existing deployment re-proves anything.
+
+    `may_recheck` IS THE POLLER'S ALONE (#497). A harness-only change is re-checked by opening the
+    proof's box and asking the harness, once per new version of it: the doctor, `box status`, the
+    panel and `env check` ask this too and start no box, so they say what the poller will do. A
+    reader that re-checked would spend the one attempt, from a process with no toolbox or no
+    harness to ask, and leave the worker to prove the whole box.
     """
     from beeverforge import own_work
     from beeverforge.adapters.sandbox.registry import box_traits
@@ -2680,15 +3153,19 @@ def gate_reason(project, *, sandbox: str, repo: str = "") -> str | None:
     except ValueError:
         return None  # an unknown box is the registry's error to report, not a silent pickup halt
 
-    from beeverforge.runtime.card_repo import _checkout_key, _runner_view
+    from beeverforge.runtime.card_repo import _checkout_key, _runner_view, _without_userinfo
 
     name = getattr(project, "name", "?")
     key = _checkout_key(project, repo) if repo else name
-    run_it = (f"run `beeverforge box prove {name} --repo {repo}`" if repo and key != name
+    view = project
+    # THE REASON GOES TO THE LOG AND TO A CHANNEL, so it names the address as the key does: without
+    # the credential somebody may have typed in it (#206). The command proves the same box
+    said = _without_userinfo(repo)
+    run_it = (f"run `beeverforge box prove {name} --repo {said}`" if repo and key != name
               else f"run `beeverforge box prove {name}`")
     proof = load(key)
     if proof is None:
-        subject = f"the box for {repo}" if repo and key != name else "the box"
+        subject = f"the box for {said}" if repo and key != name else "the box"
         return f"{subject} has never been proven — {run_it}"
     if not proof.ok:
         return _the_failure_said(proof, run_it)
@@ -2724,7 +3201,7 @@ def gate_reason(project, *, sandbox: str, repo: str = "") -> str | None:
         # Onboarding deliberately mints this state (proof saved while the manifest rides an
         # un-merged PR), and degrading to the proof's own hash admitted the card into a job
         # whose first act is to fail loading this exact file (adversarial review, 2026-08-13).
-        subject = f"{repo}'s manifest" if repo and key != name else "the manifest"
+        subject = f"{said}'s manifest" if repo and key != name else "the manifest"
         return (f"{subject} is not on the base branch yet — the box is proven, and pickup "
                 f"starts when the pull request declaring it merges")
     except Exception as exc:  # noqa: BLE001 — an unreadable manifest is a state, not a crash
@@ -2742,14 +3219,19 @@ def gate_reason(project, *, sandbox: str, repo: str = "") -> str | None:
         log.info("could not read %s's manifest for the box gate (%s) — the commands the proof "
                  "recorded are not being compared", key, str(exc)[:160])
         commands = None
-    variant = (tb.read_stamp() or {}).get("variant", "")
+    stamp = tb.read_stamp() or {}
+    variant = stamp.get("variant", "")
     digest = _current_digest(proof.image) or proof.digest
     # ONLY WHERE THERE IS NO IMAGE TO ASK ABOUT. On a container deployment the toolchain line is
     # the image's and this would compare a harness version against it — two different facts under
     # one field name, which is the shape this module keeps paying for.
     machine = _machine_version(project) if not proof.image else ""
-    return _freshness_reason(proof, digest=digest, variant=variant, commands=commands,
-                             run_it=run_it, machine=machine)
+    harness = harness_version(stamp) if proof.image else ""
+    return _freshness_reason(
+        proof, digest=digest, variant=variant, commands=commands, run_it=run_it,
+        machine=machine, harness=harness,
+        recheck=(lambda current: _recheck_in_a_box(
+            project, view, key=key, sandbox=sandbox, proof=current)) if may_recheck else None)
 
 
 def _announced_file(project: str, root: Path | None = None) -> Path:
@@ -3103,7 +3585,8 @@ def status(project, *, repo: str = "") -> BoxStatus:
         manifest = load_manifest(view)
     current = _hash_commands(list(manifest.setup), gate_commands(manifest.validation),
                              component_gates(manifest))
-    variant = (tb.read_stamp() or {}).get("variant", "")
+    stamp = tb.read_stamp() or {}
+    variant = stamp.get("variant", "")
     live_digest = _current_digest(proof.image) or proof.digest
     if not proof.ok:
         return BoxStatus(name, repo, proof_key, "failed", "the last proof FAILED", command,
@@ -3113,7 +3596,8 @@ def status(project, *, repo: str = "") -> BoxStatus:
     # would have disagreed: `box status` saying EXPIRED about a proof the factory was happily
     # picking cards up on (2026-08-15).
     why = _freshness_reason(proof, digest=live_digest, variant=variant, commands=current,
-                            run_it=f"run `{command}`")
+                            run_it=f"run `{command}`",
+                            harness=harness_version(stamp) if proof.image else "")
     if why is None:
         return BoxStatus(name, repo, proof_key, "valid", "", command, proof)
     return BoxStatus(name, repo, proof_key, "expired", why, command, proof)

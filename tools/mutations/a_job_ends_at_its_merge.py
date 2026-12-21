@@ -24,8 +24,9 @@ MUTATIONS = [
     ("a merge that lands while a refresh runs is read by nobody", WORKFLOW,
      "            while self._merged_since:\n", "            while False:\n", LANE),
     ("a merge pays for the whole tick: the conversations and the documents too", WORKFLOW,
-     "        if after:\n            return refreshed ",
-     "        if False:\n            return refreshed ", LANE),
+     # RE-PINNED (#695): the same line also ends the tick of a project nobody holds
+     "        if after or refreshed == \"no-project\":\n            return refreshed ",
+     "        if refreshed == \"no-project\":\n            return refreshed ", LANE),
     ("a refresh that failed is not tried again", WORKFLOW,
      "_REFRESH_RETRY = RetryPolicy(maximum_attempts=3,",
      "_REFRESH_RETRY = RetryPolicy(maximum_attempts=1,", LANE),

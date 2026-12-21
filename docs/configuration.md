@@ -317,10 +317,15 @@ environments: {}          # map of name → target; e.g. {staging: {...}, prod: 
 # while believing it had one. The loader now says so out loud when a manifest declares them.
 # Use `max_cost_usd` for a real ceiling.
 
-# Bounded review-repair (ADR-0006). On a REJECTED review with actionable findings, the
-# executor gets this many autonomous fix attempts (+ an independent re-review) before the PR
-# is handed to a human. Default 1 (the review is subjective — more rounds risk ping-pong);
-# 0 disables (straight to human). Tune per project.
+# Bounded gate repair (ADR-0001 D-12). When one of YOUR gates fails, the executor gets this many
+# fix attempts before the card is handed to a human. Default 5; 0 disables. The cost ceiling and
+# the effort budget end the repairs earlier.
+repair_max_attempts: 5
+
+# Bounded review-repair (ADR-0006). A criterion the review reads as not met earns this many
+# autonomous builder passes (+ an independent re-review) in either review mode; on a REJECTED
+# review with actionable findings, blocking mode earns them too. Default 1 (the review is
+# subjective — more rounds risk ping-pong); 0 disables (straight to human). Tune per project.
 review_repair_max_attempts: 1
 
 # On-demand e2e (ADR-0008). A ticket with the `e2e_label` isn't implemented — the platform
@@ -343,11 +348,13 @@ post_merge_deploy:
 > a human, so the common case (a fixable rejection) self-heals and the floor-at-merge queue
 > keeps flowing. The cap is the anti-ping-pong mechanism; raise it only if usage shows it helps.
 >
-> **It requires `review_mode: blocking`, and the default is `advisory`.** Under `advisory` the
-> review is reported and never gates, so a rejection has nothing to react to and this loop never
-> runs — on default settings, no ticket has ever self-healed from a rejected review. Documenting
-> the attempt count without the mode that reaches it described a behaviour no default deployment
-> has.
+> **An unmet criterion gets that pass in either review mode (#1300).** A criterion the review
+> reads as not met earns one builder pass with the reviewer's finding even under `advisory`,
+> because the acceptance gate holds the merge for it anyway; what is still not met after it goes
+> to the Tech Lead's pass, not straight to the person who asked for the card. `advisory` keeps
+> its meaning for findings that are not criteria: those stay a comment and trigger no repair.
+> Under `review_mode: blocking`, a rejected review with actionable findings gets the loop as
+> before.
 
 > **`e2e_workflow` — deliberate e2e, not every-PR (ADR-0008).** e2e is heavy, so it comes off
 > the PR CI and runs when you drop an `e2e`-labelled ticket: the platform dispatches the
@@ -366,7 +373,13 @@ post_merge_deploy:
 > product owner. `enabled: false` admits cards without that call (recorded as not rehearsed);
 > `code_check: false` keeps the call from exploring the checkout, and the platform still verifies
 > every citation against it. A pre-flight that cannot run starts nothing where the door is a
-> `gate`, and starts the card unjudged where it stands in shadow (its default). The in-run plan gate
+> `gate`, and starts the card unjudged where it stands in shadow (its default). A criterion that
+> asks for a run on a live or real lane, factory, deployment or instance, a manual run, a result
+> recorded in the pull request description (or a run's result recorded on the card), or a person's
+> check is held before sizing or splitting even in shadow, naming the criterion, quoting it and
+> asking for a test CI runs; a criterion that only mentions a lane or says it is not needed ("n/a
+> because ...") is not held. The check is part of the pre-flight: `preflight.enabled: false` skips
+> it with the rest, and `preflight.unmeetable_criteria: off` skips only this check (default `on`). The in-run plan gate
 > remains as a second net during the transition. Effort is governed by the TICKET-wide `effort_budget_turns` (default
 > **400**, cumulative across executor + repairs + recoveries + resumes); a stop mid-work
 > triggers the autonomous recovery ladder (`recovery_max_attempts`, default **2**:
@@ -515,7 +528,8 @@ profile's additions. The framework's baseline is always inlined. What is kept is
 over in the cascade's order, so the project keeps the last word. Every document that does not
 fit, and every one cut at 8,000 characters, is named in the prompt by the path the agent can
 open it at; `beeverforge explain` shows each document's fate, and `beeverforge doctor` says how
-many a blank card's brief keeps.
+many a blank card's brief keeps. The sizer reads the project's guidelines under the same budget,
+whichever harness judges (`techlead`).
 
 If your corpus does not fit, the budget is not the only answer: a long record that the agent
 needs only when a change touches its area reads better as an **architecture** document, indexed
@@ -524,13 +538,21 @@ and opened on demand, than as a constraint that crowds out the newer ones.
 **A guideline is a path inside the repository** (#329). The manifest lives in the repository
 the agent edits, and each guideline is inlined into the prompt, so an entry is resolved and must
 stay inside the checkout: an absolute path, one that climbs out with `..`, or a link that points
-out of the repository is **refused**. The job's log names each refused entry, and
+out of the repository is **refused**. The prompt and the job's log name each entry that is
+refused, missing, not readable as UTF-8 or not openable by the worker, and why; the pass runs
+without it, and
 `beeverforge doctor` fails the project on its `guidelines` line before the first job: it resolves
 each entry in the project's checkout by the job's own rule, links followed, so a guideline
 committed as a link out of the repository fails there too. Where no checkout can be resolved,
 the line reads the manifest's text and says so, and a link is then left to the job (#350). An
 organisation's central standards belong in `BEEVERFORGE_GUIDELINES_DIR`, the operator's setting
 (see `docs/reference/configuration.md`), not in a path the manifest points out to.
+
+**A job reads the rules from the commit it started from** (#5): the decision records, the
+guidelines, the files a profile names and the size rule, for every pass and for the review. A
+merge on the base branch reaches the next job even while the operator's clone lags behind it, and
+a change cannot rewrite the rule it is checked against. A rule file that is not committed is not
+read. `beeverforge explain` and `beeverforge doctor` read the checkout as it is on disk.
 
 #### `knowledge_map` — the generated module map (opt-in, OFF by default)
 
@@ -611,6 +633,10 @@ project's own, in the registry and never the manifest (the agent edits the manif
 - **`0` and below are refused** when the project loads, with the reason; they are never read as
   "unlimited". For many at once, write a large number: the floor
   (`BEEVERFORGE_MAX_CONCURRENT_JOBS`) bounds it.
+- **With more than one, the changes merge one at a time.** A job whose change is ready waits for its
+  repository's turn, then puts it on the base the last merge left, runs the gates there if that base
+  moved, and merges ([ADR-0064](adr/0064-one-repositorys-changes-merge-one-at-a-time.md)). The
+  project's `setup` runs once more for each merge. With a lane of one nothing changes.
 - **Nothing starts a card beyond it.** The poller, the **Scan TO-DO now** button and `start` by
   name all keep to the lane. A start by name past it is refused with "acme runs one card at a time;
   #58 is waiting behind #56." and the card starts from TO-DO when the lane frees. A product admin
@@ -626,21 +652,66 @@ project's own, in the registry and never the manifest (the agent edits the manif
 - **Where it is said:** the floor read (`/api/floor`, `per_project.<project>.lane`) carries the
   lane, how many run, the card each waiting card waits behind and the parked cards that hold the
   lane.
+- **What more lanes would give, read from the history.** Before raising a project's `lane`, its
+  panel and `beeverforge autonomy <project> [--json]` (the `lane_history` block, from one function
+  `observability/lane_history.py::reading`) say what a second and a third lane would have given,
+  from the repository's history alone: the last 150 first-parent changes of the base branch, with
+  dependency and translation bot changes, empty changes and changes of more than 40 files left
+  out, and a hot path a file changed in at least 10% of them. The reading is deterministic, calls
+  no model, works for any language and runs no command from the repository. It reads the base
+  branch (a named one, else `origin/HEAD`, else `main` or `master`; `HEAD` only when the repository
+  names no default branch) from a checkout already on disk and never fetches a repository. It says
+  in plain words
+  how many neighbouring pairs share a file, how often a second lane would have waited on the change
+  before it and how often a third lane would have waited on one of the two before it, with hot
+  paths left out too. A history shorter than the configured minimum (40 changes by default), or one
+  that cannot be read, says so in the project's language and is never an error. Each number is a deployment setting with the
+  script's default: `BEEVERFORGE_LANE_HISTORY_CHANGES` (`150`),
+  `BEEVERFORGE_LANE_HISTORY_LOOK_BACK` (`400`), `BEEVERFORGE_LANE_HISTORY_MAX_FILES` (`40`),
+  `BEEVERFORGE_LANE_HISTORY_MIN_CHANGES` (`40`) and `BEEVERFORGE_LANE_HOT_SHARE` (`0.10`). A
+  project with one lane runs exactly as it did: no factory path reads the history.
 
-### Cards that touch the same areas wait: `hold_overlap`
+### Cards that touch the same files wait: `hold_overlap`
 
-With a lane above one, a card whose areas (see `areas:` in the manifest) overlap those of a card
-that is running — or parked with its pull request open — is **held**, and the next card that does
-not overlap starts in the free place. It starts by itself once the other card's pull request is
-merged or closed. A card with unknown areas overlaps everything (it never starts beside another card
-and none starts beside it), so a project with no area map keeps one card at a time. A running card
-whose areas cannot be read holds the waiting card too, with a sentence that says so; nothing is
-parked. The board shows the card as waiting, with the card and area it waits behind.
+With a lane above one, a card whose predicted paths overlap those of a card that is running — or
+parked with its pull request open — is **held**, and the next card that does not overlap starts in
+the free place. It starts by itself once the other card's pull request is merged or closed.
 
-It is on by default when the lane is more than one and has no effect with one lane. Turn it off
-with `hold_overlap: false` in the project's registry entry (the operator's, never the manifest).
-The poller and the panel's "Scan TO-DO now" button apply the same hold; the button's answer says,
-for each card it held, which card and which area it waits behind.
+A card's predicted paths are the sizer's paths recorded for the card's digest (kept with its
+verdict and still used after a move of the code or context commits, while the card's text is the
+same), else the paths its objective, acceptance criteria and contract name. A card whose contract
+is complete is admitted with no sizer call, so its contract's `code:` and bare path references and
+its text are what is compared. A running card is compared by what its branch has changed (the
+forge's list of its pull request files) and by what it predicted. A declared `areas:` map widens
+each path to its area, so two paths in the same area still wait; a card with `areas:` in its front
+matter is compared by those areas and not by its text. A directory in a prediction is compared only
+with directories named by other predictions, never with every file beneath it, and two files in one
+directory do not wait for each other unless a hot path is of that directory. A card with no
+predicted path overlaps everything (it never starts beside another card and none starts beside it).
+A forge read or a record that cannot be read counts as unknown and says why; nothing is parked. The
+board shows the card as waiting, with the card and the path or area it waits behind.
+
+**Hot paths (#1304 part c).** With the knowledge refresh (after a merge and on its six-hourly
+schedule) the factory records the paths changed in at least the share of the last N kept changes
+of the base branch that the history reading uses — the same `BEEVERFORGE_LANE_HISTORY_*` and
+`BEEVERFORGE_LANE_HOT_SHARE` settings and the same git read (`observability/lane_history.py`).
+It is deterministic, calls no model, works for any language and needs nothing declared. A card
+compared by predicted paths is taken to touch the hot paths of the directories it predicts: a
+predicted file's own directory (the root for a file at the repository's root) and a predicted
+directory with what is under it. So two cards predicting different files in a directory with a hot
+path meet on that path. A history shorter than the configured minimum has none, and a history that
+cannot be read gives none and says so; neither is a refusal, and the hold compares predicted paths
+alone. The scan reads the record, the board's lane reading carries each hot path and how many
+cards waited behind it (`lanes.reading(... )["hot_paths"]`), and the panel's board shows each path
+and the cards that waited behind it. With one lane, or with
+`hold_overlap: false`, nothing is recorded, read or computed. A path the project declared in
+`derived_files` does not hold a card at the start, hot or not.
+
+It is on by default when the lane is more than one and has no effect with one lane: a one-lane
+project reads and computes nothing new. Turn it off with `hold_overlap: false` in the project's
+registry entry (the operator's, never the manifest). The poller and the panel's "Scan TO-DO now"
+button apply the same hold; the button's answer says, for each card it held, which card and which
+path or area it waits behind.
 
 #### Serial paths: where two cards never run together
 
@@ -660,6 +731,23 @@ to the repository (`dir/**` covers the whole subtree; a path without glob charac
 and what is under it). Good candidates are files with a single head or a generated lock, such as
 migrations, a lock file or a schema snapshot.
 
+**A file a command writes** (a generated API description, a lock file, a snapshot) has nothing in it
+to resolve by hand. Name it with its command, and a conflict with the base only in such files is
+settled by running the command on the base and the change together, with no model:
+
+```yaml
+derived_files:
+  "openapi.json": "make openapi"
+  "package-lock.json": "npm install --package-lock-only"
+```
+
+The key is a path or a glob, read as `serial_paths` reads one. The command runs in the job's box,
+where the gates run, and every gate runs on what it wrote. A command that fails or writes nothing,
+a change to a file no row names, or a result that fails a gate, leaves the conflict to a builder
+pass. At the start, a path declared here does not hold a card (#1304 part c): it is removed from a
+card's predicted paths, a running card's changed paths and the hot paths a card is taken to touch,
+hot or not.
+
 Two cards that both touch a serial path never run together, whatever their areas; the second waits
 behind the first through the same hold, and starts by itself once the first card's pull request is
 merged or closed. A card touches a serial path when some file falls under both the serial path and
@@ -670,7 +758,7 @@ card that is running), whichever of the two is wider: an area `app/**` touches t
 sizer recorded; a card whose areas were only read from its own text is judged by the paths that
 text names. The board shows the waiting card with one sentence naming the other card and the path;
 the card's record (`card_transition`, events `held_behind` and `hold_lifted`) holds the same, once
-when the wait began and once when it ended, with `behind` and `path` in its facts.
+when the wait began and once when it ended, with `behind` and `paths` in its facts.
 
 **When it cannot be read.** A glob the manifest cannot take (absolute, with `..`, with a `[` it
 never closes, not a string) does not stop the manifest from loading, and it does not mean "no
@@ -684,6 +772,26 @@ areas alone, as before.
 **How to turn it off.** Serial paths are part of the overlap hold: `hold_overlap: false` in the
 project's registry entry turns them off with it, and with one lane they have no effect. A manifest
 without `serial_paths:` behaves exactly as the hold did before.
+
+**What the hold did, measured from the card's record.** Every wait for a lane is a lifecycle
+record with its cause (`overlap` or `lane_full`) and the card it waited behind, plus the paths that
+held an overlap, once when the scan first leaves the card waiting (`held_behind`) and once when it
+starts or leaves the queue (`hold_lifted`), never one per scan; a card that leaves TO-DO or is
+removed by a gate before starting still has its wait lifted. A card's record also keeps its
+prediction and the paths its run changed (`changed_paths`, `changed_count`). From those records
+one function, `observability/lane_measure.py::measure`, answers per project on the panel and by
+`beeverforge autonomy <project> [--json]` (its `lane_measure` block; `--days` narrows it too, and a
+wait that began before the window counts from its start): what
+share of cards whose record holds a prediction had a usable one, how often a card changed a path
+nobody predicted (the predicted paths against `changed_paths`, with an area under the manifest's
+declared map covering its paths), and what share of the time cards waited for a lane was a lane
+free for an overlap — the overlap-wait time with a free lane over every wait of both causes, not
+over the span of the records. No wait gives no share and the panel says no card waited. A project
+with fewer measured cards than the configured minimum — a deployment setting beside the history
+reading's own, `BEEVERFORGE_LANE_MEASURE_MIN_CARDS`, 8 by default, the smallest sample of the
+issue's prediction table — says so in the project's language instead of a percentage. The records
+are forgotten with the project, and a project with one lane reads and computes no prediction and
+records no wait.
 
 ### Which card goes first: `pickup_priority`
 
@@ -1128,6 +1236,33 @@ that hits it parks as an impediment with a diagnosis for the tech-lead — not a
 because a stuck run does not get better by waiting. Tunable with `BEEVERFORGE_AGENT_TIMEOUT` (seconds);
 the launcher and Temporal ceilings derive from it automatically, so don't set those by hand.
 
+**A whole run has a limit of its own**, 36.5 hours by default: `setup:`, the agent's call, five
+repairs, and six validations of four gates at their 30-minute default. It moves with
+`BEEVERFORGE_AGENT_TIMEOUT` and not with the project's own gate times or `repair_max_attempts`.
+A run on a local box that goes past it is ended, what its agent wrote is kept on the job's branch,
+and the card parks with a Resume that continues from there; an attempt on a remote box is not kept
+this way and its timeout parks as any other failure. The next attempt starts once the earlier one
+has ended on the worker. If that does not happen within six minutes, the card says so and nothing
+is started beside it.
+
+**Nothing a pass started outlives it.** When a job's agent call ends, at the wall or on its own, the
+box ends every process it left running, a background one included, before the next step reads,
+validates or pushes the checkout. What `setup:` started stays: the gates run against it. A job whose
+box cannot confirm it parks and says why; it then ends everything it runs, and keeps the work on its
+branch. The `container` box looks for those processes with the image's own `tr` and `grep`: in an
+image with neither, every job parks so. On a worker that is not Linux, the `worktree` box cannot find
+a process that moved to a session of its own.
+
+**Stopping a job stops whatever it is doing**: its run, a CI repair, a change asked for on its pull
+request, a fresh review, a promotion to staging or a release. The agent is ended, nothing more is
+pushed, commented or merged, and on a remote box the job's task is ended too; if the box does not
+answer, the worker logs `BEEVERFORGE_REMOTE_STOP_FAILED`, and the task has to be ended there by hand.
+A CI repair on a local box that ran past its time limit is not a stop: what it wrote is pushed to
+the pull request's branch, with the automatic merge withdrawn first; nothing is pushed if it cannot
+be withdrawn. A change a person asked for is
+not pushed unfinished; the card says whether its work is kept on the local branch or discarded with
+the box. An attempt on a remote box that runs past its time limit is not kept this way.
+
 ---
 
 ## 12. The product module (PO/BA/PM) — optional per client
@@ -1537,6 +1672,13 @@ to match. Confirm?"* The yes corrects the card first, then sends one more pass o
   of the question's options is refused with that cause, and with `adjust` as the way to send words
   back while a pass is left. A job parked on such a question before this release does not hear
   **Adjust**; it is refused as before, and a person resumes or skips it.
+- **A pull request whose last gates were red (#574).** When the base moves before the merge and the
+  rebased change fails its gates, the job parks. **Resume** rebases again and runs the gates again.
+  `merge` is refused there, naming the gates that failed and the two ways out, unless it says
+  `override=yes`: the pull request then lands as it is. The override is a person's, never the Tech
+  Lead's, and it is not heard unless the panel sealed the answer. The answer and the job's own
+  history say which gates it was over and who asked. A job parked before this release does not hear
+  `merge`; it is refused as before.
 
 ### "That's it": accepting the change you tried (#448)
 

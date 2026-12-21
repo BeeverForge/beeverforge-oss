@@ -35,8 +35,8 @@ MUTATIONS = [
      "                    return as_left(held)\n"),
 
     ("a resume of the hold goes through an agent pass, not back to the merge watch", M,
-     "JobState.ON_HOLD, branch=branch, validations=validations, merge_refused=True)",
-     "JobState.ON_HOLD, branch=branch, validations=validations)"),
+     "branch=branch, validations=validations, merge_refused=True)",
+     "branch=branch, validations=validations)"),
 
     ("a red pass is held without a repair", M,
      "            and attempts < self.manifest.repair_max_attempts\n"
@@ -54,12 +54,11 @@ MUTATIONS = [
 
     ("a repair is never validated again, so the gate it fixed still reads red", M,
      # re-pinned for #627: the repair's line is recorded between its commit and its validation
-     # and for #1143: each validation is followed by its comparison with the base
-     "            _, validations = self._validate(ws, ticket)\n"
-     "            compared = self._compare_with_base(ticket, ws, base, validations, False)\n"
-     "        if _all_passed(validations):\n",
-     "            compared = self._compare_with_base(ticket, ws, base, validations, False)\n"
-     "        if _all_passed(validations):\n"),
+     # for #1143: each validation is followed by its comparison with the base
+     # and for #1124: both are asked in one place, on the tests the repair can have changed first
+     "            _, validations, _, compared = self._gates_on_a_repair(\n"
+     "                ticket, ws, base, compared, dropped=False)\n",
+     ""),
 
     ("the re-review is handed no gates, so it can only read NOT VERIFIED", M,
      "review_input=ReviewInput(ticket=ticket, diff=diff, validations=validations,",

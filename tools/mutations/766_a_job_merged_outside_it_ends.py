@@ -72,8 +72,10 @@ MUTATIONS = [
      '        if status != "merged":\n', CLOSED),
 
     ("the job ends on a merge made outside it and the card is not settled", WORKFLOW,
-     "            await self._settle(params, JobState.DONE, note)\n",
-     "            pass\n", MERGED),
+     "        note = after_merge.watching_a_deploy(cfg) if cfg else after_merge.NOTHING_FOLLOWS\n"
+     "        await self._settle(params, JobState.DONE, note)\n",
+     "        note = after_merge.watching_a_deploy(cfg) if cfg else after_merge.NOTHING_FOLLOWS\n"
+     "        pass\n", MERGED),
 
     ("the note does not say who merged the pull request", WORKFLOW,
      '        by = f" by {who}" if who else " by an account the forge does not name"\n',
@@ -96,14 +98,17 @@ MUTATIONS = [
      "                if False:\n", WATCH),
 
     ("the rebase-conflict hold no longer names its pull request", MACHINE,
-     '"rebase", JobState.ON_HOLD, branch=branch, pr_url=pr,',
-     '"rebase", JobState.ON_HOLD, branch=branch,', REBASED),
+     'f"settle it\\n\\n{tried}{said}{shown}{why}", JobState.ON_HOLD, branch=branch,\n'
+     '                pr_url=pr, hold_cause=cause, starts_over=starts_over,',
+     'f"settle it\\n\\n{tried}{said}{shown}{why}", JobState.ON_HOLD, branch=branch,\n'
+     '                hold_cause=cause, starts_over=starts_over,', REBASED),
 
+    # RE-PINNED 2026-12-20: the park now names the gate and its tests and declares its cause
     ("the hold after a rebase whose gates failed no longer names its pull request", MACHINE,
-     '                    f"PR {pr} rebased onto {base} but validations then failed — needs a '
-     'human",\n                    JobState.ON_HOLD, branch=branch, pr_url=pr,\n',
-     '                    f"PR {pr} rebased onto {base} but validations then failed — needs a '
-     'human",\n                    JobState.ON_HOLD, branch=branch,\n', REBASED),
+     "            JobState.ON_HOLD, branch=branch, pr_url=pr,\n"
+     "            hold_cause=PROJECT if absent else _cause_at_the_merge(said),\n",
+     "            JobState.ON_HOLD, branch=branch,\n"
+     "            hold_cause=PROJECT if absent else _cause_at_the_merge(said),\n", REBASED),
 
     # re-pinned 2026-12-15: `closedBy` is read through `_identity_named`, then read again
     ("Azure DevOps never says who completed or abandoned a pull request", AZURE,
@@ -171,14 +176,14 @@ MUTATIONS = [
      '    "awaiting_action": ("a person\'s decision", "resume`, `skip` or `discard"),', NO_LOOP),
 
     ("skip on a running job says only that there is nothing to skip", CATALOG,
-     'if action == "skip" and isinstance(exc, tv.NotParked) else "")',
-     'if False else "")', NAMES_STOP),
+     'instead=instead if action == "skip" else "")',
+     'instead="")', NAMES_STOP),
 
     ("the engine's not-parked refusal loses its own type, so nothing names what ends the job", VIEW,
      '        raise NotParked("job is not parked',
      '        raise RuntimeError("job is not parked', NAMES_STOP),
 
     ("a running job is not named as one `stop` ends", CATALOG,
-     '            return " It is running and waits on nobody — `stop` ends it."\n',
-     '            return ""\n', NAMES_STOP),
+     '            return None, " It is running and waits on nobody — `stop` ends it."\n',
+     '            return None, ""\n', NAMES_STOP),
 ]

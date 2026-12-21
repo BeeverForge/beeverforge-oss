@@ -46,7 +46,7 @@ MUTATIONS = [
      ""),
 
     ("a row that keeps no comments answers an empty list, which reads as nothing to do", BASE,
-     '        return CommentsNotListed(f"{name} keeps no review comments this platform can read")',
+     '        return CommentsNotListed(cannot(forge, "review_comments"))',
      "        return []"),
 
     ("a read that failed answers an empty list", BASE,
@@ -84,10 +84,10 @@ MUTATIONS = [
      "        if False:\n"),
 
     ("one long comment crowds out the rest", BRIEF,
-     "        if len(body) > MAX_ONE:\n",
-     "        if False:\n"),
+     "    if len(body) <= MAX_ONE:\n",
+     "    if True:\n"),
 
     ("the verb is offered on a forge that keeps no comments", REG,
-     '    return callable(getattr(forge, "review_comments", None))',
+     '    return can(forge, "review_comments")',
      "    return True"),
 ]

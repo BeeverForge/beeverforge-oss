@@ -53,8 +53,11 @@ MUTATIONS = [
     ("the pull request is merged after a stop that arrived while its review was posted", MACHINE,
      'self._unless_stopped("merge_pr")', "pass", _case("review_pr_auto")),
 
+    # RE-PINNED 2026-12-20: `_auto_merge` asks reviewers too when the policy of now leaves the
+    # merge to a person (#574); the anchor keeps the indentation of `_open_and_hand_over`'s call
     ("reviewers are requested after a stop that arrived while the review was posted", MACHINE,
-     'self._unless_stopped("request_reviewers")', "pass", _case("review_pr_human")),
+     '                self._unless_stopped("request_reviewers")', "pass",
+     _case("review_pr_human")),
 
     ("the ticket is told the pull request is ready after a stop", MACHINE,
      'self._unless_stopped("say_on_ticket")', "pass", _case("request_reviewers")),
@@ -103,8 +106,8 @@ MUTATIONS = [
      "    stop.request(why)\n", "    pass\n", MID_AGENT),
 
     ("`run_job` gives its runner no stop to hear", ACTIVITIES,
-     "    if stop is not None:\n        runner.hears(stop)\n",
-     "    if stop is not None:\n        pass\n", TEST),
+     "    if stop is not None:\n        runner.hears(stop)\n    # WHAT LIFTED",
+     "    if stop is not None:\n        pass\n    # WHAT LIFTED", TEST),
 
     # ── the cleanup ──
     # RE-PINNED 2026-11-09 (#259): a timed-out attempt keeps its work first, in the same places
@@ -131,11 +134,11 @@ MUTATIONS = [
 
     # RE-PINNED 2026-11-09 (#259 follow-up): the kill runs under the stop's `_killing` lock
     ("the stop does not kill what carries the job's mark", STOPPING,
-     "                _kill_group(pgid)\n            marked = _kill_marked(",
-     "                _kill_group(pgid)\n            marked = (lambda _n: True)(", LEFT),
+     "            _kill_group(pgid)\n        marked = _kill_marked(",
+     "            _kill_group(pgid)\n        marked = (lambda _n: True)(", LEFT),
 
     ("a job's box does not mark its commands", WORKTREE,
-     "            env.update(stop.env(), TMPDIR=str(tmp))\n",
+     "            env.update(started.env(), TMPDIR=str(tmp))\n",
      "            env.update(TMPDIR=str(tmp))\n", LEFT),
 
     ("an emptied group is never let go of", STOPPING,
@@ -167,8 +170,8 @@ MUTATIONS = [
 
     # ── the job's temporary files (review of #453) ──
     ("a job's commands get no TMPDIR of their own", WORKTREE,
-     "            env.update(stop.env(), TMPDIR=str(tmp))\n",
-     "            env.update(stop.env())\n", TMP),
+     "            env.update(started.env(), TMPDIR=str(tmp))\n",
+     "            env.update(started.env())\n", TMP),
 
     ("the job's TMPDIR is not made before its first command", WORKTREE,
      "            tmp.mkdir(parents=True, exist_ok=True)\n",

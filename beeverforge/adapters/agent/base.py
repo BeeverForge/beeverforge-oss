@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import shlex
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
@@ -118,6 +118,26 @@ class DocumentsDelivery(BaseModel):
     carried: list[str] = Field(default_factory=list)
 
 
+class HowToTest(BaseModel):
+    """How a coding pass runs the project's tests in its own session (#639, #1125)."""
+
+    #: The project's own test commands as `gate: command`, each as its `validate:` writes it.
+    commands: list[str] = Field(default_factory=list)
+    #: The most workers a pytest run of the session gets (a number, `auto`, or `configured` where
+    #: no gate names one: the host then reads the project's own pytest configuration from the base
+    #: checkout, which the brief cannot, and gives 1 where that names none), or "" where the box
+    #: holds the session to nothing: the project's gates do not run pytest. Then the next two are
+    #: empty as well.
+    workers: str = ""
+    #: The command for the tests that cover a file, one for each pytest gate.
+    scoped: list[str] = Field(default_factory=list)
+    #: The general command for a pytest gate whose own command is not understood: the project's
+    #: runner with `--tests-for` alone.
+    general: list[str] = Field(default_factory=list)
+    #: The minutes after which the box ends a run.
+    minutes: int = 0
+
+
 class CardComment(BaseModel):
     """One thing a person said on the card since its last run (K7): who said it, when, the words,
     and WHETHER THEY INSTRUCT (`standing`, one of `contracts.ticket.INSTRUCTS`, decided by
@@ -161,6 +181,11 @@ class AgentContext(BaseModel):
     """
 
     ticket: Ticket
+    #: WHICH ROLE'S INSTRUCTIONS LEAD A `repair` (`org_defaults/roles/<role>.md`): the executor's,
+    #: who built the card, unless the pass is another job. `integrator` is the pass that resolves a
+    #: conflict with the base (#1303). A harness that does not read it leads with the executor's,
+    #: and the order it is handed still says the whole of what the pass may do.
+    pass_role: str = "executor"
     # TEXT THAT IS NOT A DOCUMENT, always rendered and never left out by the budget: the sizer's
     # INVEST sentence, an add-on's own lines. `build_context` puts the declared documents in
     # `documents` instead (#364). Neither field is removed nor shadowed by a property: pydantic
@@ -175,6 +200,10 @@ class AgentContext(BaseModel):
     #: The declared documents, in the cascade's order: `docs.constraints`, then the framework
     #: baseline, a profile's additions, the operator tier and the project's own guidelines last.
     documents: list[InlinedDocument] = Field(default_factory=list)
+    #: The guidelines the manifest names that this pass could NOT be handed, each `path (why)`
+    #: (#1008): named in the prompt beside the ones it was, so a rule nobody applied is never
+    #: taken for one that was. Empty for a project whose every guideline was read.
+    guidelines_unread: list[str] = Field(default_factory=list)
     #: The bytes the brief and the plan may take together, or None for no bound — the default for
     #: any context somebody builds by hand, so nothing built outside `build_context` changes.
     prompt_budget: int | None = None
@@ -246,6 +275,9 @@ class AgentContext(BaseModel):
     #: WHAT THE CARD DELIVERS INTO THE PRODUCT'S CONTEXT REPOSITORY (T7), and where the builder
     #: writes it; None for a card that delivers code, which renders nothing.
     delivery: DocumentsDelivery | None = None
+    #: HOW THIS PASS RUNS THE PROJECT'S TESTS ITSELF; None for a project with no gate that runs any,
+    #: which renders nothing.
+    how_to_test: HowToTest | None = None
 
     def document_texts(self, source: str | None = None) -> list[str]:
         """The texts of the declared documents — every one, or those of one `source` — before any
@@ -987,11 +1019,17 @@ def _size(text: str) -> int:
     return len(text.encode("utf-8"))
 
 
+def is_project_guideline(source: str) -> bool:
+    """Whether a document of this source is one of the project's own guidelines: `docs.guidelines`
+    or a component's (`context.declared_guidelines`)."""
+    return source == "docs.guidelines" or source.startswith("components.")
+
+
 def _fill_rank(source: str) -> int:
     """How early the budget tries a document of this source: the project's own guidelines, then
     its decision records, then the operator tier, then a profile's additions (ADR-0056). The
     framework baseline is never tried: it is pinned."""
-    if source == "docs.guidelines" or source.startswith("components."):
+    if is_project_guideline(source):
         return 0
     return {CONSTRAINTS: 1, "operator": 2, "profile": 3}.get(source, 4)
 
@@ -1006,7 +1044,9 @@ def _fill_order(documents: list[InlinedDocument]) -> list[int]:
 
 
 def fit_documents(context: AgentContext, *, failures: str = "", this_pass: str = "repair",
-                  nonce: str | None = None) -> DocumentFit:
+                  nonce: str | None = None,
+                  render: Callable[[list[InlinedDocument], list[InlinedDocument]], str]
+                  | None = None) -> DocumentFit:
     """Which of `context.documents` the brief inlines under `context.prompt_budget`.
 
     THE WHOLE DECLARED SECTION SHARES ONE BUDGET, not one cap per role (#359 measured the
@@ -1022,7 +1062,10 @@ def fit_documents(context: AgentContext, *, failures: str = "", this_pass: str =
     is kept.
 
     `nonce` is the brief's fence marker, drawn once by `ticket_brief` and measured with here, so
-    a fit costs no draw of its own and measures the marker the agent is handed."""
+    a fit costs no draw of its own and measures the marker the agent is handed.
+
+    `render(kept, left_out)` is the text of a pass that is not handed the brief — the sizer's
+    ticket text (`techlead._ticket_text`, #1008): the fit is measured on it instead, whole."""
     nonce = nonce or _brief_nonce(context, failures)
     documents = context.documents
     budget = context.prompt_budget
@@ -1034,6 +1077,8 @@ def fit_documents(context: AgentContext, *, failures: str = "", this_pass: str =
     def measure() -> int:
         inlined = [d for i, d in enumerate(documents) if i in kept]
         named = [d for i, d in enumerate(documents) if i not in kept]
+        if render is not None:
+            return _size(render(inlined, named))
         brief = _render(context, inlined, named, failures=failures, this_pass=this_pass,
                         nonce=nonce)
         return _size(brief) + _size(context.plan)
@@ -1104,6 +1149,36 @@ def _notice(kept: list[InlinedDocument], left_out: list[InlinedDocument],
     return lines
 
 
+#: The heading the guidelines nobody could read are named under (#1008), beside the notice.
+UNREAD_HEADING = "### Declared and could not be read — this pass runs without them"
+
+
+def _unread(guidelines: list[str]) -> list[str]:
+    """The guidelines the manifest names that this pass was not handed, each with why — or nothing.
+    The pass still runs: one file nobody can read costs itself, never the card."""
+    if not guidelines:
+        return []
+    return ["", UNREAD_HEADING,
+            "The project declares each as a rule, and nobody read it for this pass: say in your "
+            "answer that it was not applied where it would matter, and never guess what it says."
+            ] + [f"- {_one_line(g, 400)}" for g in guidelines]
+
+
+def say_what_was_left_out(fit: DocumentFit) -> None:
+    """ONE LINE PER BRIEF in the job's log, never one per document: #359 logged 44 lines per build,
+    twice per job, and the count is what an operator acts on. The documents are named in the
+    prompt."""
+    if not fit.left_out:
+        return
+    fixed = " — the card, the plan and the other fixed parts alone pass it" if (
+        fit.budget is not None and fit.used > fit.budget) else ""
+    _log.warning(
+        "the prompt budget of %s bytes (%s) leaves %d of %d declared documents out of this "
+        "pass%s; each is named in the prompt by the path it can be opened at.",
+        f"{fit.budget:,}", PROMPT_BUDGET_VARIABLE, len(fit.left_out),
+        len(fit.kept) + len(fit.left_out), fixed)
+
+
 def ticket_brief(context: AgentContext, *, failures: str = "",
                  this_pass: str = "repair") -> str:
     """The ticket and its knowledge cascade, as EVERY harness hands it to its CLI — one builder.
@@ -1123,8 +1198,8 @@ def ticket_brief(context: AgentContext, *, failures: str = "",
     contract carries that an implementer should read, in the order a person would read it.
 
     Role-neutral on purpose — "who you are" is the role prompt (`roles.role_prompt`), prepended
-    by the adapter. The sizer's spec-only view is a different question and keeps its own text
-    (`techlead._ticket_text`).
+    by the adapter. The sizer's view of a harness with no sizer of its own is a different question
+    and keeps its own text (`techlead._ticket_text`): the ticket and the project's guidelines.
 
     `failures` IS THE REPAIR PASS'S OTHER UNTRUSTED INPUT, and it used to arrive with neither a
     label nor a rule above it. Three adapters built `REPAIR_INSTRUCTION + "## Failures" + log +
@@ -1138,16 +1213,7 @@ def ticket_brief(context: AgentContext, *, failures: str = "",
     only place the job reads its Scope — fenced like the rest of the card."""
     nonce = _brief_nonce(context, failures)
     fit = fit_documents(context, failures=failures, this_pass=this_pass, nonce=nonce)
-    if fit.left_out:
-        # ONE LINE PER BRIEF, never one per document: #359 logged 44 lines per build, twice per
-        # job, and the count is what an operator acts on. The documents are named in the prompt.
-        fixed = " — the card, the plan and the other fixed parts alone pass it" if (
-            fit.budget is not None and fit.used > fit.budget) else ""
-        _log.warning(
-            "the prompt budget of %s bytes (%s) leaves %d of %d declared documents out of this "
-            "pass%s; each is named in the prompt by the path it can be opened at.",
-            f"{fit.budget:,}", PROMPT_BUDGET_VARIABLE, len(fit.left_out),
-            len(fit.kept) + len(fit.left_out), fixed)
+    say_what_was_left_out(fit)
     return _render(context, fit.kept, fit.left_out, failures=failures, this_pass=this_pass,
                    nonce=nonce)
 
@@ -1492,6 +1558,52 @@ def proofs_section(t: Ticket, *, name_the_tests: bool = False) -> list[str]:
     return lines
 
 
+def how_to_test_section(how: HowToTest | None) -> list[str]:
+    """How this pass runs the project's tests itself (#639, #1125): the project's own command is
+    named as it is written, focused runs are asked for, and one at a time. Where the box holds the
+    session to it (the gates run pytest) the whole suite is the gate's alone, and the command for
+    the tests of a changed file is given. The platform's own words and the project's own commands,
+    so outside every fence; [] where no gate runs tests."""
+    if how is None or not how.commands:
+        return []
+    lines = ["", "## Running this project's tests in this session",
+             "This project's own test command, from its `validate:`, by the gate it belongs to:",
+             *(f"- `{_one_line(command, 4000)}`" for command in how.commands)]
+    if how.scoped or how.general:
+        lines += ["- The platform runs that itself, whole, when you have finished, and a failure "
+                  "comes back to you. Do not run it here: a pytest that names no test file, node "
+                  "ID or `-k` is refused at once."]
+        if how.scoped:
+            lines += ["- For the files you changed, run the tests that cover them (those that "
+                      "import a file or are named for it), repeating the option for each file:",
+                      *(f"  `{_one_line(command, 4000)}`" for command in how.scoped),
+                      ]
+        if how.general:
+            lines += ["- For the files you changed, run the tests that cover them with the "
+                      "project's own runner and `--tests-for`; the project's other options are "
+                      "not in it:",
+                      *(f"  `{_one_line(command, 4000)}`" for command in how.general)]
+        lines += ["- Or name the test files your change touches, or a node ID."]
+    else:
+        lines += ["- To run the whole selection, run that command exactly as it is written: its "
+                  "markers and its number of workers are what this box is known to hold.",
+                  "- Otherwise run focused tests: name the test files your change touches."]
+    lines.append("- Run one test command at a time. Never start another, in the background or "
+                 "not, until the last one has ended: they share this box's memory, and the box "
+                 "kills what does not fit.")
+    if how.workers:
+        most = {"auto": "as many test workers as this machine has processors",
+                "configured": "the number of test workers the project's own pytest configuration "
+                              "gives (`-n` in its `addopts`), or one where it gives none"
+                }.get(how.workers, f"{how.workers} test worker(s)")
+        lines.append(f"- The box holds you to it: a pytest started here gets at most {most}, "
+                     f"whatever `-n` says, is ended after {how.minutes} minutes, and is refused "
+                     f"while another runs. A plugin named in `PYTEST_PLUGINS` does this and is "
+                     f"found through `PYTHONPATH`: leave the first as it is, and add to the second "
+                     f"(`PYTHONPATH=src:$PYTHONPATH`) instead of replacing it.")
+    return lines
+
+
 def tests_named_in(res: AgentRunResult) -> dict[int, list[str]] | None:
     """The tests a pass's hand-over names for each criterion (`handover.parse_proven_by`), read off
     its FINAL message — whole (`final_text`), then its short form, then the raw output of a harness
@@ -1572,6 +1684,7 @@ def _render(context: AgentContext, kept: list[InlinedDocument],
     parts += document_section(context.document)
     parts += delivery_section(context.delivery)
     parts += product_section(context.product, nonce)
+    parts += how_to_test_section(context.how_to_test)
     if failures:
         parts += _handed(nonce, failures, this_pass)
 
@@ -1601,6 +1714,7 @@ def _render(context: AgentContext, kept: list[InlinedDocument],
                      "you change before you change it."] + [
             f"- {_one_line(line, 600)}" for line in context.records_index]
     declared += _notice(kept, left_out, context.prompt_budget)
+    declared += _unread(context.guidelines_unread)
     if context.doc_index:
         declared += ["", "### Reference docs (read the relevant one before touching that area)",
                      context.doc_index]

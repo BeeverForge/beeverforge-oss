@@ -32,11 +32,12 @@ except ModuleNotFoundError as _exc:
     raise SystemExit(f"✗ the worker cannot start: {CLIENT_MISSING}") from None
 
 from beeverforge import former_names
-from beeverforge.namespace import operator_path
+from beeverforge.namespace import BadJobBranchPrefix, job_branch_prefix, operator_path
 from beeverforge.runtime.temporal import FORMER_TASK_QUEUE, TASK_QUEUE
 from beeverforge.runtime.temporal.activities import (
     adjust_pr,
     announce_rate_pause,
+    answer_review_threads,
     available_slots,
     back_up_product_state,
     card_adjusted,
@@ -112,6 +113,7 @@ from beeverforge.runtime.temporal.activities import (
     say_who_acts,
     scan_projects,
     scan_todo,
+    settle_conflict,
     settle_ticket,
     split_ticket,
     start_jobs,
@@ -144,6 +146,7 @@ from beeverforge.runtime.temporal.connection import (
 )
 from beeverforge.runtime.temporal.conversation import ConversationWorkflow
 from beeverforge.runtime.temporal.interceptors import AboutItsProject
+from beeverforge.runtime.temporal.merge_turn import MERGE_TURN_ACTIVITIES, MergeTurnWorkflow
 from beeverforge.runtime.temporal.poller import PollWorkflow
 from beeverforge.runtime.temporal.vocabulary import WORKER_ROLE
 from beeverforge.runtime.temporal.workflow import (
@@ -215,7 +218,8 @@ WORKER_ACTIVITIES = [
     # answers the gate, hours later, with an unknown-activity-type error.
     # …and #181's fourth: re-review. Same rule — a person presses it hours later, and an
     # unregistered activity fails at exactly that moment.
-    merge_pr_now, merge_pr_saying_why, close_pr, adjust_pr, review_pr,
+    merge_pr_now, merge_pr_saying_why, close_pr, adjust_pr, review_pr, settle_conflict,
+    answer_review_threads,  # …and #1273's: the threads a pass answered, replied to and resolved
     # K8: what a re-review came to, said on the card — the same rule as the line above
     say_the_re_review,
     refresh_pr_description,
@@ -297,6 +301,8 @@ WORKER_ACTIVITIES = [
     *CARD_COMMENT_ACTIVITIES,
     # …and the project's pipeline run for a card's tests, after a person's yes.
     *CARD_TEST_ACTIVITIES,
+    # …and the line of jobs ready to merge into one repository (#1324).
+    *MERGE_TURN_ACTIVITIES,
 ]
 
 
@@ -426,6 +432,12 @@ async def main() -> None:
     # …and an OpenFactory 0.7 `.env`'s names, read under the new ones (#264). `born` carried
     # the container's own environment before the log was set up; this carries the file's.
     former_names.warn(former_names.carry_over())
+    # A PREFIX NO JOB BRANCH CAN HAVE (#742) is said at boot and stops no boot: the jobs already
+    # running carry theirs, and each door that starts one refuses with this same sentence
+    try:
+        job_branch_prefix()
+    except BadJobBranchPrefix as exc:
+        log.error("BEEVERFORGE_JOB_BRANCH_PREFIX_REFUSED no job starts here: %s", exc)
     # NO KEY IS WRITTEN TO DISK AT BOOT (#742). An App key handed over as content used to be copied
     # into a temp file here; the minter takes the content (`credentials.app_private_key` reads it
     # first, through the credential store), so the copy was read by nothing.
@@ -552,6 +564,8 @@ async def main() -> None:
                    CardCommentsWorkflow, CardCommentWorkflow,
                    # the project's pipeline, run for the evidence of a card's tests
                    CardTestsWorkflow,
+                   # one repository's merges, one at a time (#1324)
+                   MergeTurnWorkflow,
                    KnowledgeRefreshWorkflow,
                    # an asked refresh of a product's knowledge, one flight per product (#1004)
                    ProductKnowledgeRefreshWorkflow,

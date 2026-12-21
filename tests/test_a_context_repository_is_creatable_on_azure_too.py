@@ -64,7 +64,7 @@ def forge(monkeypatch):
 
 
 def test_the_azure_forge_satisfies_the_protocol_the_CLI_gates_on():
-    """`product init --create-context` does `isinstance(forge, RepositoryCreatingForge)`. A
+    """`product init --create-context` asks whether the forge can `create_repository`. A
     method spelled differently would pass every test below and still be refused there."""
     assert issubclass(AzureReposForge, RepositoryCreatingForge)
 

@@ -151,12 +151,12 @@ def _forge_pull_request(project, ref: str) -> tuple[str, str] | None:
     asked. NEVER RAISES."""
     from beeverforge.adapters.forge.registry import build_forge
     from beeverforge.credentials import deployment_forge_token, forge_token_for
-    from beeverforge.namespace import job_branch
+    from beeverforge.runtime.job_branch import pull_request_of
 
     try:
         forge = build_forge(project, token=forge_token_for(project)
                             or deployment_forge_token(project))
-        url = forge.pr_for_head(job_branch(ref))
+        url, _ = pull_request_of(project, ref, forge)
         if url is None:
             return None
         if not url:
@@ -460,6 +460,11 @@ def of(project, ref: str, *, board=None, rows: list[dict] | None = None,
         [job] = read_now(project, [job])
         if job.get("state") == "merged":
             return _merged_and_finishing(card, where, stage)
+        if job.get("unread"):
+            log.warning("%s %s#%s — its job did not answer, so whether it works or waits for a "
+                        "person is not known", UNREAD, name, card)
+            return CardState(ref=card, kind=UNREADABLE, column=where, stage=stage,
+                             why="its job did not answer")
         if _parked(job):
             from beeverforge.product.briefing import held_at
 

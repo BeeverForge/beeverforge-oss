@@ -27,6 +27,15 @@ the branch; `checkout -b elsewhere` moved the ref alone; a deleted branch read `
 after every reading the real index's mtime, bytes and `status` were unchanged, with no copy left.
 The two questions cost about 2 ms warm on this tree (16 to 19 ms on the host).
 
+WHAT GIT RUNS BY ITSELF IS PART OF IT (#525). A pass that wrote `.git/hooks/pre-push`, or set
+`core.hooksPath`, left every value above as it was, and the job went on with it. So the mark also
+carries the tree of the hooks directories, the repository's own and the one `core.hooksPath` names
+(the two are one when it names none), and a hash of the repository's own configuration with the
+files it includes: of keys, values and the file each came from. Only the hash leaves the box, since
+a value there can hold a credential, so a hold says THAT the configuration changed and not what to.
+On the worktree box several jobs share one repository: a configuration another job's command writes
+while the pass runs is seen too, and holds it. The box itself writes none (`--no-track`).
+
 THE REAL INDEX IS NEVER TOUCHED. `git add -A` writes into a COPY of the index, in the git dir (not
 the working tree, which `_commit` would sweep, and not `/tmp`, so a client's image needs nothing
 beyond `git`, `cp` and `rm`, ADR-0037 D1), removed in the same shell. Copying keeps the stat data,
@@ -65,10 +74,13 @@ ABSENT = "(absent)"
 
 #: The POSIX `sh` command that fingerprints the workspace, run with `$b` set to the job's branch
 #: (`fingerprint` prepends it): the tree `git add -A` would commit, written from a copy of the
-#: index, then HEAD's commit, the ref HEAD is on (or `DETACHED`), and the job branch's own commit
-#: (or `ABSENT`). Prints those four lines and exits 0, or exits non-zero with git's own words. A git
-#: dir git refuses ends it at the first question, with git's exit code and its refusal said once:
-#: measured 2026-10-20 through `ContainerSandbox` on a client image whose HOME cannot hold the
+#: index, then HEAD's commit, the ref HEAD is on (or `DETACHED`), the job branch's own commit (or
+#: `ABSENT`), the tree of each hooks directory (`seen`: git's empty tree when there is none) and the
+#: hash of the configuration. Prints those seven lines and exits 0, or exits non-zero with git's own
+#: words. The hooks are read FIRST and said last: what their `add` warns must not come between the
+#: lines. Their mode bits count whatever `core.fileMode` says: git runs an executable one only.
+#: A git dir git refuses ends it at the first question, with git's exit code and its refusal said
+#: once: measured 2026-10-20 through `ContainerSandbox` on a client image whose HOME cannot hold the
 #: box's `safe.directory` write, going on asked git twice more and the hold read "exit 1" and
 #: "detected dubious ownership" three times (git exits 128), and an empty `$idx` left the copy's
 #: name relative to the working tree. `rc` keeps the add/write-tree failure; a HEAD that cannot be
@@ -76,12 +88,22 @@ ABSENT = "(absent)"
 #: anything else is "could not see", never the same value). Every option is older than git 2.28,
 #: the oldest git CONTRIBUTING supports.
 FINGERPRINT = (
-    'idx="$(git rev-parse --git-path index)" || exit; t="$idx.beeverforge-plan-$$"; '
+    'idx="$(git rev-parse --git-path index)" || exit; '
+    'g="$(git rev-parse --absolute-git-dir)" || exit; t="$g/index.beeverforge-plan-$$"; '
+    'seen() { { [ ! -d "$1" ] || (cd "$1" && GIT_INDEX_FILE="$t" git --git-dir="$g" --work-tree=. '
+    '-c core.autocrlf=false -c core.fileMode=true add -Af .); } && '
+    'GIT_INDEX_FILE="$t" git --git-dir="$g" write-tree; s=$?; rm -f "$t"; return $s; }; '
+    'own="$(seen "$(git rev-parse --git-common-dir)/hooks")" || exit; '
+    'run="$(seen "$(git rev-parse --git-path hooks)")" || exit; '
+    'c="$(git rev-parse --git-path config.worktree)"; '
     'cp "$idx" "$t" 2>/dev/null; '
     'GIT_INDEX_FILE="$t" git add -A && GIT_INDEX_FILE="$t" git write-tree; rc=$?; '
     'rm -f "$t"; git rev-parse HEAD || rc=1; '
     f'git symbolic-ref -q HEAD || {{ [ $? -eq 1 ] && echo "{DETACHED}" || rc=1; }}; '
-    f'git rev-parse -q --verify "refs/heads/$b" || echo "{ABSENT}"; exit $rc'
+    f'git rev-parse -q --verify "refs/heads/$b" || echo "{ABSENT}"; '
+    'echo "$own"; echo "$run"; '
+    '{ git config -z --local --includes --show-origin --list; [ ! -f "$c" ] || '
+    'git config -z --file "$c" --includes --list; } | git hash-object --stdin || rc=1; exit $rc'
 )
 
 #: How long the box may take to answer either question. The add re-hashes only what changed since
@@ -102,13 +124,17 @@ _HASH = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
 @dataclass(frozen=True)
 class Mark:
     """The workspace at one moment: the tree `git add -A` would commit, HEAD's commit, the ref HEAD
-    is on (`refs/heads/…`, or `DETACHED`), and the commit of the job's branch, the one
-    `publish_branch` pushes by name (or `ABSENT`)."""
+    is on (`refs/heads/…`, or `DETACHED`), the commit of the job's branch, the one
+    `publish_branch` pushes by name (or `ABSENT`), the trees of the repository's own hooks directory
+    and of the one git runs hooks from, and the hash of the repository's configuration."""
 
     tree: str
     head: str
     head_ref: str
     branch: str
+    own_hooks: str
+    hooks: str
+    config: str
 
 
 @dataclass(frozen=True)
@@ -123,25 +149,25 @@ class Unreadable:
 
 def fingerprint(sandbox: SandboxAdapter, ws: Workspace) -> Mark | Unreadable:
     """Run `FINGERPRINT` in `ws` through the box's own `run`, with `$b` the job's branch
-    (`ws.branch`, what `publish_branch` pushes), and read its four lines.
+    (`ws.branch`, what `publish_branch` pushes), and read its seven lines.
 
     THE ANSWER IS A `Mark` OR AN `Unreadable`, AND ONLY A `Mark` MAY BE COMPARED. A non-zero exit,
-    or output whose last four lines are not a tree, a HEAD, a ref and a branch commit (see
-    `_well_formed`), is `Unreadable`, carrying the exit code and git's output. It never reads as a
-    clean workspace: a caller that cannot compare must stop, not proceed. Lines before the four are
+    or output whose last seven lines are not a mark's (see `_well_formed`), is `Unreadable`,
+    carrying the exit code and git's output. It never reads as a
+    clean workspace: a caller that cannot compare must stop, not proceed. Lines before the seven are
     allowed: the box merges stderr into the output, and `git add` warns there with exit 0
     (measured on git 2.43.0 under `core.autocrlf=true`: one "LF will be replaced by CRLF" line per
     file, then the hashes)."""
     command = f"b={shlex.quote(ws.branch)}; {FINGERPRINT}"
     rc, out = sandbox.run(workspace=ws, command=command, timeout=TIMEOUT_S)
     lines = [line.strip() for line in (out or "").splitlines() if line.strip()]
-    if rc == 0 and len(lines) >= 4:
-        mark = Mark(tree=lines[-4], head=lines[-3], head_ref=lines[-2], branch=lines[-1])
+    if rc == 0 and len(lines) >= 7:
+        mark = Mark(tree=lines[-7], head=lines[-6], head_ref=lines[-5], branch=lines[-4],
+                    own_hooks=lines[-3], hooks=lines[-2], config=lines[-1])
         if _well_formed(mark):
             return mark
     if rc == 0:
-        # exit 0 without four well-formed lines (a tree, a HEAD, the ref HEAD is on or `DETACHED`,
-        # and the branch's commit or `ABSENT`; see `_well_formed`): the box answered something
+        # exit 0 without seven well-formed lines (see `_well_formed`): the box answered something
         # that is not git's fingerprint
         rc = -1
     words = out or ""
@@ -153,10 +179,11 @@ def fingerprint(sandbox: SandboxAdapter, ws: Workspace) -> Mark | Unreadable:
 
 
 def _well_formed(mark: Mark) -> bool:
-    """A tree and a HEAD of one hash length, a ref HEAD is on or `DETACHED`, and the branch's commit
-    (of that length) or `ABSENT`: anything else is not this fingerprint's answer."""
-    if not (_HASH.fullmatch(mark.tree) and _HASH.fullmatch(mark.head)
-            and len(mark.tree) == len(mark.head)):
+    """A tree, a HEAD, two hooks trees and a configuration's hash, all of one length, a ref HEAD is
+    on or `DETACHED`, and the branch's commit (of that length) or `ABSENT`: anything else is not
+    this fingerprint's answer."""
+    hashes = (mark.tree, mark.head, mark.own_hooks, mark.hooks, mark.config)
+    if not all(_HASH.fullmatch(h) for h in hashes) or len({len(h) for h in hashes}) != 1:
         return False
     if mark.head_ref != DETACHED and not mark.head_ref.startswith("refs/"):
         return False
@@ -169,6 +196,7 @@ def written(sandbox: SandboxAdapter, ws: Workspace, before: Mark, after: Mark) -
 
     A moved HEAD comes first, as one entry naming both commits, then the ref HEAD left, then the
     job's branch moved without HEAD on it (a ref that moves with HEAD is said once, by HEAD), then
+    the configuration and the hooks by name, which outlive a worktree and so say where to look, then
     the paths of the commits' diffs and of the trees' diff, each once. Positive evidence is never
     lost: two marks that differ always give a non-empty list, even when git cannot name a path (its
     words are then the entry). At most `SHOWN` entries are named, then one "and N more"; hitting
@@ -191,6 +219,13 @@ def written(sandbox: SandboxAdapter, ws: Workspace, before: Mark, after: Mark) -
         if ABSENT not in (before.branch, after.branch):
             names += _diff_names(sandbox, ws, before.branch, after.branch,
                                  "the job's branch moved")
+    if before.config != after.config:
+        names.append("the repository's own git configuration, which a discarded worktree leaves "
+                     "behind (`git config --local --list` in the repository shows it)")
+    for a, b in ((before.own_hooks, after.own_hooks), (before.hooks, after.hooks)):
+        if a != b:
+            names += [f"the git hook `{n}`"
+                      for n in _diff_names(sandbox, ws, a, b, "the git hooks changed")]
     if before.tree != after.tree:
         names += _diff_names(sandbox, ws, before.tree, after.tree, "the tree changed")
     seen: set[str] = set()

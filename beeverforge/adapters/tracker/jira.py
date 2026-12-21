@@ -161,6 +161,46 @@ _ATTR_INLINE = {"mention": ("text",), "inlineCard": ("url",), "emoji": ("text", 
                 "date": ("timestamp",), "status": ("text",)}
 
 
+#: A heading as `JiraTracker._text` draws one: `#` × its level, a space, its text (#95).
+_HEADING = re.compile(r"(#{1,6}) (\S.*)")
+
+
+def _sent_as_written(lines: list[str]) -> list[bool]:
+    """Which lines of a body are no formatting, whatever they start with: the front matter it
+    opens with, and a code fence (#95). A `# ` there is a comment, not the card's title."""
+    from beeverforge.adapters.tracker.parse import code_lines
+
+    top = lines.index("---", 1) + 1 if lines[0] == "---" and "---" in lines[1:] else 0
+    return [True] * top + code_lines(lines[top:])
+
+
+def _is_item(line: str) -> bool:
+    """Whether `line` is a `- ` bullet that says something: `_text` leaves an empty one out."""
+    return line.startswith("- ") and bool(line[2:].strip())
+
+
+def _list_end(lines: list[str], literal: list[bool], at: int) -> int:
+    """Where the list that starts at `at` ends, or `at` when no list can be written there (#95).
+
+    An item's tail is the parser's rule (`parse._continues_the_item`). A list reads back with a
+    blank line after it, so one with another line right under it (`- a`, then `## Next`) has no
+    document that reads back as written, and its lines are sent as they are."""
+    from beeverforge.adapters.tracker.parse import _continues_the_item
+
+    if not _is_item(lines[at]):
+        return at
+    end = at + 1
+    while end < len(lines) and ((not literal[end] and _is_item(lines[end]))
+                                or _continues_the_item(lines[end])):
+        end += 1
+    return end if end == len(lines) or not lines[end] else at
+
+
+def _paragraph(line: str) -> dict:
+    """One line as ADF. A blank one has no text node: the schema refuses an empty text."""
+    return {"type": "paragraph", "content": [{"type": "text", "text": line}] if line else []}
+
+
 def _attr_text(kind: str, attrs: object) -> str:
     """What an attrs-only inline node says; a missing or non-string attr says nothing (#97)."""
     if not isinstance(attrs, dict):
@@ -692,23 +732,41 @@ class JiraTracker:
 
     @staticmethod
     def _adf(text: str) -> dict:
-        """Markdown as ADF — one paragraph per line, which is what Jira's API accepts.
+        """Markdown as ADF: the inverse of `_text`, for the two shapes the parser reads.
 
-        The markdown is sent as written, `## ` and `- ` included, not converted to heading or list
-        nodes; a blank line is an empty paragraph. `_text` reads an empty paragraph back as a blank
-        line and a paragraph as its text, so a body the factory writes reads back byte-identical
-        after `strip()`
-        (`tests/test_what_the_factory_writes_to_jira_reads_back_as_it_wrote_it.py`). Before
-        2026-10-19 the blank lines were dropped on the read, and a split child's last
-        out-of-scope item swallowed the auto-split line below it."""
-        return {
-            "type": "doc", "version": 1,
-            "content": [
-                {"type": "paragraph",
-                 "content": ([{"type": "text", "text": line}] if line else [])}
-                for line in (text or "").splitlines() or [""]
-            ],
-        }
+        A `## ` line is a `heading` of its level and a run of `- ` lines a `bulletList`, because
+        `_text` reads those nodes as those lines (#95). Sent as paragraphs, as every line was, they
+        stayed literal `## Objective` and `- item` text, so the first rewrite of a card somebody
+        wrote in Jira's editor lost its headings and lists. Every other line is one paragraph, and
+        a blank line an empty one. Nested and numbered items come back as bullets of one level, and
+        bold, links and tables as text: the read has already dropped them.
+
+        ANY BODY READS BACK BYTE-IDENTICAL after `strip()`
+        (`tests/test_what_the_factory_writes_to_jira_reads_back_as_it_wrote_it.py`), which is why
+        `_list_end` refuses some lists. Before 2026-10-19 the blank lines were dropped on the read,
+        and a split child's last out-of-scope item swallowed the auto-split line below it."""
+        lines = (text or "").splitlines() or [""]
+        literal = _sent_as_written(lines)
+        content: list[dict] = []
+        at = 0
+        while at < len(lines):
+            end = at if literal[at] else _list_end(lines, literal, at)
+            if end > at:
+                items: list[dict] = []
+                for line in lines[at:end]:
+                    if _is_item(line):
+                        items.append({"type": "listItem", "content": [_paragraph(line[2:])]})
+                    else:
+                        items[-1]["content"].append(_paragraph(line))
+                content.append({"type": "bulletList", "content": items})
+                at = end
+                continue
+            heading = None if literal[at] else _HEADING.fullmatch(lines[at])
+            content.append({"type": "heading", "attrs": {"level": len(heading[1])},
+                            "content": [{"type": "text", "text": heading[2]}]}
+                           if heading else _paragraph(lines[at]))
+            at += 1
+        return {"type": "doc", "version": 1, "content": content}
 
     # ---- the contract ---------------------------------------------------------------------
 

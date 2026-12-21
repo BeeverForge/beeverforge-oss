@@ -611,6 +611,31 @@ def _delivery_for_the_brief(ticket, material):
                              named=list(decided.named))
 
 
+def _each_document_once(ctx, size_rule: str | None) -> list:
+    """`ctx.documents`, no file of them twice (#1008). The manifest may name one file under two keys
+    (a guideline of the project and of a component, a guideline a constraints glob also finds): the
+    later copy stays, the one with the last word. And the size rule's document may stay listed
+    among the guidelines (docs/configuration.md): its words are already first in the prompt, so it
+    is not said again — unless the rule was cut, when the guideline is the only whole copy. A
+    constraint that is the same file is never dropped as the rule: it stays under Constraints as
+    before, unless a kept guideline copy of the same path already replaced it."""
+    import posixpath
+
+    from beeverforge.adapters.agent.base import is_project_guideline
+
+    rule = posixpath.normpath(size_rule) if size_rule else None
+    kept, seen = [], set()
+    for d in reversed(ctx.documents):
+        at = posixpath.normpath(d.open_at) if d.open_at and not d.cited else None
+        if at and (at in seen or (at == rule and not d.truncated
+                                  and is_project_guideline(d.source)
+                                  and d.text.strip() in ctx.size_rule)):
+            continue
+        seen.add(at)
+        kept.append(d)
+    return kept[::-1]
+
+
 def ask(project, ticket, *, checkout: Path | None, manifest, material=None, waits_to_judge=(),
         waits_unread=None, waits_not_looked_up=(), explore: bool = True, said_since=()):
     """THE ONE PRE-FLIGHT MODEL CALL: the sizing, the waits question and the plan, read only, with
@@ -651,6 +676,7 @@ def ask(project, ticket, *, checkout: Path | None, manifest, material=None, wait
                         # cited whole, the others named. A card was judged without the decisions
                         # its builder must follow
                         records=product_material.lent_records(material, ticket))
+    ctx.documents = _each_document_once(ctx, manifest.docs.size_rule)
     ctx.guidelines.append(
         ("Working directory: a read-only checkout of the repo. " if explore
          else "No code checkout was provided — judge from the ticket text alone. ")

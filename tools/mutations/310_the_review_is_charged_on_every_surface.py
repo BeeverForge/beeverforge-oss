@@ -65,12 +65,19 @@ MUTATIONS = [
      "                ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch,\n"
      # re-pinned for #1143: the tests red on the base too ride on the result
      "                auto_merge=not red_on_base, review=review, validations=validations,\n"
+     # re-pinned for #818: the commit those gates ran on
+     "                validated_head=self._head(ws) if validations else \"\",\n"
      "                base_red=list(red_on_base),\n"
      # re-pinned: the tests this pass names travel with its result
      "                named_tests=[NamedTest(criterion=n, test=t) for n, names in "
      "self._handed.items()\n"
      "                             for t in names] or None,\n"
      "                agent_passes=list(passes) if pushed else [],\n"
+     # re-pinned for #1273: what became of each review thread travels with its result
+     "                threads=thread_answers(\n"
+     "                    given, (final_text(rep), rep.summary or \"\"), commit=self._head(ws) or \"\",\n"
+     "                    switch=self.manifest.resolve_review_threads,\n"
+     "                    clean=_without_credentials) if pushed else [],\n"
      "            )))\n",
      "            return as_left(RunResult(\n"
      "                ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch,\n"
@@ -89,10 +96,13 @@ MUTATIONS = [
      "                code_changed=False, auto_merge=merges, **head,\n"),
 
     ("a CI repair keeps the rows a previous call on the same runner counted", MACHINE,
+     # re-pinned 2026-12-20: this attempt's spend is kept apart from what earlier attempts spent
      "        self._agent_runs = []\n"
+     "        self._spent_before = None\n"
      "        self._cost_on_the_pr = 0.0\n"
      "        ticket = self.tracker.get_ticket(ticket_ref)\n"
      "        owner = self._owner_of(ticket_ref)\n",
+     "        self._spent_before = None\n"
      "        self._cost_on_the_pr = 0.0\n"
      "        ticket = self.tracker.get_ticket(ticket_ref)\n"
      "        owner = self._owner_of(ticket_ref)\n"),

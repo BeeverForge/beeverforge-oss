@@ -128,12 +128,12 @@ MUTATIONS = [
     ("the Azure row stops declaring that it links work items", AZURE,
      "    links_work_items = True\n",
      "    links_work_items = False\n",
-     TEST + "::test_the_azure_forge_declares_the_capability_and_no_other_shipped_row_does"),
+     TEST + "::test_the_hosted_forges_declare_the_capability_and_the_local_one_does_not"),
 
     ("a mock or a truthy string counts as a declaration", SPACE,
      '    return getattr(forge, "links_work_items", False) is True\n',
      '    return bool(getattr(forge, "links_work_items", False))\n',
-     TEST + "::test_the_azure_forge_declares_the_capability_and_no_other_shipped_row_does"),
+     TEST + "::test_the_hosted_forges_declare_the_capability_and_the_local_one_does_not"),
 
     ("the job hands the card to a row that never declared it", MACHINE,
      "            linked = [card.work_item] if card.work_item and links_work_items(self.forge) else []\n",

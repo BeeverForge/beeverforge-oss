@@ -49,7 +49,7 @@ MUTATIONS = [
      '    if False:\n'),
 
     ("the seam never looks for a park that hears adjust", VIEW,
-     '    if gate or answer != "adjust":\n',
+     '    if gate or answer not in ("adjust", "merge"):\n',
      '    if True:\n'),
 
     ("the seam takes any park for one that hears adjust", VIEW,
@@ -61,11 +61,13 @@ MUTATIONS = [
      '    if answer == "address" and gate.get("adjusts_left") == 0:\n'),
 
     ("the handler drops an adjust at a park that hears it", WORKFLOW,
-     '        return answer == "adjust" and (self._paused or {}).get("hears_adjust") is True\n',
+     '        return (answer in ("adjust", "merge")\n'
+     '                and (self._paused or {}).get(f"hears_{answer}") is True)\n',
      '        return False\n'),
 
     ("the handler stores any answer at a park that hears adjust", WORKFLOW,
-     '        return answer == "adjust" and (self._paused or {}).get("hears_adjust") is True\n',
+     '        return (answer in ("adjust", "merge")\n'
+     '                and (self._paused or {}).get(f"hears_{answer}") is True)\n',
      '        return (self._paused or {}).get("hears_adjust") is True\n'),
 
     ("the park does not wake for a stored adjust", WORKFLOW,
@@ -74,7 +76,7 @@ MUTATIONS = [
      ENGINE),
 
     ("the woken park returns its default, skip, and the job is discarded", WORKFLOW,
-     '        return "adjust" if hears else default\n',
+     '        return "merge" if hears.get("hears_merge") else "adjust" if hears else default\n',
      "        return default\n",
      ENGINE),
 
@@ -99,8 +101,8 @@ MUTATIONS = [
      ENGINE),
 
     ("the dirty park is not told the loop can hear an answer", WORKFLOW,
-     '                        params, result, "dirty", heard=heard)\n',
-     '                        params, result, "dirty")\n',
+     '                        params, result, "dirty", heard=heard, met=met)\n',
+     '                        params, result, "dirty", met=met)\n',
      ENGINE),
 
     ("an adjust at the behind park is read as a choice to merge now", WORKFLOW,

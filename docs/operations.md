@@ -36,8 +36,11 @@ less than `BEEVERFORGE_SOURCES_FRESH_SECONDS` ago (60 unset) costs no question a
 two displaced snapshots; the purge runs whether or not a sync succeeded; a filesystem that cannot
 hardlink is said out loud. A job on the worktree box whose project is registered by clone URL
 adds its worktree to that key's served checkout, so the cache keeps the checkout as it is while
-the job's worktree is on disk — until the box removes it, for at most a day — and says so with an
-`BEEVERFORGE_CACHE_HELD` line naming the worktree (#747). In compose the cache has a volume of its own (`beeverforge_repos`) for
+the job's worktree is on disk — until the box removes it, for at most the run's ceiling plus an
+hour, about 38 h at the defaults — and says so with an `BEEVERFORGE_CACHE_HELD` line naming the
+worktree (#747). Jobs that start meanwhile are given a second checkout of the key, under
+`.beside/` in the same directory, at the base as it is now (#93). In compose the cache has a volume
+of its own (`beeverforge_repos`) for
 the toolbox's reason — a cache that fills must not take the registry and the board with it — and
 the one-machine door names it under `~/.beeverforge/repos` rather than the system's temporary
 directory. `tools/measure_a_turns_footprint.py` measures all of it, turn after turn.
@@ -52,6 +55,10 @@ the platform's.
 
 Maps 1:1 to the `JobState` machine. `beeverforge run <project> <issue>` drives:
 
+A whole run may last up to 36.5 hours at the defaults (18.5 hours with the old two repairs):
+`setup:`, the agent's call, five repairs, and six validations of four gates at their 30-minute
+default; it moves with `BEEVERFORGE_AGENT_TIMEOUT` (`docs/configuration.md`).
+
 1. **get_ticket** — host: `gh issue view` → parsed into a `Ticket`.
 2. **SPEC_VALIDATION** — host, deterministic: acceptance criteria present? no
    scope contradiction? Fail → `gh` labels the issue `beeverforge:needs_refinement` + a
@@ -59,7 +66,9 @@ Maps 1:1 to the `JobState` machine. `beeverforge run <project> <issue>` drives:
 3. **PREPARING** — the sandbox is created: an ephemeral clone/worktree on a fresh
    `beeverforge/<issue>` branch off the manifest's `base_branch`. On the worktree box the worktree
    is marked as a running job's, and the repository cache does not swap the checkout it stands on
-   until the worktree is removed (at most a day; `BEEVERFORGE_CACHE_HELD` in the log says so).
+   until the worktree is removed (at most the run's ceiling plus an hour, about 38 h at the
+   defaults; `BEEVERFORGE_CACHE_HELD` in the log says so); a job that starts meanwhile gets a
+   second checkout (#93).
 4. **IMPLEMENTING** — the **executor** role runs *inside* the sandbox, on whichever harness
    this project declares, and edits code.
 5. commit — the orchestrator commits the agent's work on the branch. New, untracked binaries
@@ -70,8 +79,16 @@ Maps 1:1 to the `JobState` machine. `beeverforge run <project> <issue>` drives:
    commands in the sandbox and reads exit codes. Touched components come from the
    real diff.
 6b. **REPAIRING** (bounded) — if validation fails, the agent gets up to
-   `repair_max_attempts` fix passes (each: repair → commit → re-validate). Only if it
-   still fails does the job fail.
+   `repair_max_attempts` fix passes (5 unless the project says otherwise; each: repair →
+   commit → re-validate). Only if it still fails does the job fail.
+   Where the red gate runs `pytest`, a repair is checked first on the tests that failed and the
+   test files of what it changed, by the gate's own command. Green there, every gate runs in
+   full, and only that run lets the pull request open. The journal's `validation` event carries
+   the command that ran, and says `only the tests the repair can have changed` for a narrowed
+   one. The gates run in full straight away when a changed file cannot be matched to its tests.
+   Each pass is handed the gate's output: for a `pytest` gate, everything it printed about the
+   failed tests, at most 40,000 characters for each gate (past that the middle of the longest
+   tracebacks is left out, and the text says so); for any other, its last 40 lines.
 7. **REVIEWING** (optional) — the **reviewer** role, read-only, gets only
    spec+diff+validations → a structured verdict.
 8. **push + PR_OPEN** — host pushes the branch and opens the PR (`gh pr create`);
@@ -332,12 +349,20 @@ rejected, all validations pass, and no touched component is high-risk.
 
 Under `auto`, the bot **merges on the current base** (ADR-0003): right before merging it
 rebases the branch onto the latest base; if the base moved it re-runs every gate on the
-rebased result and re-pushes, then merges. A textual conflict or a failed re-validation
-holds for a human — it never crashes.
+rebased result and re-pushes, then merges. A textual conflict, or a rebase whose gates fail,
+gets one builder pass first. What that pass wrote is validated and reviewed again before it may
+merge; a conflict only in files the manifest names as `derived_files` is settled by their commands
+instead, with no model. If that does not settle it, the card is built once more from the current
+base, and the branch it had is kept aside. What is still not settled holds for a human, who is asked
+whether the factory tries again or skips the card, and never for a rebase. It never crashes. A pull
+request that conflicts later, while it waits to merge, gets the same pass from the merge watch,
+under either policy; with `human`, the person still merges.
 
 ### Branches the platform creates in a driven repo
 
-- `beeverforge/<issue>` — one per ticket, squash-merged then deleted. Expected.
+- `beeverforge/<issue>` — one per ticket, squash-merged then deleted. Expected. A deployment that sets
+  `BEEVERFORGE_JOB_BRANCH_PREFIX` has `<its prefix>/<issue>` instead
+  ([configuration](reference/configuration.md)).
 
 ### What the platform writes into a project's CONTEXT repository (never the driven repo)
 
@@ -378,6 +403,13 @@ JSON
   happy path, never crashing — but the *repair* trigger stays dormant). Set it in the App's
   settings → Repository permissions → **Checks: Read-only**, then accept the permission on
   the installation.
+- **Grant it "Actions: Read" too** — GitHub says which checks are the repository's own workflows
+  only to an App that may read Actions. Without it the checks are still read as green or red, but
+  each one's kind is unknown and no workflow log can be read, so a red Actions check is handed to
+  a person instead of being repaired from its log. The worker's log says so once per pull request
+  (`BEEVERFORGE_GH_NO_ACTIONS_READ`), and `beeverforge doctor` says it on a `ci_read` line. The
+  full table, which asks for Actions at the level the re-run of a failed job needs, is in
+  [docs/setup/github.md](setup/github.md).
 - **Enable repo "Allow auto-merge"** — `gh api -X PATCH repos/<owner>/<repo> -f
   allow_auto_merge=true`. Without it, `gh pr merge --auto` cannot arm and the merge fails
   ("base branch policy prohibits the merge") the moment required CI is still pending — the job
@@ -407,6 +439,39 @@ equal the open PRs, which keeps "what's in flight" readable at a glance:
 ```bash
 gh api -X PATCH repos/<owner>/<repo> -f delete_branch_on_merge=true
 ```
+
+## What the factory can do on each forge
+
+A forge's adapter declares what it can do beyond opening and merging a pull request, and the factory
+asks for nothing that is not declared. `beeverforge doctor` prints what is missing for a project on its
+`forge_limits` line, with a note when the project's manifest asks for something on that list. A card
+that stops because of one of them says which. A local repository has no pipeline and no rules, so for
+its gates and its runs the answer is that there are none.
+
+| The factory can … | GitHub | Azure DevOps | a local repository | without it |
+|---|---|---|---|---|
+| list the checks a branch requires before a pull request is open | yes | yes | yes | a check that only a person can settle is first met by a card |
+| merge a change on the pass of the check `merge_verified_by` names | yes | no | no | a change whose review could not verify it waits for a person |
+| read what a failing check reported | yes | no | no | a failing one stops the card for a person, who reads it on the forge |
+| run a failed build again | yes | yes | no | an agent is sent to repair it, and a person runs it again on the forge when no change to the code settles it |
+| run a review check again | yes | no | no | a person runs it again on the forge |
+| read the review comments on a pull request | yes | yes | no | a person says what to change with `adjust` |
+| reply to a review thread or resolve it | yes | no | no | where every conversation must be resolved before a merge, a person resolves them |
+| read who merged or closed a pull request | yes | yes | no | the card says that it ended and names nobody |
+| show a pull request's reviews and why its merge was refused on the panel | no | no | yes | the pull request's own page on the forge shows them |
+| claim a card so that no other deployment starts it | yes | yes | yes | `shared_board` is refused, and one deployment works the board |
+| release the claim a stopped job left on a card | yes | yes | yes | a person deletes the claim on the forge |
+| list the files a pull request changed | yes | yes | yes | a delivery is announced without them |
+| link to a file as it is at one commit | yes | yes | no | a delivered document is named without a link |
+| read the runs of a deployment pipeline, or why one failed | yes | yes | yes | only the run of the merge commit itself is watched, and a failure is told without its log |
+| list what a pipeline run published | yes | yes | no | a criterion that waits for a published artefact is left for a person to confirm |
+| read how each test of a pipeline run came out | yes | yes | no | the evidence of a card's tests is asked of a person |
+| list a repository's merged pull requests for the published delivery record | yes | yes | no | that part of the record says it is not available |
+| list a repository's releases for the published delivery record | yes | no | no | that part of the record says it is not available |
+| create a repository | yes | yes | yes | a person creates the context repository and names it |
+| read what protects a branch | yes | yes | no | `beeverforge certify` reports it as unknown, which is not a pass |
+| read what its own credential is granted | yes | no | no | `beeverforge certify` reports it as unknown, which is not a pass |
+| list the published releases of the platform | yes | no | no | `beeverforge certify` reports the newest release as unknown |
 
 ## Ticket format
 
@@ -677,7 +742,12 @@ the worker uses, and leave out what it does not:
 
 To keep the panel's process away from the worker's processes, its files and the Docker socket,
 run the compose stack, where the worker and the panel are separate containers and only the worker
-mounts the socket. Both of its containers still read every row of `.env.compose`.
+mounts the socket. Both of its containers still read every row of `.env.compose`, the GitHub App
+key and the model credential included: the panel's process mints the token its pages read the forge
+with, and reads a document filed from the panel with the model. For Claude Code that is the first of
+these that is set: a `BEEVERFORGE_AGENT_TOKENS` pool, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`.
+Blanking the row it uses, for the panel, breaks that. Any other row you add to the file, an add-on's
+credential for the worker included, reaches the panel's container too.
 
 `--panel-port` moves the panel off 8787. The two processes stop together: `docker stop` (a
 SIGTERM, which `tini` hands on) stops both and the container exits 0; when either one ends on its
@@ -1023,6 +1093,12 @@ within a **ticket-wide effort budget** (`effort_budget_turns`). Only when that's
 it park in **Needs Tech Intervention** — with a *decision-shaped* message (split the remainder, or raise
 the budget and Resume) — and the partial work is always **preserved** on the branch, never
 discarded. See ADR-0013 and `docs/rotation-and-retention.md`.
+
+A Claude pass that ends **without its result event** (the process was killed, for memory or with its
+box) said nothing about the work, so its session is continued once before any of that, and the log
+says `BEEVERFORGE_NO_RESULT_EVENT`. When the second run of a plan, build or repair ends the same
+way the card parks at once, with what the stream showed: the box is ending what runs in it, and a
+recovery pass would be next.
 
 ## Where configuration lives
 

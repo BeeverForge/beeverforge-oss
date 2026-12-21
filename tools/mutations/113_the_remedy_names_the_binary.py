@@ -50,6 +50,7 @@ MUTATIONS = [
 
     ("the setup station stops handing the output along", SRC,
      # RE-PINNED 2026-09-13 (#109 union): same call, now carrying `honours_image`.
-     "            remedy = (_missing_tool_remedy(cmd, image, out, honours_image=p.honours_image)",
-     "            remedy = (_missing_tool_remedy(cmd, image, honours_image=p.honours_image)"),
+     # RE-PINNED (#1289): the station is a function of its own, shared with `restore`.
+     "            remedy = _missing_tool_remedy(cmd, image, out, honours_image=honours_image)\n",
+     "            remedy = _missing_tool_remedy(cmd, image, honours_image=honours_image)\n"),
 ]

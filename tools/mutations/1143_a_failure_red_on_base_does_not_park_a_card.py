@@ -33,11 +33,13 @@ MUTATIONS = [
      "            if not result.all_passed and not (compared and compared.settled):\n",
      "            if not result.all_passed:\n"),
 
-    ("the review-repair pass parks a card whose only red tests are base-red",
+    # RE-PINNED 2026-12-19: both repairs run their gates through `_the_gates_after`
+    ("a later repair pass parks a card whose only red tests are base-red",
      MACHINE,
-     "                    if not _all_passed(validations) and "
-     "not (compared and compared.settled):\n",
-     "                    if not _all_passed(validations):\n"),
+     "            if _all_passed(result.validations) or (compared and compared.settled):\n"
+     "                return spent, None\n",
+     "            if _all_passed(result.validations):\n"
+     "                return spent, None\n"),
 
     ("a repair brief still carries the base-red tests' tracebacks",
      MACHINE,
@@ -67,13 +69,7 @@ MUTATIONS = [
      "    return max(1, min(RERUN_TIMEOUT, (gate_seconds - 1) // 2))",
      "    return gate_seconds"),
 
-    ("the suppression repair parks a card whose only red tests are base-red",
-     MACHINE,
-     "                if not _all_passed(validations) and not (compared and compared.settled):\n"
-     "                    reason = (f\"suppression-repair {supp_attempts} broke a gate",
-     "                if not _all_passed(validations):\n"
-     "                    reason = (f\"suppression-repair {supp_attempts} broke a gate"),
-
+    # RETIRED 2026-12-19: the suppression repair's own comparison is the row above
     ("the adjust pass's repair loop spends its budget on base-red tests",
      MACHINE,
      "            and not _never_ran(validations)\n"
@@ -101,7 +97,9 @@ MUTATIONS = [
     ("an adjust pass red on the base leaves a merge armed before it standing",
      MACHINE,
      "                if pr_url:\n"
-     "                    self.forge.disable_auto_merge(pr=pr_url)\n"
+     "                    self.forge.disable_auto_merge(pr=pr_url)  # before the stop is asked, as "
+     "above\n"
+     '                    self._unless_stopped("request_reviewers on a red base")\n'
      "                    self.forge.request_reviewers(pr=pr_url, "
      "reviewers=self.manifest.reviewers)\n"
      "                self._emit(ticket, \"note\",\n"

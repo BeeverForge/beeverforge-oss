@@ -218,14 +218,14 @@ def test_the_page_is_not_read_for_a_pull_request_nobody_asked_for(deployment):
 
 
 def test_a_hosted_row_is_asked_the_same_way_and_answers_what_it_has():
-    """`pr_events` and `pr_refusal` are asked through `getattr`, so a row that keeps its review
-    timeline behind its own API answers neither and the page renders what it has. A page that
+    """`pr_events` and `pr_refusal` are a capability a row declares (#1299), so one that keeps its
+    review timeline behind its own API answers neither and the page renders what it has. A page that
     demanded them of the port would be a page only one row could serve."""
     from beeverforge.adapters.forge.github import GitHubForge
 
     for name in ("pr_events", "pr_refusal"):
         assert not hasattr(GitHubForge, name), (
-            f"the GitHub row grew {name}; then the port should carry it rather than `getattr`")
+            f"the GitHub row grew {name}; then it should declare `pr_history`")
 
 
 def test_the_deeper_address_is_served(deployment):

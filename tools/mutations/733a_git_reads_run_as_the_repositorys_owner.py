@@ -113,8 +113,9 @@ MUTATIONS = [
      f"        out = {RUN_AS_ROOT}repo, args, timeout=60)",
      _as_root("changed_paths")),
     ("the history is read as root", "beeverforge/onboarding/history.py",
-     "        return gitowner.run_git(repo, args, timeout=timeout,",
-     f"        return {RUN_AS_ROOT}repo, args, timeout=timeout,",
+     # RE-PINNED 2026-12-19 (#400): the read is started as the owner directly, in a scrubbed env
+     "        with gitowner.running_as_owner(str(repo)) as (at, how):",
+     '        with __import__("contextlib").nullcontext((str(repo), {})) as (at, how):',
      _as_root("history")),
     ("whether a file is tracked is asked as root", "beeverforge/certify/pack.py",
      "        return gitowner.run_git(path.parent, args, timeout=20)",

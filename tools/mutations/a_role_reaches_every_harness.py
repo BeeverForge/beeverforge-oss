@@ -43,7 +43,7 @@ MUTATIONS = [
     ("Codex's repair pass never reads the executor role file, so a fix attempt on this harness "
      "carries no identity at all, not even the TDD discipline the original attempt had",
      "beeverforge/adapters/agent/codex.py",
-     '        role = role_prompt("executor")\n'
+     '        role = role_prompt(context.pass_role)\n'
      '        lead = f"{role}\\n\\n" if role else ""',
      '        role = ""\n'
      '        lead = f"{role}\\n\\n" if role else ""'),
@@ -63,7 +63,7 @@ MUTATIONS = [
 
     ("Kimi's repair pass never reads the executor role file",
      "beeverforge/adapters/agent/kimi.py",
-     '        role = role_prompt("executor")\n'
+     '        role = role_prompt(context.pass_role)\n'
      '        lead = f"{role}\\n\\n" if role else ""',
      '        role = ""\n'
      '        lead = f"{role}\\n\\n" if role else ""'),
@@ -85,7 +85,7 @@ MUTATIONS = [
 
     ("OpenCode's repair pass never reads the executor role file",
      "beeverforge/adapters/agent/opencode.py",
-     '        role = role_prompt("executor")\n'
+     '        role = role_prompt(context.pass_role)\n'
      '        lead = f"{role}\\n\\n" if role else ""',
      '        role = ""\n'
      '        lead = f"{role}\\n\\n" if role else ""',

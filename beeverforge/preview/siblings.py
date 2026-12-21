@@ -14,10 +14,10 @@ TWO BOUNDS, BOTH ON THE SIBLING, NEVER ON THE READER'S TRUST:
   may cite REQ-0012. A sibling counts only when its repository is in `sources:`; any other is left
   out and said (`acme/tools#4 cites REQ-0012 but is not a repository of this product`), and nothing
   of it is ever checked out.
-- ITS PULL REQUEST IS THE PLATFORM'S. The one the factory opened for that card, on
-  `namespace.job_branch(n)` in that repository, and open by the forge's own answer — never a pull
-  request somebody else pointed at the card, never a bare number the delivery loop reads
-  (`ref_numbers`), which cannot say which repository it means.
+- ITS PULL REQUEST IS THE PLATFORM'S. The one the factory opened for that card, on its job's
+  branch in that repository (`job_branch.pull_request_of`), and open by the forge's own answer —
+  never a pull request somebody else pointed at the card, never a bare number the delivery loop
+  reads (`ref_numbers`), which cannot say which repository it means.
 
 A sibling with no such pull request is not an error: its repository is shown at its base, and
 the card says so (`api runs its current version — api#13 has no pull request yet`).
@@ -30,10 +30,10 @@ from collections.abc import Iterable
 
 from pydantic import BaseModel, ConfigDict
 
-from beeverforge import namespace
 from beeverforge.contracts.refs import split_repo_ref
 from beeverforge.preview.demand import branches_of, open_changes, redact, repos_of
 from beeverforge.preview.product import member, short
+from beeverforge.runtime.job_branch import pull_request_of
 
 log = logging.getLogger("beeverforge.preview.siblings")
 
@@ -93,7 +93,7 @@ def cards_citing(requirement: int, tickets: Iterable, *, sources: Iterable[str],
 
 
 def of_requirement(requirement: int, tickets: Iterable, *, sources: Iterable[str],
-                   default_repo: str, forge) -> Changes:
+                   default_repo: str, forge, project=None) -> Changes:
     """The unit of a requirement: every sibling's pull request the platform opened and the forge
     reports open, each in its own repository — and a sentence for each sibling that has none, or
     that could not be asked about."""
@@ -102,9 +102,9 @@ def of_requirement(requirement: int, tickets: Iterable, *, sources: Iterable[str
     out: list[Change] = []
     for repo, number in siblings:
         card = f"{short(repo)}#{number}"
-        branch = namespace.job_branch(number)
+        branch = ""
         try:
-            url = forge.pr_for_head(branch, repo=repo)
+            url, branch = pull_request_of(project, f"{repo}#{number}", forge, repo=repo)
             state = forge.pr_status(pr=url, repo=repo) if url else ""
         except Exception as exc:  # noqa: BLE001 — unread is said, never judged open or absent
             log.info("could not ask about %s's pull request (%s)", card, redact(str(exc))[:160])
@@ -128,7 +128,7 @@ def of_record(token: str, was, forge, *, default_repo: str, project=None) -> Cha
     repository the job named — for a card, and for a requirement whose board could not be read.
     `project` lets a record written before #403, which named the BOARD where a repository belongs,
     be read as the project's own repository (`demand.repos_of`)."""
-    found, why = branches_of(token, was, forge)
+    found, why = branches_of(token, was, forge, project=project)
     if why:
         return Changes(open=(), why=why)
     repos = (repos_of(project, was) if project is not None

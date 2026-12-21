@@ -58,7 +58,7 @@ def demo(tmp_path, monkeypatch):
     world = SimpleNamespace(opened={}, asked=[], broken=set(), context_pr="", contexts=[])
 
     def source(project, repo, *, sandbox="container", stream=None, context_expected=None,
-               abandoned=None):
+               abandoned=None, declared=()):
         world.asked.append((repo, sandbox))
         if stream is not None:
             stream("start", f"{repo}: cloning")
@@ -71,7 +71,8 @@ def demo(tmp_path, monkeypatch):
                               proof="proven", modules=3, questions=["which port does it serve?"],
                               detail="" if not existed else "already open")
 
-    def context(project, *, sources, stream=None, records_folder=False, abandoned=None):
+    def context(project, *, sources, stream=None, records_folder=False, abandoned=None,
+                passes=None):
         world.contexts.append(list(sources))
         existed = bool(world.context_pr)
         world.context_pr = world.context_pr or "https://github.com/acme/demo-context/pull/9"
@@ -146,7 +147,8 @@ def test_onboard_is_a_row_of_the_floor_for_one_project():
 
     assert found.scope == actions.FLOOR and found.needs_admin
     assert found.required == ("project",)
-    assert set(found.optional) == {"sources", "with_preview", "sandbox", "skip_context"}
+    assert set(found.optional) == {"sources", "with_preview", "sandbox", "skip_context",
+                                   "estimate", "resume"}
     assert not found.pending
     assert asyncio.iscoroutinefunction(found.run)
 

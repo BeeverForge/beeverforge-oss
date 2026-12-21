@@ -588,7 +588,10 @@ paths and the floor, the suppressions, whether the paths could be read, and K8's
 prose-only and readings) — a hold an older head had does not hold the new one, and one the new head
 adds does; what no head can say (the census, the knowledge stance, the look) is the first
 decision's; and the gates are the pass's own when it ran them on the new head (#448), the old
-head's otherwise, the forge's checks then being the live ones the merge waits for. A pass that
+head's otherwise, the forge's checks then being the live ones the merge waits for. The reviewer
+itself is handed those results only when they ran on the very commit it reads
+(`RunResult.validated_head`, #818); for any other it is handed none, and the gate and the pull
+request say so beside the score. A pass that
 pushed nothing reads nothing; a job the machine merges by itself is no person's gate and is not
 read; a read that breaks is said on the card as the reason nothing was read. Behind
 `workflow.patched`, keyed by the read (`A_NEW_HEAD_IS_READ-<n>`). A branch brought up to date with

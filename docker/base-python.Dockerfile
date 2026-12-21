@@ -165,6 +165,12 @@ RUN pip install --no-cache-dir uv==0.8.6 \
 # --disallowedTools. Bump deliberately, after verifying the flags still restrict.
 RUN npm install -g @anthropic-ai/claude-code@2.1.328
 
+# NO BUNDLED `tar` WITH A KNOWN HIGH FLAW THAT HAS A FIX npm CAN USE (#905). npm and pnpm each carry
+# a copy of their own; the script replaces the old ones and fails the build if one is left, so it
+# runs after the last npm install.
+COPY docker/replace-bundled-tar.sh /tmp/replace-bundled-tar.sh
+RUN sh /tmp/replace-bundled-tar.sh / && rm /tmp/replace-bundled-tar.sh
+
 WORKDIR /workspace
 
 # The workspace is a host-owned bind mount; allow git to operate on it as root.

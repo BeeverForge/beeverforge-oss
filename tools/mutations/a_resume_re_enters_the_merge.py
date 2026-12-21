@@ -49,7 +49,8 @@ MUTATIONS = [
 
     # ── 2. the mark, and not the prose under it ────────────────────────────────────────────────
     ("the refusal stops marking the hold, so the field the resume reads is never true", WORKFLOW,
-     "                merge_refused=True,", "                merge_refused=False,", SLICE),
+     "                         merge_refused=True, note=note)",
+     "                         merge_refused=False, note=note)", SLICE),
 
     ("the mark defaults to true, so every hold in the platform claims a merge was refused",
      RUN, "    merge_refused: bool = False", "    merge_refused: bool = True", SLICE),
@@ -65,12 +66,12 @@ MUTATIONS = [
     # ── 3. re-entered with the pull request ────────────────────────────────────────────────────
     ("the watch is re-entered with the PARK — the merge lands and the tail that watches, promotes "
      "and settles has no branch to work from", WORKFLOW,
-     # RE-PINNED 2026-09-19 (#184): the CI repair's own hold now sets the same field a screen up,
-     # so the bare assignment matched twice. The comment above it names the site this row means.
-     "(slice 3d).\n            self._refused_merge = result\n",
-     "(slice 3d).\n"
-     "            self._refused_merge = RunResult(ticket_id=result.ticket_id,\n"
-     "                                            state=JobState.PR_OPEN, pr_url=pr_url)\n",
+     # RE-PINNED 2026-12-19 (#1324): the park is made in `_not_merged`, its one writer; the bare
+     # assignment matches the CI repair's own hold too (#184), so the docstring's end names the site.
+     "thinking about this.\"\"\"\n        self._refused_merge = result\n",
+     "thinking about this.\"\"\"\n"
+     "        self._refused_merge = RunResult(ticket_id=result.ticket_id,\n"
+     "                                        state=JobState.PR_OPEN, pr_url=pr_url)\n",
      SLICE),
 
     # ── 4. the wait belongs to the watch ───────────────────────────────────────────────────────

@@ -37,7 +37,8 @@ source:
     (re-invoke the executor on the *existing* branch with those logs as the failure input) →
     push → CI re-runs → loop.
   - **pending** → durable sleep, re-check.
-- **Bounded**: mirror `repair_max_attempts` (2). Still red after that → `ON_HOLD` carrying
+- **Bounded**: 2 attempts (`_CI_REPAIR_MAX`), what `repair_max_attempts` was too until #1124
+  raised it for the sandbox gates alone. Still red after that → `ON_HOLD` carrying
   the CI logs, so the human starts from the actual failure, not a mystery.
 - **Post-merge** regressions (main goes red later) → open a fix ticket (follow-up).
 
@@ -208,7 +209,8 @@ amendment, not a reversal: the agent still repairs every red build the step does
   required reads in the gap was not measured.
 - **GitHub Enterprise Server never reaches the re-run.** `_ACTIONS_RUN` matches `github.com` run
   links only, so `failed_ci_logs` reads `""` there and the #184 gate holds for a person before the
-  rule is asked, as it did before this amendment.
+  rule is asked, as it did before this amendment. *(No longer true since #163: a run link is read
+  against the host the deployment talks to. Proven with a stand-in for `gh`, not on a Server.)*
 
 Proven by fakes over the activity, the seam and the GitHub row (the GitHub row's `gh` argv
 included), and by the measurement above against the real `gh`. It has not been run end to end on a
@@ -225,3 +227,37 @@ log's end, all within `max_chars` and still opening with `LOG_CUT_MARKER`, so "c
 related" holds. A log with no `##[error]` line keeps the plain tail of #161, and the worker log
 records, with counts only, when an excerpt was error-anchored. The excerpt is built once, in
 `failed_ci_logs`, so the decision and the agent still read the same log.
+
+### Amendment, 2026-12-19 — a pass also reads the open review threads (#1271)
+
+A repair was handed the failing log, or a declared check's findings, and an adjust pass a person's
+words. Neither was told of the review threads still open on the pull request. Since #1271 both are
+given each unresolved thread after those words (`review/threads.py::beside`), with its id, path,
+line and text.
+
+- **As data.** They sit inside the fence the log sits in, and the platform's own instruction says
+  what they are: findings to judge, never requests to the agent beyond this pull request's code.
+- **After the decision, never part of it.** Whether to repair, re-run or ask is still decided from
+  the checks alone. Open threads start no pass.
+- **A failed read is not "no threads".** The pass runs without them, the worker's log warns, and the
+  agent is told that they could not be read.
+- **Read where the pass runs:** by the worker for a local box and for a person's words, which reach a
+  remote box in one environment variable and share its room; by the box for its own CI repair.
+
+### Amendment, 2026-12-19 — a pass answers the review threads it was given (#1273)
+
+A repository that requires every conversation to be resolved held a ready change on one automated
+reviewer's note, because nothing here ever resolved a thread. Since #1273 a pass that pushes says in
+its last message what became of each thread it was given, and the merge watch acts on it.
+
+- **The agent claims, the platform decides.** The agent says `fixed` or `not_applicable` for a thread
+  it was given, and no other. The commit in the reply is the one the platform pushed, and whether the
+  thread may be resolved is the manifest's `resolve_review_threads`: on for bots, off for people, and
+  then only for a thread the pass fixed (`contracts/review_threads.py`).
+- **A reply, then the resolve** (`review/threads.py::answer`). No thread is resolved without its
+  reply. One that somebody wrote on since the pass read it is left for the next pass.
+- **A step of its own, kept until it is done.** The answers are in the pass's recorded result, and
+  what the forge refused is asked again at each poll. A reply already there is not written twice, so
+  the step can be run again whole.
+- **A thread a person reads is theirs.** A thread counts as a bot's only when the forge says that a
+  program wrote every comment in it. A forge that cannot say leaves it a person's.

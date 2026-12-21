@@ -33,7 +33,11 @@ MUTATIONS = [
     ("THE DEFECT ITSELF: nothing asks the forge, so a resume after a delivered attempt runs the "
      "ticket again over a branch rebuilt from the base",
      MACHINE,
-     "        delivered = self._already_delivered(ticket, owner, branch)\n",
+     # RE-PINNED 2026-12-21 (#574): only the marked resume of an old park suppresses the mount note
+     "        delivered = self._already_delivered(ticket, owner, branch,\n"
+     "                                            landing=landing is not None or "
+     "old_red_rebase_park,\n"
+     "                                            starts_over=starts_over)\n",
      "        delivered = None\n"),
 
     ("the delivered pull request is handed back as armed for auto-merge — a merge nobody gated, "
@@ -51,9 +55,9 @@ MUTATIONS = [
 
     ("the journal never says why this run did nothing",
      MACHINE,
-     "                   f\"▶ {pr} is already open from `{branch}` — the attempt that opened it "
-     "delivered \"\n",
-     "                   f\"▶ {branch} \"\n"),
+     "                       f\"▶ {pr} is already open from `{branch}` — "
+     "the attempt that opened it \"\n",
+     "                       f\"▶ {branch} \"\n"),
 
     # ── claim 2: open is delivered, and nothing else is ──────────────────────────────────────
     ("a closed or merged pull request is taken for delivered work, so a card that comes back is "
@@ -74,13 +78,10 @@ MUTATIONS = [
      "            pr, status = \"\", \"\"\n"),
 
     # ── claim 4: the self-heal carries the handle ─────────────────────────────────────────────
+    # RE-PINNED 2026-12-20: the test's connection reset takes the service-try self-heal arm,
+    # which assigns the handle to `resume_handle` in the same sentence as `result`
     ("the self-heal drops the parked attempt's handle, so preserved work is rebuilt from the base",
      WORKFLOW,
-     "                            resume_handle = parked.resume_handle\n"
-     "                            result = None\n"
-     "                            continue\n"
-     "                        if act == \"skip\":\n",
-     "                            result = None\n"
-     "                            continue\n"
-     "                        if act == \"skip\":\n"),
+     "                    result, resume_handle = None, _the_handle_a_park_resumes_with(parked)\n",
+     "                    result, resume_handle = None, None\n"),
 ]

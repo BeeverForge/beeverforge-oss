@@ -30,4 +30,13 @@ MUTATIONS = [
     ("M3 the larger of the two is the smaller: the day floor is lost", TIMEOUTS,
      "max(24 * 60 * 60, ceiling + JOB_MARKER_MARGIN)",
      "min(24 * 60 * 60, ceiling + JOB_MARKER_MARGIN)", TEST),
+    ("M4 the operations page says the cache is held at most a day again", "docs/operations.md",
+     "hour, about 38 h at the defaults —", "hour, at most a day —", TEST),
+    ("M5 the operations page's run flow says the cache is held at most a day again",
+     "docs/operations.md", "about 38 h at the\n   defaults;", "about a\n   day at the defaults;",
+     TEST),
+    ("M6 the operations page drops the 36.5 h run limit", "docs/operations.md",
+     "may last up to 36.5 hours at the defaults", "may last as long as its gates take", TEST),
+    ("M7 the marker's comment says the default is a day again", MARKS,
+     "With the defaults that is\n#: 38 h", "With the defaults that is a\n#: day", TEST),
 ]

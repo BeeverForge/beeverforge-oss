@@ -12,20 +12,24 @@ A CARD'S AREAS COME FROM THREE SOURCES, IN ORDER, AND THE FIRST THAT HAS ANY WIN
 A card none of them gives an area is `unknown` — and is never parked for it.
 
 Pure functions: nothing here reads a board, a repository or a manifest file. Holding a card for an
-overlap is not here (part b).
+overlap is `runtime/overlap.py`, and its sentence is `runtime/lanes.py::said_overlaps` (#1304).
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections.abc import Mapping, Sequence
 from typing import NamedTuple
 
 from beeverforge.techlead.voice import say
 
-__all__ = ["ROOT", "UNKNOWN", "Found", "area_fields", "area_of", "of_card", "paths_in",
-           "read_map", "read_serial_paths", "record_in", "record_of", "resolve",
+log = logging.getLogger("beeverforge.areas")
+
+__all__ = ["ROOT", "UNKNOWN", "Found", "Prediction", "area_fields", "area_of", "contract_paths",
+           "has_its_own_areas", "keeping_a_directory", "named_paths", "of_card", "paths_in",
+           "prediction_of", "read_map", "read_serial_paths", "record_in", "record_of", "resolve",
            "said_serial_refusal", "sentence", "serial_problem", "serial_touched", "with_record"]
 
 ROOT = "root"
@@ -42,6 +46,19 @@ SOURCES = ("card", "sizer", "text", "unknown")
 class Found(NamedTuple):
     areas: list[str]
     source: str
+
+
+class Prediction(NamedTuple):
+    """What a card is predicted to touch, as the hold compares it (#1304): `kind` is `areas` (area
+    names — a person's `areas:`, or a declared map's widening of paths), `paths` (repository paths,
+    a trailing `/` kept for a directory), `none` (every path it predicted is a declared derived
+    file, so it compares with nothing at the start, #1303), `unknown` (no prediction: overlaps
+    everything) or `unread` (the card could not be read). `cause` and `detail` say why a read
+    failed or counted unknown."""
+    kind: str
+    values: tuple[str, ...] = ()
+    cause: str = ""
+    detail: str = ""
 
 
 def _bad(name: object, why: str) -> str:
@@ -141,16 +158,18 @@ def _clean(path: str) -> str:
 
 def area_of(path: str, area_map: Mapping[str, Sequence[str]] | None) -> str:
     """The area of one repository path: the first declared area with a glob it matches, else its
-    top-level directory, else `root` for a file at the repository's root. Globs match as a
-    component's path does (`orchestrator.validation._touches`)."""
+    top-level directory, else `root` for a file at the repository's root. A path ending in `/` is
+    a directory, so its top-level directory is its own name (`migrations/` → `migrations`), not
+    `root`. Globs match as a component's path does (`orchestrator.validation._touches`)."""
     from beeverforge.orchestrator.validation import _touches
 
+    directory = str(path).strip().replace("\\", "/").endswith("/")
     path = _clean(path)
     for name, globs in (area_map or {}).items():
         if any(_touches(path, g) for g in globs):
             return name
     head, sep, _ = path.partition("/")
-    return head if sep else ROOT
+    return head if sep or (directory and head) else ROOT
 
 
 #: A file with one of these endings is a path even without a directory in front of it.
@@ -160,10 +179,9 @@ _BARE = re.compile(rf"(?<![\w/.:-])((?:[\w.-]+/)+(?:{_FILE}|\*\*?)|{_FILE}|(?:[\
 _URL = re.compile(r"\w+://\S+")
 
 
-def paths_in(text: str) -> list[str]:
-    """The repository paths a text names, in order, once each: a `backticked` token holding a `/`
-    or ending in a known file type, and a bare path with a directory or a known file type. A URL
-    is not a path."""
+def _named_paths_in(text: str) -> list[str]:
+    """What `paths_in` finds, before cleaning: a `backticked` token holding a `/` or ending in a
+    known file type, and a bare path with a directory or a known file type. A URL is not a path."""
     text = _URL.sub(" ", text or "")
     found: list[str] = []
     for m in _TICKED.finditer(text):
@@ -172,7 +190,136 @@ def paths_in(text: str) -> list[str]:
             found.append(token)
     for m in _BARE.finditer(_TICKED.sub(" ", text)):
         found.append(m.group(1))
-    return list(dict.fromkeys(p for p in map(_clean, found) if p and p != "."))
+    return found
+
+
+def paths_in(text: str) -> list[str]:
+    """The repository paths a text names, in order, once each: a `backticked` token holding a `/`
+    or ending in a known file type, and a bare path with a directory or a known file type. A URL
+    is not a path."""
+    return list(dict.fromkeys(p for p in map(_clean, _named_paths_in(text)) if p and p != "."))
+
+
+def keeping_a_directory(path: object) -> str:
+    """A path as a prediction holds it: relative, forward slashes, and a trailing `/` kept for a
+    directory so the hold compares it with directories and not with files beneath it. Only a
+    leading `./` is dropped, never a dot as `.lstrip("./")` did: `.github/x` keeps its dot."""
+    text = str(path or "").strip().replace("\\", "/")
+    while text.startswith("./"):
+        text = text[2:]
+    is_dir = text.endswith("/")
+    text = text.strip("/")
+    if not text or text == ".":
+        return ""
+    return text + ("/" if is_dir else "")
+
+
+def _cleaned_paths(paths: Sequence[str] | None) -> list[str]:
+    return list(dict.fromkeys(p for p in (keeping_a_directory(x) for x in paths or ())
+                              if p and p != "."))
+
+
+def named_paths(text: str) -> list[str]:
+    """The paths a text names, as predictions keep them: `paths_in` with a directory's trailing `/`
+    kept (#1304)."""
+    return _cleaned_paths(_named_paths_in(text))
+
+
+def contract_paths(card) -> list[str]:
+    """The code-repository paths a card's contract names (#1304): the `code:` and bare path
+    references of its criteria's `needs` (never `context:`, another repository), and its declared
+    `deliverable_path`. Never raises."""
+    from beeverforge.product.contract import read_reference
+
+    out: list[str] = []
+    try:
+        place = str(getattr(card, "deliverable_path", None) or "").strip()
+        if place:
+            out.append(place)
+        for criterion in getattr(card, "acceptance_criteria", None) or []:
+            for written in getattr(criterion, "needs", None) or []:
+                ref = read_reference(str(written))
+                if ref.scheme in ("code", "path") and ref.target:
+                    out.append(ref.target)
+    except Exception as exc:  # noqa: BLE001 — a contract that cannot be read names no path
+        log.info("the contract paths of card %s could not be read (%s)",
+                 getattr(card, "id", "?"), str(exc)[:120])
+    return _cleaned_paths(out)
+
+
+def _text_of(card) -> str:
+    return "\n".join([str(getattr(card, "objective", "") or ""),
+                      *(str(getattr(c, "text", "") or "")
+                        for c in getattr(card, "acceptance_criteria", None) or [])])
+
+
+def has_its_own_areas(card) -> bool:
+    """Whether a person wrote `areas:` in the card's front matter: the card is compared by those
+    and not by what it predicts (#1304)."""
+    return record_of(str(getattr(card, "raw", "") or ""))[1] == "card"
+
+
+def _prediction_of(card, area_map: Mapping[str, Sequence[str]] | None, *,
+                   sizer_paths: Sequence[str] | None,
+                   changed: Sequence[str] | None,
+                   changed_unread: tuple[str, str] | None,
+                   derived: Sequence[str] = ()) -> Prediction:
+    found, source = record_of(str(getattr(card, "raw", "") or ""))
+    if source == "card":
+        return Prediction("areas", tuple(found)) if found else Prediction("unknown")
+    if area_map is None:
+        # THE MANIFEST COULD NOT BE READ, which is NOT "no map": without the map no path can be
+        # widened to the area a person declared, so the areas recorded on the card are all there
+        # is — never a comparison finer than the declared map (review F3).
+        if not found or UNKNOWN in found:
+            return Prediction("unknown")
+        return Prediction("areas", tuple(found))
+    if changed_unread is not None:
+        return Prediction("unknown", cause=str(changed_unread[0] or ""),
+                          detail=str(changed_unread[1] or ""))
+    paths = _cleaned_paths(sizer_paths)
+    if not paths:
+        paths = _cleaned_paths([*named_paths(_text_of(card)), *contract_paths(card)])
+    if changed is not None:
+        paths = list(dict.fromkeys([*paths, *_cleaned_paths(changed)]))
+    had_paths = bool(paths)
+    if derived:
+        from beeverforge.runtime.hot_paths import is_derived
+
+        paths = [p for p in paths if not is_derived(p, derived)]
+        if had_paths and not paths:
+            # A DERIVED FILE DOES NOT HOLD A CARD AT THE START (#1303), hot or not
+            return Prediction("none")
+    if not paths:
+        return Prediction("unknown")
+    if area_map:
+        widened = list(dict.fromkeys(area_of(p, area_map) for p in paths))
+        return Prediction("areas", tuple(widened)) if widened else Prediction("none")
+    return Prediction("paths", tuple(paths))
+
+
+def prediction_of(card, area_map: Mapping[str, Sequence[str]] | None, *,
+                  sizer_paths: Sequence[str] | None = None,
+                  changed: Sequence[str] | None = None,
+                  changed_unread: tuple[str, str] | None = None,
+                  derived: Sequence[str] = ()) -> Prediction:
+    """What `card` is predicted to touch, as the hold compares it (#1304):
+      * a person's `areas:` in the front matter → those area names, whatever the text says;
+      * with `area_map` None — the manifest could not be read, which is not "no map" — the areas
+        recorded on the card, else unknown, so the hold is never finer than a declared map;
+      * else its predicted paths: the sizer's recorded paths when it has any, else those its text
+        (objective and criteria) and its contract name; a running card's branch `changed` paths are
+        added too, and a failed read (`changed_unread`) is unknown;
+      * a declared `area_map` widens every path to its area (`area_of`);
+      * a path the project declared as a derived file (#1303) is removed before the comparison —
+        hot or not — and a card whose every path was derived compares with nothing (`none`);
+      * no path and no area is unknown (overlaps everything).
+    Never raises: a card it cannot read is unknown."""
+    try:
+        return _prediction_of(card, area_map, sizer_paths=sizer_paths, changed=changed,
+                              changed_unread=changed_unread, derived=derived)
+    except Exception as exc:  # noqa: BLE001 — a prediction that cannot be read is unknown
+        return Prediction("unknown", cause="record", detail=str(exc)[:120])
 
 
 def _areas_of(paths: Sequence[str], area_map: Mapping[str, Sequence[str]] | None) -> list[str]:
@@ -181,13 +328,16 @@ def _areas_of(paths: Sequence[str], area_map: Mapping[str, Sequence[str]] | None
 
 def resolve(*, card_areas: Sequence[str], sizer_paths: Sequence[str], text: str,
             area_map: Mapping[str, Sequence[str]] | None) -> Found:
-    """The areas of a card and where they came from, by the order in the module's docstring."""
+    """The areas of a card and where they came from, by the order in the module's docstring.
+
+    The text is read through `named_paths`, which keeps a directory's trailing `/`: a top-level
+    directory is its own area (`migrations/` → `migrations`), never `root`."""
     named = list(dict.fromkeys(str(a).strip() for a in card_areas if str(a).strip()))
     if named:
         return Found(named, "card")
     if (from_sizer := _areas_of(sizer_paths, area_map)):
         return Found(from_sizer, "sizer")
-    if (from_text := _areas_of(paths_in(text), area_map)):
+    if (from_text := _areas_of(named_paths(text), area_map)):
         return Found(from_text, "text")
     return Found([UNKNOWN], UNKNOWN)
 

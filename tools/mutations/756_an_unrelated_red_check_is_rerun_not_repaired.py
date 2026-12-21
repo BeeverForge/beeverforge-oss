@@ -51,7 +51,7 @@ MUTATIONS = [
     # ── claim 1: the first attempt re-runs, and says what the forge re-ran ────────────────────
     ("THE DEFECT ITSELF: the pre-launch re-run is never taken, and the agent is paid as before",
      ACTIVITIES,
-     '    if not callable(getattr(forge, "rerun_failed", None)) or inp.attempt != 1:\n',
+     '    if not can(forge, "rerun_failed") or inp.attempt != 1:\n',
      "    if True:\n"),
 
     ("every log reads as unrelated: a failure in a changed file is re-run, not repaired",
@@ -145,17 +145,17 @@ MUTATIONS = [
 
     ("the first-attempt-of-the-watch bound is removed: every attempt re-runs, and a real "
      "regression in another file never reaches an agent", ACTIVITIES,
-     '    if not callable(getattr(forge, "rerun_failed", None)) or inp.attempt != 1:\n',
-     '    if not callable(getattr(forge, "rerun_failed", None)):\n'),
+     '    if not can(forge, "rerun_failed") or inp.attempt != 1:\n',
+     '    if not can(forge, "rerun_failed"):\n'),
 
     ("the diff is read before the capability is asked: a forge that cannot re-run pays for it",
      ACTIVITIES,
-     '    if not callable(getattr(forge, "rerun_failed", None)) or inp.attempt != 1:\n'
+     '    if not can(forge, "rerun_failed") or inp.attempt != 1:\n'
      "        return None\n"
      "    try:\n"
      "        diff = forge.pr_diff(pr=inp.pr_url, repo=repo)\n",
      "    early = forge.pr_diff(pr=inp.pr_url, repo=repo)\n"
-     '    if not callable(getattr(forge, "rerun_failed", None)) or inp.attempt != 1:\n'
+     '    if not can(forge, "rerun_failed") or inp.attempt != 1:\n'
      "        return None\n"
      "    try:\n"
      "        diff = early\n",
@@ -191,8 +191,10 @@ MUTATIONS = [
 
     ("the agent is handed a second read of the log, not the one the decision was made from",
      ACTIVITIES,
-     "            ci_log = evidence\n",
-     "            ci_log = str(_forge_for(project).failed_ci_logs(pr=inp.pr_url) or evidence)\n"),
+     # re-pinned for #1271: the open review threads go beside it
+     "            handed = threads.beside(evidence, ",
+     "            handed = threads.beside(\n"
+     "                str(_forge_for(project).failed_ci_logs(pr=inp.pr_url) or evidence), "),
 
     ("the re-run waits on a clock of its own before it returns", ACTIVITIES,
      "    # `code_changed=False`: nothing was pushed, so the reviewer's verdict on the head still"

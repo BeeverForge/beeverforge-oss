@@ -783,6 +783,10 @@ body.ps{overflow:hidden}
 .pv-md h3,.pv-md h4{margin:14px 0 6px;font-size:var(--t-lg)}
 .pv-md blockquote{margin:6px 0;padding:4px 12px;border-left:3px solid var(--line2);color:var(--muted)}
 .pv-note{font-size:var(--t-xs);color:var(--dim);margin-top:6px}
+.pv-hot{border:1px solid var(--line2);border-radius:12px;padding:10px 12px;background:var(--card);margin-top:10px}
+.pv-hot .k{font-size:var(--t-xs);color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px}
+.pv-hot .said{font-size:var(--t-xs);color:var(--muted);line-height:1.6}
+.pv-hot code{font-family:var(--mono);background:var(--card2);border:1px solid var(--line);padding:1px 5px;border-radius:5px}
 .pv-note.err{color:var(--err)}
 .pv-card{margin-top:12px;border:1px solid color-mix(in srgb,var(--amber) 40%,var(--line));background:var(--amber-wash);
   border-radius:12px;padding:12px 14px}
@@ -1859,7 +1863,7 @@ function inboxQuestion(it){
   return it.note||it.state||"needs your attention";
 }
 // the kicker tag — WHAT KIND of ask this is, at a glance, before the question is even read.
-const _INBOX_KICKER={decision:"Decision",merge:"Pull request",approval:"Approval",rate_limit:"Paused"};
+const _INBOX_KICKER={decision:"Decision",merge:"Pull request",approval:"Approval",rate_limit:"Paused",unread:"Did not answer"};
 function inboxKicker(it){return _INBOX_KICKER[it.kind]||"Needs you"}
 // executable buttons per kind — EVERY route here already exists in the action layer (decide /
 // mergeGate / actJob / openPromote); this zone adds no capability of its own, only a first place
@@ -2076,7 +2080,7 @@ let _prod={project:"",status:null,reqs:null,reqMessage:"",reqFindings:[],busy:fa
 //: server keeps.
 let _pv={sessions:null,roomLast:null,sessMsg:"",side:true,tab:"reqs",menu:null,editing:null,
          files:[],limits:null,thumbs:{},here:[],docQ:"",
-         board:undefined,boardMsg:"",card:null,ask:null,said:null,adjusting:null,
+         board:undefined,boardMsg:"",lane:null,card:null,ask:null,said:null,adjusting:null,
          system:undefined,systemMsg:""};
 
 //: The floor's own chrome — its status, its costs, its board pill — off a page that reads none of
@@ -2467,6 +2471,7 @@ async function pvBoardLoad(){
   if(!_prod.project)return;
   const out=await act("product_board",{project:_prod.project}).catch(()=>null);
   _pv.board=(out&&out.ok&&out.data)?out.data.cards:null;
+  _pv.lane=(out&&out.ok&&out.data)?out.data.lane:null;
   _pv.boardMsg=(out&&out.message)||"I could not read the board just now.";
   paintPvBoard();
 }
@@ -2565,7 +2570,7 @@ async function pvCardOpen(ref){
 async function pvCardRead(ref){
   const out=await act("product_board",{project:_prod.project,card:String(ref||"")}).catch(()=>null);
   _pv.card=(out&&out.ok&&out.data&&out.data.card)||{ref:String(ref||""),readable:false};
-  if(out&&out.ok&&out.data)_pv.board=out.data.cards;
+  if(out&&out.ok&&out.data){_pv.board=out.data.cards;_pv.lane=out.data.lane||_pv.lane;}
   paintPvBoard();
 }
 function pvCardBack(){_pv.card=null;_pv.ask=null;_pv.said=null;_pv.adjusting=null;_pv.resuming=null;paintPvBoard()}
@@ -2718,6 +2723,18 @@ async function pvCardClose(){
 }
 function paintPvBoard(){
   const el=$("#pvBoard");if(!el)return;
+  // THE HOT PATHS THE HOLD LEARNED (#1304): the lane reading carries each path and how many cards
+  // waited behind it. Drawn only with a lane above one and at least one path; every text through
+  // `esc`, and nothing with the hold off (the server sends none then).
+  const lane=_pv.lane||{};
+  const hs=Array.isArray(lane.hot_paths)?lane.hot_paths:[];
+  const waited=n=>n===1?"1 card waited":n>0?`${n} cards waited`:"no card waited";
+  let hot="";
+  if(Number(lane.lane)>1&&hs.length){
+    hot=`<div class="pv-hot chartbox" data-hot-paths><div class="k">${esc("Hot paths")}</div>`+
+      hs.map(x=>`<div class="said"><code>${esc(x&&x.path!=null?x.path:"")}</code> · ${esc(waited(Math.max(0,Number(x&&x.waited)||0)))}</div>`).join("")+
+      `</div>`;
+  }
   const said=_pv.said?`<div class="pv-note${_pv.said.ok?"":" err"}" role="status">${esc(_pv.said.message)}</div>`:"";
   const back=`<button class="btn sm ghost" data-act="pvCardBack">← all cards</button>`;
   const c=_pv.card;
@@ -2740,10 +2757,10 @@ function paintPvBoard(){
   if(cards===undefined){el.innerHTML="";return}
   // THE THREE ANSWERS, AS THREE THINGS: unreadable, empty, and the list.
   if(cards===null){el.innerHTML=`<div class="pv-note err">${esc(_pv.boardMsg||"")}</div>`;return}
-  if(!cards.length){el.innerHTML=`${said}<div class="pv-note">No open cards.</div>`;return}
+  if(!cards.length){el.innerHTML=`${said}<div class="pv-note">No open cards.</div>${hot}`;return}
   el.innerHTML=said+cards.map(k=>`<div class="pv-conv" role="button" tabindex="0" data-act="pvCardOpen" data-r="${esc(k.ref)}">
       <span class="mono">#${esc(k.ref)}</span> ${esc(k.title||"")}
-      <span class="pv-note" style="display:inline">${esc(k.column||"")}</span></div>`).join("");
+      <span class="pv-note" style="display:inline">${esc(k.column||"")}</span></div>`).join("")+hot;
 }
 function pvDocSearch(box){_pv.docQ=String(box.value||"").trim().toLowerCase();paintDocuments()}
 function paintDocuments(){
@@ -4930,8 +4947,33 @@ function _renderAutonomy(a){
   const box=$("#dAuto"); if(!box)return;
   if(!a||!a.said){ box.innerHTML=""; return; }
   const s=a.said, L=s.labels||{};
+  const h=a.lane_history, hs=(h&&h.said)||{}, hl=hs.labels||{};
+  const lane=!h?"":(h.readable===false||h.enough===false
+    ?`<div class="chartbox"><div class="k">${esc(hl.title||"")}</div><div class="said" style="margin:0">${esc(hs.headline||"")}</div></div>`
+    :`<div class="chartbox"><div class="k">${esc(hl.title||"")}</div>
+      <div class="tiles">
+        <div class="tile"><div class="k">${esc(hl.second||"")}</div><div class="v">${esc(String(h.second_lane))}%</div></div>
+        <div class="tile"><div class="k">${esc(hl.third||"")}</div><div class="v">${esc(String(h.third_lane))}%</div></div>
+        <div class="tile"><div class="k">${esc(hl.hot||"")}</div><div class="v">${esc(String(h.hot||0))}</div></div>
+        <div class="tile"><div class="k">${esc(hl.changes||"")}</div><div class="v">${esc(String(h.changes||0))}</div></div>
+      </div>
+      <div class="said">${[hs.headline,hs.second,hs.third,hs.hot,hs.without_hot].filter(Boolean).map(t=>esc(t)+"<br>").join("")}</div>
+    </div>`);
+  const m=a.lane_measure, ms=(m&&m.said)||{}, ml=ms.labels||{};
+  const pctOf=v=>v==null?"—":esc(String(v))+"%";
+  const measure=!m?"":(m.enough===false
+    ?`<div class="chartbox"><div class="k">${esc(ml.title||"")}</div><div class="said" style="margin:0">${esc(ms.headline||"")}</div></div>`
+    :`<div class="chartbox"><div class="k">${esc(ml.title||"")}</div>
+      <div class="tiles">
+        <div class="tile"><div class="k">${esc(ml.usable||"")}</div><div class="v">${pctOf(m.usable_pct)}</div></div>
+        <div class="tile"><div class="k">${esc(ml.changed||"")}</div><div class="v">${pctOf(m.missed_pct)}</div></div>
+        <div class="tile"><div class="k">${esc(ml.idle||"")}</div><div class="v">${pctOf(m.idle_pct)}</div></div>
+        <div class="tile"><div class="k">${esc(ml.cards||"")}</div><div class="v">${esc(String(m.cards||0))}</div></div>
+      </div>
+      <div class="said">${[ms.headline,ms.changed,ms.idle].filter(Boolean).map(t=>esc(t)+"<br>").join("")}</div>
+    </div>`);
   if(a.readable===false){
-    box.innerHTML=`<div class="chartbox"><div class="k">${esc(L.title||"")}</div><div class="said" style="margin:0">${esc(s.headline||"")}</div></div>`;
+    box.innerHTML=`<div class="chartbox"><div class="k">${esc(L.title||"")}</div><div class="said" style="margin:0">${esc(s.headline||"")}</div></div>${lane}${measure}`;
     return;
   }
   const pct=a.yield==null?"—":Math.round(a.yield*100)+"%";
@@ -4942,6 +4984,9 @@ function _renderAutonomy(a){
   const causes=s.causes||{};
   const parks=Object.entries(a.park_reasons||{}).map(([c,n])=>
     `<tr><td>${esc(causes[c]||c)}</td><td class="num">${esc(String(n))}</td></tr>`).join("");
+  const endings=s.endings||{};
+  const met=Object.entries(a.conflicts_ended||{}).map(([e,n])=>
+    `<tr><td>${esc(endings[e]||e)}</td><td class="num">${esc(String(n))}</td></tr>`).join("");
   box.innerHTML=`
     <div class="tiles">
       <div class="tile"><div class="k">${esc(L.yield||"")}</div><div class="v">${esc(pct)}</div></div>
@@ -4957,7 +5002,10 @@ function _renderAutonomy(a){
       <div class="chartbox"><div class="k">${esc(L.parks||"")}</div>
         <table><thead><tr><th>${esc(L.cause||"")}</th><th class="num">${esc(L.count||"")}</th></tr></thead>
         <tbody>${parks||`<tr><td colspan="2" class="sub" style="padding:12px">${esc(s.parks||"")}</td></tr>`}</tbody></table></div>
-    </div>`;
+      <div class="chartbox"><div class="k">${esc(L.conflicts||"")}</div>
+        <table><thead><tr><th>${esc(L.ended||"")}</th><th class="num">${esc(String(a.conflicts||0))}</th></tr></thead>
+        <tbody>${met||`<tr><td colspan="2" class="sub" style="padding:12px">${esc(s.conflicts||"")}</td></tr>`}</tbody></table></div>
+    </div>${lane}${measure}`;
 }
 function _dashReset(){ ["fModel","fHarness","fRole","fKnow","fFrom","fTo"].forEach(id=>{$("#"+id).value=""}); _dashApply(); }
 function _mkChart(id,type,labels,data,color){

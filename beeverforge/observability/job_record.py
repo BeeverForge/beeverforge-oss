@@ -96,6 +96,32 @@ def record_job(*, project: str, issue: str, ts: str, state: str = "", title: str
         log.info("job telemetry for %s#%s was not recorded (%s)", project, issue, str(exc)[:160])
 
 
+def record_conflicts(*, project: str, issue: str, conflicts: Iterable[object],
+                     event_id: str) -> None:
+    """Each conflict with the base that this attempt met, as a row of its own (#1303), for the
+    project's panel to count (`autonomy`). Keyed by `event_id`, the attempt's own, so an attempt
+    recorded again writes nothing twice. BEST-EFFORT, like every write on this axis."""
+    from datetime import UTC, datetime
+
+    from beeverforge.observability.metrics import KeyedSink, MetricRecord
+    from beeverforge.observability.registry import deployment_metrics_sink
+
+    try:
+        for n, entry in enumerate(conflicts):
+            met = entry if isinstance(entry, dict) else entry.model_dump()
+            row = MetricRecord(
+                project=project, ticket=issue, ts=datetime.now(UTC).isoformat(), kind="conflict",
+                role=f"_conflict_{n}_", state=met.get("ended", ""), cost_usd=met.get("cost_usd"),
+                wall_s=met.get("seconds"), extra=met)
+            sink = deployment_metrics_sink()
+            if isinstance(sink, KeyedSink):
+                sink.record_if_absent(row, key=f"conflict#{issue}#{event_id}#{n}")
+            else:
+                sink.record(row)
+    except Exception as exc:  # noqa: BLE001 — telemetry is additive; never fail the job
+        log.info("the conflicts of %s#%s were not recorded (%s)", project, issue, str(exc)[:160])
+
+
 #: The outcomes that PARK a job rather than end it: it can resume, and will end again.
 PARKED = frozenset({"on_hold", "paused"})
 

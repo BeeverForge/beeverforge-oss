@@ -410,6 +410,7 @@ def test_the_before_census_is_taken_by_setup_and_only_after_it_installed_anythin
         "_emit": lambda self, ticket, kind, text: None,
         # the real method, so the ORDER under test is the real one
         "_take_census": JobRunner._take_census,
+        "_the_setup_credential": JobRunner._the_setup_credential,
     })()
 
     JobRunner._run_setup(holder, None, None, at_base=True)
@@ -431,6 +432,9 @@ def test_validation_hands_on_the_workspace_the_census_will_be_taken_in():
         "sandbox": _Recorder("t::a\n"),
         "_set_state": lambda self, ticket, state: None,
         "_run_validations": lambda self, ws, touched, ticket, **_: [],
+        # what the gates' output is scrubbed of before the journal holds it (#1250)
+        "_in_the_gates_reach": lambda self: (),
+        "_a_whole_run": JobRunner._a_whole_run,
     })()
 
     JobRunner._validate(holder, ws, None)
@@ -457,6 +461,7 @@ def test_a_resumed_attempt_takes_no_baseline_rather_than_a_wrong_one():
         "sandbox": sandbox,
         "_emit": lambda self, ticket, kind, text: None,
         "_take_census": JobRunner._take_census,
+        "_the_setup_credential": JobRunner._the_setup_credential,
     })()
 
     JobRunner._run_setup(holder, None, None, at_base=False)

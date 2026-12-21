@@ -50,8 +50,9 @@ MUTATIONS = [
      "    if not shown:\n"),
     ("the repair brief does not name the failed criteria",
      _MACHINE,
-     "    for c in _failed_criteria(review):\n"
-     "        found.append(f\"- [criterion not met] {c}\")\n",
+     "    for c in _failed_checks(review):\n"
+     "        evidence = f\": {c.evidence}\" if c.evidence else \"\"\n"
+     "        found.append(f\"- [criterion not met] {c.criterion}{evidence}\")\n",
      ""),
     ("a review rejected only on a failed criterion is not actionable (the job escalates)",
      _MACHINE,
@@ -63,9 +64,10 @@ MUTATIONS = [
      "    return any(f.in_scope for f in review.findings) or bool(_failed_criteria(review))"),
     ("the review repair runs in advisory mode too",
      _MACHINE,
-     "                    not advisory\n"
-     "                    and result.review.decision == \"rejected\"",
-     "                    result.review.decision == \"rejected\""),
+     "    if advisory:\n"
+     "        return bool(_failed_criteria(review))\n",
+     "    if advisory:\n"
+     "        return review.decision == \"rejected\"\n"),
     ("the body does not show the model's word beside a different computed decision",
      _MACHINE,
      "        differs = bool(r.model_decision) and r.model_decision != r.decision",

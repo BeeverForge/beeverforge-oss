@@ -88,9 +88,9 @@ def _jira(project, **kw):
     # measured: a Jira project with no `JIRA_API_TOKEN` still built a `JiraTracker` whose token
     # was the minted `ghs_…`, before AND after the sweep.
     #
-    # Jira's API token is static and named by `_VENDOR_DEFAULT_ENV`, so there is nothing a
-    # provider would buy even if it were this vendor's: nothing configured → None → the adapter
-    # fails saying which variable to set, which is an honest error rather than a mystery 401.
+    # Jira's API token is static, named by the project's `token_env` or `_VENDOR_DEFAULT_ENV`, so a
+    # provider would buy nothing even if it were this vendor's: nothing configured → None → the
+    # adapter fails saying which variable to set, an honest error rather than a mystery 401.
     # Jira answers the empty token as an anonymous request (404 on the card, measured
     # 2026-10-19), so the saying is `jira._not_one_account`'s "no API token reached this
     # tracker … Set JIRA_API_TOKEN, or the variable the project's tracker.options.token_env
@@ -99,13 +99,17 @@ def _jira(project, **kw):
     # when `JIRA_API_TOKEN` was unset, so a GitHub token reached Jira and read as "different
     # accounts" (measured on a Jira Cloud site, 2026-10-19); since #101 that resolution stops at
     # the vendor's own variable, so the token that reaches here is Jira's or None.
-    from beeverforge.credentials import axis_refusal, vendor_default
+    #
+    # A CALLER THAT PASSES NOTHING GETS THE SAME RESOLUTION (#843). This read `JIRA_API_TOKEN`
+    # alone, so every reader that builds the row bare (`runtime/card_state._where`,
+    # `runtime/endings.stamp_for`, `lifecycle/started`) read a project that names its own
+    # `token_env` anonymously. The Azure row's client has always read the named variable itself.
+    from beeverforge.credentials import axis_refusal, tracker_token_for
 
     # …AND NOT AFTER A REFUSAL (#822): `JIRA_API_TOKEN` is the step after the project's own
     # reference, and a refused reference ends the resolution, here as in `credentials`.
     refused = "" if kw.get("token") else axis_refusal(project, "tracker")
-    token = kw.get("token") or (None if refused
-                                else vendor_default(getattr(project, "tracker", None)))
+    token = kw.get("token") or (None if refused else tracker_token_for(project))
     return JiraTracker(
         # …and the sentence an anonymous answer gets says the refusal, not "Set JIRA_API_TOKEN",
         # which would send the operator to set a variable that is already set

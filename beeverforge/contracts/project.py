@@ -149,6 +149,13 @@ class BoxConfig(BaseModel):
     #: is not a secret, so it is written here, where `beeverforge doctor` can say it.
     pull_username: str | None = None
 
+    #: THE NAME OF THE VARIABLE `setup:` READS A TOKEN FROM (#570), minted on the worker from the
+    #: machine's identity when `setup:` starts, for a private package source on a deployment that
+    #: stores no token. `setup:` alone is handed it, in the container and worktree boxes, and the
+    #: job stops before any agent pass unless the token is shown to be gone. Refused by name unless
+    #: the forge declares `identity: workload`. Unset → `setup:` is handed nothing.
+    setup_identity_env: str | None = None
+
 
 log = logging.getLogger("beeverforge.contracts.project")
 
