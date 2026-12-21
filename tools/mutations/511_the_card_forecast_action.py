@@ -8,6 +8,7 @@ PROJECT = "beeverforge/adapters/tracker/github_project.py"
 TRACKER = "beeverforge/adapters/tracker/github.py"
 API_DOC = "docs/reference/the-front-end-api.md"
 EXAMPLE = "docs/project.yaml.example"
+VENDOR_GUARD = "tests/test_a_provider_is_named_by_its_own_row.py"
 
 MUTATIONS = [
     ("the manifest has no forecast_field", MANIFEST,
@@ -39,6 +40,16 @@ MUTATIONS = [
      "        self.comment(ref, \"forecast\")\n"
      "        return self.board.write_date_field(issue=ref, issue_url=self.ticket_url(ref),\n"
      "                                           field=field, date=date)\n"),
+    ("the unsupported tracker refusal says a vendor's words in generic code", CATALOG,
+     '        "tracker cannot write a date field", proj)\n',
+     '        "tracker cannot write a date field: a GitHub Projects board with a date "\n'
+     '        "field is the one supported today", proj)\n',
+     VENDOR_GUARD),
+    ("the unsupported tracker refusal ignores the row's sentence", CATALOG,
+     '    cannot_write = plugins.sentence(\n'
+     '        tracker_row(tracker_kind(proj)), "when_unwritable",\n'
+     '        "tracker cannot write a date field", proj)\n',
+     '    cannot_write = "tracker cannot write a date field"\n'),
     ("the catalogue reference omits the action", API_DOC,
      "`card_forecast` (`project`, `issue`, `date`)",
      "`forecast_write` (`project`, `issue`, `date`)"),

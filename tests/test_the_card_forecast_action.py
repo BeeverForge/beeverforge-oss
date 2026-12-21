@@ -175,6 +175,9 @@ def test_a_card_that_is_not_on_the_board_is_a_coded_refusal(deployment):
 
 
 def test_a_tracker_that_cannot_write_a_date_field_is_a_coded_refusal(deployment):
+    from beeverforge import plugins
+    from beeverforge.adapters.tracker.registry import tracker_row
+
     class NoForecast:
         def comment(self, *args, **kwargs):  # pragma: no cover - must never be called
             raise AssertionError("the forecast action posted a comment")
@@ -185,6 +188,8 @@ def test_a_tracker_that_cannot_write_a_date_field_is_a_coded_refusal(deployment)
 
     assert not out.ok and out.data.get("reason") == "forecast_unsupported"
     assert out.code == "invalid"
+    row_says = plugins.sentence(tracker_row("github"), "when_unwritable", "")
+    assert row_says and row_says in out.message
 
 
 def test_a_date_that_is_not_a_calendar_date_is_refused_before_anything_is_written(deployment):

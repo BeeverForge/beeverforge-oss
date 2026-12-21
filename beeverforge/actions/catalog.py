@@ -10836,7 +10836,9 @@ async def _card_forecast(*, project: str, issue: str, date: str, by: Actor) -> O
     import asyncio
     import datetime
 
+    from beeverforge import plugins
     from beeverforge.adapters.tracker import base as tracker_base
+    from beeverforge.adapters.tracker.registry import tracker_kind, tracker_row
     from beeverforge.loader import load_manifest
     from beeverforge.util.causes import first_message
 
@@ -10866,12 +10868,14 @@ async def _card_forecast(*, project: str, issue: str, date: str, by: Actor) -> O
             INVALID,
             f"nothing was written on {issue}: the date must be a calendar date as YYYY-MM-DD, "
             f"not {text!r}.", project=proj.name)
+    cannot_write = plugins.sentence(
+        tracker_row(tracker_kind(proj)), "when_unwritable",
+        "tracker cannot write a date field", proj)
     if not isinstance(tracker, tracker_base.WritesForecast) or not callable(
             getattr(tracker, "write_forecast", None)):
         return refused(
             INVALID,
-            f"nothing was written on {issue}: {proj.name}'s tracker cannot write a date field; "
-            f"a GitHub Projects board with a date field is the one supported today.",
+            f"nothing was written on {issue}: {proj.name}'s {cannot_write}.",
             project=proj.name, reason=FORECAST_UNSUPPORTED)
     try:
         outcome = await asyncio.to_thread(tracker.write_forecast, ref=str(issue), field=field,
@@ -10905,8 +10909,7 @@ async def _card_forecast(*, project: str, issue: str, date: str, by: Actor) -> O
     if outcome == tracker_base.FORECAST_UNSUPPORTED:
         return refused(
             INVALID,
-            f"nothing was written on {issue}: {proj.name}'s tracker cannot write a date field; "
-            f"a GitHub Projects board with a date field is the one supported today.",
+            f"nothing was written on {issue}: {proj.name}'s {cannot_write}.",
             project=proj.name, reason=FORECAST_UNSUPPORTED)
     return refused(
         UNAVAILABLE,
@@ -15417,8 +15420,8 @@ CATALOG: dict[str, ActionSpec] = {
             params={"date": "the expected date as YYYY-MM-DD; where it comes from is the "
                             "caller's"},
             choose_when="when a caller has computed an expected date and the project's manifest "
-                        "names a GitHub Projects date field in `forecast_field:` — writing the "
-                        "same date twice changes nothing and no comment is posted",
+                        "names a date field in `forecast_field:` — writing the same date twice "
+                        "changes nothing and no comment is posted",
         ),
         ActionSpec(
             name="card_comment",
