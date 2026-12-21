@@ -29,7 +29,7 @@ KIND = gate_overlay.KIND_VAR
 
 
 @pytest.fixture(autouse=True)
-def _clean_overlay(monkeypatch):
+def _clean_overlay(monkeypatch, a_temp_directory_of_its_own):
     monkeypatch.delenv(ENV, raising=False)
     monkeypatch.delenv(KIND, raising=False)
     presets.clear_floor_caches()
@@ -389,6 +389,7 @@ def test_a_bundle_that_tries_to_escape_or_carries_a_link_is_refused(monkeypatch,
     with caplog.at_level(logging.ERROR, logger=gate_overlay.log.name):
         assert presets.floor_document() is None
     assert gate_overlay.UNREADABLE in _codes(caplog)
+    assert not (gate_overlay._cache_root() / "escape.yaml").exists()
     assert not (tmp_path.parent / "escape.yaml").exists() and not Path("/absolute.yaml").exists()
 
 
@@ -403,6 +404,22 @@ def test_a_verified_bundle_is_served_from_the_content_addressed_cache(monkeypatc
     presets.clear_floor_caches()
     assert as_gate(Manifest(validate={"test": "pytest -q"}).validation["deployment.bundle-scan"]
                    ).command == "scan-bundle --check"
+
+
+def test_a_cached_bundle_is_trusted_only_after_its_digest_was_verified(monkeypatch, tmp_path):
+    path, digest = _bundle(tmp_path)
+    stale = gate_overlay._cache_root() / digest
+    stale.mkdir(parents=True)
+    (stale / gate_overlay.FILE).write_text(
+        "validate:\n  stale:\n    command: 'true'\n", encoding="utf-8")
+    monkeypatch.setenv(ENV, f"{path}#sha256={digest}")
+    monkeypatch.setenv(KIND, gate_overlay.BUNDLE)
+    presets.clear_floor_caches()
+
+    m = Manifest(validate={"test": "pytest -q"})
+
+    assert "deployment.stale" not in m.validation
+    assert as_gate(m.validation["deployment.bundle-scan"]).command == "scan-bundle --check"
 
 
 # ── D7/D5: read once per process, from the environment alone ───────────────────────────────────

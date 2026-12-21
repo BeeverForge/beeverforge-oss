@@ -295,11 +295,25 @@ def _unpack_bundle(data: bytes, destination: Path) -> None:
                        f"the gate overlay bundle could not be unpacked ({exc})") from exc
 
 
+def _cache_entry_verified(cached: Path, digest: str) -> bool:
+    marker = cached / ".verified"
+    if not (cached / FILE).is_file() or not marker.is_file():
+        return False
+    try:
+        return marker.read_text(encoding="utf-8").strip() == digest
+    except OSError:
+        return False
+
+
 def _unpacked_at(reference: str, digest: str) -> Path:
     cache_root = _cache_root()
     cached = cache_root / digest
-    if (cached / FILE).is_file():
+    if _cache_entry_verified(cached, digest):
         return cached
+    if cached.is_symlink() or cached.is_file():
+        cached.unlink()
+    elif cached.exists():
+        shutil.rmtree(cached, ignore_errors=True)
     source, _ = _reference_parts(reference)
     data = _bundle_bytes(source)
     actual = hashlib.sha256(data).hexdigest()
@@ -313,10 +327,11 @@ def _unpacked_at(reference: str, digest: str) -> Path:
         _unpack_bundle(data, staging)
         if not (staging / FILE).is_file():
             raise _Refused(UNREADABLE, f"the gate overlay bundle carries no {FILE} at its root")
+        (staging / ".verified").write_text(digest + "\n", encoding="utf-8")
         try:
             os.replace(staging, cached)
         except OSError:
-            if not (cached / FILE).is_file():
+            if not _cache_entry_verified(cached, digest):
                 raise
     finally:
         if staging.exists():
