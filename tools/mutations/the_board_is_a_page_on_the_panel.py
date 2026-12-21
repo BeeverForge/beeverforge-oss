@@ -146,7 +146,8 @@ MUTATIONS = [
     # the server reads off the board rows (`f.hosted_boards`) — so the cut is the sentence
     # about the panel's own board, which is what this row was always about.
     ("the how-to teaches the hosted boards and never says this panel can hold one", PANEL,
-     "<b>this panel holds one itself</b>, which needs no\n          account anywhere${hostedBoards?`; ",
+     "<b>this panel holds one itself</b>, which needs no\n"
+     "          account anywhere${hostedBoards?`; ",
      "${hostedBoards?`", SLICE),
 
     ("the deeper addresses stop being served, so a bookmarked board is the server's own 404", APP,
