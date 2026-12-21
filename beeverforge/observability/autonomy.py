@@ -20,7 +20,7 @@ THE DEFINITIONS, one decision each:
                     `accepted` are gates the design puts in the road, not somebody stepping in.
     yield           first-pass cards over measured merged cards — `None` when there are none,
                     never 0: a factory that merged nothing did not fail every card
-    rework rate     code-writing passes (the executor and the five repair roles) per measured
+    rework rate     code-writing passes (the executor and the six repair roles) per measured
                     merged card; 1 is one pass each. The planner and the reviewer write no code
                     and are not rework
     repair depth    how many measured merged cards took 0, 1, 2 and 3+ repair passes
@@ -76,7 +76,8 @@ INTERVENTIONS = frozenset({"parked", "resumed", "adjusted"})
 PROMOTED, MERGED, PARKED = "promoted", "merged", "parked"
 
 #: What ends a conflict with the base (`contracts.ConflictRecord.ended`), as the table reads them
-CONFLICT, ENDINGS = "conflict", ("merge", "derived", "pass", "repair", "again", "stopped", "person")
+CONFLICT, ENDINGS = "conflict", ("merge", "derived", "pass", "repair", "again", "stopped", "person",
+                                   "failed")
 
 #: The repair-depth buckets, in the order the table reads.
 DEPTHS = ("0", "1", "2", "3+")

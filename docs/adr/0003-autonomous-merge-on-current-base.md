@@ -117,7 +117,6 @@ no setting to turn it on: a project that wants a person at every merge has `merg
   budget is used, a person committed to the branch (a branch that cannot be read counts as one), or
   the conflict is in a workflow file.
 - **Each conflict is recorded**: the files, the cards it met, what was tried and what ended it, the
-  gates, its cost and its time (`contracts.ConflictRecord`). The card's journal carries the line.
   gates, its cost and its time (`contracts.ConflictRecord`). The card's journal carries the line, and
   the project's panel and `beeverforge autonomy` count them by what ended them.
 

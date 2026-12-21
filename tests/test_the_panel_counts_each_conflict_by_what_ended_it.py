@@ -7,6 +7,10 @@ The worker and the attended driver write each record a run leaves
 
 from __future__ import annotations
 
+import ast
+import inspect
+import textwrap
+from pathlib import Path
 from types import SimpleNamespace
 
 from beeverforge.contracts import ConflictRecord, JobState, RunResult
@@ -42,11 +46,82 @@ def test_a_project_that_met_none_is_told_so(store):
     assert "Every change fitted its base" in counted._cli("acme").stdout
 
 
+def _ways_a_conflict_ends() -> set[str]:
+    """Every ending `conflict_record` can write, read from the code that writes them: the string
+    literals it assigns to `met.ended` or returns from `_ended`, plus each step the merge step
+    appends to `met.steps` (a step that settles a conflict is its ending)."""
+    from beeverforge.orchestrator import conflict_record, machine
+
+    def literals_written(source: str) -> set[str]:
+        found: set[str] = set()
+        for node in ast.walk(ast.parse(textwrap.dedent(source))):
+            if isinstance(node, ast.Assign) and any(
+                    isinstance(t, ast.Attribute) and t.attr == "ended" for t in node.targets):
+                found |= {n.value for n in ast.walk(node.value)
+                          if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+            if isinstance(node, ast.FunctionDef) and node.name == "_ended":
+                for ret in ast.walk(node):
+                    if isinstance(ret, ast.Return) and ret.value is not None:
+                        found |= {n.value for n in ast.walk(ret.value)
+                                  if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "append"
+                    and isinstance(node.func.value, ast.Attribute)
+                    and node.func.value.attr == "steps"):
+                found |= {a.value for a in node.args
+                          if isinstance(a, ast.Constant) and isinstance(a.value, str)}
+        return found
+
+    return (literals_written(inspect.getsource(conflict_record))
+            | literals_written(inspect.getsource(
+                machine.JobRunner._a_conflict_gets_a_builder_pass))
+            | literals_written(inspect.getsource(
+                machine.JobRunner._repair_a_rebase_that_validated_red)))
+
+
 def test_every_way_a_conflict_ends_has_its_words():
     from beeverforge.observability.autonomy import ENDINGS
     from beeverforge.techlead import voice
 
-    assert {f"ended.{e}" for e in ENDINGS} == {k for k in voice.AUTONOMY if k.startswith("ended.")}
+    ways = _ways_a_conflict_ends()
+    assert ways == set(ENDINGS), (
+        f"`conflict_record` can write {sorted(ways)}; the table names {sorted(ENDINGS)}")
+    assert {f"ended.{e}" for e in ways} == {k for k in voice.AUTONOMY if k.startswith("ended.")}
+    for ending in ways:
+        assert {"en", "pt-BR"} <= set(voice.AUTONOMY[f"ended.{ending}"])
+
+
+def test_the_adr_records_the_bullet_once():
+    adr = (Path(__file__).resolve().parents[1] / "docs" / "adr" /
+           "0003-autonomous-merge-on-current-base.md").read_text(encoding="utf-8")
+
+    bullet = adr.split("- **Each conflict is recorded**:", 1)[1].split("\n\n", 1)[0]
+
+    assert bullet.count("its cost and its time (`contracts.ConflictRecord`)") == 1
+    assert bullet.count("The card's journal carries the line") == 1
+    assert "the project's panel and `beeverforge autonomy` count them by what ended them" in bullet
+
+
+def test_the_autonomy_docstring_names_the_repair_roles_it_has():
+    from beeverforge.observability import autonomy
+
+    names = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+    expected = f"the {names[len(autonomy.REPAIR_ROLES)]} repair roles"
+    assert expected in (autonomy.__doc__ or "")
+
+
+def test_the_integrator_pass_is_counted_as_conflict_repair():
+    from beeverforge.orchestrator import machine
+
+    tree = ast.parse(textwrap.dedent(inspect.getsource(
+        machine.JobRunner._a_conflict_gets_a_builder_pass)))
+    tags = {node.args[1].value for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "_count"
+            and len(node.args) > 1 and isinstance(node.args[1], ast.Constant)}
+    roles = {n.value for n in ast.walk(tree)
+             if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+
+    assert "conflict_repair" in tags and "integrator" in roles
 
 
 def test_the_attended_driver_records_them_too(store, monkeypatch):

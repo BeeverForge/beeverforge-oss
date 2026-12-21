@@ -1573,6 +1573,7 @@ AUTONOMY: dict[str, dict[str, str]] = {
     "ended.stopped": {"en": "a usage limit, then tried again",
                       "pt-BR": "um limite de uso, e depois tentado de novo"},
     "ended.person": {"en": "a question to a person", "pt-BR": "uma pergunta a uma pessoa"},
+    "ended.failed": {"en": "a step that raised", "pt-BR": "uma etapa que deu erro"},
 }
 
 #: What the reading from history says to an operator (#1304, part b): what a second and a third
