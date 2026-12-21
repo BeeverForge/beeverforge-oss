@@ -87,4 +87,17 @@ MUTATIONS = [
     ("the release workflow never runs the contract check", WORKFLOW,
      "        run: python -m beeverforge.api.contract --check",
      "        run: python -m beeverforge.api.contract"),
+
+    # ── the whole-tree guards account for the contract command ──────────────────────────────────
+    ("the environment guard loses the contract tool's row, so its entry reads as unaccounted",
+     "tests/test_an_openfactory_environment_is_read_under_its_new_names.py",
+     '    "api/contract.py": "writes the integration contract from a checkout",\n',
+     "", "tests/test_an_openfactory_environment_is_read_under_its_new_names.py"),
+    ("the log guard loses the contract tool's rows, so its writes read as past the log",
+     "tests/test_the_logs_can_be_json_lines_that_say_the_project.py",
+     '    "beeverforge/api/contract.py": {\n'
+     '        "main": "`python -m beeverforge.api.contract`, which writes or checks the integration "\n'
+     '                "contract from a checkout",\n'
+     '        "_answer": "`--has-action`, answered to a terminal by the same command"},\n',
+     "", "tests/test_the_logs_can_be_json_lines_that_say_the_project.py"),
 ]
