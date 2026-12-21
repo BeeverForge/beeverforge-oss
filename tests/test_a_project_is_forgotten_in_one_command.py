@@ -193,7 +193,8 @@ def test_each_layer_says_what_went_with_its_count(remembered):
     assert "1 ledger rows" in lines["loops"], lines
     assert "1 card verdicts, 1 preview records, 1 panel messages" in lines["records"], lines
     assert lines["records"].endswith(", 1 preview allowances, 0 readiness verdicts, "
-                                     "0 readiness counts, 0 start-check escapes"), lines
+                                     "0 readiness counts, 0 start-check escapes, "
+                                     "0 conflicts"), lines
     assert "1 intake cases, 2 events told" in lines["intake"], lines
     assert "1 closed cards" in lines["closed cards"], lines
     assert lines["context"].startswith("· context: kept"), lines

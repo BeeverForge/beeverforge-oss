@@ -2768,6 +2768,9 @@ def autonomy_cmd(
     typer.echo(f"  {said['parks']}")
     for cause, n in block["park_reasons"].items():
         typer.echo(f"    {said['causes'].get(cause, cause):<44} {n}")
+    typer.echo(f"  {said['conflicts']}")
+    for ended, n in block["conflicts_ended"].items():
+        typer.echo(f"    {said['endings'].get(ended, ended):<44} {n}")
     reading = block.get("lane_history")
     if reading:
         rs = reading["said"]
@@ -4305,6 +4308,7 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
     from beeverforge.lifecycle.handed_back import apply as the_outcomes_go_through_the_door
     from beeverforge.observability.job_record import (
         BY_THE_ATTENDED_DRIVER,
+        record_conflicts,
         record_ending,
         record_job,
         record_job_ending,
@@ -4363,6 +4367,8 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
                wall_s=round(time.monotonic() - started, 1),
                total_cost_usd=result.total_cost_usd, pr_url=result.pr_url or "",
                knowledge=result.knowledge, agent_runs=result.agent_runs)
+    record_conflicts(project=view.name, issue=str(issue), conflicts=result.conflicts,
+                     event_id=datetime.now(UTC).isoformat())
     # AND ITS ENDING ROW IN THE METRICS (#609), the one the workflow's `record_outcome` writes too
     record_job_ending(project=view.name, issue=str(issue), state=state, pr_url=result.pr_url or "")
     # AND HOW IT ENDED, IN ITS JOURNAL (#551): the line `query.outcomes` reads a job's ending
