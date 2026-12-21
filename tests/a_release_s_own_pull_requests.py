@@ -10,8 +10,9 @@ removes. Its branches:
   · `version/0.3.12`, the version pull request, and `version/0.3.13.dev0` on it, the
     development version's;
   · `more/…`, the version pull request and one commit more (`more/submodule` adds a submodule
-    and a `.gitmodules` that says to ignore it), and `fewer/…`, one that leaves out something
-    the release writes; `dev/notes`, the development version's with notes.
+    and a `.gitmodules` that says to ignore it; `more/contract` changes the integration contract
+    beyond its release), and `fewer/…`, one that leaves out something the release writes;
+    `dev/notes`, the development version's with notes.
 """
 
 from __future__ import annotations
@@ -60,6 +61,13 @@ def _description(version: str, *paths: str) -> str:
                       indent=2) + "\n"
 
 
+def _contract(version: str, actions: dict | None = None) -> str:
+    """`docs/reference/integration-contract.json` as `python -m beeverforge.api.contract` writes it."""
+    return json.dumps({"schema": "beeverforge.integration-contract/1",
+                       "release": version,
+                       "actions": {} if actions is None else actions}, indent=2) + "\n"
+
+
 def _write(where: Path, files: dict[str, str]) -> None:
     for name, text in files.items():
         (where / name).parent.mkdir(parents=True, exist_ok=True)
@@ -71,10 +79,12 @@ def _commit(where: Path, message: str) -> None:
     git(where, "commit", "-q", "-m", message)
 
 
-def _declared(where: Path, version: str, *, api: bool = True) -> None:
+def _declared(where: Path, version: str, *, api: bool = True, contract: bool = True) -> None:
     night().declare(where, version)
     if api:
         _write(where, {"docs/reference/openapi.json": _description(version)})
+    if contract:
+        _write(where, {"docs/reference/integration-contract.json": _contract(version)})
 
 
 def _assembled(where: Path) -> None:
@@ -90,6 +100,7 @@ def _build(bed: the_git_bed.Bed, where: Path) -> None:
         "beeverforge/__init__.py": f'"""The package."""\n\n__version__ = "{BEFORE}"\n',
         "beeverforge/app.py": "ANSWER = 42\n",
         "docs/reference/openapi.json": _description(BEFORE),
+        "docs/reference/integration-contract.json": _contract(BEFORE),
         "CHANGELOG.md": CHANGELOG,
         **{f"changes/{name}": text for name, text in FRAGMENTS.items()}})
     _commit(where, "the package, before its release")
@@ -123,6 +134,10 @@ def _build(bed: the_git_bed.Bed, where: Path) -> None:
         _write(where, {path: more(file.read_text(encoding="utf-8") if file.exists() else "")})
         _commit(where, f"{TITLE}, and {name}")
 
+    git(where, "switch", "-q", "-c", "more/contract", BRANCH)
+    _write(where, {"docs/reference/integration-contract.json": _contract(VERSION, {"planted": {}})})
+    _commit(where, f"{TITLE}, and more/contract")
+
     # A SUBMODULE THE PULL REQUEST'S OWN `.gitmodules` SAYS TO IGNORE: the checkout the review
     # reads stands at the head, so git reads that file there (`more/submodule`).
     git(where, "switch", "-q", "-c", "more/submodule", BRANCH)
@@ -143,6 +158,11 @@ def _build(bed: the_git_bed.Bed, where: Path) -> None:
     _declared(where, VERSION, api=False)
     _assembled(where)
     _commit(where, f"{TITLE}, with the API's description left behind")
+
+    git(where, "switch", "-q", "-c", "fewer/contract", "main")
+    _declared(where, VERSION, contract=False)
+    _assembled(where)
+    _commit(where, f"{TITLE}, with the integration contract left behind")
 
     git(where, "switch", "-q", "-c", "dev/notes", BRANCH)
     _declared(where, NEXT)
