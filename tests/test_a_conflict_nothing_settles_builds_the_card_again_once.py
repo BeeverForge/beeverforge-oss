@@ -114,11 +114,12 @@ def test_a_person_is_called_where_a_second_build_would_not_settle_it(first, how,
 def again(tmp_path, world, first):
     """The card started over after a conflict nothing settled: `(result, forge, tracker, origin,
     the tip the first build left)`."""
-    def run(*, before=lambda forge, origin: None):
+    def run(*, before=lambda forge, origin: None, remote=None):
         _, forge, tracker, origin = first(leaves_markers)
         tip = _branch_tip(origin)
         before(forge, origin)
-        forge.remote = str(origin)      # a hosted one: the box reads the base as it is there
+        # a hosted one: the box reads the base as it is there
+        forge.remote = str(origin) if remote is None else remote
         runner, _, _, _, _ = the_job(tmp_path, world, base_files=None, builder=Builder())
         runner.forge, runner.tracker = forge, tracker
         return runner.run("#41", starts_over=True), forge, tracker, origin, tip
@@ -165,6 +166,34 @@ def test_a_commit_a_person_made_is_not_built_over(again, tmp_path):
 
     assert _held(result) and "holds a commit a person made" in result.note
     assert _git("show", f"{_branch_tip(origin)}:mine.txt", cwd=origin) == "by hand"
+
+
+def test_a_branch_that_cannot_be_read_is_taken_as_a_persons_and_calls_a_person(again, tmp_path):
+    result, forge, tracker, origin, tip = again(remote=str(tmp_path / "nowhere.git"))
+
+    assert _held(result) and "could not be read whether" in result.note, result.note
+    assert not result.starts_over and _branch_tip(origin) == tip
+    assert any("on hold" in c for c in tracker.comments), tracker.comments
+
+
+def test_a_conflict_pass_with_no_decision_behind_it_merges_nothing(tmp_path, world):
+    runner, _, _, tracker, origin = the_job(
+        tmp_path, world, base_files=None, builder=Builder(), merge_policy="auto")
+    runner.forge = forge = Open(arm_only=True)
+    one = runner.run("#41")
+    assert one.state is JobState.PR_OPEN and one.auto_merge and not forge.merged, one.note
+    forge.remote = str(origin)      # the branch lives on the forge, as in a deployment
+    again, _, _, _, _ = the_job(tmp_path, world, base_files=None, builder=Builder())
+    again.forge, again.tracker = forge, tracker
+    bare = RunResult(ticket_id="#41", state=JobState.PR_OPEN, pr_url="https://forge/pr/1",
+                     no_decision=True)
+
+    result = again.settle_a_conflict("#41", "https://forge/pr/1", auto=True,
+                                     decided_from=bare.decision_inputs())
+
+    assert bare.decision_inputs() == {}
+    assert result.state is JobState.PR_OPEN, result.note
+    assert result.auto_merge is False and not forge.merged
 
 
 # ── the job's half ─────────────────────────────────────────────────────────────────────────────

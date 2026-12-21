@@ -2055,6 +2055,10 @@ class JobWorkflow:
         #: whether the card was built again from the current base already (#1303), and whether the
         #: next run is that build
         self._started_over, self._starts_over = False, False
+        #: whether the run in hand is a conflict question's "try again" on an auto project (#1303):
+        #: its conflict passes are asked to merge by the machine again, while no first decision
+        #: stands to merge on, so only a reading of the head admits it
+        self._retrying_the_conflict_auto = False
         # The job's params (project/issue), stored so _wait_operator can tell the project's
         # tech-lead coordinator which ticket parked on a decision.
         self._params: JobParams | None = None
@@ -4042,7 +4046,8 @@ class JobWorkflow:
         self._conflict_runs += 1
         self._the_reviewed_code_is_gone(
             f"a conflict pass rewrote the pull request (attempt {attempt})")
-        auto = bool(result.auto_merge) or self._merged_by_the_machine
+        merges = bool(result.auto_merge) or self._merged_by_the_machine
+        auto = merges or self._retrying_the_conflict_auto
         self._merge_wait = {"pr_url": pr_url, "auto": auto, "working": True,
                             "note": "the pull request conflicts with its base — pass "
                                     f"{attempt} of {_CONFLICT_PASS_MAX}"}
@@ -4064,7 +4069,7 @@ class JobWorkflow:
             if is_cancelled_exception(exc) or _the_job_lost_its_worker(exc):
                 # IT MAY HAVE PUSHED (#1125): the watch that goes on merges nothing by itself until
                 # a pass made again, asked what this one was, comes back having read the head
-                self._merged_by_the_machine, result.auto_merge = auto, False
+                self._merged_by_the_machine, result.auto_merge = merges, False
                 raise
             # A PASS THAT BROKE MAY HAVE PUSHED, and says nothing of what it pushed
             workflow.logger.warning("#%s: the conflict pass did not run to its end (%s)",
@@ -4073,7 +4078,7 @@ class JobWorkflow:
         if rep.code_changed is not False:
             # THE MACHINE MERGES ONLY A HEAD THE PASS CAME BACK HAVING READ: this watch merges
             # whatever it finds clean, and the verdict it carries is of the code before
-            result.auto_merge, self._merged_by_the_machine = auto and rep.auto_merge, False
+            result.auto_merge, self._merged_by_the_machine = merges and rep.auto_merge, False
         self._merge_wait = {"pr_url": pr_url, "auto": bool(result.auto_merge),
                             "note": "the conflict pass is over — reading the pull request again"}
         self._the_reviewed_code_is_still_here(rep)
@@ -5377,6 +5382,7 @@ class JobWorkflow:
         lost_in_a_row = 0       # steps that ended with their worker, none finished between (#1125)
         while True:
             began = workflow.now()      # what the run cost in time, for whoever runs it again
+            self._retrying_the_conflict_auto = False
             # the step this pass of the loop is at: the run, or the pull request it watches
             step, watched = "", None
             self._in_hand = self._bounds = None     # an earlier watch's are nothing to this step
@@ -5436,7 +5442,7 @@ class JobWorkflow:
                     if retrying_the_conflict:
                         pr_url, retrying_the_conflict = retrying_the_conflict, ""
                         if result.state == JobState.PR_OPEN and result.pr_url == pr_url:
-                            result.auto_merge = True
+                            self._retrying_the_conflict_auto = True
                     decision = ""  # consumed — a resumed choice applies to exactly one run
                     attempt += 1
                     spent_turns = max(spent_turns, result.spent_turns)

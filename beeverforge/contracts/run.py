@@ -656,6 +656,10 @@ class RunResult(BaseModel):
     #: the current base before a person is called (#1303): nobody was called about this hold. False
     #: on every other, and on one whose job was not asked (`JobRunner.run(may_start_over=…)`).
     starts_over: bool = False
+    #: THIS PULL REQUEST WAS ALREADY OPEN AND NO DECISION WAS READ OF THIS ATTEMPT (#1303): the
+    #: run found it open and handed it back without a gate or a review (`_already_delivered`), so
+    #: `decision_inputs` answers nothing and nothing may merge on it by itself.
+    no_decision: bool = False
     # the manifest's declared environments (e.g. ["staging","prod"]) — lets the workflow
     # decide POST-PR promotion from the project's CONFIG, not a start-time flag (A2)
     environments: list[str] = Field(default_factory=list)
@@ -746,7 +750,11 @@ class RunResult(BaseModel):
         the look, and the tests named for its criteria, which are looked for again at the head the
         re-review reads. A re-review is handed these, so the decision it asks again on its new
         verdict is `should_auto_merge` with every input the first one had. The gates' logs are left
-        out."""
+        out. A result no decision was made on — an open pull request handed back without its gates,
+        as `_already_delivered` hands one back — answers no inputs at all: nothing read is not the
+        same fact as everything clean."""
+        if self.no_decision:
+            return {}
         return self.model_dump(mode="json", include={
             "ticket_id": True, "added_suppressions": True, "checks_loosened": True,
             "touched_components": True,

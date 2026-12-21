@@ -17,6 +17,7 @@ def only(name: str) -> str:
 MACHINE = "beeverforge/orchestrator/machine.py"
 WATCH = "beeverforge/runtime/temporal/workflow.py"
 BOX = "beeverforge/runtime/boxed_job.py"
+RUN = "beeverforge/contracts/run.py"
 
 NOBODY = only("test_what_the_passes_do_not_settle_starts_the_card_over_and_calls_nobody")
 A_PERSON = only("test_a_person_is_called_where_a_second_build_would_not_settle_it")
@@ -67,9 +68,21 @@ MUTATIONS = [
      only("test_a_pre_flight_stop_on_the_second_build_ends_skipped_with_the_pull_request_left")),
 
     ("a person's commit is built over", MACHINE,
-     "ticket, branch, ticket.base_branch or self.manifest.base_branch) is not None:\n",
-     "ticket, branch, ticket.base_branch or self.manifest.base_branch) is ...:\n",
+     "            elif read.mend is not None:\n",
+     "            elif read.mend is ...:\n",
      only("test_a_commit_a_person_made_is_not_built_over")),
+
+    ("a branch that cannot be read is taken as nobody's commit", MACHINE,
+     "            if not read.known:\n"
+     "                why = (f\"conflicts with the base, and it could not be read whether `{branch}` \"\n",
+     "            if False:\n"
+     "                why = (f\"conflicts with the base, and it could not be read whether `{branch}` \"\n",
+     only("test_a_branch_that_cannot_be_read_is_taken_as_a_persons_and_calls_a_person")),
+
+    ("a pull request no decision was read on fabricates its inputs", RUN,
+     "        if self.no_decision:\n            return {}\n",
+     "        if False:\n            return {}\n",
+     only("test_a_conflict_pass_with_no_decision_behind_it_merges_nothing")),
 
     ("the job never builds again", WATCH,
      "            if result.state == JobState.ON_HOLD and result.starts_over and",

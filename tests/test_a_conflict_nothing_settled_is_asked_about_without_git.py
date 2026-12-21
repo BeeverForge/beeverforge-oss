@@ -114,6 +114,8 @@ _HELD = [True]
 #: whether a re-run's open pull request comes back as the machine's (True) or a person's (False,
 #: as `_already_delivered` hands it back)
 _RERUN_AUTO = [True]
+#: whether the watch keeps reading the pull request as open whatever its state says
+_WATCH_STAYS_OPEN = [False]
 
 
 @activity.defn(name="run_job")
@@ -123,6 +125,7 @@ async def mock_run_job(inp: RunJobInput) -> RunResult:
     return RunResult(
         ticket_id="#41", pr_url=people.PR, branch="beeverforge/41",
         auto_merge=not held and _RERUN_AUTO[0],
+        no_decision=not held,
         state=JobState.ON_HOLD if held else JobState.PR_OPEN,
         **({"note": "PR u conflicts with main and cannot be auto-rebased",
             "decision": conflict_question.asked("#41", MET, "en")} if held else {}))
@@ -140,6 +143,8 @@ async def mock_settle(inp: ConflictPassInput) -> RunResult:
 @activity.defn(name="check_pr_status")
 async def mock_status(inp) -> str:
     tried_again = len(_RUNS) > 1 or len(_PASSES) > 2
+    if _WATCH_STAYS_OPEN[0]:
+        return "open"
     return "merged" if gate._MSTATE[0] == "clean" and tried_again else "open"
 
 
@@ -169,6 +174,7 @@ def _fresh():
     people._fresh.__wrapped__()
     gate._CI[0], gate._MSTATE[0], _HELD[0] = people.QUIET, "dirty", True
     _RERUN_AUTO[0] = True
+    _WATCH_STAYS_OPEN[0] = False
     _RUNS.clear(), _PASSES.clear(), _SAID.clear(), _DIAGNOSED.clear()
 
 
@@ -217,6 +223,21 @@ async def test_trying_again_on_an_auto_project_gives_the_pull_request_to_the_mac
             return list(_PASSES)
         await gate._until("the retry's conflict pass", passing)
         assert [p.auto for p in _PASSES] == [True]
+        assert _PASSES[0].decided_from == {}, "a bare pull request is handed over as a decision"
+        await h.terminate()
+
+
+async def test_retrying_on_an_auto_project_does_not_merge_a_bare_pull_request_by_itself(env):
+    _RERUN_AUTO[0] = False
+    _WATCH_STAYS_OPEN[0] = True
+    async with _worker(env):
+        h = await gate._start(env.client)
+        await _stopped(h, env)
+        gate._CI[0], gate._MSTATE[0] = people.QUIET, "clean"
+        await _answers(h, "retry")
+        await env.sleep(timedelta(minutes=5))
+
+        assert gate._FORCED == [], "the watch merged its own retry with no decision behind it"
         await h.terminate()
 
 

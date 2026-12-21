@@ -114,7 +114,8 @@ no setting to turn it on: a project that wants a person at every merge has `merg
   as written. The new build goes under the same pull request, an armed merge is withdrawn before it
   starts, and what the branch held is kept on a branch of its own. It does not happen where a second
   build would not help or may not be spent: git itself failed, the base fails the same tests, the
-  budget is used, a person committed to the branch, or the conflict is in a workflow file.
+  budget is used, a person committed to the branch (a branch that cannot be read counts as one), or
+  the conflict is in a workflow file.
 - **Each conflict is recorded**: the files, the cards it met, what was tried and what ended it, the
   gates, its cost and its time (`contracts.ConflictRecord`). The card's journal carries the line.
 

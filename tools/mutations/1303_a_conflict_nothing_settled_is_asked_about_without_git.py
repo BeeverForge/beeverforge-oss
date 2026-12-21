@@ -82,6 +82,12 @@ MUTATIONS = [
      "                        retrying_the_conflict = parked.pr_url\n",
      only("test_trying_again_on_an_auto_project_gives_the_pull_request_to_the_machine_again")),
 
+    ("a retried bare pull request is handed to the watch as already merged by the machine", JOB,
+     "                            self._retrying_the_conflict_auto = True\n",
+     "                            self._retrying_the_conflict_auto = True\n"
+     "                            result.auto_merge = True\n",
+     only("test_retrying_on_an_auto_project_does_not_merge_a_bare_pull_request_by_itself")),
+
     ("a note asked for on demand is not told the question",
      "beeverforge/actions/catalog.py",
      "                                 **({\"asks\": asks} if asks else {}),\n", "",

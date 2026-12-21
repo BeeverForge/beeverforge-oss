@@ -2929,22 +2929,37 @@ class JobRunner:
         """The commits on the card's branch that a person made after the factory's last (None when
         there are none, or when the branch could not be read): `a_persons_mend.find`, asked of the
         remote `publish_branch` pushes to, else of the repository's own `origin`."""
+        return self._whether_a_person_committed(ticket, branch, base).mend
+
+    def _whether_a_person_committed(self, ticket: Ticket, branch: str, base: str):
+        """`a_persons_mend.Read`: the commits a person made on the branch, and whether it could be
+        asked at all. Unread is known=False — an ordinary run reads that as no mend, and the one
+        run that builds under an open pull request takes it as a person's commit (#1303)."""
         from beeverforge.orchestrator import a_persons_mend
 
         try:
             url = self.forge.push_remote() or _origin_url(self.repo_path)
-            mend = a_persons_mend.find(url, branch, base, self.bot)
+            read = a_persons_mend.probe(url, branch, base, self.bot)
+            if not read.known:
+                return read
+            mend = read.mend
             # A BRANCH WHOSE PULL REQUEST MERGED IS NO MEND: its work is in the base, squashed as
             # often as not, and a card asked for again would be built on top of its own past
             if mend is not None and (pr := self.forge.pr_for_head(branch)) != "":
-                if pr is None or self.forge.pr_merged(pr=pr):
+                if pr is None:
+                    log.info("BEEVERFORGE_MEND_UNREAD %s on %s: its pull request could not be "
+                             "read", branch, ticket.id)
+                    return a_persons_mend.Read(known=False, mend=None)
+                if self.forge.pr_merged(pr=pr):
                     log.info("BEEVERFORGE_MEND_NOT_USED %s on %s: its pull request %s", branch,
-                             ticket.id, "merged" if pr else "could not be read")
-                    return None
-            return mend
+                             ticket.id, "merged")
+                    return a_persons_mend.Read(known=True, mend=None)
+            return read
         except Exception as exc:  # noqa: BLE001 — unknown never changes how a run starts
             log.warning("BEEVERFORGE_MEND_UNREAD %s on %s: %s", branch, ticket.id, str(exc)[:160])
-            return None
+            from beeverforge.orchestrator import a_persons_mend
+
+            return a_persons_mend.Read(known=False, mend=None)
 
     def _job_branch(self, ticket: Ticket) -> str:
         """The branch this job works on — fresh work, a CI repair and a C2 resume alike.
@@ -3025,8 +3040,12 @@ class JobRunner:
             return None
         if starts_over:
             why = ""
-            if self._a_persons_mend(
-                    ticket, branch, ticket.base_branch or self.manifest.base_branch) is not None:
+            read = self._whether_a_person_committed(
+                ticket, branch, ticket.base_branch or self.manifest.base_branch)
+            if not read.known:
+                why = (f"conflicts with the base, and it could not be read whether `{branch}` "
+                       "holds a commit a person made, so the card was not built again over it")
+            elif read.mend is not None:
                 why = (f"conflicts with the base, and `{branch}` holds a commit a person made, so "
                        "the card was not built again over it")
             if why := why or self._withdrew_the_merge(pr):
@@ -3044,6 +3063,7 @@ class JobRunner:
         self._set_state(ticket, JobState.PR_OPEN, needs_person=True)
         return self._charged(RunResult(
             ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch, pr_url=pr,
+            no_decision=True,  # no gate or review of this attempt was read; nothing merges on it
             # what the workflow's tail reads after the merge — the promotion chain and the deploy
             # watch — exactly as the attempt that opened the pull request set them
             environments=list(self.manifest.environments.keys()),
