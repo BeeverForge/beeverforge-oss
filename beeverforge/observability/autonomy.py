@@ -141,6 +141,7 @@ def autonomy(records: Iterable[dict], project: str, *, since: object = None,
     from beeverforge.contracts.refs import canonical_ref, ref_sort_key
     from beeverforge.contracts.state import PAST_THE_MERGE
     from beeverforge.lifecycle import record
+    from beeverforge.observability import lane_measure
     from beeverforge.techlead.classify import CLASSES, classify
 
     start = _moment(since) if since is not None else None
@@ -213,6 +214,7 @@ def autonomy(records: Iterable[dict], project: str, *, since: object = None,
         "before_the_record": sorted(set(before), key=ref_sort_key),
         "parks": parks,
         "park_reasons": dict(sorted(reasons.items(), key=lambda kv: (-kv[1], kv[0]))),
+        "lane_measure": lane_measure.measure(mine, project, language=language, since=start),
         **({"lane_history": lane_history} if lane_history is not None else {}),
         "conflicts": sum(conflicts.values()),
         "conflicts_ended": dict(sorted(conflicts.items(), key=lambda kv: (-kv[1], kv[0]))),

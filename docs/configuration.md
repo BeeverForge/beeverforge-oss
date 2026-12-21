@@ -753,7 +753,7 @@ card that is running), whichever of the two is wider: an area `app/**` touches t
 sizer recorded; a card whose areas were only read from its own text is judged by the paths that
 text names. The board shows the waiting card with one sentence naming the other card and the path;
 the card's record (`card_transition`, events `held_behind` and `hold_lifted`) holds the same, once
-when the wait began and once when it ended, with `behind` and `path` in its facts.
+when the wait began and once when it ended, with `behind` and `paths` in its facts.
 
 **When it cannot be read.** A glob the manifest cannot take (absolute, with `..`, with a `[` it
 never closes, not a string) does not stop the manifest from loading, and it does not mean "no
@@ -767,6 +767,26 @@ areas alone, as before.
 **How to turn it off.** Serial paths are part of the overlap hold: `hold_overlap: false` in the
 project's registry entry turns them off with it, and with one lane they have no effect. A manifest
 without `serial_paths:` behaves exactly as the hold did before.
+
+**What the hold did, measured from the card's record.** Every wait for a lane is a lifecycle
+record with its cause (`overlap` or `lane_full`) and the card it waited behind, plus the paths that
+held an overlap, once when the scan first leaves the card waiting (`held_behind`) and once when it
+starts or leaves the queue (`hold_lifted`), never one per scan; a card that leaves TO-DO or is
+removed by a gate before starting still has its wait lifted. A card's record also keeps its
+prediction and the paths its run changed (`changed_paths`, `changed_count`). From those records
+one function, `observability/lane_measure.py::measure`, answers per project on the panel and by
+`beeverforge autonomy <project> [--json]` (its `lane_measure` block; `--days` narrows it too, and a
+wait that began before the window counts from its start): what
+share of cards whose record holds a prediction had a usable one, how often a card changed a path
+nobody predicted (the predicted paths against `changed_paths`, with an area under the manifest's
+declared map covering its paths), and what share of the time cards waited for a lane was a lane
+free for an overlap — the overlap-wait time with a free lane over every wait of both causes, not
+over the span of the records. No wait gives no share and the panel says no card waited. A project
+with fewer measured cards than the configured minimum — a deployment setting beside the history
+reading's own, `BEEVERFORGE_LANE_MEASURE_MIN_CARDS`, 8 by default, the smallest sample of the
+issue's prediction table — says so in the project's language instead of a percentage. The records
+are forgotten with the project, and a project with one lane reads and computes no prediction and
+records no wait.
 
 ### Which card goes first: `pickup_priority`
 

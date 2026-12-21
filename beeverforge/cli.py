@@ -2699,7 +2699,8 @@ def floor_cmd(
 def autonomy_cmd(
     project: str = typer.Argument(..., help="A registered project"),
     days: int | None = typer.Option(
-        None, "--days", min=1, help="only the cards merged, and the parks, of the last N days"),
+        None, "--days", min=1, help="only the cards merged, the parks, and the overlap "
+                                 "measurement, of the last N days"),
     as_json: bool = typer.Option(False, "--json",
                                  help="the `autonomy` block `/api/metrics` carries, for a script"),
 ) -> None:
@@ -2713,7 +2714,11 @@ def autonomy_cmd(
     would have given (`observability/lane_history.py::reading`): how many neighbouring pairs of
     changes share a file, how often a second lane would have waited and how often a third one
     would have, with hot paths left out too. A short or unreadable history says so and is never an
-    error; no factory path reads it and a project with one lane runs as before.
+    error; no factory path reads it and a project with one lane runs as before. Beside them,
+    `lane_measure` reads the cards' records for what the overlap hold did, narrowed by `--days`
+    like the yield: the share of cards with a usable prediction, how often a card changed a path
+    nobody predicted and the share of measured time a lane with a card waiting was idle for an
+    overlap.
 
     THE SECOND TRANSPORT, like `floor`: this and the cost dashboard's `autonomy` block are one
     function's answer over the same rows (`observability/autonomy.py`), so `--json` is that block.
@@ -2771,6 +2776,13 @@ def autonomy_cmd(
         rs = reading["said"]
         typer.echo(f"  {rs['title']}")
         for line in (rs["headline"], rs["second"], rs["third"], rs["hot"], rs["without_hot"]):
+            if line:
+                typer.echo(f"    {line}")
+    measured = block.get("lane_measure")
+    if measured:
+        ms = measured["said"]
+        typer.echo(f"  {ms['title']}")
+        for line in (ms["headline"], ms["changed"], ms["idle"]):
             if line:
                 typer.echo(f"    {line}")
 

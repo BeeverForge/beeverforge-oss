@@ -1307,6 +1307,8 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
         # raised may still have been taken, and the ones before it were.
         tv.forget_jobs()
     if started:
+        await asyncio.to_thread(pickup._lift_the_started_waits, proj, tracker, started)
+    if started:
         msg = f"Started {len(started)} job(s): " + ", ".join("#" + s for s in started)
         if skipped:
             # THE LANE IS NAMED WHEN IT IS WHAT HELD THEM (#480): it had no more room than the

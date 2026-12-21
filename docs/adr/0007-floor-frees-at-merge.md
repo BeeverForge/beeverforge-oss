@@ -131,6 +131,9 @@ its front matter is compared by those. A directory in a prediction meets other d
 never every file beneath it; a card with no predicted path overlaps everything, as `unknown` did;
 and a forge or a record that cannot be read counts as unknown with the reason said. A project with
 one lane, or with `hold_overlap: false`, is unchanged and reads and computes nothing new.
+Each wait for an overlap is a lifecycle record with the paths that held it, and one function over
+the cards' records measures the hold for the panel and `beeverforge autonomy` (ADR-0062,
+*Measurement of the hold*).
 
 
 ## Amended 2026-12-20 — the factory learns a repository's hot paths (#1304, part c)

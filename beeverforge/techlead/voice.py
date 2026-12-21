@@ -1664,3 +1664,48 @@ LANE_HISTORY: dict[str, dict[str, str]] = {
     "label.file": {"en": "neighbouring changes sharing a file",
                    "pt-BR": "mudanças vizinhas que compartilham um arquivo"},
 }
+
+#: What the overlap hold did, measured from the card's record (#1304, part b): how many cards had a
+#: usable prediction, how often a card changed a path nobody predicted, and what share of the time
+#: cards waited for a lane was the lane free for an overlap. `observability/lane_measure.py`
+#: decides the numbers and these frame them, in the project's language.
+LANE_MEASURE: dict[str, dict[str, str]] = {
+    "title": {
+        "en": "{project} — what the overlap hold did, read from the card record",
+        "pt-BR": "{project} — o que a retenção por sobreposição fez, lida do registro dos cards"},
+    "too_few": {
+        "en": "Only {cards} card(s) are measured; fewer than {needed} is too few to give a share.",
+        "pt-BR": "Só {cards} card(s) foram medidos; menos de {needed} é pouco demais para dar uma "
+                 "proporção."},
+    "usable": {
+        "en": "{usable} of {cards} cards had a usable prediction ({pct}%).",
+        "pt-BR": "{usable} de {cards} cards tiveram uma previsão utilizável ({pct}%)."},
+    "changed": {
+        "en": "{missed} of {known} cards with a usable prediction changed a path nobody predicted "
+              "({pct}%).",
+        "pt-BR": "{missed} de {known} cards com previsão utilizável mudaram um caminho que "
+                 "ninguém previu ({pct}%)."},
+    "changed.none": {
+        "en": "No card with a usable prediction has a recorded change yet, so no share is given.",
+        "pt-BR": "Nenhum card com previsão utilizável tem uma mudança registrada ainda, então "
+                 "nenhuma proporção é dada."},
+    "idle": {
+        "en": "For {pct}% of the time cards waited for a lane ({idle} of {wait}), the lane was "
+              "free and a card was held only because its paths overlapped a running card's.",
+        "pt-BR": "Em {pct}% do tempo em que cartões esperaram por uma fila ({idle} de {wait}), a "
+                 "fila estava livre e um cartão ficou retido apenas porque seus caminhos se "
+                 "sobrepunham aos de um cartão em execução."},
+    "idle.none": {
+        "en": "No card waited for a lane in the recorded time, so no share is given.",
+        "pt-BR": "Nenhum cartão esperou por uma fila no tempo registrado, então nenhuma proporção "
+                 "é dada."},
+    "label.title": {"en": "What the overlap hold did — from the card record",
+                    "pt-BR": "O que a retenção por sobreposição fez — do registro dos cards"},
+    "label.usable": {"en": "cards with a usable prediction",
+                     "pt-BR": "cards com previsão utilizável"},
+    "label.changed": {"en": "changed a path nobody predicted",
+                      "pt-BR": "mudaram um caminho não previsto"},
+    "label.idle": {"en": "wait with a free lane for an overlap",
+                   "pt-BR": "espera com fila livre por sobreposição"},
+    "label.cards": {"en": "cards measured", "pt-BR": "cards medidos"},
+}
