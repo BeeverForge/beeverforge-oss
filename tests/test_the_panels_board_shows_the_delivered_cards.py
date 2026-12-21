@@ -138,6 +138,7 @@ def test_it_is_drawn_like_every_other_card(deployment, tracker):
 
     assert shapes == {frozenset({"ref", "column", "title", "labels", "updated_at",
                                  "requester", "requester_forge", "requester_read",
+                                 "parent", "children", "depends_on",
                                  "areas", "areas_source", "areas_said"})}
 
 
