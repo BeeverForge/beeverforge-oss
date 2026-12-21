@@ -61,6 +61,10 @@ MUTATIONS = [
     ("a job asked to let the others pass does not", WORKFLOW,
      "            if self._turn_wanted or (", "            if False and ("),
 
+    ("the named check's merge in a turn skips the pass that puts it on the base", WORKFLOW,
+     "                    if result.merges_in_turn and not self._merged_in_turn:\n",
+     "                    if False:\n"),
+
     ("every job in the line has the turn", LINE,
      "            self._line.append(turn)\n        elif",
      "            self._line.insert(0, turn)\n        elif"),

@@ -5,9 +5,10 @@ WHAT HAPPENED WITHOUT IT. Two jobs could each rebase, run their gates and merge 
 merge that landed between another job's rebase and its merge left that job on a base nothing had
 validated it against, which ADR-0003 says never happens.
 
-Four halves: the line and the jobs in it (the real workflows, on a server that skips time), the
-pass of a job that has the turn (the real runner on real git), who waits at all (the lane), and the
-two-lane project of `testing/local_flow.py`, with nothing faked between the poller and the base.
+Four halves: the line and the jobs in it (the real workflows, on a server that skips time, with
+the ordered and the interleaved cases driven by fakes that never wait on a clock), the pass of a job
+that has the turn (the real runner on real git), who waits at all (the lane), and the two-lane
+project of `testing/local_flow.py`, with nothing faked between the poller and the base.
 """
 # ruff: noqa: F811 — fixtures imported by name
 
@@ -24,7 +25,7 @@ from temporalio import activity
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import Worker
+from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
 from beeverforge.contracts import JobState, RunResult
 from beeverforge.contracts.checks import CiDecision
@@ -74,6 +75,10 @@ async def env(monkeypatch):
         await e.shutdown()
 
 
+def _pr(issue: str) -> str:
+    return f"https://forge/pr/{issue}"
+
+
 class Floor:
     """What the fakes below did, in order, and how each is told to answer."""
 
@@ -86,13 +91,37 @@ class Floor:
         self.passes = lambda inp: None        # an answer of its own for one pass, else it merges
         self.withdraws = lambda inp: None
         self.checks: dict[str, CiDecision] = {}    # what the checks of a pull request say
+        self.holds: dict[str, asyncio.Event] = {}  # a pass waits here between rebase and merge
+        self.stopped: set[str] = set()              # a pass a terminated job never got back
+        self.look: asyncio.Event | None = None      # hold the line's first look until it is due
+        self.passes_seen: list[ConflictPassInput] = []
+        self.forced_heads: list[str] = []
+        self.base: set[str] = set()
+        self.validated: dict[str, list[frozenset[str]]] = {}
+        self.run_job = lambda inp, turn: RunResult(
+            ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=_pr(inp.issue),
+            branch=f"beeverforge/{inp.issue}", auto_merge=True, merges_in_turn=turn)
+        self._changed = asyncio.Event()
+
+    def note(self, what: str, who: str) -> None:
+        self.did.append((what, who))
+        changed, self._changed = self._changed, asyncio.Event()
+        changed.set()
+
+    async def until(self, what: str, predicate, *, timeout: float = 30.0) -> None:
+        async def wait() -> None:
+            while not predicate():
+                changed = self._changed
+                if predicate():
+                    return
+                await changed.wait()
+        try:
+            await asyncio.wait_for(wait(), timeout)
+        except TimeoutError:
+            raise AssertionError(f"{what} never happened: {self.did}") from None
 
 
 FLOOR = Floor()
-
-
-def _pr(issue: str) -> str:
-    return f"https://forge/pr/{issue}"
 
 
 @activity.defn(name="run_job")
@@ -101,23 +130,27 @@ async def mock_run_job(inp: RunJobInput) -> RunResult:
     turn = FLOOR.in_turn and inp.merges_in_turn
     if not turn:
         FLOOR.merged.add(_pr(inp.issue))
-    return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=_pr(inp.issue),
-                     branch=f"beeverforge/{inp.issue}", auto_merge=True, merges_in_turn=turn)
+    return FLOOR.run_job(inp, turn)
 
 
 @activity.defn(name="settle_conflict")
 async def mock_settle(inp: ConflictPassInput) -> RunResult:
-    FLOOR.did.append(("begins", inp.issue))
-    assert inp.in_turn and inp.auto
+    FLOOR.note("begins", inp.issue)
+    FLOOR.passes_seen.append(inp)
+    assert inp.in_turn
+    if (held := FLOOR.holds.get(inp.issue)) is not None:
+        await held.wait()
+    if inp.issue in FLOOR.stopped:
+        FLOOR.note("cancels", inp.issue)
+        raise asyncio.CancelledError
     said = FLOOR.passes(inp)
     if asyncio.iscoroutine(said):
         said = await said
-    await asyncio.sleep(0.1)            # time for another job to come between, if it could
     if said is not None:
-        FLOOR.did.append(("stops", inp.issue))
+        FLOOR.note("stops", inp.issue)
         return said
     FLOOR.merged.add(inp.pr_url)
-    FLOOR.did.append(("merges", inp.issue))
+    FLOOR.note("merges", inp.issue)
     return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=inp.pr_url,
                      code_changed=False, auto_merge=True)
 
@@ -133,7 +166,7 @@ async def mock_ask(inp: TurnInput) -> str:
     if FLOOR.refuses_asks:
         FLOOR.refuses_asks -= 1
         raise ApplicationError("the engine is not answering")
-    FLOOR.did.append(("asks", inp.issue))
+    FLOOR.note("asks", inp.issue)
     await activity.client().start_workflow(
         "MergeTurnWorkflow", id=LINE, task_queue=gate.TQ, args=[[]],
         start_signal="ask", start_signal_args=[inp.turn])
@@ -142,7 +175,7 @@ async def mock_ask(inp: TurnInput) -> str:
 
 @activity.defn(name="withdraw_the_merge")
 async def mock_withdraw(inp: MergeCheckInput) -> None:
-    FLOOR.did.append(("withdraws", inp.pr_url.rsplit("/", 1)[-1]))
+    FLOOR.note("withdraws", inp.pr_url.rsplit("/", 1)[-1])
     FLOOR.withdraws(inp)
 
 
@@ -151,8 +184,26 @@ async def mock_checks(inp: MergeCheckInput) -> CiDecision:
     return FLOOR.checks.get(inp.pr_url, gate._CI[0])
 
 
+STILL_RUNS = the_job_still_runs
+
+
+@activity.defn(name="the_job_still_runs")
+async def mock_still_runs(turn: Turn) -> bool:
+    if FLOOR.look is not None:
+        await FLOOR.look.wait()
+    return await STILL_RUNS(turn)
+
+
+@activity.defn(name="force_merge_pr")
+async def mock_force_merge(inp: MergeCheckInput) -> bool:
+    FLOOR.forced_heads.append(inp.head)
+    FLOOR.merged.add(inp.pr_url)
+    FLOOR.note("forces", inp.pr_url.rsplit("/", 1)[-1])
+    return True
+
+
 _OURS = [mock_run_job, mock_settle, mock_status, mock_ask, mock_withdraw, mock_checks,
-         the_job_still_runs]
+         mock_force_merge, mock_still_runs]
 
 
 def _named(one) -> str:
@@ -169,9 +220,11 @@ def _fresh():
     FLOOR.__init__()
 
 
-def _worker(env):
+def _worker(env, *, unsandboxed: bool = False):
     return Worker(env.client, task_queue=gate.TQ, activities=MOCKS,
-                  workflows=[JobWorkflow, MergeTurnWorkflow, KnowledgeRefreshWorkflow])
+                  workflows=[JobWorkflow, MergeTurnWorkflow, KnowledgeRefreshWorkflow],
+                  **({"workflow_runner": UnsandboxedWorkflowRunner(),
+                      "max_cached_workflows": 0} if unsandboxed else {}))
 
 
 async def _job(env, issue: str):
@@ -182,11 +235,7 @@ async def _job(env, issue: str):
 
 
 async def _seen(what: tuple[str, str]) -> None:
-    for _ in range(400):
-        if what in FLOOR.did:
-            return
-        await asyncio.sleep(0.05)
-    raise AssertionError(f"{what} never happened: {FLOOR.did}")
+    await FLOOR.until(f"{what} never happened", lambda: what in FLOOR.did)
 
 
 async def _stopped(h, env, *, step: timedelta = timedelta(seconds=1)) -> dict:
@@ -203,8 +252,27 @@ def _did(*words: str) -> list[tuple[str, str]]:
 
 
 async def test_each_change_is_put_on_the_base_and_merged_before_the_next_one_begins(env):
+    for issue in ("11", "12", "13"):
+        FLOOR.holds[issue] = asyncio.Event()
     async with _worker(env):
         jobs = [await _job(env, n) for n in ("11", "12", "13")]
+        await FLOOR.until("all three jobs asked for the turn", lambda: sum(
+            what == "asks" for what, _ in FLOOR.did) == 3)
+        # every workflow has acted on the line; the first pass is held open between rebase and
+        # merge, and no other job's pass has begun beside it
+        await env.sleep(timedelta(seconds=1))
+        started = _did("begins", "merges")
+        assert [what for what, _ in started] == ["begins"], FLOOR.did
+        for _ in range(3):
+            await FLOOR.until("a turn's pass to begin", lambda: any(
+                what == "begins" and ("merges", who) not in FLOOR.did
+                for what, who in FLOOR.did))
+            pending = [who for what, who in FLOOR.did
+                       if what == "begins" and ("merges", who) not in FLOOR.did]
+            assert len(pending) == 1, FLOOR.did
+            FLOOR.holds[pending[0]].set()
+            await FLOOR.until(f"#{pending[0]} merged",
+                              lambda who=pending[0]: ("merges", who) in FLOOR.did)
         ended = [await _the_end(h) for h in jobs]
 
     assert {r.state for r in ended} <= {JobState.MERGED, JobState.DONE}
@@ -212,6 +280,62 @@ async def test_each_change_is_put_on_the_base_and_merged_before_the_next_one_beg
     assert len(did) == 6, did
     for begins, merges in zip(did[::2], did[1::2], strict=True):
         assert (begins[0], merges[0]) == ("begins", "merges") and begins[1] == merges[1], did
+
+
+async def test_a_merge_that_lands_between_the_turn_rebase_and_merge_is_validated_again(env):
+    """The fake pass stands in for the real merge step: it validates on the base it rebased
+    onto, a merge then lands between that rebase and its merge, and it validates again on the
+    base the merge left. The other job waits for the turn and sees the base both left."""
+    FLOOR.base = {"base.txt"}
+    FLOOR.holds["11"] = asyncio.Event()
+
+    def passes(inp):
+        if inp.issue == "11":
+            FLOOR.validated["11"] = [frozenset(FLOOR.base)]
+            FLOOR.base = FLOOR.base | {"outside.txt"}
+            FLOOR.validated["11"].append(frozenset(FLOOR.base))
+        else:
+            FLOOR.validated[inp.issue] = [frozenset(FLOOR.base)]
+        return None
+    FLOOR.passes = passes
+    async with _worker(env):
+        first = await _job(env, "11")
+        await _seen(("begins", "11"))
+        second = await _job(env, "12")
+        await _seen(("asks", "12"))
+        assert ("begins", "12") not in FLOOR.did
+        FLOOR.holds["11"].set()
+        ended = [await _the_end(h) for h in (first, second)]
+
+    assert {r.state for r in ended} <= {JobState.MERGED, JobState.DONE}
+    assert FLOOR.validated == {
+        "11": [frozenset({"base.txt"}), frozenset({"base.txt", "outside.txt"})],
+        "12": [frozenset({"base.txt", "outside.txt"})]}
+    assert _did("merges") == [("merges", "11"), ("merges", "12")]
+
+
+async def test_a_job_stopped_while_its_turn_pass_runs_gives_its_turn_to_the_next(env, monkeypatch):
+    """Terminated while the in-turn settle pass is still running: the pass returns nothing, and
+    after the line looks at its first job it finds the run over and the next job merges."""
+    from beeverforge.runtime.temporal import merge_turn
+
+    monkeypatch.setattr(merge_turn, "_LOOKS_EVERY", timedelta(0))
+    FLOOR.holds["11"] = asyncio.Event()
+    FLOOR.look = asyncio.Event()
+    async with _worker(env, unsandboxed=True):
+        first = await _job(env, "11")
+        await _seen(("begins", "11"))
+        second = await _job(env, "12")
+        await _seen(("asks", "12"))
+        assert ("begins", "12") not in FLOOR.did
+        await first.terminate("the engine stopped it while its pass ran")
+        FLOOR.stopped.add("11")
+        FLOOR.look.set()
+        FLOOR.holds["11"].set()
+        await _seen(("cancels", "11"))
+        assert (await _the_end(second)).state in (JobState.MERGED, JobState.DONE)
+
+    assert _did("merges") == [("merges", "12")]
 
 
 async def test_a_job_stopped_halfway_gives_its_turn_to_the_next(env):
@@ -228,6 +352,36 @@ async def test_a_job_stopped_halfway_gives_its_turn_to_the_next(env):
         assert (await _the_end(second)).state in (JobState.MERGED, JobState.DONE)
 
     assert _did("merges") == [("merges", "12")]
+
+
+async def test_a_named_check_settles_the_change_in_its_turn_after_the_pass_puts_it_on_the_base(
+        env):
+    """A change the factory's own review did not verify, held by a named check alone, is put on
+    the latest base by a turn pass that does not merge, then lands by the forge's force at the
+    head the named check passed on, while the job still holds its turn."""
+    from tests.test_a_named_check_on_the_head_settles_not_verified_in_the_merge_loop import (
+        _not_verified,
+    )
+
+    head = "b" * 40
+    FLOOR.run_job = lambda inp, turn: RunResult(
+        ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=_pr(inp.issue),
+        branch=f"beeverforge/{inp.issue}", auto_merge=False, merges_in_turn=turn,
+        review=_not_verified())
+    FLOOR.checks[_pr("11")] = CiDecision(verdict="success")
+    gate._MSTATE[0] = f"settled@{head}"
+
+    def passes(inp):
+        return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=inp.pr_url,
+                         code_changed=True, auto_merge=False)
+    FLOOR.passes = passes
+    async with _worker(env):
+        result = await _the_end(await _job(env, "11"))
+
+    assert result.state in (JobState.MERGED, JobState.DONE), result.note
+    assert [(p.auto, p.in_turn, p.unread) for p in FLOOR.passes_seen] == [(False, True, False)]
+    assert FLOOR.forced_heads == [head]
+    assert [what for what, _ in FLOOR.did] == ["asks", "begins", "stops", "forces"], FLOOR.did
 
 
 async def test_a_job_that_cannot_take_its_place_does_not_merge_and_says_why(env):
@@ -323,6 +477,23 @@ async def test_a_job_that_asks_a_person_about_a_check_lets_the_next_one_merge(en
 def _armed(inp):
     return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=inp.pr_url,
                      code_changed=False, auto_merge=True)
+
+
+async def test_a_skip_after_an_armed_merge_withdraws_it_before_the_job_ends(env):
+    """A person discards the pull request after the turn pass left its merge armed: the turn is
+    cleared and the armed merge withdrawn before the job ends, never released beside it."""
+    from gate_answers import answer_merge_gate
+
+    FLOOR.passes = lambda inp: _armed(inp) if inp.issue == "11" else None
+    async with _worker(env):
+        h = await _job(env, "11")
+        await _seen(("stops", "11"))
+        await answer_merge_gate(h, "discard", "", "ana")
+        result = await _the_end(h)
+
+    assert result.state is JobState.SKIPPED, result.note
+    assert ("withdraws", "11") in FLOOR.did, FLOOR.did
+    assert [what for what, _ in FLOOR.did if what in ("withdraws", "merges")] == ["withdraws"]
 
 
 @pytest.mark.parametrize("withdrawn", [True, False])
