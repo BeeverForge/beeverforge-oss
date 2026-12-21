@@ -1,7 +1,8 @@
 """`Path.resolve` as each supported Python does it, for the tests of a guideline that links to
 itself (#1149, review of PR 1183).
 
-`requires-python` is >= 3.12 and CI runs 3.12 only. A symlink loop is where the two differ:
+`requires-python` is >= 3.12 and CI runs every Python the package lists, 3.12 and 3.13. A symlink
+loop is where the two differ:
 3.12's `resolve()` raises `RuntimeError` for one, strict or not; 3.13's is `os.path.realpath`,
 which in non-strict mode returns the looping path as if it were a file and in strict mode raises
 `OSError` (ELOOP). A test that only ever meets 3.12's answer passes on CI and fails on 3.13, so

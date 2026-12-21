@@ -6,10 +6,12 @@ Run:  python tools/mutate.py tools/mutations/1204_every_python_the_package_names
 The claims:
 
   1. a push to `main`, whose run the nightly release waits for, runs the three parts of the suite on
-     each version the classifiers list;
-  2. a pull request runs the unit tests on each of them, and everything on 3.12;
+     each version the classifiers list, and so does the release's own `version/` pull request,
+     which is built from `main` as it is at the go;
+  2. any other pull request runs the unit tests on each of them, and everything on 3.12;
   3. a version that fails, or that no runner has, is red and named;
-  4. the proof that every test ran once reads one Python's ids.
+  4. the proof that every test ran once reads one Python's ids;
+  5. the file that first found the 3.13 difference no longer says CI runs 3.12 only.
 """
 
 TEST = "tests/test_every_python_the_package_names_is_tested.py"
@@ -20,12 +22,15 @@ UPLOADS = f"{ONCE}::test_every_upload_names_its_attempt_and_the_proof_reads_the_
 UNIT = '''        python: ["3.12", "3.13"]
         shard: [1, 2, 3, 4]
 '''
-PUSHED = """github.event_name == 'push' && '["3.12", "3.13"]' || '["3.12"]'"""
+BOTH = """(github.event_name == 'push' || startsWith(github.head_ref, 'version/'))"""
+PUSHED = f"""{BOTH} && '["3.12", "3.13"]' || '["3.12"]'"""
 LISTED = '    "Programming Language :: Python :: 3.13",\n'
 SETUP = '''          python-version: ${{ matrix.python }}
           cache: pip
       - run: make install
 '''
+RESOLVE = ("`requires-python` is >= 3.12 and CI runs every Python the package lists, "
+           "3.12 and 3.13. A symlink\n")
 
 MUTATIONS = [
     # 1. what the night waits for
@@ -34,6 +39,8 @@ MUTATIONS = [
     ("a listed Python's engine and Docker tests run on no push", CI,
      PUSHED, PUSHED.replace('"3.12", "3.13"', '"3.12"')),
     ("main runs less than a pull request", CI, PUSHED, PUSHED.replace("== 'push'", "!= 'push'")),
+    ("a release's version pull request runs the engine and Docker tests on 3.12 alone", CI,
+     PUSHED, PUSHED.replace(BOTH, "github.event_name == 'push'")),
     ("the classifiers gain a version CI does not run", "pyproject.toml",
      LISTED, LISTED + LISTED.replace("3.13", "3.14")),
     ("the matrix names a Python and the job installs another", CI,
@@ -65,4 +72,7 @@ MUTATIONS = [
      "        with:\n          name: test-ids-integration",
      "        if: matrix.python == '3.12'\n        with:\n          name: test-ids-integration",
      UPLOADS),
+    # 5. the stale explanation
+    ("the resolve helper still says CI runs 3.12 only", "tests/resolve_on_every_python.py",
+     RESOLVE, "`requires-python` is >= 3.12 and CI runs 3.12 only. A symlink\n"),
 ]

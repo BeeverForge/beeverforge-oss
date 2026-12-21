@@ -6,11 +6,14 @@ symlink that points at itself.
 
 THE NIGHTLY RELEASE RUNS NO SUITE OF ITS OWN: it starts from a commit of `main` whose `ci` run is
 green (`scripts/nightly_release.py ci`). So the versions the night tests are the ones `ci.yml` runs
-on a push to `main`, and this file reads them there, as GitHub would for that event.
+on a push to `main`, and this file reads them there, as GitHub would for that event. Its version
+pull request is built from `main` at the go, which may hold a fix merged after the plan's commit
+was checked, so it runs the whole suite on each too: a failure there turns it red before the tag.
 """
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import tomllib
@@ -19,6 +22,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.the_tree_read_once import parsed
+
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = ROOT / ".github" / "workflows"
 
@@ -26,9 +31,12 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 #: three runs hold every test once.
 SUITE = ("make test-unit", "make test-integration", "make test-alone")
 
-#: The one expression a matrix's list of versions may be: one list for a push, one for the rest.
-BY_EVENT = re.compile(r"\$\{\{ fromJSON\(github\.event_name == 'push' && '(\[[^']+\])' "
-                      r"\|\| '(\[[^']+\])'\) \}\}")
+#: The one expression a matrix's list of versions may be: one list for a push and a release's
+#: `version/` pull request, one for the rest.
+BY_EVENT = re.compile(
+    r"\$\{\{ fromJSON\(\(github\.event_name == 'push' \|\| "
+    r"startsWith\(github\.head_ref, 'version/'\)\) && '(\[[^']+\])' \|\| '(\[[^']+\])'\) \}\}"
+)
 
 
 def _listed(pyproject: str) -> list[str]:
@@ -42,8 +50,9 @@ def _jobs() -> dict:
     return yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))["jobs"]
 
 
-def _pythons(job: dict, event: str) -> list[str]:
-    """The Pythons a job runs on for `event`. Anything this cannot read is refused, not guessed."""
+def _pythons(job: dict, event: str, head_ref: str = "") -> list[str]:
+    """The Pythons a job runs on for `event` and a pull request's `head_ref`. Anything this cannot
+    read is refused, not guessed."""
     setups = [step for step in job["steps"]
               if str(step.get("uses", "")).startswith("actions/setup-python@")]
     assert len(setups) == 1, setups
@@ -57,13 +66,14 @@ def _pythons(job: dict, event: str) -> list[str]:
         return matrix["python"]
     cut = BY_EVENT.fullmatch(matrix["python"])
     assert cut, matrix["python"]
-    return json.loads(cut.group(1 if event == "push" else 2))
+    whole = event == "push" or (event == "pull_request" and head_ref.startswith("version/"))
+    return json.loads(cut.group(1 if whole else 2))
 
 
-def _untested(versions: list[str], jobs: dict, event: str) -> list[str]:
+def _untested(versions: list[str], jobs: dict, event: str, head_ref: str = "") -> list[str]:
     """Each run of the suite that a version does not get when CI runs for `event`."""
     ran = {(command, version) for job in jobs.values() for step in job["steps"]
-           if (command := step.get("run")) in SUITE for version in _pythons(job, event)}
+           if (command := step.get("run")) in SUITE for version in _pythons(job, event, head_ref)}
     return [f"{command} on Python {version}" for version in versions for command in SUITE
             if (command, version) not in ran]
 
@@ -89,9 +99,22 @@ def test_a_version_the_classifiers_gain_is_missed_until_ci_runs_it():
 
 def test_a_pull_request_runs_the_whole_suite_on_3_12_and_the_unit_tests_on_every_version():
     versions = _listed((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    missed = _untested(versions, _jobs(), "pull_request")
+    missed = _untested(versions, _jobs(), "pull_request", "feature/a-fix")
     assert not [one for one in missed if one.startswith("make test-unit ")], missed
     assert not [one for one in missed if one.endswith(" 3.12")], missed
+
+
+def test_a_version_pull_request_runs_the_whole_suite_on_every_version():
+    """It is built from `main` at the go: a fix merged after the plan's commit was checked may
+    break a listed Python, and must turn this pull request red before anything is tagged."""
+    versions = _listed((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert _untested(versions, _jobs(), "pull_request", "version/0.3.1") == []
+
+
+def test_the_resolve_helper_no_longer_claims_ci_runs_3_12_only():
+    """The file that found the 3.13 difference said CI ran 3.12 only; now every listed Python runs."""
+    doc = ast.get_docstring(parsed(ROOT / "tests" / "resolve_on_every_python.py")) or ""
+    assert doc and "CI runs 3.12 only" not in doc
 
 
 @pytest.mark.parametrize("name", ["unit", "integration"])

@@ -76,10 +76,11 @@ and on a marked test that walks nothing, naming the file and the call, so write 
 tells you to rather than guessing.
 
 **Each supported Python.** CI runs the unit tests of a pull request on every Python the classifiers of
-`pyproject.toml` list, and the engine and Docker tests on 3.12; a push to `main` runs the whole suite
-on each, and the nightly release starts only from a commit where all of it passed. A failing job
-names its Python: `unit (3.13, 2)`. A version added to the classifiers is added to the matrices of
-`.github/workflows/ci.yml`, or `tests/test_every_python_the_package_names_is_tested.py` fails.
+`pyproject.toml` list, and the engine and Docker tests on 3.12, except a release's own `version/`
+pull request, which runs the whole suite on each as a push to `main` does; the nightly release
+starts only from a commit where all of it passed. A failing job names its Python: `unit (3.13, 2)`.
+A version added to the classifiers is added to the matrices of `.github/workflows/ci.yml`, or
+`tests/test_every_python_the_package_names_is_tested.py` fails.
 
 **The shard table.** CI splits the unit run of each Python into four jobs with `--shard=k/4`
 (`make test-unit TEST_SHARD=k TEST_SHARDS=4` runs one locally). A shard is whole test files, and a

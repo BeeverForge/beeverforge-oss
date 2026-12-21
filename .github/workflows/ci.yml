@@ -11,8 +11,11 @@
 # ON EVERY PYTHON THE PACKAGE SAYS IT SUPPORTS (#1204): the classifiers of `pyproject.toml`. A push
 # to `main` runs the whole suite on each, and the nightly release starts only from a commit whose
 # run here is green, so a failure on any of them stops that night. A pull request runs the unit
-# slices on each, and the engine and Docker tests on 3.12 alone. The job `test` needs all of them.
-# `tests/test_every_python_the_package_names_is_tested.py` holds this file to the classifiers.
+# slices on each, and the engine and Docker tests on 3.12 alone, EXCEPT a release's own `version/`
+# pull request: it is built from `main` as it is at the go, which may hold a fix merged after the
+# night's `plan` checked it, so it runs the whole suite on each as a push does. The job `test`
+# needs all of them. `tests/test_every_python_the_package_names_is_tested.py` holds this file to
+# the classifiers.
 name: ci
 on:
   push:
@@ -85,8 +88,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # the longest job: the Pythons after the first wait for `main`
-        python: ${{ fromJSON(github.event_name == 'push' && '["3.12", "3.13"]' || '["3.12"]') }}
+        # the longest job: the Pythons after the first wait for `main` and the release's own
+        # `version/` pull requests, which may carry a fix merged after the night's `plan`
+        python: ${{ fromJSON((github.event_name == 'push' || startsWith(github.head_ref, 'version/')) && '["3.12", "3.13"]' || '["3.12"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

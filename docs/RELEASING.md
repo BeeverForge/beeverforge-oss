@@ -294,7 +294,10 @@ What a run does, each step being the one [Making a release](#making-a-release) d
    - A run a person started waits for its go here.
 2. **The version pull request**, from `version/x.y.z` to `main`, as the release App: the version
    line, `docs/reference/openapi.json`, the assembled notes, the label `no-release-note`. Its
-   description names #881, what a release's pull request may contain, with a closing word.
+   description names #881, what a release's pull request may contain, with a closing word. It is
+   built from `main` as it is at the go, so its CI runs the whole suite on each Python the
+   classifiers list too: a fix merged after the plan's commit was checked that breaks any of them
+   turns this pull request red and nothing is tagged (#1204).
    **The review checks it against #881 by its contents, without the model** (#1225):
    `scripts/nightly_release.py own` reads its commits, and anything but the version lines,
    `info.version`, one new section of notes carrying each fragment it removes, and those
