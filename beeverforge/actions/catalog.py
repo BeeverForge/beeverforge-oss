@@ -2563,7 +2563,7 @@ _ADJUST_MAX_CHARS = 2000
 
 
 async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
-                       instruction: str = "",
+                       instruction: str = "", head: str = "",
                        override: bool = False) -> tuple[dict | None, Outcome | None]:
     """`(merge-wait dict, None)` or `(None, refusal)` — the part all three rows share."""
     from beeverforge.runtime.temporal import view as tv
@@ -2572,6 +2572,33 @@ async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
     found, bad = _project(project)
     if bad:
         return None, bad
+    if head and not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", head):
+        return None, refused(
+            INVALID,
+            f"{head!r} is not a commit's full name — a commit is 40 or 64 lowercase hexadecimal "
+            f"characters, as `git rev-parse HEAD` prints, and nothing was merged. Leave `head` "
+            f"out to merge the branch as it stands.")
+    if head:
+        # AN ADD-ON WHOSE `merge_pr` PREDATES `head`: refused here, before the gate is answered or
+        # a seal is spent, rather than as a raw Python `TypeError` in a parked card (#1303). A
+        # project whose forge cannot be built here leaves the answer to the worker's own refusal.
+        import asyncio
+
+        from beeverforge.adapters.forge.base import merge_pr_names_the_commit
+
+        try:
+            _, _, forge = await asyncio.to_thread(_forge_and_manifest, found.name)
+        except Exception as exc:  # noqa: BLE001 — no forge to read a signature from here
+            log.warning("could not build the forge of %s to check its merge signature (%s)",
+                        found.name, str(exc)[:160])
+            forge = None
+        if forge is not None and not merge_pr_names_the_commit(forge):
+            return None, refused(
+                CONFLICT,
+                f"this deployment's forge cannot merge at {head[:12]}: its `merge_pr` takes no "
+                f"`head` keyword, so nothing was merged. Omit `head` to merge the branch as it "
+                f"stands, or update the forge add-on's `merge_pr` to take `head` "
+                f"(`beeverforge conformance-adapter` checks it).")
     client, bad = await _connected()
     if bad:
         return None, bad
@@ -2580,6 +2607,7 @@ async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
     try:
         gate = await tv.answer_merge_gate(client, found.name, issue, answer=answer,
                                           instruction=instruction, by=str(by),
+                                          **({"head": head} if head else {}),
                                           **({"override": True} if override else {}))
     except gate_seal.KeyRefused as exc:
         # THE ANSWER COULD NOT BE SEALED (#742): the job IS waiting, and "not waiting on a merge"
@@ -2638,7 +2666,7 @@ def _named(gates: Sequence[str]) -> str:
 
 
 async def _merge(*, project: str, issue: str, by: Actor, comment: str = "",
-                 override: object = None) -> Outcome:
+                 head: str = "", override: object = None) -> Outcome:
     """Land the PR a human-gated job is waiting on.
 
     TAKES NO `pr` PARAMETER, deliberately. The PR comes from the engine's own gate payload, so
@@ -2649,6 +2677,9 @@ async def _merge(*, project: str, issue: str, by: Actor, comment: str = "",
     thing this can claim is that the factory is now landing it. The workflow parks with the
     reason if the forge says no.
 
+    `head` IS THE COMMIT THE ASKER CHECKED, when they name one: the forge merges that commit or
+    refuses, so a push after the check is never merged unread.
+
     `override=yes` IS A PERSON'S (#574): a job parked because its last gates were red refuses a
     merge, naming them, and this merges it all the same. Recorded on the action's line, in the
     answer and in the job's own history. The Tech Lead, acting for anybody, may not."""
@@ -2657,6 +2688,7 @@ async def _merge(*, project: str, issue: str, by: Actor, comment: str = "",
         return refused(DENIED, f"#{issue}: merging over gates that failed is a person's to decide "
                                f"and to ask for, not the Tech Lead's.")
     gate, bad = await _answer_gate(project=project, issue=issue, by=by, answer="merge",
+                                   **({"head": head} if head else {}),
                                    **({"override": True} if over else {}))
     if bad:
         return bad
@@ -2667,7 +2699,7 @@ async def _merge(*, project: str, issue: str, by: Actor, comment: str = "",
         + ". The card moves to Merged when the "
         "forge confirms; if branch protection refuses, the job parks and says so.",
         project=project, issue=issue, answer="merge", pr_url=(gate or {}).get("pr_url"),
-        by=str(by), comment=comment[:280],
+        by=str(by), comment=comment[:280], **({"head": head} if head else {}),
         **({"over_red_gates": red} if red else {}))
 
 
@@ -15351,9 +15383,11 @@ CATALOG: dict[str, ActionSpec] = {
             name="merge",
             summary="land the PR a human-gated job is waiting on",
             run=_merge,
-            refuses=(NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED, DENIED),
+            refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "issue"),
-            optional=("comment", "override"),
+            optional=("comment", "head", "override"),
+            params={"head": "the commit you checked, by its full name: that commit is merged or "
+                            "nothing is; empty merges the branch as it stands"},
             choose_when="when the gates passed and the review did not reject. The DECISION is "
                         "the human's and they have made it by asking; the execution is this "
                         "platform's, with its own credential — so say what you are relying on",
@@ -15375,7 +15409,7 @@ CATALOG: dict[str, ActionSpec] = {
             summary="send the PR back for one repair pass against the review comments people "
                     "left on it — same PR",
             run=_address,
-            refuses=(NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "issue"),
             choose_when="when people reviewed the pull request on the forge and their comments "
                         "say what to change: unresolved threads, a request for changes. Prefer "
@@ -15388,7 +15422,7 @@ CATALOG: dict[str, ActionSpec] = {
             summary="read the open PR again with the independent reviewer — same PR, no change "
                     "to the code, and the verdict on the card is replaced",
             run=_review,
-            refuses=(NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "issue"),
             choose_when="when the reading you have is out of date or was answered — an `adjust` "
                         "fixed what the review rejected, or a pass rewrote the diff — and "
@@ -15424,7 +15458,7 @@ CATALOG: dict[str, ActionSpec] = {
             name="discard",
             summary="close the PR without merging and free the floor — the branch is untouched",
             run=_discard,
-            refuses=(NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "issue"),
             optional=("reason",),
             choose_when="for work that should not land: the review rejected it, or the change "

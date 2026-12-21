@@ -164,6 +164,12 @@ _SETUP_TIMEOUT = 1800
 #: and to the same place.
 _CENSUS_TIMEOUT = 300
 _VALIDATION_TIMEOUT = 1800
+#: WHEN THE ATTENDED DRIVER READS A PINNED MERGE IT REQUESTED IN HAND (#1303): a fixed schedule
+#: adding to about a minute, not a `monotonic` deadline, so a test that patches `time.sleep`
+#: finishes at once. Azure DevOps completes asynchronously (the PATCH answered `active` and the
+#: pull request read `completed` six seconds later), so one read straight after the request would
+#: call a merge that is still landing a failure.
+_MERGE_LANDING_WAITS = (0, 5, 10, 15, 30)
 _E2E_POLL = 15  # seconds between polls of the dispatched e2e run (ADR-0008)
 _E2E_TIMEOUT = 1500  # give up watching the e2e run after ~25min (a stuck run reports, not hangs)
 _E2E_MAX_ERRORS = 5  # consecutive poll failures before we stop and report the REAL error
@@ -2793,6 +2799,10 @@ class JobRunner:
     #: requests it when the job's workflow is ended; `_unless_stopped` asks it before each step
     #: that reaches the forge or the board. None — every runner but a job's — asks nothing.
     stop: Stop | None = field(default=None, repr=False)
+    #: WHETHER A DURABLE WATCH FOLLOWS THIS RUN (`JobWorkflow`): True for the workflow's activity
+    #: and its remote box; False for the attended driver (`beeverforge run` and `poll`), which has
+    #: no workflow to land a merge a forge cannot arm pinned to a commit (#1303).
+    merge_watch: bool = True
 
     def hears(self, stop: Stop) -> None:
         """This runner, and its box, are told of `stop`. The box is given it only when it has a
@@ -7447,8 +7457,32 @@ class JobRunner:
     ) -> RunResult | None:
         """The merge itself, asked of the forge, or the hold when it is refused."""
         self._unless_stopped("merge_pr")
+        # THE COMMIT THAT WAS CHECKED is read where the forge needs it: one that can arm a merge
+        # held to that commit (the local forge), or one that completes it at once and cannot arm
+        # a merge held to it (GitHub: an armed auto-merge is not pinned — GitHub checks
+        # expectedHeadOid when it is enabled, and a writer's later push keeps it armed, so the
+        # watch lands this checked commit itself). An unreadable commit is never silently merged
+        # unpinned: the job is held, naming why.
+        can_arm = getattr(self.forge, "arms_a_named_head", False)
+        merges_at_once = getattr(self.forge, "pins_its_merge_at_once", False)
+        head = self._head(ws) if (can_arm or merges_at_once) else ""
+        if (can_arm or merges_at_once) and not head:
+            return self._hold(
+                ticket, owner,
+                f"PR {pr} could not be merged — the commit this workspace is on could not be read "
+                f"(`git rev-parse HEAD` did not answer), so nothing was merged. Check the "
+                f"workspace and continue the card.",
+                JobState.ON_HOLD, branch=branch, pr_url=pr,
+            )
+        # NO DURABLE WATCH TO LAND A MERGE THE FORGE CANNOT ARM: the attended driver calls the
+        # forge in hand at the checked commit, so the pull request is not left open with nothing
+        # armed (#1303). A workflow hands it to the merge watch below instead.
+        merge_in_hand = merges_at_once and not self.merge_watch
         try:
-            self.forge.merge_pr(pr=pr)
+            if can_arm or merge_in_hand:
+                self.forge.merge_pr(pr=pr, head=head)
+            elif not merges_at_once:
+                self.forge.merge_pr(pr=pr)
         except Exception as exc:  # e.g. a race re-drifted it, or the merge is truly blocked
             # THE WHOLE SENTENCE, AND THE ADDRESS (ADR-0049 D4). Truncating at 150 characters cut
             # the one part that is actionable: git's refusal opens with `error:` and names the file
@@ -7461,11 +7495,44 @@ class JobRunner:
                 f"PR {pr} could not be merged — needs a human:\n{exc}",
                 JobState.ON_HOLD, branch=branch, pr_url=pr,
             )
-        # merge_pr either merged NOW (CI green / no required checks) or ARMED auto-merge
-        # (required CI still pending). Only claim MERGED when it truly is; otherwise hand the
-        # durable workflow the CI-watch/repair/merge loop (ADR-0004) — a red CI gets fixed,
-        # not left armed forever.
-        merged = self.forge.pr_merged(pr=pr)
+        if merges_at_once and self.merge_watch:
+            # NO MERGE WAS CALLED AND NOTHING WAS ARMED: this forge cannot hold an armed merge to
+            # a named commit, so the watch lands the checked one when the forge reads it clean.
+            result.merge_head = head
+            result.state = JobState.PR_OPEN
+            result.auto_merge = True
+            self._emit(ticket, "pr", "merge handed to the watch — it lands the checked commit "
+                                      "when the forge reads it clean", url=pr)
+            self._set_state(ticket, JobState.PR_OPEN, needs_person=False)
+            return None
+        merged = False
+        if merge_in_hand:
+            # A FORGE THAT COMPLETES ASYNCHRONOUSLY IS READ AGAIN, NOT ONCE (#1303): Azure DevOps
+            # answers the completion request `active` and reads `completed` seconds later
+            # (measured), so a single read straight after it would call a merge still landing a
+            # failure. A few reads over at most a minute; a refusal raised above still holds.
+            for wait in _MERGE_LANDING_WAITS:
+                if wait:
+                    time.sleep(wait)
+                if self.forge.pr_merged(pr=pr):
+                    merged = True
+                    break
+            if not merged:
+                # THE REQUEST STANDS AND THE FORGE IS COMPLETING IT: as before a pinned merge
+                # existed, an accepted merge ends PR_OPEN, never ON_HOLD, and asks nobody.
+                self._landed(ticket, "armed", pr=pr, base=base)
+                self._emit(ticket, "pr", "merge requested at the checked commit — awaiting "
+                                          "the forge to complete it", url=pr)
+                result.state = JobState.PR_OPEN
+                result.auto_merge = True
+                self._set_state(ticket, JobState.PR_OPEN, needs_person=False)
+                return None
+        else:
+            # merge_pr either merged NOW (CI green / no required checks) or ARMED auto-merge
+            # (required CI still pending). Only claim MERGED when it truly is; otherwise hand the
+            # durable workflow the CI-watch/repair/merge loop (ADR-0004) — a red CI gets fixed,
+            # not left armed forever.
+            merged = self.forge.pr_merged(pr=pr)
         self._landed(ticket, "merged" if merged else "armed", pr=pr, base=base)
         if merged:
             self._emit(ticket, "pr", "auto-merge complete", url=pr)

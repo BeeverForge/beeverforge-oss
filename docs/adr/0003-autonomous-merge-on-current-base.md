@@ -39,6 +39,16 @@ the steps below run in the repository's turn: ADR-0064.) Right before merging, `
     merge — so nothing lands that wasn't validated against what it actually merges into;
   - `conflict` (textual) → `ON_HOLD` for a human (agent-assisted conflict resolution is a
     deferred, opt-in follow-up).
+- **names the commit it checked** (added 2026-12-19, #1303). An armed merge takes what the branch
+  holds when its checks end, so a commit pushed after the gates and the review would go in unread.
+  The local forge merges that commit or is refused. GitHub's armed auto-merge cannot be held to a
+  commit — `expectedHeadOid` is checked when it is enabled, and a push by somebody with write
+  access keeps the arming on — so on GitHub the job does not arm: the merge watch lands the
+  checked head at once when the forge reads it clean, and a refusal holds when the branch has
+  moved (a passing forge error is polled again within the deadline). Azure DevOps can only
+  complete a named commit at once and cannot arm a pinned merge either, so the job does not arm
+  auto-complete there: the watch waits until the policies pass and completes the checked commit
+  pinned.
 - **never crashes:** a rebase conflict, a failed post-rebase validation, or a forge that
   rejects the merge all resolve to a held job with a clear reason (engineering #1 — always
   emit a result).

@@ -10,7 +10,8 @@ merge-watch activities faked at the activity boundary:
   - a pull request no check has reported on (`unverified`) is not merged on the word of a check.
 
 Platform actions faked: head statuses (inside `pr_mergeable_state`), merge the pull request
-(`force_merge_pr`), update the description (`refresh_pr_description`).
+(`force_merge_pr`), read the head after a refusal (`pr_head_sha`), update the description
+(`refresh_pr_description`).
 """
 
 from __future__ import annotations
@@ -59,7 +60,7 @@ def _watch(*, mstate, ci=GREEN, lands=True, takes_effect=True):
 
     @activity.defn(name="check_pr_status")
     async def status(inp) -> str:
-        return "merged" if "merge" in seen and takes_effect else "open"
+        return "merged" if "merge" in seen and takes_effect and lands else "open"
 
     @activity.defn(name="read_ci_checks")
     async def read(inp) -> CiDecision:
@@ -75,12 +76,20 @@ def _watch(*, mstate, ci=GREEN, lands=True, takes_effect=True):
         seen.append(f"at {inp.head}")
         return lands
 
+    @activity.defn(name="pr_head_sha")
+    async def head(inp) -> str:
+        return "c" * 40
+
+    @activity.defn(name="merge_cannot_be_pinned")
+    async def can_pin(inp) -> str:
+        return ""
+
     @activity.defn(name="refresh_pr_description")
     async def describe(inp) -> bool:
         seen.append("describe")
         return True
 
-    return seen, [status, read, mergeable, force, describe]
+    return seen, [status, read, mergeable, force, head, can_pin, describe]
 
 
 def _start(env, activities, run_job):
@@ -119,13 +128,19 @@ async def _waiting(env, activities, run_job, until):
 
 
 async def test_a_job_on_the_machine_merge_path_is_the_self_heals_not_the_named_checks(env):
-    """With the merge refused the job waits, and what it says it is doing names the arm that
-    tried: the self-heal's, because the named check settles what a PERSON would merge."""
+    """With the pinned merge refused the job holds, and what it says it tried names the arm that
+    ran: the self-heal's, because the named check settles what a PERSON would merge."""
     seen, acts_ = _watch(mstate=SETTLED, lands=False)
-    waiting = await _waiting(
-        env, acts_, _run_job_that_opens_a_pull_request_nobody_verified(auto_merge=True),
-        until=lambda w: "merge" in seen and "note" in w)
-    assert waiting and "mergeable but not landing" in waiting["note"], waiting
+    async with _start(env, acts_,
+                      _run_job_that_opens_a_pull_request_nobody_verified(auto_merge=True)):
+        h = await env.client.start_workflow(
+            JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
+                                       merge_deadline_days=30),
+            id=f"wf-{uuid.uuid4()}", task_queue=TQ)
+        got = await h.result()
+    assert seen == ["describe", "merge", f"at {HEAD}"], seen
+    assert got.state is JobState.ON_HOLD
+    assert "mergeable but not landing" in (got.note or ""), got.note
 
 
 async def test_a_pull_request_no_check_has_reported_on_is_not_merged_on_a_named_pass(env):

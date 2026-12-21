@@ -143,6 +143,74 @@ def test_ado_a_log_with_no_error_line_gets_the_tail():
     assert got == "### pytest\n" + "\n".join(lines[:3])
 
 
+def _azure_build(records: list[dict], logs: dict[int, list[str]]):
+    """A real Azure DevOps forge whose build 41 has this timeline and these logs."""
+    routes = {"GET build/builds/41/timeline": {"records": records}}
+    for log_id, lines in logs.items():
+        routes[f"GET build/builds/41/logs/{log_id}"] = {"count": len(lines), "value": lines}
+    return ado._ado([ado._evaluation(ado.BUILD, "rejected", blocking=True, build_id=41,
+                                     name="fx-ado-ci")], routes)
+
+
+THE_STEP = [f"{STAMP} FAILED tests/unit/test_clock.py::test_the_hour", f"{STAMP} 1 failed",
+            f"{STAMP} ##[error]Bash exited with code '2'."]
+THE_JOB = [f"{STAMP} preparing the machine, line {i:04d}" for i in range(900)] + THE_STEP
+
+
+def test_ado_the_failed_step_s_own_log_is_read_whole_and_not_the_job_s_around_it():
+    """As a real build answers: the stage, the job and the phase fail with their step, and the job's
+    log is every step's. Read beside the step's, nothing of it was whole, so no build could be told
+    from one the change broke, and an agent was paid for a test that failed by chance."""
+    forge = _azure_build([
+        {"type": "Stage", "name": "Validate", "result": "failed", "log": None},
+        {"type": "Job", "name": "validate", "result": "failed", "log": {"id": 15}},
+        {"type": "Phase", "name": "validate", "result": "failed", "log": {"id": 3}},
+        {"type": "Task", "name": "Lint", "result": "succeeded", "log": {"id": 9}},
+        {"type": "Task", "name": "Unit tests", "result": "failed", "log": {"id": 10}},
+    ], {15: THE_JOB, 3: THE_JOB[:30], 9: [f"{STAMP} ok"], 10: THE_STEP})
+
+    got = forge.failed_ci_logs(pr=ado.PR, max_chars=6000)
+
+    assert got == "### Unit tests\n" + "\n".join(THE_STEP)
+    assert repairable.log_names_the_change(got, ["app/summary.py"]) is False, "re-run, not repaired"
+    assert repairable.log_names_the_change(got, ["tests/unit/test_clock.py"]) is True
+
+
+def test_ado_a_job_that_failed_with_no_failed_step_is_read_by_its_own_log():
+    """An agent lost, a job past its time: nothing inside it says it failed."""
+    forge = _azure_build([
+        {"type": "Job", "name": "validate", "result": "failed", "log": {"id": 15}},
+        {"type": "Task", "name": "Unit tests", "result": "canceled", "log": {"id": 10}},
+    ], {15: [f"{STAMP} ##[error]The agent lost communication with the server."], 10: THE_STEP})
+
+    assert "lost communication" in forge.failed_ci_logs(pr=ado.PR, max_chars=6000)
+
+
+def test_ado_a_second_job_that_failed_with_no_failed_step_is_read_beside_the_first_step():
+    """A failed step in one job must not hide another job that failed with no failed step."""
+    forge = _azure_build([
+        {"id": "stage", "type": "Stage", "name": "Validate", "result": "failed", "log": None},
+        {"id": "job1", "parentId": "stage", "type": "Job", "name": "first job",
+         "result": "failed", "log": {"id": 15}},
+        {"id": "step1", "parentId": "job1", "type": "Task", "name": "Unit tests",
+         "result": "failed", "log": {"id": 10}},
+        {"id": "job2", "parentId": "stage", "type": "Job", "name": "second job",
+         "result": "failed", "log": {"id": 16}},
+        {"id": "step2", "parentId": "job2", "type": "Task", "name": "Deploy",
+         "result": "canceled", "log": {"id": 11}},
+    ], {
+        15: THE_JOB + [f"{STAMP} first job end"],
+        10: THE_STEP,
+        16: [f"{STAMP} ##[error]The agent lost communication with the server."],
+        11: THE_STEP,
+    })
+
+    got = forge.failed_ci_logs(pr=ado.PR, max_chars=6000)
+
+    assert "### Unit tests" in got and "### second job" in got
+    assert "lost communication" in got and "first job end" not in got
+
+
 # ═══ the record ═════════════════════════════════════════════════════════════════════════════════
 
 def test_an_error_anchored_excerpt_is_logged(monkeypatch, caplog):

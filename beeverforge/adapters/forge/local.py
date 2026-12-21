@@ -84,7 +84,7 @@ class LocalForge:
     #: asks for nothing that is not here, and a contract test holds each name.
     capabilities = frozenset({
         "merge_gates", "pr_history", "claims", "release_claims", "changed_files",
-        "deploy_history", "create_repository",
+        "deploy_history", "create_repository", "pinned_merge",
     })
 
     def __init__(self, project: str, repo_path: str, *, base: str = "main",
@@ -637,18 +637,27 @@ class LocalForge:
 
     # ---- merging, which is a fast-forward and nothing else ----------------------------------
 
+    def mergeable_state_at(self, *, pr: str) -> str:
+        """`mergeable_state`, with the head commit it was read on appended as `clean@<sha>` when
+        the branch is still at that commit after the read, else `unknown`."""
+        return self._mergeability(pr, with_head=True)
+
     def mergeable_state(self, *, pr: str) -> str:
         """`clean` | `behind` | `dirty` | `unknown` — and NEVER a raise.
 
         The activity that calls this has no `try` around it, and GitHub answers `unknown` on an
         error rather than failing, so a row that raised here would take down a watch that every
         other row survives."""
+        return self._mergeability(pr, with_head=False)
+
+    def _mergeability(self, pr: str, *, with_head: bool) -> str:
         try:
             row = self._row(pr)
             if row is None or row["state"] != "open":
                 return "unknown"
             base, head, where = row["base"], row["head"], self._where(row)
-            if not self._sha(head, where):
+            head_sha = self._sha(head, where)
+            if not head_sha:
                 return self._refuse(pr, self._why_no_head(
                     pr, where, f"the branch {head} is gone from this repository"))
             # THE ORDER IS THE ANSWER, and two of these were in the wrong place until a test
@@ -662,7 +671,11 @@ class LocalForge:
                 # `update_branch` is for — this is not a refusal.
                 return "behind"
             overlap = self._overlap(base, head, where)
-            return self._refuse(pr, overlap) if overlap else "clean"
+            if overlap:
+                return self._refuse(pr, overlap)
+            if with_head:
+                return f"clean@{head_sha}" if self._sha(head, where) == head_sha else "unknown"
+            return "clean"
         except Exception:  # noqa: BLE001 — see the docstring
             log.warning("could not judge %s's mergeability", pr, exc_info=True)
             return "unknown"
@@ -840,8 +853,12 @@ class LocalForge:
                           self.project, _pr_number(pr)))
         return True
 
-    def merge_pr(self, *, pr: str, repo: str = "") -> None:
-        """Fast-forward the base onto the head. RAISES with git's sentence when refused.
+    #: The merge is made while the caller waits, so a named commit is held to (`merge_pr`)
+    arms_a_named_head = True
+
+    def merge_pr(self, *, pr: str, repo: str = "", head: str = "") -> None:
+        """Fast-forward the base onto the head. RAISES with git's sentence when refused. A `head`
+        the caller checked is the commit that may go in: a branch that moved past it is refused.
 
         STRICTER THAN THE HOSTED *TRIGGER*, and deliberately so: `merge_pr_now` reads success as
         *no exception* and the workflow settles MERGED on it. A refused fast-forward that returned
@@ -855,7 +872,19 @@ class LocalForge:
             raise KeyError(f"no pull request {pr!r} on {self.project!r}")
         if row["state"] == "merged":
             return  # idempotent: a retried activity must not fail on work already done
+        checked = head
         base, head, where = row["base"], row["head"], self._where(row)
+        if checked and self._sha(head, where) != checked:  # whole: a short name matches others
+            raise RuntimeError(f"the branch {head} is not at {checked[:10]} any more: it moved "
+                               f"after the change was checked, and nothing was merged")
+        # A NAMED COMMIT IS MERGED OR NOTHING IS: when the base moved under it a rebase would make
+        # a new commit nobody checked, so it is refused instead of being rebased and fast-forwarded.
+        if (checked and self._sha(head, where) and self._sha(base, where)
+                and self._git("merge-base", "--is-ancestor", base, head, cwd=where).returncode):
+            say = (f"the base {base} moved under {head} since {checked[:10]} was checked — "
+                   f"merging it would need a new commit, and nothing was merged")
+            self._refuse(pr, say)
+            raise RuntimeError(say)
 
         # A PROPOSAL THE BASE MOVED UNDER, IN A BARE REPOSITORY, IS REBASED BEFORE ANYTHING IS READ
         # (#142): the fast-forward below is the only merge this row makes, and it refuses a head
@@ -905,6 +934,17 @@ class LocalForge:
         did something MORE than `merge_pr` would be a second way to write somebody's repository
         that nothing asked for."""
         self.merge_pr(pr=pr)
+
+    def force_merge_pinned(self, *, pr: str, head: str) -> None:
+        """`force_merge` held to `head` — the same fast-forward, refused when the branch moved."""
+        self.merge_pr(pr=pr, head=head)
+
+    def pr_head_sha(self, *, pr: str) -> str:
+        """The commit the pull request's head branch is at, or "" when it cannot be read."""
+        row = self._row(pr)
+        if row is None:
+            return ""
+        return self._sha(row["head"], self._where(row))
 
     # ---- internals -------------------------------------------------------------------------
 

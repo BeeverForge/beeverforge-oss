@@ -41,8 +41,12 @@ MUTATIONS = [
 
     # ── 2. when it is no mend ──────────────────────────────────────────────────────────────────
     ("a branch whose pull request merged is a mend", MACHINE,
-     "                if self.forge.pr_merged(pr=pr):\n",
-     "                if False:\n"),
+     "                if self.forge.pr_merged(pr=pr):\n"
+     "                    log.info(\"BEEVERFORGE_MEND_NOT_USED %s on %s: its pull request %s\", "
+     "branch,\n",
+     "                if False:\n"
+     "                    log.info(\"BEEVERFORGE_MEND_NOT_USED %s on %s: its pull request %s\", "
+     "branch,\n"),
 
     ("a pull request that cannot be read is taken for one that did not merge", MACHINE,
      "                if pr is None:\n"

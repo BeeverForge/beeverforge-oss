@@ -629,6 +629,10 @@ class RunResult(BaseModel):
     # forever. False when the machine already merged (CI green / no required checks) or on
     # the human-review path.
     auto_merge: bool = False
+    #: THE COMMIT THE JOB'S OWN MERGE WAS CHECKED AT, when the forge cannot hold an armed merge
+    #: to it and the merge watch must land that commit itself (#1303). "" on a result from before
+    #: it, or on a forge that arms the merge directly, which replays as it ran.
+    merge_head: str = ""
     #: THE FORGE REFUSED THIS MERGE, and the pull request is still open (ADR-0049 D4). Set in the
     #: one place the refusal happens — a person answered the merge gate and the forge said no —
     #: and read in one place: the resume path, which re-enters the MERGE rather than the agent

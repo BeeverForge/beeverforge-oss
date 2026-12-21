@@ -1992,7 +1992,7 @@ async def approve_job(
 
 @_a_write
 async def answer_merge_gate(client: Client, project: str, issue: str, *, answer: str,
-                            instruction: str = "", by: str = "",
+                            instruction: str = "", by: str = "", head: str = "",
                             override: bool = False) -> dict:
     """Deliver a human's answer to a PR waiting on them (#68). Returns the merge-wait dict.
 
@@ -2036,9 +2036,13 @@ async def answer_merge_gate(client: Client, project: str, issue: str, *, answer:
             raise GatesAreRed(red)
         instruction = "over red gates: " + ", ".join(red)
     # Sealed for `approve_job`'s reason above.
-    seal = gate_seal.seal(gate_seal.MERGE_GATE, handle.id, answer, instruction, by)
-    await handle.signal(JobWorkflow.human_merge_gate, args=[answer, instruction, by, seal])
-    return dict(gate)
+    # THE CHECKED COMMIT TRAVELS ONLY WHEN THERE IS ONE, AND SEALED WITH THE REST: a worker from
+    # before it takes four arguments, and the merge acts on it (`gate_seal`)
+    checked = [head] if head else []
+    seal = gate_seal.seal(gate_seal.MERGE_GATE, handle.id, answer, instruction, by, *checked)
+    await handle.signal(JobWorkflow.human_merge_gate,
+                        args=[answer, instruction, by, seal, *checked])
+    return {**gate, **({"head": head} if head else {})}
 
 
 async def _where_it_hears(handle, answer: str) -> dict | None:

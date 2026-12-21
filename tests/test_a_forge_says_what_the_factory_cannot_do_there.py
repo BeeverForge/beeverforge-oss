@@ -88,7 +88,8 @@ DESCRIBES = {"capabilities", "checks_are_typed", "checks_never_run", "ci_write_p
              "closing_keyword", "declared_checks", "delivery_page_cost", "description_length",
              "description_limit", "links_work_items", "kind", "options", "repo", "token",
              "unread_checks",       # what its credential may not read, in its own words (#963)
-             "arms_a_named_head"}   # how it says an automatic merge is armed (#1303)
+             "arms_a_named_head", "pins_its_merge_at_once",
+             "push_shows_seconds"}  # seconds a just-pushed commit takes to show (#1303)
 
 
 def _probed() -> list[tuple[str, str, bool]]:
@@ -188,8 +189,9 @@ def test_a_change_only_the_named_check_could_settle_says_that_nobody_reads_it():
 
 
 def test_the_other_stops_name_the_act():
-    with pytest.raises(RuntimeError, match="cannot merge a change on the pass of the check"):
-        base.force_merge_at(AZURE, PR, "a" * 40)
+    with pytest.raises(RuntimeError, match="cannot merge a change only at the commit that was "
+                                           "checked"):
+        base.force_merge_at(object(), PR, "a" * 40)
     assert cannot(LOCAL, "review_comments") == str(base.review_comments_of(LOCAL, "1"))
     assert base.resolve_thread_of(AZURE, pr=PR, thread="1").why == cannot(AZURE, "answer_threads")
     looked = later_deploy.look(SimpleNamespace(), merge_sha="a" * 40, workflow="ship", branch="main")

@@ -41,8 +41,10 @@ from beeverforge.adapters.board.columns import CANONICAL_COLUMNS
 from beeverforge.adapters.channel.registry import channel_destination
 from beeverforge.adapters.forge.base import (
     RerunRefused,
+    can_pin_a_merge,
     force_merge_at,
     head_sha_of,
+    merge_pr_at,
     rerun_check_of,
 )
 from beeverforge.adapters.sandbox.registry import installed_box_traits, remote_box
@@ -154,6 +156,7 @@ from beeverforge.runtime.temporal.io import (
     TurnInput,
     TurnProgress,
     WhoActsInput,
+    mergeable_state_at,
     settled_at,
 )
 from beeverforge.util import yaml_io
@@ -5286,13 +5289,29 @@ def _forge_for(project):
                        token_provider=None if tok else bot_token_provider_for(project, "forge"))
 
 
+def _mergeable_word(forge, inp: MergeCheckInput) -> str:
+    """The forge's mergeability word, carrying `@<sha>` when the caller asked for the head it
+    was read on (`with_head`): the self-heal merges at that commit and no other."""
+    if not inp.with_head:
+        return forge.mergeable_state(pr=inp.pr_url)
+    ask = asked(forge, "mergeable_state_at")
+    if ask is not None:
+        return ask(pr=inp.pr_url)
+    state = forge.mergeable_state(pr=inp.pr_url)
+    if state in ("clean", "unstable"):
+        head = head_sha_of(forge, inp.pr_url)
+        return f"{state}@{head}" if head else state
+    return state
+
+
 @activity.defn
 async def pr_mergeable_state(inp: MergeCheckInput) -> str:
     """Read-only: the PR's mergeability ('clean'/'behind'/'blocked'/'dirty'/'unstable'/'unknown')
     so the merge-watch can KEEP A BEHIND PR FRESH instead of waiting on a merge that never fires
     (busy-main starvation). Worker (gh + creds)."""
     forge = _forge_for(ProjectRegistry().get(inp.project))
-    state = await asyncio.to_thread(lambda: forge.mergeable_state(pr=inp.pr_url))
+    word = await asyncio.to_thread(_mergeable_word, forge, inp)
+    state, _head = mergeable_state_at(word)
     # THE NAMED CHECK, ASKED HERE AND NOT IN AN ACTIVITY OF ITS OWN (#1200). A pull request that
     # waits on a person is read every poll for up to the merge deadline: a second activity would
     # add its events to the history of every project, those naming no check included. And the
@@ -5309,29 +5328,64 @@ async def pr_mergeable_state(inp: MergeCheckInput) -> str:
     # stands for the factory's own review, not for every other check on the head, and on a
     # repository that requires few checks (or none) `unstable` is a check nobody has seen land.
     if not inp.may_settle or state != "clean":
-        return state
+        return word
     try:
         if inp.result is None:
             passed = await asyncio.to_thread(_the_named_check_passed, inp.project, inp.pr_url)
-            return THE_NAMED_CHECK_PASSED if passed else state
+            return THE_NAMED_CHECK_PASSED if passed else word
         said = await asyncio.to_thread(_settled_by_the_named_check, inp.project, inp.pr_url,
                                        inp.result)
     except Exception as exc:  # a read that fails settles nothing: the forge's own word stands
         activity.logger.warning("could not ask the named check on %s (%s)", inp.pr_url,
                                 str(exc)[:160])
-        return state
+        return word
     if settled_at(said):
         return said  # `settled@<sha>`: the head the check passed on, which the merge is pinned to
-    return HELD_WHATEVER_A_CHECK_SAYS if said == "held" else state
+    return HELD_WHATEVER_A_CHECK_SAYS if said == "held" else word
 
 
 @activity.defn
-async def update_pr_branch(inp: MergeCheckInput) -> bool:
+async def update_pr_branch(inp: MergeCheckInput) -> str | bool:
     """Bring a BEHIND PR up to date with its base via GitHub's update-branch API, so auto-merge
     can proceed — the self-heal for a PR that keeps falling behind other developers' merges.
-    Best-effort: False on any error (the loop then escalates rather than looping forever)."""
+    Best-effort: `""` on any error (the loop then escalates rather than looping forever).
+
+    THE HEAD COMMIT THE UPDATE LEFT IS RETURNED when it can be read (`head_sha_of`), so the merge
+    watch pins the commit the factory itself pushed rather than whatever the forge reads on its
+    next poll (#1303); `"updated"` when the head could not be read. A forge that is slow to show
+    a pushed commit declares its schedule (`push_shows_seconds`); otherwise it is read once. A
+    history recorded before this activity returned a string holds `True`/`False`, which the `bool`
+    side of its annotation lets Temporal decode; the workflow reads a truthy bool as "updated,
+    head unknown", as it did."""
     forge = _forge_for(ProjectRegistry().get(inp.project))
-    return await asyncio.to_thread(lambda: forge.update_branch(pr=inp.pr_url))
+
+    def _do() -> str:
+        before = head_sha_of(forge, inp.pr_url)
+        if not forge.update_branch(pr=inp.pr_url):
+            return ""
+        # A FORGE THAT ANSWERS WHEN ACCEPTED, NOT WHEN THE NEW COMMIT SHOWS, declares how long
+        # to wait between reads (`push_shows_seconds`): ask again while it still reads the head
+        # the update replaced, so a stale read never pins the commit the factory replaced (#1303).
+        for wait in (0, *getattr(forge, "push_shows_seconds", ())):
+            if wait:
+                time.sleep(wait)
+            left = head_sha_of(forge, inp.pr_url)
+            if left and (left != before or not before):
+                return left
+        return "updated"
+
+    return await asyncio.to_thread(_do)
+
+
+@activity.defn
+async def pr_head_sha(inp: MergeCheckInput) -> str:
+    """Read-only: the commit a pull request's head is at, or `""` when it cannot be read.
+
+    The merge watch asks this after a pinned merge was refused, to tell a branch that moved (the
+    commit checked is no longer the head: hold) from a passing refusal (a 502 or a rate limit: poll
+    again) (#1303). Worker (gh + creds)."""
+    forge = _forge_for(ProjectRegistry().get(inp.project))
+    return await asyncio.to_thread(head_sha_of, forge, inp.pr_url)
 
 
 @activity.defn
@@ -5359,6 +5413,18 @@ async def force_merge_pr(inp: MergeCheckInput) -> bool:
 
 
 @activity.defn
+async def merge_cannot_be_pinned(inp: MergeCheckInput) -> str:
+    """Why the merge watch cannot pin a merge on this project's forge, or `""` when it can.
+
+    `pinned_merge`'s declared `instead` is that the merge the watch would make is not made and the
+    card waits for a person; the watch holds with this sentence rather than calling a forge that
+    would refuse for ever or polling to the merge deadline in silence (#1303). Read-only, worker
+    (registry + forge credential)."""
+    forge = _forge_for(ProjectRegistry().get(inp.project))
+    return "" if can_pin_a_merge(forge) else cannot(forge, "pinned_merge")
+
+
+@activity.defn
 async def merge_pr_now(inp: MergeCheckInput) -> bool:
     """Land the PR a human just approved at the merge gate (#68). True on success.
 
@@ -5376,7 +5442,7 @@ async def merge_pr_now(inp: MergeCheckInput) -> bool:
 
     def _do() -> bool:
         try:
-            forge.merge_pr(pr=inp.pr_url)
+            merge_pr_at(forge, pr=inp.pr_url, head=inp.head)
             return True
         except Exception as exc:  # noqa: BLE001 — refusal is an answer; the caller asks again
             activity.logger.warning("merge refused for %s (%s) — the human is told why",
@@ -5409,7 +5475,7 @@ async def merge_pr_saying_why(inp: MergeCheckInput) -> str:
 
     def _do() -> str:
         try:
-            forge.merge_pr(pr=inp.pr_url)
+            merge_pr_at(forge, pr=inp.pr_url, head=inp.head)
             return ""
         except Exception as exc:  # noqa: BLE001 — refusal is an answer; the caller asks again
             said = str(exc).strip() or f"{type(exc).__name__} with no message"

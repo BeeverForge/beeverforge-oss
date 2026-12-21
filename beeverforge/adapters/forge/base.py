@@ -425,9 +425,24 @@ class ForgeAdapter(Protocol):
         """Request human reviewers (the default human-on-PR path)."""
         ...
 
-    def merge_pr(self, *, pr: str, repo: str = "") -> None:
+    def merge_pr(self, *, pr: str, repo: str = "", head: str = "") -> None:
         """Trigger a merge (only on the `auto` policy; the pipeline reacts, e.g.
         staging deploy). Never reachable for a bot whose token lacks the right.
+
+        `head` IS THE COMMIT THE CALLER CHECKED, when it checked one: the forge merges that commit
+        or refuses, and never a commit pushed after the check (an armed merge would otherwise take
+        whatever the branch holds when its checks end). Empty merges the branch as it stands,
+        which is what every caller did before it existed. A caller passes it only when set, so a
+        forge written before it keeps working for the callers that have none.
+
+        THE JOB'S OWN MERGE NAMES ONE ON A FORGE THAT SAYS `arms_a_named_head = True` (the local
+        forge, whose merge is made while the caller waits). GITHUB CANNOT: an armed auto-merge is
+        not held to a commit — GitHub checks `expectedHeadOid` when it is enabled, and a writer's
+        later push keeps it armed — so `GitHubForge` says `arms_a_named_head = False` and
+        `pins_its_merge_at_once = True`; the machine does not arm there, and the merge watch lands
+        the checked head at once when its checks pass. Azure DevOps cannot arm a pinned merge
+        either, so the machine does not arm auto-complete there and the watch completes the checked
+        head at once when the policies pass.
 
         `repo` DISAMBIGUATES A BARE REF, AND A PULL REQUEST THAT NAMES ITS OWN REPOSITORY WINS
         OVER IT. That is not a design choice, it is what both vendors do, measured on both
@@ -442,10 +457,11 @@ class ForgeAdapter(Protocol):
         it can never do is REDIRECT a pull request that already knows where it lives, which is the
         one reading of this argument that could merge the wrong thing.
 
-        TRIGGERING IS NOT MERGING, on either vendor. GitHub arms `--auto`; Azure DevOps arms
-        auto-complete and completes ASYNCHRONOUSLY (measured: the arming PATCH answered `active`
-        and the PR read `completed` seconds later). Nothing here verifies its own result — a
-        caller that needs the verdict reads `pr_status` back, and must expect to poll for it."""
+        TRIGGERING IS NOT MERGING. GitHub arms `--auto` for the branch as it stands (no head), and
+        merges a named head at once or refuses; Azure DevOps arms auto-complete and completes
+        ASYNCHRONOUSLY (measured: the arming PATCH answered `active` and the PR read `completed`
+        seconds later). Nothing here verifies its own result — a caller that needs the verdict
+        reads `pr_status` back, and must expect to poll for it."""
         ...
 
     def close_pr(self, *, pr: str, reason: str = "") -> None:
@@ -800,8 +816,9 @@ HEAD_CHECK_STATES = ("success", "failure", "pending", "absent", "unreadable")
 
 def head_sha_of(forge: object, pr: str) -> str:
     """The SHA of `pr`'s HEAD commit, or "" when it could not be read or this forge cannot read it
-    (#1200). A row capability like `head_check_of`: the SHA the named check is asked of is the
-    one the merge is then pinned to (`force_merge_at`), so the two reads cannot disagree."""
+    (#1200). A `pinned_merge` row capability like `head_check_of`: the SHA the named check is
+    asked of is the one the merge is then pinned to (`force_merge_at`), so the two reads cannot
+    disagree."""
     ask = asked(forge, "pr_head_sha")
     if ask is None:
         return ""
@@ -836,6 +853,14 @@ def head_check_of(forge: object, pr: str, check: str, head: str = "") -> str:
     return said if said in HEAD_CHECK_STATES else "unreadable"
 
 
+def can_pin_a_merge(forge: object) -> bool:
+    """Whether `forge` offers the whole `pinned_merge` capability: the pinned merge, the head it
+    pins to and the mergeability read made on that head (or all three methods of a row that
+    declares nothing). The merge watch asks this before it stops at a pull request a forge cannot
+    merge at a named commit."""
+    return can(forge, "pinned_merge")
+
+
 def force_merge_at(forge: object, pr: str, head: str) -> None:
     """Merge `pr` NOW, past its gates, ONLY IF its head is still `head` (#1200): the merge a named
     check settled, pinned to the commit that check passed on. A push that lands between the read
@@ -849,8 +874,47 @@ def force_merge_at(forge: object, pr: str, head: str) -> None:
         raise RuntimeError(f"no head commit to pin the merge of {pr} to — not merged")
     if pinned is None:
         raise RuntimeError(f"{pr} is not merged: the merge cannot be pinned to its head commit, "
-                           f"because {cannot(forge, 'named_check')}")
+                           f"because {cannot(forge, 'pinned_merge')}")
     pinned(pr=pr, head=head)
+
+
+class CannotNameTheCommit(RuntimeError):
+    """A forge whose `merge_pr` predates the `head` keyword asked to merge one specific commit.
+    Its old signature would accept the call only as a raw `TypeError`; this names what is missing
+    and what happens instead, and says nothing was merged."""
+
+
+def merge_pr_names_the_commit(forge: object) -> bool:
+    """Whether `forge.merge_pr` declares `head` by name — the way the shipped rows do. Read from
+    the signature, never by trying and catching (`says_delivered` is the same rule): `**kwargs` is
+    not a declaration, because a row that swallows the keyword would merge unpinned; a callable
+    whose signature cannot be read is taken to support it, and a test double is not a declaration.
+    """
+    import inspect
+
+    method = getattr(forge, "merge_pr", None)
+    try:
+        declared = inspect.signature(method).parameters.get("head")
+    except (TypeError, ValueError):
+        return True
+    return declared is not None and declared.kind in (
+        inspect.Parameter.KEYWORD_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+
+
+def merge_pr_at(forge: object, *, pr: str, head: str = "") -> None:
+    """`forge.merge_pr`, naming `head` when there is one: an add-on row written before the keyword
+    is refused BY NAME rather than raising Python's `TypeError` in front of a person, and nothing
+    is merged there. With no head it calls the row exactly as every caller did before it existed."""
+    if not head:
+        forge.merge_pr(pr=pr)  # type: ignore[attr-defined]
+        return
+    if not merge_pr_names_the_commit(forge):
+        raise CannotNameTheCommit(
+            f"this deployment's forge cannot merge {pr} at the commit that was checked: its "
+            f"`merge_pr` takes no `head` keyword, so nothing was merged. Omit `head` to merge the "
+            f"branch as it stands, or update the forge add-on's `merge_pr` to take `head` "
+            f"(`beeverforge conformance-adapter` checks it).")
+    forge.merge_pr(pr=pr, head=head)  # type: ignore[attr-defined]
 
 
 @dataclass(frozen=True)

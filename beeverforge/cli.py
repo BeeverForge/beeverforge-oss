@@ -4326,8 +4326,10 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
     except (BadJobBranchPrefix, job_branch.PullRequestUnread) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from None
+    # THE ATTENDED DRIVER HAS NO WORKFLOW TO LAND A MERGE IT HANDS OFF: on a forge that cannot
+    # arm a pinned merge (GitHub), the run merges the checked commit in hand (#1303).
     runner = build_runner(view, issue, sandbox=sandbox, image=image, branch_prefix=prefix,
-                          review=review, stop=stop)
+                          review=review, stop=stop, merge_watch=False)
     # WHAT PEOPLE SAID ON THE CARD SINCE ITS LAST RUN is this run's instruction here too (K7): a
     # card that ended needing refinement, then was commented on and requeued, runs on the one
     # machine with the comment, as the worker hands it (`endings.instruction_for`, never raises)
