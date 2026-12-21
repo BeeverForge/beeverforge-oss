@@ -143,7 +143,8 @@ def test_turns_with_low_above_high_are_absent_and_say_why(caplog):
 
 @pytest.mark.parametrize("turns", ["12-30", {"low": "5", "high": 9}, {"low": 5},
                                    {"low": True, "high": 9}, {"low": 0, "high": 5},
-                                   {"low": -5, "high": 9}, {"low": 5, "high": 5.5}])
+                                   {"low": -5, "high": 9}, {"low": 5, "high": 5.5},
+                                   {"low": 5, "high": 100_001}])
 def test_malformed_turns_are_absent_and_say_why(turns, caplog):
     import json
 
@@ -184,10 +185,11 @@ def test_the_record_carries_no_size_when_the_verdict_gave_none(git_bed, tmp_path
 def test_the_record_drops_a_refused_bucket_and_range_and_logs_why(git_bed, tmp_path, monkeypatch,
                                                                   caplog):
     with caplog.at_level(logging.WARNING):
-        _, history, _, _ = sized_card(
+        result, history, _, _ = sized_card(
             git_bed, tmp_path, monkeypatch,
             verdict=_verdict(size="xl", expected_turns={"low": 90, "high": 10}))
 
+    assert result.verdict == "fit" and result.degraded is None, result
     [sized] = [r for r in history.rows if r.event == "sized"]
     assert "size" not in sized.facts and "expected_turns" not in sized.facts
     assert "BEEVERFORGE_SIZER_SIZE_REFUSED" in caplog.text

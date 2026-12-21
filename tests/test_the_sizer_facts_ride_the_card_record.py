@@ -100,3 +100,9 @@ def test_the_new_fact_keys_are_documented_as_additive():
     assert "additive" in text.lower()
     for key in (*FIVE_KEYS, "size", "expected_turns"):
         assert key in text, f"{key} is not documented in the metrics reference"
+
+
+def test_the_operations_page_does_not_say_a_split_child_is_never_sized():
+    text = (ROOT / "docs/operations.md").read_text(encoding="utf-8")
+    assert "a split child or one born ready" not in text
+    assert "A card the sizer never judged" in text

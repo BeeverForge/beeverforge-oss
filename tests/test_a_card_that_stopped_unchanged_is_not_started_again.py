@@ -137,6 +137,17 @@ def test_a_move_between_the_columns_or_a_promise_lifts_nothing(neutral):
     assert endings.judge("67", history, card(), thread=[]) is not None
 
 
+def test_a_sized_record_after_an_ending_lifts_nothing():
+    """The sizer's `sized` row is a record-only fact on the card, like `picked_up` and `amended`:
+    it does not move the card, and it must not stand for a change that lifts the ending."""
+    history = refined_history(row(3, "sized", ts="2026-12-09T09:00:00+00:00",
+                                  facts={"verdict": "fit"}))
+
+    held = endings.judge("67", history, card(), thread=[])
+
+    assert held is not None and held.refinement
+
+
 def test_a_persons_comment_after_the_end_lifts_it_and_the_platforms_never_does():
     after = said(ASKER, "the spreadsheet is in the shared drive, folder pricing",
                  "2026-12-09T09:00:00+00:00")
