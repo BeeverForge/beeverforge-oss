@@ -67,12 +67,15 @@ def prediction_for(project, card: str, *, tracker=None, area_map=_READ):
     if not recording_on(project):
         return None
     ref = str(card).strip().lstrip("#")
+    derived: tuple[str, ...] = ()
     try:
         if area_map is _READ:
             try:
                 from beeverforge.loader import load_manifest
 
-                area_map = dict(load_manifest(project).areas)
+                manifest = load_manifest(project)
+                area_map = dict(manifest.areas)
+                derived = tuple(manifest.derived_files)
             except Exception as exc:  # noqa: BLE001 — not read is not "no map"
                 log.info("BEEVERFORGE_LANE_PREDICTION_UNREAD project=%s — the manifest could not "
                          "be read (%s)", getattr(project, "name", "?"), str(exc)[:120])
@@ -92,7 +95,13 @@ def prediction_for(project, card: str, *, tracker=None, area_map=_READ):
                 "unknown", cause="record",
                 detail="the record of its predicted paths could not be read")
         sizer = _sizer_paths(verdicts, ref, ticket)
-        return areas.prediction_of(ticket, area_map, sizer_paths=sizer)
+        prediction = areas.prediction_of(ticket, area_map, sizer_paths=sizer, derived=derived)
+        if area_map == {} and getattr(prediction, "kind", "") == "paths":
+            from beeverforge.runtime import hot_paths
+
+            hot = tuple(hot_paths.read(project).get("paths") or ())
+            prediction = hot_paths.touching(prediction, hot, derived=derived)
+        return prediction
     except Exception as exc:  # noqa: BLE001 — a prediction that cannot be read is unknown
         log.info("BEEVERFORGE_LANE_PREDICTION_UNREAD project=%s card=%s — %s",
                  getattr(project, "name", "?"), ref, str(exc)[:160])

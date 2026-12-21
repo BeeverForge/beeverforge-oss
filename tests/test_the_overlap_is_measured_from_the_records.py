@@ -106,6 +106,27 @@ def test_the_outcome_records_the_prediction_and_the_paths_the_run_changed(monkey
     assert facts["changed_count"] == 2
 
 
+def test_the_recorded_prediction_is_the_one_the_hold_compares(monkeypatch, tmp_path):
+    """The prediction on the record is the hold's own: a derived path is removed and a directory's
+    hot path is added, so the measurement reads what the hold actually compared (#1304 parts b
+    and c)."""
+    from beeverforge.lifecycle import lane_prediction
+    from beeverforge.runtime import hot_paths
+
+    shop = _a_project(monkeypatch, tmp_path,
+                      manifest="derived_files:\n  'api/schema.py': 'make schema'\n",
+                      in_todo={"Card": _body("Change api/orders.py and api/schema.py")})
+    hot_paths.write(shop.project, {
+        "status": hot_paths.KEPT, "paths": ["api/shared.py"], "changes": 10, "needed": 1,
+        "settings": {}, "why": ""})
+
+    pred = lane_prediction.prediction_for(shop.project, shop.refs["Card"], tracker=shop.tracker)
+
+    assert pred.kind == "paths"
+    assert "api/schema.py" not in pred.values
+    assert set(pred.values) == {"api/orders.py", "api/shared.py"}
+
+
 def test_a_sizer_digest_that_cannot_be_read_is_an_unknown_prediction_with_its_cause(
         monkeypatch, tmp_path, caplog):
     from beeverforge.lifecycle import lane_prediction

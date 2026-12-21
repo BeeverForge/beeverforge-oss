@@ -73,6 +73,15 @@ MUTATIONS = [
      '    except Exception:  # noqa: BLE001 — a lane unknown is not a lane above one\n'
      "        return False\n"),
 
+    ("a derived path is kept in the recorded prediction", PREDICTION,
+     "        prediction = areas.prediction_of(ticket, area_map, sizer_paths=sizer, "
+     "derived=derived)\n",
+     "        prediction = areas.prediction_of(ticket, area_map, sizer_paths=sizer, "
+     "derived=())\n"),
+    ("the recorded prediction leaves out the directory's hot paths", PREDICTION,
+     "            prediction = hot_paths.touching(prediction, hot, derived=derived)\n",
+     "            prediction = prediction\n"),
+
     # 3. the measurement from the records
     ("an unknown prediction counts as usable", MEASURE,
      '    if kind not in ("paths", "areas") or not values:\n        return False\n',
