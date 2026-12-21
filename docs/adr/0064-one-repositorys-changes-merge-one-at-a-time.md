@@ -1,4 +1,4 @@
-# ADR 0063 — With more than one lane, a repository's changes merge one at a time
+# ADR 0064 — With more than one lane, a repository's changes merge one at a time
 
 - **Status:** **Accepted** (#646, #1323, #1324).
 - **Date:** 2026-12-19

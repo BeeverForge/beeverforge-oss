@@ -2625,7 +2625,7 @@ class JobWorkflow:
     async def _merges_in_its_turn(self, params: JobParams, result: RunResult,
                                   pr_url: str) -> RunResult | None:
         """The rebase, the gates and the merge of a change whose repository merges one at a time
-        (#1324, ADR-0063), in one pass and only with the turn. None when the watch goes on."""
+        (#1324, ADR-0064), in one pass and only with the turn. None when the watch goes on."""
         if not self._my_turn:
             return await self._waits_for_its_turn(params, result)
         rep = await self._a_conflict_pass(params, result, pr_url, 1, in_turn=True)

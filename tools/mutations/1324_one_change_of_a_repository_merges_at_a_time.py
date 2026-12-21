@@ -1,4 +1,4 @@
-"""With more than one lane a repository's changes merge one at a time (#1324, ADR-0063) — proven by
+"""With more than one lane a repository's changes merge one at a time (#1324, ADR-0064) — proven by
 breaking it.
 
 THE CLAIMS. Only a project with more than one lane leaves the merge to the job's turn, and only

@@ -634,7 +634,7 @@ project's own, in the registry and never the manifest (the agent edits the manif
   (`BEEVERFORGE_MAX_CONCURRENT_JOBS`) bounds it.
 - **With more than one, the changes merge one at a time.** A job whose change is ready waits for its
   repository's turn, then puts it on the base the last merge left, runs the gates there if that base
-  moved, and merges ([ADR-0063](adr/0063-one-repositorys-changes-merge-one-at-a-time.md)). The
+  moved, and merges ([ADR-0064](adr/0064-one-repositorys-changes-merge-one-at-a-time.md)). The
   project's `setup` runs once more for each merge. With a lane of one nothing changes.
 - **Nothing starts a card beyond it.** The poller, the **Scan TO-DO now** button and `start` by
   name all keep to the lane. A start by name past it is refused with "acme runs one card at a time;
@@ -685,10 +685,26 @@ forge's list of its pull request files) and by what it predicted. A declared `ar
 each path to its area, so two paths in the same area still wait; a card with `areas:` in its front
 matter is compared by those areas and not by its text. A directory in a prediction is compared only
 with directories named by other predictions, never with every file beneath it, and two files in one
-directory no longer wait for each other. A card with no predicted path overlaps everything (it
-never starts beside another card and none starts beside it). A forge read or a record that cannot
-be read counts as unknown and says why; nothing is parked. The board shows the card as waiting,
-with the card and the path or area it waits behind.
+directory do not wait for each other unless a hot path is of that directory. A card with no
+predicted path overlaps everything (it never starts beside another card and none starts beside it).
+A forge read or a record that cannot be read counts as unknown and says why; nothing is parked. The
+board shows the card as waiting, with the card and the path or area it waits behind.
+
+**Hot paths (#1304 part c).** With the knowledge refresh (after a merge and on its six-hourly
+schedule) the factory records the paths changed in at least the share of the last N kept changes
+of the base branch that the history reading uses — the same `BEEVERFORGE_LANE_HISTORY_*` and
+`BEEVERFORGE_LANE_HOT_SHARE` settings and the same git read (`observability/lane_history.py`).
+It is deterministic, calls no model, works for any language and needs nothing declared. A card
+compared by predicted paths is taken to touch the hot paths of the directories it predicts: a
+predicted file's own directory (the root for a file at the repository's root) and a predicted
+directory with what is under it. So two cards predicting different files in a directory with a hot
+path meet on that path. A history shorter than the configured minimum has none, and a history that
+cannot be read gives none and says so; neither is a refusal, and the hold compares predicted paths
+alone. The scan reads the record, the board's lane reading carries each hot path and how many
+cards waited behind it (`lanes.reading(... )["hot_paths"]`), and the panel's board shows each path
+and the cards that waited behind it. With one lane, or with
+`hold_overlap: false`, nothing is recorded, read or computed. A path the project declared in
+`derived_files` does not hold a card at the start, hot or not.
 
 It is on by default when the lane is more than one and has no effect with one lane: a one-lane
 project reads and computes nothing new. Turn it off with `hold_overlap: false` in the project's
@@ -727,7 +743,9 @@ derived_files:
 The key is a path or a glob, read as `serial_paths` reads one. The command runs in the job's box,
 where the gates run, and every gate runs on what it wrote. A command that fails or writes nothing,
 a change to a file no row names, or a result that fails a gate, leaves the conflict to a builder
-pass.
+pass. At the start, a path declared here does not hold a card (#1304 part c): it is removed from a
+card's predicted paths, a running card's changed paths and the hot paths a card is taken to touch,
+hot or not.
 
 Two cards that both touch a serial path never run together, whatever their areas; the second waits
 behind the first through the same hold, and starts by itself once the first card's pull request is

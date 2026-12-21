@@ -1,5 +1,5 @@
 """With more than one lane, a repository's changes merge one at a time, each on the base the one
-before it left (#1324, ADR-0063).
+before it left (#1324, ADR-0064).
 
 WHAT HAPPENED WITHOUT IT. Two jobs could each rebase, run their gates and merge on their own. A
 merge that landed between another job's rebase and its merge left that job on a base nothing had

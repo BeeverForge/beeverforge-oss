@@ -1,4 +1,4 @@
-"""One repository's merges go one at a time, where its project runs more than one card (ADR-0063).
+"""One repository's merges go one at a time, where its project runs more than one card (ADR-0064).
 
 WHAT IT STOPS (#1324). A change is merged on the base it was validated on (ADR-0003). With two
 lanes, the second job could merge between the first one's rebase and its merge, and the first then

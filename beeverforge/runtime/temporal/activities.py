@@ -1448,10 +1448,12 @@ def _record_the_areas(tracker, ticket, area_map: dict[str, list[str]], *,
 
 class _QueueMap(NamedTuple):
     """What the queue reads of a project's manifest, in ONE read: its area map (#1162), its serial
-    paths and, when the serial list was refused, `[cause, entry]` (#1323)."""
+    paths and, when the serial list was refused, `[cause, entry]` (#1323), and the files a command
+    writes (`derived_files`, #1303) — a path declared there does not hold a card at the start."""
     areas: dict[str, list[str]]
     serial: list[str]
     refused: list[str]
+    derived: dict[str, str]
 
 
 def _the_queue_map_of(project) -> _QueueMap | None:
@@ -1469,7 +1471,7 @@ def _the_queue_map_of(project) -> _QueueMap | None:
 
         manifest = load_manifest(project)
         return _QueueMap(dict(manifest.areas), list(manifest.serial_paths),
-                         list(manifest.serial_paths_refused))
+                         list(manifest.serial_paths_refused), dict(manifest.derived_files))
     except Exception as exc:
         activity.logger.info("no area map read for %s (%s)", getattr(project, "name", "?"),
                              str(exc)[:120])
@@ -8124,6 +8126,23 @@ async def _no_more_than_the_floor_has_free(admitted: list[str]) -> list[str]:
 _READ_THE_MAP = object()
 
 
+async def _the_hot_paths_in_its_budget(project) -> tuple[str, ...]:
+    """The hot paths the knowledge refresh last recorded for `project` (#1304 part c), off the
+    event loop and bounded. None, a record that cannot be read or no record give none: never a
+    refusal, and the hold of (a) stands alone."""
+    from beeverforge.runtime import hot_paths
+
+    try:
+        got = await asyncio.wait_for(
+            asyncio.to_thread(hot_paths.read, project), timeout=30)
+    except Exception as exc:  # noqa: BLE001 — no hot paths, never a refusal
+        activity.logger.warning("BEEVERFORGE_HOT_PATHS_UNREAD %s (%s) — the hold compares the "
+                                "predicted paths alone", getattr(project, "name", "?"),
+                                str(exc)[:120])
+        return ()
+    return tuple(got.get("paths") or ())
+
+
 async def not_beside_an_overlapping_card(project, lane: int, running: list, admitted: list[str],
                                          read: dict[str, object], *, tracker,
                                          queue_map=_READ_THE_MAP,
@@ -8175,6 +8194,10 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
     if queue_map is _READ_THE_MAP:
         queue_map = await _the_queue_map_in_its_budget(project)
     area_map = None if queue_map is None else queue_map.areas
+    derived = tuple(queue_map.derived) if queue_map is not None else ()
+    # THE HOT PATHS THE KNOWLEDGE REFRESH RECORDED (#1304 part c), read only when the hold
+    # compares paths, and never for a one-lane project (the guard above returned already)
+    hot = await _the_hot_paths_in_its_budget(project) if area_map == {} else ()
     # EVERY RUNNING CARD, those still in the column too: one that sits behind a card overlapping
     # it must hold that card, not be held behind it (review of #1163, F1)
     theirs = [str(r) for r in running if r not in (None, "")]
@@ -8215,6 +8238,7 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
                    and not _areas.has_its_own_areas(cards[ref])]
     verdicts = await _the_recorded_verdicts(project, record_refs)
     predictions: dict[str, object] = {}
+    from beeverforge.runtime import hot_paths as _hot
     for ref in all_refs:
         card = cards.get(ref)
         if card is None:
@@ -8236,9 +8260,12 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
                 changed_unread = changed_causes.get(ref, ("forge", ""))
             predictions[ref] = _areas.prediction_of(
                 card, area_map, sizer_paths=sizer, changed=running_changed,
-                changed_unread=changed_unread)
+                changed_unread=changed_unread, derived=derived)
         else:
-            predictions[ref] = _areas.prediction_of(card, area_map, sizer_paths=sizer)
+            predictions[ref] = _areas.prediction_of(card, area_map, sizer_paths=sizer,
+                                                    derived=derived)
+        if hot:
+            predictions[ref] = _hot.touching(predictions[ref], hot, derived=derived)
     serials: dict[str, list[str] | None] | None = None
     causes: dict[str, tuple[str, str]] = {}
     if globs and not refused:
@@ -8246,6 +8273,19 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
             globs, area_map or {}, admitted, theirs, cards, changed, changed_causes)
     kept, held = overlap.decide(admitted, theirs, predictions, depends_on=depends, serials=serials,
                                 serial_cause=causes, serial_refused=refused or None)
+    if hot:
+        hot_set = set(hot)
+        for ref, hold in list(held.items()):
+            if hold.area in overlap.SERIAL_KINDS:
+                continue
+            mine = predictions.get(ref)
+            theirs_card = predictions.get(hold.behind)
+            if getattr(mine, "kind", "") != "paths" or getattr(theirs_card, "kind", "") != "paths":
+                continue
+            shared = tuple(h for h in hot
+                           if h in hot_set and h in mine.values and h in theirs_card.values)
+            if shared:
+                held[ref] = hold._replace(hot=shared)
     if globs or refused:
         await asyncio.to_thread(_record_the_serial_waits, project, tracker, admitted, held, last)
     for ref, hold in held.items():
@@ -9780,6 +9820,23 @@ def _not_checked_out(repo: str, branch: str = "") -> str:
             f"worker's log says why at BEEVERFORGE_CACHE")
 
 
+def _record_the_hot_paths(project, checkout: Path | None = None, branch: str = "") -> str:
+    """Learn and keep `project`'s hot paths from its base branch's history (#1304 part c), with the
+    knowledge refresh (after a merge and on its schedule). NEVER RAISES: a history too short or
+    unreadable is a record with no paths and its cause said, never a refusal, and a project with
+    one lane reads and computes nothing here."""
+    from beeverforge.runtime import hot_paths
+
+    try:
+        if isinstance(project, str):
+            project = ProjectRegistry().get(project)
+        return hot_paths.record_for(project, checkout=checkout, branch=branch)
+    except Exception as exc:  # noqa: BLE001 — learning hot paths never fails a refresh
+        activity.logger.warning("BEEVERFORGE_HOT_PATHS_UNREAD %s (%s)",
+                                getattr(project, "name", project), str(exc)[:160])
+        return hot_paths.UNREAD
+
+
 def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
     """The Knowledge Pipeline (§11), post-merge: regenerate the module map from the base branch's
     NEW state and publish it into the project's CONTEXT repository (D-2/D-3 — never the client's
@@ -9892,13 +9949,36 @@ def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
 
     manifest = load_manifest(project.model_copy(update={"repo_path": str(repo_path)}))
     if not manifest.knowledge_map:
-        freshness.note_not_kept(project, "off")
-        return "off"
+        # NOTHING PAID FOR A PROJECT THAT KEEPS NO MAP AND HAS NO HOLD (#1304 review F1): a
+        # one-lane project, or one with `hold_overlap: false`, leaves "off" before a second sync
+        # and before any history is read.
+        from beeverforge.runtime import lanes, overlap
+
+        try:
+            keep_hot_paths = overlap.is_on(project, lanes.lane_of(project))
+        except Exception as exc:  # noqa: BLE001 — a lane not known is the default, one
+            activity.logger.info("BEEVERFORGE_HOT_PATHS_NONE %s: the lane could not be read (%s)",
+                                 getattr(project, "name", "?"), str(exc)[:120])
+            keep_hot_paths = False
+        if not keep_hot_paths:
+            freshness.note_not_kept(project, "off")
+            return "off"
     declared = manifest.declared_base_branch     # the FILE's word, never the schema default
     if declared and declared != current_branch(repo_path):
         repo_path = RepoCache().sync(key, url, declared)
         if repo_path is None:
+            if not manifest.knowledge_map:
+                # NO MAP TO CALL BEHIND: a failed sync costs only the hot-path step (#1304 review
+                # N1) — the round is "off", as ADR-0063 §2 says, never a failed refresh.
+                freshness.note_not_kept(project, "off")
+                return "off"
             return _not_checked_out(repo, declared)
+    # THE HOT PATHS (#1304 part c): learned with the refresh, of the base branch's history, even
+    # when the project keeps no code map — deterministic, no model, any language, nothing declared
+    _record_the_hot_paths(project, Path(repo_path), declared or current_branch(repo_path))
+    if not manifest.knowledge_map:
+        freshness.note_not_kept(project, "off")
+        return "off"
 
     published: Path | None = None
     over: BundleOverCeiling | None = None
@@ -10101,6 +10181,8 @@ async def refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
     def both() -> str:
         with rounds.running(round_), rounds.alone(inp.project):
             outcome = _do_refresh_knowledge(inp)
+            if outcome == "no-context":
+                _record_the_hot_paths(inp.project)
             if outcome in ("off", "no-context"):
                 return outcome
             try:
