@@ -112,6 +112,17 @@ async def test_the_audit_record_is_typed_immutable_and_carries_every_field(store
     with pytest.raises(TypeError):
         record.params["project"] = "another"  # type: ignore[index]
 
+    # Nested values are frozen too, and the plain view stays JSON-serialisable.
+    nested = audit.AuditRecord(
+        actor_id="a", actor_display="A", identity_provider="local", via="cli", action="x",
+        params={"details": {"count": 1}, "items": [1]}, ok=True, code="", reason="",
+        correlation_id="c", deployment="d", project="p", product="", ts="2026-01-01T00:00:00Z")
+    with pytest.raises(TypeError):
+        nested.params["details"]["count"] = 2  # type: ignore[index]
+    with pytest.raises(AttributeError):
+        nested.params["items"].append(2)  # type: ignore[union-attr]
+    assert nested.as_dict()["params"] == {"details": {"count": 1}, "items": [1]}
+
 
 # ── exactly one record on every return path ────────────────────────────────────────────────────
 
@@ -324,6 +335,13 @@ async def test_the_panel_takes_the_correlation_id_from_the_request_header(store,
     generated = audit.records()[-1].correlation_id
     assert generated and generated != "x" * 300 and " " not in generated and len(generated) <= 128
 
+    # Outside the documented shape, padding included: ignored, and a generated id recorded.
+    r = client.post("/api/act/skip", json={"params": {"project": "demo", "issue": "3"}},
+                    headers={"X-Correlation-Id": " padded-id "})
+    assert r.status_code == 200, r.text
+    padded = audit.records()[-1].correlation_id
+    assert padded and padded != "padded-id" and uuid.UUID(hex=padded)
+
 
 async def test_a_durable_start_stamps_the_correlation_id_on_the_job_params(store, registry,
                                                                            monkeypatch):
@@ -454,6 +472,140 @@ async def test_the_panel_absent_a_header_still_answers_and_generates_an_id(store
     assert r.status_code == 200, r.text
     [record] = audit.records()
     assert record.correlation_id and uuid.UUID(hex=record.correlation_id)
+
+
+async def test_a_later_pass_writes_its_events_under_the_actions_correlation_id(monkeypatch):
+    from temporalio.testing import ActivityEnvironment
+
+    import beeverforge.runtime.temporal.activities as acts
+    from beeverforge.contracts import RunResult
+    from beeverforge.observability.events import JobEvent, now_iso
+    from beeverforge.runtime.temporal.io import CiRepairInput
+
+    seen = []
+
+    def repair(inp, run_id=None):
+        assert inp.correlation_id == "corr-repair"
+        seen.append(JobEvent(ts=now_iso(), job_id="#7", ticket_id="#7", kind="state",
+                             message="repairing"))
+        return RunResult(ticket_id="7", state="pr_open")
+
+    async def noop(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(acts, "_run_ci_repair", repair)
+    monkeypatch.setattr(acts, "_the_checks_went_red", lambda _inp: None)
+    monkeypatch.setattr(acts, "_the_worker_applies", lambda _p, _i, _e, result: result)
+    monkeypatch.setattr(acts, "_this_activitys_event", lambda *_a, **_k: "event")
+    monkeypatch.setattr(acts, "_the_earlier_attempt_ends", noop)
+    monkeypatch.setattr(acts, "_the_engine_asked", lambda _loop: None)
+
+    await ActivityEnvironment().run(
+        acts.repair_ci, CiRepairInput(project="demo", issue="7", pr_url="https://example/pr",
+                                      correlation_id="corr-repair"))
+
+    assert [event.correlation_id for event in seen] == ["corr-repair"]
+
+
+async def test_the_gather_writes_its_events_under_the_actions_correlation_id(monkeypatch):
+    from temporalio.testing import ActivityEnvironment
+
+    import beeverforge.runtime.temporal.activities as acts
+    from beeverforge.observability.events import JobEvent, now_iso
+    from beeverforge.runtime.temporal.io import GatherInput, GatherVerdict
+
+    seen = []
+
+    def gather(_inp):
+        seen.append(JobEvent(ts=now_iso(), job_id="#7", ticket_id="#7", kind="note",
+                             message="gathered"))
+        return GatherVerdict()
+
+    monkeypatch.setattr(acts, "_do_gather", gather)
+
+    await ActivityEnvironment().run(
+        acts.gather_context, GatherInput(project="demo", issue="7", touches=["src/a.py"],
+                                         correlation_id="corr-gather"))
+
+    assert [event.correlation_id for event in seen] == ["corr-gather"]
+
+
+def test_a_box_phase_runs_its_events_under_the_actions_correlation_id():
+    from types import SimpleNamespace
+
+    from beeverforge.observability.events import JobEvent, now_iso
+    from beeverforge.runtime import boxed_job
+
+    phase = boxed_job._in_its_correlation(
+        lambda _cfg: JobEvent(ts=now_iso(), job_id="#7", ticket_id="#7", kind="state",
+                              message="boxed").correlation_id)
+
+    assert phase(SimpleNamespace(correlation_id="corr-phase")) == "corr-phase"
+
+
+def test_a_remote_box_runs_its_events_under_the_actions_correlation_id(monkeypatch, capsys):
+    from beeverforge.contracts import RunResult
+    from beeverforge.observability.events import JobEvent, now_iso
+    from beeverforge.runtime import boxed_job
+
+    seen = {}
+
+    def boxed(cfg, *, workdir, token):
+        seen["cfg"] = cfg.correlation_id
+        seen["event"] = JobEvent(ts=now_iso(), job_id="#7", ticket_id="#7", kind="state",
+                                 message="running").correlation_id
+        return RunResult(ticket_id="7", state="pr_open")
+
+    for name in ("BEEVERFORGE_PROMOTE_PHASE", "BEEVERFORGE_REVIEW_PASS",
+                 "BEEVERFORGE_CONFLICT", "BEEVERFORGE_CI_REPAIR", "BEEVERFORGE_ADJUST"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("BEEVERFORGE_PROJECT", "demo")
+    monkeypatch.setenv("BEEVERFORGE_ISSUE", "7")
+    monkeypatch.setenv("BEEVERFORGE_REPO", "demo/repo")
+    monkeypatch.setenv("BEEVERFORGE_CORRELATION_ID", "corr-box")
+    monkeypatch.setattr(boxed_job, "run_boxed", boxed)
+
+    assert boxed_job.main() == 0
+    capsys.readouterr()
+
+    assert seen == {"cfg": "corr-box", "event": "corr-box"}
+    assert boxed_job.config_from_env({
+        "BEEVERFORGE_PROJECT": "demo", "BEEVERFORGE_ISSUE": "7", "BEEVERFORGE_REPO": "o/r",
+        "BEEVERFORGE_CORRELATION_ID": "corr-box"}).correlation_id == "corr-box"
+
+
+def test_a_remote_launch_carries_the_correlation_id_into_the_box_environment(monkeypatch):
+    from beeverforge.observability import audit
+    from beeverforge.runtime.temporal import activities as acts
+
+    assert acts._the_correlation_env("corr-remote") == {"BEEVERFORGE_CORRELATION_ID": "corr-remote"}
+    assert acts._the_correlation_env("") == {}
+    with audit.correlation_scope("scope-corr"):
+        assert acts._the_correlation_env("") == {"BEEVERFORGE_CORRELATION_ID": "scope-corr"}
+
+
+def test_every_job_pass_built_in_the_workflow_carries_the_actions_correlation_id():
+    import ast
+    from pathlib import Path
+
+    from tests.the_tree_read_once import parsed
+
+    root = Path(__file__).resolve().parent.parent
+    tree = parsed(root / "beeverforge/runtime/temporal/workflow.py")
+    wanted = {"RunJobInput", "PreflightInput", "SplitInput", "CiRepairInput",
+              "ConflictPassInput", "AdjustInput", "ReviewPassInput", "PromoteInput",
+              "ReleaseInput", "GatherInput", "DeployWatchInput"}
+    missing = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id in wanted):
+            continue
+        if node.func.id == "RunJobInput" and not any(
+                keyword.arg in ("review", "image") for keyword in node.keywords):
+            continue  # the cleanup's stop_job input names no pass and writes no event
+        if not any(keyword.arg == "correlation_id" for keyword in node.keywords):
+            missing.append(f"{node.func.id} at line {node.lineno}")
+    assert not missing, f"job passes built with no action correlation id: {missing}"
 
 
 # ── the CLI reader ────────────────────────────────────────────────────────────────────────────

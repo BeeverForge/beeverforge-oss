@@ -34,6 +34,8 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -121,6 +123,21 @@ async def _the_panel_publishes(_app: FastAPI):
 
 app = FastAPI(title=os.environ.get("BEEVERFORGE_PLATFORM_NAME", "BeeverForge"),
               version=__version__, lifespan=_the_panel_publishes)
+
+
+@app.exception_handler(RequestValidationError)
+async def _a_malformed_audit_filter(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """A malformed audit filter is a 400 in one sentence, as its contract says (#203) — including
+    a `limit` that is not a whole number, which FastAPI would otherwise answer with its 422 list."""
+    if request.url.path in ("/api/audit", "/api/v1/audit"):
+        names = sorted({str(error["loc"][-1]) for error in exc.errors() if error.get("loc")})
+        name = names[0] if names else "filter"
+        from beeverforge.observability import audit
+
+        detail = (f"limit must be a whole number between 1 and {audit.MAX_LIMIT}."
+                  if name == "limit" else f"{name} is not a valid value.")
+        return JSONResponse({"detail": detail}, status_code=400)
+    return await request_validation_exception_handler(request, exc)
 
 
 @app.exception_handler(EngineUnreachable)

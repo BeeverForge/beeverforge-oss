@@ -45,6 +45,9 @@ MUTATIONS = [
      "(end is not None and at > end):\n",
      "            if at is None or (start is not None and at < start) or "
      "(end is not None and False):\n"),
+    ("a non-integer limit reaches FastAPI's 422 instead of the route's 400 sentence", APP,
+     '    if request.url.path in ("/api/audit", "/api/v1/audit"):\n',
+     '    if False:\n'),
     ("an unknown outcome is accepted as a filter", AUDIT,
      '    if text not in allowed:\n'
      '        raise FilterError(f"unknown outcome {text!r} — use `ok`, `refused`, or a '

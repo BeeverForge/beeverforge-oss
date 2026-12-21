@@ -2946,7 +2946,7 @@ async def _recheck(*, project: str, issue: str, by: Actor) -> Outcome:
                              timeout_minutes=watch.timeout_minutes,
                              url=getattr(watch, "url", "") or "",
                              delivers=not getattr(manifest, "environments", None),
-                             expects=expects),
+                             expects=expects, correlation_id=by.correlation_id),
             # ONE ID PER MERGE: two looks at once (two rounds, a round and a person) cannot both
             # start a watch on it, whatever each read of the engine said a moment before
             id=f"beeverforge-deploy-{proj.name}-{issue}-recheck-{_one_per(str(pr))}",

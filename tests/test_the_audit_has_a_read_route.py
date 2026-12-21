@@ -138,6 +138,7 @@ def test_the_route_declares_its_bound_and_refuses_an_invalid_filter_by_sentence(
     for params, word in (
         ({"limit": 0}, "limit"),
         ({"limit": audit.MAX_LIMIT + 1}, "limit"),
+        ({"limit": "not-a-number"}, "limit"),
         ({"since": "yesterday-ish"}, "since"),
         ({"until": "not-a-time"}, "until"),
         ({"outcome": "not-an-outcome"}, "outcome"),

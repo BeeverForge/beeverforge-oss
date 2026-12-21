@@ -4713,7 +4713,8 @@ def audit_cmd(
     until: str = typer.Option(None, "--until",
                               help="Latest time, ISO-8601 (UTC when it carries no offset)"),
     limit: int = typer.Option(100, "--limit",
-                              help="At most this many records, newest first (1 to 1000)"),
+                              help="At most this many records, oldest first "
+                                   "(the newest kept; 1 to 1000)"),
     as_json: bool = typer.Option(False, "--json", help="Print the records as JSON"),
 ) -> None:
     """List the durable audit records: who asked the factory to do what, allowed or refused.

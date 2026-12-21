@@ -82,7 +82,7 @@ def new_correlation_id() -> str:
 
 def sanitize_correlation_id(raw: object) -> str:
     """`raw` when it is a safe correlation id, else `""` — never an error, never arbitrary text."""
-    text = str(raw or "").strip()
+    text = str(raw or "")
     return text if _CORRELATION_OK.fullmatch(text) else ""
 
 
@@ -100,6 +100,25 @@ def correlation_scope(value: str) -> Iterator[None]:
         yield
     finally:
         _CORRELATION.reset(token)
+
+
+def _frozen(value: object) -> object:
+    """`value` with every mapping read-only and every list a tuple, so no nested part of a
+    record's parameters can change after the record exists."""
+    if isinstance(value, Mapping):
+        return MappingProxyType({key: _frozen(item) for key, item in value.items()})
+    if isinstance(value, (list, tuple)):
+        return tuple(_frozen(item) for item in value)
+    return copy.deepcopy(value)
+
+
+def _plain(value: object) -> object:
+    """`value` back as plain JSON-serialisable values (`as_dict`'s view of frozen parameters)."""
+    if isinstance(value, Mapping):
+        return {str(key): _plain(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in value]
+    return value
 
 
 @dataclass(frozen=True)
@@ -124,8 +143,7 @@ class AuditRecord:
     actor_label: str = ""
 
     def __post_init__(self) -> None:
-        frozen = MappingProxyType(copy.deepcopy(dict(self.params)))
-        object.__setattr__(self, "params", frozen)
+        object.__setattr__(self, "params", _frozen(self.params))
 
     def as_dict(self) -> dict[str, object]:
         """The record as plain JSON-serialisable values, in the field order of the record."""
@@ -137,7 +155,7 @@ class AuditRecord:
             "identity_provider": self.identity_provider,
             "via": self.via,
             "action": self.action,
-            "params": copy.deepcopy(dict(self.params)),
+            "params": _plain(self.params),
             "ok": self.ok,
             "code": self.code,
             "reason": self.reason,

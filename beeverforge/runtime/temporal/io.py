@@ -313,6 +313,8 @@ class GatherInput(BaseModel):
     project: str
     issue: str
     touches: list[str] = []
+    #: THE CORRELATION ID OF THE ACTION OR JOB THAT ASKED FOR THIS GATHER (#43); empty for none.
+    correlation_id: str = ""
 
 
 class GatherVerdict(BaseModel):
@@ -446,6 +448,9 @@ class CiRepairInput(BaseModel):
     change: int = 0
     #: `JobParams.branch_prefix` (#742), the other half of that name
     branch_prefix: str = ""
+    #: THE CORRELATION ID OF THE ACTION THAT STARTED THE JOB (#43): every event this pass writes
+    #: carries it. Empty on a history recorded before this field or a job no action started.
+    correlation_id: str = ""
 
 
 class ConflictPassInput(CiRepairInput):
@@ -518,6 +523,9 @@ class AdjustInput(BaseModel):
     change: int = 0
     #: `JobParams.branch_prefix` (#742), the other half of that name
     branch_prefix: str = ""
+    #: THE CORRELATION ID OF THE ACTION THAT STARTED THE JOB (#43): every event this pass writes
+    #: carries it. Empty on a history recorded before this field or a job no action started.
+    correlation_id: str = ""
 
 
 class AnswerThreadsInput(BaseModel):
@@ -558,6 +566,9 @@ class ReviewPassInput(BaseModel):
     #: 2026-12-11): handed to the re-review so it asks the same `should_auto_merge` on its new
     #: verdict. `None` — a history from before it — decides nothing again.
     decided_from: dict | None = None
+    #: THE CORRELATION ID OF THE ACTION THAT STARTED THE JOB (#43): every event this pass writes
+    #: carries it. Empty on a history recorded before this field or a job no action started.
+    correlation_id: str = ""
 
 
 class ReReviewSaidInput(BaseModel):
@@ -620,6 +631,9 @@ class PromoteInput(BaseModel):
     #: which the ACTIVITY resolves (`_run_promotion`) — where the worker's environment was being
     #: read implicitly all along.
     sandbox: str = ""
+    #: THE CORRELATION ID OF THE ACTION THAT STARTED THE JOB (#43): every event this promotion
+    #: writes carries it. Empty on a history recorded before this field or a job no action started.
+    correlation_id: str = ""
 
 
 class ReleaseInput(BaseModel):
@@ -630,6 +644,8 @@ class ReleaseInput(BaseModel):
     comment: str = ""
     #: see `PromoteInput.sandbox`
     sandbox: str = ""
+    #: see `PromoteInput.correlation_id`
+    correlation_id: str = ""
 
 
 class GateSealInput(BaseModel):
@@ -1296,6 +1312,9 @@ class DeployWatchInput(BaseModel):
     #: (`RunResult.expected_artefacts`): the watch looks inside the run before it says anything.
     #: Empty for a card that names none, and for every watch started before this field.
     expects: list[ExpectedArtefact] = Field(default_factory=list)
+    #: THE CORRELATION ID OF THE ACTION OR JOB THAT STARTED THIS WATCH (#43), for the ending line
+    #: it writes into the card's journal; empty on a watch started before this field.
+    correlation_id: str = ""
 
 
 class RunContentsInput(BaseModel):

@@ -5,6 +5,8 @@ ACTIONS = "beeverforge/actions/__init__.py"
 AUDIT = "beeverforge/observability/audit.py"
 CATALOG = "beeverforge/actions/catalog.py"
 ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
+WORKFLOW = "beeverforge/runtime/temporal/workflow.py"
+BOXED = "beeverforge/runtime/boxed_job.py"
 APP = "beeverforge/api/app.py"
 
 MUTATIONS = [
@@ -14,6 +16,10 @@ MUTATIONS = [
     ("the record keeps the raw parameters instead of the redacted view", ACTIONS,
      "                action=key, by=actor, params=_loggable(key, params, outcome),\n",
      "                action=key, by=actor, params=dict(params),\n"),
+    ("the record's nested parameters can still be changed", AUDIT,
+     '        object.__setattr__(self, "params", _frozen(self.params))\n',
+     '        object.__setattr__(self, "params", '
+     "MappingProxyType(copy.deepcopy(dict(self.params))))\n"),
     ("the record drops the actor's identity provider", AUDIT,
      '    provider = (str(getattr(by, "identity_provider", "") or "")\n'
      '                or str(getattr(subject, "via", "") if subject is not None else ""))\n',
@@ -48,6 +54,34 @@ MUTATIONS = [
      '    it (#43)."""\n'
      '    from beeverforge.observability import audit\n\n'
      '    with audit.correlation_scope(""):\n'),
+    ("a later pass writes its events outside the action's correlation scope", ACTIVITIES,
+     '    correlation = getattr(box, "correlation_id", "") if box is not None else ""\n'
+     "    if correlation:\n"
+     "        fn = _with_correlation(correlation, fn)\n",
+     '    correlation = getattr(box, "correlation_id", "") if box is not None else ""\n'
+     "    if False:\n"
+     "        fn = _with_correlation(correlation, fn)\n"),
+    ("a remote box is not handed the action's correlation id", ACTIVITIES,
+     '    return {"BEEVERFORGE_CORRELATION_ID": safe} if safe else {}\n',
+     "    return {}\n"),
+    ("a box phase writes its events outside the action's correlation scope", BOXED,
+     '        correlation = (getattr(cfg, "correlation_id", "")\n'
+     '                       or os.environ.get("BEEVERFORGE_CORRELATION_ID", ""))\n'
+     "        with audit.correlation_scope(correlation):\n",
+     '        correlation = ""\n'
+     "        with audit.correlation_scope(correlation):\n"),
+    ("a boxed job's main writes its events outside the action's correlation scope", BOXED,
+     '        with audit.correlation_scope(os.environ.get("BEEVERFORGE_CORRELATION_ID", "")):\n',
+     '        with audit.correlation_scope(""):\n'),
+    ("the workflow does not hand a later pass the action's correlation id", WORKFLOW,
+     "                GatherInput(project=params.project, issue=params.issue, "
+     "touches=list(v.touches),\n"
+     "                            correlation_id=params.correlation_id),",
+     "                GatherInput(project=params.project, issue=params.issue, "
+     "touches=list(v.touches)),"),
+    ("a padded correlation id is accepted instead of ignored", AUDIT,
+     '    text = str(raw or "")\n',
+     '    text = str(raw or "").strip()\n'),
     ("two calls overwrite one audit row instead of appending", AUDIT,
      '    return f"audit#{record.ts}#{next(_SEQ):016x}#{uuid.uuid4().hex}"\n',
      '    return "audit#one"\n'),

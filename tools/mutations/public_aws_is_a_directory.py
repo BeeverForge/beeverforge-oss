@@ -103,12 +103,14 @@ MUTATIONS = [
      "        if not box_traits(params.sandbox).remote:\n            return"),
     ("staging is promoted on the WORKER'S box again (nothing sets PromoteInput.sandbox)", WF,
      "            PromoteInput(project=params.project, issue=params.issue,\n"
+     "                         correlation_id=params.correlation_id,\n"
      "                         **self._promotion_box(\n"
      "                             params, live=workflow.patched(\"promotion-box-kind\"))),",
      "            PromoteInput(project=params.project, issue=params.issue),",
      E2E_PROMOTION),
     ("the release names the box outside the patch marker (an in-flight history diverges)", WF,
      "            ReleaseInput(project=params.project, issue=params.issue, **self._approval,\n"
+     "                         correlation_id=params.correlation_id,\n"
      "                         **self._promotion_box(\n"
      "                             params, live=workflow.patched(\"promotion-box-kind\"))),",
      "            ReleaseInput(project=params.project, issue=params.issue, **self._approval,\n"

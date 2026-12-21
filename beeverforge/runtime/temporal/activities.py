@@ -642,6 +642,18 @@ def _unasked(workflow_id: str, exc: BaseException) -> None:
                  str(exc)[:160] or type(exc).__name__)
 
 
+def _with_correlation(correlation_id: str, fn):
+    """Run `fn` inside `correlation_id`'s scope, so every `JobEvent` it builds carries the id of
+    the action that started this job (#43)."""
+    from beeverforge.observability import audit
+
+    def within():
+        with audit.correlation_scope(correlation_id):
+            return fn()
+
+    return within
+
+
 async def _heartbeat_while(fn, detail: str, *, tick=None, stop=None, box=None) -> RunResult:
     """Run blocking work in a thread while heartbeating every ~30s, so Temporal sees the
     activity is alive (a dead worker trips heartbeat_timeout instead of the full ceiling).
@@ -661,6 +673,9 @@ async def _heartbeat_while(fn, detail: str, *, tick=None, stop=None, box=None) -
     `stop` is what `fn` hears when the job is stopped (`_THE_STOP`), and `box` the activity's
     input, which names the job whose task on a remote box then has to end (#452) and whose earlier
     attempt has to end first (#872)."""
+    correlation = getattr(box, "correlation_id", "") if box is not None else ""
+    if correlation:
+        fn = _with_correlation(correlation, fn)
     if stop is not None and box is not None:
         await _the_earlier_attempt_ends(box, detail)
         fn = _at_work(box, stop, fn)
@@ -1324,6 +1339,16 @@ def _the_finished_env(finished: FinishedChange | None) -> dict[str, str]:
     return {"BEEVERFORGE_FINISHED": whole}
 
 
+def _the_correlation_env(correlation_id: str) -> dict[str, str]:
+    """The action's correlation id, for a remote box whose own `JobEvent` lines are written by
+    another process (#43). Empty when there is none: a box launched by no action is as before."""
+    from beeverforge.observability import audit
+
+    safe = (audit.sanitize_correlation_id(correlation_id)
+            or audit.current_correlation_id())
+    return {"BEEVERFORGE_CORRELATION_ID": safe} if safe else {}
+
+
 def _the_prefix_env(branch_prefix: str) -> dict[str, str]:
     """The prefix of the branch a remote box works on, as the job STARTED under it (#742), for a job
     whose prefix is not the product's own. In a variable of its own and never the deployment's
@@ -1385,7 +1410,8 @@ def _run_remote(inp: RunJobInput, run_id: str | None = None) -> RunResult:
     return _remote_launch(
         project, inp.sandbox, lambda references: _box_for(inp, references=references),
         journal=journal, run_id=run_id,
-        extra_env={**extra_env, **_the_change_env(inp.change, inp.another_pass),
+        extra_env={**extra_env, **_the_correlation_env(inp.correlation_id),
+                   **_the_change_env(inp.change, inp.another_pass),
                    **_the_prefix_env(inp.branch_prefix),
                    **_the_names_env(inp.names_tests), **_the_tries_env(inp.tried_again),
                    **_the_finished_env(inp.finished),
@@ -4448,7 +4474,11 @@ def _do_gather(inp: GatherInput) -> GatherVerdict:  # noqa: C901 — one activit
 @activity.defn
 async def gather_context(inp: GatherInput) -> GatherVerdict:
     """ADR-0048 §1 — the gather after the sizing, on the WORKER, in its own activity."""
-    return await _heartbeat_while(lambda: _do_gather(inp), f"gather {inp.project}#{inp.issue}")
+    from beeverforge.observability import audit
+
+    with audit.correlation_scope(getattr(inp, "correlation_id", "")):
+        return await _heartbeat_while(lambda: _do_gather(inp),
+                                      f"gather {inp.project}#{inp.issue}")
 
 
 def _answer_into_bundle(project, *, repo: str, paths: list[str], question: str, answer: str,
@@ -4769,7 +4799,8 @@ def _run_promotion(
     return _remote_launch(
         project, sandbox, box,
         variant=f"-{phase}",
-        extra_env={"BEEVERFORGE_PROMOTE_PHASE": phase, **extra_env},
+        extra_env={"BEEVERFORGE_PROMOTE_PHASE": phase, **_the_correlation_env(""),
+                   **extra_env},
         timeout=1800,  # 30min — below the activity's 40min ceiling (R2)
         run_id=run_id,
     )
@@ -5692,6 +5723,7 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
     return _remote_launch(
         project, inp.sandbox, box, variant="-review",
         extra_env={"BEEVERFORGE_PR": inp.pr_url, "BEEVERFORGE_REVIEW_PASS": "1",
+                   **_the_correlation_env(inp.correlation_id),
                    **_the_prefix_env(inp.branch_prefix),
                    **_the_change_env(inp.change), **_the_decided_env(inp.decided_from)},
         journal=journal, timeout=1800, run_id=run_id,
@@ -6095,6 +6127,7 @@ def _run_conflict_pass(inp: ConflictPassInput, run_id: str | None = None) -> Run
         extra_env={"BEEVERFORGE_PR": inp.pr_url, "BEEVERFORGE_CI_REPAIR": "1",
                    "BEEVERFORGE_CONFLICT": "auto" if inp.auto else "person",
                    **({"BEEVERFORGE_UNREAD": "1"} if inp.unread else {}),
+                   **_the_correlation_env(inp.correlation_id),
                    **_the_start_over_env(may_start_over=inp.may_start_over),
                    **_the_turn_env(inp.in_turn),
                    **_the_decided_env(inp.decided_from), **_the_change_env(inp.change),
@@ -6368,7 +6401,8 @@ def _run_ci_repair(inp: CiRepairInput, run_id: str | None = None, ci_log: str | 
             extra["BEEVERFORGE_ADJUST_THREADS"] = json.dumps([t.model_dump() for t in given])
     passed = _remote_launch(
         project, inp.sandbox, box, variant="-adjust" if human else "-ci-repair",
-        extra_env={**extra, **_the_change_env(inp.change), **_the_prefix_env(inp.branch_prefix)},
+        extra_env={**extra, **_the_correlation_env(inp.correlation_id),
+                   **_the_change_env(inp.change), **_the_prefix_env(inp.branch_prefix)},
         journal=journal, timeout=1800, run_id=run_id,
     )
     # The box hands `code_changed` back on its result line (`boxed_job._emit` dumps the whole
