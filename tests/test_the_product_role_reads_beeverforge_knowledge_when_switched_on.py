@@ -1827,6 +1827,28 @@ def test_the_doctor_fails_the_line_for_a_refused_ca_file_naming_the_setting(
     assert service.health == [] and service.requests == []
 
 
+def test_the_doctor_names_the_ca_file_it_trusted_when_the_health_check_fails(
+        tmp_path, knowledge, monkeypatch):
+    from beeverforge.doctor import knowledge_source_line
+
+    good = _certificates(tmp_path / "good")
+    other = _certificates(tmp_path / "other")
+    service = knowledge(Reply(), tls=(good.server_cert, good.server_key))
+    _switched_on(monkeypatch, service, **{CA: str(other.ca)})
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+
+    ok, message, remedy = knowledge_source_line(a_project(tmp_path))
+
+    assert not ok, message
+    assert "did not answer its health check" in message, message
+    assert CA in message and str(other.ca) in message, message
+    assert CA in remedy and str(other.ca) in remedy, remedy
+    body = other.ca.read_text().splitlines()[1]
+    assert body not in message and body not in remedy
+    assert service.requests == []
+
+
 # ── the doctor ───────────────────────────────────────────────────────────────────────────────────
 
 def test_off_the_doctor_prints_no_knowledge_line_at_all(tmp_path, monkeypatch):

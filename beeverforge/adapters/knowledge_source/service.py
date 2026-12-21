@@ -67,8 +67,8 @@ URL_ENV = "BEEVERFORGE_KNOWLEDGE_URL"
 #: roots. Only this row's client is handed the context it builds: the forge, the tracker and every
 #: other client of the process keep their trust store.
 CA_FILE_ENV = "BEEVERFORGE_KNOWLEDGE_CA_FILE"
-#: The most of a CA file this row reads: a certificate bundle is kilobytes, and a larger file is
-#: refused rather than read into a worker's memory.
+#: A CA file may be at most this many bytes: a certificate bundle is kilobytes, and a larger file
+#: is refused after reading one byte more, rather than read into a worker's memory.
 MAX_CA_FILE_BYTES = 1_048_576
 #: A PEM private key block, in any of its names (RSA, EC, OPENSSH, PKCS#8, encrypted).
 _PRIVATE_KEY_PEM = re.compile(rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----", re.IGNORECASE)

@@ -8,7 +8,8 @@ stay beside it; an unset setting still trusts what it did today; a missing/unrea
 with no certificate, a private key beside its certificate, and an oversized file are each refused
 naming the setting; the row is built with the check, so the turn says so in one line; no other
 client of the process trusts the file; and the doctor checks the file, trusts it in its health
-probe, and names the file it trusts without its contents.
+probe, and names the file it trusts without its contents, on its green line and on a failed health
+check.
 """
 
 TEST = "tests/test_the_product_role_reads_beeverforge_knowledge_when_switched_on.py"
@@ -24,6 +25,7 @@ _TURN = (TEST + "::test_a_refused_ca_file_leaves_the_turn_with_knowledge_off_and
 _ALONE = TEST + "::test_the_forges_and_the_models_clients_refuse_a_certificate_the_ca_file_signed"
 _DOCTOR_NAMES = TEST + "::test_the_doctor_names_the_ca_file_it_trusts_and_never_its_contents"
 _DOCTOR_REFUSED = TEST + "::test_the_doctor_fails_the_line_for_a_refused_ca_file_naming_the_setting"
+_DOCTOR_FAILED = TEST + "::test_the_doctor_names_the_ca_file_it_trusted_when_the_health_check_fails"
 
 MUTATIONS = [
     # ── the row's own trust ─────────────────────────────────────────────────────────────────────
@@ -114,4 +116,17 @@ MUTATIONS = [
      '               if ca_file else "")\n',
      '    trusted = ""\n',
      _DOCTOR_NAMES),
+    ("the doctor's failed health check leaves the CA file and its setting out of the line and "
+     "remedy",
+     DOCTOR,
+     '    if answered != 200:\n'
+     '        return (False, f"{name} at {url} did not answer its health check ({answered})'
+     '{trusted}",\n'
+     '                f"check {knowledge.URL_ENV}, and that this machine may reach that address"\n'
+     '                + (f", and that `{ca_file}` ({knowledge.CA_FILE_ENV}) signs its certificate"\n'
+     '                   if ca_file else ""))\n',
+     '    if answered != 200:\n'
+     '        return (False, f"{name} at {url} did not answer its health check ({answered})",\n'
+     '                f"check {knowledge.URL_ENV}, and that this machine may reach that address")\n',
+     _DOCTOR_FAILED),
 ]

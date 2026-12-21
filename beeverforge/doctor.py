@@ -4392,6 +4392,9 @@ def knowledge_source_line(project, *, transport=None) -> tuple[bool, str, str]:
         return (False, f"`{token_env}`, this product's role token, holds nothing",
                 f"put the token of the role {name}'s administrator registered for this product in "
                 f"`{token_env}`")
+    ca_file = knowledge._ca_file_named()
+    trusted = (f"; it trusts the CA certificates in `{ca_file}` ({knowledge.CA_FILE_ENV})"
+               if ca_file else "")
     try:
         with httpx.Client(timeout=KNOWLEDGE_HEALTH_SECONDS, follow_redirects=False,
                           transport=transport,
@@ -4400,11 +4403,10 @@ def knowledge_source_line(project, *, transport=None) -> tuple[bool, str, str]:
     except httpx.HTTPError as exc:
         answered = type(exc).__name__
     if answered != 200:
-        return (False, f"{name} at {url} did not answer its health check ({answered})",
-                f"check {knowledge.URL_ENV}, and that this machine may reach that address")
-    ca_file = knowledge._ca_file_named()
-    trusted = (f"; it trusts the CA certificates in `{ca_file}` ({knowledge.CA_FILE_ENV})"
-               if ca_file else "")
+        return (False, f"{name} at {url} did not answer its health check ({answered}){trusted}",
+                f"check {knowledge.URL_ENV}, and that this machine may reach that address"
+                + (f", and that `{ca_file}` ({knowledge.CA_FILE_ENV}) signs its certificate"
+                   if ca_file else ""))
     return (True, f"{name} at {url} answers; this product's role token is held in `{token_env}`, "
                   f"and a turn waits at most {bound:g} seconds for it{trusted}", "")
 
