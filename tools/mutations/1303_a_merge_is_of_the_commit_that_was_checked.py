@@ -210,6 +210,11 @@ MUTATIONS = [
      "        if forge is not None and not merge_pr_names_the_commit(forge):\n",
      "        if False:\n"),
 
+    ("a forge is said to pin a merge when it offers only one of its three acts",
+     "beeverforge/adapters/forge/base.py",
+     "    return can(forge, \"pinned_merge\")\n",
+     "    return asked(forge, \"force_merge_pinned\") is not None\n"),
+
     ("a forge whose merge_pr predates the keyword is called with head anyway", "beeverforge/adapters/forge/base.py",
      "    return declared is not None and declared.kind in (\n"
      "        inspect.Parameter.KEYWORD_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)\n",

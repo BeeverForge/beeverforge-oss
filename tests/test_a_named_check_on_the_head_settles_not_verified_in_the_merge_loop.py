@@ -142,6 +142,10 @@ class _Forge:
             return "blocked"
         return "clean" if self.optional in (None, "pass") else "unstable"
 
+    def mergeable_state_at(self, *, pr):
+        state = self.mergeable_state(pr=pr)
+        return f"{state}@{self._states()[0]}" if state in ("clean", "unstable") else state
+
     def force_merge(self, *, pr):
         self._a_push_lands()
         self.unpinned += 1

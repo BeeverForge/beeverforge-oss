@@ -1578,10 +1578,43 @@ async def test_the_merge_activity_refuses_a_forge_that_takes_no_commit_by_name(m
 
 
 def test_every_shipped_forge_merge_pr_takes_a_head():
-    from beeverforge.adapters.forge.azure_devops import AzureReposForge
-    from beeverforge.adapters.forge.base import merge_pr_names_the_commit
+    import importlib
+    import inspect
+    import re
 
-    assert merge_pr_names_the_commit(GitHubForge("acme/app", token="t"))
-    assert merge_pr_names_the_commit(LocalForge("shop", "/tmp/shop"))
-    assert merge_pr_names_the_commit(
-        AzureReposForge("api", organization="acme", project="Desk", token="t"))
+    from beeverforge.adapters.forge.base import merge_pr_names_the_commit
+    from beeverforge.adapters.forge.registry import FORGES
+
+    seen = []
+    for kind, builder in FORGES.items():
+        found = re.search(r"from (beeverforge\.adapters\.forge\.\w+) import (\w+)",
+                          inspect.getsource(builder))
+        assert found, f"the {kind} row's adapter cannot be read from its builder"
+        adapter = getattr(importlib.import_module(found.group(1)), found.group(2))
+        assert merge_pr_names_the_commit(adapter), (
+            f"the {kind} forge's merge_pr does not take `head`")
+        seen.append(adapter)
+    assert len(seen) == len(FORGES) and len(seen) >= 3
+
+
+def test_a_merge_can_be_pinned_only_when_the_forge_offers_every_act_it_names():
+    from beeverforge.adapters.forge.base import can_pin_a_merge
+
+    class OneAct:
+        def force_merge_pinned(self, *, pr, head):
+            return None
+
+    class Whole:
+        capabilities = frozenset({"pinned_merge"})
+
+        def mergeable_state_at(self, *, pr):
+            return "clean"
+
+        def pr_head_sha(self, *, pr):
+            return HEAD
+
+        def force_merge_pinned(self, *, pr, head):
+            return None
+
+    assert not can_pin_a_merge(OneAct())
+    assert can_pin_a_merge(Whole())

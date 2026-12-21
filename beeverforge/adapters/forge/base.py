@@ -854,10 +854,11 @@ def head_check_of(forge: object, pr: str, check: str, head: str = "") -> str:
 
 
 def can_pin_a_merge(forge: object) -> bool:
-    """Whether `forge` offers the one act `force_merge_at` pins with, declared as `pinned_merge`
-    (or read off the methods of a row that declares nothing). The merge watch asks this before it
-    stops at a pull request a forge cannot merge at a named commit."""
-    return asked(forge, "force_merge_pinned") is not None
+    """Whether `forge` offers the whole `pinned_merge` capability: the pinned merge, the head it
+    pins to and the mergeability read made on that head (or all three methods of a row that
+    declares nothing). The merge watch asks this before it stops at a pull request a forge cannot
+    merge at a named commit."""
+    return can(forge, "pinned_merge")
 
 
 def force_merge_at(forge: object, pr: str, head: str) -> None:
