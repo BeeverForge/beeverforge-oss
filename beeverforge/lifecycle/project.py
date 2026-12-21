@@ -120,7 +120,7 @@ def for_budgets(rows) -> None:
                 continue
             if state == "low" and not paused:
                 if _remember(sink, name, PAUSED, by=QUOTA, facts={"kind": kind}):
-                    cache[name] = record.read_events(sink, name)
+                    cache.pop(name, None)
             elif state != "low" and paused:
                 if _remember(sink, name, RESUMED, by=QUOTA, facts={"kind": kind}):
-                    cache[name] = record.read_events(sink, name)
+                    cache.pop(name, None)

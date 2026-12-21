@@ -55,6 +55,13 @@ MUTATIONS = [
      '            elif False:\n', PAUSES),
     ("the quota event has no by", PROJECT,
      'QUOTA = "quota"\n', 'QUOTA = ""\n', PAUSES),
+    ("a failed read-back after a recorded pause fails the tick", PROJECT,
+     '            if state == "low" and not paused:\n'
+     '                if _remember(sink, name, PAUSED, by=QUOTA, facts={"kind": kind}):\n'
+     '                    cache.pop(name, None)\n',
+     '            if state == "low" and not paused:\n'
+     '                if _remember(sink, name, PAUSED, by=QUOTA, facts={"kind": kind}):\n'
+     '                    cache[name] = record.read_events(sink, name)\n', PAUSES),
     ("the record reference forgets the new events", DOC,
      '| `pickup_off` | a project\'s pickup is turned off | the person\'s id who did it, as the panel shows it |\n',
      '', PAUSES),

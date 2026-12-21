@@ -171,3 +171,28 @@ def test_the_records_reference_names_the_new_events_and_how_unknown_ones_are_rea
             f"the record's reference omits the row for {event}")
     assert "ignored" in compact.lower()
     assert "| `paused` |" in text and "| `quota` |" in text
+
+
+def test_a_record_that_cannot_be_read_back_after_a_pause_does_not_fail_the_tick(
+        deployment, monkeypatch):
+    from beeverforge.floor import reading
+    from beeverforge.lifecycle import project as project_record
+    from beeverforge.runtime.temporal import activities
+
+    real = project_record.record.read_events
+    reads = {"n": 0}
+
+    def flaky(sink, project):
+        reads["n"] += 1
+        if reads["n"] >= 3:
+            raise RuntimeError("the store could not be read back after the write")
+        return real(sink, project)
+
+    monkeypatch.setattr(project_record.record, "read_events", flaky)
+    monkeypatch.setattr(reading, "budgets", lambda *_a, **_k: [_budget("low", "acme")])
+
+    rows = asyncio.run(activities.tracker_budgets())
+
+    assert rows and rows[0]["state"] == "low"
+    monkeypatch.setattr(project_record.record, "read_events", real)
+    assert _events() == [("paused", "quota")]
