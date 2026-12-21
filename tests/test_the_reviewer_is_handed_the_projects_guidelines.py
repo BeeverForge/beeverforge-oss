@@ -93,7 +93,10 @@ def test_a_guideline_is_cut_at_the_context_limit(tmp_path):
     cut = context_module._MAX_DOC_CHARS
     _write(tmp_path, "docs/long.md", "x" * cut + "TAIL")
 
-    assert review_guidelines(_manifest(guidelines=["docs/long.md"]), tmp_path) == ["x" * cut]
+    [kept] = review_guidelines(_manifest(guidelines=["docs/long.md"]), tmp_path)
+
+    shown, _, said = kept.partition("\n\n")
+    assert shown == "x" * cut and "was cut here" in said and "docs/long.md" in said
 
 
 @pytest.fixture(params=FLAVOURS)

@@ -49,9 +49,9 @@ MUTATIONS = [
     ("a policy read that failed reports the pull request as CLEAN, which is the one word "
      "`force_merge` acts on and it bypasses policy", FORGE,
      '            log.warning("could not read the policies for PR %s (%s)", pr, str(exc)[:160])\n'
-     '            return "unknown"\n',
+     '            return "unknown", ""\n',
      '            log.warning("could not read the policies for PR %s (%s)", pr, str(exc)[:160])\n'
-     '            return "clean"\n'),
+     '            return "clean", ""\n'),
 
     # ── claim 4: an unread ref list is an unreadable repository ───────────────────────────────
     ("a repository whose refs could not be read is reported as one with no branches, so a "

@@ -385,6 +385,9 @@ PARAMS: dict[str, str] = {
     "title": "what it is called, in the person's own words — short",
     "head": ("the head the card's preview was built from, as the card showed it — the version the "
              "person tried; empty takes the one the preview shows now"),
+    "override": ("`yes` to merge a pull request whose last gates failed, as it is — a person's to "
+                 "say, never the Tech Lead's; the answer and the job's history record which gates "
+                 "it was over"),
     "criteria": ("what must be true for the card to be done, one statement per line — it replaces "
                  "the card's acceptance criteria; empty leaves them as they are"),
     "depends_on": ("the cards this card waits for, separated by commas (`#12, #15`) — it replaces "

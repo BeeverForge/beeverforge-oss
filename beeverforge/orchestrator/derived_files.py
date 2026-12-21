@@ -21,7 +21,7 @@ from beeverforge.orchestrator.validation import _touches
 
 if TYPE_CHECKING:
     from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
-    from beeverforge.contracts import Ticket
+    from beeverforge.contracts import RunResult, Ticket
     from beeverforge.orchestrator.machine import JobRunner
 
 #: A path is a path here, whatever characters it holds.
@@ -42,10 +42,11 @@ def _row_of(declared: dict[str, str], path: str) -> str | None:
 
 
 def settle(job: JobRunner, ticket: Ticket, ws: Workspace, tip: str,
-           started: merge_conflict.Started, commands: list[str], *, timeout: int) -> str:
+           started: merge_conflict.Started, commands: list[str], *, timeout: int,
+           result: RunResult) -> str:
     """Rebuild the files in conflict, commit the merge and run every gate on it. "" when that ended
-    green, with the merge commit on the branch; else why not, for the caller to put the tree
-    back."""
+    green, with the merge commit on the branch and its gates on `result`; else why not, for the
+    caller to put the tree back."""
     from beeverforge.orchestrator.machine import (
         _TESTS_NAMED,
         _all_passed,
@@ -72,6 +73,7 @@ def settle(job: JobRunner, ticket: Ticket, ws: Workspace, tip: str,
                 named = ", ".join(f"`{test}`" for test in tests[:_TESTS_NAMED])
                 red.append(f"`{v.name}`" + (f" on {named}" if named else ""))
         return f"the gates then failed: {'; '.join(red) or 'none ran'}"
+    result.validations = validations
     job._derived_rebuilt = started.files
     return ""
 

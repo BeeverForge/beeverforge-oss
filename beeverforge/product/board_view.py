@@ -358,7 +358,7 @@ def lane_of(project, jobs, *, language: str | None = None) -> dict:
     size = lanes.lane_of(project)
     if jobs is None:
         return {"lane": size, "running": None, "cards": [], "waiting": [], "parked": [],
-                "read": False}
+                "read": False, **lanes.hot_paths_shown(project.name, size)}
     waits = lanes.recorded(project.name)
     return {**lanes.reading(project.name, size, jobs, waits, language=language,
                             overlaps=lanes.recorded_overlaps(project.name)), "read": True}

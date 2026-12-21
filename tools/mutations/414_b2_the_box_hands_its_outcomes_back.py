@@ -44,12 +44,16 @@ MODULE = "beeverforge/product/module.py"
 MUTATIONS = [
     # ── the box ──────────────────────────────────────────────────────────────────────────────
     ("the box writes its outcomes on the card again", MACHINE,
-     "        if state in PROGRESS_MARKS:\n            try:\n",
-     "        if True:\n            try:\n"),
+     "        if state in PROGRESS_MARKS:\n"
+     "            if not getattr(self, \"_quiet_progress\", False):\n",
+     "        if True:\n"
+     "            if not getattr(self, \"_quiet_progress\", False):\n"),
 
     ("the box writes its outcomes on the card again — and the walk finds it", MACHINE,
-     "        if state in PROGRESS_MARKS:\n            try:\n",
-     "        if state in PROGRESS_MARKS or state:\n            try:\n",
+     "        if state in PROGRESS_MARKS:\n"
+     "            if not getattr(self, \"_quiet_progress\", False):\n",
+     "        if state in PROGRESS_MARKS or state:\n"
+     "            if not getattr(self, \"_quiet_progress\", False):\n",
      GUARD),
 
     ("the box hands nothing back", MACHINE,

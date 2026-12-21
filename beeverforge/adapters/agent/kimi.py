@@ -104,6 +104,7 @@ from beeverforge.adapters.agent.base import (
     REPAIR_INSTRUCTION,
     AgentContext,
     PromptTooLarge,
+    failures_shown,
     prompt_too_large_result,
     prose_only,
     stage_prompt,
@@ -246,7 +247,7 @@ class KimiAdapter:
         # says how to read a stranger's text (review of #108).
         prompt = (
             lead + f"{instruction or REPAIR_INSTRUCTION}\n\n"
-            + ticket_brief(context, failures=failure_log[:12000])
+            + ticket_brief(context, failures=failures_shown(failure_log))
         )
         return self._run(sandbox, workspace, prompt, model=self.model,
                          project=context.ticket.repo)

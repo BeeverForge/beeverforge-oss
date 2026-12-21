@@ -32,8 +32,9 @@ MUTATIONS = [
      "        self._conflict_runs += 1\n", "        self._conflict_runs = 1\n"),
 
     ("a resume after a pass that settled nothing builds the card again", WATCH,
+     "comes back to this watch\n                            "
      "self._refused_merge = result if rep.merge_refused else None\n",
-     "self._refused_merge = None\n"),
+     "comes back to this watch\n                            self._refused_merge = None\n"),
 
     ("the watch merges a head the pass did not say it read", WATCH,
      " = merges and rep.auto_merge, False\n", " = merges, False\n"),
@@ -58,10 +59,11 @@ MUTATIONS = [
      "            if False and (said := self._withdrew_the_merge(pr)):\n"),
 
     ("the machine merges what a person was to merge", PASS,
-     "        if held is None and pushed and auto:\n", "        if held is None and pushed:\n"),
+     "        if held is None and auto and (pushed or in_turn):\n",
+     "        if held is None and (pushed or in_turn):\n"),
 
     ("a pass that was read again leaves the merge unarmed", PASS,
-     "        if held is None and pushed and auto:\n", "        if False:\n"),
+     "        if held is None and auto and (pushed or in_turn):\n", "        if False:\n"),
 
     ("a person's pull request holds because the policy does not merge it", MACHINE,
      "        theirs = watched and not result.auto_merge  #", "        theirs = False  #"),
@@ -104,7 +106,8 @@ MUTATIONS = [
      "            self._bounds = (deadline, attempts, pause_resumes, rebases, 0)\n"),
 
     ("the watch merges a head pushed by a pass whose worker went", WATCH,
-     "                self._merged_by_the_machine, result.auto_merge = merges, False\n", ""),
+     "                self._merged_by_the_machine, result.auto_merge = merges, auto and in_turn\n",
+     ""),
 
     ("a pass made again leaves the merge to a person", WATCH,
      "        merges = bool(result.auto_merge) or self._merged_by_the_machine\n",

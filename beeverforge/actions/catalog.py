@@ -149,12 +149,19 @@ async def _signal_parked(*, project: str, issue: str, by: Actor, action: str,
     try:
         await tv.act_job(client, found.name, issue, action=action, choice=choice)
     except RuntimeError as exc:  # the engine answered: not parked, or not an answer it takes
-        # A SKIP NAMES WHAT ENDS THE JOB INSTEAD (#766): a job that runs, or waits at a merge gate,
-        # holds its lane all the same, and "nothing to skip" left the person with no way out
-        # named. Only for the engine's "not parked" — a park that asks a question is parked
-        instead = (await _what_ends_it_instead(client, found.name, issue)
-                   if action == "skip" and isinstance(exc, tv.NotParked) else "")
-        return _not_taken(issue, action, exc, instead=instead)
+        # Only for the engine's "not parked" — a park that asks a question is parked
+        at_a_gate, instead = (await _what_moves_it_instead(client, found.name, issue)
+                              if isinstance(exc, tv.NotParked) else (None, ""))
+        if at_a_gate:
+            # A JOB AT A GATE IS WAITING FOR A PERSON (#574). "Not parked waiting for anybody" was
+            # said of one only a merge would move, while `card_close` refused because it waited on
+            # that merge. The same question is asked here, and answered in the same words.
+            what, how = at_a_gate
+            return refused(CONFLICT, f"#{issue} has nothing to {action} — it is waiting on {what}. "
+                                     f"Answer it with `{how}`.")
+        # A SKIP NAMES WHAT ENDS THE JOB INSTEAD (#766): a job that runs holds its lane all the
+        # same, and "nothing to skip" left the person with no way out named
+        return _not_taken(issue, action, exc, instead=instead if action == "skip" else "")
     except ValueError as exc:  # act_job's own guardrail: only resume/skip may be signalled
         return refused(FAILED, first_message(exc))
     except Exception as exc:  # noqa: BLE001
@@ -180,7 +187,7 @@ def _not_taken(issue: str, action: str, exc: RuntimeError, *, instead: str = "")
     does not offer read "not parked waiting for anybody" about a job waiting on this very person,
     with the real cause cut off inside a parenthesis. The engine's sentence carries the cause and
     the remedy both, so it is said whole. `instead` names what ends a job that is not parked
-    (#766, `_what_ends_it_instead`)."""
+    (#766, `_what_moves_it_instead`)."""
     from beeverforge.runtime.temporal import view as tv
     from beeverforge.util.causes import first_message
 
@@ -194,21 +201,22 @@ def _not_taken(issue: str, action: str, exc: RuntimeError, *, instead: str = "")
     )
 
 
-async def _what_ends_it_instead(client, project: str, issue: str) -> str:
-    """The sentence naming the action that ends a job no `skip` can answer (#766) — `""` when the
-    engine cannot say. A gate's own verbs while it waits at one; `stop` while it runs."""
+async def _what_moves_it_instead(client, project: str,
+                                 issue: str) -> tuple[tuple[str, str] | None, str]:
+    """What moves a job that is not parked (#766, #574): the gate it waits at, as
+    `_what_it_is_waiting_on` says it, or the sentence that names `stop` while it runs. `(None, "")`
+    when the engine cannot say."""
     try:
         from beeverforge.runtime.temporal import view as tv
 
         waiting = await _what_it_is_waiting_on(tv.job_handle(client, project, issue))
         if waiting:
-            what, how = waiting
-            return f" It is waiting on {what} — answer it with `{how}`."
+            return waiting, ""
         if await _running(client, project, issue):
-            return " It is running and waits on nobody — `stop` ends it."
+            return None, " It is running and waits on nobody — `stop` ends it."
     except Exception as exc:  # noqa: BLE001 — the refusal stands; only what to do instead is lost
-        log.info("could not ask what ends #%s instead (%s)", issue, str(exc)[:120])
-    return ""
+        log.info("could not ask what moves #%s instead (%s)", issue, str(exc)[:120])
+    return None, ""
 
 
 #: WHERE A CARD MAY BE WHILE ITS JOB ENDS IN THE ENGINE ALONE (#766): delivered, closed, off the
@@ -1298,6 +1306,8 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
         # holds the writes `view.py` makes; these are made here). On every exit: a start that
         # raised may still have been taken, and the ones before it were.
         tv.forget_jobs()
+    if started:
+        await asyncio.to_thread(pickup._lift_the_started_waits, proj, tracker, started)
     if started:
         msg = f"Started {len(started)} job(s): " + ", ".join("#" + s for s in started)
         if skipped:
@@ -2553,7 +2563,8 @@ _ADJUST_MAX_CHARS = 2000
 
 
 async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
-                       instruction: str = "") -> tuple[dict | None, Outcome | None]:
+                       instruction: str = "", head: str = "",
+                       override: bool = False) -> tuple[dict | None, Outcome | None]:
     """`(merge-wait dict, None)` or `(None, refusal)` — the part all three rows share."""
     from beeverforge.runtime.temporal import view as tv
     from beeverforge.util.causes import first_message
@@ -2561,6 +2572,33 @@ async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
     found, bad = _project(project)
     if bad:
         return None, bad
+    if head and not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", head):
+        return None, refused(
+            INVALID,
+            f"{head!r} is not a commit's full name — a commit is 40 or 64 lowercase hexadecimal "
+            f"characters, as `git rev-parse HEAD` prints, and nothing was merged. Leave `head` "
+            f"out to merge the branch as it stands.")
+    if head:
+        # AN ADD-ON WHOSE `merge_pr` PREDATES `head`: refused here, before the gate is answered or
+        # a seal is spent, rather than as a raw Python `TypeError` in a parked card (#1303). A
+        # project whose forge cannot be built here leaves the answer to the worker's own refusal.
+        import asyncio
+
+        from beeverforge.adapters.forge.base import merge_pr_names_the_commit
+
+        try:
+            _, _, forge = await asyncio.to_thread(_forge_and_manifest, found.name)
+        except Exception as exc:  # noqa: BLE001 — no forge to read a signature from here
+            log.warning("could not build the forge of %s to check its merge signature (%s)",
+                        found.name, str(exc)[:160])
+            forge = None
+        if forge is not None and not merge_pr_names_the_commit(forge):
+            return None, refused(
+                CONFLICT,
+                f"this deployment's forge cannot merge at {head[:12]}: its `merge_pr` takes no "
+                f"`head` keyword, so nothing was merged. Omit `head` to merge the branch as it "
+                f"stands, or update the forge add-on's `merge_pr` to take `head` "
+                f"(`beeverforge conformance-adapter` checks it).")
     client, bad = await _connected()
     if bad:
         return None, bad
@@ -2568,7 +2606,9 @@ async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
 
     try:
         gate = await tv.answer_merge_gate(client, found.name, issue, answer=answer,
-                                          instruction=instruction, by=str(by))
+                                          instruction=instruction, by=str(by),
+                                          **({"head": head} if head else {}),
+                                          **({"override": True} if override else {}))
     except gate_seal.KeyRefused as exc:
         # THE ANSWER COULD NOT BE SEALED (#742): the job IS waiting, and "not waiting on a merge"
         # would send the person to do again what they just did. The key's own refusal, by name.
@@ -2585,6 +2625,13 @@ async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
         from beeverforge.runtime.temporal.vocabulary import adjusts_spent_note
 
         return None, refused(CONFLICT, f"#{issue}: {adjusts_spent_note(exc.passes)}.")
+    except tv.GatesAreRed as exc:
+        # BOTH WAYS OUT, AND WHAT EACH DOES (#574): the failure may have been a passing one
+        return None, refused(
+            CONFLICT,
+            f"#{issue} is not merged: the last time its gates ran, {_named(exc.gates)} failed. "
+            f"`resume` runs them again and goes on if they pass. To merge it as it is, send "
+            f"`merge` with `override=yes`: it is recorded, with who asked.", red_gates=exc.gates)
     except RuntimeError as exc:  # the engine answered: this job is not at the merge gate
         # WAITING ON SOMETHING ELSE IS SAID, WITH ITS VERBS (#660). In journey 0 a job parked for a
         # person held the deployment's only slot; the operator tried `discard` and read that it
@@ -2614,7 +2661,12 @@ async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
     return gate, None
 
 
-async def _merge(*, project: str, issue: str, by: Actor, comment: str = "") -> Outcome:
+def _named(gates: Sequence[str]) -> str:
+    return ", ".join(f"`{g}`" for g in gates)
+
+
+async def _merge(*, project: str, issue: str, by: Actor, comment: str = "",
+                 head: str = "", override: object = None) -> Outcome:
     """Land the PR a human-gated job is waiting on.
 
     TAKES NO `pr` PARAMETER, deliberately. The PR comes from the engine's own gate payload, so
@@ -2623,15 +2675,32 @@ async def _merge(*, project: str, issue: str, by: Actor, comment: str = "") -> O
     SAYS ASKED, NEVER MERGED. The forge can still refuse — branch protection this App cannot
     satisfy — and it reports that by returning False rather than raising, so the only honest
     thing this can claim is that the factory is now landing it. The workflow parks with the
-    reason if the forge says no."""
-    gate, bad = await _answer_gate(project=project, issue=issue, by=by, answer="merge")
+    reason if the forge says no.
+
+    `head` IS THE COMMIT THE ASKER CHECKED, when they name one: the forge merges that commit or
+    refuses, so a push after the check is never merged unread.
+
+    `override=yes` IS A PERSON'S (#574): a job parked because its last gates were red refuses a
+    merge, naming them, and this merges it all the same. Recorded on the action's line, in the
+    answer and in the job's own history. The Tech Lead, acting for anybody, may not."""
+    over = _said_yes(override)
+    if over and getattr(by, "id", "") == "techlead":
+        return refused(DENIED, f"#{issue}: merging over gates that failed is a person's to decide "
+                               f"and to ask for, not the Tech Lead's.")
+    gate, bad = await _answer_gate(project=project, issue=issue, by=by, answer="merge",
+                                   **({"head": head} if head else {}),
+                                   **({"override": True} if over else {}))
     if bad:
         return bad
+    red = [str(g) for g in (gate or {}).get("red_gates") or []]
     return done(
-        f"#{issue}: merging the PR now — {by} approved it. The card moves to Merged when the "
-        f"forge confirms; if branch protection refuses, the job parks and says so.",
+        f"#{issue}: merging the PR now — {by} approved it"
+        + (f", over gates that failed: {_named(red)}" if red else "")
+        + ". The card moves to Merged when the "
+        "forge confirms; if branch protection refuses, the job parks and says so.",
         project=project, issue=issue, answer="merge", pr_url=(gate or {}).get("pr_url"),
-        by=str(by), comment=comment[:280])
+        by=str(by), comment=comment[:280], **({"head": head} if head else {}),
+        **({"over_red_gates": red} if red else {}))
 
 
 async def _adjust(*, project: str, issue: str, instruction: str, by: Actor) -> Outcome:
@@ -8201,6 +8270,9 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
         read["card"] = {**read["card"], "state": _real_state_facts(
             proj, await _real_state(proj, read["card"]["ref"], board,
                                     thread=kept.get("thread")))}
+    from beeverforge.product import board_view
+    read["lane"] = await asyncio.to_thread(
+        board_view.lane_of, proj, None, language=str(getattr(proj, "language", "") or "en"))
     count ="could not be read" if read["cards"] is None else f"{len(read['cards'])} open"
     return done(f"{proj.name}'s board — {count}", project=proj.name, **read)
 
@@ -15311,9 +15383,11 @@ CATALOG: dict[str, ActionSpec] = {
             name="merge",
             summary="land the PR a human-gated job is waiting on",
             run=_merge,
-            refuses=(NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "issue"),
-            optional=("comment",),
+            optional=("comment", "head", "override"),
+            params={"head": "the commit you checked, by its full name: that commit is merged or "
+                            "nothing is; empty merges the branch as it stands"},
             choose_when="when the gates passed and the review did not reject. The DECISION is "
                         "the human's and they have made it by asking; the execution is this "
                         "platform's, with its own credential — so say what you are relying on",
@@ -15335,7 +15409,7 @@ CATALOG: dict[str, ActionSpec] = {
             summary="send the PR back for one repair pass against the review comments people "
                     "left on it — same PR",
             run=_address,
-            refuses=(NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "issue"),
             choose_when="when people reviewed the pull request on the forge and their comments "
                         "say what to change: unresolved threads, a request for changes. Prefer "
@@ -15348,7 +15422,7 @@ CATALOG: dict[str, ActionSpec] = {
             summary="read the open PR again with the independent reviewer — same PR, no change "
                     "to the code, and the verdict on the card is replaced",
             run=_review,
-            refuses=(NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "issue"),
             choose_when="when the reading you have is out of date or was answered — an `adjust` "
                         "fixed what the review rejected, or a pass rewrote the diff — and "
@@ -15384,7 +15458,7 @@ CATALOG: dict[str, ActionSpec] = {
             name="discard",
             summary="close the PR without merging and free the floor — the branch is untouched",
             run=_discard,
-            refuses=(NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "issue"),
             optional=("reason",),
             choose_when="for work that should not land: the review rejected it, or the change "

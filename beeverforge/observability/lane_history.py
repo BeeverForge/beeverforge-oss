@@ -284,6 +284,21 @@ def from_changes(changes: Sequence[Collection[str]], *, project: str = "", langu
             "hot_paths": hot_paths, "hot_more": hot_more, "said": said}
 
 
+def hot_paths_in(changes: Sequence[Collection[str]], *,
+                 settings: Settings | None = None) -> list[str]:
+    """The hot paths of `changes` — each path changed in at least `hot_share` of them, sorted.
+    The same threshold and the same settings as `from_changes`, shared by the factory's hot-path
+    record (#1304 part c) so the reading and the hold cannot disagree."""
+    limits = settings or _settings_from_env()
+    ch = [set(c) for c in changes]
+    n = len(ch)
+    if not n or limits.hot_share <= 0:
+        return []
+    counts = Counter(path for files in ch for path in files)
+    return sorted(path for path, count in counts.items()
+                  if count >= limits.hot_share * n)
+
+
 # ── the git read of a served repository ─────────────────────────────────────────────────────────
 
 def _git_said(done: subprocess.CompletedProcess) -> str:
@@ -427,6 +442,15 @@ def _kept_changes(repo: Path | str, limits: Settings,
         if 1 <= len(files) <= limits.max_files:
             kept.append(files)
     return kept, ("", "")
+
+
+def kept_changes(repo: Path | str, *, branch: str = "",
+                 settings: Settings | None = None) -> tuple[list[set[str]] | None,
+                                                              tuple[str, str]]:
+    """The last `settings.changes` kept changes of the base branch, newest first, or `(None,
+    cause)` when git could not be read. The one git read the history reading and the hot-path
+    record share (#1304 parts b and c)."""
+    return _kept_changes(repo, settings or _settings_from_env(), branch)
 
 
 def from_repository(repo: Path | str, *, project: str = "", language=None,

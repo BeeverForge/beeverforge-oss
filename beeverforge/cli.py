@@ -2699,7 +2699,8 @@ def floor_cmd(
 def autonomy_cmd(
     project: str = typer.Argument(..., help="A registered project"),
     days: int | None = typer.Option(
-        None, "--days", min=1, help="only the cards merged, and the parks, of the last N days"),
+        None, "--days", min=1, help="only the cards merged, the parks, and the overlap "
+                                 "measurement, of the last N days"),
     as_json: bool = typer.Option(False, "--json",
                                  help="the `autonomy` block `/api/metrics` carries, for a script"),
 ) -> None:
@@ -2713,7 +2714,11 @@ def autonomy_cmd(
     would have given (`observability/lane_history.py::reading`): how many neighbouring pairs of
     changes share a file, how often a second lane would have waited and how often a third one
     would have, with hot paths left out too. A short or unreadable history says so and is never an
-    error; no factory path reads it and a project with one lane runs as before.
+    error; no factory path reads it and a project with one lane runs as before. Beside them,
+    `lane_measure` reads the cards' records for what the overlap hold did, narrowed by `--days`
+    like the yield: the share of cards with a usable prediction, how often a card changed a path
+    nobody predicted and the share of measured time a lane with a card waiting was idle for an
+    overlap.
 
     THE SECOND TRANSPORT, like `floor`: this and the cost dashboard's `autonomy` block are one
     function's answer over the same rows (`observability/autonomy.py`), so `--json` is that block.
@@ -2763,11 +2768,21 @@ def autonomy_cmd(
     typer.echo(f"  {said['parks']}")
     for cause, n in block["park_reasons"].items():
         typer.echo(f"    {said['causes'].get(cause, cause):<44} {n}")
+    typer.echo(f"  {said['conflicts']}")
+    for ended, n in block["conflicts_ended"].items():
+        typer.echo(f"    {said['endings'].get(ended, ended):<44} {n}")
     reading = block.get("lane_history")
     if reading:
         rs = reading["said"]
         typer.echo(f"  {rs['title']}")
         for line in (rs["headline"], rs["second"], rs["third"], rs["hot"], rs["without_hot"]):
+            if line:
+                typer.echo(f"    {line}")
+    measured = block.get("lane_measure")
+    if measured:
+        ms = measured["said"]
+        typer.echo(f"  {ms['title']}")
+        for line in (ms["headline"], ms["changed"], ms["idle"]):
             if line:
                 typer.echo(f"    {line}")
 
@@ -4293,6 +4308,7 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
     from beeverforge.lifecycle.handed_back import apply as the_outcomes_go_through_the_door
     from beeverforge.observability.job_record import (
         BY_THE_ATTENDED_DRIVER,
+        record_conflicts,
         record_ending,
         record_job,
         record_job_ending,
@@ -4310,8 +4326,10 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
     except (BadJobBranchPrefix, job_branch.PullRequestUnread) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from None
+    # THE ATTENDED DRIVER HAS NO WORKFLOW TO LAND A MERGE IT HANDS OFF: on a forge that cannot
+    # arm a pinned merge (GitHub), the run merges the checked commit in hand (#1303).
     runner = build_runner(view, issue, sandbox=sandbox, image=image, branch_prefix=prefix,
-                          review=review, stop=stop)
+                          review=review, stop=stop, merge_watch=False)
     # WHAT PEOPLE SAID ON THE CARD SINCE ITS LAST RUN is this run's instruction here too (K7): a
     # card that ended needing refinement, then was commented on and requeued, runs on the one
     # machine with the comment, as the worker hands it (`endings.instruction_for`, never raises)
@@ -4351,6 +4369,8 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
                wall_s=round(time.monotonic() - started, 1),
                total_cost_usd=result.total_cost_usd, pr_url=result.pr_url or "",
                knowledge=result.knowledge, agent_runs=result.agent_runs)
+    record_conflicts(project=view.name, issue=str(issue), conflicts=result.conflicts,
+                     event_id=datetime.now(UTC).isoformat())
     # AND ITS ENDING ROW IN THE METRICS (#609), the one the workflow's `record_outcome` writes too
     record_job_ending(project=view.name, issue=str(issue), state=state, pr_url=result.pr_url or "")
     # AND HOW IT ENDED, IN ITS JOURNAL (#551): the line `query.outcomes` reads a job's ending

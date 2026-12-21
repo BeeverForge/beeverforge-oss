@@ -275,11 +275,13 @@ def test_a_remote_box_is_told_which_pass_it_is_and_who_merges(monkeypatch, auto)
                             extra_env, variant=variant, review=box({}).review))
 
     activities._run_conflict_pass(ConflictPassInput(
-        project="p", issue="41", pr_url=PR, auto=auto, review=False, decided_from={"a": 1}))
+        project="p", issue="41", pr_url=PR, auto=auto, review=False, decided_from={"a": 1},
+        unread=auto))
 
     assert asked == {"variant": "-conflict", "review": False, "BEEVERFORGE_PR": PR,
                      "BEEVERFORGE_CI_REPAIR": "1",
                      "BEEVERFORGE_CONFLICT": "auto" if auto else "person",
+                     **({"BEEVERFORGE_UNREAD": "1"} if auto else {}),
                      "BEEVERFORGE_DECIDED_FROM": '{"a":1}'}
 
 

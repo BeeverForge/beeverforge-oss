@@ -301,10 +301,74 @@ def _record_path(project: str) -> Path:
     return _state_dir() / "lanes" / f"{project}.json"
 
 
-def record(project: str, waits: dict[str, list[str]], overlaps: dict | None = None) -> None:
+def _waits_path(project: str) -> Path:
+    from beeverforge.namespace import _state_dir
+
+    return _state_dir() / "lanes" / f"{project}.recorded.json"
+
+
+def waits_lock(project: str):
+    """The lock that serializes the read-modify-write of the recorded-waits file, one project's at
+    a time: the poller and the panel's scan button can record a wait at the same moment (#1304)."""
+    from beeverforge.util.filelock import lock_beside
+
+    return lock_beside(_waits_path(project))
+
+
+def recorded_waits(project: str) -> dict[str, str]:
+    """The waits with a `held_behind` row on a card's record and no `hold_lifted` row yet, as
+    `{card: cause}`, as `note_recorded_waits` last left them (#1304); `{}` when none or unread.
+    A door that records a wait on the cards writes here too, so any later scan — the poller's or
+    the panel button's — lifts the wait it did not itself leave waiting."""
+    try:
+        data = json.loads(_waits_path(project).read_text())
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        log.warning("the recorded waits of %s could not be read (%s)", project, exc)
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {str(card): str(cause or "overlap") for card, cause in data.items()
+            if isinstance(cause, str)}
+
+
+def note_recorded_waits(project: str, waits: dict[str, str]) -> None:
+    """Leave the waits on the cards' records as `{card: cause}`; an empty map removes the file.
+    Never raises: a wait record that cannot be written costs the measurement one open wait, never
+    a scan."""
+    path = _waits_path(project)
+    try:
+        if not waits:
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({str(card): str(cause) for card, cause in waits.items()}))
+        os.replace(tmp, path)
+    except OSError as exc:
+        log.warning("the recorded waits of %s could not be recorded (%s)", project, exc)
+
+
+def _hot_waits(overlaps: dict | None) -> dict[str, int]:
+    """How many cards waited behind each hot path (#1304 part c), from the holds' `hot` paths."""
+    counts: dict[str, int] = {}
+    for hold in (overlaps or {}).values():
+        for path in getattr(hold, "hot", ()) or ():
+            counts[str(path)] = counts.get(str(path), 0) + 1
+    return counts
+
+
+def record(project: str, waits: dict[str, list[str]], overlaps: dict | None = None, *,
+           lane_full: dict[str, list[str]] | None = None) -> None:
     """Leave what waits behind what, for the board to read: one small file per project, replaced
     each pass. `overlaps` is, for the waits that are an overlap of areas (#1163), the `Hold` of
-    each card — the board says those in their own sentence. Never raises; a board that cannot say
+    each card — the board says those in their own sentence. `lane_full` is the cards left waiting
+    because every place in the lane is busy, each behind the cards ahead (#1304). `hot` counts the
+    cards that waited behind each hot path (#1304 part c). Never raises; a board that cannot say
     it says nothing, and the log says why."""
     path = _record_path(project)
     try:
@@ -312,6 +376,8 @@ def record(project: str, waits: dict[str, list[str]], overlaps: dict | None = No
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps({
             "at": time.time(), "waits": waits,
+            "lane_full": {str(c): [str(a) for a in ahead]
+                          for c, ahead in (lane_full or {}).items()},
             "overlaps": {str(c): {"behind": str(h.behind), "area": str(h.area),
                                   "unread": str(getattr(h, "unread", "") or ""),
                                   # only a path hold has it; the record of every other keeps its
@@ -320,11 +386,29 @@ def record(project: str, waits: dict[str, list[str]], overlaps: dict | None = No
                                   # only a serial path's hold has them: the record of every
                                   # other keeps its shape (#1323)
                                   **{k: str(getattr(h, k)) for k in ("detail", "cause")
-                                     if getattr(h, k, "")}}
-                         for c, h in (overlaps or {}).items()}}))
+                                     if getattr(h, k, "")},
+                                  **({"hot": list(h.hot)} if getattr(h, "hot", ()) else {})}
+                         for c, h in (overlaps or {}).items()},
+            "hot": _hot_waits(overlaps)}))
         os.replace(tmp, path)
     except OSError as exc:
         log.warning("the lane of %s could not be recorded for the board (%s)", project, exc)
+
+
+def forget(project: str) -> bool:
+    """Delete the lane record `record` last left for `project` and the recorded waits beside it —
+    they go with the project's other records (`product/forget.py`). Returns whether a file was
+    removed. Never raises."""
+    removed = False
+    for path in (_record_path(project), _waits_path(project)):
+        try:
+            path.unlink()
+            removed = True
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            log.warning("the lane record of %s could not be forgotten (%s)", project, exc)
+    return removed
 
 
 def recorded(project: str) -> dict[str, list[str]]:
@@ -347,6 +431,44 @@ def recorded_overlaps(project: str) -> dict:
     return last_holds(project) or {}
 
 
+def recorded_hot(project: str) -> dict[str, int]:
+    """How many cards `record` last left waiting behind each hot path (#1304 part c), `{}` when
+    none or when the record cannot be read."""
+    try:
+        data = json.loads(_record_path(project).read_text())
+    except (OSError, ValueError):
+        return {}
+    held = data.get("hot") if isinstance(data, dict) else None
+    if not isinstance(held, dict):
+        return {}
+    out = {}
+    for path, count in held.items():
+        try:
+            out[str(path)] = int(count)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def last_lane_full(project: str) -> dict[str, list[str]] | None:
+    """The cards the last pass left waiting because every place in the lane was busy, each
+    behind the cards ahead; None when there is no record or it cannot be read (#1304)."""
+    try:
+        data = json.loads(_record_path(project).read_text())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        log.warning("the lane record of %s could not be read (%s)", project, exc)
+        return None
+    held = data.get("lane_full") if isinstance(data, dict) else None
+    if held is None:
+        return {}
+    if not isinstance(held, dict):
+        return None
+    return {str(c): [str(a) for a in ahead] for c, ahead in held.items()
+            if isinstance(ahead, list)}
+
+
 def last_holds(project: str) -> dict | None:
     """`recorded_overlaps`, but None when there is no record or it cannot be read — what the last
     pass held is then NOT KNOWN, which is not "it held nothing" (the serial waits' record reads
@@ -367,8 +489,35 @@ def last_holds(project: str) -> dict | None:
                          unread=str(h.get("unread", "") or ""),
                          detail=str(h.get("detail", "") or ""),
                          cause=str(h.get("cause", "") or ""),
-                         path=bool(h.get("path")))
+                         path=bool(h.get("path")),
+                         hot=tuple(str(p) for p in h.get("hot") or ()))
             for c, h in held.items() if isinstance(h, dict)}
+
+
+def _hold_overlap_of(project: str) -> bool | None:
+    """`hold_overlap` as the registry has it for `project`, or None when nobody said or the
+    registry could not be read — unset is on, as `overlap.is_on` reads it (#1304 review F2)."""
+    try:
+        from beeverforge.registry import ProjectRegistry
+
+        return getattr(ProjectRegistry().get(project), "hold_overlap", None)
+    except Exception as exc:  # noqa: BLE001 — an unread setting is the default, on
+        log.info("BEEVERFORGE_LANE_HOLD_UNREAD %s (%s) — hold_overlap reads as unset, which is on",
+                 project, str(exc)[:120])
+        return None
+
+
+def hot_paths_shown(project: str, lane: int) -> dict:
+    """`{"hot_paths": [{path, waited}]}` when the hold is on, else `{}` (#1304 part c) — each hot
+    path and how many cards waited behind it; one lane or `hold_overlap: false` reads none."""
+    if int(lane) <= 1 or _hold_overlap_of(project) is False:
+        return {}
+    from beeverforge.runtime import hot_paths
+
+    learned = hot_paths.read(project)
+    behind = recorded_hot(project)
+    return {"hot_paths": [{"path": str(p), "waited": behind.get(str(p), 0)}
+                          for p in learned.get("paths") or ()]}
 
 
 def reading(project: str, lane: int, jobs: list[dict], waits: dict[str, list[str]], *,
@@ -399,9 +548,11 @@ def reading(project: str, lane: int, jobs: list[dict], waits: dict[str, list[str
 
     waiting = [{"card": card, "behind": behind, "said": said(card, behind)}
                for card, behind in waits.items() if card not in cards]
-    return {"lane": lane, "running": len(live), "cards": cards, "waiting": waiting,
-            "parked": [{"card": c, "said": said_holds(project, c, language=language)}
-                       for c in parked]}
+    shown = {"lane": lane, "running": len(live), "cards": cards, "waiting": waiting,
+             "parked": [{"card": c, "said": said_holds(project, c, language=language)}
+                        for c in parked]}
+    shown.update(hot_paths_shown(project, lane))
+    return shown
 
 
 # ── what the roles are told of a lane ───────────────────────────────────────────────────────────

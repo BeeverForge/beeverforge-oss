@@ -18,6 +18,7 @@ from beeverforge.contracts.review_threads import ThreadAnswer
 from beeverforge.contracts.run import (
     DeliveredDocument,
     ExpectedArtefact,
+    FinishedChange,
     PassAccount,
     RunResult,
     SetupRepair,
@@ -220,11 +221,18 @@ class RunJobInput(BaseModel):
     #: a later change of its card. The activity then asks again which image the deployment uses
     #: (`activities._image_of_the_pass`). False is the pass that follows the launch.
     resumed: bool = False
+    #: THE CHANGE AN EARLIER ATTEMPT FINISHED AND COULD NOT OPEN A PULL REQUEST FOR (#952), as its
+    #: park carried it (`RunResult.finished`): the run opens it instead of building it again. None
+    #: on every other attempt.
+    finished: FinishedChange | None = None
     #: THE CARD IS BUILT AGAIN FROM THE CURRENT BASE under its open pull request, whose conflict the
     #: merge step's passes did not settle (#1303), and whether this run may ask for that itself
     #: (`RunResult.starts_over`): once a job. False is every job recorded before it.
     starts_over: bool = False
     may_start_over: bool = False
+    #: whether the job waits for its repository's turn to merge (#1324): with more than one lane
+    #: the run then opens its pull request and merges nothing. False is every job recorded before.
+    merges_in_turn: bool = False
 
 
 class PreflightInput(BaseModel):
@@ -339,6 +347,17 @@ def settled_at(word: str) -> str:
     return sha if re.fullmatch(r"[0-9a-fA-F]{7,64}", sha) else ""
 
 
+def mergeable_state_at(word: str) -> tuple[str, str]:
+    """`(state, head)` from `pr_mergeable_state`'s answer — `clean@<sha>` and `unstable@<sha>`
+    carry the commit the state was read on (a state asked with `with_head`), and any plain word
+    from before has no head in it. `settled@<sha>` is the named check's word, kept as its state
+    with its head."""
+    state, _, sha = word.partition("@")
+    if sha and re.fullmatch(r"[0-9a-fA-F]{7,64}", sha):
+        return state, sha
+    return word, ""
+
+
 #: ...and for a poll handed no result, when the project names a check and it passed on the head:
 #: ask again with the result, which the holds a check cannot settle are read off (#1200).
 THE_NAMED_CHECK_PASSED = "passed"
@@ -361,12 +380,19 @@ class MergeCheckInput(BaseModel):
     #: project's named check may settle (`merge_policy.a_check_may_settle`, #1200). False
     #: elsewhere, and on every poll of a history from before it.
     may_settle: bool = False
+    #: Ask `pr_mergeable_state` to carry the head commit in its `clean@<sha>` / `unstable@<sha>`
+    #: answer, so the self-heal merge is pinned to the commit it read (a plain state from a
+    #: history written before this field has no head). False elsewhere and defaulted for replay.
+    with_head: bool = False
     #: The job's own result, handed to `pr_mergeable_state` alone, and only on the one ask made
     #: after it answered `THE_NAMED_CHECK_PASSED` (#1200): a pull request waits on a person for up
     #: to the merge deadline, read every few minutes, and the history keeps every poll's input.
     result: RunResult | None = None
     #: The head commit a merge is pinned to (`force_merge_pr`, #1200): the one the named check
     #: passed on. A merge with a head is made at that head or not at all. "" elsewhere.
+    #: The same field carries the commit a person's or the Tech Lead's merge was checked at ("" is
+    #: the branch as it stands). A DEFAULT, because a job that began before it existed replays its
+    #: recorded input.
     head: str = ""
 
 
@@ -421,6 +447,11 @@ class ConflictPassInput(CiRepairInput):
     review: bool = True
     #: as `RunJobInput.may_start_over`
     may_start_over: bool = False
+    #: the job has its repository's turn (#1324): the change is merged on the base it was checked
+    #: on, also when that base had not moved
+    in_turn: bool = False
+    #: the pass before this one ended with its worker, and may have pushed what no review read
+    unread: bool = False
 
 
 class AdjustedInput(BaseModel):

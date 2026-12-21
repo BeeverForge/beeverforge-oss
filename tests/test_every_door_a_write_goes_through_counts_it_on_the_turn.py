@@ -387,6 +387,8 @@ NOT_A_TURNS = {
         "an effect's outcome, written by the card door (which counts the move) and by its hourly "
         "sweep (`executor.converge`)",
     ("observability/job_record.py", "record_job_ending"): "a job's ending, sealed by its run",
+    ("observability/job_record.py", "record_conflicts"):
+        "a conflict with the base, recorded by the driver that ran the job",
     ("runtime/escapes.py", "count"): "an escape, counted where a job's merge is decided",
     ("actions/catalog.py", "_card_create"): "an operator's row (`card_create`)",
     ("onboarding/preview_propose.py", "_as_card"):

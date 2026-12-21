@@ -48,6 +48,7 @@ CREATE = "test_create_repository_survives_an_app_token"
 CREATE_ADO = "test_a_context_repository_is_creatable_on_azure_too"
 CREATE_LOCAL = "test_the_context_repository_exists_on_this_runtime"
 CERTIFY = "test_certify_reads_the_forge"
+CHECKED = "test_a_merge_is_of_the_commit_that_was_checked"
 
 HELD: dict[type, dict[str, tuple[tuple[str, str, str, tuple[str, ...]], ...]]] = {
     GitHubForge: {
@@ -57,7 +58,12 @@ HELD: dict[type, dict[str, tuple[tuple[str, str, str, tuple[str, ...]], ...]]] =
             ("required_status_checks", "parameters", "required_approving_review_count")),),
         "named_check": ((
             HEADS, "test_github_answers_each_state_of_the_named_check_on_the_head",
-            "/statuses", ("context", "state", "check_runs")),
+            "/statuses", ("context", "state", "check_runs")),),
+        "pinned_merge": ((
+            CHECKED, "test_github_reads_the_mergeability_and_the_head_it_was_read_on_in_one_query",
+            "mergeStateStatus,headRefOid", ("mergeStateStatus", "headRefOid")),
+            (PINNED, "test_the_head_is_read_on_its_own",
+             "headRefOid", ("headRefOid", "not a sha")),
             (PINNED, "test_a_pinned_merge_tells_github_the_head_it_must_still_be",
              "--match-head-commit", ("--admin", "--squash", "merge"))),
         "check_findings": ((
@@ -130,6 +136,13 @@ HELD: dict[type, dict[str, tuple[tuple[str, str, str, tuple[str, ...]], ...]]] =
         "merge_gates": ((
             GATES, "test_ado_lists_this_branchs_policies_typed_the_way_the_watch_will_meet_them",
             "policy/configurations", ("isBlocking", "scope", "matchKind")),),
+        "pinned_merge": ((
+            CHECKED, "test_azure_devops_reads_the_mergeability_and_the_head_at_that_commit",
+            "mergeStatus", ("mergeStatus", "lastMergeSourceCommit", "commitId")),
+            (CHECKED, "test_azure_devops_reads_the_head_commit_of_the_pull_request",
+             "lastMergeSourceCommit", ("commitId", "lastMergeSourceCommit")),
+            (CHECKED, "test_azure_devops_pins_a_force_merge_to_the_checked_commit",
+             "lastMergeSourceCommit", ("commitId", "completed", "bypassPolicy", "bypassReason"))),
         "rerun_failed": ((
             RERUN_ADO, "test_only_the_builds_whose_log_was_read_are_requeued_and_the_rest_are_left",
             "policy/evaluations", ("isBlocking", "configuration", "evaluationId")),),
@@ -178,6 +191,13 @@ HELD: dict[type, dict[str, tuple[tuple[str, str, str, tuple[str, ...]], ...]]] =
         "merge_gates": ((
             GATES, "test_the_local_forge_was_asked_and_has_none",
             "merge_gates", ("main", "board.db")),),
+        "pinned_merge": ((
+            CHECKED, "test_the_local_forge_reads_the_head_and_its_mergeability_at_that_commit",
+            "rev-parse", ("rev-parse", "card")),
+            (CHECKED, "test_the_local_forge_reads_the_head_commit_of_its_pull_request",
+             "rev-parse", ("rev-parse", "card")),
+            (CHECKED, "test_the_local_forge_pins_a_force_merge_to_the_checked_commit",
+             "rev-parse", ("rev-parse", "card"))),
         "pr_history": ((
             PAGE, "test_the_review_events_reach_the_page",
             "review_pr", ("approve", "looks right", "events")),

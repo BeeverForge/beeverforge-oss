@@ -1,6 +1,6 @@
 # ADR 0003 — Autonomous merge on the current base
 
-- **Status:** Accepted; amended 2026-12-19 (#1303)
+- **Status:** Accepted; amended 2026-12-19 (#1303), and by ADR-0064 for more than one lane (#1324)
 - **Date:** 2026-07-16
 - **Relates to:** ADR-0001 [D-5] (generic worker), [D-12] (merge posture / bounded repair),
   ADR-0002 (execution budget)
@@ -27,7 +27,8 @@ the branch was cut" is not the same as "gates pass on what will actually land."
 ### 1. Merge on the CURRENT base — proactive rebase (merge-queue-lite)
 
 Because the framework is **serial** (one ticket at a time — ADR-0001 [D-5]), it can act as a
-lightweight merge queue without ordering machinery. Right before merging, `_auto_merge`:
+lightweight merge queue without ordering machinery. (With more than one lane it is not serial, and
+the steps below run in the repository's turn: ADR-0064.) Right before merging, `_auto_merge`:
 
 - **rebases the branch onto the latest base** (`sandbox.rebase_onto_base`, host creds, like
   `publish_branch`; since 2026-12 the fetch and the replay run in a repository the host makes for
@@ -38,6 +39,16 @@ lightweight merge queue without ordering machinery. Right before merging, `_auto
     merge — so nothing lands that wasn't validated against what it actually merges into;
   - `conflict` (textual) → `ON_HOLD` for a human (agent-assisted conflict resolution is a
     deferred, opt-in follow-up).
+- **names the commit it checked** (added 2026-12-19, #1303). An armed merge takes what the branch
+  holds when its checks end, so a commit pushed after the gates and the review would go in unread.
+  The local forge merges that commit or is refused. GitHub's armed auto-merge cannot be held to a
+  commit — `expectedHeadOid` is checked when it is enabled, and a push by somebody with write
+  access keeps the arming on — so on GitHub the job does not arm: the merge watch lands the
+  checked head at once when the forge reads it clean, and a refusal holds when the branch has
+  moved (a passing forge error is polled again within the deadline). Azure DevOps can only
+  complete a named commit at once and cannot arm a pinned merge either, so the job does not arm
+  auto-complete there: the watch waits until the policies pass and completes the checked commit
+  pinned.
 - **never crashes:** a rebase conflict, a failed post-rebase validation, or a forge that
   rejects the merge all resolve to a held job with a clear reason (engineering #1 — always
   emit a result).
@@ -117,7 +128,8 @@ no setting to turn it on: a project that wants a person at every merge has `merg
   budget is used, a person committed to the branch (a branch that cannot be read counts as one), or
   the conflict is in a workflow file.
 - **Each conflict is recorded**: the files, the cards it met, what was tried and what ended it, the
-  gates, its cost and its time (`contracts.ConflictRecord`). The card's journal carries the line.
+  gates, its cost and its time (`contracts.ConflictRecord`). The card's journal carries the line, and
+  the project's panel and `beeverforge autonomy` count them by what ended them.
 
 What is then still unresolved holds for a person, with the branch as it was. The person is asked one
 question, in the project's language, that names both cards and the files, and whose two answers need

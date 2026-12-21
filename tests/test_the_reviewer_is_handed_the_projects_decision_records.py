@@ -120,8 +120,11 @@ def test_a_record_longer_than_the_cut_reaches_the_reviewer_cut_the_same_way(tmp_
 
     (kept,) = review_constraints(manifest, tmp_path)
 
-    assert kept == "x" * cut
-    assert kept == build_context(manifest, tmp_path, _ticket()).document_texts()[0]
+    # …and says so after it (#1298): a review has no notice to name a cut record in
+    shown, _, said = kept.partition("\n\n")
+    assert shown == "x" * cut
+    assert shown == build_context(manifest, tmp_path, _ticket()).document_texts()[0]
+    assert "was cut here" in said and "docs/adr/long.md" in said
 
 
 def test_a_manifest_that_declares_none_reads_none(tmp_path):

@@ -35,15 +35,15 @@ MUTATIONS = [
      "        if rep.pause_reason:\n            # ITS SESSION",
      "        if False:\n            # ITS SESSION"),
     ("the card's own pass continues the mend's session", MACHINE,
-     "            return self._paused(ticket, rep.pause_reason, rep.retry_at, branch=branch,"
-     " ws=ws,\n"
-     "                                resume_handle=None)\n        said = f\"{failed}",
-     "            return self._paused(ticket, rep.pause_reason, rep.retry_at, branch=branch,"
-     " ws=ws,\n"
-     "                                resume_handle=rep.resume_handle)\n"
+     "                resume_handle=None,\n"
+     "                kept=(None, _THE_PULL_REQUEST_IS_AS_IT_WAS) if on_pull_request else None)\n"
+     "        said = f\"{failed}",
+     "                resume_handle=rep.resume_handle,\n"
+     "                kept=(None, _THE_PULL_REQUEST_IS_AS_IT_WAS) if on_pull_request else None)\n"
      "        said = f\"{failed}"),
     ("the repair of a pull request stops at its own broken setup", MACHINE,
-     "                stopped = self._the_builder_mends_the_workspace(ticket, ws, branch, exc)\n",
+     "                stopped = self._the_builder_mends_the_workspace(\n"
+     "                    ticket, ws, branch, exc, on_pull_request=True)\n",
      "                stopped = self._unprepared(ticket, branch, str(exc), cause=REPOSITORY)\n"),
 
     # ── 2. whose it is ─────────────────────────────────────────────────────────────────────────

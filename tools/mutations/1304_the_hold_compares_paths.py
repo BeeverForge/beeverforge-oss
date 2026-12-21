@@ -119,8 +119,8 @@ MUTATIONS = [
 
     # 7. one lane: nothing new read or computed
     ("the hold reads the predictions with one lane", ACTIVITIES,
-     "    if not admitted or not overlap.is_on(project, lane):\n",
-     "    if not admitted:\n"),
+     "    if not overlap.is_on(project, lane):\n",
+     "    if False:\n"),
 
     # 8. a text directory's recorded area, and the card an unknown hold's sentence names
     ("a directory named in a card's text is recorded as root instead of its own area", AREAS,

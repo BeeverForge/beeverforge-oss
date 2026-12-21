@@ -62,7 +62,7 @@ MUTATIONS = [
      TEST + "::test_a_forge_that_refuses_the_body_write_does_not_stop_the_job_and_the_card_says_so"),
 
     ("the first pass does not clear an earlier pass's notes file", M,
-     "            if not resuming:\n"
+     "            if not resuming and not old_landing:\n"
      "                _clear_pr_notes(ws)\n",
      "            if False:\n"
      "                _clear_pr_notes(ws)\n",

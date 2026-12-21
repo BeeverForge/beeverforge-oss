@@ -115,21 +115,27 @@ MUTATIONS = [
      "                                                    tracker=tracker, queue_map=queue_map,\n",
      "                                                    tracker=tracker,\n"),
     ("REVIEW F4: every card's record is read on every scan", ACTIVITIES,
-     "        elif last is None or (was is not None and was.area in overlap.SERIAL_KINDS):\n",
-     "        else:\n"),
+     "    if last is None:\n        for ref in admitted:\n",
+     "    if True:\n        for ref in admitted:\n"),
     ("REVIEW F4: the last pass is not handed in", ACTIVITIES,
-     "                                                    last=lanes.last_holds(project.name))\n",
-     "                                                    last=None)\n"),
+     "            lanes.last_holds(project.name), seen.get(\"predictions\"),\n",
+     "            None, seen.get(\"predictions\"),\n"),
     ("REVIEW F4: no record of the last pass is read as nothing held", LANES,
+     "    from beeverforge.runtime.overlap import Hold\n\n    try:\n"
+     "        data = json.loads(_record_path(project).read_text())\n"
      "    except FileNotFoundError:\n        return None\n",
+     "    from beeverforge.runtime.overlap import Hold\n\n    try:\n"
+     "        data = json.loads(_record_path(project).read_text())\n"
      "    except FileNotFoundError:\n        return {}\n"),
     ("a wait is written at every scan", SERIAL_HOLD,
      "                and all(last.facts.get(k, \"\") == facts[k] for k in _THE_WAIT)):\n",
      "                and False):\n"),
     ("a forge's changing answer is a new wait", SERIAL_HOLD,
-     "_THE_WAIT = (\"behind\", \"cause\", \"path\", \"reason\", \"unread\")\n",
-     "_THE_WAIT = (\"behind\", \"cause\", \"path\", \"reason\", \"unread\", \"detail\")\n"),
+     "_THE_WAIT = (\"behind\", \"cause\", \"area\", \"path\", \"reason\", \"unread\", "
+     "\"lane_idle\")\n",
+     "_THE_WAIT = (\"behind\", \"cause\", \"area\", \"path\", \"reason\", \"unread\", "
+     "\"lane_idle\", \"detail\")\n"),
     ("the end of a wait is never written", ACTIVITIES,
-     "            serial_hold.record_lifted(project, ref, tracker=tracker)\n",
-     "            pass\n"),
+     "            if serial_hold.record_lifted(project, ref, tracker=tracker, cause=cause):\n",
+     "            if False:\n"),
 ]

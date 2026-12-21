@@ -43,6 +43,7 @@ from beeverforge.orchestrator.size_rule import read_size_rule, rule_block
 from beeverforge.policy.profiles import ResolvedProfile
 from beeverforge.product.readiness import docs_folders, document_in_the_repository
 from beeverforge.util import yaml_io
+from beeverforge.util.cut import cut_mark
 
 _log = logging.getLogger("beeverforge.orchestrator.context")
 _DEFAULT_TOOLS = ["Read", "Edit", "Write", "Bash", "Grep", "Glob"]
@@ -686,6 +687,18 @@ def review_constraints(manifest: Manifest, repo_path: Path, *,
                 named=_records_named(records))
 
 
+def _cut_said(doc: InlinedDocument) -> InlinedDocument:
+    """`doc` as the reviewer is shown it: one `_MAX_DOC_CHARS` cut ends in a mark saying so (#1298).
+    The builder's brief names a cut document in its notice; a review has none, so a change was
+    checked against 8,000 characters of a longer record as if they were all of it."""
+    if not doc.truncated:
+        return doc
+    mark = cut_mark("this document", doc.chars_on_disk, len(doc.text),
+                    f"The rest binds too: it is in `{doc.path}`, as the base branch has it (the "
+                    f"copy in the change's own tree may be edited by the change).")
+    return doc.model_copy(update={"text": f"{doc.text}\n\n{mark}"})
+
+
 def _fit(documents: list[InlinedDocument], measure: Callable[[list[str]], int],
          budget: int | None | object, unread: list[str] | None = None, *,
          named: list[str] | None = None) -> list[str]:
@@ -694,6 +707,7 @@ def _fit(documents: list[InlinedDocument], measure: Callable[[list[str]], int],
     each already said), included in every trial. A budget turned off keeps every document. A
     document the card cites is always kept, and `named` — the entry that names the documents not
     handed whole — is a last entry the budget never removes."""
+    documents = [_cut_said(d) for d in documents]
     named = list(named or [])
     if budget is _THE_OPERATORS:
         budget = prompt_budget()

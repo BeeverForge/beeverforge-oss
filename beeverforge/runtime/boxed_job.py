@@ -28,9 +28,13 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from beeverforge import former_names, gitcredential, gitowner, gitpin
 from beeverforge.adapters.sandbox.stopping import Stop
+
+if TYPE_CHECKING:
+    from beeverforge.contracts.run import FinishedChange
 
 RESULT_PREFIX = "BEEVERFORGE_RESULT_JSON:"
 _DONE = {"pr_open", "merged", "done", "awaiting_prod_approval"}
@@ -111,10 +115,14 @@ class BoxConfig:
     #: how many times the job already tried a service again by itself; None: nobody does
     #: (`RunJobInput.tried_again`, `activities._the_tries_env`)
     tried_again: int | None = None
+    #: the finished change whose pull request is still to open (`activities._the_finished_env`)
+    finished: FinishedChange | None = None
     #: #1303: the card is built again from the current base, and whether a run or a conflict pass
     #: may ask for that (`activities._the_start_over_env`)
     starts_over: bool = False
     may_start_over: bool = False
+    #: #1324: the job merges in its repository's turn (`activities._the_turn_env`)
+    merges_in_turn: bool = False
 
 
 def materialize_app_key(env: dict[str, str], *, dest_dir: Path) -> str | None:
@@ -213,9 +221,30 @@ def config_from_env(env: dict[str, str]) -> BoxConfig:
         names_tests=env.get("BEEVERFORGE_NAMES_TESTS") == "1",
         starts_over=env.get("BEEVERFORGE_STARTS_OVER") == "1",
         may_start_over=env.get("BEEVERFORGE_MAY_START_OVER") == "1",
+        merges_in_turn=env.get("BEEVERFORGE_MERGES_IN_TURN") == "1",
         tried_again=(_a_count(env["BEEVERFORGE_TRIED_AGAIN"])
                      if env.get("BEEVERFORGE_TRIED_AGAIN") else None),
+        finished=_finished(env.get("BEEVERFORGE_FINISHED")),
     )
+
+
+def _finished(raw: str | None) -> FinishedChange | None:
+    """The finished change the worker left this box to open a pull request for (#952) — None when
+    it sent none, or one that does not read, said in the log: the box then builds, as it did."""
+    import logging
+
+    from beeverforge.contracts.run import FinishedChange
+    from beeverforge.observability import logs
+
+    if not raw:
+        return None
+    try:
+        return FinishedChange.model_validate_json(raw)
+    except ValueError as exc:
+        logs.announce(logging.getLogger(__name__),
+                      "BEEVERFORGE_WARN: could not read the change left to open "
+                      f"({str(exc)[:120]}) — building it again", logging.WARNING)
+        return None
 
 
 def _said(raw: str | None) -> list:
@@ -351,7 +380,9 @@ def run_boxed(cfg: BoxConfig, *, workdir: Path, token: str | None) -> object:
                         **({"another_pass": cfg.another_pass} if cfg.another_pass else {}),
                         **({"said_since": cfg.said_since} if cfg.said_since else {}),
                         **({} if cfg.tried_again is None else {"tried_again": cfg.tried_again}),
+                        **({"finished": cfg.finished} if cfg.finished else {}),
                         starts_over=cfg.starts_over, may_start_over=cfg.may_start_over,
+                        merges_in_turn=cfg.merges_in_turn,
                         names_tests=cfg.names_tests)
     # Stamp WHICH A/B ARM this run was in (ADR-0017's gate). Stamped here rather than inside the
     # runner because `run()` returns from a dozen paths; one place at the boundary can't be
@@ -463,7 +494,9 @@ def run_conflict_pass(cfg: BoxConfig, *, workdir: Path, token: str | None):
         stop=Stop(), **_of_the_change(cfg),
     ).settle_a_conflict(cfg.issue, os.environ.get("BEEVERFORGE_PR", ""),
                         auto=os.environ.get("BEEVERFORGE_CONFLICT") == "auto",
-                        decided_from=decided, may_start_over=cfg.may_start_over)
+                        decided_from=decided, may_start_over=cfg.may_start_over,
+                        in_turn=cfg.merges_in_turn,
+                        unread=os.environ.get("BEEVERFORGE_UNREAD") == "1")
 
 
 def run_review_pass(cfg: BoxConfig, *, workdir: Path, token: str | None):

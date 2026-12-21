@@ -302,6 +302,11 @@ class DeliveredDocument(BaseModel):
 #: one spelling.
 FROM_THE_FORGE = "worktree-only"
 
+#: The handle a resume carries when the park it resumes was written before a finished change was
+#: recorded (#574): a park whose gates failed after a rebase and that names only its pull request.
+#: Truthy, so the run restores the branch; it is never handed to an agent as a session handle.
+OLD_RED_REBASE_PARK = "old-red-rebase-park"
+
 
 #: How much of a criterion's text a result keeps beside its proof — enough to match the review's
 #: check to it (`review/plan.py::checks_by_criterion` reads the first 120 characters).
@@ -624,6 +629,10 @@ class RunResult(BaseModel):
     # forever. False when the machine already merged (CI green / no required checks) or on
     # the human-review path.
     auto_merge: bool = False
+    #: THE COMMIT THE JOB'S OWN MERGE WAS CHECKED AT, when the forge cannot hold an armed merge
+    #: to it and the merge watch must land that commit itself (#1303). "" on a result from before
+    #: it, or on a forge that arms the merge directly, which replays as it ran.
+    merge_head: str = ""
     #: THE FORGE REFUSED THIS MERGE, and the pull request is still open (ADR-0049 D4). Set in the
     #: one place the refusal happens — a person answered the merge gate and the forge said no —
     #: and read in one place: the resume path, which re-enters the MERGE rather than the agent
@@ -668,6 +677,10 @@ class RunResult(BaseModel):
     #: run found it open and handed it back without a gate or a review (`_already_delivered`), so
     #: `decision_inputs` answers nothing and nothing may merge on it by itself.
     no_decision: bool = False
+    #: THIS CHANGE MERGES IN ITS TURN (#1324): the project runs more than one card, so the run left
+    #: the rebase and the merge to the job, which does them when its repository's turn is its own.
+    #: False for a lane of one, whose run merges by itself, and for a run not told to wait.
+    merges_in_turn: bool = False
     # the manifest's declared environments (e.g. ["staging","prod"]) — lets the workflow
     # decide POST-PR promotion from the project's CONFIG, not a start-time flag (A2)
     environments: list[str] = Field(default_factory=list)
@@ -750,6 +763,9 @@ class RunResult(BaseModel):
     #: history, or from a box image older than the worker, parses and is answered as it always
     #: was. `[]` is a box that reached no outcome (a re-review with no reviewer to run).
     handed_back: list[HandedBack] | None = None
+    #: THE CHANGE WAS READY AND ITS PULL REQUEST COULD NOT BE OPENED (#952): what the Resume of
+    #: this park opens, with no agent pass, gate or review run again. None on every other end.
+    finished: FinishedChange | None = None
 
     def decision_inputs(self) -> dict:
         """WHAT THE MERGE DECISION READ of this attempt, besides its verdict and what the change is
@@ -799,3 +815,27 @@ class RunResult(BaseModel):
         """
         blocking = [v for v in self.validations if not v.advisory]
         return bool(blocking) and all(v.passed for v in blocking)
+
+
+class FinishedChange(BaseModel):
+    """A change that was committed, validated, reviewed and pushed, and whose pull request the
+    forge did not open (#952). It travels from the attempt that built it to the one that resumes
+    the job, which opens it only if the branch and the card are still what was reviewed
+    (`JobRunner._still_as_reviewed`)."""
+
+    #: the commit that was reviewed, which is the tip of the job's branch
+    head: str
+    #: the card as that attempt read it (`endings.digest`)
+    card: str
+    #: the pull request's text, written by the attempt that spent the money it states
+    body: str
+    #: what the ticket had been charged through the attempt that made this change, for the pull
+    #: request's `Cost:` line: `result` holds that attempt's own rows and total (each attempt
+    #: reports only its own spend). None on one made before this field, whose body or result
+    #: answers instead.
+    spent_usd: float | None = None
+    #: what that attempt found, as the merge decision reads it: the gates without their logs
+    result: RunResult
+
+
+RunResult.model_rebuild()

@@ -34,8 +34,8 @@ MUTATIONS = [
     ("the approved merge stays on the person's path, so the watch asks them for it again",
      WORKFLOW,
      "                    result.auto_merge = True\n"
-     "                    self._merge_wait = {\"pr_url\": pr_url, \"auto\": True,\n",
-     "                    self._merge_wait = {\"pr_url\": pr_url, \"auto\": True,\n"),
+     "                    if gate.get(\"head\"):\n",
+     "                    if gate.get(\"head\"):\n"),
 
     # ── claim 2: the self-merge ───────────────────────────────────────────────────────────────
     ("THE DEFECT ON THE SELF-MERGE: an accepted self-merge is claimed without reading it back",
