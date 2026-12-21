@@ -255,9 +255,10 @@ change them: hold them no higher than you hold the card's body.
 the core knows it), `conversation` (the conversation the request came from) and `at` (when the
 record was made, ISO-8601 UTC). Editing the card's front matter or body in the tracker never
 changes this record. A card with no record — one opened by hand, or before this record existed —
-answers `recorded: false` with `requester`, `conversation` and `at` null, saying that it has
-none; that is not the same as nobody having asked. The read is the floor's, needs no admin, and a
-record that cannot be read answers 503 instead of looking like an empty one.
+answers `recorded: false` with `requester`, `conversation` and `at` null; the action's message
+says the core did not open it, or opened it before the record existed. That is not the same as
+nobody having asked. The read is the floor's, needs no admin, and a record that cannot be read
+answers 503 instead of looking like an empty one.
 
 **The words the server owns.** Read `GET /api/v1/vocabulary` instead of keeping a list of your
 own: `brand`; the `stations` of the line in order, `two_stage_only` for the one a single-agent

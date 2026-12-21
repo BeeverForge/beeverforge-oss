@@ -27,8 +27,28 @@ MUTATIONS = [
     ("the comparison against the signed-in identity is removed", CATALOG,
      "    if record.requester == subject.id:\n",
      "    if False:\n"),
+    ("the four-eyes refusal logs no warning line", CATALOG,
+     "        log.warning(\"BEEVERFORGE_FOUR_EYES_REFUSED project=%s card=%s requester=%s "
+     "approver=%s\",\n",
+     "        log.debug(\"BEEVERFORGE_FOUR_EYES_REFUSED project=%s card=%s requester=%s "
+     "approver=%s\",\n"),
     ("a card with no comparable requester is not refused saying so", CATALOG,
      "    if record is None or not record.requester:\n",
+     "    if False:\n"),
+    ("a record naming nobody is not refused as unknown", CATALOG,
+     "    if record is None or not record.requester:\n",
+     "    if record is None:\n"),
+    ("an unreadable requester record is not refused as unavailable", CATALOG,
+     "        return refused(\n"
+     "            UNAVAILABLE,\n"
+     "            f\"four eyes are required on production, and the requester record of #{ref} "
+     "could not \"\n",
+     "        return refused(\n"
+     "            DENIED,\n"
+     "            f\"four eyes are required on production, and the requester record of #{ref} "
+     "could not \"\n"),
+    ("an approval by nobody signed in is not refused while four eyes is on", CATALOG,
+     "    if subject is None or not getattr(subject, \"known\", False):\n",
      "    if False:\n"),
     ("the four-eyes check reads the card's text instead of the record", CATALOG,
      "        record = requester_record.read(project, ref)\n",

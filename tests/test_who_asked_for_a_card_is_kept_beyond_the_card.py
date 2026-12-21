@@ -145,6 +145,34 @@ def test_a_card_of_a_requirements_breakdown_records_who_asked(product_shape, mon
     assert (found.requester, found.conversation) == (ANA, ANAS)
 
 
+@pytest.mark.parametrize(("asked_by", "staged", "actor", "expected"), [
+    (ANA, "bruno-staged", "carla-actor", ANA),
+    ("unrecorded", "bruno-staged", "carla-actor", "bruno-staged"),
+    ("", "", "carla-actor", "carla-actor"),
+])
+def test_a_breakdown_card_prefers_the_requirements_requester_then_the_staged_one_then_the_actor(
+        product_shape, monkeypatch, asked_by, staged, actor, expected):
+    from beeverforge.product.corpus import Requirement
+    from beeverforge.product.module import _Filing
+    from beeverforge.product.role import IssueDraft
+    from tests.test_a_front_runs_only_in_its_repository import _OnePlace, _owner_module
+
+    tracker = _OnePlace()
+    mod = _owner_module(product_shape, tracker, monkeypatch)
+    requirement = Requirement(number=4, slug="filtro", path="0004-filtro.md", title="Filtro",
+                              status="accepted", asked_by=asked_by)
+    draft = IssueDraft(title="the filter", objective="filter the list", cites=4)
+
+    result = mod._file_one(draft, requirement, tracker, None,
+                           filing=_Filing(by=actor, requester=staged, conversation=ANAS))
+
+    assert result is not None and result.ok, result
+    from beeverforge import requester_record
+
+    found = requester_record.read(mod.project, result.ref)
+    assert found is not None and found.requester == expected
+
+
 # ── the card's text cannot change it ────────────────────────────────────────────────────────────
 
 def test_editing_the_cards_front_matter_and_body_leaves_the_record_as_it_was(project, tmp_path):
@@ -181,6 +209,32 @@ def test_a_card_opened_by_hand_answers_that_it_has_no_record(project):
     assert out.data["requester"] is None and out.data["conversation"] is None
     assert out.data["at"] is None
     assert "no record" in out.message.lower()
+
+
+@pytest.mark.parametrize("damage", ["malformed", "directory", "dangling"])
+def test_a_damaged_store_is_unreadable_and_answers_503(project, monkeypatch, damage):
+    from beeverforge import requester_record
+
+    path = requester_record.store_path(project)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if damage == "malformed":
+        path.write_text("{not json", encoding="utf-8")
+    elif damage == "directory":
+        path.mkdir()
+    else:
+        path.symlink_to(path.with_name("lost.json"))
+
+    with pytest.raises(requester_record.Unreadable):
+        requester_record.read(project, "7")
+
+    out = _act("card_requester", project=project.name, issue="7")
+    assert not out.ok and out.code == actions.UNAVAILABLE, out
+    assert out.data["reason"] == "unavailable"
+    assert "could not be read" in out.message.lower()
+
+    got = _client(monkeypatch).get(f"/api/v1/card/{ROOM}/7/requester")
+    assert got.status_code == 503, got.text
+    assert "could not be read" in got.json()["detail"]
 
 
 # ── through the typed /api/v1 read route too ────────────────────────────────────────────────────

@@ -151,6 +151,7 @@ async def test_the_requester_is_refused_by_name_with_a_code_and_a_reason_and_aud
     assert ANA in out.message and "#7" in out.message, out.message
     assert "four eyes" in out.message.lower(), out.message
     assert sent == []
+    assert "BEEVERFORGE_FOUR_EYES_REFUSED" in caplog.text, caplog.text
     assert "action=approve_prod" in caplog.text and "ok=False" in caplog.text, caplog.text
     assert f"by={ANA}" in caplog.text, caplog.text
 
@@ -188,6 +189,54 @@ async def test_a_card_with_no_record_is_refused_saying_it_cannot_tell(signals, m
 
     assert out.code == actions.DENIED and out.data["reason"] == "requester_unknown", out
     assert "#7" in out.message and "no recorded requester" in out.message.lower(), out.message
+    assert sent == []
+
+
+async def test_a_record_that_names_nobody_is_refused_saying_so(signals, monkeypatch):
+    project, sent = signals
+    _record(project, "7", "")
+    _on(monkeypatch)
+
+    out = await _approve(_person(ANA))
+
+    assert out.code == actions.DENIED and out.data["reason"] == "requester_unknown", out
+    assert "no recorded requester" in out.message.lower(), out.message
+    assert sent == []
+
+
+@pytest.mark.parametrize("damage", ["malformed", "directory"])
+async def test_an_unreadable_record_is_refused_as_unavailable(signals, monkeypatch, damage):
+    from beeverforge import requester_record
+
+    project, sent = signals
+    path = requester_record.store_path(project)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if damage == "malformed":
+        path.write_text("{not json", encoding="utf-8")
+    else:
+        path.mkdir()
+    _on(monkeypatch)
+
+    out = await _approve(_person(ANA))
+
+    assert out.code == actions.UNAVAILABLE and out.data["reason"] == "requester_unknown", out
+    assert "could not be read" in out.message.lower(), out.message
+    assert sent == []
+
+
+async def test_an_approval_by_nobody_signed_in_is_refused_while_four_eyes_is_on(
+        signals, monkeypatch):
+    project, sent = signals
+    _record(project, "7", ANA)
+    _on(monkeypatch)
+    monkeypatch.setattr("beeverforge.approvals.verify_approver",
+                        lambda login, password, allowed: login in allowed and password == "pw")
+    nobody = Actor(id="", display="panel", via="panel", admin=True)
+
+    out = await _approve(nobody, approver=ANA, password="pw")
+
+    assert out.code == actions.DENIED and out.data["reason"] == "four_eyes", out
+    assert "sign in" in out.message.lower(), out.message
     assert sent == []
 
 

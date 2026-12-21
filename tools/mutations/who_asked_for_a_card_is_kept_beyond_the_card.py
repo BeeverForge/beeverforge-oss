@@ -33,6 +33,12 @@ MUTATIONS = [
      "requester=who,\n"
      "                                       conversation=filing.conversation)\n",
      "        _ = filing.by\n"),
+    ("a breakdown card takes the staged requester before the requirement's own", MODULE,
+     "        who = (requester_identity(getattr(requirement, \"asked_by\", \"\") or \"\")\n"
+     "               or filing.requester or filing.by)\n",
+     "        who = (filing.requester\n"
+     "               or requester_identity(getattr(requirement, \"asked_by\", \"\") or \"\")\n"
+     "               or filing.by)\n"),
     ("card_create opens without a requester record", CATALOG,
      "    from beeverforge import requester_record\n\n"
      "    requester_record.record_opened(proj, ref, requester=by.id,\n"
@@ -44,6 +50,15 @@ MUTATIONS = [
     ("the record is built but never written to the store", RECORD,
      "            replace_atomically(path, _written(entries))\n",
      "            pass\n"),
+    ("a store path that is not a regular file is read as an empty store", RECORD,
+     "    try:\n"
+     "        raw = json.loads(path.read_text(encoding=\"utf-8\"))\n"
+     "    except FileNotFoundError:\n",
+     "    if not path.is_file():\n"
+     "        return {}\n"
+     "    try:\n"
+     "        raw = json.loads(path.read_text(encoding=\"utf-8\"))\n"
+     "    except FileNotFoundError:\n"),
     ("reading a record always answers none", RECORD,
      "    return _load(store_path(project)).get(ref)\n",
      "    return None\n"),

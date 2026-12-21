@@ -70,12 +70,15 @@ def _now() -> str:
 
 
 def _load(path: Path) -> dict[str, Record]:
-    """Every valid record in `path`, by canonical card ref. A missing file is an empty store."""
-    if not path.is_file():
-        return {}
+    """Every valid record in `path`, by canonical card ref. A missing file is an empty store; a
+    path that exists and is not a readable regular file — a directory, a dangling link, an
+    unreadable file — is damaged, never empty."""
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
+        if path.is_symlink():
+            raise Unreadable(f"the requester record store at {path} is a dangling symbolic "
+                             f"link") from None
         return {}
     except (OSError, ValueError, UnicodeDecodeError) as exc:
         raise Unreadable(f"the requester record store at {path} could not be read "
