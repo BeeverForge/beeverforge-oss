@@ -2577,7 +2577,9 @@ async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
 
         try:
             _, _, forge = await asyncio.to_thread(_forge_and_manifest, found.name)
-        except Exception:  # noqa: BLE001 — no forge to read a signature from here
+        except Exception as exc:  # noqa: BLE001 — no forge to read a signature from here
+            log.warning("could not build the forge of %s to check its merge signature (%s)",
+                        found.name, str(exc)[:160])
             forge = None
         if forge is not None and not merge_pr_names_the_commit(forge):
             return None, refused(
