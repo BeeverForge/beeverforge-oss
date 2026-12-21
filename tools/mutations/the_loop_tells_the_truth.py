@@ -56,9 +56,9 @@ MUTATIONS = [
      '            return "refused"', SLICE),
 
     ("a landed merge answers a sentence, so every successful merge reads as a refusal", ACT,
-     '            forge.merge_pr(pr=inp.pr_url, **({"head": inp.head} if inp.head else {}))\n'
+     '            merge_pr_at(forge, pr=inp.pr_url, head=inp.head)\n'
      '            return ""',
-     '            forge.merge_pr(pr=inp.pr_url, **({"head": inp.head} if inp.head else {}))\n'
+     '            merge_pr_at(forge, pr=inp.pr_url, head=inp.head)\n'
      '            return "merged"', SLICE),
 
     ("today's wording is replaced rather than kept as the fallback, so a hosted deployment loses "

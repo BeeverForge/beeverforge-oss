@@ -63,6 +63,12 @@ async def env():
         yield started
 
 
+@activity.defn(name="merge_cannot_be_pinned")
+async def _pinnable_merge(inp) -> str:
+    """The watch's question: this forge can pin a merge, so it has nothing to hold on."""
+    return ""
+
+
 # ── GitHub: the command line of the merge ───────────────────────────────────────────────────────
 
 def _github(monkeypatch, *, armed: bool = True) -> list[list[str]]:
@@ -608,8 +614,8 @@ class _Forge:
     def __init__(self) -> None:
         self.asked: list[dict] = []
 
-    def merge_pr(self, *, pr, repo="", **more):
-        self.asked.append({"pr": pr, **more})
+    def merge_pr(self, *, pr, repo="", head=""):
+        self.asked.append({"pr": pr, **({"head": head} if head else {})})
 
 
 async def _merge_activity(monkeypatch, **input_more) -> list[dict]:
@@ -813,7 +819,7 @@ async def test_a_refused_pinned_self_heal_holds_instead_of_polling_to_the_deadli
 
     activities = [*loop._mocks(loop._run_job_that_opens_a_pull_request_nobody_verified(
                       auto_merge=True, merge_head=HEAD)), status, read, mergeable, force, head,
-                  describe, *loop._quiet_notifiers()]
+                  describe, _pinnable_merge, *loop._quiet_notifiers()]
     async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=activities):
         h = await env.client.start_workflow(
             JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
@@ -869,7 +875,7 @@ async def test_a_passing_error_on_the_pinned_self_heal_is_tried_again_and_lands(
 
     activities = [*loop._mocks(loop._run_job_that_opens_a_pull_request_nobody_verified(
                       auto_merge=True, merge_head=HEAD)), status, read, mergeable, force, head,
-                  describe, *loop._quiet_notifiers()]
+                  describe, _pinnable_merge, *loop._quiet_notifiers()]
     async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=activities):
         h = await env.client.start_workflow(
             JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
@@ -931,7 +937,7 @@ async def test_a_resumed_hold_after_a_refused_pinned_self_heal_returns_to_the_me
         return True
 
     activities = [*loop._mocks(run), status, read, mergeable, force, head, describe,
-                  *loop._quiet_notifiers()]
+                  _pinnable_merge, *loop._quiet_notifiers()]
     async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=activities):
         h = await env.client.start_workflow(
             JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
@@ -983,7 +989,7 @@ async def test_a_pinned_self_heal_refused_because_the_pull_request_already_merge
 
     activities = [*loop._mocks(loop._run_job_that_opens_a_pull_request_nobody_verified(
                       auto_merge=True, merge_head=HEAD)), status, read, mergeable, force, head,
-                  describe, *loop._quiet_notifiers()]
+                  describe, _pinnable_merge, *loop._quiet_notifiers()]
     async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=activities):
         h = await env.client.start_workflow(
             JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
@@ -1110,7 +1116,7 @@ async def test_the_self_heal_pins_the_head_the_factory_updated_with_the_branch_a
 
     activities = [*loop._mocks(loop._run_job_that_opens_a_pull_request_nobody_verified(
                       auto_merge=True, merge_head=HEAD)), status, read, mergeable, update, force,
-                  head, describe, *loop._quiet_notifiers()]
+                  head, describe, _pinnable_merge, *loop._quiet_notifiers()]
     async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=activities):
         h = await env.client.start_workflow(
             JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
@@ -1171,7 +1177,7 @@ async def test_the_self_heal_pins_the_head_a_person_s_adjust_pushed_and_refuses_
 
     activities = [*loop._mocks(loop._run_job_that_opens_a_pull_request_nobody_verified(
                       auto_merge=True, merge_head=HEAD)), status, read, mergeable, adjust,
-                  adjusted, force, head, describe, *loop._quiet_notifiers()]
+                  adjusted, force, head, describe, _pinnable_merge, *loop._quiet_notifiers()]
     async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=activities):
         h = await env.client.start_workflow(
             JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
@@ -1239,7 +1245,7 @@ async def test_the_self_heal_pins_the_head_a_ci_repair_pushed_and_refuses_a_late
     mocks = [m for m in loop._mocks(loop._run_job_that_opens_a_pull_request_nobody_verified(
                  auto_merge=True, merge_head=HEAD)) if m is not loop._repair_stops]
     activities = [*mocks, status, read, repair, mergeable, force, head, describe,
-                  *loop._quiet_notifiers()]
+                  _pinnable_merge, *loop._quiet_notifiers()]
     async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=activities):
         h = await env.client.start_workflow(
             JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
@@ -1302,3 +1308,280 @@ async def test_the_self_heal_follows_the_next_clean_read_when_an_older_pass_name
 
     assert got.state is JobState.MERGED
     assert [ask.head for ask in forced] == [later]
+
+
+# ── finding: a forge that cannot pin a merge, and the history before the commit was named ───────
+
+async def test_a_forge_that_cannot_pin_a_merge_is_held_and_told_so_instead_of_polling(env, monkeypatch):
+    """A forge without `pinned_merge` never merges and is never left polling in silence: the watch
+    holds naming the capability's own sentence, and does not read the head after the refusal."""
+    from beeverforge.contracts.forge_capabilities import cannot
+    from beeverforge.runtime.temporal import activities as acts
+    from tests import test_a_named_check_on_the_head_settles_not_verified_in_the_merge_loop as loop
+
+    class Forge:
+        display_name = "Acme Forge"
+        capabilities = frozenset({"changed_files"})
+
+        def merge_pr(self, *, pr, repo="", head=""):
+            raise AssertionError("a merge was attempted on a forge that cannot pin one")
+
+    fake = Forge()
+    monkeypatch.setattr(acts, "ProjectRegistry", lambda: SimpleNamespace(get=lambda n: n))
+    monkeypatch.setattr(acts, "_forge_for", lambda _project: fake)
+
+    forced: list[MergeCheckInput] = []
+    heads: list[str] = []
+    statuses: list[str] = []
+
+    @activity.defn(name="check_pr_status")
+    async def status(inp) -> str:
+        statuses.append("status")
+        return "open"
+
+    @activity.defn(name="read_ci_checks")
+    async def read(inp) -> CiDecision:
+        return CiDecision(verdict="success")
+
+    @activity.defn(name="pr_mergeable_state")
+    async def mergeable(inp) -> str:
+        return f"clean@{HEAD}"
+
+    @activity.defn(name="force_merge_pr")
+    async def force(inp: MergeCheckInput) -> bool:
+        forced.append(inp)
+        return False
+
+    @activity.defn(name="pr_head_sha")
+    async def head(inp) -> str:
+        heads.append("head")
+        return "d" * 40
+
+    @activity.defn(name="refresh_pr_description")
+    async def describe(inp) -> bool:
+        return True
+
+    activities = [*loop._mocks(loop._run_job_that_opens_a_pull_request_nobody_verified(
+                      auto_merge=True, merge_head=HEAD)), status, read, mergeable, force, head,
+                  describe, acts.merge_cannot_be_pinned, *loop._quiet_notifiers()]
+    async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=activities):
+        h = await env.client.start_workflow(
+            JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
+                                       merge_deadline_days=14),
+            id=f"wf-{uuid.uuid4()}", task_queue=TQ)
+        got = await h.result()
+
+    assert got.state is JobState.ON_HOLD
+    assert cannot(fake, "pinned_merge") in (got.note or ""), got.note
+    assert "nothing was merged" in (got.note or "")
+    assert len(forced) == 1, "the unpinnable forge was retried instead of held"
+    assert heads == [], "the head was read after a refusal no pin could explain"
+    assert got.merge_refused is True and got.branch == "beeverforge/9"
+
+
+def _patched_as(monkeypatch, marker: str, answer: bool):
+    from temporalio import workflow as tw
+
+    real = tw.patched
+    monkeypatch.setattr(tw, "patched", lambda name: answer if name == marker else real(name))
+
+
+async def test_a_history_with_a_pushed_repair_and_nothing_ran_replays_deterministically(env, monkeypatch):
+    """A history recorded before the commit was named carries a repair pass's head and `none`
+    checks: it replays without opening the self-heal that `merge_head` would open today."""
+    from temporalio.contrib.pydantic import pydantic_data_converter
+    from temporalio.worker import Replayer
+
+    from beeverforge.runtime.temporal import workflow as wfmod
+    from tests import test_a_named_check_on_the_head_settles_not_verified_in_the_merge_loop as loop
+
+    marker = wfmod._A_MERGE_NAMES_THE_COMMIT
+    forced: list[MergeCheckInput] = []
+    pushed = "e" * 40
+    decisions = [CiDecision(verdict="failure", action=REPAIR),
+                 CiDecision(verdict="none", action=WAIT)]
+    reads = [0]
+
+    @activity.defn(name="check_pr_status")
+    async def status(inp) -> str:
+        return "merged" if forced else "open"
+
+    @activity.defn(name="read_ci_checks")
+    async def read(inp) -> CiDecision:
+        picks = min(reads[0], len(decisions) - 1)
+        reads[0] += 1
+        return decisions[picks]
+
+    @activity.defn(name="repair_ci")
+    async def repair(inp: CiRepairInput) -> RunResult:
+        return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=inp.pr_url,
+                         code_changed=True,
+                         agent_passes=[PassAccount(kind="CI repair", words="fixed", head=pushed)])
+
+    @activity.defn(name="pr_mergeable_state")
+    async def mergeable(inp) -> str:
+        return "clean"
+
+    @activity.defn(name="force_merge_pr")
+    async def force(inp: MergeCheckInput) -> bool:
+        forced.append(inp)
+        return True
+
+    @activity.defn(name="refresh_pr_description")
+    async def describe(inp) -> bool:
+        return True
+
+    mocks = [m for m in loop._mocks(loop._run_job_that_opens_a_pull_request_nobody_verified(
+                 auto_merge=True)) if m is not loop._repair_stops]
+    activities = [*mocks, status, read, repair, mergeable, force, describe,
+                  *loop._quiet_notifiers()]
+    with monkeypatch.context() as m:
+        _patched_as(m, marker, False)
+        async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow],
+                          activities=activities):
+            h = await env.client.start_workflow(
+                JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
+                                           merge_deadline_days=1),
+                id=f"wf-{uuid.uuid4()}", task_queue=TQ)
+            got = await h.result()
+        history = await h.fetch_history()
+    assert got.state != JobState.MERGED and forced == [], "the old arm merged a head it did not name"
+    await Replayer(workflows=[JobWorkflow],
+                   data_converter=pydantic_data_converter).replay_workflow(history)
+    with monkeypatch.context() as m:
+        _patched_as(m, marker, True)
+        with pytest.raises(Exception) as caught:
+            await Replayer(workflows=[JobWorkflow],
+                           data_converter=pydantic_data_converter).replay_workflow(history)
+        assert "determinis" in str(caught.value).lower() or "TMPRL1100" in str(caught.value), (
+            f"the ungated replay failed for another reason: {caught.value!r}")
+
+
+async def test_a_history_of_a_refused_self_heal_replays_before_the_commit_was_named(env, monkeypatch):
+    """A history recorded before the commit was named, with a repair pass's head and a refused
+    self-heal, carries neither `check_pr_status` nor `pr_head_sha` after the refusal; it replays."""
+    from temporalio.contrib.pydantic import pydantic_data_converter
+    from temporalio.worker import Replayer
+
+    from beeverforge.runtime.temporal import workflow as wfmod
+    from tests import test_a_named_check_on_the_head_settles_not_verified_in_the_merge_loop as loop
+
+    marker = wfmod._A_MERGE_NAMES_THE_COMMIT
+    forced: list[MergeCheckInput] = []
+    pushed = "f" * 40
+    heads: list[str] = []
+    decisions = [CiDecision(verdict="failure", action=REPAIR), CiDecision(verdict="success")]
+    reads = [0]
+
+    @activity.defn(name="check_pr_status")
+    async def status(inp) -> str:
+        return "merged" if len(forced) > 1 else "open"
+
+    @activity.defn(name="read_ci_checks")
+    async def read(inp) -> CiDecision:
+        picks = min(reads[0], len(decisions) - 1)
+        reads[0] += 1
+        return decisions[picks]
+
+    @activity.defn(name="repair_ci")
+    async def repair(inp: CiRepairInput) -> RunResult:
+        return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=inp.pr_url,
+                         code_changed=True,
+                         agent_passes=[PassAccount(kind="CI repair", words="fixed", head=pushed)])
+
+    @activity.defn(name="pr_mergeable_state")
+    async def mergeable(inp) -> str:
+        return "clean"
+
+    @activity.defn(name="pr_head_sha")
+    async def head(inp) -> str:
+        heads.append("head")
+        return pushed
+
+    @activity.defn(name="force_merge_pr")
+    async def force(inp: MergeCheckInput) -> bool:
+        forced.append(inp)
+        return len(forced) > 1
+
+    @activity.defn(name="refresh_pr_description")
+    async def describe(inp) -> bool:
+        return True
+
+    mocks = [m for m in loop._mocks(loop._run_job_that_opens_a_pull_request_nobody_verified(
+                 auto_merge=True)) if m is not loop._repair_stops]
+    activities = [*mocks, status, read, repair, mergeable, force, head, describe,
+                  _pinnable_merge, *loop._quiet_notifiers()]
+    with monkeypatch.context() as m:
+        _patched_as(m, marker, False)
+        async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow],
+                          activities=activities):
+            h = await env.client.start_workflow(
+                JobWorkflow.run, JobParams(project="p", issue="9", promote=False,
+                                           merge_deadline_days=1),
+                id=f"wf-{uuid.uuid4()}", task_queue=TQ)
+            got = await h.result()
+        history = await h.fetch_history()
+    assert got.state == JobState.MERGED and heads == [], (
+        "the old arm read the pull request's head after the refusal")
+    await Replayer(workflows=[JobWorkflow],
+                   data_converter=pydantic_data_converter).replay_workflow(history)
+    with monkeypatch.context() as m:
+        _patched_as(m, marker, True)
+        with pytest.raises(Exception) as caught:
+            await Replayer(workflows=[JobWorkflow],
+                           data_converter=pydantic_data_converter).replay_workflow(history)
+        assert "determinis" in str(caught.value).lower() or "TMPRL1100" in str(caught.value), (
+            f"the ungated replay failed for another reason: {caught.value!r}")
+
+
+async def test_a_forge_that_cannot_take_a_commit_is_refused_before_the_gate_is_answered(monkeypatch):
+    from beeverforge.actions import catalog
+    from beeverforge.actions.base import CONFLICT, FLOOR, Actor
+
+    class Legacy:
+        def merge_pr(self, *, pr, repo=""):
+            raise AssertionError("a merge was attempted on a row that takes no commit")
+
+    async def never_connected():
+        raise AssertionError("a legacy forge reached the engine")
+
+    monkeypatch.setattr(catalog, "_project", lambda name: (SimpleNamespace(name="p"), None))
+    monkeypatch.setattr(catalog, "_forge_and_manifest",
+                        lambda name: (None, None, Legacy()))
+    monkeypatch.setattr(catalog, "_connected", never_connected)
+    by = Actor(id="techlead", display="the Tech Lead", via="techlead", admin=True,
+               scopes=frozenset({FLOOR}))
+
+    out = await catalog._merge(project="p", issue="12", by=by, head=HEAD)
+
+    assert out.ok is False and out.code == CONFLICT
+    assert "takes no `head` keyword" in out.message and "nothing was merged" in out.message
+    assert "TypeError" not in out.message
+
+
+async def test_the_merge_activity_refuses_a_forge_that_takes_no_commit_by_name(monkeypatch):
+    from beeverforge.runtime.temporal import activities
+
+    class Legacy:
+        def merge_pr(self, *, pr, repo=""):
+            raise AssertionError("a merge was attempted on a row that takes no commit")
+
+    monkeypatch.setattr(activities, "_forge_for", lambda project: Legacy())
+    monkeypatch.setattr(activities, "ProjectRegistry", lambda: SimpleNamespace(get=lambda n: n))
+    ask = MergeCheckInput(project="p", pr_url="https://forge.example/pr/7", head=HEAD)
+
+    said = await activities.merge_pr_saying_why(ask)
+
+    assert "takes no `head` keyword" in said and "nothing was merged" in said
+    assert "TypeError" not in said
+    assert await activities.merge_pr_now(ask) is False
+
+
+def test_every_shipped_forge_merge_pr_takes_a_head():
+    from beeverforge.adapters.forge.azure_devops import AzureReposForge
+    from beeverforge.adapters.forge.base import merge_pr_names_the_commit
+
+    assert merge_pr_names_the_commit(GitHubForge("acme/app", token="t"))
+    assert merge_pr_names_the_commit(LocalForge("shop", "/tmp/shop"))
+    assert merge_pr_names_the_commit(
+        AzureReposForge("api", organization="acme", project="Desk", token="t"))

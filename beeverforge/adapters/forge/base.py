@@ -853,6 +853,13 @@ def head_check_of(forge: object, pr: str, check: str, head: str = "") -> str:
     return said if said in HEAD_CHECK_STATES else "unreadable"
 
 
+def can_pin_a_merge(forge: object) -> bool:
+    """Whether `forge` offers the one act `force_merge_at` pins with, declared as `pinned_merge`
+    (or read off the methods of a row that declares nothing). The merge watch asks this before it
+    stops at a pull request a forge cannot merge at a named commit."""
+    return asked(forge, "force_merge_pinned") is not None
+
+
 def force_merge_at(forge: object, pr: str, head: str) -> None:
     """Merge `pr` NOW, past its gates, ONLY IF its head is still `head` (#1200): the merge a named
     check settled, pinned to the commit that check passed on. A push that lands between the read
@@ -868,6 +875,45 @@ def force_merge_at(forge: object, pr: str, head: str) -> None:
         raise RuntimeError(f"{pr} is not merged: the merge cannot be pinned to its head commit, "
                            f"because {cannot(forge, 'pinned_merge')}")
     pinned(pr=pr, head=head)
+
+
+class CannotNameTheCommit(RuntimeError):
+    """A forge whose `merge_pr` predates the `head` keyword asked to merge one specific commit.
+    Its old signature would accept the call only as a raw `TypeError`; this names what is missing
+    and what happens instead, and says nothing was merged."""
+
+
+def merge_pr_names_the_commit(forge: object) -> bool:
+    """Whether `forge.merge_pr` declares `head` by name — the way the shipped rows do. Read from
+    the signature, never by trying and catching (`says_delivered` is the same rule): `**kwargs` is
+    not a declaration, because a row that swallows the keyword would merge unpinned; a callable
+    whose signature cannot be read is taken to support it, and a test double is not a declaration.
+    """
+    import inspect
+
+    method = getattr(forge, "merge_pr", None)
+    try:
+        declared = inspect.signature(method).parameters.get("head")
+    except (TypeError, ValueError):
+        return True
+    return declared is not None and declared.kind in (
+        inspect.Parameter.KEYWORD_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+
+
+def merge_pr_at(forge: object, *, pr: str, head: str = "") -> None:
+    """`forge.merge_pr`, naming `head` when there is one: an add-on row written before the keyword
+    is refused BY NAME rather than raising Python's `TypeError` in front of a person, and nothing
+    is merged there. With no head it calls the row exactly as every caller did before it existed."""
+    if not head:
+        forge.merge_pr(pr=pr)  # type: ignore[attr-defined]
+        return
+    if not merge_pr_names_the_commit(forge):
+        raise CannotNameTheCommit(
+            f"this deployment's forge cannot merge {pr} at the commit that was checked: its "
+            f"`merge_pr` takes no `head` keyword, so nothing was merged. Omit `head` to merge the "
+            f"branch as it stands, or update the forge add-on's `merge_pr` to take `head` "
+            f"(`beeverforge conformance-adapter` checks it).")
+    forge.merge_pr(pr=pr, head=head)  # type: ignore[attr-defined]
 
 
 @dataclass(frozen=True)

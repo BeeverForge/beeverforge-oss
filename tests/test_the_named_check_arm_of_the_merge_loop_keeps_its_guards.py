@@ -80,12 +80,16 @@ def _watch(*, mstate, ci=GREEN, lands=True, takes_effect=True):
     async def head(inp) -> str:
         return "c" * 40
 
+    @activity.defn(name="merge_cannot_be_pinned")
+    async def can_pin(inp) -> str:
+        return ""
+
     @activity.defn(name="refresh_pr_description")
     async def describe(inp) -> bool:
         seen.append("describe")
         return True
 
-    return seen, [status, read, mergeable, force, head, describe]
+    return seen, [status, read, mergeable, force, head, can_pin, describe]
 
 
 def _start(env, activities, run_job):

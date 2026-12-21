@@ -2567,6 +2567,25 @@ async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
             f"{head!r} is not a commit's full name — a commit is 40 or 64 lowercase hexadecimal "
             f"characters, as `git rev-parse HEAD` prints, and nothing was merged. Leave `head` "
             f"out to merge the branch as it stands.")
+    if head:
+        # AN ADD-ON WHOSE `merge_pr` PREDATES `head`: refused here, before the gate is answered or
+        # a seal is spent, rather than as a raw Python `TypeError` in a parked card (#1303). A
+        # project whose forge cannot be built here leaves the answer to the worker's own refusal.
+        import asyncio
+
+        from beeverforge.adapters.forge.base import merge_pr_names_the_commit
+
+        try:
+            _, _, forge = await asyncio.to_thread(_forge_and_manifest, found.name)
+        except Exception:  # noqa: BLE001 — no forge to read a signature from here
+            forge = None
+        if forge is not None and not merge_pr_names_the_commit(forge):
+            return None, refused(
+                CONFLICT,
+                f"this deployment's forge cannot merge at {head[:12]}: its `merge_pr` takes no "
+                f"`head` keyword, so nothing was merged. Omit `head` to merge the branch as it "
+                f"stands, or update the forge add-on's `merge_pr` to take `head` "
+                f"(`beeverforge conformance-adapter` checks it).")
     client, bad = await _connected()
     if bad:
         return None, bad

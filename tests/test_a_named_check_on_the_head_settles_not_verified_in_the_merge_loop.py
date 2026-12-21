@@ -290,7 +290,7 @@ def _quiet_notifiers():
 
 def _mocks_with_real_ones(run_job=None):
     return _mocks(run_job) + [acts.check_pr_status, acts.read_ci_checks, acts.pr_mergeable_state,
-                       acts.force_merge_pr]
+                       acts.force_merge_pr, acts.merge_cannot_be_pinned]
 
 
 def _frames(*steps):

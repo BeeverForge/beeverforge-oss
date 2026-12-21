@@ -41,8 +41,10 @@ from beeverforge.adapters.board.columns import CANONICAL_COLUMNS
 from beeverforge.adapters.channel.registry import channel_destination
 from beeverforge.adapters.forge.base import (
     RerunRefused,
+    can_pin_a_merge,
     force_merge_at,
     head_sha_of,
+    merge_pr_at,
     rerun_check_of,
 )
 from beeverforge.adapters.sandbox.registry import installed_box_traits, remote_box
@@ -5138,6 +5140,18 @@ async def force_merge_pr(inp: MergeCheckInput) -> bool:
 
 
 @activity.defn
+async def merge_cannot_be_pinned(inp: MergeCheckInput) -> str:
+    """Why the merge watch cannot pin a merge on this project's forge, or `""` when it can.
+
+    `pinned_merge`'s declared `instead` is that the merge the watch would make is not made and the
+    card waits for a person; the watch holds with this sentence rather than calling a forge that
+    would refuse for ever or polling to the merge deadline in silence (#1303). Read-only, worker
+    (registry + forge credential)."""
+    forge = _forge_for(ProjectRegistry().get(inp.project))
+    return "" if can_pin_a_merge(forge) else cannot(forge, "pinned_merge")
+
+
+@activity.defn
 async def merge_pr_now(inp: MergeCheckInput) -> bool:
     """Land the PR a human just approved at the merge gate (#68). True on success.
 
@@ -5155,7 +5169,7 @@ async def merge_pr_now(inp: MergeCheckInput) -> bool:
 
     def _do() -> bool:
         try:
-            forge.merge_pr(pr=inp.pr_url, **({"head": inp.head} if inp.head else {}))
+            merge_pr_at(forge, pr=inp.pr_url, head=inp.head)
             return True
         except Exception as exc:  # noqa: BLE001 — refusal is an answer; the caller asks again
             activity.logger.warning("merge refused for %s (%s) — the human is told why",
@@ -5188,7 +5202,7 @@ async def merge_pr_saying_why(inp: MergeCheckInput) -> str:
 
     def _do() -> str:
         try:
-            forge.merge_pr(pr=inp.pr_url, **({"head": inp.head} if inp.head else {}))
+            merge_pr_at(forge, pr=inp.pr_url, head=inp.head)
             return ""
         except Exception as exc:  # noqa: BLE001 — refusal is an answer; the caller asks again
             said = str(exc).strip() or f"{type(exc).__name__} with no message"

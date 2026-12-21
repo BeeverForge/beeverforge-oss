@@ -64,9 +64,9 @@ MUTATIONS = [
      "gate.get(\"by\") or \"\"],\n"),
 
     ("the activity drops the commit", ACT,
-     "            forge.merge_pr(pr=inp.pr_url, **({\"head\": inp.head} if inp.head else {}))\n"
+     "            merge_pr_at(forge, pr=inp.pr_url, head=inp.head)\n"
      "            return \"\"",
-     "            forge.merge_pr(pr=inp.pr_url)\n"
+     "            merge_pr_at(forge, pr=inp.pr_url)\n"
      "            return \"\""),
 
     ("GitHub arms a merge it cannot pin to a named commit", GITHUB,
@@ -149,17 +149,32 @@ MUTATIONS = [
      "if raw and raw[0] in \"+- \" else", "if raw[:1] in \"+- \" else", LOOSENED),
 
     ("a refused pinned self-heal is re-polled instead of holding", WORKFLOW,
-     "                    if not merged_ok and self_heal_head:\n"
+     "                    if (not merged_ok and self_heal_head\n"
+     "                            and workflow.patched(_A_MERGE_NAMES_THE_COMMIT)):\n"
+     "                        held = await self._a_merge_the_forge_cannot_pin_holds(params, result,\n"
+     "                                                                               pr_url)\n"
+     "                        if held is not None:\n"
+     "                            return held\n"
      "                        if await self._pr_status(params, pr_url) != \"open\":\n",
      "                    if False and self_heal_head:\n"
      "                        if await self._pr_status(params, pr_url) != \"open\":\n"),
 
     ("a pinned self-heal refused because the pull request merged meanwhile holds instead of "
      "ending merged", WORKFLOW,
-     "                    if not merged_ok and self_heal_head:\n"
+     "                    if (not merged_ok and self_heal_head\n"
+     "                            and workflow.patched(_A_MERGE_NAMES_THE_COMMIT)):\n"
+     "                        held = await self._a_merge_the_forge_cannot_pin_holds(params, result,\n"
+     "                                                                               pr_url)\n"
+     "                        if held is not None:\n"
+     "                            return held\n"
      "                        if await self._pr_status(params, pr_url) != \"open\":\n"
      "                            continue  # it landed or ended meanwhile: top of the loop says so\n",
-     "                    if not merged_ok and self_heal_head:\n"
+     "                    if (not merged_ok and self_heal_head\n"
+     "                            and workflow.patched(_A_MERGE_NAMES_THE_COMMIT)):\n"
+     "                        held = await self._a_merge_the_forge_cannot_pin_holds(params, result,\n"
+     "                                                                               pr_url)\n"
+     "                        if held is not None:\n"
+     "                            return held\n"
      "                        if False and await self._pr_status(params, pr_url) != \"open\":\n"
      "                            continue  # it landed or ended meanwhile: top of the loop says so\n"),
 
@@ -170,8 +185,35 @@ MUTATIONS = [
      "            # NO MERGE WAS CALLED AND NOTHING WAS ARMED: this forge cannot hold an armed merge to\n"),
 
     ("a GitHub pull request with no checks is withheld from its checked merge", WORKFLOW,
-     "                      and (not unverified or bool(result.merge_head))):\n",
+     "                      and (not unverified or (workflow.patched(_A_MERGE_NAMES_THE_COMMIT)\n"
+     "                                              and bool(result.merge_head)))):\n",
      "                      and not unverified):\n"),
+
+    ("a forge that cannot pin a merge is not told so and the watch re-polls", ACT,
+     "    return \"\" if can_pin_a_merge(forge) else cannot(forge, \"pinned_merge\")\n",
+     "    return \"\"\n"),
+
+    ("the self-heal opens under nothing-ran from a pass head in a history before the marker",
+     WORKFLOW,
+     "                      and (not unverified or (workflow.patched(_A_MERGE_NAMES_THE_COMMIT)\n"
+     "                                              and bool(result.merge_head)))):\n",
+     "                      and (not unverified or bool(result.merge_head))):\n"),
+
+    ("a refused self-heal reads the pull request and its head in a history before the marker",
+     WORKFLOW,
+     "                    if (not merged_ok and self_heal_head\n"
+     "                            and workflow.patched(_A_MERGE_NAMES_THE_COMMIT)):\n",
+     "                    if not merged_ok and self_heal_head:\n"),
+
+    ("a forge whose merge_pr predates the keyword is not refused before the gate is answered",
+     CATALOG,
+     "        if forge is not None and not merge_pr_names_the_commit(forge):\n",
+     "        if False:\n"),
+
+    ("a forge whose merge_pr predates the keyword is called with head anyway", "beeverforge/adapters/forge/base.py",
+     "    return declared is not None and declared.kind in (\n"
+     "        inspect.Parameter.KEYWORD_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)\n",
+     "    return True\n"),
 
     ("the self-heal keeps the old head after the factory moved it", WORKFLOW,
      "                    if self._the_factory_moved_the_head and state_head:\n"
