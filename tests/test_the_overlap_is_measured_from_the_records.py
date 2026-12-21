@@ -1,12 +1,13 @@
 """What the overlap hold did, from the card's record (#1304, part b).
 
-Each wait for an overlap is a lifecycle record naming the card it waited behind and the paths that
-held it, written once when the wait begins and once when it ends — never once a scan. The
-prediction and the paths the run changed are on the card's record too. From those records one
-function (`observability/lane_measure.py::measure`) answers per project, for the panel and the
-command line, what share of cards had a usable prediction, how often a card changed a path nobody
-predicted and what share of the time a lane with a card waiting was idle for an overlap; too few
-cards says so instead of a percentage. A one-lane project reads and computes nothing new.
+Each wait for a lane is a lifecycle record with its cause (`overlap` or `lane_full`), the card it
+waited behind and, for an overlap, the paths that held it, written once when the wait begins and
+once when it ends — never once a scan. The prediction and the paths the run changed are on the
+card's record too. From those records one function (`observability/lane_measure.py::measure`)
+answers per project, for the panel and the command line, what share of cards had a usable
+prediction, how often a card changed a path nobody predicted and what share of the time cards
+waited for a lane was a lane free for an overlap; too few cards says so instead of a percentage,
+and no wait says so and gives no share. A one-lane project reads and computes no prediction.
 """
 
 from __future__ import annotations
@@ -51,7 +52,8 @@ def test_a_wait_for_a_path_is_one_record_when_it_begins_and_one_when_it_ends(mon
     assert facts["behind"] == shop.refs["Running"]
     assert facts["paths"] == ["api/orders.py", "api/extra.py"]
     assert facts["path"] == "api/orders.py"
-    assert facts["cause"] == "api/orders.py"
+    assert facts["cause"] == "overlap" and facts["area"] == "api/orders.py"
+    assert facts["lane_idle"] is True
     assert facts["predicted_kind"] == "paths"
     assert facts["predicted_paths"] == ["api/orders.py", "api/extra.py"]
     assert rows[0].by == "the factory" and "api/orders.py" in rows[0].why
@@ -66,6 +68,7 @@ def test_a_wait_for_a_path_is_one_record_when_it_begins_and_one_when_it_ends(mon
     assert [r.event for r in rows] == ["held_behind", "hold_lifted"]
     assert rows[1].facts["behind"] == shop.refs["Running"]
     assert rows[1].facts["paths"] == ["api/orders.py", "api/extra.py"]
+    assert rows[1].facts["cause"] == "overlap"
     assert rows[1].facts["predicted_paths"] == ["api/orders.py", "api/extra.py"]
 
 
@@ -77,7 +80,8 @@ def test_an_unknown_hold_is_recorded_too_with_the_card_it_waited_behind(monkeypa
     rows = _rows(shop, "Waiting")
     assert [r.event for r in rows] == ["held_behind"]
     assert rows[0].facts["behind"] == shop.refs["Running"]
-    assert rows[0].facts["cause"] == "unknown"
+    assert rows[0].facts["cause"] == "overlap" and rows[0].facts["area"] == "unknown"
+
 
 def test_a_wait_for_a_path_whose_card_leaves_the_queue_is_lifted(monkeypatch, tmp_path):
     shop = _a_project(monkeypatch, tmp_path, running={
@@ -130,7 +134,49 @@ def test_a_wait_whose_card_leaves_the_queue_is_lifted_without_an_empty_queue(
     assert [r.event for r in _rows(shop, "Waiting")] == ["held_behind", "hold_lifted"]
 
 
-def test_a_wait_while_the_lane_is_full_is_recorded_as_not_leaving_it_idle(monkeypatch, tmp_path):
+def test_a_wait_for_a_full_lane_is_one_record_when_it_begins_and_one_when_it_ends(
+        monkeypatch, tmp_path):
+    shop = _a_project(monkeypatch, tmp_path, lane="2", running={
+        "One": _body("Change api/orders.py"), "Two": _body("Change docs/guide.md")},
+        in_todo={"Waiting": _body("Change web/page.tsx")})
+
+    assert _scan() == []
+    assert _scan() == []                     # a second scan of the same wait writes nothing new
+    rows = _rows(shop, "Waiting")
+    assert [r.event for r in rows] == ["held_behind"]
+    facts = rows[0].facts
+    assert facts["cause"] == "lane_full" and facts["lane_idle"] is False
+    assert facts["behind"] == shop.refs["One"] and facts["paths"] == []
+
+    # both running jobs end: the card starts, and the wait is over, written once
+    monkeypatch.setattr("beeverforge.runtime.temporal.activities.engine_client",
+                        lambda: _Engine([]))
+    assert _scan() == [shop.refs["Waiting"]]
+    assert _scan() == [shop.refs["Waiting"]]
+    rows = _rows(shop, "Waiting")
+    assert [r.event for r in rows] == ["held_behind", "hold_lifted"]
+    assert rows[1].facts["cause"] == "lane_full" and rows[1].facts["behind"] == shop.refs["One"]
+
+
+def test_a_wait_for_a_full_lane_whose_card_leaves_the_queue_is_lifted(monkeypatch, tmp_path):
+    from beeverforge.adapters.board import build_board
+
+    shop = _a_project(monkeypatch, tmp_path, lane="2", running={
+        "One": _body("Change api/orders.py"), "Two": _body("Change docs/guide.md")},
+        in_todo={"Waiting": _body("Change web/page.tsx")})
+    assert _scan() == []
+    assert [r.event for r in _rows(shop, "Waiting")] == ["held_behind"]
+
+    board = build_board(shop.project)
+    assert board.set_column(issue=shop.refs["Waiting"], issue_url="", name="Backlog") is True
+    assert _scan() == []
+
+    assert [r.event for r in _rows(shop, "Waiting")] == ["held_behind", "hold_lifted"]
+    assert _rows(shop, "Waiting")[1].facts["cause"] == "lane_full"
+
+
+def test_an_overlap_wait_with_every_lane_busy_is_recorded_without_a_free_lane(monkeypatch,
+                                                                              tmp_path):
     shop = _a_project(monkeypatch, tmp_path, running={
         "One": _body("Change api/orders.py"), "Two": _body("Change docs/guide.md")},
         in_todo={"Waiting": _body("Change api/orders.py")})
@@ -138,7 +184,7 @@ def test_a_wait_while_the_lane_is_full_is_recorded_as_not_leaving_it_idle(monkey
     assert _scan() == []
     rows = _rows(shop, "Waiting")
     assert [r.event for r in rows] == ["held_behind"]
-    assert rows[0].facts["lane_idle"] is False
+    assert rows[0].facts["cause"] == "overlap" and rows[0].facts["lane_idle"] is False
 
 
 # ── prediction and what the run changed are on the card's record ────────────────────────────────
@@ -311,16 +357,16 @@ def test_the_three_figures_come_from_the_records(tmp_path):
         _prediction_row(["a.py"], ts=f"{DAY}T09:00:00+00:00", card="A"),
         _run_row(["a.py"], 1, f"{DAY}T09:10:00+00:00", card="A"),
         ("held_behind", f"{DAY}T10:00:00+00:00", {"behind": "Z", "paths": ["a.py"],
-                                                   "path": "a.py", "cause": "a.py"}),
+                                                   "path": "a.py", "cause": "overlap"}),
         ("hold_lifted", f"{DAY}T11:00:00+00:00", {"behind": "Z", "paths": ["a.py"],
-                                                   "path": "a.py", "cause": "a.py"})])
+                                                   "path": "a.py", "cause": "overlap"})])
     _life(sink, "B", [
         _prediction_row(["b.py"], ts=f"{DAY}T09:00:00+00:00", card="B"),
         _run_row(["b.py", "c.py"], 2, f"{DAY}T09:10:00+00:00", card="B"),
-        ("held_behind", f"{DAY}T10:30:00+00:00", {"behind": "Z", "paths": ["b.py"],
-                                                   "path": "b.py", "cause": "b.py"}),
-        ("hold_lifted", f"{DAY}T12:00:00+00:00", {"behind": "Z", "paths": ["b.py"],
-                                                   "path": "b.py", "cause": "b.py"})])
+        ("held_behind", f"{DAY}T10:30:00+00:00", {"behind": "Z", "cause": "lane_full",
+                                                   "lane_idle": False}),
+        ("hold_lifted", f"{DAY}T12:00:00+00:00", {"behind": "Z", "cause": "lane_full",
+                                                   "lane_idle": False})])
     _life(sink, "C", [
         _prediction_row([], kind="unknown", ts=f"{DAY}T09:00:00+00:00", card="C"),
         _run_row(["d.py"], 1, f"{DAY}T09:10:00+00:00", card="C")])
@@ -337,8 +383,8 @@ def test_the_three_figures_come_from_the_records(tmp_path):
     assert (got["readable"], got["enough"], got["cards"]) == (True, True, 5)
     assert (got["usable"], got["usable_pct"]) == (4, 80)
     assert (got["changed_known"], got["missed"], got["missed_pct"]) == (3, 1, 33)
-    assert got["idle_pct"] == 50 and got["idle_seconds"] == 7200
-    assert got["span_seconds"] == 14400
+    assert got["idle_pct"] == 50 and got["idle_seconds"] == 3600
+    assert got["wait_seconds"] == 7200
     assert "4 of 5" in got["said"]["headline"] and "80%" in got["said"]["headline"]
     assert "1 of 3" in got["said"]["changed"] and "33%" in got["said"]["changed"]
     assert "50%" in got["said"]["idle"]
@@ -361,22 +407,62 @@ def test_a_path_under_a_predicted_directory_or_area_is_not_missed(tmp_path):
     assert (got["usable"], got["changed_known"], got["missed"]) == (2, 2, 0)
 
 
-def test_a_wait_while_the_lane_is_full_is_not_idle_time(tmp_path):
+def test_the_share_is_overlap_wait_with_a_free_lane_over_every_wait(tmp_path):
+    sink = _store(tmp_path)
+    _life(sink, "A", [
+        _prediction_row(["a.py"], ts=f"{DAY}T09:00:00+00:00", card="A"),
+        ("held_behind", f"{DAY}T10:00:00+00:00",
+         {"behind": "Z", "cause": "overlap", "paths": ["a.py"], "path": "a.py",
+          "lane_idle": True}),
+        ("hold_lifted", f"{DAY}T10:30:00+00:00",
+         {"behind": "Z", "cause": "overlap", "paths": ["a.py"], "path": "a.py",
+          "lane_idle": True})])
+    _life(sink, "B", [
+        _prediction_row(["b.py"], ts=f"{DAY}T09:00:00+00:00", card="B"),
+        ("held_behind", f"{DAY}T11:00:00+00:00",
+         {"behind": "Z", "cause": "lane_full", "lane_idle": False}),
+        ("hold_lifted", f"{DAY}T12:00:00+00:00",
+         {"behind": "Z", "cause": "lane_full", "lane_idle": False})])
+
+    got = lane_measure.measure(_records(sink), "acme", language="en",
+                               settings=lane_measure.Settings(min_cards=2))
+
+    assert (got["idle_seconds"], got["wait_seconds"], got["idle_pct"]) == (1800, 5400, 33)
+    assert "33%" in got["said"]["idle"] and "1800 s" in got["said"]["idle"]
+
+
+def test_a_wait_without_a_free_lane_is_in_the_denominator_but_not_the_share(tmp_path):
     sink = _store(tmp_path)
     _life(sink, "A", [
         _prediction_row(["a.py"], ts=f"{DAY}T09:00:00+00:00", card="A"),
         _run_row(["a.py"], 1, f"{DAY}T09:10:00+00:00", card="A"),
         ("held_behind", f"{DAY}T10:00:00+00:00",
-         {"behind": "Z", "paths": ["a.py"], "path": "a.py", "cause": "a.py",
+         {"behind": "Z", "cause": "overlap", "paths": ["a.py"], "path": "a.py",
           "lane_idle": False}),
         ("hold_lifted", f"{DAY}T11:00:00+00:00",
-         {"behind": "Z", "paths": ["a.py"], "path": "a.py", "cause": "a.py",
+         {"behind": "Z", "cause": "overlap", "paths": ["a.py"], "path": "a.py",
           "lane_idle": False})])
 
     got = lane_measure.measure(_records(sink), "acme", language="en",
                                settings=lane_measure.Settings(min_cards=1))
 
-    assert (got["idle_seconds"], got["idle_pct"]) == (0, 0)
+    assert (got["idle_seconds"], got["wait_seconds"], got["idle_pct"]) == (0, 3600, 0)
+
+
+def test_no_wait_gives_no_share_and_says_no_card_waited(tmp_path):
+    sink = _store(tmp_path)
+    for index in range(8):
+        card = f"C{index}"
+        _life(sink, card, [
+            _prediction_row(["a.py"], ts=f"{DAY}T09:00:00+00:00", card=card),
+            _run_row(["a.py"], 1, f"{DAY}T09:10:00+00:00", card=card)])
+
+    got = lane_measure.measure(_records(sink), "acme", language="en")
+
+    assert (got["cards"], got["enough"]) == (8, True)
+    assert (got["idle_seconds"], got["wait_seconds"], got["idle_pct"]) == (0, 0, None)
+    assert "No card waited for a lane" in got["said"]["idle"]
+    assert "no share" in got["said"]["idle"]
 
 
 def test_cards_without_a_recorded_prediction_are_not_in_the_share_or_too_few_check(tmp_path):
@@ -393,7 +479,7 @@ def test_cards_without_a_recorded_prediction_are_not_in_the_share_or_too_few_che
     assert got["usable_pct"] is None
 
 
-def test_the_share_and_idle_span_count_only_the_measured_cards(tmp_path):
+def test_the_share_divides_by_the_time_cards_waited_not_the_span_of_records(tmp_path):
     sink = _store(tmp_path)
     for index in range(50):
         _life(sink, f"old{index:02d}",
@@ -404,15 +490,17 @@ def test_the_share_and_idle_span_count_only_the_measured_cards(tmp_path):
                 _run_row(["a.py"], 1, f"{DAY}T09:10:00+00:00", card=card)]
         if index == 0:
             rows += [("held_behind", f"{DAY}T10:00:00+00:00",
-                      {"behind": "Z", "paths": ["a.py"], "path": "a.py", "cause": "a.py"}),
+                      {"behind": "Z", "cause": "overlap", "paths": ["a.py"],
+                       "path": "a.py"}),
                      ("hold_lifted", f"{DAY}T11:00:00+00:00",
-                      {"behind": "Z", "paths": ["a.py"], "path": "a.py", "cause": "a.py"})]
+                      {"behind": "Z", "cause": "overlap", "paths": ["a.py"],
+                       "path": "a.py"})]
         _life(sink, card, rows)
 
     got = lane_measure.measure(_records(sink), "acme", language="en")
 
     assert (got["cards"], got["usable"], got["usable_pct"]) == (10, 10, 100)
-    assert (got["span_seconds"], got["idle_pct"]) == (7200, 50)
+    assert (got["wait_seconds"], got["idle_seconds"], got["idle_pct"]) == (3600, 3600, 100)
 
 
 def test_fewer_cards_than_the_minimum_says_so_and_gives_no_percentage(tmp_path):
@@ -442,6 +530,28 @@ def test_the_minimum_defaults_to_eight_and_reads_the_environment(monkeypatch, ca
     with caplog.at_level("WARNING"):
         assert lane_measure.settings().min_cards == 8
     assert ENV in caplog.text
+
+
+def test_fewer_than_eight_cards_gives_no_share(tmp_path, monkeypatch):
+    monkeypatch.delenv(ENV, raising=False)
+    sink = _store(tmp_path)
+    for index in range(7):
+        card = f"C{index}"
+        rows = [_prediction_row(["a.py"], ts=f"{DAY}T09:00:00+00:00", card=card)]
+        if index == 0:
+            rows += [("held_behind", f"{DAY}T10:00:00+00:00",
+                      {"behind": "Z", "cause": "overlap", "paths": ["a.py"],
+                       "path": "a.py"}),
+                     ("hold_lifted", f"{DAY}T11:00:00+00:00",
+                      {"behind": "Z", "cause": "overlap", "paths": ["a.py"],
+                       "path": "a.py"})]
+        _life(sink, card, rows)
+
+    got = lane_measure.measure(_records(sink), "acme", language="en")
+
+    assert (got["cards"], got["enough"], got["reason"]) == (7, False, "too_few_cards")
+    assert (got["idle_pct"], got["usable_pct"], got["missed_pct"]) == (None, None, None)
+    assert "fewer than 8" in got["said"]["headline"]
 
 
 # ── one function's answer on the command and the panel ──────────────────────────────────────────
@@ -481,11 +591,11 @@ def test_the_cli_json_and_the_dashboard_carry_the_same_measurement(monkeypatch, 
         "/api/metrics", params={"project": "acme"})
     assert got.status_code == 200, got.text
     assert got.json()["autonomy"]["lane_measure"] == block
-    assert (block["cards"], block["usable_pct"], block["idle_pct"]) == (1, 100, 50)
+    assert (block["cards"], block["usable_pct"], block["idle_pct"]) == (1, 100, 100)
 
     plain = CliRunner().invoke(app, ["autonomy", "acme"])
     assert plain.exit_code == 0, plain.output
-    assert "usable prediction" in plain.stdout and "idle for an overlap" in plain.stdout
+    assert "usable prediction" in plain.stdout and "waited for a lane" in plain.stdout
 
 
 def test_the_days_window_narrows_the_lane_measurement(monkeypatch, tmp_path):
@@ -527,6 +637,12 @@ def test_the_panel_draws_the_measurement_and_no_percentage_when_too_few(monkeypa
     assert "LM-title" in too_few and "LM-TOO-FEW" in too_few
     for detail in ("LM-CHANGED", "LM-IDLE", "80%", "33%", "50%"):
         assert detail not in too_few, f"a too-few-cards project drew {detail}"
+
+    no_wait = _panel_autonomy({**page, "lane_measure": {
+        **enough, "idle_pct": None, "idle_seconds": 0, "wait_seconds": 0,
+        "said": {**said, "idle": "No card waited for a lane in the recorded time, so no share "
+                                 "is given."}}})
+    assert "No card waited for a lane" in no_wait and ">—</div>" in no_wait
 
 
 # ── a project's records are forgotten with the project ──────────────────────────────────────────

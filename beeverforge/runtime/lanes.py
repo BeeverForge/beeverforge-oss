@@ -310,18 +310,22 @@ def _hot_waits(overlaps: dict | None) -> dict[str, int]:
     return counts
 
 
-def record(project: str, waits: dict[str, list[str]], overlaps: dict | None = None) -> None:
+def record(project: str, waits: dict[str, list[str]], overlaps: dict | None = None, *,
+           lane_full: dict[str, list[str]] | None = None) -> None:
     """Leave what waits behind what, for the board to read: one small file per project, replaced
     each pass. `overlaps` is, for the waits that are an overlap of areas (#1163), the `Hold` of
-    each card — the board says those in their own sentence. `hot` counts the cards that waited
-    behind each hot path (#1304 part c). Never raises; a board that cannot say it says nothing,
-    and the log says why."""
+    each card — the board says those in their own sentence. `lane_full` is the cards left waiting
+    because every place in the lane is busy, each behind the cards ahead (#1304). `hot` counts the
+    cards that waited behind each hot path (#1304 part c). Never raises; a board that cannot say
+    it says nothing, and the log says why."""
     path = _record_path(project)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps({
             "at": time.time(), "waits": waits,
+            "lane_full": {str(c): [str(a) for a in ahead]
+                          for c, ahead in (lane_full or {}).items()},
             "overlaps": {str(c): {"behind": str(h.behind), "area": str(h.area),
                                   "unread": str(getattr(h, "unread", "") or ""),
                                   # only a path hold has it; the record of every other keeps its
@@ -389,6 +393,25 @@ def recorded_hot(project: str) -> dict[str, int]:
         except (TypeError, ValueError):
             continue
     return out
+
+
+def last_lane_full(project: str) -> dict[str, list[str]] | None:
+    """The cards the last pass left waiting because every place in the lane was busy, each
+    behind the cards ahead; None when there is no record or it cannot be read (#1304)."""
+    try:
+        data = json.loads(_record_path(project).read_text())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        log.warning("the lane record of %s could not be read (%s)", project, exc)
+        return None
+    held = data.get("lane_full") if isinstance(data, dict) else None
+    if held is None:
+        return {}
+    if not isinstance(held, dict):
+        return None
+    return {str(c): [str(a) for a in ahead] for c, ahead in held.items()
+            if isinstance(ahead, list)}
 
 
 def last_holds(project: str) -> dict | None:

@@ -90,7 +90,8 @@ MUTATIONS = [
      "        admitted, held = await beside(running, lane, admitted)\n",
      "        pass\n"),
     ("the scan hands the lane no hold", ACTIVITIES,
-     "    admitted = await _within_the_projects_lane(inp.project, admitted, beside=beside)\n",
+     "    admitted = await _within_the_projects_lane(inp.project, admitted, beside=beside,\n"
+     "                                              record_waits=record_waits)\n",
      "    admitted = await _within_the_projects_lane(inp.project, admitted)\n"),
     ("REVIEW F1: a running card in the queue is not among the running cards", ACTIVITIES,
      "    theirs = [str(r) for r in running if r not in (None, \"\")]\n",
@@ -103,11 +104,11 @@ MUTATIONS = [
      "    if not overlap.is_on(project, lane):\n",
      "    if False:\n"),
     ("the hold is not left for the board", ACTIVITIES,
-     "    lanes.record(project_name, waits, held)\n",
+     "    lanes.record(project_name, waits, held, lane_full=cut_waits)\n",
      "    lanes.record(project_name, waits)\n"),
     ("a held card is not recorded as waiting", ACTIVITIES,
-     "    waits = {**{ref: [hold.behind] for ref, hold in held.items()}, **waits}\n",
-     "    pass\n"),
+     "    waits = {**{ref: [hold.behind] for ref, hold in held.items()}, **cut_waits}\n",
+     "    waits = cut_waits\n"),
 
     # 5. the panel's scan (F2)
     ("REVIEW F2: the button starts the card the hold held", SCAN,

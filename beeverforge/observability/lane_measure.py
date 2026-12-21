@@ -11,10 +11,10 @@ those records this answers, for one project:
     count is whole, compared with the card's recorded predicted paths (a directory prediction covers
     the files beneath it, an area prediction the paths of that area under the project's declared
     `areas:` map);
-  * what share of the recorded time a lane with a card waiting was idle for an overlap — the union
-    of the waits that left the lane idle (a wait recorded while the lane was full is not idle time)
-    over the span of the cards whose record holds a prediction (a wait's own rows included); an
-    open wait runs to the latest recorded time.
+  * what share of the time cards waited for a lane was a lane free for an overlap — the union of
+    the overlap waits with a free lane over the union of every wait of both causes (`overlap` and
+    `lane_full`), not over the span of the records: a quiet night would shrink a span share to
+    nothing. An open wait runs to the latest recorded time.
 
 THE CARDS MEASURED ARE THOSE WITH A RECORDED PREDICTION. A card filed or promoted before the hold
 was on, from a period with one lane or `hold_overlap: false`, or from before this measurement
@@ -22,7 +22,8 @@ existed has no prediction on its record and enters no share, no too-few count an
 
 TOO FEW CARDS SAYS SO. Fewer cards than the configured minimum (the smallest sample of the issue's
 prediction table, 8, unless `BEEVERFORGE_LANE_MEASURE_MIN_CARDS` names another) is answered with a
-sentence and no percentage. A share with nothing to divide by is `None`, never 0.
+sentence and no percentage. A share with no wait time to divide by is `None`, never 0, and says no
+card waited for a lane.
 
 READ-ONLY. Rows in, a dict out: it reads no store, writes nothing, calls no door. The cost dashboard
 and `beeverforge autonomy` both call `measure` with the rows they already scanned, so they cannot
@@ -112,7 +113,7 @@ def _empty(project: str, n: int, limits: Settings, language, *, enough: bool,
             "cards": n, "needed": limits.min_cards,
             "usable": 0, "usable_pct": None,
             "changed_known": 0, "missed": 0, "missed_pct": None,
-            "idle_seconds": 0.0, "span_seconds": 0.0, "idle_pct": None,
+            "idle_seconds": 0.0, "wait_seconds": 0.0, "idle_pct": None,
             "settings": limits.as_dict(),
             "said": _said(project, language, headline)}
 
@@ -206,39 +207,42 @@ def _pct(hits: int, total: int) -> int | None:
     return 100 * hits // total if total else None
 
 
-def _waits(rows) -> list[tuple[datetime, datetime | None]]:
-    """Each wait of one card's rows as `(start, end)`; `None` is still open. A wait recorded while
-    the lane was full (`lane_idle` false) was the lane's, not an overlap's, and ends any idle wait
-    it interrupts."""
-    open_since: datetime | None = None
-    found: list[tuple[datetime, datetime | None]] = []
+def _waits(rows) -> list[tuple[datetime, datetime | None, str, bool]]:
+    """Each wait of one card's rows as `(start, end, cause, lane_idle)`; `None` is still open. A
+    row with no cause is an overlap, for a record written before `lane_full` existed; `lane_idle`
+    false says the wait had no free lane, so it is a wait in the share's denominator but not its
+    numerator."""
+    open_wait: list | None = None
+    found: list[tuple[datetime, datetime | None, str, bool]] = []
     for row in rows:
         event = str(getattr(row, "event", "") or "")
         when = _moment(getattr(row, "ts", ""))
         if event == "held_behind":
             facts = getattr(row, "facts", None) or {}
-            if facts.get("lane_idle", True) is False:
-                if open_since is not None and when is not None:
-                    if when >= open_since:
-                        found.append((open_since, when))
-                    open_since = None
+            cause = str(facts.get("cause") or "")
+            if cause not in ("overlap", "lane_full"):
+                cause = "overlap"
+            idle = facts.get("lane_idle", True) is not False
+            if when is None:
                 continue
-            if open_since is None:
-                open_since = when
+            if open_wait is not None and (cause, idle) != (open_wait[2], open_wait[3]):
+                if when >= open_wait[0]:
+                    found.append((open_wait[0], when, open_wait[2], open_wait[3]))
+                open_wait = None
+            if open_wait is None:
+                open_wait = [when, None, cause, idle]
         elif event == "hold_lifted":
-            if open_since is not None and when is not None:
-                if when >= open_since:
-                    found.append((open_since, when))
-                open_since = None
-    if open_since is not None:
-        found.append((open_since, None))
+            if open_wait is not None and when is not None:
+                if when >= open_wait[0]:
+                    found.append((open_wait[0], when, open_wait[2], open_wait[3]))
+                open_wait = None
+    if open_wait is not None:
+        found.append((open_wait[0], None, open_wait[2], open_wait[3]))
     return found
 
 
-def _union_seconds(intervals: list[tuple[datetime, datetime]],
-                   start: datetime, end: datetime) -> float:
-    clamped = sorted((max(a, start), min(b, end)) for a, b in intervals
-                     if min(b, end) > max(a, start))
+def _union_seconds(intervals: list[tuple[datetime, datetime]]) -> float:
+    clamped = sorted((a, b) for a, b in intervals if b > a)
     total, cur_a, cur_b = 0.0, None, None
     for a, b in clamped:
         if cur_b is None or a > cur_b:
@@ -301,7 +305,6 @@ def measure(records: Iterable[dict], project: str, *, language=None,
 
     usable_cards = 0
     changed_known = missed = 0
-    intervals: list[tuple[datetime, datetime | None]] = []
     for history, prediction in measured:
         card_rows = history.rows
         if _usable(prediction):
@@ -319,48 +322,42 @@ def measure(records: Iterable[dict], project: str, *, language=None,
                     covered = None if declared is _READ_MAP else declared
                     if any(not _covers(kind, values, path, covered) for path in listed):
                         missed += 1
+    latest: datetime | None = None
     for history in histories.values():
-        intervals.extend(_waits(history.rows))
-
-    moments: list[datetime] = []
-    for history, _ in measured:
         for row in history.rows:
             when = _moment(getattr(row, "ts", ""))
-            if when is not None:
-                moments.append(when)
+            if when is not None and (latest is None or when > latest):
+                latest = when
+    waited: list[tuple[datetime, datetime]] = []
+    idle_for_overlap: list[tuple[datetime, datetime]] = []
     for history in histories.values():
-        for row in history.rows:
-            if str(getattr(row, "event", "") or "") in ("held_behind", "hold_lifted"):
-                when = _moment(getattr(row, "ts", ""))
-                if when is not None:
-                    moments.append(when)
-    span_start = min(moments) if moments else None
-    span_end = max(moments) if moments else None
-    span = ((span_end - span_start).total_seconds()
-            if span_start is not None and span_end is not None else 0.0)
-    # an open wait runs to the latest recorded time
-    if span_start is not None and span_end is not None:
-        closed = [(a, b if b is not None else span_end) for a, b in intervals]
-        idle = _union_seconds(closed, span_start, span_end)
-    else:
-        idle = 0.0
+        for start, end, cause, idle_lane in _waits(history.rows):
+            # an open wait runs to the latest recorded time
+            stop = end if end is not None else latest
+            if stop is None or stop <= start:
+                continue
+            waited.append((start, stop))
+            if cause == "overlap" and idle_lane:
+                idle_for_overlap.append((start, stop))
+    wait_total = _union_seconds(waited)
+    idle = _union_seconds(idle_for_overlap)
 
     usable_pct = _pct(usable_cards, n)
     missed_pct = _pct(missed, changed_known)
-    idle_pct = (int(100 * idle // span) if span > 0 else None)
+    idle_pct = (int(100 * idle // wait_total) if wait_total > 0 else None)
     headline = _say("usable", language, usable=usable_cards, cards=n, pct=usable_pct)
     changed_sentence = (
         _say("changed", language, missed=missed, known=changed_known, pct=missed_pct)
         if missed_pct is not None else _say("changed.none", language))
     idle_sentence = (
         _say("idle", language, pct=idle_pct, idle=_seconds_text(idle),
-             span=_seconds_text(span)) if idle_pct is not None and intervals
+             wait=_seconds_text(wait_total)) if idle_pct is not None
         else _say("idle.none", language))
     return {"project": project, "readable": True, "enough": True, "reason": "",
             "cards": n, "needed": limits.min_cards,
             "usable": usable_cards, "usable_pct": usable_pct,
             "changed_known": changed_known, "missed": missed, "missed_pct": missed_pct,
-            "idle_seconds": round(idle, 3), "span_seconds": round(span, 3),
+            "idle_seconds": round(idle, 3), "wait_seconds": round(wait_total, 3),
             "idle_pct": idle_pct, "settings": limits.as_dict(),
             "said": _said(project, language, headline, changed=changed_sentence,
                           idle=idle_sentence)}

@@ -11,13 +11,15 @@ The claims, each a row:
   2. the prediction is on the start and the outcome rows and `changed_paths` on the outcome; one
      lane reads and computes neither;
   3. the measurement reads the records: a usable prediction, a changed path nobody predicted
-     (directories and areas cover their paths), the minimum of cards, and the union of the waits
-     over the recorded time;
+     (directories and areas cover their paths), the minimum of cards, and the share of the time
+     cards waited for a lane that was a free lane for an overlap — both causes in the denominator,
+     a wait with no free lane out of the numerator, no wait saying so, and not the span of the
+     records;
   4. the panel and the command draw that one block, and a project's lane record is forgotten with
      its other records;
   5. the measurement counts only cards whose record holds a prediction, uses the declared area
-     map, lets go a wait whose card left the queue, keeps a wait for a full lane out of idle time,
-     and narrows with `--days`.
+     map, lets go a wait whose card left the queue, and narrows with `--days`; a wait for a full
+     lane is a lifecycle record with cause `lane_full`, once at each end.
 """
 
 TEST = "tests/test_the_overlap_is_measured_from_the_records.py"
@@ -36,35 +38,54 @@ FORGET = "beeverforge/product/forget.py"
 MUTATIONS = [
     # 1. the wait is a lifecycle record
     ("a wait for a path is not a lifecycle record", ACTIVITIES,
-     "        if hold is not None:\n",
-     "        if hold is not None and hold.area in overlap.SERIAL_KINDS:\n"),
+     "    for ref, hold in held.items():\n        said = lanes.said_overlaps(project.name, "
+     "ref, hold.behind, hold.area,\n",
+     "    for ref, hold in {}.items():\n        said = lanes.said_overlaps(project.name, "
+     "ref, hold.behind, hold.area,\n"),
+    ("a wait for a full lane is not a lifecycle record", ACTIVITIES,
+     "    for ref, ahead in lane_full.items():\n"
+     "        behind = str(ahead[0]) if ahead else \"\"\n",
+     "    for ref, ahead in {}.items():\n"
+     "        behind = str(ahead[0]) if ahead else \"\"\n"),
+    ("a wait for a full lane is recorded with the overlap cause", SERIAL_HOLD,
+     '    facts = {"behind": str(behind), "cause": LANE_FULL, "area": "", "path": "",\n',
+     '    facts = {"behind": str(behind), "cause": OVERLAP, "area": "", "path": "",\n'),
     ("a wait's facts drop the paths that held it", SERIAL_HOLD,
      '             "detail": detail, "paths": held, "lane_idle": bool(lane_idle)}\n',
      '             "detail": detail, "paths": [], "lane_idle": bool(lane_idle)}\n'),
     ("a wait is written at every scan", SERIAL_HOLD,
      '                and all(last.facts.get(k, "") == facts[k] for k in _THE_WAIT)):\n',
      '                and False):\n'),
-    ("only a serial-path wait is ever lifted", ACTIVITIES,
-     "        elif last is None or was is not None:\n",
-     "        elif last is None or (was is not None and was.area in overlap.SERIAL_KINDS):\n"),
+    ("a wait that ended is never lifted", ACTIVITIES,
+     "    for ref, cause in previous.items():\n        if ref not in current:\n"
+     "            serial_hold.record_lifted(project, ref, tracker=tracker, cause=cause)\n",
+     "    for ref, cause in previous.items():\n        if ref not in current and False:\n"
+     "            serial_hold.record_lifted(project, ref, tracker=tracker, cause=cause)\n"),
+    ("a wait for a full lane is never lifted", ACTIVITIES,
+     "    for ref in (last_lane_full or {}):\n"
+     "        previous.setdefault(str(ref), serial_hold.LANE_FULL)\n",
+     "    for ref in (last_lane_full or {}):\n"
+     "        previous.setdefault(str(ref), serial_hold.OVERLAP)\n"),
     ("the paths shared by two predictions are not found", ACTIVITIES,
-     "            paths = overlap.shared_paths(predictions.get(ref), "
-     "predictions.get(hold.behind))\n",
-     "            paths = []\n"),
+     "        paths = overlap.shared_paths(predictions.get(ref), predictions.get(hold.behind))\n",
+     "        paths = []\n"),
     ("a card that left the queue is never lifted", ACTIVITIES,
-     "    refs = list(admitted)\n    if last:\n        seen = set(refs)\n"
-     "        refs.extend(ref for ref in last if ref not in seen)\n",
-     "    refs = list(admitted)\n"),
+     "    for ref, cause in previous.items():\n        if ref not in current:\n",
+     "    for ref, cause in previous.items():\n        if ref not in current and ref in admitted:\n"),
     ("an empty TO-DO leaves earlier waits open", ACTIVITIES,
-     "        if beside is not None:\n"
-     "            await beside([], 1, [])  # still let go any wait the last pass left on a card's "
-     "record\n",
-     ""),
+     "        if record_waits is not None:\n"
+     "            await record_waits([], {}, {}, [], 1)  # let go every wait the last pass left\n",
+     "        if False:\n"
+     "            await record_waits([], {}, {}, [], 1)  # let go every wait the last pass left\n"),
     ("a wait outlives the last card leaving TO-DO", ACTIVITIES,
-     "        last = lanes.last_holds(project.name)\n        if last:\n"
+     "        last = lanes.last_holds(project.name)\n"
+     "        last_cuts = lanes.last_lane_full(project.name)\n"
+     "        if last or last_cuts:\n"
      "            left = _tracker_for(project)\n"
      "            await asyncio.to_thread(_record_the_serial_waits, project, left, [], {}, last, "
-     "None)\n            lanes.record(project.name, {})\n        return []\n",
+     "None,\n"
+     "                                    lane_full={}, last_lane_full=last_cuts)\n"
+     "            lanes.record(project.name, {})\n        return []\n",
      "        return []\n"),
 
     # 2. the prediction and the run's changed paths are on the record
@@ -116,27 +137,34 @@ MUTATIONS = [
      'changed.strip("/").startswith(folder + "/"):\n',
      '            if changed.strip("/") == folder:\n'),
     ("idle time is not counted", MEASURE,
-     "        idle = _union_seconds(closed, span_start, span_end)\n",
-     "        idle = 0.0\n"),
+     "    idle = _union_seconds(idle_for_overlap)\n",
+     "    idle = 0.0\n"),
+    ("a wait for a full lane is left out of the denominator", MEASURE,
+     "            waited.append((start, stop))\n",
+     '            if cause == "overlap":\n                waited.append((start, stop))\n'),
+    ("no wait gives a zero share instead of no share", MEASURE,
+     "    idle_pct = (int(100 * idle // wait_total) if wait_total > 0 else None)\n",
+     "    idle_pct = (int(100 * idle // wait_total) if wait_total > 0 else 0)\n"),
+    ("no wait is not said as no card waited", MEASURE,
+     "        else _say(\"idle.none\", language))\n",
+     "        else \"\")\n"),
+    ("the share divides by the span of the records", MEASURE,
+     "    wait_total = _union_seconds(waited)\n",
+     "    _first = min(when for h in histories.values() for r in h.rows\n"
+     "                 if (when := _moment(getattr(r, \"ts\", \"\"))) is not None)\n"
+     "    wait_total = ((latest - _first).total_seconds() if waited and latest else 0.0)\n"),
     ("overlapping waits are counted twice", MEASURE,
      "        if cur_b is None or a > cur_b:\n",
      "        if True:\n"),
     ("a wait that did not leave the lane idle counts as idle time", MEASURE,
-     '            if facts.get("lane_idle", True) is False:\n',
-     "            if False:\n"),
+     '            if cause == "overlap" and idle_lane:\n',
+     '            if cause == "overlap":\n'),
     ("a full lane records its wait as leaving it idle", ACTIVITIES,
      "    lane_idle = len(kept) < room\n",
      "    lane_idle = True\n"),
     ("a card with no recorded prediction counts in the share", MEASURE,
      "        if prediction is not None:\n            measured.append((history, prediction))\n",
      "        measured.append((history, prediction))\n"),
-    ("the idle span includes rows before the hold was recorded", MEASURE,
-     "    for history, _ in measured:\n        for row in history.rows:\n"
-     '            when = _moment(getattr(row, "ts", ""))\n'
-     "            if when is not None:\n                moments.append(when)\n",
-     "    for history in histories.values():\n        for row in history.rows:\n"
-     '            when = _moment(getattr(row, "ts", ""))\n'
-     "            if when is not None:\n                moments.append(when)\n"),
     ("the days window does not narrow the measurement", AUTONOMY,
      '"lane_measure": lane_measure.measure(mine, project, language=language, since=start),',
      '"lane_measure": lane_measure.measure(mine, project, language=language),'),
