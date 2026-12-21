@@ -136,6 +136,6 @@ MUTATIONS = [
      "_THE_WAIT = (\"behind\", \"cause\", \"area\", \"path\", \"reason\", \"unread\", "
      "\"lane_idle\", \"detail\")\n"),
     ("the end of a wait is never written", ACTIVITIES,
-     "            serial_hold.record_lifted(project, ref, tracker=tracker, cause=cause)\n",
-     "                pass\n"),
+     "            if serial_hold.record_lifted(project, ref, tracker=tracker, cause=cause):\n",
+     "            if False:\n"),
 ]

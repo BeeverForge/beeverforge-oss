@@ -23,7 +23,9 @@ The claims, each a row:
   6. a serial hold with no known path records no path, a serial wait left open by the previous
      release is lifted, a one-lane project records and reads no card record, a wait the box gate
      interrupts is lifted, and a wait that began before the `--days` window counts its part inside
-     the window.
+     the window;
+  7. a wait left open when recording turns off is lifted, and a wait only the panel button
+     recorded is lifted by a later poller when its card leaves TO-DO.
 """
 
 TEST = "tests/test_the_overlap_is_measured_from_the_records.py"
@@ -62,14 +64,14 @@ MUTATIONS = [
      '                and False):\n'),
     ("a wait that ended is never lifted", ACTIVITIES,
      "    for ref, cause in previous.items():\n        if ref not in current:\n"
-     "            serial_hold.record_lifted(project, ref, tracker=tracker, cause=cause)\n",
+     "            if serial_hold.record_lifted(project, ref, tracker=tracker, cause=cause):\n",
      "    for ref, cause in previous.items():\n        if ref not in current and False:\n"
-     "            serial_hold.record_lifted(project, ref, tracker=tracker, cause=cause)\n"),
+     "            if serial_hold.record_lifted(project, ref, tracker=tracker, cause=cause):\n"),
     ("a wait for a full lane is never lifted", ACTIVITIES,
-     "    for ref in (last_lane_full or {}):\n"
-     "        previous.setdefault(str(ref), serial_hold.LANE_FULL)\n",
-     "    for ref in (last_lane_full or {}):\n"
-     "        previous.setdefault(str(ref), serial_hold.OVERLAP)\n"),
+     "        if serial_hold.record_lane_full(project, ref, behind, said=said, tracker=tracker):\n"
+     "            now_open[str(ref)] = serial_hold.LANE_FULL\n",
+     "        if serial_hold.record_lane_full(project, ref, behind, said=said, tracker=tracker):\n"
+     "            now_open[str(ref)] = serial_hold.OVERLAP\n"),
     ("the paths shared by two predictions are not found", ACTIVITIES,
      "        paths = overlap.shared_paths(predictions.get(ref), predictions.get(hold.behind))\n",
      "        paths = []\n"),
@@ -100,10 +102,18 @@ MUTATIONS = [
      "        if actual in overlap.SERIAL_KINDS:\n            actual = OVERLAP\n",
      "        if False:\n            actual = OVERLAP\n"),
     ("a one-lane project records a wait and reads its card record", ACTIVITIES,
-     "    if not lane_prediction.recording_on(project):\n        return\n"
-     "    language = getattr(project, \"language\", None)\n",
-     "    if False:\n        return\n"
-     "    language = getattr(project, \"language\", None)\n"),
+     "    if not lane_prediction.recording_on(project):\n        if open_waits:\n"
+     "            lifted = _lift_the_waits(project, tracker, open_waits, set())\n",
+     "    if False:\n        if open_waits:\n"
+     "            lifted = _lift_the_waits(project, tracker, open_waits, set())\n"),
+    ("a wait left open when recording turns off is never lifted", ACTIVITIES,
+     "        if open_waits:\n"
+     "            lifted = _lift_the_waits(project, tracker, open_waits, set())\n",
+     "        if False:\n"
+     "            lifted = _lift_the_waits(project, tracker, open_waits, set())\n"),
+    ("a wait the panel button recorded is not in the last pass", ACTIVITIES,
+     "    for ref, cause in open_waits.items():\n        previous[str(ref)] = cause\n",
+     "    for ref, cause in {}.items():\n        previous[str(ref)] = cause\n"),
     ("a wait that began before the window is dropped", MEASURE,
      "    for history in all_histories.values():\n"
      "        for start, end, cause, idle_lane in _waits(history.rows):\n",

@@ -301,6 +301,50 @@ def _record_path(project: str) -> Path:
     return _state_dir() / "lanes" / f"{project}.json"
 
 
+def _waits_path(project: str) -> Path:
+    from beeverforge.namespace import _state_dir
+
+    return _state_dir() / "lanes" / f"{project}.recorded.json"
+
+
+def recorded_waits(project: str) -> dict[str, str]:
+    """The waits with a `held_behind` row on a card's record and no `hold_lifted` row yet, as
+    `{card: cause}`, as `note_recorded_waits` last left them (#1304); `{}` when none or unread.
+    A door that records a wait on the cards writes here too, so any later scan — the poller's or
+    the panel button's — lifts the wait it did not itself leave waiting."""
+    try:
+        data = json.loads(_waits_path(project).read_text())
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        log.warning("the recorded waits of %s could not be read (%s)", project, exc)
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {str(card): str(cause or "overlap") for card, cause in data.items()
+            if isinstance(cause, str)}
+
+
+def note_recorded_waits(project: str, waits: dict[str, str]) -> None:
+    """Leave the waits on the cards' records as `{card: cause}`; an empty map removes the file.
+    Never raises: a wait record that cannot be written costs the measurement one open wait, never
+    a scan."""
+    path = _waits_path(project)
+    try:
+        if not waits:
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({str(card): str(cause) for card, cause in waits.items()}))
+        os.replace(tmp, path)
+    except OSError as exc:
+        log.warning("the recorded waits of %s could not be recorded (%s)", project, exc)
+
+
 def _hot_waits(overlaps: dict | None) -> dict[str, int]:
     """How many cards waited behind each hot path (#1304 part c), from the holds' `hot` paths."""
     counts: dict[str, int] = {}
@@ -344,16 +388,19 @@ def record(project: str, waits: dict[str, list[str]], overlaps: dict | None = No
 
 
 def forget(project: str) -> bool:
-    """Delete the lane record `record` last left for `project` — it goes with the project's other
-    records (`product/forget.py`). Returns whether a file was removed. Never raises."""
-    try:
-        _record_path(project).unlink()
-        return True
-    except FileNotFoundError:
-        return False
-    except OSError as exc:
-        log.warning("the lane record of %s could not be forgotten (%s)", project, exc)
-        return False
+    """Delete the lane record `record` last left for `project` and the recorded waits beside it —
+    they go with the project's other records (`product/forget.py`). Returns whether a file was
+    removed. Never raises."""
+    removed = False
+    for path in (_record_path(project), _waits_path(project)):
+        try:
+            path.unlink()
+            removed = True
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            log.warning("the lane record of %s could not be forgotten (%s)", project, exc)
+    return removed
 
 
 def recorded(project: str) -> dict[str, list[str]]:

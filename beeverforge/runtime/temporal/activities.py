@@ -1612,6 +1612,21 @@ async def _what_each_card_touches_on_a_serial_path(
     return serials, causes
 
 
+def _lift_the_waits(project, tracker, previous: dict[str, str],
+                    current: set[str]) -> set[str]:
+    """Lift every wait in `previous` whose card is not in `current`, naming its cause, and return
+    the cards whose lift was written. The one place a wait's `hold_lifted` row is written from
+    what an earlier pass left waiting."""
+    from beeverforge.lifecycle import serial_hold
+
+    lifted: set[str] = set()
+    for ref, cause in previous.items():
+        if ref not in current:
+            if serial_hold.record_lifted(project, ref, tracker=tracker, cause=cause):
+                lifted.add(str(ref))
+    return lifted
+
+
 def _record_the_serial_waits(project, tracker, admitted: list[str], held: dict,
                              last: dict | None, predictions: dict | None = None, *,
                              lane_idle: bool = True, lane_full: dict | None = None,
@@ -1624,69 +1639,87 @@ def _record_the_serial_waits(project, tracker, admitted: list[str], held: dict,
     the card it waited for and, for an overlap, the paths that held it, once when it begins and
     once when it ends. ONLY WHAT MAY HAVE CHANGED IS READ (review F4): a card waiting now is
     recorded (its record read to write the wait once); a card not waiting now is let go only when
-    `last` or `last_lane_full` — what the last pass left waiting, `lanes.last_holds` and
-    `lanes.last_lane_full` — had it waiting, since no other card has a wait to end. Every admitted
-    card's record was read on every scan. `last` None (no record of the last pass, or one that
-    cannot be read) is not knowing, and every card is looked at once for an overlap; a panel scan
-    that never records a full lane does not lift one.
+    `last`, `last_lane_full` or `lanes.recorded_waits` — what the last pass left waiting, on the
+    board's lane record or on the cards by any start door, the panel button's included — had it
+    waiting, since no other card has a wait to end. Every admitted card's record was read on every
+    scan. `last` None (no record of the last pass, or one that cannot be read) is not knowing, and
+    every card is looked at once for an overlap; a panel scan that never records a full lane does
+    not lift one.
 
     A CARD THAT LEFT THE QUEUE IS STILL LET GO: every card the last pass left waiting enters the
     pass, admitted or not, so a card dragged out of TO-DO or removed by an earlier gate gets its
-    `hold_lifted` row and its wait does not run open to the end of the record. A card that is still
-    waiting but whose cause changed keeps one open wait: the new `held_behind` row states the new
-    cause and no lift is written between them. `lane_idle` is whether the lane was left idle by the
-    waits this pass holds: false when the lane is full (or the cards kept this pass fill it), so a
-    wait for the overlap is not measured as time with a free lane when it was not."""
+    `hold_lifted` row and its wait does not run open to the end of the record. A PROJECT THAT
+    STOPS RECORDING — its lane lowered to one, or `hold_overlap` turned off — lifts the waits
+    already recorded here on its first pass, so a one-lane period adds no wait time and a card
+    that goes back to two lanes does not carry an old wait open. A card that is still waiting but
+    whose cause changed keeps one open wait: the new `held_behind` row states the new cause and no
+    lift is written between them. `lane_idle` is whether the lane was left idle by the waits this
+    pass holds: false when the lane is full (or the cards kept this pass fill it), so a wait for
+    the overlap is not measured as time with a free lane when it was not."""
     from beeverforge.lifecycle import lane_prediction, serial_hold
     from beeverforge.runtime import lanes, overlap
 
+    open_waits = lanes.recorded_waits(project.name)
     if not lane_prediction.recording_on(project):
+        if open_waits:
+            lifted = _lift_the_waits(project, tracker, open_waits, set())
+            if lifted:
+                lanes.note_recorded_waits(
+                    project.name,
+                    {ref: cause for ref, cause in open_waits.items() if ref not in lifted})
         return
     language = getattr(project, "language", None)
     predictions = predictions or {}
     lane_full = lane_full or {}
+    now_open = dict(open_waits)
     for ref, hold in held.items():
         said = lanes.said_overlaps(project.name, ref, hold.behind, hold.area,
                                    unread=hold.unread, detail=hold.detail, cause=hold.cause,
                                    language=language)
         paths = overlap.shared_paths(predictions.get(ref), predictions.get(hold.behind))
         prediction = lane_prediction.as_facts(predictions.get(ref))
-        serial_hold.record_held(project, ref, hold, said=said, tracker=tracker,
-                                paths=paths, prediction=prediction or None,
-                                lane_idle=lane_idle)
+        if serial_hold.record_held(project, ref, hold, said=said, tracker=tracker,
+                                   paths=paths, prediction=prediction or None,
+                                   lane_idle=lane_idle):
+            now_open[str(ref)] = serial_hold.OVERLAP
     for ref, ahead in lane_full.items():
         behind = str(ahead[0]) if ahead else ""
         said = lanes.said_waits(project.name, lane, ref, list(ahead), language=language)
-        serial_hold.record_lane_full(project, ref, behind, said=said, tracker=tracker)
-    current = set(held) | set(lane_full)
+        if serial_hold.record_lane_full(project, ref, behind, said=said, tracker=tracker):
+            now_open[str(ref)] = serial_hold.LANE_FULL
+    current = {str(ref) for ref in (*held, *lane_full)}
     previous: dict[str, str] = {}
+    for ref, cause in open_waits.items():
+        previous[str(ref)] = cause
     for ref in (last or {}):
-        previous[str(ref)] = serial_hold.OVERLAP
+        previous.setdefault(str(ref), serial_hold.OVERLAP)
     for ref in (last_lane_full or {}):
         previous.setdefault(str(ref), serial_hold.LANE_FULL)
-    for ref, cause in previous.items():
-        if ref not in current:
-            serial_hold.record_lifted(project, ref, tracker=tracker, cause=cause)
+    for ref in _lift_the_waits(project, tracker, previous, current):
+        now_open.pop(ref, None)
     if last is None:
         for ref in admitted:
-            if ref in current or ref in previous:
+            if str(ref) in current or str(ref) in previous:
                 continue
             serial_hold.record_lifted(project, ref, tracker=tracker,
                                       cause=serial_hold.OVERLAP)
+    if now_open != open_waits:
+        lanes.note_recorded_waits(project.name, now_open)
 
 
 async def _let_go_the_waits(project) -> None:
     """Lift every wait the last pass left and clear the lane record — for a scan that reaches
     neither the board nor the lane (no cards, no board, or the box gate held), so an open wait
-    does not run to the latest recorded time."""
+    does not run to the latest recorded time. A project whose recording is off still has the waits
+    recorded before: `lanes.recorded_waits` names them and they are lifted too."""
     from beeverforge.lifecycle import lane_prediction
     from beeverforge.runtime import lanes
 
-    if not lane_prediction.recording_on(project):
-        return
-    last = lanes.last_holds(project.name)
-    last_cuts = lanes.last_lane_full(project.name)
-    if last or last_cuts:
+    recording = lane_prediction.recording_on(project)
+    last = lanes.last_holds(project.name) if recording else None
+    last_cuts = lanes.last_lane_full(project.name) if recording else None
+    open_waits = lanes.recorded_waits(project.name)
+    if last or last_cuts or open_waits:
         left = _tracker_for(project)
         await asyncio.to_thread(_record_the_serial_waits, project, left, [], {}, last, None,
                                 lane_full={}, last_lane_full=last_cuts)

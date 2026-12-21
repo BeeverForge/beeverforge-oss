@@ -23,6 +23,7 @@ from beeverforge.contracts.run import HandedBack, RunResult
 from beeverforge.lifecycle import record
 from beeverforge.observability import lane_measure
 from tests.test_a_card_is_held_for_the_paths_it_will_change import (
+    LANE,
     _a_project,
     _body,
     _Engine,
@@ -249,6 +250,55 @@ def test_with_one_lane_no_wait_is_recorded_and_no_card_record_is_read(monkeypatc
 
     assert reads == [] and writes == []
     assert _rows(shop, "Second") == []
+
+
+def test_a_wait_left_open_when_recording_turns_off_is_lifted(monkeypatch, tmp_path):
+    from beeverforge.runtime import lanes
+
+    shop = _a_project(monkeypatch, tmp_path, lane="2", running={
+        "Running": _body("Change api/orders.py")},
+        in_todo={"Waiting": _body("Change api/orders.py")})
+    assert _scan() == []
+    assert [r.event for r in _rows(shop, "Waiting")] == ["held_behind"]
+    assert lanes.recorded_waits("shop") == {shop.refs["Waiting"]: "overlap"}
+
+    monkeypatch.setenv(LANE, "1")
+    assert _scan() == []
+
+    assert [r.event for r in _rows(shop, "Waiting")] == ["held_behind", "hold_lifted"]
+    assert lanes.recorded_waits("shop") == {}
+
+
+def test_a_wait_only_the_panel_button_recorded_is_lifted_when_its_card_leaves(
+        monkeypatch, tmp_path):
+    from beeverforge.adapters.board import build_board
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime import lanes
+    from tests.test_a_card_waits_while_a_running_card_touches_the_same_areas import (
+        _a_board,
+        _press,
+        _the_button,
+    )
+
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
+    monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
+    refs = _a_board(monkeypatch, tmp_path, running={"X": "a"}, in_todo={"Y": "a", "Z": "b"})
+    _the_button(monkeypatch, [f"beeverforge-shop-{refs['X']}"])
+    out = _press()
+    assert out.ok, out.message
+    assert refs["Y"] in out.data["skipped"]
+    rows = list(record.read(record.keyed_sink(), "shop", refs["Y"]).rows)
+    assert [r.event for r in rows] == ["held_behind"]
+
+    board = build_board(ProjectRegistry().get("shop"))
+    assert board.set_column(issue=refs["Y"], issue_url="", name="Backlog") is True
+    monkeypatch.setenv("BEEVERFORGE_SANDBOX", "worktree")
+    lanes.record("shop", {})                 # a previous pass left nothing on the board
+    assert _scan() == [refs["Z"]]
+
+    rows = list(record.read(record.keyed_sink(), "shop", refs["Y"]).rows)
+    assert [r.event for r in rows] == ["held_behind", "hold_lifted"]
+    assert lanes.recorded_waits("shop") == {}
 
 
 def test_a_wait_the_box_gate_interrupts_is_lifted(monkeypatch, tmp_path):
@@ -757,6 +807,7 @@ def test_a_projects_wait_records_are_forgotten_with_it(monkeypatch, tmp_path):
     lanes.record("acme", {"2": ["1"]}, {"2": __import__("beeverforge.runtime.overlap",
                                                        fromlist=["Hold"]).Hold(
         behind="1", area="a.py")})
+    lanes.note_recorded_waits("acme", {"2": "overlap"})
     _life(_store(tmp_path), "B", [_prediction_row(["b.py"], card="B")], project="other")
     assert lanes.recorded("acme") == {"2": ["1"]} and lanes.last_holds("acme")
     target = forget.target("acme")
@@ -765,6 +816,7 @@ def test_a_projects_wait_records_are_forgotten_with_it(monkeypatch, tmp_path):
 
     assert went.counts["card transitions"] == 4
     assert not lanes.recorded("acme") and lanes.last_holds("acme") is None
+    assert lanes.recorded_waits("acme") == {}
     rows = record.histories(
         [r for r in _store(tmp_path).scan() if (r.get("pk") or r.get("project")) == "acme"
          and r.get("kind") == record.KIND])

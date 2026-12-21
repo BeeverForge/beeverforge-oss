@@ -91,6 +91,9 @@ more lanes would give.** The decision of part (b)'s first half:
    the queue, never one per scan. Its cause is `overlap` — a path or area overlap, a serial path's,
    an unknown or unread one — or `lane_full` (every lane is busy), with the card it waited behind
    and, for an overlap, the paths that held it. A conflict at a rebase keeps its record from #1303.
+   A project whose recording turns off (one lane, or `hold_overlap: false`) lifts any wait already
+   recorded on its first pass, and a wait recorded only by the panel's scan button is lifted by
+   the next pass that no longer leaves the card waiting.
 2. **The card's record keeps its prediction and its change.** A card's prediction is recorded
    where the hold computes it (at its start and with its outcomes), and the paths its run changed
    (`changed_paths`, `changed_count`) travel on the outcome rows. A project with one lane, or
