@@ -66,8 +66,10 @@ with workflow.unsafe.imports_passed_through():
     from beeverforge.contracts.run import (
         FAILURE_MAX,
         FROM_THE_FORGE,
+        OLD_RED_REBASE_PARK,
         ConflictRecord,
         DeliveredDocument,
+        FinishedChange,
         PassAccount,
     )
     from beeverforge.contracts.state import (
@@ -295,6 +297,15 @@ def _who_is_named(parked: RunResult, author: str) -> str:
     park that is the operators' alone (`RunResult.operators_only`), which the creator can do
     nothing about."""
     return f" @{author}" if author and not parked.operators_only else ""
+
+
+def _the_handle_a_park_resumes_with(parked: RunResult) -> str | None:
+    """What the next run is handed to resume `parked`: its own session handle, or the marker for
+    a park written before a finished change was recorded (#574), whose gates run again."""
+    if (parked.state is JobState.ON_HOLD and parked.finished is None and parked.pr_url
+            and "validations then failed" in (parked.note or "")):
+        return OLD_RED_REBASE_PARK
+    return parked.resume_handle
 
 
 def _the_park_of_a_failed_run_job(exc: BaseException, params: JobParams) -> RunResult:
@@ -2547,7 +2558,7 @@ class JobWorkflow:
 
     async def _run_job_once(
         self, params: JobParams, resume_handle: str | None = None, attempt: int = 0,
-        spent_turns: int = 0, decision: str = "",
+        spent_turns: int = 0, decision: str = "", finished: FinishedChange | None = None,
     ) -> RunResult:
         result = await workflow.execute_activity(
             run_job,
@@ -2575,6 +2586,8 @@ class JobWorkflow:
                 # the image was stamped at the launch, and this pass is not the launch's (#694): the
                 # activity asks for the current one. An input, which replay does not compare
                 resumed=self._waited or params.change > 0,
+                # #952: the finished change whose pull request was not opened (an input too)
+                finished=finished,
                 starts_over=self._starts_over,
                 may_start_over=(workflow.patched(_A_CONFLICT_STARTS_OVER)
                                 and not self._started_over),
@@ -2812,8 +2825,9 @@ class JobWorkflow:
     def _a_try_is_free(self, parked: RunResult, costly: bool, ran: timedelta) -> bool:
         """Whether trying this stop again pays for no agent's pass a second time: the pull request
         is open, so the run goes back to its merge; the agent itself was stopped and what it wrote
-        is kept to go on from; or the run stopped too soon to have paid for anything."""
-        if self._job_pr or parked.merge_refused:
+        is kept to go on from; or the run stopped too soon to have paid for anything. Or the change
+        is finished and only its pull request is missing (#952)."""
+        if self._job_pr or parked.merge_refused or parked.finished is not None:
             return True
         return bool(parked.resume_handle) if costly else ran <= _A_RUN_THAT_COST_NOTHING
 
@@ -5367,6 +5381,9 @@ class JobWorkflow:
         pre_pending = not params.another_pass
         spent_turns = 0  # ticket-wide effort total, carried across every attempt (D4)
         decision = ""  # a resolved human choice to inject into the NEXT run (a resumed blocker)
+        # #952: the finished change the last attempt could not open a pull request for. Kept when
+        # the attempt that was to open it is lost: the runner opens it only if it is still the work
+        finished: FinishedChange | None = None
         result: RunResult | None = None
         # THE PULL REQUEST A RESUME GOES BACK TO, when the hold was the forge refusing a merge
         # (ADR-0049 slice 3d). It carries the live PR result, never a rebuilt one, so the
@@ -5436,7 +5453,8 @@ class JobWorkflow:
                 if result is None:
                     step = "run"
                     result = await self._run_job_once(params, resume_handle, attempt,
-                                                      spent_turns, decision)
+                                                      spent_turns, decision, finished)
+                    finished = result.finished
                     step, lost_in_a_row = "", 0
                     self._starts_over = False
                     if retrying_the_conflict:
@@ -5622,7 +5640,7 @@ class JobWorkflow:
                             params, parked, parked.note or "skipped between two tries of a "
                             "service that did not answer", by_a_person=by_a_person)
                     self._one_more_try()
-                    result, resume_handle = None, parked.resume_handle
+                    result, resume_handle = None, _the_handle_a_park_resumes_with(parked)
                     if parked.documents_unfiled and self._unfiled is not None:
                         resume_into_filing = True       # THE PARK WAS THE FILING (T7)
                     elif parked.merge_refused and self._refused_merge is not None:
@@ -5709,7 +5727,7 @@ class JobWorkflow:
                             #
                             # No `patched` marker: this changes the next activity's INPUT, which
                             # replay records rather than compares, and not the command sequence.
-                            resume_handle = parked.resume_handle
+                            resume_handle = _the_handle_a_park_resumes_with(parked)
                             result = None
                             continue
                         if act == "skip":
@@ -5882,7 +5900,7 @@ class JobWorkflow:
                     # ADR-0013 D1: a hold that CARRIES a handle is resumable — the stop preserved
                     # partial work (turn cap / agent stop / cost ceiling), so Resume CONTINUES it.
                     # A hold without one (spec refinement etc.) restarts clean as before.
-                    resume_handle = parked.resume_handle
+                    resume_handle = _the_handle_a_park_resumes_with(parked)
                     # THE HOLD THE FORGE CAUSED IS ANSWERED WHERE IT HAPPENED (slice 3d). Asked
                     # ONLY when the mark is set, so an ordinary resume emits no marker it never
                     # had; `patched` because skipping `run_job` is a different COMMAND SEQUENCE,

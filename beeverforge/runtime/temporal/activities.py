@@ -160,6 +160,7 @@ from beeverforge.util import yaml_io
 from beeverforge.util.bounded import BoundedDict
 
 if TYPE_CHECKING:
+    from beeverforge.contracts.run import FinishedChange
     from beeverforge.runtime.boxed_job import BoxConfig
 
 
@@ -1197,6 +1198,8 @@ def _do_run_job(inp: RunJobInput, run_id: str | None = None,
                         **({"outbox": list(inp.outbox)} if inp.outbox else {}),
                         # a stop the job tries again by itself is put to nobody
                         **({} if inp.tried_again is None else {"tried_again": inp.tried_again}),
+                        # #952: a finished change whose pull request is still to open
+                        **({"finished": inp.finished} if inp.finished else {}),
                         # #1303: built again from the current base, once
                         **({"starts_over": True} if inp.starts_over else {}),
                         **({"may_start_over": True} if inp.may_start_over else {}),
@@ -1295,6 +1298,22 @@ def _the_tries_env(tried_again: int | None) -> dict[str, str]:
     return {} if tried_again is None else {"BEEVERFORGE_TRIED_AGAIN": str(tried_again)}
 
 
+def _the_finished_env(finished: FinishedChange | None) -> dict[str, str]:
+    """The finished change a remote box is left to open a pull request for (#952). WHOLE OR NOT AT
+    ALL: one larger than what may travel (`SAID_ENV_MAX_CHARS`) is not sent, and the box builds
+    the card again, as it did before; a cut one would be a pull request that says half of what
+    its gates and its review found."""
+    if finished is None:
+        return {}
+    whole = finished.model_dump_json()
+    if len(whole) > SAID_ENV_MAX_CHARS:
+        activity.logger.warning("BEEVERFORGE_FINISHED_TOO_LARGE the finished change at %s is %d "
+                                "characters, more than a box's variable carries — the box builds "
+                                "it again", finished.head[:12], len(whole))
+        return {}
+    return {"BEEVERFORGE_FINISHED": whole}
+
+
 def _the_prefix_env(branch_prefix: str) -> dict[str, str]:
     """The prefix of the branch a remote box works on, as the job STARTED under it (#742), for a job
     whose prefix is not the product's own. In a variable of its own and never the deployment's
@@ -1346,6 +1365,7 @@ def _run_remote(inp: RunJobInput, run_id: str | None = None) -> RunResult:
         extra_env={**extra_env, **_the_change_env(inp.change, inp.another_pass),
                    **_the_prefix_env(inp.branch_prefix),
                    **_the_names_env(inp.names_tests), **_the_tries_env(inp.tried_again),
+                   **_the_finished_env(inp.finished),
                    **_the_start_over_env(starts_over=inp.starts_over,
                                          may_start_over=inp.may_start_over),
                    **_the_said_env(_said_since(project, inp.issue,

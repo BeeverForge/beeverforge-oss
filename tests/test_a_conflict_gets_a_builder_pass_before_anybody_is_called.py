@@ -585,17 +585,16 @@ class WritesANewFileAndPauses(Builder):
         return AgentRunResult(ok=False, pause_reason="rate_limit", resume_handle="a-session")
 
 
-def test_a_timed_out_keep_after_a_paused_conflict_pass_does_not_drop_what_the_pause_kept(
-        tmp_path, world, monkeypatch):
-    """The pause puts the tree back before pushing its new file; a keep arriving during it must
-    not put the tree back again, because the new file was tracked by then and the reset would
-    drop it."""
+def test_a_paused_conflict_pass_that_wrote_a_new_file_pushes_nothing(tmp_path, world, monkeypatch):
+    """A pass on a conflict that met its usage limit is unfinished work over an open pull request:
+    nothing is committed or pushed, so the branch stays at the commit that was read and no later
+    keep has an untracked file of its own to drop."""
     stop = Stop()
-    runner, box, forge, _, origin = the_job(
+    runner, box, forge, tracker, origin = the_job(
         tmp_path, world, base_files={"shared.py": THE_BASES},
         builder=WritesANewFileAndPauses())
     runner.hears(stop)
-    put_back, commit = merge_conflict.put_back, runner._commit
+    put_back = merge_conflict.put_back
     armed = []
 
     def time_out(sandbox, ws, tip):
@@ -604,20 +603,17 @@ def test_a_timed_out_keep_after_a_paused_conflict_pass_does_not_drop_what_the_pa
             armed.append(True)
         return ok
 
-    def commit_then_time_out(ws, ticket, **kw):
-        commit(ws, ticket, **kw)
-        if armed:
-            armed.clear()
-            stop.request("this attempt ran past its time limit", keep=True)
-
     monkeypatch.setattr(merge_conflict, "put_back", time_out)
-    monkeypatch.setattr(runner, "_commit", commit_then_time_out)
 
-    with pytest.raises(JobStopped):
-        runner.run("#41")
+    result = runner.run("#41")
 
+    assert armed, "the pause never put the tree back"
+    assert result.state is JobState.PAUSED and result.resume_handle == "a-session"
     assert not forge.merged
-    assert "extra.py" in _git("ls-tree", "--name-only", _branch_tip(origin), cwd=origin)
+    assert set(box.pushed_tips) == {box.tip_before_the_merge}
+    assert _branch_tip(origin) == box.tip_before_the_merge
+    assert "extra.py" not in _git("ls-tree", "--name-only", _branch_tip(origin), cwd=origin)
+    assert any("Nothing was pushed" in c for c in tracker.comments), tracker.comments
 
 
 @pytest.mark.parametrize(("base", "gate"), [({"shared.py": THE_BASES}, {"test": "true"}),

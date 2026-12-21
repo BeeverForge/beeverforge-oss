@@ -110,14 +110,18 @@ MUTATIONS = [
      "else REQUIREMENT if costly else CODE,\n", "else CODE if costly else CODE,\n"),
 
     ("the park at the cost ceiling says the price and not the gate", MACHINE,
-     "                    \"\\n\\n\".join(x for x in "
-     "(self._cost_reason(total_cost), said) if x),\n",
-     "                    self._cost_reason(total_cost),\n"),
+     "                    ticket, owner, \"\\n\\n\".join(\n"
+     "                        x for x in (self._cost_reason(total_cost), said, where) if x),\n",
+     "                    ticket, owner, self._cost_reason(total_cost),\n"),
 
     ("the park at the cost ceiling declares no cause", MACHINE,
-     "                    JobState.ON_HOLD, branch=branch, hold_cause=REQUIREMENT,\n"
+     "                    spent_turns=self._turns, validations=validations, "
+     "repair_attempts=attempts,\n"
+     "                    hold_cause=REQUIREMENT,\n"
      "                )\n",
-     "                    JobState.ON_HOLD, branch=branch,\n                )\n"),
+     "                    spent_turns=self._turns, validations=validations, "
+     "repair_attempts=attempts,\n"
+     "                )\n"),
 
     ("the event keeps every failing test's name", MACHINE,
      "{\"failing_tests\": tests[:GATE_EVENT_TESTS], \"failing_count\": count}",

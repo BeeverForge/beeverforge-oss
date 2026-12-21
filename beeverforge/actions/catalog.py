@@ -149,12 +149,19 @@ async def _signal_parked(*, project: str, issue: str, by: Actor, action: str,
     try:
         await tv.act_job(client, found.name, issue, action=action, choice=choice)
     except RuntimeError as exc:  # the engine answered: not parked, or not an answer it takes
-        # A SKIP NAMES WHAT ENDS THE JOB INSTEAD (#766): a job that runs, or waits at a merge gate,
-        # holds its lane all the same, and "nothing to skip" left the person with no way out
-        # named. Only for the engine's "not parked" — a park that asks a question is parked
-        instead = (await _what_ends_it_instead(client, found.name, issue)
-                   if action == "skip" and isinstance(exc, tv.NotParked) else "")
-        return _not_taken(issue, action, exc, instead=instead)
+        # Only for the engine's "not parked" — a park that asks a question is parked
+        at_a_gate, instead = (await _what_moves_it_instead(client, found.name, issue)
+                              if isinstance(exc, tv.NotParked) else (None, ""))
+        if at_a_gate:
+            # A JOB AT A GATE IS WAITING FOR A PERSON (#574). "Not parked waiting for anybody" was
+            # said of one only a merge would move, while `card_close` refused because it waited on
+            # that merge. The same question is asked here, and answered in the same words.
+            what, how = at_a_gate
+            return refused(CONFLICT, f"#{issue} has nothing to {action} — it is waiting on {what}. "
+                                     f"Answer it with `{how}`.")
+        # A SKIP NAMES WHAT ENDS THE JOB INSTEAD (#766): a job that runs holds its lane all the
+        # same, and "nothing to skip" left the person with no way out named
+        return _not_taken(issue, action, exc, instead=instead if action == "skip" else "")
     except ValueError as exc:  # act_job's own guardrail: only resume/skip may be signalled
         return refused(FAILED, first_message(exc))
     except Exception as exc:  # noqa: BLE001
@@ -180,7 +187,7 @@ def _not_taken(issue: str, action: str, exc: RuntimeError, *, instead: str = "")
     does not offer read "not parked waiting for anybody" about a job waiting on this very person,
     with the real cause cut off inside a parenthesis. The engine's sentence carries the cause and
     the remedy both, so it is said whole. `instead` names what ends a job that is not parked
-    (#766, `_what_ends_it_instead`)."""
+    (#766, `_what_moves_it_instead`)."""
     from beeverforge.runtime.temporal import view as tv
     from beeverforge.util.causes import first_message
 
@@ -194,21 +201,22 @@ def _not_taken(issue: str, action: str, exc: RuntimeError, *, instead: str = "")
     )
 
 
-async def _what_ends_it_instead(client, project: str, issue: str) -> str:
-    """The sentence naming the action that ends a job no `skip` can answer (#766) — `""` when the
-    engine cannot say. A gate's own verbs while it waits at one; `stop` while it runs."""
+async def _what_moves_it_instead(client, project: str,
+                                 issue: str) -> tuple[tuple[str, str] | None, str]:
+    """What moves a job that is not parked (#766, #574): the gate it waits at, as
+    `_what_it_is_waiting_on` says it, or the sentence that names `stop` while it runs. `(None, "")`
+    when the engine cannot say."""
     try:
         from beeverforge.runtime.temporal import view as tv
 
         waiting = await _what_it_is_waiting_on(tv.job_handle(client, project, issue))
         if waiting:
-            what, how = waiting
-            return f" It is waiting on {what} — answer it with `{how}`."
+            return waiting, ""
         if await _running(client, project, issue):
-            return " It is running and waits on nobody — `stop` ends it."
+            return None, " It is running and waits on nobody — `stop` ends it."
     except Exception as exc:  # noqa: BLE001 — the refusal stands; only what to do instead is lost
-        log.info("could not ask what ends #%s instead (%s)", issue, str(exc)[:120])
-    return ""
+        log.info("could not ask what moves #%s instead (%s)", issue, str(exc)[:120])
+    return None, ""
 
 
 #: WHERE A CARD MAY BE WHILE ITS JOB ENDS IN THE ENGINE ALONE (#766): delivered, closed, off the
