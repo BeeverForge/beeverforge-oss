@@ -38,7 +38,7 @@ MUTATIONS = [
      "        if False:\n",
      T + "::test_a_repository_in_another_organisation_is_refused_before_anything_is_created"),
     ("a credential that cannot create is refused without its cause", BC,
-     "            said = scrubbed(gitpin.without_pin(str(exc)))[:400]\n",
+     "            said = scrubbed(gitpin.without_pin(str(exc)))[:_FORGE_REFUSAL_CHARS]\n",
      '            said = "the forge refused"\n',
      T + "::test_a_credential_that_cannot_create_is_refused_by_name_and_nothing_is_recorded"),
     # 2
@@ -91,4 +91,22 @@ MUTATIONS = [
      '                           **({"create": create} if create else {}),\n',
      "                           **({} if create else {}),\n",
      T + "::test_the_command_line_creates_through_the_same_row"),
+    # 6 — the whole-tree guards the change had to satisfy
+    ("what the repository holds is read as YAML outside the one door", BC,
+     "            from beeverforge.util import yaml_io\n\n"
+     "            data = yaml_io.load(text)\n",
+     "            import yaml\n\n"
+     "            data = yaml.safe_load(text)\n",
+     "tests/test_yaml_is_read_without_aliases_and_within_bounds.py"
+     "::test_no_module_but_the_door_reads_or_writes_yaml"),
+    ("generic code names the forge in the vendor's own words", BC,
+     '                where = f"the {named} project" if named else "the project"\n',
+     '                where = "the Azure DevOps project"\n',
+     "tests/test_a_provider_is_named_by_its_own_row.py"
+     "::test_no_generic_module_says_a_vendors_sentence"),
+    ("a context document list is cut at a bare number", BC,
+     "        key=lambda p: p.relative_to(root).as_posix())[:_HOLD_FILES]\n",
+     "        key=lambda p: p.relative_to(root).as_posix())[:400]\n",
+     "tests/test_a_bound_that_cuts_has_a_name_and_a_row.py"
+     "::test_no_file_gains_a_cut_that_has_no_name"),
 ]

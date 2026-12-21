@@ -521,6 +521,13 @@ _HOLD_LINE = re.compile(
 _HOLD_TABLE = re.compile(
     r"^\s*\|\s*(?:\*\*)?(language|framework|build)(?:\*\*)?\s*\|\s*(.+?)\s*\|", re.IGNORECASE)
 _HOLD_EXTENSIONS = frozenset({".md", ".markdown", ".txt", ".yaml", ".yml", ".json", ".toml"})
+#: How much of one language, framework or build value a document may name; its end is cut.
+_HOLD_CHARS = 500
+#: How many context documents are read for what the code repository is to hold; later ones are
+#: not read.
+_HOLD_FILES = 400
+#: How much of a forge's refusal is quoted when creating the repository fails; its end is cut.
+_FORGE_REFUSAL_CHARS = 400
 
 
 def _clean_hold(value: object) -> str:
@@ -529,7 +536,7 @@ def _clean_hold(value: object) -> str:
         text = text[1:-1].strip()
     from beeverforge.runtime.failure_evidence import scrubbed
 
-    return scrubbed(text)[:500] if text else ""
+    return scrubbed(text)[:_HOLD_CHARS] if text else ""
 
 
 def _holds_in_document(rel: str, text: str) -> dict[str, tuple[str, str]]:
@@ -548,9 +555,9 @@ def _holds_in_document(rel: str, text: str) -> dict[str, tuple[str, str]]:
 
     if Path(rel).suffix.lower() in (".yaml", ".yml", ".json", ".toml"):
         try:
-            import yaml
+            from beeverforge.util import yaml_io
 
-            data = yaml.safe_load(text)
+            data = yaml_io.load(text)
         except Exception as exc:  # noqa: BLE001 — not a mapping we can read is no declaration
             log.info("the declaration %s could not be read as YAML (%s) — it names no hold",
                      rel, str(exc)[:120])
@@ -581,7 +588,7 @@ def _holds_in_tree(root: Path) -> tuple[dict[str, tuple[str, str]], str]:
     files = sorted(
         (p for p in root.rglob("*")
          if p.is_file() and ".git" not in p.parts and p.suffix.lower() in _HOLD_EXTENSIONS),
-        key=lambda p: p.relative_to(root).as_posix())[:400]
+        key=lambda p: p.relative_to(root).as_posix())[:_HOLD_FILES]
     for path in files:
         try:
             if path.stat().st_size > 1_000_000:
@@ -735,8 +742,13 @@ def _creation_target(project, kind: str, ref: str) -> tuple[str, str]:
                 raise Refused(INVALID, f"{ref!r} is in another organisation ({org}) — a first "
                                        f"source is created in {mine_org}")
             if mine_project and ado_project.lower() != mine_project.lower():
-                raise Refused(INVALID, f"{ref!r} is in the Azure DevOps project {ado_project}, "
-                                       f"not {mine_project}, where this product's context lives")
+                from beeverforge import plugins
+                from beeverforge.adapters.forge.registry import forge_row
+
+                named = plugins.display_name(forge_row(project), "")
+                where = f"the {named} project" if named else "the project"
+                raise Refused(INVALID, f"{ref!r} is in {where} {ado_project}, not {mine_project}, "
+                                       f"where this product's context lives")
             return leaf, f"{ado_project}/{leaf}"
         raw = ref.strip().strip("/")
         if "/" in raw:
@@ -896,7 +908,7 @@ def create_first_source(name: str, ref: str, *, token_env: str = "", board_owner
         except (RuntimeError, ValueError) as exc:
             from beeverforge.runtime.failure_evidence import scrubbed
 
-            said = scrubbed(gitpin.without_pin(str(exc)))[:400]
+            said = scrubbed(gitpin.without_pin(str(exc)))[:_FORGE_REFUSAL_CHARS]
             if "product declare" in said:
                 said = said.split("Or create the repository yourself", 1)[0].rstrip(" .")
             raise Refused(UNAVAILABLE, f"{name}'s code repository could not be created in the "

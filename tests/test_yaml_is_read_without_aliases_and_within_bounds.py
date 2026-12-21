@@ -84,6 +84,7 @@ from beeverforge.product.authoring import (
     with_proves_with,
     with_relevant_docs,
 )
+from beeverforge.product.before_code import _holds_in_document
 from beeverforge.product.capabilities import parse_capability
 from beeverforge.product.cards import Rubric
 from beeverforge.product.evaluation.battery import BatteryRefused, load_battery
@@ -486,6 +487,8 @@ READERS: dict[str, Reader] = {
     "beeverforge/product/authoring.py::with_delivers":
         Reader(lambda tmp, t, mp: _raised(lambda: with_delivers(_fenced(t), "documents"),
                                       ValueError)),
+    "beeverforge/product/before_code.py::_holds_in_document":
+        Reader(lambda tmp, t, mp: _holds_in_document("docs/architecture.yaml", t), absent={}),
     "beeverforge/product/capabilities.py::parse_capability":
         Reader(lambda tmp, t, mp: parse_capability(_fenced(t), path="c/a.md")[1][0].message),
     "beeverforge/product/cards.py::Rubric.parse":

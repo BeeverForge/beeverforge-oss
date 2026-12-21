@@ -485,6 +485,9 @@ constant says more than the row does. **Value** is written as the code writes it
 | `product/delivery.py::FILES_MAX` | `20` | documents one run delivers | none is taken, and the run says so | `refused` | — |
 | `product/delivery.py::FILE_MAX_BYTES` | `256000` | one such document | none is taken, and the run says so | `refused` | — |
 | `product/delivery.py::TOTAL_MAX_BYTES` | `512000` | all of them | none is taken, and the run says so | `refused` | — |
+| `product/before_code.py::_HOLD_CHARS` | `500` | one language, framework or build value read for a created repository | its end is cut | `silent` | — |
+| `product/before_code.py::_HOLD_FILES` | `400` | context documents read for what a created repository is to hold | later documents are not read | `silent` | — |
+| `product/before_code.py::_FORGE_REFUSAL_CHARS` | `400` | the forge's refusal quoted when a created repository fails | its end is cut | `silent` | — |
 
 ## The product role: documents and search
 
