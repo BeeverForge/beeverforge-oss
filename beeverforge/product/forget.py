@@ -90,7 +90,10 @@ RECORD_KINDS = {"card_verdict": "card verdicts", "preview": "preview records",
                 # …and the holds at a merge the start check could have known (proof at the
                 # source, `runtime/escapes.py`): a card, a criterion's words and the reason —
                 # about cards that go with the project.
-                "readiness_escape": "start-check escapes"}
+                "readiness_escape": "start-check escapes",
+                # …and each conflict of a card's change with its base (#1303): the files, the cards
+                # on the other side and what ended it, about cards that go with the project.
+                "conflict": "conflicts"}
 
 #: What is kept, said before anything is deleted.
 KEPT = (
