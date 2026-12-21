@@ -156,8 +156,7 @@ MUTATIONS = [
      "if raw and raw[0] in \"+- \" else", "if raw[:1] in \"+- \" else", LOOSENED),
 
     ("a refused pinned self-heal is re-polled instead of holding", WORKFLOW,
-     "                    if (not merged_ok and self_heal_head\n"
-     "                            and workflow.patched(_A_MERGE_NAMES_THE_COMMIT)):\n"
+     "                    if not merged_ok and self_heal_head:\n"
      "                        held = await self._a_merge_the_forge_cannot_pin_holds(params, result,\n"
      "                                                                               pr_url)\n"
      "                        if held is not None:\n"
@@ -168,16 +167,14 @@ MUTATIONS = [
 
     ("a pinned self-heal refused because the pull request merged meanwhile holds instead of "
      "ending merged", WORKFLOW,
-     "                    if (not merged_ok and self_heal_head\n"
-     "                            and workflow.patched(_A_MERGE_NAMES_THE_COMMIT)):\n"
+     "                    if not merged_ok and self_heal_head:\n"
      "                        held = await self._a_merge_the_forge_cannot_pin_holds(params, result,\n"
      "                                                                               pr_url)\n"
      "                        if held is not None:\n"
      "                            return held\n"
      "                        if await self._pr_status(params, pr_url) != \"open\":\n"
      "                            continue  # it landed or ended meanwhile: top of the loop says so\n",
-     "                    if (not merged_ok and self_heal_head\n"
-     "                            and workflow.patched(_A_MERGE_NAMES_THE_COMMIT)):\n"
+     "                    if not merged_ok and self_heal_head:\n"
      "                        held = await self._a_merge_the_forge_cannot_pin_holds(params, result,\n"
      "                                                                               pr_url)\n"
      "                        if held is not None:\n"
@@ -206,11 +203,9 @@ MUTATIONS = [
      "                                              and bool(result.merge_head)))):\n",
      "                      and (not unverified or bool(result.merge_head))):\n"),
 
-    ("a refused self-heal reads the pull request and its head in a history before the marker",
-     WORKFLOW,
-     "                    if (not merged_ok and self_heal_head\n"
-     "                            and workflow.patched(_A_MERGE_NAMES_THE_COMMIT)):\n",
-     "                    if not merged_ok and self_heal_head:\n"),
+    # RETIRED 2026-12-21: the refusal branch is reached only when `self_heal_head` is set, and
+    # that is already empty before the marker (row "an old history's self-heal pins the head a
+    # pass pushed instead of merging as it did"); the redundant `patched` check is removed.
 
     ("a forge whose merge_pr predates the keyword is not refused before the gate is answered",
      CATALOG,

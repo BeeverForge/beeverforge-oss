@@ -3918,8 +3918,7 @@ class JobWorkflow:
                     # deadline, as the self-heal always did. A refusal because the pull request
                     # already merged or closed in between is the forge's own word winning: the top
                     # of the loop settles the job instead of holding it.
-                    if (not merged_ok and self_heal_head
-                            and workflow.patched(_A_MERGE_NAMES_THE_COMMIT)):
+                    if not merged_ok and self_heal_head:
                         held = await self._a_merge_the_forge_cannot_pin_holds(params, result,
                                                                                pr_url)
                         if held is not None:
