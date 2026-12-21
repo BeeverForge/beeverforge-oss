@@ -4,7 +4,8 @@ were tried, the one that ended it, the gates, the cost and the time.
 A CONFLICT THE FACTORY SETTLES LEAVES NOBODY A QUESTION, so without this nobody would know how often
 it happens or what it costs. The record is opened where the merge step meets the conflict, closed
 when that step is over, whatever way out it took, said in the card's journal, and travels on the
-result (`RunResult.conflicts`).
+result (`RunResult.conflicts`). The worker writes it to the metrics store
+(`observability/job_record.record_conflicts`), where the project's panel counts it.
 """
 
 from __future__ import annotations

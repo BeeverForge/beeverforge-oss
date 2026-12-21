@@ -176,14 +176,14 @@ MUTATIONS = [
      '    "awaiting_action": ("a person\'s decision", "resume`, `skip` or `discard"),', NO_LOOP),
 
     ("skip on a running job says only that there is nothing to skip", CATALOG,
-     'if action == "skip" and isinstance(exc, tv.NotParked) else "")',
-     'if False else "")', NAMES_STOP),
+     'instead=instead if action == "skip" else "")',
+     'instead="")', NAMES_STOP),
 
     ("the engine's not-parked refusal loses its own type, so nothing names what ends the job", VIEW,
      '        raise NotParked("job is not parked',
      '        raise RuntimeError("job is not parked', NAMES_STOP),
 
     ("a running job is not named as one `stop` ends", CATALOG,
-     '            return " It is running and waits on nobody — `stop` ends it."\n',
-     '            return ""\n', NAMES_STOP),
+     '            return None, " It is running and waits on nobody — `stop` ends it."\n',
+     '            return None, ""\n', NAMES_STOP),
 ]

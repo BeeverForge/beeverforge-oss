@@ -47,6 +47,10 @@ MUTATIONS = [
     ("a red gate on the rebuilt merge is not asked about", DERIVED,
      "    if not _all_passed(validations):\n", "    if False:\n"),
 
+    ("the green gates of the rebuilt merge are not kept on the result, so the merge is held as "
+     "unvalidated", DERIVED,
+     "    result.validations = validations\n", ""),
+
     ("the rebuild is read by nobody, guards included", MACHINE,
      "        if written or unread or self._derived_rebuilt:\n",
      "        if written or unread:\n"),

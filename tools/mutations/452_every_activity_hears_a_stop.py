@@ -44,8 +44,6 @@ ENGINE = ("tests/test_a_stopped_job_ends_its_agent_and_publishes_nothing.py::"
 _CUT = "tests/test_a_conflict_gets_a_builder_pass_before_anybody_is_called.py::test_an_attempt"
 CONFLICT = _CUT + "_that_runs_out_of_time_in_the_pass_pushes_no_half_merge"
 FINISHED = _CUT + "_that_runs_out_of_time_after_the_merge_was_checked_keeps_it"
-_PAUSE = ("tests/test_a_conflict_gets_a_builder_pass_before_anybody_is_called.py::"
-          "test_a_timed_out_keep_after_a_paused_conflict_pass_does_not_drop_what_the_pause_kept")
 
 
 def _unheard(which: str, says: str, test: str, comma: str = "") -> tuple:
@@ -209,11 +207,6 @@ MUTATIONS = [
      '        self._before_the_merge = ""\n',
      "        ws.base_commit = started.base_sha  # the change is now this branch against the new "
      "base\n", FINISHED),
-    ("a later keep undoes what a paused conflict pass kept", MACHINE,
-     "        if kept:\n"
-     "            # THE MERGE IS UNDONE; a later keep must not put the tree back over what the "
-     "pause\n"
-     "            # itself commits and pushes (#452)\n"
-     '            self._before_the_merge = ""\n',
-     "", _PAUSE),
+    # RETIRED 2026-12-20: a pass over an open pull request that met its usage limit pushes nothing
+    # (#449), so there is no kept work a later keep could drop by putting the tree back.
 ]
