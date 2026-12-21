@@ -46,6 +46,7 @@ from tests.test_a_refused_front_files_its_dependents_as_waiting import _module, 
 from tests.test_a_wait_is_a_decision_never_a_mention import (  # noqa: F401 — `start` is a fixture
     _Board,
     _Sizer,
+    _writes,
     start,
 )
 
@@ -595,7 +596,7 @@ def test_the_judge_is_shown_the_words_and_the_cards_they_can_mean_in_the_call_it
     now = board.cards["80"]
     assert now.depends_on == ["#72", "#74", "#84"], "the wait that could be read was lost"
     assert now.waits_decided.by == "tech-lead" and TOTALS in now.waits_decided.because
-    assert waits.unread_of(now) == [] and [m[1] for m in moves] == ["EDITED"]
+    assert waits.unread_of(now) == [] and [m[1] for m in _writes(moves)] == ["EDITED"]
     [note] = board.on("80")
     assert "#74, #84" in note and "#72" not in note and "Tech Lead" in note
 
@@ -757,7 +758,7 @@ def test_a_card_whose_every_wait_is_a_card_is_asked_nothing_and_costs_no_read_of
 
     verdict, moves = start(board, sizer)
 
-    assert verdict.verdict == "fit" and moves == [] and board.said == []
+    assert verdict.verdict == "fit" and _writes(moves) == [] and board.said == []
     assert "wait 1: " not in sizer.prompts[0]
 
 

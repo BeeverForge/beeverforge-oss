@@ -1504,7 +1504,7 @@ def _record_the_sizer(project, tracker, ticket, manifest, verdict) -> None:
     from beeverforge.lifecycle import CardEvent, transition
 
     try:
-        moved = transition(project, str(ticket.id), CardEvent.SIZED, by="the sizer",
+        moved = transition(project, str(ticket.id), CardEvent.SIZED, by="the workflow",
                            facts=_sizer_facts(ticket, manifest, verdict),
                            event_id=_this_activitys_event("sized"), tracker=tracker,
                            board=None, columns={}, publish=False)

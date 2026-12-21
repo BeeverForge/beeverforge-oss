@@ -304,7 +304,7 @@ def test_a_card_that_starts_has_its_proofs_and_its_ending_written_through_its_do
                                                        "  workflow: deploy")
 
     assert verdict.verdict == "fit" and sized == [1]
-    [(ref, event, facts)] = moved
+    [(ref, event, facts)] = [p for p in moved if p[1].name != "SIZED"]
     assert ref.lstrip("#") == "61" and event.name == "EDITED" and facts["annotated"] is True
     assert "1 test · 2 after-merge: run" in facts["note"]
     assert "confirmed after the merge by the deploy run" in facts["note"]
@@ -358,7 +358,10 @@ def test_a_criterion_read_off_its_prose_as_undecided_is_a_suspicion_and_the_card
 
 
 def _moved(parked):
-    return [p for p in parked if not (p[2] or {}).get("annotated")]
+    """The door's moves, without its annotation of a card that starts or the sizer's record-only
+    `sized` row (#508)."""
+    return [p for p in parked
+            if not (p[2] or {}).get("annotated") and p[1].name != "SIZED"]
 
 
 def test_with_the_manifest_out_of_reach_a_card_is_not_checked_never_ready_nor_without_proof(

@@ -49,4 +49,10 @@ MUTATIONS = [
      "additive: a reader ignores a key it does not know",
      "unknown: a reader ignores a key it does not know",
      TEST + "::test_the_new_fact_keys_are_documented_as_additive"),
+    ("the sized row is written under a name the platform does not have",
+     _ACTS,
+     '        moved = transition(project, str(ticket.id), CardEvent.SIZED, by="the workflow",\n',
+     '        moved = transition(project, str(ticket.id), CardEvent.SIZED, by="the sizer",\n',
+     "tests/test_a_card_note_names_the_platform_in_the_project_s_language.py"
+     "::test_every_platform_actor_the_code_passes_to_the_door_has_a_voice_entry"),
 ]
