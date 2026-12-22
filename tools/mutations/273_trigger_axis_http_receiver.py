@@ -28,4 +28,9 @@ MUTATIONS = [
     ("literal token env", "beeverforge/adapters/trigger/http.py",
      '        found = credential_store.lookup(TOKEN_VARIABLE, quiet=True)',
      '        involved = type("_Found", (), {"value": __import__("os").environ.get(TOKEN_VARIABLE), "refused": ""})()\n        found = involved'),
+    ("a refused trigger credential falls back to its variable",
+     "beeverforge/adapters/trigger/http.py",
+     '        found = credential_store.lookup(TOKEN_VARIABLE, quiet=True)',
+     '        found = type("_Found", (), {"value": __import__("os").environ.get(TOKEN_VARIABLE), "refused": ""})()',
+     "tests/test_a_refused_credential_opens_no_door.py"),
 ]

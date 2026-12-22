@@ -30,4 +30,9 @@ MUTATIONS = [
     ("prune remote", "beeverforge/product/documents/ingest.py",
      '            if path not in seen and not path.startswith(MCP_PREFIX):',
      '            if path not in seen:'),
+    ("a refused MCP credential falls back to its variable",
+     "beeverforge/product/documents/mcp.py",
+     '        found = credential_store.look(self.token_env)',
+     '        found = type("_Found", (), {"value": __import__("os").environ.get(self.token_env), "refused": ""})()',
+     "tests/test_a_refused_credential_opens_no_door.py"),
 ]

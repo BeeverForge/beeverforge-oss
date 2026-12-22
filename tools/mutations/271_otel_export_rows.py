@@ -31,4 +31,8 @@ MUTATIONS = [
      '        """This sink keeps no rows, so nothing of the client\'s is held to delete."""\n'
      '        return 0\n',
      ''),
+    ("a refused header falls back to its variable", "beeverforge/observability/otel.py",
+     '        found = credential_store.look(reference, quiet=True)',
+     '        found = type("_Found", (), {"value": os.environ.get(reference), "refused": ""})()',
+     "tests/test_a_refused_credential_opens_no_door.py"),
 ]
