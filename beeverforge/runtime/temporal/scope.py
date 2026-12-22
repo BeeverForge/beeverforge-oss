@@ -11,7 +11,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from beeverforge.runtime.temporal import (
-    FORMER_TASK_QUEUE,
     TASK_QUEUE,
     max_concurrent_jobs,
 )
@@ -54,7 +53,6 @@ class DeploymentScope:
 
     namespace: str
     task_queue: str
-    former_task_queue: str
     schedules: tuple[str, ...]
     per_project_schedules: tuple[str, ...]
     floor: int
@@ -66,7 +64,6 @@ def deployment_scope() -> DeploymentScope:
     return DeploymentScope(
         namespace=namespace(),
         task_queue=TASK_QUEUE,
-        former_task_queue=FORMER_TASK_QUEUE,
         schedules=SINGLETON_SCHEDULES,
         per_project_schedules=PER_PROJECT_SCHEDULE_PREFIXES,
         floor=max_concurrent_jobs(),

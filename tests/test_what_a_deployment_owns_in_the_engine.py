@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from beeverforge.runtime.temporal import FORMER_TASK_QUEUE, TASK_QUEUE, schedule
+from beeverforge.runtime.temporal import TASK_QUEUE, schedule
 from beeverforge.runtime.temporal.scope import (
     PER_PROJECT_SCHEDULE_PREFIXES,
     SINGLETON_SCHEDULES,
@@ -30,7 +30,6 @@ def test_the_scope_names_the_namespace_queue_schedules_and_floor(monkeypatch):
 
     assert scope.namespace == "acme.eu-west"
     assert scope.task_queue == TASK_QUEUE
-    assert scope.former_task_queue == FORMER_TASK_QUEUE
     assert scope.floor == 3
     assert set(scope.schedules) == set(SINGLETON_SCHEDULES)
     assert set(scope.per_project_schedules) == set(PER_PROJECT_SCHEDULE_PREFIXES)

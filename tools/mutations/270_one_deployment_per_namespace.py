@@ -9,6 +9,7 @@ CONNECTION = "beeverforge/runtime/temporal/connection.py"
 ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
 DOCS = "docs/configuration.md"
 ENGINE_TEST = "tests/test_the_engine_is_one_deployment_per_namespace.py"
+FORMER_TEST = "tests/test_an_openfactory_0_7_deployments_temporal_work_is_picked_up.py"
 
 MUTATIONS = [
     ("the scope reads a namespace nobody configured", SCOPE,
@@ -22,7 +23,8 @@ MUTATIONS = [
      '        floor=max_concurrent_jobs(),', '        floor=1,'),
 
     ("the configuration document drops the floor variable from the scope", DOCS,
-     "- **The floor's capacity** is `BEEVERFORGE_MAX_CONCURRENT_JOBS`, counted in that namespace: the",
+     "- **The floor's capacity** is `BEEVERFORGE_MAX_CONCURRENT_JOBS`, counted in that "
+     "namespace: the",
      "- **The floor's capacity** is `BEEVERFORGE_FLOOR_SIZE`, counted in that namespace: the"),
 
     ("the connection ignores the configured namespace", CONNECTION,
@@ -32,4 +34,11 @@ MUTATIONS = [
     ("the floor counts no running job", ACTIVITIES,
      '    return max(0, max_concurrent_jobs() - running)\n\n\nasync def _floor_free',
      '    return max(0, max_concurrent_jobs())\n\n\nasync def _floor_free', ENGINE_TEST),
+
+    ("the scope names the former queue outside its poller", SCOPE,
+     'from beeverforge.runtime.temporal import (\n    TASK_QUEUE,\n'
+     '    max_concurrent_jobs,\n)',
+     'from beeverforge.runtime.temporal import (\n    FORMER_TASK_QUEUE,\n'
+     '    TASK_QUEUE,\n    max_concurrent_jobs,\n)',
+     FORMER_TEST + "::test_nothing_new_is_started_on_the_former_queue"),
 ]
