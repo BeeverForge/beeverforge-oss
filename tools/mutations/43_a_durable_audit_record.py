@@ -38,13 +38,13 @@ MUTATIONS = [
      '        return ""\n'),
     ("a durable job is not given the action's correlation id", CATALOG,
      "                           shared_board=shared_board(found),  # #749\n"
-     "                           correlation_id=by.correlation_id)\n",
+     '                           correlation_id=getattr(by, "correlation_id", ""))\n',
      "                           shared_board=shared_board(found),  # #749\n"
      '                           correlation_id="")\n'),
     ("a local start does not hand its correlation id to the child run", CATALOG,
      '        [sys.executable, "-m", "beeverforge.cli", "run", found.name, issue, '
      '"--sandbox", sandbox,\n'
-     '         "--correlation-id", by.correlation_id],\n',
+     '         "--correlation-id", getattr(by, "correlation_id", "")],\n',
      '        [sys.executable, "-m", "beeverforge.cli", "run", found.name, issue, '
      '"--sandbox", sandbox],\n'),
     ("a job's events are written outside the action's correlation scope", ACTIVITIES,
@@ -115,4 +115,10 @@ MUTATIONS = [
     ("a limit below one is accepted", AUDIT,
      "    if value < 1 or value > MAX_LIMIT:\n",
      "    if value > MAX_LIMIT:\n"),
+    ("a look by an actor without a correlation id fails instead of starting its watch", CATALOG,
+     '                             expects=expects, correlation_id=getattr(by, '
+     '"correlation_id", "")),\n',
+     "                             expects=expects, correlation_id=by.correlation_id),\n",
+     "tests/test_a_card_whose_change_merged_with_no_job_is_finished_by_the_round.py"
+     "::test_two_looks_at_once_start_one_watch_whatever_each_read_of_the_engine_said"),
 ]

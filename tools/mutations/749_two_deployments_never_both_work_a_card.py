@@ -89,9 +89,9 @@ MUTATIONS = [
     ("a card started by name does not say the board is shared",
      CATALOG,
      "                           shared_board=shared_board(found),  # #749\n"
-     "                           correlation_id=by.correlation_id)",
+     '                           correlation_id=getattr(by, "correlation_id", ""))',
      "                           shared_board=False,  # #749\n"
-     "                           correlation_id=by.correlation_id)"),
+     '                           correlation_id=getattr(by, "correlation_id", ""))'),
 
     ("every project shares its board",
      CLAIMS,
@@ -147,7 +147,8 @@ MUTATIONS = [
     ("the real worker does not register doctor's deployment probe",
      WORKER,
      "                   GateKeyProbeWorkflow,\n"
-     "                   # `beeverforge doctor`'s other question: which id does this worker claim as?\n"
+     "                   # `beeverforge doctor`'s other question: which id does this worker "
+     "claim as?\n"
      "                   DeploymentProbeWorkflow,",
      "                   GateKeyProbeWorkflow,"),
 ]
