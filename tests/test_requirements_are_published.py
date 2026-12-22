@@ -39,6 +39,9 @@ from beeverforge.observability.publication import Publication
 from beeverforge.product.authoring import render_requirement
 from beeverforge.product.corpus import Requirement
 from beeverforge.product.role import RequirementDraft
+from tests import the_git_bed
+
+git_bed = the_git_bed.git_bed
 
 T0 = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
 NAME = "acme"
@@ -89,22 +92,28 @@ def _git(*args: str, cwd: Path | None = None) -> str:
                           check=True).stdout
 
 
-def _bare_context(tmp_path: Path, files: dict[str, str]) -> Path:
-    seed = tmp_path / "seed"
-    seed.mkdir()
+@pytest.fixture(scope="module")
+def context_source(tmp_path_factory) -> Path:
+    """The corpus files the context repository serves, one source for the whole module."""
+    seed = tmp_path_factory.mktemp("requirements-context")
     (seed / ".beeverforge").mkdir()
     (seed / ".beeverforge" / "product.yaml").write_text(
         f"product: {NAME}\nsources: [{NAME}]\n", encoding="utf-8")
+    files = {
+        _file(1, "Monthly close"): _requirement(1, "Monthly close", status="accepted"),
+        _file(2, "Export to CSV"): _requirement(2, "Export to CSV", status="proposed"),
+        _file(3, "Observed totals"): _requirement(3, "Observed totals", status="observed"),
+        _file(4, "Old report"): _requirement(4, "Old report", status="superseded-by 0001"),
+    }
     for rel, text in files.items():
         target = seed / "requirements" / Path(rel).name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
-    _git("init", "-q", "-b", "main", cwd=seed)
-    _git("-c", "user.email=t@t", "-c", "user.name=t", "add", "-A", cwd=seed)
-    _git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "seed", cwd=seed)
-    bare = tmp_path / "context.git"
-    _git("clone", "-q", "--bare", "--no-local", str(seed), str(bare))
-    return bare
+    return seed
+
+
+def _bare_context(git_bed, tmp_path: Path, source: Path) -> Path:
+    return the_git_bed.a_bare_origin(git_bed, source, tmp_path / "context")
 
 
 def _push(bare: Path, tmp_path: Path, edit) -> None:
@@ -117,7 +126,7 @@ def _push(bare: Path, tmp_path: Path, edit) -> None:
 
 
 @pytest.fixture
-def world(tmp_path, monkeypatch):
+def world(tmp_path, monkeypatch, git_bed, context_source):
     """A registered local project, its real local board, and a real corpus in a git repository."""
     monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(tmp_path / "registry.yaml"))
     monkeypatch.setenv("BEEVERFORGE_BOARD_DB", str(tmp_path / "board.db"))
@@ -128,12 +137,7 @@ def world(tmp_path, monkeypatch):
                 "BEEVERFORGE_PRODUCT_TOKEN", "BEEVERFORGE_PRODUCT_TOKENS"):
         monkeypatch.delenv(var, raising=False)
     (tmp_path / "repo").mkdir()
-    bare = _bare_context(tmp_path, {
-        _file(1, "Monthly close"): _requirement(1, "Monthly close", status="accepted"),
-        _file(2, "Export to CSV"): _requirement(2, "Export to CSV", status="proposed"),
-        _file(3, "Observed totals"): _requirement(3, "Observed totals", status="observed"),
-        _file(4, "Old report"): _requirement(4, "Old report", status="superseded-by 0001"),
-    })
+    bare = _bare_context(git_bed, tmp_path, context_source)
     monkeypatch.setattr("beeverforge.adapters.forge.registry.clone_url_for",
                         lambda project, repo="", *, token=None:
                         str(bare) if repo == DOCS else repo)

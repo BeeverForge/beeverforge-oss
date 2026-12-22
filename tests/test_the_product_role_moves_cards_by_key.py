@@ -147,8 +147,10 @@ def _module(project, tmp_path, tracker):
 
 
 @pytest.fixture
-def store(tmp_path, monkeypatch):
-    """The deployment's ledger, on SQLite in this test's own directory — a defect opens a loop."""
+def store(tmp_path, monkeypatch, a_remote_that_never_answers):
+    """The deployment's ledger, on SQLite in this test's own directory — a defect opens a loop.
+    Its documentation repository is never stood up (`a_remote_that_never_answers` answers the
+    requirements read scheduled after a card action)."""
     monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
     monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
 

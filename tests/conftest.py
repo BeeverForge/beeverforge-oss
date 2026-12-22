@@ -256,9 +256,10 @@ def ambient_digest(value: str) -> str:
 
 
 @pytest.fixture(autouse=True)
-def _a_board_publication_scheduled_by_a_test_ends_with_it():
-    """A card action schedules its board publication on the process's one worker (#640): one that
-    a test caused must have run before that test's patches are undone, not in the next one."""
+def _a_board_publication_scheduled_by_a_test_ends_with_it(monkeypatch):
+    """A card action schedules its board and requirements publications on the process's one worker
+    (#640, #1180): one that a test caused must have run before that test's patches are undone, not
+    after them or in the next one. Depending on `monkeypatch` puts the drain before its undo."""
     yield
     from beeverforge.observability import board_publication
 

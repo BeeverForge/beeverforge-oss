@@ -69,9 +69,10 @@ TITLE = "Export the list"
 # ── the deployment: a registered project, its stores, and what was told ──────────────────────────
 
 @pytest.fixture
-def project(monkeypatch, tmp_path):
+def project(monkeypatch, tmp_path, a_remote_that_never_answers):
     """A registered project with a product role on the panel, and the platform's own store —
-    SQLite on disk, which holds the ledger and the acceptances."""
+    SQLite on disk, which holds the ledger and the acceptances. Its documentation repository is
+    never stood up (`a_remote_that_never_answers` answers the requirements read after a write)."""
     from beeverforge.contracts.product import ProductConfig
     from beeverforge.contracts.project import Project
     from beeverforge.registry import ProjectRegistry
@@ -90,10 +91,11 @@ def project(monkeypatch, tmp_path):
 
 
 @pytest.fixture
-def card_of_theirs(monkeypatch, tmp_path):
+def card_of_theirs(monkeypatch, tmp_path, a_remote_that_never_answers):
     """`make(release_by_requester)` → `(project, card)`: the deployment above, on a LOCAL board
     where the card records who asked for it — what `ProductModule.asked_for` reads, so the
-    requester is the card's own and not a name the test asserts (#448 slice 4)."""
+    requester is the card's own and not a name the test asserts (#448 slice 4). Its documentation
+    repository is never stood up (`a_remote_that_never_answers` answers the requirements read)."""
     from beeverforge.adapters.board_setup.local import LocalBoardSetup
     from beeverforge.adapters.tracker.registry import build_tracker
     from beeverforge.contracts.product import ProductConfig

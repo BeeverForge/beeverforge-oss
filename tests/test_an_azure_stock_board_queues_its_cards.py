@@ -96,9 +96,11 @@ class _Azure:
 
 
 @pytest.fixture
-def azure(tmp_path, monkeypatch):
+def azure(tmp_path, monkeypatch, a_remote_that_never_answers):
     """`(project, board, site)` for a registered Azure DevOps project whose tracker options map
-    `columns` — the real row, built by `build_board` from the registry; the site behind it fake."""
+    `columns` — the real row, built by `build_board` from the registry; the site behind it fake.
+    Its documentation repository is never stood up (`a_remote_that_never_answers` answers the
+    requirements read scheduled after a card action)."""
     from beeverforge.adapters.board.azure_devops import AzureBoardsBoard
 
     monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(tmp_path / "registry.yaml"))

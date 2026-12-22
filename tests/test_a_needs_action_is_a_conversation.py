@@ -53,10 +53,11 @@ def _project(**over):
 
 
 @pytest.fixture
-def world(tmp_path, monkeypatch):
+def world(tmp_path, monkeypatch, a_remote_that_never_answers):
     """The Tech Lead's asks on a real SQLite store, a real registry of conversations, the project's
     people (`mara` on the tracker is `person:ana` in the product area) and a fake product role
-    that finds nothing in the record."""
+    that finds nothing in the record. The project's documentation repository is never stood up:
+    after a write, the requirements publication reads it (`a_remote_that_never_answers`)."""
     monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
     monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
     monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path / "logs"))
