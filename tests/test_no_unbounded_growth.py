@@ -217,6 +217,11 @@ _CACHES = {
     ("beeverforge/runtime/temporal/view.py", "_LIST_CONCURRENCY_SAID"):
         "one per unreadable value of `BEEVERFORGE_LIST_CONCURRENCY` — bounded by the environment, "
         "never by traffic",
+    # #1436 — the unreadable values of BEEVERFORGE_STUCK_AFTER_HOURS this process has said, so a
+    # job list read on every stream tick warns once and not once per tick.
+    ("beeverforge/techlead/watch.py", "_STUCK_AFTER_SAID"):
+        "one per unreadable value of `BEEVERFORGE_STUCK_AFTER_HOURS` — bounded by the environment, "
+        "never by traffic",
     # #264, review of #499 — the OpenFactory 0.7 names this process has warned about, so a process
     # that loads `.env` twice warns once.
     ("beeverforge/former_names.py", "_REPORTED"):

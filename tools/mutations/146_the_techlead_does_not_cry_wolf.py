@@ -73,6 +73,7 @@ MUTATIONS = [
      "        if job.hours < STUCK_PARK_HOURS:\n            continue\n", "", EXISTING),
 
     ("an armed auto-merge is chased after eight hours like a person", WATCH,
-     "        if job.hours < (LONG_RUNNING_HOURS if job.gate == \"ci\" else GATE_WAIT_HOURS):\n"
+     "        if job.hours < (long_running_hours() if job.gate == \"ci\" else GATE_WAIT_HOURS):\n"
      "            continue\n", ""),
+    # RE-PINNED 2026-12-21 (#1436): the build's patience is the stuck hours setting, read by name
 ]

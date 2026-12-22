@@ -19,11 +19,16 @@ on a job that stopped for a reason the factory already knows how to fix — and 
 
 from __future__ import annotations
 
+import logging
+import math
+import os
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from beeverforge.techlead import voice
+
+log = logging.getLogger("beeverforge.techlead")
 
 #: A park that nobody answered for this long is not "awaiting a human", it is forgotten — and it is
 #: holding the single-line floor the whole time. Deliberately hours, not minutes: a person deserves
@@ -40,7 +45,43 @@ IDLE_MINUTES = 20
 #: real one can legitimately be long. Beyond this it is not long, it is wedged — and the cost of
 #: being wrong is one message, while the cost of never noticing is the whole floor: a single slot
 #: per project means one wedged job stops the factory indefinitely.
+#:
+#: THIS IS THE DEFAULT, NOT THE VALUE (#1436). A deployment whose jobs take minutes, or whose
+#: browser test needs a stuck job in seconds, says its own in `BEEVERFORGE_STUCK_AFTER_HOURS`, and
+#: the number every reader uses is `long_running_hours()`. Nothing outside that function reads this
+#: name (`tests/test_the_stuck_hours_are_one_setting.py` holds it): a reader of the constant would
+#: ignore the setting, and the Stop button and the alarm would disagree again.
 LONG_RUNNING_HOURS = 10
+
+#: THE KNOB (#1436): how many hours a job may run at no gate before it is called stuck.
+STUCK_AFTER_ENV = "BEEVERFORGE_STUCK_AFTER_HOURS"
+#: The unreadable values this process has already said, so a job list read on every stream tick
+#: does not repeat the warning. Bounded by the values the environment has held, never by traffic.
+_STUCK_AFTER_SAID: set[str] = set()
+
+
+def long_running_hours() -> float:
+    """`BEEVERFORGE_STUCK_AFTER_HOURS`, else `LONG_RUNNING_HOURS`. READ ON EVERY CALL, never at
+    import (#185).
+
+    A value that is not a finite number above zero is the default, said once in the log by name.
+    NEVER READ AS ZERO: a limit of nothing calls every job stuck the moment it starts, and offers to
+    terminate work that is delivering. `0`, a negative, `inf` and `nan` are as unreadable as `soon`.
+    Fractions are values: `0.01` is 36 seconds, which is what a browser test on a stage asks for."""
+    raw = (os.environ.get(STUCK_AFTER_ENV) or "").strip()
+    if not raw:
+        return float(LONG_RUNNING_HOURS)
+    try:
+        hours = float(raw)
+    except ValueError:
+        hours = 0.0
+    if not (math.isfinite(hours) and hours > 0):
+        if raw not in _STUCK_AFTER_SAID:
+            _STUCK_AFTER_SAID.add(raw)
+            log.warning("%s=%r is not a number of hours above zero — %s hours are used",
+                        STUCK_AFTER_ENV, raw[:40], LONG_RUNNING_HOURS)
+        return float(LONG_RUNNING_HOURS)
+    return hours
 
 #: How long a job may sit at a HUMAN GATE before the rounds mention it.
 #:
@@ -316,7 +357,7 @@ def watch(state: FloorState, *, language: str | None = None,
         # A BUILD IS NOT A PERSON. An armed auto-merge waits in the same place and answers the same
         # query; chasing somebody about it after eight hours is the same false alarm wearing a
         # smaller hat, so it gets the wedged-job's patience and its own sentence.
-        if job.hours < (LONG_RUNNING_HOURS if job.gate == "ci" else GATE_WAIT_HOURS):
+        if job.hours < (long_running_hours() if job.gate == "ci" else GATE_WAIT_HOURS):
             continue
         if job.gate == "ci":
             out.append(Finding(
