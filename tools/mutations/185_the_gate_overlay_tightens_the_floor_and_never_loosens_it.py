@@ -75,6 +75,32 @@ MUTATIONS = [
      _OVERLAY,
      "    if _cache_entry_verified(cached, digest):\n",
      "    if (cached / FILE).is_file():\n"),
+    ("a cached bundle is trusted without hashing it against its digest again",
+     _OVERLAY,
+     '        data = bundle.read_bytes()\n'
+     '        if not hmac.compare_digest(hashlib.sha256(data).hexdigest(), digest):\n'
+     '            return False\n',
+     '        data = bundle.read_bytes()\n'),
+    ("a cached gates.yaml differing from the verified bundle is trusted",
+     _OVERLAY,
+     '    return path.is_file() and path.read_bytes() == expected\n',
+     '    return path.is_file()\n'),
+    ("a cached bundle changed after the download is refetched or trusted",
+     _OVERLAY,
+     '    if _cache_entry_tampered(cached, digest):\n'
+     '        raise _Refused(\n'
+     '            UNVERIFIED,\n'
+     '            f"the cached gate overlay bundle at {cached} no longer matches its pinned "\n'
+     '            f"SHA-256 {digest}",\n'
+     '            f"remove {cached} so the bundle is fetched and verified again, or unset "\n'
+     '            f"{ENV_VAR}")\n',
+     '    if False:\n'
+     '        raise _Refused(\n'
+     '            UNVERIFIED,\n'
+     '            f"the cached gate overlay bundle at {cached} no longer matches its pinned "\n'
+     '            f"SHA-256 {digest}",\n'
+     '            f"remove {cached} so the bundle is fetched and verified again, or unset "\n'
+     '            f"{ENV_VAR}")\n'),
     ("a project may declare a deployment.<role> gate itself",
      _MANIFEST,
      "    if reserved:\n",
@@ -116,12 +142,12 @@ MUTATIONS = [
      '        if False:\n'),
     ("a symlinked cache entry is trusted",
      _OVERLAY,
-     '    if cached.is_symlink() or not cached.is_dir():\n        return False\n',
-     '    if False:\n        return False\n'),
+     '    if cached.is_symlink() or not cached.is_dir():\n        return None\n',
+     '    if False:\n        return None\n'),
     ("a cached gates.yaml that links out is trusted",
      _OVERLAY,
-     '    if gates.is_symlink() or not gates.is_file():\n        return False\n',
-     '    if not gates.is_file():\n        return False\n'),
+     '    if gates.is_symlink() or not gates.is_file():\n        return None\n',
+     '    if not gates.is_file():\n        return None\n'),
     ("a symlinked cache root is used",
      _OVERLAY,
      '    if root.is_symlink() or (root.exists() and not root.is_dir()):\n',

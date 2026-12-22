@@ -312,19 +312,79 @@ def _unpack_bundle(data: bytes, destination: Path) -> None:
                        f"the gate overlay bundle could not be unpacked ({exc})") from exc
 
 
-def _cache_entry_verified(cached: Path, digest: str) -> bool:
+_CACHE_BUNDLE = ".bundle"
+
+
+def _bundle_member(data: bytes, name: str) -> bytes | None:
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+            for member in _safe_members(tar):
+                if not member.isfile() or PurePosixPath(member.name).as_posix() != name:
+                    continue
+                stream = tar.extractfile(member)
+                if stream is None:
+                    return None
+                raw = stream.read(_MAX_MEMBER_BYTES + 1)
+                return raw if len(raw) <= _MAX_MEMBER_BYTES else None
+    except (_Refused, OSError, EOFError, tarfile.TarError):
+        return None
+    return None
+
+
+def _cache_entry_parts(cached: Path) -> tuple[Path, Path, Path] | None:
     if cached.is_symlink() or not cached.is_dir():
-        return False
+        return None
     gates = cached / FILE
     marker = cached / ".verified"
+    bundle = cached / _CACHE_BUNDLE
     if gates.is_symlink() or not gates.is_file():
-        return False
+        return None
     if marker.is_symlink() or not marker.is_file():
+        return None
+    if bundle.is_symlink() or not bundle.is_file():
+        return None
+    return gates, marker, bundle
+
+
+def _cache_file_matches(data: bytes, path: Path, name: str) -> bool:
+    expected = _bundle_member(data, name)
+    if expected is None:
+        return not path.exists() and not path.is_symlink()
+    return path.is_file() and path.read_bytes() == expected
+
+
+def _cache_entry_verified(cached: Path, digest: str) -> bool:
+    parts = _cache_entry_parts(cached)
+    if parts is None:
         return False
+    gates, marker, bundle = parts
     try:
-        return marker.read_text(encoding="utf-8").strip() == digest
+        if marker.read_text(encoding="utf-8").strip() != digest:
+            return False
+        data = bundle.read_bytes()
+        if not hmac.compare_digest(hashlib.sha256(data).hexdigest(), digest):
+            return False
+        if not _cache_file_matches(data, gates, FILE):
+            return False
+        version = cached / "version"
+        if version.is_symlink():
+            return False
+        return _cache_file_matches(data, version, "version")
     except OSError:
         return False
+
+
+def _cache_entry_tampered(cached: Path, digest: str) -> bool:
+    parts = _cache_entry_parts(cached)
+    if parts is None:
+        return False
+    _gates, marker, _bundle = parts
+    try:
+        if marker.read_text(encoding="utf-8").strip() != digest:
+            return False
+    except OSError:
+        return False
+    return not _cache_entry_verified(cached, digest)
 
 
 def _unpacked_at(reference: str, digest: str) -> Path:
@@ -332,6 +392,13 @@ def _unpacked_at(reference: str, digest: str) -> Path:
     cached = cache_root / digest
     if _cache_entry_verified(cached, digest):
         return cached
+    if _cache_entry_tampered(cached, digest):
+        raise _Refused(
+            UNVERIFIED,
+            f"the cached gate overlay bundle at {cached} no longer matches its pinned "
+            f"SHA-256 {digest}",
+            f"remove {cached} so the bundle is fetched and verified again, or unset "
+            f"{ENV_VAR}")
     if cached.is_symlink() or cached.is_file():
         cached.unlink()
     elif cached.exists():
@@ -349,6 +416,12 @@ def _unpacked_at(reference: str, digest: str) -> Path:
         _unpack_bundle(data, staging)
         if not (staging / FILE).is_file():
             raise _Refused(UNREADABLE, f"the gate overlay bundle carries no {FILE} at its root")
+        try:
+            (staging / _CACHE_BUNDLE).write_bytes(data)
+        except OSError as exc:
+            raise _Refused(
+                UNREADABLE,
+                f"the gate overlay bundle cache copy could not be written ({exc})") from exc
         try:
             (staging / ".verified").write_text(digest + "\n", encoding="utf-8")
         except OSError as exc:

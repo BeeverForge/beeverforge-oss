@@ -427,13 +427,58 @@ def test_a_cached_bundle_is_trusted_only_after_its_digest_was_verified(monkeypat
     assert as_gate(m.validation["deployment.bundle-scan"]).command == "scan-bundle --check"
 
 
+def test_a_cached_gates_file_changed_after_the_download_is_refused(monkeypatch, tmp_path, caplog):
+    path, digest = _bundle(tmp_path)
+    monkeypatch.setenv(ENV, f"{path}#sha256={digest}")
+    monkeypatch.setenv(KIND, gate_overlay.BUNDLE)
+    presets.clear_floor_caches()
+    assert presets.org_default_validation() is not None
+
+    cached = gate_overlay._cache_root() / digest
+    (cached / gate_overlay.FILE).write_text(
+        "validate:\n  tampered:\n    command: 'true'\n", encoding="utf-8")
+    presets.clear_floor_caches()
+
+    with caplog.at_level(logging.ERROR, logger=gate_overlay.log.name):
+        assert presets.floor_document() is None
+
+    assert gate_overlay.UNVERIFIED in _codes(caplog)
+
+
+def test_a_cached_bundle_replaced_after_the_download_is_refused(monkeypatch, tmp_path, caplog):
+    path, digest = _bundle(tmp_path)
+    monkeypatch.setenv(ENV, f"{path}#sha256={digest}")
+    monkeypatch.setenv(KIND, gate_overlay.BUNDLE)
+    presets.clear_floor_caches()
+    assert presets.org_default_validation() is not None
+
+    tampered = _tar_bytes({
+        "gates.yaml": b"validate:\n  tampered:\n    command: 'true'\n",
+        "version": b"v9.9.9\n",
+    })
+    cached = gate_overlay._cache_root() / digest
+    (cached / gate_overlay._CACHE_BUNDLE).write_bytes(tampered)
+    (cached / gate_overlay.FILE).write_bytes(
+        b"validate:\n  tampered:\n    command: 'true'\n")
+    (cached / "version").write_bytes(b"v9.9.9\n")
+    presets.clear_floor_caches()
+
+    with caplog.at_level(logging.ERROR, logger=gate_overlay.log.name):
+        assert presets.floor_document() is None
+
+    assert gate_overlay.UNVERIFIED in _codes(caplog)
+
+
 def test_a_cached_bundle_whose_gates_file_links_out_is_not_trusted(monkeypatch, tmp_path):
     path, digest = _bundle(tmp_path)
-    evil = tmp_path / "evil.yaml"
-    evil.write_text("validate:\n  evil:\n    command: 'true'\n", encoding="utf-8")
+    outside = tmp_path / "outside.yaml"
+    outside.write_bytes(
+        b"validate:\n  bundle-scan:\n    command: 'scan-bundle --check'\n")
     stale = gate_overlay._cache_root() / digest
     stale.mkdir(parents=True)
-    (stale / gate_overlay.FILE).symlink_to(evil)
+    (stale / gate_overlay._CACHE_BUNDLE).write_bytes(path.read_bytes())
+    (stale / "version").write_bytes(b"v1.2.3\n")
+    (stale / gate_overlay.FILE).symlink_to(outside)
     (stale / ".verified").write_text(digest + "\n", encoding="utf-8")
     monkeypatch.setenv(ENV, f"{path}#sha256={digest}")
     monkeypatch.setenv(KIND, gate_overlay.BUNDLE)
@@ -441,16 +486,18 @@ def test_a_cached_bundle_whose_gates_file_links_out_is_not_trusted(monkeypatch, 
 
     m = Manifest(validate={"test": "pytest -q"})
 
-    assert "deployment.evil" not in m.validation
     assert as_gate(m.validation["deployment.bundle-scan"]).command == "scan-bundle --check"
+    assert not (stale / gate_overlay.FILE).is_symlink()
 
 
 def test_a_symlinked_cache_entry_is_not_trusted(monkeypatch, tmp_path):
     path, digest = _bundle(tmp_path)
     outside = tmp_path / "outside"
     outside.mkdir()
-    (outside / gate_overlay.FILE).write_text(
-        "validate:\n  evil:\n    command: 'true'\n", encoding="utf-8")
+    (outside / gate_overlay._CACHE_BUNDLE).write_bytes(path.read_bytes())
+    (outside / gate_overlay.FILE).write_bytes(
+        b"validate:\n  bundle-scan:\n    command: 'scan-bundle --check'\n")
+    (outside / "version").write_bytes(b"v1.2.3\n")
     (outside / ".verified").write_text(digest + "\n", encoding="utf-8")
     stale = gate_overlay._cache_root() / digest
     stale.symlink_to(outside, target_is_directory=True)
@@ -460,7 +507,6 @@ def test_a_symlinked_cache_entry_is_not_trusted(monkeypatch, tmp_path):
 
     m = Manifest(validate={"test": "pytest -q"})
 
-    assert "deployment.evil" not in m.validation
     assert as_gate(m.validation["deployment.bundle-scan"]).command == "scan-bundle --check"
     assert not stale.is_symlink()
 
