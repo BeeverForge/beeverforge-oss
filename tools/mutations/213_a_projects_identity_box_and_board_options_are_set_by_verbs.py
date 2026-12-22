@@ -11,6 +11,11 @@ CATALOG = "beeverforge/actions/catalog.py"
 PROJECT_OPTIONS = "beeverforge/project_options.py"
 DOCTOR = "beeverforge/doctor.py"
 GUIDE = "docs/setup/azure-devops.md"
+API_APP = "beeverforge/api/app.py"
+API_TEST = ("tests/test_the_api_is_versioned.py"
+            "::test_the_committed_document_is_the_one_the_app_generates")
+BOUND_TEST = ("tests/test_a_bound_that_cuts_has_a_name_and_a_row.py"
+              "::test_no_file_gains_a_cut_that_has_no_name")
 
 MUTATIONS = [
     ("the forge options row validates but writes nothing to the registry",
@@ -59,4 +64,24 @@ MUTATIONS = [
      GUIDE,
      "",
      "\nexec worker vi /var/lib/beeverforge/registry.yaml\n"),
+
+    ("the new project request loses its options field, and the committed description is stale",
+     API_APP,
+     "    #: `axis.key=value` options for the axes at registration (#213): the same keys "
+     "the option\n"
+     "    #: verbs take, so a first registration is one request.\n"
+     "    options: list[str] | None = None\n",
+     "",
+     API_TEST),
+
+    ("the refusal reason is cut at a bare number again, with no name and no row",
+     CATALOG,
+     "                    return refused(INVALID, f\"{name} was not registered — \"\n"
+     "                                           f\"{' '.join(why.split())"
+     "[:_REFUSAL_WHY_CHARS]}. \"\n"
+     "                                           f\"Nothing was changed.\", project=name)\n",
+     "                    return refused(INVALID, f\"{name} was not registered — \"\n"
+     "                                           f\"{' '.join(why.split())[:400]}. \"\n"
+     "                                           f\"Nothing was changed.\", project=name)\n",
+     BOUND_TEST),
 ]

@@ -66,6 +66,10 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("beeverforge.actions")
 
+#: How much of a refusal reason a sentence quoting it keeps before its end is cut; the cut is not
+#: marked. Bounds the image refusal quoted by `project_set_box_image` and `project_add`.
+_REFUSAL_WHY_CHARS = 400
+
 
 # ── shared plumbing ─────────────────────────────────────────────────────────────────────────────
 
@@ -13317,7 +13321,8 @@ async def _project_set_box_image(*, project: str, by: Actor, image: str = "") ->
         except ValueError as exc:
             why = str(exc)
     if why:
-        return refused(INVALID, f"the image was not changed — {' '.join(why.split())[:400]}. "
+        return refused(INVALID, f"the image was not changed — "
+                                f"{' '.join(why.split())[:_REFUSAL_WHY_CHARS]}. "
                                 f"Nothing was changed.", project=found.name, image=wanted)
     try:
         changed = ProjectRegistry().set_box_image(found.name, wanted)
@@ -14635,8 +14640,8 @@ async def _project_add(*, project: str, repo_path: str, by: Actor, provider: obj
                 why = image_refused(str(box_asked["image"]).strip())
                 if why:
                     return refused(INVALID, f"{name} was not registered — "
-                                           f"{' '.join(why.split())[:400]}. Nothing was "
-                                           f"changed.", project=name)
+                                           f"{' '.join(why.split())[:_REFUSAL_WHY_CHARS]}. "
+                                           f"Nothing was changed.", project=name)
             values, _cleared = _box_options_write(None, box_asked, allow_image=True)
             if values:
                 fields["box"] = BoxConfig(**values)

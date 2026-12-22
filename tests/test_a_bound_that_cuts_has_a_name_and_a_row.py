@@ -38,7 +38,7 @@ MAY_BE_MISSING = 0.10
 #: How many cuts past `SHORT` each file still writes as a bare number. It only goes down: name the
 #: bound, give it a row in the page, and lower the number here.
 UNNAMED = {
-    "actions/catalog.py": 3, "adapters/agent/base.py": 1, "adapters/agent/claude_code.py": 1,
+    "actions/catalog.py": 2, "adapters/agent/base.py": 1, "adapters/agent/claude_code.py": 1,
     "adapters/agent/codex.py": 2, "adapters/agent/kimi.py": 3, "adapters/agent/opencode.py": 4,
     "adapters/azure_devops.py": 1, "adapters/forge/azure_devops.py": 1,
     "adapters/forge/github.py": 1, "adapters/forge/local.py": 1, "adapters/reviewer/harness.py": 1,
