@@ -9,9 +9,10 @@ or zero. The local store (rows 14-15): the cell's store and panel losing the tit
 Other kinds (row 16): an `agent_run` row forwarded as if it were a job row.
 The missing manifest (row 17): charging a park reads a manifest the runner may not have.
 An outcome row and an older payload (rows 18-19): an effect outcome forwarded as a transition,
-and an absent `spent_turns` read as 0. The pickup and the drivers (rows 20-25): a card numbered
-before it was started, a pickup door or driver dropping the position, turns or budget, and a
-parked result forgetting the turns it spent.
+and an absent `spent_turns` read as 0. The pickup and the drivers (rows 20-26): a card numbered by
+the cards started rather than its place among every waiting card (at each pickup door), a pickup
+door or driver dropping the position, turns or budget, and a parked result forgetting the turns
+it spent.
 """
 
 TEST = "tests/test_forwarded_telemetry_carries_the_jobs_numbers_and_no_free_text.py"
@@ -86,18 +87,22 @@ MUTATIONS = [
     ("an older payload without spent_turns records zero turns", IO,
      "    spent_turns: int | None = None\n",
      "    spent_turns: int | None = 0\n"),
-    ("the poller numbers a card by every issue it looked at, not by the started cards",
+    ("the poller numbers a card by the cards it started, not its place in the waiting queue",
      ACTIVITIES,
-     "                          queue_position=len(started) + 1),\n",
-     "                          queue_position=len(inp.issues)),\n"),
+     "                          queue_position=position),\n",
+     "                          queue_position=len(started) + 1),\n"),
     ("the poller starts a card without the pickup position", ACTIVITIES,
      "                          adjust_passes=project.adjust_passes, shared_board=claims_first,\n"
-     "                          queue_position=len(started) + 1),\n",
+     "                          queue_position=position),\n",
      "                          adjust_passes=project.adjust_passes, shared_board=claims_first"
      "),\n"),
+    ("the manual scan numbers a card by the cards it started, not its place in the waiting queue",
+     CATALOG,
+     "                              queue_position=position),  # #507, #749\n",
+     "                              queue_position=len(started) + 1),  # #507, #749\n"),
     ("the manual scan starts a card without the pickup position", CATALOG,
      "                              shared_board=shared_board(proj),\n"
-     "                              queue_position=len(started) + 1),  # #507, #749\n",
+     "                              queue_position=position),  # #507, #749\n",
      "                              shared_board=shared_board(proj)),  # #507, #749\n"),
     ("the attended driver records a job without its ticket-wide turns", CLI,
      "               spent_turns=getattr(result, \"spent_turns\", None),\n"

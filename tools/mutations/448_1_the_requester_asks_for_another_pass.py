@@ -40,10 +40,10 @@ MUTATIONS = [
      # re-pinned 2026-12-08: whether the board is shared rides beside the budget (#749)
      "                          adjust_passes=project.adjust_passes, shared_board=claims_first,\n"
      # re-pinned 2026-12-20: the pickup position rides after the shared board (#507)
-     "                          queue_position=len(started) + 1),\n",
+     "                          queue_position=position),\n",
      "                          language=str(getattr(project, \"language\", \"\") or \"\"), box=traits,\n"
      "                          shared_board=claims_first,\n"
-     "                          queue_position=len(started) + 1),\n"),
+     "                          queue_position=position),\n"),
     ("the panel's scan starts a job without the project's budget", CATALOG,
      # re-pinned 2026-10-20: the start loop sits inside a try/finally that drops the job list (#754)
      "                    JobParams(project=proj.name, issue=issue, sandbox=scan_sandbox,\n"

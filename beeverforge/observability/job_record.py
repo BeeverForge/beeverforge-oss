@@ -155,8 +155,9 @@ def record_job(*, project: str, issue: str, ts: str, state: str = "", title: str
     THE JOB ROW CARRIES ITS NUMBERS (#507): `repair_passes`, `review_rounds`, `recoveries` and
     `turns_total` are counted from `agent_runs` and `spent_turns`, and `effort_budget_turns`,
     `lanes` and `queue_position` say what context the job ran in. The counts are always numbers
-    (a job that never had a repair pass records 0); `queue_position` is None when no pickup placed
-    the job — absent on a forwarded row, never a made-up 0."""
+    (a job that never had a repair pass records 0); `queue_position` is the card's 1-based place
+    among every card waiting in the pickup column when it was picked up, and None for a start by
+    name — absent on a forwarded row, never a made-up 0."""
     from beeverforge.observability.metrics import MetricRecord
     from beeverforge.observability.registry import deployment_metrics_sink
 

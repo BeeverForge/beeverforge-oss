@@ -30,11 +30,11 @@ it ran in, so no reader replays the journal for them: `repair_passes` (every `re
 `*_repair` pass, never `recovery`), `review_rounds` (`review` passes), `recoveries` (`recovery`
 passes), `turns_total` (the ticket-wide turns used, carried across resumes),
 `effort_budget_turns` (the budget those turns are read against), `lanes` (the project's lane) and
-`queue_position` (where the pickup placed the card, 1 first). A count is always a number: a job
-that never had a repair pass records `0`, not an absent field. `queue_position` is the one that may
-be absent (`null`) when no queue placed the job — a start by name, or a card the pickup did not
-number. The fields are additive: a row written before them keeps working and readers take a
-default.
+`queue_position` (the card's 1-based place among every card waiting in the pickup column when it
+was picked up). A count is always a number: a job that never had a repair pass records `0`, not an
+absent field. `queue_position` is the one that may be absent (`null`) for a start by name, or a
+card the pickup did not number. The fields are additive: a row written before them keeps working
+and readers take a default.
 
 ## `card_transition` rows
 

@@ -1241,7 +1241,9 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
     from beeverforge.runtime import authorised, job_branch
     from beeverforge.runtime import ready as _ready
     try:
-        for issue in todo:
+        # ITS PLACE AMONG EVERY CARD WAITING IN THE COLUMN, not among the cards this scan started:
+        # an already running or unread card still holds its place (#507)
+        for position, issue in enumerate(todo, start=1):
             if issue in already:
                 # ITS JOB RUNS AND IS COUNTED ABOVE, in the lane and in the floor. Asked, the
                 # engine answers "already started" and the card took a second place below: with
@@ -1290,7 +1292,7 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
                               image=scan_image, adjust_passes=proj.adjust_passes,
                               branch_prefix=prefix,  # #742
                               shared_board=shared_board(proj),
-                              queue_position=len(started) + 1),  # #507, #749
+                              queue_position=position),  # #507, #749
                     id=f"beeverforge-{proj.name}-{issue}", task_queue=TASK_QUEUE,
                 )
                 started.append(issue)

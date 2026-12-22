@@ -152,7 +152,8 @@ class JobParams(BaseModel):
     passes_spent: int = 0
     change: int = 0
     #: WHERE THE PICKUP PLACED THE CARD when a poller scan started it (#507): the row's
-    #: `queue_position`. None for a start by name, or a card no queue numbered — absent from the
+    #: `queue_position`, its 1-based place among every card waiting in the pickup column when it
+    #: was picked up. None for a start by name, or a card no queue numbered — absent from the
     #: forwarded row, never a made-up 0. Stamped by the activity that starts the job, as data, for
     #: the replay reason `language` states: the workflow may not read the queue.
     queue_position: int | None = None

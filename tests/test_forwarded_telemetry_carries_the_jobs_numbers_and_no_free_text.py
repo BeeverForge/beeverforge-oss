@@ -259,16 +259,48 @@ def _poller_start(monkeypatch, tmp_path, issues: list[str], *, busy=(), unread=(
     return engine.params
 
 
-def test_the_poller_numbers_a_card_by_the_order_it_STARTED_it(tmp_path, monkeypatch):
+def test_the_poller_numbers_a_card_by_its_place_in_the_waiting_queue(tmp_path, monkeypatch):
     params = _poller_start(monkeypatch, tmp_path, ["1", "2"], unread=("1",))
 
-    assert [(p.issue, p.queue_position) for p in params] == [("2", 1)]
+    assert [(p.issue, p.queue_position) for p in params] == [("2", 2)]
 
 
-def test_a_second_scan_numbers_a_new_card_by_the_order_it_STARTED_it(tmp_path, monkeypatch):
+def test_a_second_scan_numbers_a_new_card_by_its_place_in_the_waiting_queue(tmp_path, monkeypatch):
     params = _poller_start(monkeypatch, tmp_path, ["1", "2"], busy=("1",))
 
-    assert [(p.issue, p.queue_position) for p in params] == [("2", 1)]
+    assert [(p.issue, p.queue_position) for p in params] == [("2", 2)]
+
+
+def test_the_manual_scan_numbers_a_card_by_its_place_in_the_waiting_queue(monkeypatch):
+    from beeverforge import actions
+    from beeverforge.registry import ProjectRegistry
+    from tests.test_the_action_layer import (
+        _AsyncReturns,
+        _CardsThatWaitOn,
+        _FakeBoard,
+        _FakeTemporalClient,
+        _scan_project,
+    )
+
+    project = _scan_project()
+    monkeypatch.setattr(ProjectRegistry, "get", lambda self, name: project)
+    monkeypatch.setattr("beeverforge.credentials.tracker_token", lambda: "tok")
+    monkeypatch.setattr("beeverforge.factory.resolve_box_image",
+                        lambda *_a, **_kw: "beeverforge-python")
+    monkeypatch.setattr("beeverforge.runtime.temporal.activities._tracker_for",
+                        lambda p: _CardsThatWaitOn())
+    client = _FakeTemporalClient(fail_started={"1"})
+    monkeypatch.setattr("beeverforge.adapters.board.build_board",
+                        lambda *_a, **_kw: _FakeBoard(["1", "2", "3"]))
+    monkeypatch.setattr("beeverforge.runtime.temporal.view.connect",
+                        lambda: _AsyncReturns(client))
+    monkeypatch.setattr("beeverforge.runtime.temporal.max_concurrent_jobs", lambda: 5)
+    monkeypatch.setenv("BEEVERFORGE_JOBS_PER_PROJECT", "5")
+
+    out = asyncio.run(actions.perform("scan", by=actions.SYSTEM, project="demo"))
+
+    assert out.ok is True
+    assert [(p.issue, p.queue_position) for _, p in client.launched] == [("2", 2), ("3", 3)]
 
 
 def test_a_result_charged_with_turns_carries_them_on_a_park():
