@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib
 import json
 import stat
+import struct
 import zipfile
 from pathlib import Path
 
@@ -275,6 +276,24 @@ def test_a_source_that_cannot_be_read_is_unreadable_not_refused(tmp_path):
         _one_sentence(result)
 
 
+def test_a_corrupt_zip_member_name_is_unreadable_not_a_failed_check(tmp_path):
+    source = tmp_path / "bad-name.zip"
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr(".beeverforge/handoff.yaml", _manifest_text())
+    data = bytearray(source.read_bytes())
+    for offset, flag_at in ((0, 6), (data.rfind(b"PK\x01\x02"), 8)):
+        struct.pack_into("<H", data, offset + flag_at,
+                         struct.unpack_from("<H", data, offset + flag_at)[0] | 0x800)
+        name_at = offset + (30 if offset == 0 else 46)
+        data[name_at] = 0xFF
+    source.write_bytes(data)
+
+    result = handoff.check(source)
+
+    assert result.verdict == "unreadable", result.as_dict()
+    _one_sentence(result)
+
+
 @pytest.mark.parametrize("shape", ["folder", "zip"])
 def test_a_link_anywhere_is_refused(tmp_path, shape):
     if shape == "folder":
@@ -314,6 +333,20 @@ def test_a_path_that_climbs_out_is_refused(tmp_path, name):
     _one_sentence(result)
 
 
+@pytest.mark.parametrize("name", ["../evil/", "/", "//", "C:/dir/"])
+def test_a_directory_that_climbs_out_is_refused(tmp_path, name):
+    source = tmp_path / "h.zip"
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr(".beeverforge/handoff.yaml", _manifest_text())
+        archive.writestr(name, "")
+
+    result = handoff.check(source)
+
+    assert result.verdict == "refuse", result.as_dict()
+    assert any("climbs" in f.sentence for f in result.findings), result.as_dict()
+    _one_sentence(result)
+
+
 def test_a_path_rules_finding_comes_before_any_reader_opens_a_file(tmp_path, monkeypatch):
     source = tmp_path / "h.zip"
     with zipfile.ZipFile(source, "w") as archive:
@@ -345,6 +378,26 @@ def test_only_the_files_the_contract_defines_may_be_hidden_or_under_the_folder(t
 
     assert result.verdict == "refuse", result.as_dict()
     assert any(f.file == name for f in result.findings), result.as_dict()
+    _one_sentence(result)
+
+
+@pytest.mark.parametrize("shape", ["folder", "zip"])
+@pytest.mark.parametrize("name", [".git", ".beeverforge/sub"])
+def test_a_hidden_or_extra_folder_is_refused_even_when_empty(tmp_path, shape, name):
+    if shape == "folder":
+        source = _folder(tmp_path / "h")
+        (source / name).mkdir()
+    else:
+        source = _zip(tmp_path / "h.zip")
+        with zipfile.ZipFile(source, "a") as archive:
+            archive.writestr(f"{name}/", "")
+
+    result = handoff.check(source)
+
+    assert result.verdict == "refuse", result.as_dict()
+    assert any(f.file == name for f in result.findings), result.as_dict()
+    if name == ".beeverforge/sub":
+        assert any("not a directory" in f.sentence for f in result.findings), result.as_dict()
     _one_sentence(result)
 
 
@@ -392,16 +445,19 @@ def test_the_limits_are_constants_of_the_contract_never_settings(tmp_path, monke
     assert len((source / ".beeverforge" / "handoff.yaml").read_bytes()) > 1
 
 
+@pytest.mark.parametrize("shape", ["folder", "zip"])
 @pytest.mark.parametrize("constant, limit", [
     ("MAX_FILES", 1),
     ("MAX_FILE_BYTES", 2000),
     ("MAX_TOTAL_BYTES", 10),
     ("MAX_PATH_CHARS", 5),
 ])
-def test_a_limit_one_past_is_refused_naming_the_limit(tmp_path, monkeypatch, constant, limit):
+def test_a_limit_one_past_is_refused_naming_the_limit(tmp_path, monkeypatch, shape, constant,
+                                                        limit):
     monkeypatch.setattr(handoff, constant, limit)
     extra = ({"big.md": "x" * (limit + 1)} if constant == "MAX_FILE_BYTES" else {})
-    source = _folder(tmp_path / "h", extra)
+    source = (_folder(tmp_path / "h", extra) if shape == "folder"
+              else _zip(tmp_path / "h.zip", extra))
 
     result = handoff.check(source)
 
@@ -512,3 +568,15 @@ def test_a_check_that_fails_exits_4_with_a_sentence(tmp_path, monkeypatch):
     assert result.exit_code == 4, result.output
     assert "the handoff check failed: boom" in result.output
     assert "Traceback" not in result.output
+
+
+def test_a_check_that_fails_inside_says_the_failure_once(tmp_path, monkeypatch):
+    def boom(_source):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("beeverforge.handoff._check", boom)
+
+    result = _cli(str(tmp_path))
+
+    assert result.exit_code == 4, result.output
+    assert result.output.splitlines() == ["the handoff check failed: boom"]

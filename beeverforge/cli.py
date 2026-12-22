@@ -1433,6 +1433,10 @@ def handoff_check(
 
     try:
         result = handoff.check(source)
+    except handoff.HandoffCheckError as exc:
+        said = " ".join(str(exc).split()) or type(exc).__name__
+        typer.echo(said[:300])
+        raise typer.Exit(4) from None
     except Exception as exc:  # noqa: BLE001 — a failed check is exit 4, never a refusal
         said = " ".join(str(exc).split()) or type(exc).__name__
         typer.echo(f"the handoff check failed: {said[:300]}")

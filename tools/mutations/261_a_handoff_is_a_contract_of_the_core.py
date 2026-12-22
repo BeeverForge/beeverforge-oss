@@ -152,4 +152,85 @@ MUTATIONS = [
     ("the limits table on the page states a number the code does not read",
      DOC, "| `MAX_FILES` | `2000` | files in one handoff |\n",
      "| `MAX_FILES` | `2001` | files in one handoff |\n"),
+
+    ("a corrupt archive that names a member in broken UTF-8 fails the check instead of "
+     "being unreadable",
+     H,
+     "    except _Unreadable:\n"
+     "        raise\n"
+     "    except (OSError, EOFError, zipfile.BadZipFile, RuntimeError, NotImplementedError, "
+     "ValueError,\n"
+     "            zlib.error) as exc:\n",
+     "    except _Unreadable:\n"
+     "        raise\n"
+     "    except (OSError, EOFError, zipfile.BadZipFile, RuntimeError, NotImplementedError,\n"
+     "            zlib.error) as exc:\n"),
+
+    ("an empty hidden folder in a handoff folder is not refused",
+     H,
+     "                kept.append(folder)\n"
+     "                entries.append(_Entry(path, full, 0, is_directory=True))\n",
+     "                kept.append(folder)\n"),
+
+    ("an empty hidden folder in a zip is not refused",
+     H,
+     "                    else:\n"
+     "                        entries.append(_Entry(name, info, 0, is_directory=True))\n",
+     "                    else:\n"
+     "                        pass\n"),
+
+    ("a folder under the contract's folder is named as a file instead of a folder",
+     H,
+     "        if entry.is_directory:\n",
+     "        if False:\n"),
+
+    ("the file-count limit of the contract is not enforced on a zip",
+     H,
+     "                count += 1\n"
+     "                if count > MAX_FILES:\n"
+     "                    findings.append(_finding(\n"
+     "                        _shown(raw), f\"is one file past the limit of {MAX_FILES} "
+     "files\"))\n",
+     "                count += 1\n"
+     "                if False:\n"
+     "                    findings.append(_finding(\n"
+     "                        _shown(raw), f\"is one file past the limit of {MAX_FILES} "
+     "files\"))\n"),
+
+    ("the per-file size limit of the contract is not enforced on a zip",
+     H,
+     "                size = max(0, int(info.file_size))\n"
+     "                if size > MAX_FILE_BYTES:\n",
+     "                size = max(0, int(info.file_size))\n"
+     "                if False:\n"),
+
+    ("the total-size limit of the contract is not enforced on a zip",
+     H,
+     "                total += size\n"
+     "                if total > MAX_TOTAL_BYTES:\n"
+     "                    findings.append(_finding(\n"
+     "                        name, f\"brings the handoff to {total} bytes, over the \"\n"
+     "                              f\"{MAX_TOTAL_BYTES}-byte limit\"))\n",
+     "                total += size\n"
+     "                if False:\n"
+     "                    findings.append(_finding(\n"
+     "                        name, f\"brings the handoff to {total} bytes, over the \"\n"
+     "                              f\"{MAX_TOTAL_BYTES}-byte limit\"))\n"),
+
+    ("the command says a failed check twice when the check itself makes the sentence",
+     CLI,
+     "    except handoff.HandoffCheckError as exc:\n"
+     "        said = \" \".join(str(exc).split()) or type(exc).__name__\n"
+     "        typer.echo(said[:300])\n",
+     "    except handoff.HandoffCheckError as exc:\n"
+     "        said = \" \".join(str(exc).split()) or type(exc).__name__\n"
+     "        typer.echo(f\"the handoff check failed: {said[:300]}\")\n"),
+
+    ("an absolute root directory entry in a zip is ignored instead of refused",
+     H,
+     "                    text = raw.replace(\"\\\\\", \"/\")\n"
+     "                    if not text.startswith(\"/\") and all(part in (\"\", \".\")\n"
+     "                                                       for part in text.split(\"/\")):\n",
+     "                    text = raw.replace(\"\\\\\", \"/\")\n"
+     "                    if all(part in (\"\", \".\") for part in text.split(\"/\")):\n"),
 ]
