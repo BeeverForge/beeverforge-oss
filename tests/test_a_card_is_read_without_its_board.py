@@ -161,6 +161,19 @@ def test_a_cursor_this_read_did_not_give_is_a_400(deployment):
         assert "detail" in got.json()
 
 
+def test_a_cursor_beyond_the_thread_is_a_400(deployment):
+    tracker = _tracker()
+    ref = tracker.create_ticket(title="two comments", body="")
+    tracker.say(ref, "one", author="ana")
+    tracker.say(ref, "two", author="ana")
+
+    assert deployment.get("/api/v1/cards/acme/1/comments?cursor=1").status_code == 200
+    for cursor in ("0", "2", "999"):
+        got = deployment.get(f"/api/v1/cards/acme/1/comments?cursor={cursor}")
+        assert got.status_code == 400, (cursor, got.status_code, got.text)
+        assert "detail" in got.json()
+
+
 def test_a_thread_that_could_not_be_read_keeps_its_three_answers(deployment, monkeypatch):
     tracker = _tracker()
     tracker.create_ticket(title="one", body="")
@@ -172,6 +185,25 @@ def test_a_thread_that_could_not_be_read_keeps_its_three_answers(deployment, mon
 
     assert card["readable"] is True and card["comments_count"] is None
     assert page["readable"] is True and page["comments"] is None and page["total"] is None
+
+
+def test_a_thread_read_that_raised_is_unreadable_not_a_500(deployment, monkeypatch):
+    tracker = _tracker()
+    tracker.create_ticket(title="one", body="")
+
+    def _raised(self, ref, limit=0):
+        raise RuntimeError("the tracker did not answer")
+
+    monkeypatch.setattr("beeverforge.adapters.tracker.local.LocalTracker.comments", _raised)
+
+    card = deployment.get("/api/v1/cards/acme/1")
+    page = deployment.get("/api/v1/cards/acme/1/comments")
+
+    assert card.status_code == 200, card.text
+    assert page.status_code == 200, page.text
+    assert card.json()["readable"] is True and card.json()["comments_count"] is None
+    assert page.json()["readable"] is True and page.json()["comments"] is None
+    assert page.json()["total"] is None
 
 
 # ── a project on tickets alone ──────────────────────────────────────────────────────────────────

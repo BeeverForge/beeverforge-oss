@@ -223,6 +223,109 @@ async def test_a_fresh_client_starts_at_the_next_event(open_panel):
     assert got[0][1]["id"] == "2", got
 
 
+async def test_a_cursor_from_before_a_restart_resyncs_with_a_valid_frame(open_panel):
+    from beeverforge.api import events
+    from beeverforge.api.app import app
+
+    feed = open_panel
+    for name in ("one", "two", "three"):
+        feed.publish_floor({"kind": "update", "project": "acme",
+                            "projects": [{"name": name}]})
+    assert feed.latest() == 3
+    feed.reset()  # the process restarted; its journal numbers from one again
+
+    second = Stream(app, EVENTS)
+    second.scope["headers"].append((b"last-event-id", b"3"))
+    async with second as stream:
+        resynced = await _until(stream, count=1)
+        feed.publish_floor({"kind": "update", "project": "acme",
+                            "projects": [{"name": "after"}]})
+        later = await _until(stream, count=1)
+
+    assert len(resynced) == 1, resynced
+    resync = resynced[0][1]
+    assert resync["kind"] == "resync" and resync["id"] == "0", resync
+    assert resync["product"] and events.validate(resync).product == resync["product"]
+    assert [frame["id"] for _id, frame in later] == ["1"], later
+    assert later[0][1]["id"] != resync["id"]
+
+
+async def test_an_event_published_while_the_resync_is_sent_is_not_lost(open_panel, monkeypatch):
+    from beeverforge.api.app import app
+
+    feed = open_panel
+    original = feed.resync_frame
+
+    def resync_then_an_event(product=""):
+        made = original(product)
+        feed.publish_floor({"kind": "update", "project": "acme",
+                            "projects": [{"name": "during the resync"}]})
+        return made
+
+    monkeypatch.setattr(feed, "resync_frame", resync_then_an_event)
+    second = Stream(app, EVENTS)
+    second.scope["headers"].append((b"last-event-id", b"1"))
+    async with second as stream:
+        resynced = await _until(stream, count=1)
+        later = await _until(stream, count=1)
+
+    assert len(resynced) == 1 and resynced[0][1]["kind"] == "resync", resynced
+    assert [frame["id"] for _id, frame in later] == ["1"], (
+        "an event published while the resync was sent was lost", later)
+
+
+def test_an_evicted_cursor_gets_a_schema_valid_resync():
+    from beeverforge.api import event_feed, events
+
+    feed = event_feed.EventFeed(history=2)
+    for name in ("one", "two", "three"):
+        feed.publish_floor({"kind": "update", "project": "acme",
+                            "projects": [{"name": name}]})
+
+    records, expired = feed.after(0)
+
+    assert expired is True
+    assert [record["seq"] for record in records] == [2, 3]
+    assert events.validate(feed.resync_frame("project:acme")).product == "project:acme"
+    assert events.validate(feed.resync_frame()).product == event_feed.ALL_PRODUCTS
+
+
+def test_a_journal_row_is_published_once_and_an_old_row_is_filled():
+    from beeverforge.api import event_feed, events
+
+    feed = event_feed.EventFeed()
+    line = {"ts": "2026-01-01T00:00:00+00:00", "job_id": "acme-1", "ticket_id": "#1",
+            "kind": "state", "message": "picked up", "data": {}}
+    first = feed.publish_log("acme", "1", line)
+    assert first is not None and first["envelope"]["kind"] == "log"
+    assert feed.publish_log("acme", "1", line) is None, "the same row was published twice"
+    assert feed.publish_log("acme", "1", json.dumps(line)) is None
+    assert feed.publish_log_lines("acme", "1", [line]) == [], (
+        "a card filter reading the row the log stream pushed published it again")
+
+    plain = feed.publish_log("acme", "1", "a plain line an older worker left")
+    assert plain is not None, "a plain journal line was dropped"
+    assert plain["envelope"]["data"]["message"] == "a plain line an older worker left"
+    old = feed.publish_log("acme", "1", {
+        "ts": None, "job_id": None, "ticket_id": None, "kind": "legacy_kind",
+        "message": None, "data": None})
+    assert old is not None, "an old journal row with missing fields was dropped"
+    typed = events.validate(old["envelope"])
+    assert typed.data.kind == "note" and typed.data.ticket_id == "1"
+    assert typed.data.job_id.startswith("beeverforge-acme-") and typed.data.data == {}
+
+    missing_ts = {"job_id": "acme-2", "ticket_id": "#1", "kind": "note",
+                  "message": "an older row without a timestamp", "data": {}}
+    assert feed.publish_log("acme", "1", missing_ts) is not None, (
+        "an old journal row without a timestamp was dropped")
+    assert feed.publish_log("acme", "1", missing_ts) is None, (
+        "an old journal row without a timestamp was published twice")
+    numeric = feed.publish_log("acme", "1", "123")
+    assert numeric is not None, "a plain journal line that reads as a number was dropped"
+    assert numeric["envelope"]["data"]["message"] == "123"
+    assert [record["envelope"]["kind"] for record in feed.after(0)[0]] == ["log"] * 5
+
+
 # ── narrowing ───────────────────────────────────────────────────────────────────────────────────
 
 async def test_the_stream_narrows_to_one_product(open_panel):
@@ -258,6 +361,42 @@ async def test_the_stream_narrows_to_one_card_by_its_clean_reference(open_panel)
     frame = got[0][1]
     assert frame["kind"] == "log" and frame["project"] == "acme"
     assert frame["data"]["ticket_id"] == "1" and frame["data"]["message"] == "this card"
+
+
+async def test_private_words_reach_only_their_person_and_rooms_reach_every_reader(
+        open_panel, monkeypatch):
+    import asyncio
+
+    from beeverforge.api import product_chat
+    from beeverforge.api.app import app
+    from beeverforge.api.product_chat import Subscriber
+
+    monkeypatch.setenv("BEEVERFORGE_PANEL_TOKENS", "tok-ana:ana:Ana,tok-bruno:bruno:Bruno")
+
+    def sub(person, own, conversation):
+        return Subscriber(person=person, own=own, product="project:acme", project="acme",
+                          conversation=conversation, may_read_room=True,
+                          frames=asyncio.Queue())
+
+    def said(seq, text, speaker):
+        return {"kind": "said", "seq": seq, "id": f"m{seq}", "text": text,
+                "speaker": speaker, "mine": False, "overheard": False}
+
+    async with Stream(app, EVENTS, cookie="tok-ana") as ana, \
+            Stream(app, EVENTS, cookie="tok-bruno") as bruno:
+        await ana.read(1)
+        await bruno.read(1)
+        product_chat.publish(sub("", "visitor:abc12345", "visitor:abc12345"),
+                             said(1, "visitor secret", ""))
+        product_chat.publish(sub("ana", "person:ana", "person:ana"),
+                             said(2, "ana secret", "ana"))
+        product_chat.publish(sub("ana", "person:ana", "room:shared1"),
+                             said(3, "room words", "ana"))
+        ana_got = await _until(ana, count=2)
+        bruno_got = await _until(bruno, count=1)
+
+    assert [frame["data"]["text"] for _id, frame in ana_got] == ["ana secret", "room words"]
+    assert [frame["data"]["text"] for _id, frame in bruno_got] == ["room words"]
 
 
 async def test_a_cursor_or_card_this_stream_did_not_give_is_a_400():
