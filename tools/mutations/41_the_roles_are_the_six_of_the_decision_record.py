@@ -9,6 +9,7 @@ AUTHZ = "beeverforge/policy/authz.py"
 PERFORM = "beeverforge/actions/__init__.py"
 APP = "beeverforge/api/app.py"
 CLI = "beeverforge/cli.py"
+REGISTRY = "beeverforge/registry.py"
 
 MUTATIONS = [
     ("a catalogue row declares no role", CATALOG,
@@ -59,6 +60,10 @@ MUTATIONS = [
      "    if isinstance(by_role, dict):\n",
      "    if False and isinstance(by_role, dict):\n",
      TEST + "::test_a_projects_roles_map_grants_the_roles_it_names"),
+    ("a project with no roles writes an empty roles key", REGISTRY,
+     "    if not dumped.get(\"roles\"):\n        dumped.pop(\"roles\", None)\n",
+     "",
+     TEST + "::test_a_projects_registry_entry_writes_roles_only_when_it_grants_some"),
     ("a role does not belong to its row's scope", CATALOG,
      '    if spec.name in _APPROVER_ROWS:\n        return "approver"\n',
      '    if spec.name in _APPROVER_ROWS or spec.name == "product_say":\n'

@@ -141,6 +141,7 @@ def test_the_cli_is_the_break_glass_path_that_outranks_every_gate(monkeypatch):
     assert ok.ok and ran == ["approve_prod"]
 
 
+@pytest.mark.whole_tree
 def test_every_place_that_builds_an_actor_is_enumerated_and_carries_its_roles_or_subject():
     """#40's criterion, read from the source tree: a new place that builds an `Actor` fails here,
     and every transport that serves a person hands over `roles` or a `subject` rather than the

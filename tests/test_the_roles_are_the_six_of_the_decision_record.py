@@ -7,6 +7,7 @@ import dataclasses
 from types import SimpleNamespace
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
@@ -138,6 +139,22 @@ def test_a_projects_roles_map_grants_the_roles_it_names(monkeypatch):
         assert authz.may(who, action=catalog.CATALOG[row], project=project).allowed, (ident, row)
     assert not authz.may(Subject(id="nobody", via="local"),
                          action=catalog.CATALOG["merge"], project=project).allowed
+
+
+def test_a_projects_registry_entry_writes_roles_only_when_it_grants_some(tmp_path):
+    from beeverforge.contracts.project import Project
+    from beeverforge.registry import ProjectRegistry
+
+    written = tmp_path / "registry.yaml"
+    registry = ProjectRegistry(written)
+    registry.add(Project(name="plain", repo_path="/srv/plain"))
+    registry.add(Project(name="granted", repo_path="/srv/granted",
+                         roles={"operator": ["u-op"], "approver": ["u-ap"]}))
+    entries = yaml.safe_load(written.read_text(encoding="utf-8"))["projects"]
+    assert "roles" not in entries["plain"]
+    assert entries["granted"]["roles"] == {"operator": ["u-op"], "approver": ["u-ap"]}
+    assert registry.get("plain").roles == {}
+    assert registry.get("granted").roles == {"operator": ["u-op"], "approver": ["u-ap"]}
 
 
 def test_a_board_token_says_it_is_deprecated(caplog):
