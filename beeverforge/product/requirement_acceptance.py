@@ -102,6 +102,8 @@ def _bounded(value, limit: int) -> str:
 
 
 def _number(value) -> int | None:
+    if isinstance(value, bool):
+        return None
     try:
         number = int(value)
     except (TypeError, ValueError):
@@ -116,18 +118,22 @@ def _fold(rows: Iterable[dict]) -> tuple[dict[int, Acceptance], bool]:
     ever_accepted: set[int] = set()
     migrated = False
     for row in rows or ():
+        if not isinstance(row, dict):
+            continue
         extra = row.get("extra") or {}
+        if not isinstance(extra, dict):
+            continue
         if extra.get("marker") == _MARKER:
             migrated = True
             continue
         number = _number(extra.get("number"))
         if number is None:
             continue
-        status = str(extra.get("status") or ACCEPTED).strip().lower()
+        status = str(extra.get("status") or "").strip().lower()
         if status not in RECORDED_STATUSES:
             continue
         superseded_by = _number(extra.get("superseded_by"))
-        was = bool(extra.get("was_accepted"))
+        was = extra.get("was_accepted") is True
         if status == ACCEPTED or was:
             ever_accepted.add(number)
         latest[number] = Acceptance(

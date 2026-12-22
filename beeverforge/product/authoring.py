@@ -458,7 +458,7 @@ def _fold_replacement_conflicts(draft: RequirementDraft) -> RequirementDraft:
 
 
 def _live_twins(root: Path, requirements_dir: str, *, slug: str,
-                number: int) -> list[tuple[int, str]]:
+                number: int, product: str = "") -> list[tuple[int, str]]:
     """`(number, status)` of every LIVE requirement already carrying the slug being written — one
     promise wearing two numbers, read off the clone before anything is committed.
 
@@ -482,7 +482,8 @@ def _live_twins(root: Path, requirements_dir: str, *, slug: str,
     folder = root / requirements_dir.strip("/")
     if not folder.is_dir():
         return []
-    return sorted((r.number, r.status) for r in load_corpus(folder).requirements
+    return sorted((r.number, r.status) for r in
+                  load_corpus(folder, product=product).requirements
                   if r.slug == slug and r.number != number and r.is_live)
 
 
@@ -724,6 +725,7 @@ def propose_requirement(
 
     from beeverforge.product import requirement_acceptance
 
+    product = requirement_acceptance.product_of(docs_repo)
     tmp = Path(tempfile.mkdtemp(prefix="beeverforge-req-"))
     try:
         rc, out = _git(gitpin.pinned(["clone", "--no-local", "--depth", "1", "--branch", base,
@@ -771,7 +773,7 @@ def propose_requirement(
         # claim a supersession the commit deliberately does not perform (`_mark_superseded` skips
         # a dropped requirement), and `_cross_check` would rightly call that an error. The claim
         # and the act travel together or neither goes.
-        dead = _already_dead(tmp, requirements_dir, draft.supersedes)
+        dead = _already_dead(tmp, requirements_dir, draft.supersedes, product=product)
         if dead:
             log.warning("BEEVERFORGE_PRODUCT_SUPERSEDE_ALREADY_DEAD repo=%s: the draft names %s, "
                         "which "
@@ -782,7 +784,8 @@ def propose_requirement(
                 "supersedes": [n for n in draft.supersedes if n not in dead]})
 
         twins = [(n, st) for n, st in _live_twins(tmp, requirements_dir,
-                                                  slug=slugify(draft.title), number=number)
+                                                  slug=slugify(draft.title), number=number,
+                                                  product=product)
                  if n not in draft.supersedes]
         # AN ACCEPTED TWIN IS A PROMISE, AND REVOKING ONE IS NOT A TIDY-UP. The unagreed twin is
         # folded because retiring a text nobody accepted loses no decision. An accepted one is a
@@ -812,6 +815,15 @@ def propose_requirement(
             body_text = render_requirement(draft, number=number, asked_by=asked_by, date=date,
                                            source=source, template=template)
 
+        accepted_numbers: set[int] = set()
+        if product:
+            from beeverforge.product.corpus import load_corpus
+
+            accepted_numbers = {
+                r.number for r in load_corpus(tmp / requirements_dir.strip("/"),
+                                              product=product).requirements
+                if r.status == ACCEPTED}
+
         target = tmp / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(body_text, encoding="utf-8")
@@ -822,8 +834,9 @@ def propose_requirement(
         # whichever it read first. Written together so the two can never disagree — and when the
         # old side CANNOT be stamped, nothing lands: half a supersession is exactly the two-live-
         # versions state, committed on purpose.
-        retired, failed = _mark_superseded(tmp, requirements_dir, draft.supersedes, by=number)
-        retired_rows: list[tuple[int, str, str]] = []
+        retired, failed = _mark_superseded(tmp, requirements_dir, draft.supersedes, by=number,
+                                           accepted_numbers=accepted_numbers)
+        retired_rows: list[tuple[int, str, str, bool]] = []
         for rel in retired:
             try:
                 text_of_retired = (tmp / rel).read_text(encoding="utf-8")
@@ -832,7 +845,8 @@ def propose_requirement(
             retired_number = number_in_file_name(Path(rel).name)
             if retired_number is not None:
                 retired_rows.append((retired_number,
-                                     requirement_acceptance.revision_of(text_of_retired), rel))
+                                     requirement_acceptance.revision_of(text_of_retired), rel,
+                                     retired_number in accepted_numbers))
         if failed:
             log.error("BEEVERFORGE_PRODUCT_SUPERSEDE_FAILED repo=%s could not retire %s in favour "
                       "of "
@@ -942,11 +956,11 @@ def propose_requirement(
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def _numbers_said(rows: list[tuple[int, str, str]]) -> str:
-    return ", ".join(f"REQ-{number:04d}" for number, _, _ in rows) or "a requirement"
+def _numbers_said(rows: list[tuple[int, str, str, bool]]) -> str:
+    return ", ".join(f"REQ-{number:04d}" for number, _, _, _ in rows) or "a requirement"
 
 
-def _record_retired(docs_repo: str, rows: list[tuple[int, str, str]], *, by: int,
+def _record_retired(docs_repo: str, rows: list[tuple[int, str, str, bool]], *, by: int,
                     language: str | None = None) -> bool:
     """Write the supersession of each retired requirement to the core's store — True when there
     was nothing to write or every row landed. A deployment with no metrics store keeps today's
@@ -961,10 +975,11 @@ def _record_retired(docs_repo: str, rows: list[tuple[int, str, str]], *, by: int
     if not product or not requirement_acceptance.store_enabled():
         return True
     day = datetime.datetime.now(datetime.UTC).date().isoformat()
-    for number, revision, rel in rows:
+    for number, revision, rel, was_accepted in rows:
         if not requirement_acceptance.record(
                 product, number=number, status=requirement_acceptance.SUPERSEDED,
-                revision=revision, by=str(by), on=day, path=rel, superseded_by=by):
+                revision=revision, by=str(by), on=day, path=rel, superseded_by=by,
+                was_accepted=was_accepted):
             log.error("BEEVERFORGE_PRODUCT_SUPERSEDE_UNRECORDED repo=%s req=%04d — the file was "
                       "marked replaced and its record was not", docs_repo, number)
             return False
@@ -1292,6 +1307,9 @@ _WRITES = {
         "accept_record_unreadable": (
             "não consegui ler o registro de acordos do requisito {number}, então não mudei nada. "
             "Avisei o time e resolve."),
+        "drop_record_unreadable": (
+            "não consegui ler o registro do requisito {number}, então não mudei nada. "
+            "Avisei o time e resolve."),
         "drop_not_found": "não encontrei o requisito {number} para dar como abandonado",
         "drop_already": "o requisito {number} já estava dado como abandonado",
         "drop_commit": "requisito {number:04d}: abandonado por {by}",
@@ -1416,6 +1434,9 @@ _WRITES = {
             "will sort it out."),
         "accept_record_unreadable": (
             "I could not read the agreement record of requirement {number}, so I changed nothing. "
+            "The team has been told and will sort it out."),
+        "drop_record_unreadable": (
+            "I could not read the record of requirement {number}, so I changed nothing. "
             "The team has been told and will sort it out."),
         "drop_not_found": "I did not find requirement {number} to drop",
         "drop_already": "requirement {number} was already dropped",
@@ -2060,7 +2081,8 @@ def _retired(folder: Path, requirements_dir: str, n: int) -> tuple[Path, str] | 
 
 
 def _mark_superseded(root: Path, requirements_dir: str, numbers: list[int], *,
-                     by: int) -> tuple[list[str], list[int]]:
+                     by: int, accepted_numbers: set[int] | frozenset[int] = frozenset(),
+                     ) -> tuple[list[str], list[int]]:
     """Stamp `superseded-by` on each retired requirement — `(paths changed, numbers that FAILED)`.
 
     Finds the file by NUMBER PREFIX rather than by slug: the retired requirement's title is not
@@ -2117,21 +2139,24 @@ def _mark_superseded(root: Path, requirements_dir: str, numbers: list[int], *,
         # person had accepted keeps that fact on its status line, which the corpus reads back
         # (`was_accepted`) so the head says it, beside the promise count, as an agreement waiting
         # to be confirmed again on the revision.
-        lines[idx] = _superseded_line(text, file.name, by=by)
+        lines[idx] = _superseded_line(text, file.name, by=by,
+                                      was_accepted=n in accepted_numbers)
         file.write_text("\n".join(lines) + ("\n" if text.endswith("\n") else ""), encoding="utf-8")
         changed.append(f"{requirements_dir.strip('/')}/{file.name}")
     return changed, failed
 
 
-def _superseded_line(text: str, name: str, *, by: int) -> str:
+def _superseded_line(text: str, name: str, *, by: int, was_accepted: bool = False) -> str:
     """The status line `_mark_superseded` stamps: `superseded-by NNNN`, with `(was accepted)` when
-    the retired text was a promise a person had agreed (#488)."""
-    if _status_of(text, name)[0] == ACCEPTED:
+    the retired text was a promise a person had agreed (#488) — read from the core's record when
+    the caller has it, else from the file."""
+    if was_accepted or _status_of(text, name)[0] == ACCEPTED:
         return f"- **Status:** superseded-by {by:04d} (was accepted)"
     return f"- **Status:** superseded-by {by:04d}"
 
 
-def _already_dead(root: Path, requirements_dir: str, numbers: list[int]) -> list[int]:
+def _already_dead(root: Path, requirements_dir: str, numbers: list[int], *,
+                  product: str = "") -> list[int]:
     """Of `numbers`, those whose requirement is already superseded or dropped.
 
     Read from the clone with the corpus's own parser, because a claim about the base has to be
@@ -2141,7 +2166,7 @@ def _already_dead(root: Path, requirements_dir: str, numbers: list[int]) -> list
     folder = root / requirements_dir.strip("/")
     if not folder.is_dir() or not numbers:
         return []
-    corpus = load_corpus(folder)
+    corpus = load_corpus(folder, product=product)
     return sorted(n for n in numbers
                   if (req := corpus.by_number(n)) is not None and not req.is_live)
 
@@ -3292,6 +3317,21 @@ def drop_requirement(*, docs_repo: str, clone_url: str, path: str, number: int,
     day = today or datetime.datetime.now(datetime.UTC).date().isoformat()
     product = requirement_acceptance.product_of(docs_repo)
     active = bool(product) and requirement_acceptance.store_enabled()
+    if active:
+        try:
+            existing = requirement_acceptance.snapshot(product)[0].get(int(number))
+        except Exception as exc:  # noqa: BLE001 — an unread record is not an empty one
+            log.error("BEEVERFORGE_PRODUCT_DROP_RECORD_UNREADABLE repo=%s path=%s (%s) — "
+                      "nothing was changed", docs_repo, path, str(exc)[:160])
+            return WriteResult(ok=False, refusal=NOT_REFUSED, ref=path,
+                               detail=_w(language, "drop_record_unreadable", number=number))
+        if existing is not None:
+            if existing.status == requirement_acceptance.DROPPED:
+                return WriteResult(ok=True, ref=path, existed=True,
+                                   detail=_w(language, "drop_already", number=number))
+            if existing.status == requirement_acceptance.SUPERSEDED:
+                return WriteResult(ok=False, refusal=NOT_WAITING, ref=path,
+                                   detail=_drop_refusal(number, existing.status, language))
     tmp = Path(tempfile.mkdtemp(prefix="beeverforge-drop-"))
     try:
         rc, out = _git(gitpin.pinned(["clone", "--no-local", "--depth", "1", "--branch", base,

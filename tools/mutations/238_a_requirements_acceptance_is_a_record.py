@@ -16,7 +16,12 @@ The claims, each a row:
   8. dropping an accepted requirement records the drop;
   9. superseding an accepted requirement records the replacement;
  10. the product context loader reads the corpus against its product;
- 11. a deployment with no metrics store keeps reading the file's status line as before.
+ 11. a deployment with no metrics store keeps reading the file's status line as before;
+ 12. a record row without a status is skipped, never read as accepted;
+ 13. a record with no status passed to the parser does not accept a requirement;
+ 14. a second drop keeps who dropped it, and a drop reads the record over a stale file line;
+ 15. a drop whose record cannot be read changes nothing;
+ 16. supersession reads the record, not a hand-edited file line, for a twin or a stamp.
 """
 
 TEST = "tests/test_a_requirements_acceptance_is_a_record.py"
@@ -100,4 +105,51 @@ MUTATIONS = [
      STORE,
      '        return metrics_sink_kind() != "null"\n',
      "        return True\n"),
+
+    ("a record row without a status is read as accepted",
+     STORE,
+     '        status = str(extra.get("status") or "").strip().lower()\n',
+     '        status = str(extra.get("status") or ACCEPTED).strip().lower()\n'),
+
+    ("a record with no status passed to the parser is read as accepted",
+     CORPUS,
+     '        status = str(getattr(record, "status", "") or "")\n',
+     '        status = str(getattr(record, "status", ACCEPTED) or ACCEPTED)\n'),
+
+    ("a second drop writes a new record and rewrites who dropped it",
+     AUTHORING,
+     "            if existing.status == requirement_acceptance.DROPPED:\n",
+     "            if False:\n"),
+
+    ("dropping trusts a stale file status line over the record",
+     AUTHORING,
+     "            if existing.status == requirement_acceptance.SUPERSEDED:\n",
+     "            if False:\n"),
+
+    ("a drop whose record cannot be read still edits the file",
+     AUTHORING,
+     "    if active:\n"
+     "        try:\n"
+     "            existing = requirement_acceptance.snapshot(product)[0].get(int(number))\n"
+     "        except Exception as exc:  # noqa: BLE001 — an unread record is not an empty one\n"
+     '            log.error("BEEVERFORGE_PRODUCT_DROP_RECORD_UNREADABLE repo=%s path=%s (%s) — "\n',
+     "    if False:\n"
+     "        try:\n"
+     "            existing = requirement_acceptance.snapshot(product)[0].get(int(number))\n"
+     "        except Exception as exc:  # noqa: BLE001 — an unread record is not an empty one\n"
+     '            log.error("BEEVERFORGE_PRODUCT_DROP_RECORD_UNREADABLE repo=%s path=%s (%s) — "\n'),
+
+    ("a supersession twin is read from the file's line, not the record",
+     AUTHORING,
+     "    return sorted((r.number, r.status) for r in\n"
+     "                  load_corpus(folder, product=product).requirements\n"
+     "                  if r.slug == slug and r.number != number and r.is_live)\n",
+     "    return sorted((r.number, r.status) for r in\n"
+     "                  load_corpus(folder).requirements\n"
+     "                  if r.slug == slug and r.number != number and r.is_live)\n"),
+
+    ("a stale file line drops the was-accepted stamp of a retired promise",
+     AUTHORING,
+     "    if was_accepted or _status_of(text, name)[0] == ACCEPTED:\n",
+     "    if _status_of(text, name)[0] == ACCEPTED:\n"),
 ]

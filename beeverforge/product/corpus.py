@@ -517,7 +517,7 @@ def parse_requirement(
     record = (acceptances or {}).get(number) if record_aware else None
     accepted_by = accepted_on = accepted_revision = ""
     if record_aware and record is not None:
-        status = str(getattr(record, "status", ACCEPTED) or ACCEPTED)
+        status = str(getattr(record, "status", "") or "")
         if status not in _KNOWN_STATUS:
             status = PROPOSED
         superseded_by = (getattr(record, "superseded_by", None)

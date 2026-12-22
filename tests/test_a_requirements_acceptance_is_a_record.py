@@ -122,6 +122,17 @@ def _file_on_main(origin: Path, rel: str = PATH) -> str:
     return _git("show", f"main:{rel}", cwd=origin).stdout
 
 
+def _rewrite_on_main(origin: Path, tmp_path: Path, rel: str, transform) -> None:
+    """A hand edit pushed to `main`, as a person editing the file in Git would make it."""
+    work = tmp_path / "editor"
+    _git("clone", "--no-local", str(origin), str(work))
+    target = work / rel
+    target.write_text(transform(target.read_text(encoding="utf-8")), encoding="utf-8")
+    _git("add", "--", rel, cwd=work)
+    _git("commit", "-m", "a hand edit", cwd=work)
+    _git("push", "origin", "HEAD:main", cwd=work)
+
+
 # ── 1. the record decides the status, not the file's text ───────────────────────────────────────
 
 def test_a_file_that_says_accepted_without_a_record_is_not_accepted(tmp_path, store):
@@ -193,6 +204,37 @@ def test_parse_requirement_reads_the_status_from_the_record_it_is_given(tmp_path
     assert req.status == ACCEPTED
     assert req.accepted_by == "ana"
     assert not [f for f in findings if f.code == "status-disagrees-with-record"]
+
+
+def test_a_record_without_a_status_does_not_accept_a_requirement(tmp_path):
+    from beeverforge.product.requirement_acceptance import Acceptance
+
+    text = _file(1, status_line="- **Status:** accepted")
+    req, _findings = parse_requirement(
+        Path("0001-x.md"), text,
+        acceptances={1: Acceptance(number=1, status="", path="0001-x.md")})
+
+    assert req.status == PROPOSED
+
+
+@pytest.mark.parametrize("extra", [{"number": 1}, {"number": 1, "status": "maybe"}])
+def test_a_malformed_record_row_is_skipped_and_never_makes_a_requirement_accepted(
+        tmp_path, store, extra):
+    from beeverforge.observability.metrics import MetricRecord
+    from beeverforge.observability.registry import deployment_metrics_sink
+
+    folder = tmp_path / "requirements"
+    _migrated(folder)
+    (folder / "0001-x.md").write_text(_file(1, status_line="- **Status:** accepted"))
+    assert deployment_metrics_sink().record(MetricRecord(
+        project=PRODUCT, ticket="REQ-0001", ts="2026-12-01T00:00:00+00:00",
+        kind=requirement_acceptance.KIND, role=requirement_acceptance.KIND, extra=extra))
+
+    corpus = load_corpus(folder, product=PRODUCT)
+
+    assert corpus.by_number(1).status == PROPOSED
+    assert 1 not in requirement_acceptance.read(PRODUCT)
+    assert "status-disagrees-with-record" in _codes(corpus)
 
 
 # ── 2. accepting writes both halves, or says which ──────────────────────────────────────────────
@@ -349,6 +391,120 @@ def test_superseding_an_accepted_requirement_records_the_replacement(tmp_path, s
         acceptances=requirement_acceptance.read(PRODUCT))
     assert retired.status == SUPERSEDED and retired.was_accepted is True
     assert not [f for f in findings if f.code == "status-disagrees-with-record"]
+
+
+def test_a_second_drop_does_not_rewrite_who_dropped_it(tmp_path, store, git_bed):
+    origin = _repo(git_bed, tmp_path, {PATH: _rendered(7)})
+    _migrated(origin / "requirements")
+    first = drop_requirement(language="en", docs_repo=DOCS, clone_url=str(origin),
+                             path=PATH, number=7, dropped_by=ADMIN, reason="not needed",
+                             today="2026-10-12")
+    assert first.ok is True
+
+    again = drop_requirement(language="en", docs_repo=DOCS, clone_url=str(origin),
+                             path=PATH, number=7, dropped_by=OTHER, reason="still not needed",
+                             today="2026-10-13")
+
+    assert again.ok is True and again.existed is True
+    assert "already dropped" in again.detail
+    record = requirement_acceptance.read(PRODUCT)[7]
+    assert (record.status, record.by, record.on) == (DROPPED, ADMIN, "2026-10-12")
+
+
+def test_dropping_reads_the_record_not_a_stale_file_status_line(tmp_path, store, git_bed):
+    origin = _repo(git_bed, tmp_path, {PATH: _rendered(7)})
+    _migrated(origin / "requirements")
+    text = _rendered(7)
+    assert requirement_acceptance.record(
+        PRODUCT, number=7, status=SUPERSEDED,
+        revision=requirement_acceptance.revision_of(text), by="ana", on="2026-10-11",
+        path=PATH, superseded_by=8)
+
+    res = drop_requirement(language="en", docs_repo=DOCS, clone_url=str(origin),
+                           path=PATH, number=7, dropped_by=ADMIN, reason="not needed",
+                           today="2026-10-12")
+
+    assert res.ok is False
+    assert requirement_acceptance.read(PRODUCT)[7].status == SUPERSEDED
+    assert _file_on_main(origin) == text
+
+
+def test_a_drop_whose_record_cannot_be_read_changes_nothing(tmp_path, store, monkeypatch,
+                                                           git_bed):
+    origin = _repo(git_bed, tmp_path, {PATH: _rendered(7)})
+    _migrated(origin / "requirements")
+    before = _file_on_main(origin)
+
+    def _unreadable(_product):
+        raise RuntimeError("the store would not answer")
+
+    monkeypatch.setattr(requirement_acceptance, "snapshot", _unreadable)
+
+    res = drop_requirement(language="en", docs_repo=DOCS, clone_url=str(origin),
+                           path=PATH, number=7, dropped_by=ADMIN, reason="not needed",
+                           today="2026-10-12")
+
+    assert res.ok is False
+    assert "record" in res.detail
+    assert _file_on_main(origin) == before
+    assert len(_git("log", "--format=%s", "main", cwd=origin).stdout.splitlines()) == 1
+
+
+def test_a_hand_edited_status_line_does_not_let_a_twin_retire_an_accepted_promise(
+        tmp_path, store, git_bed):
+    origin = _repo(git_bed, tmp_path, {PATH: _rendered(7)})
+    _migrated(origin / "requirements")
+    assert accept_requirement(language="en", docs_repo=DOCS, clone_url=str(origin),
+                              path=PATH, number=7, accepted_by=ADMIN,
+                              today="2026-10-11").ok is True
+    _rewrite_on_main(origin, tmp_path, PATH,
+                     lambda text: text.replace("- **Status:** accepted", "- **Status:** proposed"))
+
+    class _DocsForge:
+        def list_branches(self, repo="", *, prefix=""):
+            return ["main"]
+
+        def pr_for_head(self, head, *, repo=""):
+            return ""
+
+    res = authoring.propose_requirement(
+        language="en", docs_repo=DOCS, clone_url=str(origin),
+        draft=_draft(title="Pacote de fecho"), number=8, forge=_DocsForge(),
+        asked_by="ana", date="2026-10-12")
+
+    assert res.ok is False
+    assert requirement_acceptance.read(PRODUCT)[7].status == ACCEPTED
+    assert "superseded-by" not in _file_on_main(origin)
+    assert _git("ls-tree", "-r", "--name-only", "main", cwd=origin).stdout.split() == [PATH]
+
+
+def test_superseding_an_accepted_requirement_keeps_its_stamp_when_the_file_line_is_stale(
+        tmp_path, store, git_bed):
+    origin = _repo(git_bed, tmp_path, {PATH: _rendered(7)})
+    _migrated(origin / "requirements")
+    assert accept_requirement(language="en", docs_repo=DOCS, clone_url=str(origin),
+                              path=PATH, number=7, accepted_by=ADMIN,
+                              today="2026-10-11").ok is True
+    _rewrite_on_main(origin, tmp_path, PATH,
+                     lambda text: text.replace("- **Status:** accepted", "- **Status:** proposed"))
+
+    class _DocsForge:
+        def list_branches(self, repo="", *, prefix=""):
+            return ["main"]
+
+        def pr_for_head(self, head, *, repo=""):
+            return ""
+
+    res = authoring.propose_requirement(
+        language="en", docs_repo=DOCS, clone_url=str(origin),
+        draft=_draft(title="Pacote novo", supersedes=[7]), number=8, forge=_DocsForge(),
+        asked_by="ana", date="2026-10-12")
+
+    assert res.ok is True, res.detail
+    retired = _file_on_main(origin)
+    assert "**Status:** superseded-by 0008 (was accepted)" in retired
+    record = requirement_acceptance.read(PRODUCT)[7]
+    assert record.status == SUPERSEDED and record.was_accepted is True
 
 
 # ── 3. the upgrade: existing requirements keep their status, and hand edits are not trusted ─────

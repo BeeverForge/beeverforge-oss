@@ -298,6 +298,7 @@ SENTENCES = {
     "_w('supersede_unrecorded')": "NOT_REFUSED",
     "_w('accept_unrecorded')": "NOT_REFUSED",
     "_w('accept_record_unreadable')": "NOT_REFUSED",
+    "_w('drop_record_unreadable')": "NOT_REFUSED",
     "_w('drop_unrecorded')": "NOT_REFUSED",
     "_w('pr_failed')": "NOT_REFUSED",
     "_w('not_direct')": "NOT_REFUSED",
