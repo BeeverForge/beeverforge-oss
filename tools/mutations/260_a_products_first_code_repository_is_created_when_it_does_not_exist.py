@@ -2,8 +2,10 @@
 
 THE CLAIMS, each cut where it is decided:
 
-  1. `product_first_source` with `create` makes the repository in the product's forge organisation
-     — empty or from the template named — and refuses an address in another organisation;
+  1. `product_first_source` with `create` returns the plan on `dry_run` and creates nothing; with
+     `yes` it makes the repository in the product's forge organisation — empty or from the
+     template named — and refuses an address in another organisation; creation without `yes` is
+     refused;
   2. what it is to hold (language, framework, build) is read from a context document or named by
      the person, shown in the plan, and never guessed;
   3. onboarding runs on the new repository without touching the context, its box-proof flag is
@@ -32,9 +34,25 @@ MUTATIONS = [
      "    making = False\n",
      T + "::test_create_makes_the_repository_in_the_products_organisation_and_records_it"),
     ("the template the person named is not given to the forge", BC,
-     "                    name=leaf, template=template,\n",
-     '                    name=leaf, template="",\n',
+     "                    name=planned.leaf, template=template,\n",
+     '                    name=planned.leaf, template="",\n',
      T + "::test_a_named_template_is_the_one_the_forge_is_asked_for"),
+    ("a dry run creates the repository instead of only returning the plan", CAT,
+     "                before_code.plan_first_source, found.name, repo_path,\n",
+     "                before_code.create_first_source, found.name, repo_path,\n",
+     T + "::test_the_dry_run_returns_the_plan_and_creates_nothing"),
+    ("creating without the yes is not refused", CAT,
+     "        if making and (planning or not consented):\n",
+     "        if making and planning:\n",
+     T + "::test_creating_without_the_yes_is_refused_and_creates_nothing"),
+    ("the plan does not say where the repository goes", BC,
+     '        "project": name, "repository": label, "where": where, "kind": kind,\n',
+     '        "project": name, "repository": label, "where": "", "kind": kind,\n',
+     T + "::test_the_dry_run_returns_the_plan_and_creates_nothing"),
+    ("the creation reports a plan other than the one it first showed", BC,
+     '        plan["where"] = target_ref\n',
+     '        plan["where"] = "somewhere else"\n',
+     T + "::test_with_the_yes_it_creates_what_the_dry_run_planned"),
     ("a repository in another organisation is not refused before creation", BC,
      '        if owner and coordinate.split("/")[0] != owner:\n',
      "        if False:\n",
@@ -100,7 +118,8 @@ MUTATIONS = [
      T + "::test_with_no_document_and_no_names_the_plan_refuses_and_guesses_nothing"),
     # 3
     ("the flag that holds the breakdown until the box is proven is not recorded", REG,
-     '    if getattr(getattr(project, "product", None), "awaiting_box_proof", False) and isinstance(\n'
+     '    if getattr(getattr(project, "product", None), "awaiting_box_proof", False) and '
+     'isinstance(\n'
      '            entry.get("product"), dict):\n',
      '    if False and getattr(getattr(project, "product", None), "awaiting_box_proof", False) '
      "and isinstance(\n"

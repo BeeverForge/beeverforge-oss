@@ -5567,8 +5567,16 @@ def product_first_source_cmd(
     create: bool = typer.Option(
         False, "--create",
         help="Create the code repository in the product's forge organisation when it does not "
-             "exist — consequential, so it is asked for. It is empty or from --template, and "
-             "onboarding then runs on it."),
+             "exist — consequential: with --dry-run the plan is returned and nothing is made; "
+             "creating it needs --yes. It is empty or from --template, and onboarding then runs "
+             "on it."),
+    dry_run: bool = typer.Option(
+        False, "--dry-run",
+        help="With --create, return the plan — which repository, where, and from what — and "
+             "make nothing."),
+    yes: bool = typer.Option(
+        False, "--yes",
+        help="With --create, make the repository the dry run planned."),
     template: str = typer.Option(
         None, "--template",
         help="The repository template to create it from (`owner/name`), when not empty."),
@@ -5588,12 +5596,13 @@ def product_first_source_cmd(
 
     One act: the repository becomes the first entry of `sources:` in the context and the
     project's code repository in the registry, on the forge the context lives on. With `--create`
-    it is created in the product's forge organisation when it does not exist, empty or from the
-    template named, and onboarding then runs on it — the breakdown starts once its box is proven.
-    What the repository is to hold (language, framework, build) is read from a document in the
-    product's context or named here; nothing is guessed. Breaking a requirement into cards then
-    needs no other step afterwards; a board is attached the way it is for any project
-    (`beeverforge project init <name>`)."""
+    `--dry-run` returns the plan — which repository, where, and from what — and makes nothing;
+    `--create --yes` creates the repository in the product's forge organisation when it does not
+    exist, empty or from the template named, and onboarding then runs on it — the breakdown
+    starts once its box is proven. What the repository is to hold (language, framework, build) is
+    read from a document in the product's context or named here; nothing is guessed. Breaking a
+    requirement into cards then needs no other step afterwards; a board is attached the way it is
+    for any project (`beeverforge project init <name>`)."""
     from contextlib import ExitStack
 
     from beeverforge.onboarding import onboard as _onboarding
@@ -5607,7 +5616,7 @@ def product_first_source_cmd(
             typer.echo(f"      {text.rstrip()}", err=True)
 
     stack = ExitStack()
-    if create:
+    if create and not dry_run:
         stack.enter_context(_onboarding.in_this_shell(_stage))
     try:
         outcome = _perform("product_first_source", project=name, repo_path=repo_path,
@@ -5615,6 +5624,8 @@ def product_first_source_cmd(
                            **({"board_owner": board_owner} if board_owner else {}),
                            **({"board_number": board_number} if board_number else {}),
                            **({"create": create} if create else {}),
+                           **({"dry_run": dry_run} if dry_run else {}),
+                           **({"yes": yes} if yes else {}),
                            **({"template": template} if template else {}),
                            **({"language": language} if language else {}),
                            **({"framework": framework} if framework else {}),

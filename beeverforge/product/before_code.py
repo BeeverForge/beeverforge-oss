@@ -828,18 +828,27 @@ def _create_local_repository(path: str, template: str) -> tuple[str, bool]:
     return str(where), True
 
 
-def create_first_source(name: str, ref: str, *, token_env: str = "", board_owner: str = "",
-                        board_number: str = "", template: str = "", language: str = "",
-                        framework: str = "", build: str = "") -> Sourced:
-    """`product_first_source` with `create`: make the code repository in the product's forge
-    organisation when it does not exist — empty, or from the template the person names — then
-    give it to the product through `first_source`.
+@dataclass(frozen=True)
+class _Planned:
+    """A first source's creation planned, and the forge to carry it out when the plan is made."""
 
-    WHAT IT IS TO HOLD IS READ, NOT GUESSED: a document in the product's context that says its
-    language, framework and build is read; where none does, the person names what is missing.
-    The plan answering it is returned with the outcome, before anything is recorded. A second run
-    finds the repository and says so; a credential that may not create it is refused by name with
-    nothing written."""
+    plan: dict[str, object]
+    project: object
+    kind: str
+    docs_repo: str
+    leaf: str
+    label: str
+    template: str
+    holds: dict[str, str]
+    hold_sources: dict[str, str]
+    forge: object | None = None
+    existing: bool = False
+
+
+def _plan_first_source(name: str, ref: str, *, template: str = "", language: str = "",
+                       framework: str = "", build: str = "") -> _Planned:
+    """What creating `name`'s first code repository would make — which repository, where and from
+    what — validating every refusal before anything can be created. RAISES `Refused`."""
     from beeverforge.contracts.project import before_its_code
     from beeverforge.registry import ProjectRegistry
 
@@ -870,13 +879,15 @@ def create_first_source(name: str, ref: str, *, token_env: str = "", board_owner
                                     f"another repository of the product is listed with "
                                     f"`beeverforge product init {name} --source <repository>`")
         docs_repo = str(getattr(getattr(project, "product", None), "docs_repo", "") or "")
-        plan = {"project": name, "repository": _source_entry(project) or project.repo_path,
-                "template": "", "empty": True, "holds": {}, "sources": {}, "missing": [],
-                "existing": True}
-        return Sourced(project=name, repo_path=project.repo_path, entry=_source_entry(project),
-                       docs_repo=docs_repo, listed_now=False, waiting=_waiting(project),
-                       created=False, found=True, template="", holds={}, hold_sources={},
-                       plan=plan)
+        entry = _source_entry(project) or project.repo_path
+        plan: dict[str, object] = {
+            "project": name, "repository": entry, "where": project.repo_path, "kind": kind,
+            "template": "", "empty": True, "holds": {}, "sources": {}, "missing": [],
+            "existing": True,
+        }
+        return _Planned(plan=plan, project=project, kind=kind, docs_repo=docs_repo,
+                        leaf=entry.split("/")[-1], label=entry, template="", holds={},
+                        hold_sources={}, existing=True)
 
     docs_repo = str(getattr(getattr(project, "product", None), "docs_repo", "") or "").strip()
     holds, hold_sources, missing = _creation_holds(
@@ -893,25 +904,93 @@ def create_first_source(name: str, ref: str, *, token_env: str = "", board_owner
             kind != "local" and "/" not in template)):
         raise Refused(INVALID, f"a template repository is named `owner/name`, not {template!r} — "
                                f"nothing was created")
-    plan: dict[str, object] = {
-        "project": name, "repository": label, "template": template, "empty": not template,
-        "holds": dict(holds), "sources": dict(hold_sources), "missing": [],
-        "language": holds["language"], "framework": holds["framework"], "build": holds["build"],
-        "existing": False,
-    }
+    forge = None
     if kind == "local":
-        target_ref, created = _create_local_repository(leaf, template)
-        found = not created
+        from beeverforge import gitowner
+
+        where = label
+        target = Path(where)
+        if target.exists() and not gitowner.is_repository(target) and not (
+                target.is_dir() and not any(target.iterdir())):
+            raise Refused(CONFLICT, f"{target} already exists and is not a git repository — "
+                                    f"nothing was created; choose another path or move what is "
+                                    f"there")
+        if template and not Path(template).expanduser().is_dir():
+            raise Refused(INVALID, f"this machine's local forge cannot create from the template "
+                                   f"{template!r} — it is not a directory here; create the "
+                                   f"repository without `template` or name a local directory")
     else:
         forge = _creation_forge(project, kind, docs_repo)
         try:
+            where = forge.clone_url(label, token=None)
+        except (RuntimeError, ValueError) as exc:
+            raise Refused(INVALID, f"{label!r} has no clone URL on {kind}: {exc} — nothing was "
+                                   f"created") from None
+    plan = {
+        "project": name, "repository": label, "where": where, "kind": kind,
+        "template": template, "empty": not template, "holds": dict(holds),
+        "sources": dict(hold_sources), "missing": [], "language": holds["language"],
+        "framework": holds["framework"], "build": holds["build"], "existing": False,
+    }
+    return _Planned(plan=plan, project=project, kind=kind, docs_repo=docs_repo, leaf=leaf,
+                    label=label, template=template, holds=dict(holds),
+                    hold_sources=dict(hold_sources), forge=forge)
+
+
+def _sourced_from_plan(planned: _Planned) -> Sourced:
+    """The outcome a plan reports without writing anything."""
+    if planned.existing:
+        project = planned.project
+        return Sourced(project=planned.plan["project"], repo_path=project.repo_path,
+                       entry=_source_entry(project), docs_repo=planned.docs_repo,
+                       listed_now=False, waiting=_waiting(project), created=False, found=True,
+                       template="", holds={}, hold_sources={}, plan=dict(planned.plan))
+    return Sourced(project=str(planned.plan["project"]), repo_path=str(planned.plan["where"]),
+                   entry=planned.label, docs_repo=planned.docs_repo, listed_now=False,
+                   waiting=(), created=False, found=False, template=planned.template,
+                   holds=dict(planned.holds), hold_sources=dict(planned.hold_sources),
+                   plan=dict(planned.plan))
+
+
+def plan_first_source(name: str, ref: str, *, template: str = "", language: str = "",
+                      framework: str = "", build: str = "") -> Sourced:
+    """The dry run of `create_first_source`: the plan of which repository would be made, where,
+    and from what, and nothing is made. RAISES `Refused` for what creation would refuse."""
+    return _sourced_from_plan(
+        _plan_first_source(name, ref, template=template, language=language, framework=framework,
+                          build=build))
+
+
+def create_first_source(name: str, ref: str, *, token_env: str = "", board_owner: str = "",
+                        board_number: str = "", template: str = "", language: str = "",
+                        framework: str = "", build: str = "") -> Sourced:
+    """`product_first_source` with `create` and the person's `yes`: make the code repository in
+    the product's forge organisation when it does not exist — empty, or from the template the
+    person names — then give it to the product through `first_source`.
+
+    WHAT IT IS TO HOLD IS READ, NOT GUESSED: a document in the product's context that says its
+    language, framework and build is read; where none does, the person names what is missing.
+    The plan answering it is built by `_plan_first_source` before the repository is made and
+    returned with the outcome. A second run finds the repository and says so; a credential that
+    may not create it is refused by name with nothing written."""
+    planned = _plan_first_source(name, ref, template=template, language=language,
+                                framework=framework, build=build)
+    if planned.existing:
+        return _sourced_from_plan(planned)
+    kind, template, plan = planned.kind, planned.template, planned.plan
+    if kind == "local":
+        target_ref, created = _create_local_repository(planned.leaf, template)
+        found = not created
+    else:
+        forge = planned.forge
+        try:
             if template:
                 full, created = forge.create_repository(
-                    name=leaf, template=template,
+                    name=planned.leaf, template=template,
                     description=f"{name}'s code repository, created by BeeverForge.")
             else:
                 full, created = forge.create_repository(
-                    name=leaf,
+                    name=planned.leaf,
                     description=f"{name}'s code repository, created by BeeverForge.")
         except (RuntimeError, ValueError) as exc:
             from beeverforge.runtime.failure_evidence import scrubbed
@@ -928,12 +1007,13 @@ def create_first_source(name: str, ref: str, *, token_env: str = "", board_owner
         found = not created
         plan["repository"] = full
         target_ref = forge.clone_url(full, token=None)
+        plan["where"] = target_ref
     made = first_source(name, target_ref, token_env=token_env, board_owner=board_owner,
                         board_number=board_number, awaiting_box_proof=True)
     return Sourced(project=made.project, repo_path=made.repo_path, entry=made.entry,
                    docs_repo=made.docs_repo, listed_now=made.listed_now, waiting=made.waiting,
-                   created=created, found=found, template=template, holds=dict(holds),
-                   hold_sources=dict(hold_sources), plan=plan)
+                   created=created, found=found, template=template, holds=dict(planned.holds),
+                   hold_sources=dict(planned.hold_sources), plan=plan)
 
 
 def onboarding_missing_step(project) -> str:

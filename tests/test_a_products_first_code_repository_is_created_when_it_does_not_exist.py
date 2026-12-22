@@ -2,9 +2,9 @@
 
 The rule this file holds:
 
-  1. `product_first_source` with `create` makes the code repository in the product's forge
-     organisation, empty or from the template the person names, and refuses by name when the
-     credential cannot create one;
+  1. `product_first_source` with `create` and `dry_run` returns the plan without making anything;
+     with `yes` it makes the code repository in the product's forge organisation, empty or from
+     the template the person names, and refuses by name when the credential cannot create one;
   2. what the repository is to hold (language, framework, build) is read from a document in the
      product's context, shown in the plan, never guessed — and the person names it when no
      document there does;
@@ -219,7 +219,7 @@ def test_create_makes_the_repository_in_the_products_organisation_and_records_it
         local_started, monkeypatch, onboarding):
     forge = _hosted(local_started, monkeypatch, onboarding)
 
-    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True,
+    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True, yes=True,
                language="Python", framework="FastAPI", build="pip install -e .")
 
     assert out.ok and out.data["created"] and not out.data["found"], out.message
@@ -240,7 +240,7 @@ def test_a_named_template_is_the_one_the_forge_is_asked_for(local_started, monke
                                                             onboarding):
     forge = _hosted(local_started, monkeypatch, onboarding)
 
-    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True,
+    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True, yes=True,
                template="acme/service-template", language="Python", framework="FastAPI",
                build="pip install -e .")
 
@@ -249,11 +249,101 @@ def test_a_named_template_is_the_one_the_forge_is_asked_for(local_started, monke
     assert out.data["template"] == "acme/service-template" and out.data["plan"]["empty"] is False
 
 
+def test_the_dry_run_returns_the_plan_and_creates_nothing(local_started, monkeypatch,
+                                                          onboarding):
+    forge = _hosted(local_started, monkeypatch, onboarding)
+    before = (local_started / "registry.yaml").read_text()
+    tip = _git("--git-dir", str(_context_bare()), "rev-parse", "main").stdout
+
+    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True,
+               dry_run=True, template="acme/service-template", language="Python",
+               framework="FastAPI", build="pip install -e .")
+
+    assert out.ok and out.data["dry_run"] is True, out.message
+    plan = out.data["plan"]
+    assert plan["repository"] == "acme/myapp"
+    assert plan["where"] == "https://github.com/acme/myapp.git"
+    assert plan["template"] == "acme/service-template" and plan["empty"] is False
+    assert plan["holds"] == {"language": "Python", "framework": "FastAPI",
+                             "build": "pip install -e ."}
+    assert all(word in out.message for word in ("acme/myapp", "https://github.com", "Python")), \
+        out.message
+    assert "dry run" in out.message.lower(), out.message
+    assert forge.calls == [] and onboarding == []
+    assert (local_started / "registry.yaml").read_text() == before
+    assert _git("--git-dir", str(_context_bare()), "rev-parse", "main").stdout == tip
+
+
+def test_on_this_machine_the_dry_run_makes_no_directory(local_started, monkeypatch,
+                                                        onboarding):
+    where = local_started / "planned-code"
+    before = (local_started / "registry.yaml").read_text()
+    tip = _git("--git-dir", str(_context_bare()), "rev-parse", "main").stdout
+
+    out = _act("product_first_source", project="myapp", repo_path=str(where), create=True,
+               dry_run=True, language="Python", framework="FastAPI", build="pip install -e .")
+
+    assert out.ok and out.data["dry_run"] is True, out.message
+    assert out.data["plan"]["repository"] == str(where)
+    assert out.data["plan"]["where"] == str(where)
+    assert out.data["plan"]["empty"] is True and out.data["plan"]["template"] == ""
+    assert not where.exists(), "the dry run made the directory"
+    assert onboarding == []
+    assert (local_started / "registry.yaml").read_text() == before
+    assert _git("--git-dir", str(_context_bare()), "rev-parse", "main").stdout == tip
+
+
+def test_creating_without_the_yes_is_refused_and_creates_nothing(local_started, monkeypatch,
+                                                                 onboarding):
+    forge = _hosted(local_started, monkeypatch, onboarding)
+    before = (local_started / "registry.yaml").read_text()
+    tip = _git("--git-dir", str(_context_bare()), "rev-parse", "main").stdout
+
+    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True,
+               language="Python", framework="FastAPI", build="pip install -e .")
+
+    assert not out.ok and out.code == base.INVALID, (out.code, out.message)
+    assert "needs `yes`" in out.message and "nothing was created" in out.message, out.message
+    assert out.data["needs"] == "yes" and out.data["plan"]["repository"] == "acme/myapp"
+    assert forge.calls == [] and onboarding == []
+    assert (local_started / "registry.yaml").read_text() == before
+    assert _git("--git-dir", str(_context_bare()), "rev-parse", "main").stdout == tip
+
+    false_word = _act("product_first_source", project="myapp", repo_path="myapp", create=True,
+                      yes="false", language="Python", framework="FastAPI",
+                      build="pip install -e .")
+    assert not false_word.ok and false_word.code == base.INVALID, false_word.message
+    assert forge.calls == [] and (local_started / "registry.yaml").read_text() == before
+
+
+def test_with_the_yes_it_creates_what_the_dry_run_planned(local_started, monkeypatch,
+                                                          onboarding):
+    forge = _hosted(local_started, monkeypatch, onboarding)
+    params = {"project": "myapp", "repo_path": "myapp", "create": True,
+              "template": "acme/service-template", "language": "Python",
+              "framework": "FastAPI", "build": "pip install -e ."}
+    planned = _act("product_first_source", **params, dry_run=True)
+    assert planned.ok and forge.calls == [], planned.message
+
+    out = _act("product_first_source", **params, yes=True)
+
+    assert out.ok and out.data["created"], out.message
+    assert out.data["plan"] == planned.data["plan"], (out.data["plan"], planned.data["plan"])
+    assert out.data["entry"] == planned.data["plan"]["repository"] == "acme/myapp"
+    assert out.data["repo_path"] == planned.data["plan"]["where"] \
+        == "https://github.com/acme/myapp.git"
+    assert out.data["holds"] == planned.data["plan"]["holds"]
+    assert forge.calls == [{"name": "myapp", "private": True,
+                            "description": forge.calls[0]["description"],
+                            "template": "acme/service-template"}], forge.calls
+    assert _registry(local_started)["myapp"]["repo_path"] == planned.data["plan"]["where"]
+
+
 def test_a_repository_in_another_organisation_is_refused_before_anything_is_created(
         local_started, monkeypatch, onboarding):
     forge = _hosted(local_started, monkeypatch, onboarding)
 
-    out = _act("product_first_source", project="myapp", repo_path="other/myapp", create=True,
+    out = _act("product_first_source", project="myapp", repo_path="other/myapp", create=True, yes=True,
                language="Python", framework="FastAPI", build="pip install -e .")
 
     assert out.code == base.INVALID and "organisation" in out.message, out.message
@@ -265,7 +355,7 @@ def test_a_repository_url_on_another_forge_is_refused_before_anything_is_created
     forge = _hosted(local_started, monkeypatch, onboarding)
 
     out = _act("product_first_source", project="myapp",
-               repo_path="https://gitlab.com/acme/myapp.git", create=True,
+               repo_path="https://gitlab.com/acme/myapp.git", create=True, yes=True,
                language="Python", framework="FastAPI", build="pip install -e .")
 
     assert not out.ok and out.code == base.INVALID, (out.code, out.message)
@@ -280,7 +370,7 @@ def test_on_this_machine_an_address_on_another_forge_makes_no_directory(
     monkeypatch.chdir(outside)
 
     out = _act("product_first_source", project="myapp",
-               repo_path="https://github.com/acme/myapp.git", create=True,
+               repo_path="https://github.com/acme/myapp.git", create=True, yes=True,
                language="Python", framework="FastAPI", build="pip install -e .")
 
     assert not out.ok and out.code == base.INVALID, (out.code, out.message)
@@ -297,7 +387,7 @@ def test_a_template_fills_a_directory_that_already_exists_and_is_empty(
     template.mkdir()
     (template / "README.md").write_text("# skeleton\n", encoding="utf-8")
 
-    out = _act("product_first_source", project="myapp", repo_path=str(where), create=True,
+    out = _act("product_first_source", project="myapp", repo_path=str(where), create=True, yes=True,
                template=str(template), language="Python", framework="FastAPI",
                build="pip install -e .")
 
@@ -311,7 +401,7 @@ def test_on_this_machine_create_makes_the_repository_at_the_path_named(
     where = local_started / "new-code"
     assert not where.exists()
 
-    out = _act("product_first_source", project="myapp", repo_path=str(where), create=True,
+    out = _act("product_first_source", project="myapp", repo_path=str(where), create=True, yes=True,
                language="Python", framework="FastAPI", build="pip install -e .")
 
     assert out.ok and out.data["created"], out.message
@@ -326,7 +416,7 @@ def test_a_credential_that_cannot_create_is_refused_by_name_and_nothing_is_recor
     before = (local_started / "registry.yaml").read_text()
     tip = _git("--git-dir", str(_context_bare()), "rev-parse", "main").stdout
 
-    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True,
+    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True, yes=True,
                language="Python", framework="FastAPI", build="pip install -e .")
 
     assert not out.ok and "403" in out.message and "myapp" in out.message, out.message
@@ -341,14 +431,14 @@ def test_a_second_run_finds_the_repository_and_says_so_without_creating_twice(
     from beeverforge.box_prove import Proof, save
 
     forge = _hosted(local_started, monkeypatch, onboarding)
-    first = _act("product_first_source", project="myapp", repo_path="myapp", create=True,
+    first = _act("product_first_source", project="myapp", repo_path="myapp", create=True, yes=True,
                  language="Python", framework="FastAPI", build="pip install -e .")
     assert first.ok, first.message
     tip = _git("--git-dir", str(_context_bare()), "rev-parse", "main").stdout
     calls = len(forge.calls)
     save(Proof(project="myapp", image="img:1", ok=True, findings=[]))
 
-    again = _act("product_first_source", project="myapp", repo_path="myapp", create=True,
+    again = _act("product_first_source", project="myapp", repo_path="myapp", create=True, yes=True,
                  language="Python", framework="FastAPI", build="pip install -e .")
 
     assert again.ok and again.data["found"] and not again.data["created"], again.message
@@ -365,7 +455,7 @@ def test_the_context_document_names_what_the_repository_holds_and_the_plan_repea
     _write_context_document("docs/architecture.md", HOLDS_DOC)
     _hosted(local_started, monkeypatch, onboarding)
 
-    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True)
+    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True, yes=True)
 
     assert out.ok, out.message
     plan = out.data["plan"]
@@ -380,7 +470,7 @@ def test_with_no_document_and_no_names_the_plan_refuses_and_guesses_nothing(
     forge = _hosted(local_started, monkeypatch, onboarding)
     before = (local_started / "registry.yaml").read_text()
 
-    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True)
+    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True, yes=True)
 
     assert not out.ok and out.code == base.INVALID, out.message
     assert all(word in out.message.lower() for word in ("language", "framework", "build")), \
@@ -396,7 +486,7 @@ def test_a_markdown_heading_in_the_context_document_names_what_the_repository_ho
         "## Build: pip install -e .\n")
     _hosted(local_started, monkeypatch, onboarding)
 
-    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True)
+    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True, yes=True)
 
     assert out.ok, out.message
     assert out.data["plan"]["holds"] == {"language": "Python", "framework": "FastAPI",
@@ -409,7 +499,7 @@ def test_a_context_document_that_disagrees_with_a_complete_caller_is_refused_by_
     forge = _hosted(local_started, monkeypatch, onboarding)
     before = (local_started / "registry.yaml").read_text()
 
-    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True,
+    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True, yes=True,
                language="Ruby", framework="Rails", build="bundle install")
 
     assert not out.ok and out.code == base.CONFLICT, (out.code, out.message)
@@ -427,7 +517,7 @@ def test_the_person_names_only_what_the_document_does_not(tmp_path, monkeypatch,
     data["projects"]["myapp"]["product"]["admins"] = ["ana"]
     path.write_text(yaml.safe_dump(data))
 
-    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True,
+    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True, yes=True,
                framework="FastAPI", build="pip install -e .")
 
     assert out.ok, out.message
@@ -444,7 +534,7 @@ def test_onboarding_runs_on_the_created_repository_without_touching_the_context(
         local_started, monkeypatch, onboarding):
     _hosted(local_started, monkeypatch, onboarding)
 
-    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True,
+    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True, yes=True,
                language="Python", framework="FastAPI", build="pip install -e .")
 
     assert out.ok, out.message
@@ -460,7 +550,7 @@ def test_on_this_machine_a_proven_box_opens_the_breakdown_before_the_manifest_me
     from beeverforge.registry import ProjectRegistry
 
     where = local_started / "new-code"
-    assert _act("product_first_source", project="myapp", repo_path=str(where), create=True,
+    assert _act("product_first_source", project="myapp", repo_path=str(where), create=True, yes=True,
                 language="Python", framework="FastAPI", build="pip install -e .").ok
     project = ProjectRegistry().get("myapp")
     assert onboarding_missing_step(project) == "manifest"
@@ -481,7 +571,7 @@ def test_an_onboarding_that_does_not_start_is_refused_with_its_data(
 
     monkeypatch.setattr(catalog, "_onboard", refused_here)
 
-    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True,
+    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True, yes=True,
                language="Python", framework="FastAPI", build="pip install -e .")
 
     assert not out.ok and out.code == base.FAILED, (out.code, out.message)
@@ -501,7 +591,7 @@ def test_an_onboarding_that_failed_in_the_shell_is_reported_as_not_finished(
 
     monkeypatch.setattr(catalog, "_onboard", failed_document)
 
-    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True,
+    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True, yes=True,
                language="Python", framework="FastAPI", build="pip install -e .")
 
     assert not out.ok and out.code == base.FAILED, (out.code, out.message)
@@ -520,7 +610,7 @@ def test_every_door_into_the_breakdown_says_the_wait_while_the_box_is_unproven(
     from beeverforge.registry import ProjectRegistry
 
     where = local_started / "new-code"
-    assert _act("product_first_source", project="myapp", repo_path=str(where), create=True,
+    assert _act("product_first_source", project="myapp", repo_path=str(where), create=True, yes=True,
                 language="Python", framework="FastAPI", build="pip install -e .").ok
     project = ProjectRegistry().get("myapp")
     step = onboarding_missing_step(project)
@@ -563,7 +653,7 @@ def test_the_breakdown_waits_for_the_box_proof_and_names_the_missing_step(
 
     monkeypatch.setattr(catalog, "_broken_down_on_the_worker", worker)
     _hosted(local_started, monkeypatch, onboarding)
-    assert _act("product_first_source", project="myapp", repo_path="myapp", create=True,
+    assert _act("product_first_source", project="myapp", repo_path="myapp", create=True, yes=True,
                 language="Python", framework="FastAPI", build="pip install -e .").ok
     # a requirement exists in the context and is accepted while the box is not proven
     out = _act("product_break_down", project="myapp", number="1", yes=True)
@@ -597,7 +687,7 @@ def test_the_panel_route_creates_through_the_same_row(local_started, monkeypatch
 
     r = TestClient(__import__("beeverforge.api.app", fromlist=["app"]).app).post(
         "/api/act/product_first_source",
-        json={"params": {"project": "myapp", "repo_path": "myapp", "create": True,
+        json={"params": {"project": "myapp", "repo_path": "myapp", "create": True, "yes": True,
                          "language": "Python", "framework": "FastAPI",
                          "build": "pip install -e ."}})
 
@@ -612,7 +702,7 @@ def test_the_command_line_creates_through_the_same_row(local_started, monkeypatc
     from beeverforge.cli import app as cli
 
     out = CliRunner().invoke(cli, [
-        "product", "first-source", "myapp", "myapp", "--create",
+        "product", "first-source", "myapp", "myapp", "--create", "--yes",
         "--language", "Python", "--framework", "FastAPI", "--build", "pip install -e ."])
 
     assert out.exit_code == 0, out.output

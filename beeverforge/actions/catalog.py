@@ -7329,21 +7329,37 @@ async def _product_start(*, project: str, docs_repo: str, by: Actor, provider: o
                 why=got.why, active=got.active, reason=got.reason, link=got.link)
 
 
+def _the_creation_plan_said(got) -> str:
+    """The plan a dry run, or a creation refused for its missing yes, shows: which repository,
+    where, and from what."""
+    if got.plan.get("existing"):
+        return (f"{got.project}'s code repository already exists: {got.plan.get('repository')} "
+                f"({got.plan.get('where')})")
+    holds = dict(got.plan.get("holds") or {})
+    shape = (f"from the template {got.template}" if got.template else "empty")
+    return (f"Plan: create {got.plan.get('repository')} at {got.plan.get('where')} {shape}, "
+            f"holding language: {holds.get('language')}, framework: {holds.get('framework')}, "
+            f"build: {holds.get('build')}")
+
+
 async def _product_first_source(*, project: str, repo_path: str, by: Actor,
                                 token_env: object = "", board_owner: object = "",
                                 board_number: object = "", create: object = False,
                                 template: object = "", language: object = "",
-                                framework: object = "", build: object = "") -> Outcome:
+                                framework: object = "", build: object = "",
+                                dry_run: object = False, yes: object = False) -> Outcome:
     """Give a product that started before its code its code repository (#992, #260): the first
     entry of `sources:` in its context, then the registry's `repo_path` and axes — and the
     breakdown needs no other step.
 
-    WITH `create` IT MAKES THE REPOSITORY WHEN IT DOES NOT EXIST, in the product's forge
-    organisation, empty or from the `template` the person named; what the repository is to hold
-    (language, framework, build) comes from a document in the product's context or from the
-    person, never guessed, and the plan answers it before anything is decided. Onboarding then
-    runs on the repository (`skip_context`: its context already exists), and the breakdown waits
-    until its box is proven. A second run finds the repository and says so.
+    WITH `create` AND `dry_run` IT RETURNS THE PLAN — which repository, where, and from what
+    (template or empty, and what it is to hold) — and creates nothing. WITH `create` AND `yes` IT
+    MAKES THE REPOSITORY WHEN IT DOES NOT EXIST, in the product's forge organisation, empty or
+    from the `template` the person named; what the repository is to hold (language, framework,
+    build) comes from a document in the product's context or from the person, never guessed.
+    Without `yes`, creation is refused with the plan and nothing is made. Onboarding then runs on
+    the repository (`skip_context`: its context already exists), and the breakdown waits until
+    its box is proven. A second run finds the repository and says so.
 
     THE REQUIREMENTS THAT WAITED ARE NAMED, not broken down here: a breakdown is the product
     owner's to ask for (ADR-0057 D3, `product-owner`), and this act is the operator's. Each one is
@@ -7356,8 +7372,40 @@ async def _product_first_source(*, project: str, repo_path: str, by: Actor,
     if bad:
         return bad
     making = _said_yes(create)
+    planning = _said_yes(dry_run)
+    consented = _said_yes(yes)
+    if planning and not making:
+        return refused(INVALID, "`dry_run` shows the plan of a creation — pass `create` with it. "
+                                "Nothing was done", project=found.name)
     try:
-        if making:
+        if making and (planning or not consented):
+            got = await asyncio.to_thread(
+                before_code.plan_first_source, found.name, repo_path,
+                template=str(template or ""), language=str(language or ""),
+                framework=str(framework or ""), build=str(build or ""))
+            if not got.found:
+                said = _the_creation_plan_said(got)
+                shown = {"project": got.project, "repo_path": got.repo_path, "entry": got.entry,
+                         "docs_repo": got.docs_repo, "listed_now": False, "waiting": [],
+                         "created": False, "found": False, "template": got.template,
+                         "holds": dict(got.holds), "hold_sources": dict(got.hold_sources),
+                         "plan": dict(got.plan), "dry_run": True, "onboarding": {}}
+                if planning:
+                    return done(f"{said} — a dry run: nothing was created; run it again with "
+                                f"`yes` to create it", onboarding_ok=True, **shown)
+                return refused(INVALID,
+                               f"{said} — nothing was created: creating {found.name}'s code "
+                               f"repository in its forge's organisation is consequential and needs "
+                               f"`yes`. Run it again with `yes` to create it.",
+                               needs="yes", onboarding_ok=False, **shown)
+            if planning:
+                return done(f"{_the_creation_plan_said(got)} — a dry run: nothing was created",
+                            project=got.project, repo_path=got.repo_path, entry=got.entry,
+                            docs_repo=got.docs_repo, listed_now=False, waiting=[],
+                            created=False, found=True, template="", holds={},
+                            hold_sources={}, plan=dict(got.plan), dry_run=True, onboarding={},
+                            onboarding_ok=True)
+        elif making:
             got = await asyncio.to_thread(
                 before_code.create_first_source, found.name, repo_path,
                 token_env=str(token_env or ""), board_owner=str(board_owner or ""),
@@ -15661,7 +15709,7 @@ CATALOG: dict[str, ActionSpec] = {
             refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "repo_path"),
             optional=("token_env", "board_owner", "board_number", "create", "template",
-                      "language", "framework", "build"),
+                      "language", "framework", "build", "dry_run", "yes"),
             needs_code=False,
             # IT GIVES A PROJECT ITS CODE REPOSITORY in the registry — the installation's (#741),
             # written through `product/before_code.py` like the start above
@@ -15675,8 +15723,9 @@ CATALOG: dict[str, ActionSpec] = {
                                "have an owner",
                 "board_number": "its board's number, when the tracker numbers its boards",
                 "create": "`true` to create the code repository in the product's forge "
-                          "organisation when it does not exist — consequential, so it is asked "
-                          "for; it is empty or from `template`, and onboarding then runs on it",
+                          "organisation when it does not exist — consequential: with `dry_run` "
+                          "the plan is returned and nothing is made; creating it needs `yes`; it "
+                          "is empty or from `template`, and onboarding then runs on it",
                 "template": "the repository template to create it from (`owner/name`), when it "
                             "is not empty",
                 "language": "the programming language the repository is to hold, when no document "
@@ -15685,6 +15734,11 @@ CATALOG: dict[str, ActionSpec] = {
                              "product's context says so",
                 "build": "how the repository builds, when no document in the product's context "
                          "says so",
+                "dry_run": "`true` with `create` to return the plan of the repository that would "
+                           "be created — which repository, where, and from what — and make "
+                           "nothing",
+                "yes": "`true` to create the repository `create` asks for; without it a creation "
+                       "is refused with the plan and nothing is made",
             },
         ),
         ActionSpec(
