@@ -105,8 +105,16 @@ def _request(path):
 async def _first_frame(endpoint, values, path):
     """A stream never ends, so it is asked for ONE frame — by calling the route's own function
     and reading its body iterator, which is the code a browser would be served by."""
-    kwargs = {name: (_request(path) if name == "request" else values.get(name, "x"))
-              for name in inspect.signature(endpoint).parameters}
+    kwargs = {}
+    for name, parameter in inspect.signature(endpoint).parameters.items():
+        if name == "request":
+            kwargs[name] = _request(path)
+        elif name in values:
+            kwargs[name] = values[name]
+        elif parameter.default is not inspect.Parameter.empty:
+            kwargs[name] = parameter.default
+        else:
+            kwargs[name] = "x"
     response = await endpoint(**kwargs)
     frames = response.body_iterator
     try:
