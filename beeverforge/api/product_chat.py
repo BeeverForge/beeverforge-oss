@@ -668,6 +668,22 @@ def _marked(file: dict, held: set[str]) -> dict:
     return {**file, "gone": True} if str(file.get("id") or "") not in held else dict(file)
 
 
+def publish(sub: Subscriber | None, frame: dict) -> None:
+    """Publish one frame this socket sends to the process journal, with the audience of a
+    private conversation beside its envelope — the owner's key, never an empty id — and a room
+    open to whoever may read the product area."""
+    from beeverforge.product.conversation import is_private, owner_of
+
+    kind = str(frame.get("kind") or "")
+    product = (sub.product if sub is not None
+               and kind in event_feed.events.PRODUCT_KINDS else "")
+    only = (owner_of(sub.conversation)
+            if sub is not None and is_private(sub.conversation) else "")
+    event_feed.feed().publish("/api/product/stream", frame,
+                              project=sub.project if sub is not None else None,
+                              product=product or None, only_person=only)
+
+
 async def serve(ws, *, actor, watch, close_code) -> None:
     """One accepted socket, for as long as it lasts and its credential holds.
 
@@ -866,14 +882,7 @@ async def serve(ws, *, actor, watch, close_code) -> None:
     reader = asyncio.create_task(_read())
     watcher = asyncio.create_task(_until_the_credential_ends())
     def _published(frame: dict) -> None:
-        sub = state.get("sub")
-        kind = str(frame.get("kind") or "")
-        product = (sub.product if sub is not None
-                   and kind in event_feed.events.PRODUCT_KINDS else "")
-        only = sub.person if (sub is not None and sub.conversation != sub.project) else ""
-        event_feed.feed().publish("/api/product/stream", frame,
-                                  project=sub.project if sub is not None else None,
-                                  product=product or None, only_person=only)
+        publish(state.get("sub"), frame)
 
     try:
         hello = {"kind": "hello"}

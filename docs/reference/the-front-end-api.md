@@ -259,7 +259,8 @@ cards of a project with a product role. Comments are not inlined: the answer car
 `GET /api/v1/cards/{project}/{ref}/comments` pages the thread oldest first with `cursor` (the
 `next_cursor` the page before gave, `""` at the end) and `limit` (1 to 200, 50 by default); it
 answers `ref`, `readable`, `comments` (`null` unreadable, `[]` empty), `total` and `next_cursor`.
-An unknown card is `readable: false`, never a 500.
+A cursor that page did not give, or a limit outside 1..200, is a 400. An unknown card is
+`readable: false`, never a 500.
 
 **The words the server owns.** Read `GET /api/v1/vocabulary` instead of keeping a list of your
 own: `brand`; the `stations` of the line in order, `two_stage_only` for the one a single-agent
@@ -555,7 +556,7 @@ while it stays open: a credential that stops opening its path ends the stream.
 | `/api/product/stream` | WebSocket; the default front end opens it on the cookie alone, with no credential in its address | JSON with a `kind`: `hello`, `subscribed`, `history`, `earlier` (the page before the one shown, answering `{"kind": "earlier", "before": <cursor>}`), `said`, `reply`, `reply_partial` (the answer so far, whole, at most every 150 ms), `status` (what the turn is doing), `staged`, `presence`, `ack`, `refused`, `resync`, `bye`; a page may send `{"kind": "stop", "id": <an id of its own>}` to end the answer in progress, and is answered by an `ack` under that `id`: `ok: true` with `state: "stopping"` when the stop was taken, `ok: false` with the reason in `text` when the answer is not this person's to stop, nothing is running, or the conversation could not be asked just then | the same codes |
 | `/api/temporal/stream` | Server-sent events | a JSON frame of the jobs' state — the jobs, whether the poller runs, the build — on connect and whenever it changes; `"jobs": null` when the engine cannot be read | a named event, `ended`, with why: `signed_out`, `not_allowed` or `unavailable` |
 | `/api/jobs/{project}/{issue}/stream` | Server-sent events | the run's log events as they are written; a reconnect resumes from its `Last-Event-ID` (`v2-<n>`) | the same `ended` event |
-| `/api/v1/events` | Server-sent events; `Last-Event-ID` (or `?cursor=<id>`) to resume, `?product=<key>` or `?card=<project>/<ref>` to narrow | one JSON frame of the envelope [`events.schema.json`](events.schema.json) describes, with `id: <n>`; a cursor older than the kept journal is a `resync` frame | the same `ended` event |
+| `/api/v1/events` | Server-sent events; `Last-Event-ID` (or `?cursor=<id>`) to resume, `?product=<key>` or `?card=<project>/<ref>` to narrow | one JSON frame of the envelope [`events.schema.json`](events.schema.json) describes, with `id: <n>`; a cursor the kept journal does not cover is a `resync` frame | the same `ended` event |
 
 On `/api/product/stream`, an `ack` or a `refused` names the product it answers about, as
 `product` (the product's key), when it answers about one the credential may read: the `ack` of a
@@ -585,8 +586,10 @@ push today arrives there as one JSON frame of that envelope, sent as an unnamed 
 with `id: <n>`; the frame validates against `events.schema.json`. Without an id the stream starts
 at the next event. A client that reconnects with `Last-Event-ID: <n>` (or `?cursor=<n>`) gets every
 event after it, in order, none lost and none repeated; a cursor older than the journal this process
-keeps (the last 4096 events) answers with the schema's `resync` frame rather than pretending
-nothing was lost. `?product=<key>` narrows the stream to the events whose envelope names that
+keeps (the last 4096 events), or one from before this process restarted, answers with the schema's
+`resync` frame rather than pretending nothing was lost (its `product` is the stream's `?product=`
+key, or `*` for an unfiltered stream). `?product=<key>` narrows the stream to the events whose
+envelope names that
 product, and `?card=<project>/<ref>` to the events of that card's run (a `log` frame whose
 `ticket_id` is the cleaned reference, and any frame naming it in `ticket_id`, `issue` or `ref`).
 It is the floor's, authorized at the open and asked again about every ten seconds like the other

@@ -13,7 +13,8 @@ The claims, each a row:
   5. a product credential reads the cards of a project with a product role;
   6. the comments read pages by its cursor and its limit;
   7. a cursor this read did not give and a limit outside its bound are a 400;
-  8. the contract's routes table names the card read and its paged thread.
+  8. the contract's routes table names the card read and its paged thread;
+  9. a thread read that raised is unreadable, never a 500.
 """
 
 TEST = "tests/test_a_card_is_read_without_its_board.py"
@@ -55,6 +56,19 @@ MUTATIONS = [
     ("the comments limit bound is not enforced", APP,
      "    if limit < 1 or limit > CARD_COMMENTS_PAGE_MAX:\n",
      "    if False:\n"),
+
+    ("a cursor beyond the thread is accepted", APP,
+     "    if cursor and not (0 < offset < total):\n",
+     "    if False:\n"),
+
+    ("a thread read that raised becomes a 500", APP,
+     "    try:\n"
+     "        return tracker.comments(ref)\n"
+     "    except Exception:  # noqa: BLE001 — an unreadable thread is an answer, not a 500\n"
+     "        log.info(\"could not read the comments on %r — the thread is unreadable\", ref,\n"
+     "                 exc_info=True)\n"
+     "        return None\n",
+     "    return tracker.comments(ref)\n"),
 
     ("the contract's routes table loses the card read", CONTRACT,
      "| GET | `/api/v1/cards/{project}/{ref}` | floor; product, for a project with a product "

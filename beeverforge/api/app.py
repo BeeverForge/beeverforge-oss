@@ -2593,6 +2593,17 @@ def _opened_by_product(body: str) -> str:
     return filed_by_the_product_role(body)
 
 
+def _card_thread(tracker, ref: str):
+    """The tracker's comments for one card, or None when reading them raised — the same
+    `None` the port gives when it could not look, never a 500 for the card's own page."""
+    try:
+        return tracker.comments(ref)
+    except Exception:  # noqa: BLE001 — an unreadable thread is an answer, not a 500
+        log.info("could not read the comments on %r — the thread is unreadable", ref,
+                 exc_info=True)
+        return None
+
+
 def _card_detail(tracker, ref: str, *, project=None, board=None,
                  placed: dict | None = None, with_comments: bool = True) -> dict:
     """One card's body and thread — the drawer's read.
@@ -2617,7 +2628,7 @@ def _card_detail(tracker, ref: str, *, project=None, board=None,
         log.info("the board could not read card %r — the page says so", ref, exc_info=True)
         return {"ref": ref, "readable": False, "body": "", "title": "",
                 "comments" if with_comments else "comments_count": None}
-    thread = tracker.comments(ref)
+    thread = _card_thread(tracker, ref)
     controls = {}
     if project is not None:
         from beeverforge.actions.catalog import card_view
@@ -2702,11 +2713,14 @@ def card_comments(project: str, ref: str, cursor: str = "", limit: int = CARD_CO
         log.info("could not read card %r for its comments", clean, exc_info=True)
         return {"ref": clean, "readable": False, "comments": None, "total": None,
                 "next_cursor": ""}
-    thread = tracker.comments(clean)
+    thread = _card_thread(tracker, clean)
     if thread is None:
         return {"ref": clean, "readable": True, "comments": None, "total": None,
                 "next_cursor": ""}
     total = len(thread)
+    if cursor and not (0 < offset < total):
+        raise HTTPException(status_code=400, detail=(
+            f"that cursor is not one this read gave: {cursor!r}"))
     page = thread[offset:offset + limit]
     after = offset + len(page)
     return {
@@ -3901,6 +3915,7 @@ async def events_stream(request: Request, product: str = "", card: str = "",
     narrows to one product's events and `?card=<project>/<ref>` to one card's run. The existing
     four streams keep working."""
     from beeverforge.actions import _clean_ref
+    from beeverforge.product.conversation import is_private, owner_of
 
     last_id = (request.headers.get("last-event-id") or cursor or "").strip()
     start: int | None = None
@@ -3922,7 +3937,8 @@ async def events_stream(request: Request, product: str = "", card: str = "",
         card_ref = clean
     actor = await asyncio.to_thread(_actor, request)
     can_product = actor.scopes is None or actions.PRODUCT in actor.scopes
-    person = actor.id or ""
+    conversation = getattr(actor, "conversation", "") or ""
+    person = owner_of(conversation) if is_private(conversation) else ""
 
     def _sends(record: dict) -> bool:
         if record.get("only_person") and record["only_person"] != person:
@@ -3948,9 +3964,9 @@ async def events_stream(request: Request, product: str = "", card: str = "",
             sent = False
             if expired and not resynced:
                 resynced = True
-                resync = feed.resync_frame()
+                resync = feed.resync_frame(product)
+                seen = int(resync["id"])
                 yield (f"id: {resync['id']}\ndata: {json.dumps(resync, sort_keys=True)}\n\n")
-                seen = feed.latest()
                 sent = True
             else:
                 for record in records:

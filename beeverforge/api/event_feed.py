@@ -9,11 +9,14 @@ this module is the journal that makes one stream of them:
   · `EventFeed.publish` maps a frame of one of the four streams onto the envelope
     (`events.from_frame`), validates it against its kind (`events.validate`), gives it the next
     number of this process's journal and keeps it for resume;
-  · `EventFeed.after(cursor)` answers every event after `cursor`, in order; an id older than the
-    kept history is `expired`, and the stream sends the schema's `resync` event rather than
-    pretending nothing was lost;
+  · `EventFeed.after(cursor)` answers every event after `cursor`, in order; an id the kept
+    history does not cover — older than it, or from before this process restarted — is `expired`,
+    and the stream sends the schema's `resync` event rather than pretending nothing was lost;
   · the history is bounded (`HISTORY` events): a process that never restarts must not grow with
-    everything it ever pushed.
+    everything it ever pushed;
+  · a journal line published by the log stream and read again by a card filter is one event,
+    not two (`_log_seen`), and a row an older worker left without the fields `LogData` requires
+    is filled rather than dropped.
 
 No event carries a credential: the audience of a private product conversation is kept beside the
 envelope as `only_person`, and the stream's own generator decides who may receive it.
@@ -21,13 +24,16 @@ envelope as `only_person`, and the stream's own generator decides who may receiv
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import threading
 from collections import deque
 from datetime import UTC, datetime
+from typing import get_args
 
 from beeverforge.api import events
+from beeverforge.observability.events import EventKind
 from beeverforge.util.bounded import BoundedDict
 
 log = logging.getLogger("beeverforge.api.events_stream")
@@ -38,6 +44,17 @@ HISTORY = 4096
 #: How many card logs this process remembers the read position of — one per card followed by a
 #: unified-stream client, evicted oldest first.
 LOG_POSITIONS = 1024
+
+#: How many journal lines this process remembers as already published, so the log stream and a
+#: card filter reading the same journal line publish it once.
+LOG_SEEN = 8192
+
+#: The `product` an unfiltered stream-wide `resync` names. `resync` belongs to a product in the
+#: schema, so a stream not narrowed to one names every product with this key.
+ALL_PRODUCTS = "*"
+
+#: The kinds one journal row may carry as its own `kind`, the schema's `LogData.kind`.
+EVENT_KINDS = frozenset(get_args(EventKind))
 
 
 class EventFeed:
@@ -50,6 +67,7 @@ class EventFeed:
         self._last_temporal = ""
         self._last_floor: BoundedDict[str, str] = BoundedDict(256)
         self._log_positions: BoundedDict[tuple[str, str], int] = BoundedDict(LOG_POSITIONS)
+        self._log_seen: BoundedDict[tuple, bool] = BoundedDict(LOG_SEEN)
 
     def reset(self) -> None:
         """Forget everything this process kept — for a test's own bench, never a production call."""
@@ -59,6 +77,7 @@ class EventFeed:
             self._last_temporal = ""
             self._last_floor.clear()
             self._log_positions.clear()
+            self._log_seen.clear()
 
     def latest(self) -> int:
         with self._lock:
@@ -122,26 +141,48 @@ class EventFeed:
 
     def publish_log(self, project: str, ref: str, line: object) -> dict | None:
         """One run's journal line as a `log` event, with the fields the schema requires filled
-        when a journal row predates them."""
+        when a journal row predates them. A line the log stream and a card filter both read is
+        published once, and a plain line an older worker left is carried as the message."""
         from beeverforge.contracts.refs import canonical_ref
 
         if isinstance(line, str):
             try:
-                line = json.loads(line)
+                parsed = json.loads(line)
             except ValueError:
-                return None
+                parsed = None
+            line = parsed if isinstance(parsed, dict) else {"message": line}
         if not isinstance(line, dict):
             return None
         bare = canonical_ref(ref)
         data = dict(line)
-        data.setdefault("ts", datetime.now(UTC).isoformat())
-        data.setdefault("job_id", f"beeverforge-{project}-{bare}")
-        data.setdefault("ticket_id", bare)
-        data.setdefault("kind", "note")
+        # THE ROW AS IT WAS WRITTEN, BEFORE THE MISSING FIELDS ARE FILLED: a timestamp minted now
+        # would differ on every read of the same old row and publish it twice.
+        identity = (
+            project, bare,
+            data["ts"] if isinstance(data.get("ts"), str) and data["ts"] else "",
+            data["job_id"] if isinstance(data.get("job_id"), str) and data["job_id"] else "",
+            data["ticket_id"] if isinstance(data.get("ticket_id"), str)
+            and data["ticket_id"] else "",
+            data["kind"] if data.get("kind") in EVENT_KINDS else "",
+            hashlib.sha256((data["message"] if isinstance(data.get("message"), str)
+                            else str(data.get("message") or ""))
+                           .encode("utf-8", "replace")).hexdigest(),
+        )
+        if not isinstance(data.get("ts"), str) or not data["ts"]:
+            data["ts"] = datetime.now(UTC).isoformat()
+        if not isinstance(data.get("job_id"), str) or not data["job_id"]:
+            data["job_id"] = f"beeverforge-{project}-{bare}"
+        if not isinstance(data.get("ticket_id"), str) or not data["ticket_id"]:
+            data["ticket_id"] = bare
+        if data.get("kind") not in EVENT_KINDS:
+            data["kind"] = "note"
         if not isinstance(data.get("message"), str):
             data["message"] = str(data.get("message") or "")
         if not isinstance(data.get("data"), dict):
             data["data"] = {}
+        if identity in self._log_seen:
+            return None
+        self._log_seen[identity] = True
         return self.publish("/api/jobs/{project}/{issue}/stream", data, project=project)
 
     def publish_log_lines(self, project: str, ref: str, lines: list[object]) -> list[dict]:
@@ -163,20 +204,22 @@ class EventFeed:
         return out
 
     def after(self, cursor: int) -> tuple[list[dict], bool]:
-        """`(events with a number above cursor, cursor was evicted)` in order."""
+        """`(events with a number above cursor, cursor was evicted)` in order. A cursor older
+        than the kept history, or one numbered beyond this process's events after a restart, has
+        missed events and is expired."""
         with self._lock:
             if not self._history:
-                return [], False
+                return [], cursor > self._seq
             oldest = self._history[0]["seq"]
-            expired = cursor > 0 and cursor < oldest - 1
+            expired = cursor < oldest - 1 or cursor > self._seq
             return [r for r in self._history if r["seq"] > cursor], expired
 
-    def resync_frame(self) -> dict:
-        """A valid `resync` envelope for a cursor whose events this process no longer keeps."""
-        latest = max(1, self.latest())
-        return {"kind": "resync", "id": str(latest),
+    def resync_frame(self, product: str = "") -> dict:
+        """A valid `resync` envelope for a cursor whose events this process no longer keeps.
+        `product` is the stream's product filter, or `ALL_PRODUCTS` for an unfiltered stream."""
+        return {"kind": "resync", "id": str(self.latest()),
                 "at": datetime.now(UTC).isoformat(), "project": None,
-                "data": {}}
+                "product": product or ALL_PRODUCTS, "data": {}}
 
 
 _FEED = EventFeed()
