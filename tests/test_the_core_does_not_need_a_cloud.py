@@ -27,6 +27,7 @@ file guards the second, and only the second.
 from __future__ import annotations
 
 import ast
+import os
 import pathlib
 import subprocess
 import sys
@@ -160,6 +161,7 @@ def _built_metrics_sinks(tmp):
     have been."""
     from beeverforge.observability.registry import METRICS_SINKS, build_metrics_sink
 
+    os.environ["BEEVERFORGE_OTEL_ENDPOINT"] = "http://127.0.0.1:4318"
     return {kind: build_metrics_sink(kind, table="t", path=str(tmp / f"{kind}.db"))
             for kind in METRICS_SINKS}
 

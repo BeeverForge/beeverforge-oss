@@ -241,3 +241,7 @@ class OtelMetricsSink:
             log.warning("OTEL export to %s failed for %s#%s: %s", self._where, rec.project,
                         rec.ticket, str(exc)[:200])
             return False
+
+    def forget(self, project: str, *, kind: str) -> int:
+        """This sink keeps no rows, so nothing of the client's is held to delete."""
+        return 0

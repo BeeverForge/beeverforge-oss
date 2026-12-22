@@ -210,3 +210,14 @@ def test_a_collector_that_fails_is_logged_and_costs_nothing(monkeypatch, collect
         build_event_sink("otel", path=None).emit(_event())
         assert build_metrics_sink("otel").record(_record()) is False
     assert "500" in caplog.text and "demo" in caplog.text
+
+
+def test_the_metrics_row_keeps_no_rows_and_forgets_none(monkeypatch):
+    from beeverforge.observability.metrics import ForgettingSink
+    from beeverforge.observability.registry import build_metrics_sink
+
+    monkeypatch.setenv("BEEVERFORGE_OTEL_ENDPOINT", "http://127.0.0.1:4318")
+    sink = build_metrics_sink("otel")
+    assert isinstance(sink, ForgettingSink)
+    assert sink.forget("demo", kind="message") == 0
+

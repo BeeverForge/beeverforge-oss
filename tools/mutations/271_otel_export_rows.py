@@ -26,4 +26,9 @@ MUTATIONS = [
     ("no dimensions", "beeverforge/observability/otel.py",
      '            out.append({"key": f"beeverforge.{field}", "value": {"stringValue": str(value)}})',
      '            pass'),
+    ("metrics row cannot forget", "beeverforge/observability/otel.py",
+     '    def forget(self, project: str, *, kind: str) -> int:\n'
+     '        """This sink keeps no rows, so nothing of the client\'s is held to delete."""\n'
+     '        return 0\n',
+     ''),
 ]
