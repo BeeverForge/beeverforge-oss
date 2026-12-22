@@ -228,6 +228,57 @@ def test_tracker_options_can_switch_identity_without_editing_the_file(registered
     assert options["identity"] == "workload" and "token_env" not in options
 
 
+def test_clearing_the_forge_identity_is_refused_while_setup_identity_env_is_set(registered):
+    assert _act("project_set_forge_options", project="api",
+                options={"identity": "workload"}).ok
+    assert _act("project_set_box_options", project="api",
+                options={"setup_identity_env": "ACME_FEED_TOKEN"}).ok
+    before = registered.read_bytes()
+
+    out = _act("project_set_forge_options", project="api", options={"identity": "null"})
+
+    assert out.code == actions.INVALID and "setup_identity_env" in out.message, out
+    assert "nothing was changed" in out.message.lower()
+    assert registered.read_bytes() == before
+    assert _project().forge.options["identity"] == "workload"
+
+
+def test_clearing_a_legacy_trackers_identity_is_refused_while_setup_identity_env_is_set(
+        tmp_path, monkeypatch):
+    path = tmp_path / "registry.yaml"
+    monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(path))
+    path.write_text(yaml.safe_dump({"projects": {"legacy": {
+        "name": "legacy",
+        "repo_path": "https://dev.azure.com/acme/Deskline/_git/api",
+        "tracker": {"kind": "azure_devops", "repo": "Deskline",
+                    "options": {"organization": "acme", "project": "Deskline",
+                                "identity": "workload"}},
+        "box": {"setup_identity_env": "ACME_FEED_TOKEN"},
+    }}}))
+    before = path.read_bytes()
+
+    out = _act("project_set_tracker_options", project="legacy", options={"identity": "null"})
+
+    assert out.code == actions.INVALID and "setup_identity_env" in out.message, out
+    assert path.read_bytes() == before
+
+
+def test_a_second_box_option_set_names_the_option_again(registered):
+    assert _act("project_set_box_options", project="api",
+                options={"network": "acme-egress"}).ok
+    before = registered.read_bytes()
+
+    again = _act("project_set_box_options", project="api",
+                 options={"network": "acme-egress"})
+
+    assert again.ok and again.data["changed"] is False, again
+    assert "network" in again.message and "  " not in again.message, again.message
+    assert registered.read_bytes() == before
+    dry = _act("project_set_box_options", project="api",
+               options={"network": "acme-egress"}, dry_run=True)
+    assert dry.ok and "network" in dry.message and "  " not in dry.message, dry.message
+
+
 # ── project add takes the same options ───────────────────────────────────────────────────────────
 
 def test_project_add_takes_tracker_forge_and_box_options_in_one_command(tmp_path, monkeypatch):
@@ -284,6 +335,82 @@ def test_project_add_refuses_a_bad_option_and_writes_nothing(tmp_path, monkeypat
 
     assert out.code == actions.INVALID and word in out.message, out
     assert not path.exists() or "api" not in path.read_text()
+
+
+def test_a_credential_shape_in_project_add_options_is_not_echoed(tmp_path, monkeypatch):
+    path = tmp_path / "registry.yaml"
+    monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(path))
+    secret = "ghp_" + "A" * 36
+
+    out = _act("project_add", project="api",
+               repo_path="https://dev.azure.com/acme/Desk/_git/api",
+               options={secret: "workload"})
+
+    assert out.code == actions.INVALID
+    assert secret not in out.message and secret not in json.dumps(out.data)
+    assert not path.exists() or "api" not in path.read_text()
+
+
+def test_project_add_again_is_safe_after_a_box_option_was_set(tmp_path, monkeypatch):
+    path = tmp_path / "registry.yaml"
+    monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(path))
+    monkeypatch.setenv("BEEVERFORGE_SANDBOX", "container")
+    where = "https://dev.azure.com/acme/Desk/_git/api"
+
+    first = _act("project_add", project="api", repo_path=where, options=["box.cpus=4"])
+    assert first.ok, first.message
+    assert _act("project_set_box_options", project="api",
+                options={"network": "acme-egress"}).ok
+    assert _act("project_set_box_image", project="api",
+                image="ghcr.io/acme/box:1.2").ok
+    before = path.read_bytes()
+
+    again = _act("project_add", project="api", repo_path=where, options=["box.cpus=4"])
+
+    assert again.ok and again.data["changed"] is False, again
+    assert path.read_bytes() == before
+    different = _act("project_add", project="api", repo_path=where, options=["box.cpus=8"])
+    assert different.code == actions.CONFLICT and "box" in different.message, different
+
+
+def test_project_add_refuses_a_box_image_its_box_cannot_honour(tmp_path, monkeypatch):
+    path = tmp_path / "registry.yaml"
+    monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(path))
+    monkeypatch.setenv("BEEVERFORGE_SANDBOX", "worktree")
+
+    out = _act("project_add", project="api",
+               repo_path="https://dev.azure.com/acme/Desk/_git/api",
+               options=["box.image=ghcr.io/acme/box:1.2"])
+
+    assert out.code == actions.INVALID and "cannot honour" in out.message, out
+    assert not path.exists() or "api" not in path.read_text()
+    monkeypatch.setenv("BEEVERFORGE_SANDBOX", "container")
+    ok = _act("project_add", project="api",
+              repo_path="https://dev.azure.com/acme/Desk/_git/api",
+              options=["box.image=ghcr.io/acme/box:1.2"])
+    assert ok.ok, ok.message
+    assert _project("api").box.image == "ghcr.io/acme/box:1.2"
+
+
+def test_project_add_api_takes_the_same_options(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from beeverforge.api.app import app as panel
+
+    monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(tmp_path / "registry.yaml"))
+    monkeypatch.setenv("BEEVERFORGE_SANDBOX", "container")
+
+    answered = TestClient(panel).post("/api/projects", json={
+        "name": "api",
+        "repo_path": "https://dev.azure.com/acme/Desk/_git/api",
+        "options": ["tracker.team=Platform", "forge.identity=workload", "box.cpus=4"],
+    })
+
+    assert answered.status_code == 200, answered.text
+    project = _project("api")
+    assert project.tracker.options["team"] == "Platform"
+    assert project.forge.options["identity"] == "workload"
+    assert project.box.cpus == "4"
 
 
 # ── the doctor says where each option came from and names what it does not know ─────────────────
@@ -351,6 +478,36 @@ def test_the_onboarding_guide_names_the_option_verbs():
 
     assert "set-forge-options" in text
     assert "set-box-options" in text
+
+
+def test_no_setup_guide_claims_a_dry_run_the_verb_does_not_have():
+    azure = (ROOT / "docs/setup/azure-devops.md").read_text(encoding="utf-8")
+    for line in azure.splitlines():
+        if "--dry-run" in line:
+            assert "set-box-image" not in line, line
+    onboarding = (ROOT / "docs/ONBOARDING.md").read_text(encoding="utf-8")
+    assert "Each accepts `--dry-run`" not in onboarding
+
+
+def test_the_onboarding_forge_example_is_valid_for_its_github_address():
+    text = (ROOT / "docs/ONBOARDING.md").read_text(encoding="utf-8")
+
+    assert "forge.identity=workload" not in text
+    assert "set-forge-options myapp identity=workload" not in text
+    assert "--option forge.token_env=ACME_FORGE_TOKEN" in text
+    assert "set-forge-options myapp token_env=ACME_FORGE_TOKEN" in text
+
+
+def test_no_setup_guide_shows_a_box_the_box_would_refuse():
+    for guide in [ROOT / "docs/reference/configuration.md", ROOT / "docs/ONBOARDING.md",
+                  *sorted((ROOT / "docs/setup").glob("*.md"))]:
+        for entry in _registry_sections(guide):
+            box = entry.get("box")
+            if not isinstance(box, dict) or not box.get("setup_identity_env"):
+                continue
+            assert not box.get("cache_volume"), f"{guide.name} shows setup beside cache_volume"
+            assert box["setup_identity_env"] not in (box.get("env") or []), (
+                f"{guide.name} shows setup_identity_env also in box.env")
 
 
 def _registry_sections(path: pathlib.Path):

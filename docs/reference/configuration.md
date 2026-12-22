@@ -120,7 +120,7 @@ projects:
       pull_username: ci-bot                   # the registry user it belongs to
       env: [ACME_PACKAGE_TOKEN]               # NAMES the box may receive, never their values
       network: beeverforge-egress                    # bound what agent code can reach
-      cache_volume: beeverforge_cache                # skip a full install per job
+      # cache_volume: beeverforge_cache              # not beside setup_identity_env below
       cpus: "4"
       memory: "8g"
       setup_identity_env: ACME_FEED_TOKEN     # what `setup:` alone reads a minted token from (unset: nothing)
@@ -132,9 +132,9 @@ hand.** `beeverforge project set-box-options <name> <key=value>…` sets the box
 identity=workload [identity_client_id=<client-id>] [token_env=<NAME>]` sets the forge's workload
 identity and credential variable; `beeverforge project set-tracker-options <name> <key=value>…`
 sets the tracker's; and `project add --option axis.key=value` takes the same keys at registration.
-`set-forge-options` and `set-box-options` have `--dry-run` to print the old and new value of every
-changed option and write nothing; `null` clears an option, so a credential switches between a token
-and the workload identity without an edit. `beeverforge doctor <name>` names any key the model does
+`set-box-options`, `set-forge-options` and `set-tracker-options` have `--dry-run` to print the old
+and new value of every changed option and write nothing; `null` clears an option, so a credential
+switches between a token and the workload identity without an edit. `beeverforge doctor <name>` names any key the model does
 not know and where each option in effect comes from.
 
 **`box.setup_identity_env` hands `setup:`, and nothing else in the box, a token minted from the

@@ -84,4 +84,68 @@ MUTATIONS = [
      "                                           f\"{' '.join(why.split())[:400]}. \"\n"
      "                                           f\"Nothing was changed.\", project=name)\n",
      BOUND_TEST),
+    ("clearing a forge option can leave setup_identity_env without its identity",
+     CATALOG,
+     "    try:\n        build_forge(trial)\n    except ValueError as exc:\n"
+     "        return no(\" \".join(str(exc).split()).rstrip(\".\"))\n"
+     "    from beeverforge.credentials import setup_credential_of\n\n"
+     "    try:\n        setup_credential_of(trial)\n    except ValueError as exc:\n"
+     "        return no(\" \".join(str(exc).split())[:300])\n",
+     "    try:\n        build_forge(trial)\n    except ValueError as exc:\n"
+     "        return no(\" \".join(str(exc).split()).rstrip(\".\"))\n"),
+
+    ("clearing a legacy tracker option can leave setup_identity_env without its identity",
+     CATALOG,
+     "    try:\n        build_tracker(trial)\n    except ValueError as exc:\n"
+     "        return no(\" \".join(str(exc).split()).rstrip(\".\"))\n"
+     "    from beeverforge.credentials import setup_credential_of\n\n"
+     "    try:\n        setup_credential_of(trial)\n    except ValueError as exc:\n"
+     "        return no(\" \".join(str(exc).split())[:300])\n",
+     "    try:\n        build_tracker(trial)\n    except ValueError as exc:\n"
+     "        return no(\" \".join(str(exc).split()).rstrip(\".\"))\n"),
+
+    ("adding again refuses a project whose box was changed by its own verbs since",
+     CATALOG,
+     "        elif isinstance(want, BoxConfig):\n"
+     "            same = (isinstance(have, BoxConfig)\n"
+     "                    and all(getattr(have, field) == getattr(want, field)\n"
+     "                            for field in want.model_fields_set))\n"
+     "        else:\n",
+     "        elif False:\n"
+     "            same = (isinstance(have, BoxConfig)\n"
+     "                    and all(getattr(have, field) == getattr(want, field)\n"
+     "                            for field in want.model_fields_set))\n"
+     "        else:\n"),
+
+    ("a second box option set names no option", CATALOG,
+     "    names = sorted(asked)\n    if dry:\n",
+     "    names = sorted(differing)\n    if dry:\n"),
+
+    ("a credential-shaped key in project add options is quoted in its refusal", CATALOG,
+     "        if _A_CREDENTIAL.search(path):\n",
+     "        if False:\n"),
+
+    ("project add accepts a box image the box cannot honour", CATALOG,
+     "                if box_config.image:\n"
+     "                    from beeverforge.factory import resolve_box_image\n"
+     "                    from beeverforge.runtime.temporal.io import default_sandbox\n\n"
+     "                    resolve_box_image(Project(name=name, repo_path=where, box=box_config),\n"
+     "                                      sandbox=default_sandbox())\n",
+     ""),
+
+    ("the panel door drops the options it was given", API_APP,
+     '        board_number=body.board_number or "", options=list(body.options or []))\n',
+     '        board_number=body.board_number or "", options=[])\n'),
+
+    ("the onboarding guide gives a GitHub forge an option only Azure reads", "docs/ONBOARDING.md",
+     "--option forge.token_env=ACME_FORGE_TOKEN --option box.cpus=4",
+     "--option forge.identity=workload --option box.cpus=4"),
+
+    ("the Azure guide promises a dry run that set-box-image does not have", GUIDE,
+     "`--dry-run` on `set-tracker-options`, `set-forge-options` and `set-box-options`",
+     "`--dry-run` on `set-tracker-options`, `set-forge-options`, `set-box-image` and `set-box-options`"),
+
+    ("the Azure guide shows cache_volume beside setup_identity_env", GUIDE,
+     "  # cache_volume: beeverforge_cache        # refused while setup_identity_env is set\n",
+     "  cache_volume: beeverforge_cache        # refused while setup_identity_env is set\n"),
 ]

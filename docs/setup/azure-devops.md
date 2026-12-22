@@ -302,15 +302,15 @@ old reference and set the new one in one command:
 beeverforge project set-tracker-options dsk token_env=null identity=workload
 ```
 
-`--dry-run` on `set-tracker-options`, `set-forge-options`, `set-box-image` and `set-box-options`
-prints the old and new value of each changed option and writes nothing. The box's options besides
-`image` have their own verb — `beeverforge project set-box-options dsk ...` — validated against
-the box model and the box's own rules:
+`--dry-run` on `set-tracker-options`, `set-forge-options` and `set-box-options` prints the old
+and new value of each changed option and writes nothing. The box's options besides `image` have
+their own verb — `beeverforge project set-box-options dsk ...` — validated against the box model
+and the box's own rules:
 
 ```yaml
 box:
   env: [ACME_PACKAGE_TOKEN]
-  cache_volume: beeverforge_cache
+  # cache_volume: beeverforge_cache        # refused while setup_identity_env is set
   network: beeverforge-egress
   cpus: "2"
   memory: "8g"
@@ -319,10 +319,11 @@ box:
   setup_identity_env: ACME_FEED_TOKEN
 ```
 
-What registration wrote, in full — every line can be changed with its verb above or with
-`--option axis.key=value` at registration; the file is readable and editable, and editing it is
-never required. It lives at `/var/lib/beeverforge/registry.yaml`, on the `beeverforge_state`
-volume:
+What registration wrote, in full — the box, identity and other option lines named by the verbs
+above can be changed with that verb or with `--option axis.key=value` at registration; the
+coordinates (`organization`, `project`, `work_item_type`) change with `project update`. The file
+is readable and editable, and editing it is never required. It lives at
+`/var/lib/beeverforge/registry.yaml`, on the `beeverforge_state` volume:
 
 ```yaml
 projects:

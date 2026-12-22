@@ -1212,16 +1212,18 @@ read per run.
 ```bash
 beeverforge project set-box-image myapp ghcr.io/acme/box:1.2
 beeverforge project set-box-options myapp network=beeverforge-egress cpus=4 env=ACME_SCANNER_TOKEN
-beeverforge project set-forge-options myapp identity=workload identity_client_id=<client-id>
+beeverforge project set-forge-options myapp token_env=ACME_FORGE_TOKEN
 beeverforge project add myapp https://github.com/acme/myapp.git \
-  --option forge.identity=workload --option box.cpus=4                    # one command at registration
+  --option forge.token_env=ACME_FORGE_TOKEN --option box.cpus=4            # one command at registration
 ```
 
-Each accepts `--dry-run` to print the old and new value of every option it would change and write
-nothing; a value of `null` clears an option (`token_env=null identity=workload` switches an axis's
-credential without an edit). `project show myapp` reads back what the registry holds, and
-`beeverforge doctor myapp` names any option the model does not know and where each option in
-effect comes from.
+The three option verbs (`set-box-options`, `set-forge-options` and `set-tracker-options`) accept
+`--dry-run` to print the old and new value of every option they would change and write nothing;
+on Azure DevOps the forge and tracker also take `identity=workload` and `identity_client_id`
+([the Azure guide](setup/azure-devops.md)). A value of `null` clears an option
+(`token_env=null` switches an axis's credential without an edit). `project show myapp` reads back
+what the registry holds, and `beeverforge doctor myapp` names any option the model does not know
+and where each option in effect comes from.
 
 **The command asks your harness about the name, and answers in one of three ways.** It never
 refuses: what you type is passed through verbatim, because the platform cannot know your route.

@@ -14269,6 +14269,12 @@ async def _project_set_tracker_options(*, project: str, by: Actor, options: obje
         build_tracker(trial)
     except ValueError as exc:
         return no(" ".join(str(exc).split()).rstrip("."))
+    from beeverforge.credentials import setup_credential_of
+
+    try:
+        setup_credential_of(trial)
+    except ValueError as exc:
+        return no(" ".join(str(exc).split())[:300])
 
     differing = {k: v for k, v in write.items() if held.get(k) != v}
     changed = bool(differing)
@@ -14340,6 +14346,12 @@ async def _project_set_forge_options(*, project: str, by: Actor, options: object
         build_forge(trial)
     except ValueError as exc:
         return no(" ".join(str(exc).split()).rstrip("."))
+    from beeverforge.credentials import setup_credential_of
+
+    try:
+        setup_credential_of(trial)
+    except ValueError as exc:
+        return no(" ".join(str(exc).split())[:300])
 
     differing = {k: v for k, v in write.items() if held.get(k) != v}
     changed = bool(differing)
@@ -14417,7 +14429,7 @@ async def _project_set_box_options(*, project: str, by: Actor, options: object =
     changed = bool(differing)
     diff = {f"box.{k}": {"from": before, "to": after}
             for k, (before, after) in differing.items()}
-    names = sorted(differing)
+    names = sorted(asked)
     if dry:
         return done(f"{project}: would {'set ' if changed else 'leave '}{', '.join(names)} on "
                     f"its box — nothing was changed", project=project, changed=False,
@@ -14465,7 +14477,7 @@ def _differs(held, asked) -> list[str]:
     already says what was asked. An axis agrees when its kind and its repository are the same (in
     any case, #385) and every option asked for is held with the same value, so a board attached
     since, or a credential variable named since, is not a disagreement."""
-    from beeverforge.contracts.project import ProviderRef
+    from beeverforge.contracts.project import BoxConfig, ProviderRef
 
     out = []
     for key in sorted(asked.model_fields_set - {"name"}):
@@ -14474,6 +14486,10 @@ def _differs(held, asked) -> list[str]:
             same = (isinstance(have, ProviderRef) and want.kind == have.kind
                     and (want.repo or "").casefold() == (have.repo or "").casefold()
                     and all(have.options.get(k) == v for k, v in want.options.items()))
+        elif isinstance(want, BoxConfig):
+            same = (isinstance(have, BoxConfig)
+                    and all(getattr(have, field) == getattr(want, field)
+                            for field in want.model_fields_set))
         else:
             same = want == have
         if not same:
@@ -14518,6 +14534,10 @@ def _add_options_asked(options: object) -> dict[str, dict[str, object]]:
     out: dict[str, dict[str, object]] = {}
     for path, value in pairs:
         path = str(path).strip()
+        if _A_CREDENTIAL.search(path):
+            raise ValueError("an option's name has the shape of a credential, and the registry "
+                             "never holds one — keep it in the environment or the credential "
+                             "store and name it with token_env")
         if "." not in path:
             raise ValueError(f"{path!r} is not axis.key=value — say `tracker.<key>=…`, "
                              f"`forge.<key>=…` or `box.<key>=…`")
@@ -14644,7 +14664,14 @@ async def _project_add(*, project: str, repo_path: str, by: Actor, provider: obj
                                            f"Nothing was changed.", project=name)
             values, _cleared = _box_options_write(None, box_asked, allow_image=True)
             if values:
-                fields["box"] = BoxConfig(**values)
+                box_config = BoxConfig(**values)
+                if box_config.image:
+                    from beeverforge.factory import resolve_box_image
+                    from beeverforge.runtime.temporal.io import default_sandbox
+
+                    resolve_box_image(Project(name=name, repo_path=where, box=box_config),
+                                      sandbox=default_sandbox())
+                fields["box"] = box_config
     except ValueError as exc:
         return refused(INVALID, f"{name} was not registered — "
                                 f"{' '.join(str(exc).split())[:300]}", project=name)
