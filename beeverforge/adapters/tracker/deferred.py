@@ -216,7 +216,7 @@ class DeferringTracker:
                 lock.acquire(timeout=QUEUE_LOCK_SECONDS)
                 self._reload()
             except (OSError, Waited) as exc:
-                if lock is not None:
+                if lock is not None and lock.held_here():
                     lock.release()
                 log.error("the queue lock for %s could not be taken (%s) — working on this "
                           "process's copy", self._path, exc)

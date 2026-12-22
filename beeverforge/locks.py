@@ -1,4 +1,5 @@
-"""The public door to the lock port: every lock in the core is taken here, never by a kind.
+"""The public door to the lock port: every lock the deployed processes take goes through here,
+never through a kind directly (the standalone box test plugin keeps its own lock).
 
 `lock_for` (a named lock) and `lock_beside` (the sibling of a data file) dispatch on
 `BEEVERFORGE_LOCK` through `adapters/lock/registry.py`. A caller that passes `key` gives the lock an

@@ -25,17 +25,18 @@ and a turn notes the sequence before it searches. Inside the lock the sequence i
                 comes back with the new sequence; a bounded number of rounds, and when they run
                 out nothing is written unchecked — the person is told, and asks again.
 
-WHY A FILE LOCK (`util/filelock.py`). The deployment's durable stores are the telemetry sink
-(SQLite on one machine, DynamoDB on AWS), the registry file and the per-project JSON under the
+WHY A LOCK THROUGH THE PORT (`beeverforge.locks`). The deployment's durable stores are the telemetry
+sink (SQLite on one machine, DynamoDB on AWS), the registry file and the per-project JSON under the
 journal root; the only Postgres in a deployment is Temporal's own database, which belongs to the
 engine — its credentials, its schema, and none at all on Temporal Cloud. A lock taken there would
 tie the product's record to the engine's storage. What every writer of a product DOES share is
 the journal root (`paths.product_state_dir`): compose mounts it into the worker and the panel, and
-the panel performs a confirmation in its own process. `flock` on a file there holds across the
-worker's eight concurrent activities and across processes and containers on one host, and the
-kernel releases it when a holder dies mid-write — so a dead holder leaves nothing to clear, and
-its clone, pushed or not, is simply gone. Across HOSTS it holds nothing; a deployment of several
-workers on several machines needs this seam moved to a store they all reach.
+the panel performs a confirmation in its own process. With the default `file` kind, `flock` on a
+file there holds across the worker's eight concurrent activities and across processes and containers
+on one host, and the kernel releases it when a holder dies mid-write. Across HOSTS the deployment
+selects `BEEVERFORGE_LOCK=shared` with `BEEVERFORGE_LOCK_STORE` naming a directory every host sees:
+this semaphore passes `product:<key>` as the lock's identity, so two hosts with separate journals
+still hold one lock per product.
 
 THE HOLD IS SECONDS: a file read, a comparison, and the write — most of it the push. It has a
 timeout (`TIMEOUT_SECONDS`), and running out of it fails loudly: `Busy`, an ERROR line naming the

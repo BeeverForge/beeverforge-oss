@@ -226,7 +226,8 @@ def _prove_slug(key: str) -> str:
 
 
 def proof_lock_path(key: str) -> Path:
-    """The file whose `flock` says a proof of `key` is running on this machine.
+    """The lock path that says a proof of `key` is running (through the lock port; the shared kind
+    keys it across hosts).
 
     IN THE PROOFS DIRECTORY because that is the one directory the CLI and the worker must already
     share for the gate to read a proof at all, so a lock there is one inode for both processes. IN

@@ -1046,9 +1046,12 @@ self-hosted engine to hold it.
 
 ### Locks: one host or every host
 
-Every lock in the core — the product's semaphore, the registry's write lock, the product stores, the
-box proof, the repository cache — is taken through one port (`beeverforge.locks`).
-`BEEVERFORGE_LOCK` names its kind:
+Every lock the deployed processes take — the product's semaphore, the registry's write lock, the
+product stores, the box proof, the repository cache, the deferred queue, the telemetry publications
+and the base-red hold — is taken through one port (`beeverforge.locks`). One standalone lock stays
+outside the port by design: `beeverforge/orchestrator/session_guard.py`, a pytest plugin copied into
+a client's box where only that box's interpreter and pytest are guaranteed; the guard test names it
+as the one declared exception. `BEEVERFORGE_LOCK` names the kind:
 
 - **`file`** (unset, the default) is today's `flock`: every thread, process and container on one
   host.

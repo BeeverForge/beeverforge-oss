@@ -4,7 +4,8 @@ WHY IT HOLDS ACROSS HOSTS. `file` (`file.py`) is a `flock` on one host's kernel:
 not share that lock. This kind's exclusion is `mkdir` on a shared filesystem — atomic on POSIX,
 NFS and SMB — and the holder's identity is a token in `owner.json` inside the lock's directory,
 renewed while the lock is held. A holder that dies stops renewing; past the lease another host
-renames the stale directory aside and takes the lock. The directory is selected by
+claims the stale directory with an exclusive file inside it, renames it aside and takes the lock,
+so a contender that saw an old lease never clears a new holder's. The directory is selected by
 `BEEVERFORGE_LOCK_STORE`, a path every host must see; a deployment that sets
 `BEEVERFORGE_LOCK=shared` without it is refused by name.
 
@@ -38,6 +39,9 @@ POLL_SECONDS = 0.05
 CREATING_SECONDS = 5.0
 
 OWNER_FILE = "owner.json"
+#: The claim a clearer writes inside a stale lock directory, so one contender clears it and a
+#: new holder cannot take the directory while it is being cleared.
+CLEARING = ".clearing"
 
 
 class SharedStoreLock:
@@ -98,20 +102,55 @@ class SharedStoreLock:
             return None
         return data if isinstance(data, dict) else None
 
+    def _expired(self, owner: dict) -> bool:
+        try:
+            return float(owner.get("expires", 0.0)) <= time.time()
+        except (TypeError, ValueError):
+            return True
+
     def _stale(self) -> bool:
         owner = self._owner()
         if owner is not None:
-            try:
-                return float(owner.get("expires", 0.0)) <= time.time()
-            except (TypeError, ValueError):
-                return True
+            return self._expired(owner)
         try:
             # a directory whose creator died between mkdir and writing owner.json
             return time.time() - self._dir.stat().st_mtime >= CREATING_SECONDS
         except OSError:
             return False
 
+    def _still_stale(self) -> bool:
+        owner = self._owner()
+        return True if owner is None else self._expired(owner)
+
+    def _claim_clearing(self) -> Path | None:
+        claim = self._dir / CLEARING
+        try:
+            fd = os.open(claim, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            try:
+                if time.time() - claim.stat().st_mtime < CREATING_SECONDS:
+                    return None
+                claim.unlink(missing_ok=True)
+            except OSError:
+                return None
+            try:
+                fd = os.open(claim, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            except OSError:
+                return None
+        except OSError:
+            return None
+        os.close(fd)
+        return claim
+
     def _clear_stale(self) -> bool:
+        claim = self._claim_clearing()
+        if claim is None:
+            return False
+        # The directory claimed is the one judged stale; no other clearer can be in it and a new
+        # holder cannot mkdir it while it exists. If its owner was renewed in between, leave it.
+        if not self._still_stale():
+            claim.unlink(missing_ok=True)
+            return False
         stale = self._dir.with_name(f"{self._dir.name}.stale.{uuid.uuid4().hex}")
         try:
             os.rename(self._dir, stale)

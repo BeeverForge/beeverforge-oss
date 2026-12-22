@@ -1,4 +1,5 @@
-"""Every lock in the core goes through one port, and the product's lock can hold across hosts.
+"""Every lock the deployed processes take goes through one port, and the product's lock can hold
+across hosts (one standalone box test plugin keeps its own, declared below).
 
 ADR-0022: an axis is agnostic when it is born with two. The lock axis ships `file` — today's
 `flock`, and the default — and `shared`, a lease in a directory every host of a deployment sees

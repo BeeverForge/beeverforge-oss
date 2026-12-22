@@ -5,8 +5,9 @@ that started it. The journal keeps what happened; this keeps how it STANDS: one 
 run, rewritten whole as the run goes, so a reader asks one question and does not replay a history.
 
 A RUN THAT DIED SAYS SO TO WHOEVER READS IT. Its process cannot write that it was killed, so a run
-holds a lock for as long as it lives and the kernel lets it go when the process ends
-(`util/filelock.py`): a record that says `running` whose lock is free is of a run that stopped.
+holds a lock for as long as it lives and the kernel (the default `file` kind) or the lease (the
+`shared` kind) lets it go when the process ends: a record that says `running` whose lock is free
+is of a run that stopped.
 
 TELEMETRY, NEVER THE ONBOARDING'S FAILURE: a record that cannot be written is logged once.
 """

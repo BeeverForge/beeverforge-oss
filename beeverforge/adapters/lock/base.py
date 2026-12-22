@@ -2,8 +2,10 @@
 the in-process guard that queues threads and makes a lock re-entrant for its holder.
 
 A LOCK IS BORN WITH TWO KINDS (ADR-0022): `file`, today's `flock` on one host and the default,
-and `shared`, a lease in a directory every host of the deployment sees. Every lock in the core
-takes its lock through `beeverforge.locks::lock_for` / `lock_beside`, never by importing a kind.
+and `shared`, a lease in a directory every host of the deployment sees. Every lock the deployed
+processes take goes through `beeverforge.locks::lock_for` / `lock_beside`, never by importing a
+kind; the one standalone exception is the pytest plugin copied into a client's box
+(`beeverforge/orchestrator/session_guard.py`), where the core package may not be importable.
 """
 
 from __future__ import annotations
