@@ -30,12 +30,15 @@ from beeverforge.product.corpus import (
 from beeverforge.product.loader import ProductContext
 from beeverforge.product.module import ProductModule
 from beeverforge.product.role import RequirementDraft
+from tests import the_git_bed
 
 DOCS = "acme/books-documentation"
 PRODUCT = requirement_acceptance.product_of(DOCS)
 ADMIN = "U0ADMIN"
 OTHER = "U0OTHER"
 PATH = "requirements/0007-pacote-de-fecho.md"
+
+git_bed = the_git_bed.git_bed
 
 
 @pytest.fixture(autouse=True)
@@ -98,19 +101,10 @@ def _file(number: int = 7, *, status_line: str) -> str:
     return "\n".join(line for line in body if line is not None)
 
 
-def _repo(tmp_path: Path, files: dict[str, str], name: str = "docs-origin") -> Path:
-    src = tmp_path / name
-    src.mkdir()
-    _git("init", "-q", "-b", "main", cwd=src)
-    _git("config", "user.email", "t@t", cwd=src)
-    _git("config", "user.name", "t", cwd=src)
+def _repo(git_bed, tmp_path: Path, files: dict[str, str],
+          name: str = "docs-origin") -> Path:
+    src = the_git_bed.a_repository_with_files(git_bed, tmp_path / name, files)
     _git("config", "receive.denyCurrentBranch", "ignore", cwd=src)
-    for rel, text in files.items():
-        target = src / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text, encoding="utf-8")
-    _git("add", "-A", cwd=src)
-    _git("commit", "-qm", "seed", cwd=src)
     return src
 
 
@@ -203,8 +197,9 @@ def test_parse_requirement_reads_the_status_from_the_record_it_is_given(tmp_path
 
 # ── 2. accepting writes both halves, or says which ──────────────────────────────────────────────
 
-def test_accepting_writes_the_record_and_the_file_status_line_together(tmp_path, store):
-    origin = _repo(tmp_path, {PATH: _rendered(7)})
+def test_accepting_writes_the_record_and_the_file_status_line_together(tmp_path, store,
+                                                                        git_bed):
+    origin = _repo(git_bed, tmp_path, {PATH: _rendered(7)})
     _migrated(origin / "requirements")
 
     res = accept_requirement(language="en", docs_repo=DOCS, clone_url=str(origin),
@@ -222,8 +217,8 @@ def test_accepting_writes_the_record_and_the_file_status_line_together(tmp_path,
     assert loaded.accepted_by == ADMIN and loaded.accepted_on == "2026-10-11"
 
 
-def test_a_second_acceptance_does_not_rewrite_who_agreed(tmp_path, store):
-    origin = _repo(tmp_path, {PATH: _rendered(7)})
+def test_a_second_acceptance_does_not_rewrite_who_agreed(tmp_path, store, git_bed):
+    origin = _repo(git_bed, tmp_path, {PATH: _rendered(7)})
     _migrated(origin / "requirements")
     assert accept_requirement(language="en", docs_repo=DOCS, clone_url=str(origin),
                               path=PATH, number=7, accepted_by=ADMIN,
@@ -237,9 +232,10 @@ def test_a_second_acceptance_does_not_rewrite_who_agreed(tmp_path, store):
     assert requirement_acceptance.read(PRODUCT)[7].by == ADMIN
 
 
-def test_a_file_that_cannot_be_flipped_leaves_no_record_written(tmp_path, store):
-    origin = _repo(tmp_path, {"requirements/0002-broken.md": "# REQ-0002 — x\n\ncorpo\n"})
+def test_a_file_that_cannot_be_flipped_leaves_no_record_written(tmp_path, store, git_bed):
+    origin = _repo(git_bed, tmp_path, {"requirements/0002-broken.md": "# REQ-0002 — x\n\ncorpo\n"})
     _migrated(origin / "requirements")
+    before = _file_on_main(origin, "requirements/0002-broken.md")
 
     res = accept_requirement(language="en", docs_repo=DOCS, clone_url=str(origin),
                              path="requirements/0002-broken.md", number=2,
@@ -247,12 +243,13 @@ def test_a_file_that_cannot_be_flipped_leaves_no_record_written(tmp_path, store)
 
     assert res.ok is False
     assert 2 not in requirement_acceptance.read(PRODUCT)
-    assert _git("log", "-1", "--format=%s", "main", cwd=origin).stdout.strip() == "seed"
+    assert _file_on_main(origin, "requirements/0002-broken.md") == before
+    assert len(_git("log", "--format=%s", "main", cwd=origin).stdout.splitlines()) == 1
 
 
 def test_a_record_that_could_not_be_written_says_the_file_was_written_and_is_not_accepted(
-        tmp_path, store, monkeypatch):
-    origin = _repo(tmp_path, {PATH: _rendered(7)})
+        tmp_path, store, monkeypatch, git_bed):
+    origin = _repo(git_bed, tmp_path, {PATH: _rendered(7)})
     _migrated(origin / "requirements")
 
     class _Broken:
@@ -277,8 +274,8 @@ def test_a_record_that_could_not_be_written_says_the_file_was_written_and_is_not
 
 
 def test_a_module_acceptance_is_recorded_and_a_fresh_read_of_the_corpus_sees_it(
-        tmp_path, store, monkeypatch):
-    origin = _repo(tmp_path, {PATH: _rendered(7)})
+        tmp_path, store, monkeypatch, git_bed):
+    origin = _repo(git_bed, tmp_path, {PATH: _rendered(7)})
     _migrated(origin / "requirements")
     monkeypatch.setattr("beeverforge.adapters.forge.registry.clone_url_for",
                         lambda project, repo="", *, token=None: str(origin))
@@ -299,8 +296,8 @@ def test_a_module_acceptance_is_recorded_and_a_fresh_read_of_the_corpus_sees_it(
 
 
 def test_dropping_an_accepted_requirement_records_the_drop_and_the_corpus_reads_it(
-        tmp_path, store):
-    origin = _repo(tmp_path, {PATH: _rendered(7)})
+        tmp_path, store, git_bed):
+    origin = _repo(git_bed, tmp_path, {PATH: _rendered(7)})
     _migrated(origin / "requirements")
     assert accept_requirement(language="en", docs_repo=DOCS, clone_url=str(origin),
                               path=PATH, number=7, accepted_by=ADMIN,
@@ -317,9 +314,10 @@ def test_dropping_an_accepted_requirement_records_the_drop_and_the_corpus_reads_
     assert loaded.status == DROPPED and loaded.is_promise is False
 
 
-def test_superseding_an_accepted_requirement_records_the_replacement(tmp_path, store):
+def test_superseding_an_accepted_requirement_records_the_replacement(tmp_path, store,
+                                                                     git_bed):
     old_path = "requirements/0008-pacote-antigo.md"
-    origin = _repo(tmp_path, {
+    origin = _repo(git_bed, tmp_path, {
         PATH: _rendered(7),
         old_path: _rendered(8, title="Pacote antigo"),
     })
@@ -401,11 +399,11 @@ def test_a_hand_edit_of_the_status_line_after_the_upgrade_is_reported_never_trus
 
 
 def test_the_product_context_loader_reads_the_corpus_against_its_product(tmp_path, store,
-                                                                           monkeypatch):
+                                                                           monkeypatch, git_bed):
     from beeverforge.product import load_product_context
     from beeverforge.runtime.repo_cache import RepoCache
 
-    docs = _repo(tmp_path, {
+    docs = _repo(git_bed, tmp_path, {
         ".beeverforge/product.yaml": "product: books\nsources: [acme/books]\n",
         "requirements/0001-x.md": _rendered(1, status="accepted"),
     }, name="docs")
