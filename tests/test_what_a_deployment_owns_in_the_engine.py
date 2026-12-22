@@ -38,23 +38,21 @@ def test_the_scope_names_the_namespace_queue_schedules_and_floor(monkeypatch):
 def test_the_scope_includes_every_schedule_the_module_creates():
     """DERIVED from the schedule module's constants, so a schedule added there without being
     written down here and in the document fails this guard."""
-    expected = {
-        schedule.SCHEDULE_ID,
-        schedule.PREVIEW_REAP_SCHEDULE_ID,
-        schedule.METRICS_PURGE_SCHEDULE_ID,
-        schedule.METRICS_BACKUP_SCHEDULE_ID,
-        schedule.WORK_HISTORY_SCHEDULE_ID,
-        schedule.COMMENTS_SCHEDULE_ID,
-    }
-    prefixes = {
-        schedule.PRODUCT_SCHEDULE_PREFIX,
-        schedule.WATCH_SCHEDULE_PREFIX,
-        schedule.CARD_QUESTION_SCHEDULE_PREFIX,
-        schedule.OKF_SCHEDULE_PREFIX,
-    }
+    expected = {value for name, value in vars(schedule).items()
+                if name.endswith("SCHEDULE_ID") and isinstance(value, str)}
+    prefixes = {value for name, value in vars(schedule).items()
+                if name.endswith("SCHEDULE_PREFIX") and isinstance(value, str)}
+    assert expected, "the schedule module exposes no *_SCHEDULE_ID constant to derive from"
+    assert prefixes, "the schedule module exposes no *_SCHEDULE_PREFIX constant to derive from"
 
-    assert set(SINGLETON_SCHEDULES) == expected
-    assert set(PER_PROJECT_SCHEDULE_PREFIXES) == prefixes
+    assert set(SINGLETON_SCHEDULES) == expected, (
+        f"schedules the module creates but the scope leaves out: "
+        f"{sorted(expected - set(SINGLETON_SCHEDULES))}; in the scope but not created: "
+        f"{sorted(set(SINGLETON_SCHEDULES) - expected)}")
+    assert set(PER_PROJECT_SCHEDULE_PREFIXES) == prefixes, (
+        f"prefixes the module creates but the scope leaves out: "
+        f"{sorted(prefixes - set(PER_PROJECT_SCHEDULE_PREFIXES))}; in the scope but not created: "
+        f"{sorted(set(PER_PROJECT_SCHEDULE_PREFIXES) - prefixes)}")
 
 
 def test_the_document_writes_down_what_a_deployment_owns_in_the_engine():

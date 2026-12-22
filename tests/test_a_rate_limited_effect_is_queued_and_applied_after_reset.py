@@ -7,13 +7,16 @@ The clock is injected and the tracker is a fake: nothing here waits or touches a
 from __future__ import annotations
 
 import logging
+import threading
 from types import SimpleNamespace
 
 import pytest
 
 from beeverforge.adapters.rate_limit import RateLimited
+from beeverforge.adapters.tracker import deferred
 from beeverforge.adapters.tracker.deferred import DeferringTracker
 from beeverforge.contracts import JobState
+from beeverforge.locks import lock_for
 
 RESET = 1_000.0
 
@@ -64,6 +67,34 @@ def _tracker(tmp_path=None):
     forge, clock = _Forge(), _Clock()
     path = (tmp_path / "queue.json") if tmp_path else None
     return forge, clock, DeferringTracker(forge, clock=clock, path=path)
+
+
+def test_a_queue_lock_that_cannot_be_had_leaves_this_copy_to_work_alone(tmp_path, monkeypatch,
+                                                                         caplog):
+    """The fallback promised by `_held`: when another writer holds the queue lock past the wait,
+    this copy works on its own copy — it does not raise while releasing a lock it never took."""
+    forge, clock, t = _tracker(tmp_path)
+    path = tmp_path / "queue.json"
+    held = lock_for(path.with_suffix(".lock"), key=f"deferred-tracker:{path}")
+    ready, release = threading.Event(), threading.Event()
+    monkeypatch.setattr(deferred, "QUEUE_LOCK_SECONDS", 0.05)
+
+    def hold() -> None:
+        with held.held(timeout=5):
+            ready.set()
+            release.wait(5)
+
+    thread = threading.Thread(target=hold)
+    thread.start()
+    try:
+        assert ready.wait(5)
+        t.comment("#1", "hello")
+    finally:
+        release.set()
+        thread.join(5)
+
+    assert "could not be taken" in caplog.text
+    assert forge.applied == []
 
 
 def test_a_failed_effect_is_queued_not_dropped_and_applied_after_reset():

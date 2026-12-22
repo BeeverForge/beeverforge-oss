@@ -10,6 +10,7 @@ hosts with separate journals still take one lock for one product.
 from __future__ import annotations
 
 import ast
+import json
 import os
 import subprocess
 import sys
@@ -108,6 +109,26 @@ def test_a_shared_store_lock_excludes_a_second_holder_and_lets_go(monkeypatch, t
 
     other.acquire(timeout=5)
     other.release()
+
+
+def test_a_contender_that_saw_a_stale_lease_does_not_clear_the_new_holder(monkeypatch, tmp_path):
+    monkeypatch.setenv(KIND_ENV, "shared")
+    monkeypatch.setenv(STORE_ENV, str(tmp_path / "shared"))
+    contender = locks.lock_for(tmp_path / "host-a" / "semaphore.lock", key="product:acme/books")
+    holder = locks.lock_for(tmp_path / "host-b" / "semaphore.lock", key="product:acme/books")
+    contender._dir.mkdir(parents=True)
+    (contender._dir / "owner.json").write_text(
+        json.dumps({"token": "dead", "expires": time.time() - 10}), encoding="utf-8")
+    assert contender._stale()
+    holder.acquire(timeout=5)
+    try:
+        assert contender._clear_stale() is False
+        owner = holder._owner()
+        assert owner is not None and owner.get("token") == holder._token, (
+            "a contender cleared a live lease another host took after it saw the old one stale")
+        assert holder.held_here()
+    finally:
+        holder.release()
 
 
 def _wait_for(path: Path, proc: subprocess.Popen, what: str) -> None:
