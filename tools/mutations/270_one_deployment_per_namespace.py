@@ -5,6 +5,7 @@ Each row takes one rule away; every row turns its named test red.
 
 TEST = "tests/test_what_a_deployment_owns_in_the_engine.py"
 SCOPE = "beeverforge/runtime/temporal/scope.py"
+SCHEDULE = "beeverforge/runtime/temporal/schedule.py"
 CONNECTION = "beeverforge/runtime/temporal/connection.py"
 ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
 DOCS = "docs/configuration.md"
@@ -21,6 +22,11 @@ MUTATIONS = [
 
     ("the scope stops reading the configured floor", SCOPE,
      '        floor=max_concurrent_jobs(),', '        floor=1,'),
+
+    ("a schedule the module creates is not named in the scope", SCHEDULE,
+     'COMMENTS_SCHEDULE_ID = "beeverforge-card-comments"\n',
+     'COMMENTS_SCHEDULE_ID = "beeverforge-card-comments"\n'
+     'FAKE_SCHEDULE_ID = "beeverforge-fake"\n'),
 
     ("the configuration document drops the floor variable from the scope", DOCS,
      "- **The floor's capacity** is `BEEVERFORGE_MAX_CONCURRENT_JOBS`, counted in that "

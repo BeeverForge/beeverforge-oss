@@ -33,6 +33,13 @@ MUTATIONS = [
      "                self._reload()\n",
      "                lock.acquire(timeout=QUEUE_LOCK_SECONDS)\n"),
 
+    ("a queue lock that was never taken is released, so the fallback raises "
+     "(test_a_queue_lock_that_cannot_be_had_leaves_this_copy_to_work_alone)", DEFERRED,
+     "                if lock is not None and lock.held_here():\n"
+     "                    lock.release()\n",
+     "                if lock is not None:\n"
+     "                    lock.release()\n"),
+
     ("no file lock is taken, so the file is not the one truth "
      "(test_two_trackers_on_one_path_lose_no_entry)", DEFERRED,
      "                lock = lock_for(self._path.with_suffix(\".lock\"),\n"
