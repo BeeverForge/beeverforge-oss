@@ -9276,16 +9276,14 @@ async def _filed_with_key(*, project, module, by: Actor, key: str, digest: str, 
     if decision.kind == "settle":
         original_at = decision.original_at
         reader = getattr(module, "cards_with_filing_key", None)
+        cards, unreadable = [], True
         if callable(reader):
             try:
-                cards, error = await asyncio.to_thread(reader, proof)
+                cards, unreadable = await asyncio.to_thread(reader, proof)
             except Exception as exc:  # noqa: BLE001 — an unreadable board is not an empty one
                 log.warning("the board could not be read while settling a filing key (%s)",
                             type(exc).__name__)
-                cards, error = [], "the board could not be read"
-        else:
-            cards, error = [], "the board could not be read"
-        if error:
+        if unreadable:
             try:
                 await asyncio.to_thread(
                     filing_keys.restore_pending, project, subject=subject, key=key,

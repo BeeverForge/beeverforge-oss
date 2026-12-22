@@ -2,8 +2,9 @@
 
 Rows cut the proof in the card's front matter, the subject in the HMAC, the settling of a stale
 pending record, the board match, the ambiguous value, the digest comparison, the no-card path, an
-unreadable board, the restored pending time, the claim a settling call makes on the record, and
-the unavailable refusal when the secret cannot be read.
+unreadable board, the restored pending time, the claim a settling call makes on the record, the
+unavailable refusal when the secret cannot be read or is refused, and the two guards a change to
+the settling read and the secret must keep green.
 """
 
 TEST = "tests/test_a_filing_cut_off_files_once.py"
@@ -64,8 +65,33 @@ MUTATIONS = [
 
     ("an unreadable board while settling is read as an empty one",
      "beeverforge/product/module.py",
-     '        if summaries is None:\n            return [], "the board could not be read"',
-     '        if summaries is None:\n            return [], ""'),
+     '        if summaries is None:\n            return [], True',
+     '        if summaries is None:\n            return [], False'),
+
+    ("the settling read answers an unreadable board with a literal detail again",
+     "beeverforge/product/module.py",
+     '            log.warning("the board could not be read while settling a filing key (%s)",\n'
+     '                        type(exc).__name__)\n'
+     '            return [], True',
+     '            log.warning("the board could not be read while settling a filing key (%s)",\n'
+     '                        type(exc).__name__)\n'
+     '            return [], "the board could not be read"',
+     "tests/test_a_jira_card_is_named_as_jira_names_it.py::"
+     "test_the_module_and_the_release_compose_no_detail_of_their_own"),
+
+    ("a refused filing key secret falls through to a generated key instead of refusing",
+     "beeverforge/product/filing_keys.py",
+     '    found = lookup(VARIABLE)\n'
+     '    if found.refused:\n'
+     '        raise Unavailable(f"the filing key secret {VARIABLE} is refused by the '
+     'credential store — "\n'
+     '                          f"{found.refused}; nothing was filed")\n'
+     '    declared = (found.value or "").strip()',
+     '    found = lookup(VARIABLE)\n'
+     '    declared = (found.value or "").strip()',
+     "tests/test_a_refused_credential_opens_no_door.py::"
+     "test_a_refused_credential_opens_no_door_and_nothing_is_used_in_its_place"
+     "[an add-on store that refuses-the filing key's secret-BEEVERFORGE_FILING_KEY_SECRET]"),
 
     ("a failed settling read moves the pending record's time instead of restoring it",
      "beeverforge/product/filing_keys.py",

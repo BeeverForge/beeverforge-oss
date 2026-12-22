@@ -5140,8 +5140,8 @@ class ProductModule:
                 if str(getattr(t, "state", "") or "open") != "closed"
                 and _cited_requirement(getattr(t, "body", "") or "") == number]
 
-    def cards_with_filing_key(self, proof: str) -> tuple[list[str], str]:
-        """`(cards, error)` — the cards whose front matter carries exactly `proof` (#1171).
+    def cards_with_filing_key(self, proof: str) -> tuple[list[str], bool]:
+        """`(cards, unreadable)` — the cards whose front matter carries exactly `proof` (#1171).
 
         The board read that settles a filing key left pending past its write bound: one card is
         the repeat to answer, two or more are ambiguous, and none means the earlier call never
@@ -5153,21 +5153,21 @@ class ProductModule:
 
         wanted = str(proof or "")
         if not wanted:
-            return [], ""
+            return [], False
         try:
             summaries = self._tracker().list_tickets(state="all", limit=0)
         except Exception as exc:  # noqa: BLE001 — an unreadable board is an error, not an empty one
             log.warning("the board could not be read while settling a filing key (%s)",
                         type(exc).__name__)
-            return [], "the board could not be read"
+            return [], True
         if summaries is None:
-            return [], "the board could not be read"
+            return [], True
         found: list[str] = []
         for card in summaries:
             carried = str(front_matter_of(getattr(card, "body", "") or "").get("filing_key") or "")
             if carried and hmac.compare_digest(carried, wanted):
                 found.append(ref_label(getattr(card, "ref", "")))
-        return found, ""
+        return found, False
 
     def file_ticket(self, *, title: str, described: str, reported_by: str, source: str = "",
                     tracker=None, board=_UNSET, seen: int | None = None,
