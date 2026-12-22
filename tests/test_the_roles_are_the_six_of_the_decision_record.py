@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -178,12 +179,19 @@ def test_people_invite_deprecates_only_the_board_option(monkeypatch):
         return actions.done("invited", link="/auth/register?invite=tok")
 
     monkeypatch.setattr(cli, "_perform", fake_perform)
-    help_text = CliRunner().invoke(cli_app, ["people", "invite", "--help"]).output
+    # CI sets GITHUB_ACTIONS, which makes typer force terminal styling and wrap each option's
+    # dashes in escape codes; a plain render plus ANSI removal reads the option names it says.
+    ansi = re.compile(r"\x1b\[[0-9;]*m")
+    plain = {"TERM": "dumb", "NO_COLOR": "1", "COLUMNS": "200"}
+    help_text = ansi.sub("", CliRunner().invoke(
+        cli_app, ["people", "invite", "--help"], env=plain).output)
     product_help = next(line for line in help_text.splitlines() if "--product" in line)
     board_help = next(line for line in help_text.splitlines() if "--board" in line)
     assert "DEPRECATED" not in product_help and "DEPRECATED" in board_help, help_text
-    product = CliRunner().invoke(cli_app, ["people", "invite", "ana", "--product"]).output
-    board = CliRunner().invoke(cli_app, ["people", "invite", "ana", "--board"]).output
+    product = ansi.sub("", CliRunner().invoke(
+        cli_app, ["people", "invite", "ana", "--product"], env=plain).output)
+    board = ansi.sub("", CliRunner().invoke(
+        cli_app, ["people", "invite", "ana", "--board"], env=plain).output)
     assert "deprecated" not in product, product
     assert "--board is deprecated" in board, board
 
