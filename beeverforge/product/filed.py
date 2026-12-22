@@ -56,9 +56,12 @@ def filed_by_requirement(project) -> tuple[dict[int, dict], dict]:
     tickets, stages = None, {}
     try:
         read, error = board.read_board(project, limit=0)
-        if error and not read:
-            # THE BOARD'S OWN SENTENCE IS THE LOG LINE: a project that names no tracker answers
-            # this on every load, and raising it to log it wrote a traceback each time
+        if error:
+            # A READ WITH SOME TICKETS AND AN ERROR IS NOT THE BOARD: showing it as the full
+            # list of each requirement's cards would read as complete, so it is null instead
+            # (`_the_whole_board`, catalog.py). THE BOARD'S OWN SENTENCE IS THE LOG LINE: a
+            # project that names no tracker answers this on every load, and raising it to log it
+            # wrote a traceback each time
             logging.getLogger("beeverforge.product").warning(
                 "the board of %s could not be read, so each requirement's cards are left out of "
                 "the list: %s", getattr(project, "name", "?"), error)

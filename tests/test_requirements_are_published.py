@@ -247,6 +247,28 @@ def test_an_unreadable_board_publishes_each_requirement_with_cards_null(world, m
     assert rows["1"]["filed"]["cards"] is None, "null, never an empty list"
 
 
+def test_a_board_read_in_part_with_an_error_publishes_cards_null(world, monkeypatch):
+    from beeverforge import actions
+    from beeverforge.actions import catalog
+    from beeverforge.product.triage import Ticket
+
+    card = Ticket(number="1", title="Monthly close", column="todo",
+                  body="## Source\n\nREQ-0001 — `requirements/0001-monthly-close.md`\n")
+    monkeypatch.setattr("beeverforge.product.board.read_board",
+                        lambda project, **kw: ([card], "the second page failed"))
+    monkeypatch.setattr("beeverforge.product.board.stages_for",
+                        lambda project, read: {"todo": "todo"})
+
+    _publish(world)
+
+    rows = _by_key(world["sink"])
+    assert rows and all(row["filed"]["cards"] is None for row in rows.values()), rows
+    by = actions.Actor(id="ana", display="Ana", via="api", admin=True)
+    live = asyncio.run(catalog._product_requirements(project=NAME, by=by))
+    assert live.ok, live.message
+    assert all(one["filed"]["cards"] is None for one in live.data["requirements"])
+
+
 def test_the_live_read_and_the_published_row_agree(world):
     from beeverforge import actions
     from beeverforge.actions import catalog

@@ -83,7 +83,7 @@ MUTATIONS = [
      "        entry = out.setdefault(number, nothing_filed([]))",
      f"{TEST}::test_a_board_that_cannot_be_read_is_not_an_empty_one_where_fronts_were_left_out"),
     ("a board that answers it cannot be read is read as an empty one", FILED,
-     "        if error and not read:", "        if False:",
+     "        if error:", "        if False:",
      f"{TEST}::test_a_board_that_answers_in_a_sentence_is_logged_by_it_with_no_traceback"),
     ("the log does not say the board's own sentence", FILED,
      '                "the list: %s", getattr(project, "name", "?"), error)',

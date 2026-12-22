@@ -9,6 +9,7 @@ before the corpus, retry and lock, the scheduled round, and every corpus-writing
 
 TEST = "tests/test_requirements_are_published.py"
 MODULE = "beeverforge/observability/requirements_publication.py"
+FILED = "beeverforge/product/filed.py"
 CATALOG = "beeverforge/actions/catalog.py"
 PORTS = "beeverforge/lifecycle/ports.py"
 ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
@@ -43,6 +44,12 @@ MUTATIONS = [
     ("an unreadable board publishes empty card lists instead of null", MODULE,
      '        filed: dict[str, Any] = {"cards": None, "not_filed": not_filed}\n',
      '        filed: dict[str, Any] = {"cards": [], "not_filed": not_filed}\n'),
+
+    ("a board read in part with an error publishes its partial cards", FILED,
+     '        if error:\n'
+     '            # A READ WITH SOME TICKETS AND AN ERROR IS NOT THE BOARD: showing it as the full\n',
+     '        if error and not read:\n'
+     '            # A READ WITH SOME TICKETS AND AN ERROR IS NOT THE BOARD: showing it as the full\n'),
 
     ("a round publishes unchanged rows again", MODULE,
      '                      rows=state.changed(rows), meta=meta)\n',
