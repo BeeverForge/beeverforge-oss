@@ -127,6 +127,51 @@ def test_a_caller_without_the_receivers_credential_is_refused(monkeypatch, scann
     assert "trigger-s3cret-value" not in caplog.text and "wrong-secret" not in caplog.text
 
 
+def test_an_unauthorised_caller_is_refused_before_the_body_is_read(monkeypatch, scanned):
+    """No credential is a 401 whatever the body is: a caller cannot learn the body's shape or
+    reach the parser by sending nothing, malformed JSON or a vendor's event."""
+    _configure(monkeypatch, kind="http", token="trigger-s3cret-value")
+    client = _client()
+    for kwargs in ({"json": {}}, {"json": {"event": "push"}},
+                   {"content": b"not json", "headers": {"Content-Type": "application/json"}}):
+        answer = client.post("/hooks/project-changed", **kwargs)
+        assert answer.status_code == 401, (kwargs, answer.text)
+        assert answer.json()["detail"] == "unauthorized"
+    assert scanned == []
+
+
+def test_a_non_ascii_credential_is_refused_rather_than_raising(monkeypatch, scanned):
+    """A credential is bytes to compare: a non-ASCII Bearer header is a refusal (401), never a
+    TypeError into a 500, and a configured non-ASCII token refuses an ASCII caller the same way."""
+    from beeverforge.adapters.trigger.http import HttpTrigger
+
+    _configure(monkeypatch, kind="http", token="trigger-s3cret-value")
+    assert HttpTrigger(token="trigger-s\u00e9cret").authorised("wrong") is False
+    assert HttpTrigger(token="trigger-s3cret-value").authorised("\u00e9") is False
+    answer = _client().post(
+        "/hooks/project-changed", content=b'{"project": "shop"}',
+        headers={b"content-type": b"application/json", b"authorization": b"Bearer \xe9"})
+    assert answer.status_code == 401, answer.text
+    assert scanned == []
+
+
+def test_the_receivers_actor_can_run_the_scan_action(monkeypatch):
+    """The real action layer accepts the trigger's actor: `scan` needs an admin actor, so an
+    actor built without that is refused `not_admin` before the scan begins."""
+    from beeverforge import actions
+    from beeverforge.adapters.trigger.http import HttpTrigger
+    from beeverforge.registry import ProjectRegistry
+
+    def missing(self, name):
+        raise KeyError(name)
+
+    monkeypatch.setattr(ProjectRegistry, "get", missing)
+    monkeypatch.setattr(ProjectRegistry, "list", lambda self: [])
+    outcome = asyncio.run(HttpTrigger(token="trigger-s3cret-value").project_changed("shop"))
+    assert outcome.code != actions.DENIED, outcome.message
+    assert outcome.code == actions.NOT_FOUND, outcome.message
+
+
 def test_the_receiver_is_absent_with_the_default_poll_trigger(monkeypatch, scanned):
     _configure(monkeypatch, kind="poll", token="trigger-s3cret-value")
     answer = _client().post("/hooks/project-changed", json={"project": "shop"},

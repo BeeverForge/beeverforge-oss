@@ -212,6 +212,17 @@ def test_a_collector_that_fails_is_logged_and_costs_nothing(monkeypatch, collect
     assert "500" in caplog.text and "demo" in caplog.text
 
 
+def test_a_failed_event_export_warns_naming_the_collector_and_the_status(
+        monkeypatch, collector, caplog):
+    from beeverforge.observability.registry import build_event_sink
+
+    collector.status = 503
+    monkeypatch.setenv("BEEVERFORGE_OTEL_ENDPOINT", collector.url)
+    with caplog.at_level("WARNING"):
+        build_event_sink("otel", path=None).emit(_event())
+    assert "503" in caplog.text and collector.url in caplog.text
+
+
 def test_the_metrics_row_keeps_no_rows_and_forgets_none(monkeypatch):
     from beeverforge.observability.metrics import ForgettingSink
     from beeverforge.observability.registry import build_metrics_sink
