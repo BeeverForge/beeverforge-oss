@@ -34,6 +34,7 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -43,7 +44,7 @@ from fastapi.responses import (
     Response,
     StreamingResponse,
 )
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.routing import compile_path
 
 from beeverforge import __version__, actions, doors, former_names
@@ -3779,11 +3780,11 @@ class ProjectChanged(BaseModel):
 
 
 @app.post("/hooks/project-changed", include_in_schema=False)
-async def project_changed_receiver(body: ProjectChanged, request: Request) -> dict:
+async def project_changed_receiver(request: Request) -> dict:
     """The `http` trigger row's authenticated receiver: `{"project": "P"}` with the deployment's
     trigger credential as `Authorization: Bearer <secret>` starts the same `scan` action the
-    poller starts work through. A caller without the credential is refused, and the polling
-    schedule stays in place as the fallback."""
+    poller starts work through. A caller without the credential is refused before its body is
+    read, and the polling schedule stays in place as the fallback."""
     from beeverforge.adapters.trigger.registry import build_trigger
 
     trigger = build_trigger()
@@ -3797,6 +3798,16 @@ async def project_changed_receiver(body: ProjectChanged, request: Request) -> di
         log.warning("BEEVERFORGE_TRIGGER_REFUSED a caller without the receiver's credential was "
                     "refused on POST /hooks/project-changed")
         raise HTTPException(status_code=401, detail="unauthorized")
+    raw = await request.body()
+    try:
+        loaded = json.loads(raw) if raw else None
+    except ValueError:
+        raise RequestValidationError([{"type": "json_invalid", "loc": ("body",),
+                                       "msg": "JSON decode error", "input": {}}]) from None
+    try:
+        body = ProjectChanged.model_validate(loaded)
+    except ValidationError as exc:
+        raise RequestValidationError(exc.errors()) from None
     project = str(body.project or "").strip()
     if not project:
         raise HTTPException(status_code=400, detail="project is empty — name the project that "

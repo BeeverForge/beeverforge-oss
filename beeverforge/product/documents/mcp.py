@@ -318,11 +318,10 @@ class _Client:
             if not isinstance(content, dict):
                 continue
             content_uri = content.get("uri")
-            if isinstance(content_uri, str) and content_uri.strip():
-                if content_uri != uri:
-                    continue
-                if not in_scope(content_uri, self.scopes):
-                    continue
+            if not isinstance(content_uri, str) or not content_uri.strip() or content_uri != uri:
+                continue
+            if not in_scope(content_uri, self.scopes):
+                continue
             mime = str(content.get("mimeType") or item.get("mimeType") or "")
             if isinstance(content.get("text"), str):
                 data = content["text"].encode("utf-8")

@@ -214,7 +214,11 @@ class OtelEventSink:
 
     @_never_raises
     def emit(self, event) -> None:
-        _post(self._url, event_payload(event), self._headers, self._timeout)
+        try:
+            _post(self._url, event_payload(event), self._headers, self._timeout)
+        except Exception as exc:  # noqa: BLE001 — telemetry is additive
+            log.warning("OTEL log export to %s failed for job %s ticket %s: %s", self._where,
+                        event.job_id, event.ticket_id, str(exc)[:200])
 
 
 class OtelMetricsSink:

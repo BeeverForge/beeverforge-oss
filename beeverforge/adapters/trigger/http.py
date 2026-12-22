@@ -43,13 +43,16 @@ class HttpTrigger:
 
     def authorised(self, credential: str) -> bool:
         given = str(credential or "")
-        return bool(self._token and given and hmac.compare_digest(given, self._token))
+        left = given.encode("utf-8", "backslashreplace")
+        right = self._token.encode("utf-8", "backslashreplace")
+        return bool(self._token and given and hmac.compare_digest(left, right))
 
     async def project_changed(self, project: str) -> Outcome:
         from beeverforge import actions
 
         return await actions.perform(
             "scan",
-            by=actions.Actor(id="trigger", display="the HTTP trigger", via="http"),
+            by=actions.Actor(id="trigger", display="the HTTP trigger", via="http",
+                             admin=True),
             project=project,
         )
