@@ -6,7 +6,7 @@
 - **Relates to:** ADR-0015 (the notifier), ADR-0016 (production is never released from chat),
   ADR-0022 (provider seams), ADR-0026 (two surfaces, same floor), C-23 (#51, the action layer),
   [`docs/core/07`](../core/07-extensibility.md) (the extension model).
-- **Amended by:** [ADR-0057](./0057-who-may-act-is-one-decision-and-a-production-approval-is-a-person.md) (Proposed): the production gate's wording below — "the panel with a password" becomes the signed-in person holding the `approver` role, with a step-up (D4).
+- **Amended by:** [ADR-0057](./0057-who-may-act-is-one-decision-and-a-production-approval-is-a-person.md) (Accepted): the production gate's wording below — "the panel with a password" becomes the signed-in person holding the `approver` role, with a step-up (D4).
 
 ## Context
 
