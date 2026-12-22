@@ -5162,10 +5162,11 @@ class ProductModule:
             return [], True
         if summaries is None:
             return [], True
+        wanted_bytes = wanted.encode("utf-8")
         found: list[str] = []
         for card in summaries:
             carried = str(front_matter_of(getattr(card, "body", "") or "").get("filing_key") or "")
-            if carried and hmac.compare_digest(carried, wanted):
+            if carried and hmac.compare_digest(carried.encode("utf-8"), wanted_bytes):
                 found.append(ref_label(getattr(card, "ref", "")))
         return found, False
 
@@ -5236,7 +5237,8 @@ class ProductModule:
 
         try:
             opened = self._checked_write(
-                act="file a ticket", kind="ticket", text=name, seen=seen, against=_CARD_KINDS,
+                act="file a ticket", kind="ticket", text=name, seen=seen,
+                against=() if filing_key else _CARD_KINDS,
                 write=_open, saved=_saved_on_the_board, judge=self._same_as,
                 found=_the_card_just_asked_for)
         except Exception as exc:  # noqa: BLE001 — a chat listener must never see a traceback
@@ -5344,7 +5346,8 @@ class ProductModule:
         try:
             # CHECKED AND FILED AS ONE STEP, like `file_ticket` and for its reason (ADR-0051 D7)
             filed = self._checked_write(
-                act="file a defect", kind="defect", text=title, seen=seen, against=_CARD_KINDS,
+                act="file a defect", kind="defect", text=title, seen=seen,
+                against=() if filing_key else _CARD_KINDS,
                 write=_open, saved=_saved_on_the_board, judge=self._same_as,
                 found=_the_card_just_asked_for)
         except Exception as exc:  # noqa: BLE001 — a chat listener must never see a traceback

@@ -60,6 +60,20 @@ MUTATIONS = [
      "            existing = None if filing_key else tracker.find_ticket(title=name)",
      "            existing = tracker.find_ticket(title=name)"),
 
+    ("a keyed ticket filing still deduplicates a title saved moments ago, so two keys get one card",
+     "beeverforge/product/module.py",
+     '                act="file a ticket", kind="ticket", text=name, seen=seen,\n'
+     '                against=() if filing_key else _CARD_KINDS,',
+     '                act="file a ticket", kind="ticket", text=name, seen=seen,\n'
+     '                against=_CARD_KINDS,'),
+
+    ("a keyed defect filing still deduplicates a title saved moments ago, so two keys get one card",
+     "beeverforge/product/module.py",
+     '                act="file a defect", kind="defect", text=title, seen=seen,\n'
+     '                against=() if filing_key else _CARD_KINDS,',
+     '                act="file a defect", kind="defect", text=title, seen=seen,\n'
+     '                against=_CARD_KINDS,'),
+
     ("an unreadable key store is read as empty instead of refused unavailable",
      "beeverforge/product/filing_keys.py",
      '    except ValueError as exc:\n'
@@ -75,6 +89,26 @@ MUTATIONS = [
      '        _write(path, data)',
      '        data["keys"] = _prune(entries, now)\n'
      '        _write(path, data)'),
+
+    ("a generated secret lies empty beside the registry while its first writer is still writing",
+     "beeverforge/product/filing_keys.py",
+     '        token = secrets.token_hex(32)\n'
+     '        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{FILENAME}-", suffix=".tmp")\n'
+     '        try:\n'
+     '            with os.fdopen(fd, "w", encoding="utf-8") as out:\n'
+     '                os.fchmod(out.fileno(), 0o600)\n'
+     '                out.write(token)\n'
+     '                out.flush()\n'
+     '                os.fsync(out.fileno())\n'
+     '            try:\n'
+     '                os.link(tmp, path)\n'
+     '            except FileExistsError:\n'
+     '                pass\n'
+     '        finally:\n'
+     '            Path(tmp).unlink(missing_ok=True)',
+     '        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)\n'
+     '        with os.fdopen(fd, "w", encoding="utf-8") as out:\n'
+     '            out.write(token)'),
 
     ("a repeat answers without data.repeat true",
      "beeverforge/actions/catalog.py",

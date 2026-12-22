@@ -9274,7 +9274,7 @@ async def _filed_with_key(*, project, module, by: Actor, key: str, digest: str, 
     except filing_keys.Unavailable as exc:
         return refused(UNAVAILABLE, exc.sentence, project=project.name)
     if decision.kind == "settle":
-        original_at = decision.original_at
+        original_at, claimed_at = decision.original_at, decision.claimed_at
         reader = getattr(module, "cards_with_filing_key", None)
         cards, unreadable = [], True
         if callable(reader):
@@ -9287,7 +9287,7 @@ async def _filed_with_key(*, project, module, by: Actor, key: str, digest: str, 
             try:
                 await asyncio.to_thread(
                     filing_keys.restore_pending, project, subject=subject, key=key,
-                    original_at=original_at)
+                    original_at=original_at, claimed_at=claimed_at)
             except filing_keys.Unavailable as exc:
                 log.warning("could not restore the pending filing key record: %s", exc.sentence)
             return refused(
@@ -9299,7 +9299,7 @@ async def _filed_with_key(*, project, module, by: Actor, key: str, digest: str, 
         try:
             decision = await asyncio.to_thread(
                 filing_keys.settle_result, project, subject=subject, key=key, digest=digest,
-                cards=cards, original_at=original_at)
+                cards=cards, original_at=original_at, claimed_at=claimed_at)
         except filing_keys.Unavailable as exc:
             return refused(UNAVAILABLE, exc.sentence, project=project.name)
     if decision.kind == "repeat":

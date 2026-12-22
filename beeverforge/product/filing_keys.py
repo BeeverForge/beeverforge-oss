@@ -25,6 +25,7 @@ import logging
 import os
 import re
 import secrets
+import tempfile
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -76,6 +77,7 @@ class Decision:
     cards: tuple[str, ...] = ()
     digest: str = ""
     original_at: float = 0.0
+    claimed_at: float = 0.0
     expires_at: float = 0.0
 
 
@@ -154,13 +156,20 @@ def _secret() -> bytes:
     path = secret_path()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
+        token = secrets.token_hex(32)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{FILENAME}-", suffix=".tmp")
         try:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            pass
-        else:
             with os.fdopen(fd, "w", encoding="utf-8") as out:
-                out.write(secrets.token_hex(32))
+                os.fchmod(out.fileno(), 0o600)
+                out.write(token)
+                out.flush()
+                os.fsync(out.fileno())
+            try:
+                os.link(tmp, path)
+            except FileExistsError:
+                pass
+        finally:
+            Path(tmp).unlink(missing_ok=True)
         text = path.read_text(encoding="utf-8").strip()
     except OSError as exc:
         raise Unavailable("the filing key secret could not be read — nothing was filed; check the "
@@ -256,7 +265,7 @@ def begin(project, *, subject: str, key: str, digest: str,
             entry["at"] = now
             _write(path, data)
             return Decision("settle", digest=str(entry.get("digest") or ""),
-                            original_at=original_at)
+                            original_at=original_at, claimed_at=now)
         if len(entries) >= MAX_KEYS:
             return _full_decision(entries)
         entries.append({"key": key, "subject": subject, "digest": digest, "card": "",
@@ -266,7 +275,7 @@ def begin(project, *, subject: str, key: str, digest: str,
 
 
 def restore_pending(project, *, subject: str, key: str, original_at: float,
-                    now: float | None = None) -> None:
+                    claimed_at: float | None = None, now: float | None = None) -> None:
     """Put a claimed pending record back at its own time when the settling read could not finish."""
     now = _now() if now is None else float(now)
     path = store_path(project)
@@ -276,13 +285,16 @@ def restore_pending(project, *, subject: str, key: str, original_at: float,
         entry = _find(entries, subject, key)
         if entry is None or entry["state"] != PENDING:
             return
+        if claimed_at is not None and float(entry["at"]) != float(claimed_at):
+            return
         entry["at"] = float(original_at)
         data["keys"] = _prune(entries, now, keep=entry)
         _write(path, data)
 
 
 def settle_result(project, *, subject: str, key: str, digest: str, cards: list[str],
-                  original_at: float, now: float | None = None) -> Decision:
+                  original_at: float, claimed_at: float | None = None,
+                  now: float | None = None) -> Decision:
     """Settle a claimed pending record from the cards whose proof matched it."""
     now = _now() if now is None else float(now)
     found = tuple(card for card in (str(c) for c in cards) if card)
@@ -291,7 +303,7 @@ def settle_result(project, *, subject: str, key: str, digest: str, cards: list[s
         data = _read(path)
         entries = data["keys"]
         entry = _find(entries, subject, key)
-        if entry is None or entry["state"] != PENDING:
+        if entry is None:
             entries = _prune(entries, now)
             data["keys"] = entries
             if len(entries) >= MAX_KEYS:
@@ -300,6 +312,12 @@ def settle_result(project, *, subject: str, key: str, digest: str, cards: list[s
                             "state": PENDING, "at": now})
             _write(path, data)
             return Decision("file")
+        if entry["state"] == SETTLED:
+            if str(entry.get("digest") or "") != digest:
+                return Decision("reused", card=str(entry.get("card") or ""))
+            return Decision("repeat", card=str(entry.get("card") or ""))
+        if claimed_at is not None and float(entry["at"]) != float(claimed_at):
+            return Decision("in_flight")
         if len(found) > 1:
             entry["at"] = float(original_at)
             data["keys"] = _prune(entries, now, keep=entry)

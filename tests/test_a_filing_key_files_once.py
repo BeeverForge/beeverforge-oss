@@ -215,6 +215,50 @@ def test_two_subjects_who_send_the_same_key_file_twice_and_each_repeat_answers_i
     assert len(_cards(world)) == 2
 
 
+@pytest.mark.parametrize("row,params", _rows())
+def test_two_keyed_filings_of_the_same_title_at_once_each_file_their_own_card(
+        world, clock, monkeypatch, row, params):
+    import threading
+
+    from beeverforge.product import semaphore
+
+    real_sequence = semaphore.sequence
+    barrier = threading.Barrier(2)
+    seen_threads: set[int] = set()
+    seen_lock = threading.Lock()
+
+    def sequence(project):
+        value = real_sequence(project)
+        with seen_lock:
+            first = threading.get_ident() not in seen_threads
+            if first:
+                seen_threads.add(threading.get_ident())
+        if first:
+            barrier.wait(timeout=5)
+        return value
+
+    monkeypatch.setattr(semaphore, "sequence", sequence)
+    keys = ("concurrent-key-one", "concurrent-key-two")
+    results: list[tuple[str, actions.Outcome]] = []
+    results_lock = threading.Lock()
+
+    def call(key):
+        out = _act(row, key=key, yes=True, **params)
+        with results_lock:
+            results.append((key, out))
+
+    threads = [threading.Thread(target=call, args=(key,)) for key in keys]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+        assert not thread.is_alive(), "a keyed filing thread did not finish"
+
+    assert all(out.ok for _key, out in results), [(key, out.message) for key, out in results]
+    assert len({out.data["card"] for _key, out in results}) == 2
+    assert len(_cards(world)) == 2
+
+
 def test_an_anonymous_callers_key_is_the_credentials_own_name(world, clock):
     shared = Actor(id="", display="somebody with the product token", via="panel", admin=True,
                    scopes=frozenset({actions.PRODUCT}))
@@ -469,6 +513,43 @@ def test_perform_logs_a_keyed_call_with_its_actor(world, clock, caplog):
     assert "action=product_file_ticket" in caplog.text
     assert str(_actor()) in caplog.text
     assert "logged-key-123" not in caplog.text
+
+
+def test_a_secret_generated_on_first_use_is_never_read_empty_by_a_second_caller(
+        world, clock, monkeypatch):
+    import threading
+
+    key = "secret-first-use-key"
+    entered, release = threading.Event(), threading.Event()
+    real_token = filing_keys.secrets.token_hex
+    blocker: dict[str, int | None] = {"thread": None}
+
+    def token_hex(n):
+        if blocker["thread"] is None:
+            blocker["thread"] = threading.get_ident()
+        if threading.get_ident() == blocker["thread"] and not entered.is_set():
+            entered.set()
+            assert release.wait(timeout=5), "the test did not release the secret writer"
+        return real_token(n)
+
+    monkeypatch.setattr(filing_keys.secrets, "token_hex", token_hex)
+    first: list[object] = []
+
+    def generator():
+        try:
+            first.append(filing_keys.proof(world.project, ANA, key))
+        except Exception as exc:  # noqa: BLE001 — asserted below as the failure it is
+            first.append(exc)
+
+    worker = threading.Thread(target=generator)
+    worker.start()
+    assert entered.wait(timeout=5), "the first caller did not reach the secret generation"
+    mine = filing_keys.proof(world.project, ANA, key)
+    release.set()
+    worker.join(timeout=5)
+    assert not worker.is_alive()
+    assert not isinstance(first[0], Exception), first[0]
+    assert first[0] == mine
 
 
 def test_the_filed_card_carries_no_key_text_and_the_secret_is_generated_once(world, clock):

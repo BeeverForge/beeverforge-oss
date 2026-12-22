@@ -261,7 +261,124 @@ def test_two_concurrent_calls_with_a_stale_pending_record_file_one_card_and_the_
         assert first.data["repeat"] is False
 
 
+def test_a_settling_call_that_loses_its_claim_answers_a_card_settled_meanwhile_as_a_repeat(
+        world, clock, monkeypatch):
+    key = "two-settling-with-card"
+    params = _row_params()
+    card = _plant(world, "Already there", _proof(ANA, key))
+    _begin_pending(world, key)
+    clock.now += filing_keys.WRITE_BOUND_SECONDS + 1
+    entered, release = threading.Event(), threading.Event()
+    real_reader = world.module.cards_with_filing_key
+    calls = {"n": 0}
+
+    def reader(proof):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            result = real_reader(proof)
+            entered.set()
+            assert release.wait(timeout=5), "the test did not release the settling read"
+            return result
+        return real_reader(proof)
+
+    monkeypatch.setattr(world.module, "cards_with_filing_key", reader)
+    first: list[actions.Outcome] = []
+
+    def first_call():
+        first.append(_act("product_file_ticket", key=key, **params))
+
+    worker = threading.Thread(target=first_call)
+    worker.start()
+    assert entered.wait(timeout=5), "the first call did not reach the settling board read"
+    clock.now += filing_keys.WRITE_BOUND_SECONDS + 1
+    second = _act("product_file_ticket", key=key, **params)
+    release.set()
+    worker.join(timeout=5)
+    assert not worker.is_alive()
+    first_out = first[0]
+
+    assert second.ok and second.data["repeat"] is True
+    assert first_out.ok and first_out.data["repeat"] is True
+    assert first_out.data["card"] == second.data["card"] == card
+    assert len(_cards(world)) == 1
+
+
+def test_a_settling_call_whose_pending_record_another_call_replaced_is_refused_in_flight(
+        world, clock, monkeypatch):
+    key = "two-settling-no-card"
+    params = _row_params("Only once", "")
+    _begin_pending(world, key, params={"title": params["title"], "body": ""})
+    clock.now += filing_keys.WRITE_BOUND_SECONDS + 1
+    entering, release_first = threading.Event(), threading.Event()
+    filing, release_second = threading.Event(), threading.Event()
+    real_reader = world.module.cards_with_filing_key
+    calls = {"n": 0}
+
+    def reader(proof):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            result = real_reader(proof)
+            entering.set()
+            assert release_first.wait(timeout=5), "the test did not release the first read"
+            return result
+        return real_reader(proof)
+
+    real_file = world.module.file_ticket
+
+    def blocking_file(**kwargs):
+        if not filing.is_set():
+            filing.set()
+            assert release_second.wait(timeout=5), "the test did not release the second filing"
+        return real_file(**kwargs)
+
+    monkeypatch.setattr(world.module, "cards_with_filing_key", reader)
+    monkeypatch.setattr(world.module, "file_ticket", blocking_file)
+    first: list[actions.Outcome] = []
+    second: list[actions.Outcome] = []
+
+    def first_call():
+        first.append(_act("product_file_ticket", key=key, **params))
+
+    def second_call():
+        second.append(_act("product_file_ticket", key=key, **params))
+
+    worker = threading.Thread(target=first_call)
+    worker.start()
+    assert entering.wait(timeout=5), "the first call did not reach the settling board read"
+    clock.now += filing_keys.WRITE_BOUND_SECONDS + 1
+    other = threading.Thread(target=second_call)
+    other.start()
+    assert filing.wait(timeout=5), "the second call did not reach its filing"
+    release_first.set()
+    worker.join(timeout=5)
+    assert not worker.is_alive()
+    release_second.set()
+    other.join(timeout=5)
+    assert not other.is_alive()
+
+    assert first[0].code == actions.CONFLICT
+    assert first[0].data["reason"] == "key_in_flight"
+    assert second[0].ok and second[0].data["repeat"] is False
+    assert len(_cards(world)) == 1
+    assert _stored(world, key)["state"] == "settled"
+
+
 # ── a planted key, and an ambiguous value ───────────────────────────────────────────────────────
+
+def test_a_planted_proof_with_non_ascii_text_does_not_break_the_settling_read(world, clock):
+    key = "non-ascii-proof-key"
+    params = _row_params("Another card", "")
+    planted = _plant(world, "Planted accent", "café")
+    _begin_pending(world, key, params={"title": params["title"], "body": ""})
+    clock.now += filing_keys.WRITE_BOUND_SECONDS + 1
+
+    out = _act("product_file_ticket", key=key, **params)
+
+    assert out.ok, out.message
+    assert out.data["repeat"] is False
+    assert out.data["card"] != planted
+    assert len(_cards(world)) == 2
+    assert _stored(world, key)["state"] == "settled"
 
 def test_a_proof_planted_on_another_persons_card_matches_only_the_subject_it_was_computed_for(
         world, clock):

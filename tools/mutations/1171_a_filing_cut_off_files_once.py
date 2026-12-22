@@ -29,8 +29,13 @@ MUTATIONS = [
 
     ("a card without the proof matches the proof, so a planted key is answered",
      "beeverforge/product/module.py",
-     "            if carried and hmac.compare_digest(carried, wanted):",
+     '            if carried and hmac.compare_digest(carried.encode("utf-8"), wanted_bytes):',
      "            if True:"),
+
+    ("a planted non-ASCII proof breaks the settling read instead of being ignored",
+     "beeverforge/product/module.py",
+     '            if carried and hmac.compare_digest(carried.encode("utf-8"), wanted_bytes):',
+     "            if carried and hmac.compare_digest(carried, wanted):"),
 
     ("a proof on more than one card is not refused key_ambiguous",
      "beeverforge/product/filing_keys.py",
@@ -41,6 +46,25 @@ MUTATIONS = [
      "beeverforge/product/filing_keys.py",
      "            if digest != earlier:\n                return Decision(\"reused\", card=card)",
      "            if True:\n                return Decision(\"reused\", card=card)"),
+
+    ("a settling call that finds the record settled meanwhile files again instead of answering it",
+     "beeverforge/product/filing_keys.py",
+     '        if entry["state"] == SETTLED:\n'
+     '            if str(entry.get("digest") or "") != digest:\n'
+     '                return Decision("reused", card=str(entry.get("card") or ""))\n'
+     '            return Decision("repeat", card=str(entry.get("card") or ""))',
+     '        if entry["state"] == SETTLED:\n'
+     '            entries.append({"key": key, "subject": subject, "digest": digest, "card": "",\n'
+     '                            "state": PENDING, "at": now})\n'
+     '            _write(path, data)\n'
+     '            return Decision("file")'),
+
+    ("a settling call whose claim another call took settles the new claim too",
+     "beeverforge/product/filing_keys.py",
+     '        if claimed_at is not None and float(entry["at"]) != float(claimed_at):\n'
+     '            return Decision("in_flight")',
+     '        if False:\n'
+     '            return Decision("in_flight")'),
 
     ("a stale pending record with no card found is answered as a repeat instead of filing",
      "beeverforge/product/filing_keys.py",
