@@ -430,7 +430,8 @@ HARNESSES_WITHOUT_STAGED_PROMPT = frozenset({"kimi"})
 #: opencode's profile). The kind STAYS here the day `--agent-file` is wired (#785): that file
 #: removes `Write` from the model's tools, but a shell tool left in the list can still write, and
 #: the measurement costs one `git` call per plan pass. ONE PLACE, read by the planner check in
-#: `JobRunner.run`, so which harnesses are measured cannot drift from what the adapters claim.
+#: `JobRunner.run`, so which harnesses are measured cannot drift from what the adapters claim. The
+#: product role's views hold copies, not links, for these (#168, `ProductModule._own_view`).
 PLANNERS_READ_ONLY_BY_INSTRUCTION = frozenset({"kimi"})
 
 

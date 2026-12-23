@@ -3244,7 +3244,8 @@ class ProductModule:
         if withheld is None:
             return self._an_empty_view(turns, "its documents could not be judged", 0)
         try:
-            made = turn_view(turns, docs=docs, sources=sources, withheld=withheld)
+            made = turn_view(turns, docs=docs, sources=sources, withheld=withheld,
+                             copies=self._may_be_written_in())
         except Exception as exc:  # noqa: BLE001 — a view problem degrades, never raises
             fallback = shared if shared is not None else str(docs)
             log.warning("the view of %s could not be made from %s (%s)",
@@ -3256,6 +3257,15 @@ class ProductModule:
             return self._an_empty_view(turns, "the view could not be made", len(withheld))
         self._turn_view = str(made)
         return str(made)
+
+    def _may_be_written_in(self) -> bool:
+        """Whether a harness that reads this module's views is kept from writing by its
+        instructions alone, so that a view must hold copies and not links (#168)."""
+        from beeverforge.adapters.agent.base import PLANNERS_READ_ONLY_BY_INSTRUCTION
+        from beeverforge.adapters.agent.registry import harness_kind
+
+        return any(harness_kind(self.project, role) in PLANNERS_READ_ONLY_BY_INSTRUCTION
+                   for role in ("product", "techlead"))
 
     def _withheld_from_view(self, docs) -> list[str] | None:
         """The documentation's files this turn's view may not hold — its audience's reading
