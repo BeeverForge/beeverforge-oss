@@ -937,6 +937,7 @@ def _confirm_drop(project, entry, *, module, user, lang) -> str:
     """the act that takes something OFF the table."""
     result = asked_again(entry, module.drop(
         entry["number"], actor=user, reason=entry.get("reason", ""),
+        **({"replaced": entry["replaced"]} if entry.get("replaced") else {}),
         **as_read(module.drop, entry)))
     if getattr(result, "stale", False):
         entry["next"]["was_a_promise"] = module.context().corpus.by_number(

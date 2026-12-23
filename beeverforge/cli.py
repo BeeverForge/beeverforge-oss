@@ -5606,9 +5606,13 @@ def product_drop_cmd(
     number: str = typer.Argument(..., help="A requirement — `7`, `#7` or `REQ-0007`"),
     reason: str = typer.Option("", "--reason", help="Recorded beside it, for whoever reads later"),
     yes: bool = typer.Option(False, "--yes", help="Required"),
+    replaced: str = typer.Option(
+        "", "--replaced", help="What becomes of the requirement this one had replaced: `restore` "
+                               "or `none`. Also settles one left by an earlier drop"),
 ) -> None:
     """Drop a proposed requirement, with the reason recorded beside it."""
-    outcome = _perform("product_drop", project=name, number=number, reason=reason, yes=yes)
+    outcome = _perform("product_drop", project=name, number=number, reason=reason, yes=yes,
+                       replaced=replaced)
     typer.echo(outcome.message if outcome.ok else f"{outcome.code}: {outcome.message}")
     if not outcome.ok:
         raise typer.Exit(1)

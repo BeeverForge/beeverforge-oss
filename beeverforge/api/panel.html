@@ -3836,7 +3836,13 @@ async function breakDownRequirement(number){
 async function dropRequirement(number){
   const why=prompt(`Drop requirement ${number}? The reason is recorded beside it.`)||"";
   if(!why.trim())return;
-  const out=await act("product_drop",{project:_prod.project,number:String(number),reason:why,yes:true});
+  const behind=((_prod.reqs||[]).find(r=>String(r.number)===String(number))||{}).replaced_numbers||[];
+  let replaced="";
+  if(behind.length){
+    replaced=(prompt(`It had replaced requirement ${behind.join(", ")}. Type restore to put that back in force, or none to leave it with no requirement on purpose.`)||"").trim().toLowerCase();
+    if(replaced!=="restore"&&replaced!=="none")return;
+  }
+  const out=await act("product_drop",{project:_prod.project,number:String(number),reason:why,replaced,yes:true});
   toast("Drop",out.message||(out.ok?"dropped":"refused"),out.ok?"ok":"err");
   loadRequirements();
 }

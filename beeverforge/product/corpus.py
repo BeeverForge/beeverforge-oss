@@ -80,6 +80,9 @@ _OBSERVED_AT_RE = _field_re("Observed at commit")
 #: writes under the status. The reason is optional and follows an em dash; anything that is not
 #: this shape reads as empty fields, never an error.
 _DROPPED_BY_RE = _field_re("Dropped by")
+#: `- **Left without a requirement:** REQ-0001 by ana on 2026-12-01`, on a dropped text that had
+#: replaced that one, when whoever dropped it decided nothing covers it
+_LEFT_RE = _field_re("Left without a requirement")
 #: `by` STARTS AND ENDS ON A NON-SPACE: `.+?` before `\s+on` was quadratic on a long run of spaces.
 _DROPPED_VALUE_RE = re.compile(r"^(?P<by>\S(?:.*?\S)?)\s+on\s+(?P<day>\d{4}-\d{2}-\d{2})"
                                r"(?:\s+—\s*(?P<reason>.*))?$")
@@ -230,6 +233,8 @@ class Requirement(BaseModel):
     asked_by: str = ""
     date: str = ""
     supersedes: list[int] = Field(default_factory=list)
+    #: what this dropped text had replaced and was left uncovered on purpose
+    left_without: list[int] = Field(default_factory=list)
     #: source repos / areas the requirement says it affects, verbatim — never resolved here. A
     #: citation that no longer resolves is a flag for a human to review the requirement, never an
     #: error and never silently repaired (ADR-0019: requirement↔code drift cannot be checksummed).
@@ -413,6 +418,12 @@ def _dropped_by_of(head: str) -> tuple[str, str, str]:
     return d.group("by").strip(), d.group("day"), (d.group("reason") or "").strip()
 
 
+def _left_of(head: str) -> list[int]:
+    m = _LEFT_RE.search(head)
+    named = m.group("value").split(" by ")[0] if m else ""      # the date after it is no number
+    return [int(n) for n in re.findall(r"REQ-(\d{4})", named)]
+
+
 def _was_accepted(status: str, text: str) -> bool:
     """Whether a superseded text's status line carries the `(was accepted)` stamp of a retired
     agreement (#488)."""
@@ -497,6 +508,7 @@ def parse_requirement(
         asked_by=_clean(asked.group("value") if asked else ""),
         date=_clean(date.group("value") if date else ""),
         supersedes=_numbers(supersedes.group("value") if supersedes else ""),
+        left_without=_left_of(head),
         affects=_bullets(_section(text, "Affects")),
         has_decisions=bool(_decision_rows(text)),
         body=text,
@@ -795,7 +807,16 @@ def _cross_check(reqs: list[Requirement]) -> list[Finding]:
             elif r.superseded_by == r.number:
                 out.append(Finding(level="error", code="self-superseded", path=r.path,
                                    message="says it was superseded by itself"))
-        for target in r.supersedes:
+            elif any(x.number == r.superseded_by and x.status == DROPPED
+                     and r.number not in x.left_without for x in reqs):
+                out.append(Finding(
+                    level="error", code="superseded-by-dropped", path=r.path,
+                    message=f"REQ-{r.number:04d} is superseded by a dropped requirement, "
+                            f"REQ-{r.superseded_by:04d}: nothing is in force for what it asked. "
+                            f"Drop REQ-{r.superseded_by:04d} again saying what becomes of it: "
+                            f"`replaced=restore` or `replaced=none`."))
+        # a dropped text replaces nothing any more: what it replaced may be in force again
+        for target in r.supersedes if r.status != DROPPED else ():
             replaced = next((x for x in reqs if x.number == target), None)
             if replaced is None:
                 out.append(Finding(

@@ -4690,6 +4690,9 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
              "evidence": r.evidence, "observed_at": r.observed_at,
              "live": r.is_live,
              "superseded_by": r.superseded_by,
+             # what dropping it has to say something about (#1306)
+             "replaced_numbers": [o.number for o in corpus.requirements
+                                  if o.superseded_by == r.number],
              # a stale `Dropped by:` line on a requirement that is no longer dropped says nothing
              "dropped_reason": r.dropped_reason if r.status == "dropped" else "",
              "filed": filed.get(r.number, nothing_filed)}
@@ -8043,7 +8046,7 @@ def _the_parts_named(module, proj, requirement, titles: list[str]) -> tuple[str,
 
 
 async def _product_drop(*, project: str, number: str, by: Actor, reason: str = "",
-                        yes: object = False) -> Outcome:
+                        yes: object = False, replaced: str = "") -> Outcome:
     """Drop a proposed requirement, with the reason recorded beside it."""
     import asyncio
 
@@ -8057,7 +8060,8 @@ async def _product_drop(*, project: str, number: str, by: Actor, reason: str = "
         return refused(INVALID, f"nothing was dropped: requirement {num} stays as it is without "
                                 f"`yes`.")
     result = await asyncio.to_thread(
-        lambda: module.drop(num, actor=by.id, reason=(reason or "").strip()))
+        lambda: module.drop(num, actor=by.id, reason=(reason or "").strip(),
+                            replaced=str(replaced or "").strip().lower()))
     return _write_outcome(result, did=f"dropped requirement {num}. {result.also}".rstrip(". "),
                           project=proj.name)
 
@@ -17535,7 +17539,7 @@ CATALOG: dict[str, ActionSpec] = {
             run=_product_drop,
             refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "number"),
-            optional=("reason", "yes"),
+            optional=("reason", "yes", "replaced"),
         ),
         # ── a preview of the product, on demand (ADR-0050 D6). Product-area rows: the person who
         # asked for the change is the one who looks at it before it merges.

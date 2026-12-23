@@ -1599,14 +1599,23 @@ def close_card(desk: Desk, number: str, why: str, instead: str = "",
 
 # ── a requirement taken off the table ───────────────────────────────────────────────────────────
 
-def withdraw_requirement(desk: Desk, number: int, why: str, their_words: str = "") -> Done:
+def withdraw_requirement(desk: Desk, number: int, why: str, their_words: str = "",
+                         replaced: str = "") -> Done:
     """A promise taken back: ALWAYS SHOWN FIRST, whole."""
     _may(desk, "withdraw")
     found = _requirement(desk, number)
     on = f"REQ-{int(number):04d}"
-    if not found.is_live:
+    behind = ", ".join(f"REQ-{r.number:04d}" for r in desk.module().context().corpus.requirements
+                       if r.superseded_by == int(number))
+    replaced = str(replaced or "").strip().lower()
+    if behind and replaced not in ("restore", "none"):
+        raise Refused(f"{on} had replaced {behind}. Ask them what becomes of {behind}, and give "
+                      f"`replaced`: `restore` (back in force) or `none` (no requirement, on "
+                      f"purpose). Nothing was written.")
+    if not found.is_live and not behind:
         raise Refused(f"{on} is off the table already ({found.status}). Nothing was written.")
     return door.ask(desk, {"kind": "drop", "number": int(number),
+                           **({"replaced": replaced} if behind else {}),
                            "as_read": text_digest(found.body),
                            "reason": " ".join(str(why or "").split()),
                            "title": found.title or found.slug, "was_a_promise": found.is_promise},

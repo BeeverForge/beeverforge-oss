@@ -4053,7 +4053,8 @@ class ProductModule:
             if filed is not None and filed.path and getattr(card, "delivered", False):
                 cited.setdefault((filed.number, filed.path), []).append(
                     ref_label(str(card.number)))
-        return [*ctx.corpus.findings, *removed_requirements(ctx.corpus, cited)]
+        return [*_with_their_cards(ctx.corpus, cards or []),
+                *removed_requirements(ctx.corpus, cited)]
 
     def _corpus_note(self) -> str:
         """Problems with the corpus travel WITH every operation (via `_role()`'s wrapper — the one
@@ -4599,7 +4600,7 @@ class ProductModule:
         return result
 
     def drop(self, number: int, *, actor: str, reason: str = "",
-             as_read: str = "", said_in: str = "") -> WriteResult:
+             as_read: str = "", said_in: str = "", replaced: str = "") -> WriteResult:
         """Record that a requirement will NOT be done — the act with no replacement.
 
         The lifecycle could write, agree and replace, and every one of those needs somebody to
@@ -4628,26 +4629,32 @@ class ProductModule:
                                                                       language=lang),
                                refusal=NOT_FOUND)
         cfg = getattr(self.project, "product", None)
+        # a second drop of a dropped text only settles what the first left behind
+        first = req.status != "dropped"
         try:
             dropped = self._corpus_changed(self._checked_write(
-                act=f"drop requirement {number}", kind="drop", text=f"REQ-{number:04d}",
+                act=f"drop requirement {number}", kind="drop",
+                text=f"REQ-{number:04d} {replaced}".strip(),
                 seen=None, against=(), found=lambda item: WriteResult(ok=True, existed=True),
                 write=lambda: drop_requirement(
                     docs_repo=ctx.link.docs_repo, clone_url=self._clone_url(ctx.link.docs_repo),
                     path=self._requirement_path(req),
                     number=number, dropped_by=actor, reason=reason, as_read=as_read,
+                    replaced=replaced,
                     base=getattr(cfg, "docs_branch", "main"), language=recorded(self.project)),
                 saved=_saved_in_the_repository))
             dropped = self._as_it_stands(dropped, number, "drop")
-            if dropped.ok:
+            if dropped.ok and first:
                 # WHAT THE REQUIREMENT WAS BLOCKED ON IS SETTLED (K4): it will not be done
                 from beeverforge.product import action_sessions, events
 
                 action_sessions.settle_requirement(self.project, number, how="dropped",
                                                    by=actor, language=lang)
                 events.requirement_gone(self.project, number, by=actor, said_in=said_in)
-                dropped = replace(dropped, also=self._its_cards_said(
-                    ctx.corpus, number, actor=actor, reason=reason, language=lang))
+                closed = self._its_cards_said(
+                    ctx.corpus, number, actor=actor, reason=reason, language=lang,
+                    **({"its_own": True} if replaced == "restore" else {}))
+                dropped = replace(dropped, also=f"{dropped.also} {closed}".strip())
             return dropped
         except Exception as exc:  # noqa: BLE001 — a chat listener must not see a traceback
             return _could_not(record_said("drop_failed", number=number, language=lang),
@@ -4666,7 +4673,7 @@ class ProductModule:
             return its_cards_are_closed([], [], unread=True, language=language)
 
     def _its_cards_go_too(self, corpus, number: int, *, actor: str, reason: str,
-                          language: str | None) -> str:
+                          language: str | None, its_own: bool = False) -> str:
         """The open cards that carried out dropped requirement `number`, or one it had replaced,
         closed in the name of whoever dropped it; what was closed, what could not be, and what has
         begun, in one sentence. A card left open was picked up and its change merged after the
@@ -4678,6 +4685,8 @@ class ProductModule:
         from beeverforge.product.voice import its_cards_are_closed
 
         def ends_at_it(cited: int | None) -> bool:
+            if its_own:     # what it had replaced is back in force, and so are its cards
+                return cited == number
             req = corpus.by_number(cited) if cited is not None else None
             end = corpus._chain_end(req) if req is not None else None
             return end is not None and end.number == number
@@ -10951,6 +10960,23 @@ def _delivered_as(loop, corpus) -> str:
     return (f"requirement {loop.subject}" + (f": {title}" if title else "")
             + (" (a reported defect)" if marks.get("defect") else "")
             + (f" ({cards})" if cards else ""))
+
+
+def _with_their_cards(corpus, cards) -> list:
+    """The corpus's findings, and on a requirement superseded by a dropped one the cards that cite
+    it, the delivered ones said as delivered."""
+    out = []
+    for f in corpus.findings:
+        if f.code == "superseded-by-dropped":
+            citing = [ref_label(str(c.number)) + (" (delivered)" if getattr(c, "delivered", False)
+                                                  else "")
+                      for c in cards
+                      if (req := corpus.by_number(_cited_requirement(
+                          getattr(c, "body", "") or "") or 0)) is not None and req.path == f.path]
+            if citing:
+                f = f.model_copy(update={"message": f"{f.message} Cited by {', '.join(citing)}."})
+        out.append(f)
+    return out
 
 
 def _errors_in(findings) -> list:
