@@ -355,6 +355,10 @@ factory still works, you just name tickets directly. On **Azure DevOps**, regist
 Boards ships with the project, so there is no board to create:
 [docs/setup/azure-devops.md](setup/azure-devops.md) §5 is that step.)
 
+A project added with `project add` is added with pickup **off**: it has no box image and no forge
+identity yet. Once its box is proved (`beeverforge box prove <name>`), `beeverforge act enable -p <name>`
+switches pickup on; `project add --enabled` does it at once.
+
 A repository that moved, a different board or a different CI is not a new registration:
 `project add` refuses a name that is registered differently, and removing then adding drops the
 project's model, language, preview policy and attached board. `beeverforge project update <name>`
@@ -862,6 +866,17 @@ gets the proof run on the worker, and the answer comes back at once with the run
 `box_proof` line says what the proof found once it ends. A `ref` is measured and never recorded, so
 it is `beeverforge box prove`'s only: anywhere else it is refused before anything starts.
 
+**It also says what only your forge runs.** The proof reads the pipelines a pull request runs and
+names each step that none of your gates runs, because a card meets those after its review, with the
+pull request already open. Add the ones a box can run to `validate:` (a dependency audit, a secret
+scan) and declare the others under `forge_only:` with their reason. Until each is one or the other
+the command and the certificate warn, and **your cards keep running**: the proof stands, and both
+answer as the proof does. A gate that only names what it runs (`make
+lint`, a package script, a script of yours) is read through, and one that cannot be is named as
+what may run the step. A step it could not read, a task or a template in another repository, is said
+as not read. It also lists the packages your image already carries when your `setup:` installs into
+its Python; `setup_environment: clean` starts `setup:` from none.
+
 **On the one-machine door there is no image**, so the proof pins what there is instead: your own
 `setup:` and `validate:` run in a worktree box, the harness's version is recorded the way a
 toolchain is, and the harness is asked the same one question. There the credential is the login
@@ -1160,10 +1175,14 @@ the next newer runtime the box carries. Declare the gate yourself when:
 the repos' cards on the same board. **The card carries its repository**: on GitHub Projects a
 card IS an issue in a repo, and the factory follows it — clone, box, branch, PR, CI watch, all
 against the card's repo (on Azure Boards the card's **Area Path** names the repo — leaf name by
-default, or the `areas:` map in the guide's §7). Each repository carries its own manifest, so
-each declares its own gates. Tickets named directly are qualified the same way:
-`owner/web#123`. The product's membership is declared once, in the context repo's
-`sources:` list (§9's `product init` infers it; add `--source` for the rest).
+default, or the `areas:` map in the guide's §7). On the platform's own board the card keeps its
+number and the board keeps its repository beside it; the repository has to be one the context
+repo's `sources:` list names, spelled as it is there, and the card's branch is
+`beeverforge/<project>--<number>` so that two boards never meet on one. Each repository carries
+its own manifest, so each declares its own gates. Tickets named directly are qualified the same
+way: `owner/web#123` (on the platform's own board, by the number). The product's membership is
+declared once, in the context repo's `sources:` list (§9's `product init` infers it; add
+`--source` for the rest).
 
 The whole first-time setup for this shape is the §3 command with the repositories named:
 
@@ -1272,6 +1291,46 @@ is a line of code in `orchestrator/merge_policy.py` rather than an intention:
 
 So the useful shape is usually not all-or-nothing: leave `merge_policy: auto` and mark the areas
 you want your eyes on — authentication, billing, migrations — as `risk: high` in `components:`.
+
+**With `merge_policy: auto`, a change the factory corrected after its review is read again, and goes in with nobody.** The factory repairs a red build, mends a conflict with the base, or settles a criterion the review found not met. Then a new automatic review reads exactly the commit the correction left. If it approves it, that commit goes in and nobody is asked; what is pushed after it does not. Nothing is armed: once the checks your base requires are green, the factory asks the forge to merge the commit that was read, and the forge refuses any other. There is no setting for this.
+
+A person is still asked for what is theirs: high risk, a protected file, a check or a test the correction loosened, a suppression it added, a criterion somebody verifies by hand, a push by somebody else, and any card they answered at its gate themselves. The card says which, once.
+
+**It stays as it was where it cannot be done:** a base that requires no build, a forge that cannot merge a commit it is told, a branch with a merge queue, a base that requires the branch to be up to date (the forge refuses a commit otherwise), a credential that may not read the base's rules, or a run nobody follows. There the merge is armed on the forge, which takes what the branch holds, and after a correction a person merges. `beeverforge doctor` says on its `merge_gates` line which of the two a project gets and what to change to get the first (for example, make the project's build required on the base). With `merge_policy: human` a person merges, as always.
+
+**A card that waited for a red main line is read again.** When the product's main line is red for something that is not the card's, the card waits, and a merge the factory had armed is withdrawn when the wait begins. When the line is green again the card takes it in, its tests are counted again against the line as it is then, and a new automatic review reads the commit the card held. If it approves it (with or without findings; a rejection never goes in), the factory asks the forge for exactly that commit, once its checks pass. A commit somebody else pushed meanwhile is a person's, even if a later review approves it. Where the commit that was read cannot be merged (above), a person merges, whatever the review said; who asked for the card and the operators are told once, with what the review said.
+
+A card whose repository cannot be named, or a project without a reviewer, is a person's merge too.
+
+**A correction that switches a test off is always a person's.** When a correction the factory made adds one of the lines below to a test file, the merge is left to a person and the card says which line, in the project's language. This list is a help, not the rule: the new review's own reading of the whole change is the rule, and it also reads what no row names.
+
+| Spelling added | What a person reads (en) | O que a pessoa lê (pt-BR) |
+|---|---|---|
+| `pytest.skip(` | a correction switched off the test: it skips it with `pytest.skip(` | a correção desligou o teste: mandou pular com `pytest.skip(` |
+| `@pytest.mark.skip` | a correction switched off the test: it marked it `@pytest.mark.skip` | a correção desligou o teste: marcou com `@pytest.mark.skip` |
+| `@pytest.mark.skipif` | a correction switched off the test: it marked it `@pytest.mark.skipif` | a correção desligou o teste: marcou com `@pytest.mark.skipif` |
+| `@pytest.mark.xfail` | a correction switched off the test: it made a failure of it expected (`xfail`) | a correção desligou o teste: tornou a falha dele esperada (`xfail`) |
+| `pytestmark = pytest.mark.skip…` | a correction switched off every test of the file with `pytestmark = pytest.mark.skip…` | a correção desligou todos os testes do arquivo com `pytestmark = pytest.mark.skip…` |
+| `pytest.importorskip(` | a correction switched off the test: `pytest.importorskip(` skips it when a module is missing | a correção desligou o teste: `pytest.importorskip(` pula quando falta um módulo |
+| `raise SkipTest` | a correction switched off the test: it raises `SkipTest` | a correção desligou o teste: levanta `SkipTest` |
+| `unittest.skip` | a correction switched off the test: it marked it `unittest.skip` | a correção desligou o teste: marcou com `unittest.skip` |
+| `self.skipTest(` | a correction switched off the test: it calls `self.skipTest(` | a correção desligou o teste: chama `self.skipTest(` |
+| `return` | a correction switched off the test: it added a bare `return`, so the test ends before it checks anything | a correção desligou o teste: acrescentou um `return` solto, e o teste termina antes de verificar qualquer coisa |
+| `[Ignore…]` | a correction switched off the test: it marked it `[Ignore…]` | a correção desligou o teste: marcou com `[Ignore…]` |
+| `[Fact(Skip = …)]` | a correction switched off the test: it gave `[Fact(Skip = …)]` | a correção desligou o teste: colocou `[Fact(Skip = …)]` |
+| `[Theory(Skip = …)]` | a correction switched off the test: it gave `[Theory(Skip = …)]` | a correção desligou o teste: colocou `[Theory(Skip = …)]` |
+| `Assert.Inconclusive(` | a correction switched off the test: `Assert.Inconclusive(` ends it without a verdict | a correção desligou o teste: `Assert.Inconclusive(` o encerra sem veredito |
+| `Assert.Ignore(` | a correction switched off the test: it calls `Assert.Ignore(` | a correção desligou o teste: chama `Assert.Ignore(` |
+| `Skip.If(` | a correction switched off the test: it calls `Skip.If(` | a correção desligou o teste: chama `Skip.If(` |
+| `it.skip(` | a correction switched off the test: it wrote `it.skip(` | a correção desligou o teste: escreveu `it.skip(` |
+| `test.skip(` | a correction switched off the test: it wrote `test.skip(` | a correção desligou o teste: escreveu `test.skip(` |
+| `describe.skip(` | a correction switched off a group of tests: it wrote `describe.skip(` | a correção desligou um grupo de testes: escreveu `describe.skip(` |
+| `xit(` | a correction switched off the test: it wrote `xit(` | a correção desligou o teste: escreveu `xit(` |
+| `xdescribe(` | a correction switched off a group of tests: it wrote `xdescribe(` | a correção desligou um grupo de testes: escreveu `xdescribe(` |
+| `test.todo(` | a correction switched off the test: it turned it into `test.todo(` | a correção desligou o teste: transformou em `test.todo(` |
+| assertion removed or commented out | a correction took an assertion out of the test, or turned it into a comment | a correção tirou uma verificação do teste, ou a transformou em comentário |
+
+A word inside a string or a comment is not a spelling, and a bare `return` is read only in a test file that was there before the correction.
 
 **And with `human`, saying so counts.** The panel's attention bar carries `Merge`, `Adjust…` and
 `Discard` for a job that is waiting, and the tech-lead chat reaches the SAME rows: typing
@@ -1598,12 +1657,14 @@ the panel shows it as needing action. Skipping that ask was the older behaviour 
 shape backwards: the shops with the shortest pipelines were the only ones never asked to look at
 anything (#122).
 
-**Only on a remote box, today.** The promotion runs the job's box program with a promotion phase,
-and only a remote box runs that program — `worktree` and `container` run a job and have no
-promotion. On a local box `beeverforge doctor` fails `post_merge` for a manifest that declares
-`environments:`, before the first card is taken; without that check the job would fail after its
-merge and the card would never reach Done. On a local box, use a) instead: the deploy watch reads
-your CI through the forge and needs no box at all.
+**On any box.** A remote box runs the promotion as a task of its own; every other box — `worktree`
+and `container` among them — runs it on the worker, which holds the forge credential and reads the
+manifest from the repository the card belongs to. The walk runs no command of the
+manifest and no agent: it reads each stage's deploy status and `health_url`, creates the production
+tag on an approval, and writes the card. Before #1438 only a remote box could, and
+`beeverforge doctor` failed `post_merge` for a manifest that declared `environments:` on a local
+box; it no longer does, and a job there reaches the production gate and is released from the panel
+as on any other box.
 
 ### c) Ask a person to try it — the product role
 

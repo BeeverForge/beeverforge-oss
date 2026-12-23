@@ -110,13 +110,17 @@ NO_PROOF = "no_proof"
 #: THE PROJECT CANNOT RUN THE PROOF: a `test` and no gate of the project runs tests, or something
 #: seen after the merge and no watched pipeline. Not the requester's: the operators are told.
 PROJECT_GAP = "project_gap"
+#: THE CARD WAS WRITTEN FROM AN EARLIER TEXT of the requirement it names, which was written anew
+#: under its number since (`product/new_text.py`): what it asks is not what was agreed to. It waits
+#: to be written again, and nothing else about it matters before that.
+EARLIER_TEXT = "earlier_text"
 #: A CARD WRITTEN BY THE ROLES WITH A CRITERION THAT NAMES NO PROOF — refused at writing, with the
 #: criterion and the five choices. A hand-written card is not refused at writing: its proofs are
 #: decided at its start.
 NO_PROOF_NAMED = "no_proof_named"
 
 #: The kinds, in the order a card is told them: what the card is comes first.
-ORDER = (NOT_CODE, UNCITED_MATERIAL, NO_PROOF_NAMED, NO_PROOF, NO_CHECK, PROJECT_GAP,
+ORDER = (EARLIER_TEXT, NOT_CODE, UNCITED_MATERIAL, NO_PROOF_NAMED, NO_PROOF, NO_CHECK, PROJECT_GAP,
          MANUAL_UNACCEPTED, NO_GATES_KNOWN)
 
 #: What stops a card from STARTING. Every kind is deterministic; none is a judgement. The warning
@@ -695,6 +699,13 @@ def readiness(card, siblings: Sequence = (), board: Mapping[str, str | None] | N
     card the ROLES wrote, at writing: there every criterion must NAME its proof
     (`NO_PROOF_NAMED`) — nothing is decided for it."""
     problems: list[Problem] = []
+    earlier = str(getattr(card, "earlier_text", "") or "")
+    if earlier:
+        return [Problem(
+            EARLIER_TEXT,
+            f"This card was written from an earlier text of {earlier}, which was written anew "
+            f"since: its objective and its criteria have to be written again from the text that "
+            f"stands now.", (earlier,))]
     kind = deliverable_of(card)
     if kind in NOT_FOR_THE_BUILDER:
         problems.append(Problem(
@@ -843,6 +854,8 @@ def _why_gap(card, decided: Sequence[Decided | None], gates: Sequence[str] | Non
 
 _SAID = {
     "pt-BR": {
+        EARLIER_TEXT: "o que ele pede vem de um texto anterior do {0}, que foi escrito de novo "
+                      "depois: precisa ser escrito de novo a partir do texto atual",
         NOT_CODE: "o entregável é {0}, que fica com os requisitos e não com quem constrói o "
                   "código",
         UNCITED_MATERIAL: "o cartão cita {all}, que quem constrói não consegue abrir",
@@ -859,6 +872,8 @@ _SAID = {
         NO_PROOF_NAMED: "um critério não nomeia sua prova: {all}",
     },
     "en": {
+        EARLIER_TEXT: "what it asks comes from an earlier text of {0}, which was written anew "
+                      "since: it has to be written again from the text that stands now",
         NOT_CODE: "the deliverable is a {0}, which belongs with the requirements and not with the "
                   "builder",
         UNCITED_MATERIAL: "the card cites {all}, which the builder cannot open",

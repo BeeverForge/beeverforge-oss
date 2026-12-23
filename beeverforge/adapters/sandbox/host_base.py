@@ -17,6 +17,7 @@ from beeverforge.adapters.sandbox.host_push import (
     _HOOKLESS,
     _OBJECT_NAME,
     Runner,
+    _reaching,
     _the_hosts_own_repository,
 )
 
@@ -47,10 +48,10 @@ def bring_the_base_in(*, git_dir: Path, branch: str, base: str, target: str, run
                                    f"{redact(out).strip()[:300] or 'git said nothing'}")
             return out.strip()
 
-        said("git fetch", run(gitpin.argv([
+        said("git fetch", _reaching(run, gitpin.argv([
             *_HOOKLESS, *_ONE_PACK, "-C", str(own), "fetch", "-q", "--no-tags", *read, "--",
-            target, f"+refs/heads/{base}:{_BASE}"]), timeout=180,
-            env={**env, "GIT_OBJECT_DIRECTORY": str(git_dir / "objects")}))
+            target, f"+refs/heads/{base}:{_BASE}"]),
+            {**env, "GIT_OBJECT_DIRECTORY": str(git_dir / "objects")}, timeout=180))
         here = ["git", *_HOOKLESS, "-C", str(own)]
         tip = said("git rev-parse", run(
             [*here, "rev-parse", "--verify", f"{_BASE}^{{commit}}"], env=env))

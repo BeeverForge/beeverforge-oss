@@ -181,6 +181,12 @@ def _hosted_started(local_started: Path, monkeypatch, *, existing: bool = False,
     monkeypatch.setattr(onboard, "_context_token", lambda _project: None)
     # the code repository's URL is the doubled forge's; reading a manifest from it is not this
     # test's question (there is no checkout behind the URL)
+    from beeverforge import factory
+
+    def no_checkout(_project):
+        raise RuntimeError("there is no checkout behind the doubled forge's URL")
+
+    monkeypatch.setattr(factory, "resolve_repo_path", no_checkout)
     monkeypatch.setattr(before_code, "_waiting", lambda _project: ())
     row = _registry(local_started)["myapp"]
     row["repo_path"] = ""
@@ -708,3 +714,61 @@ def test_the_command_line_creates_through_the_same_row(local_started, monkeypatc
     assert out.exit_code == 0, out.output
     assert "created" in out.output.lower() and "FastAPI" in out.output, out.output
     assert _registry(local_started)["myapp"]["repo_path"] == "https://github.com/acme/myapp.git"
+
+
+# ── a repeat without the yes, and what a hosted repository is missing ──────────────────────────
+
+def test_a_repeat_without_the_yes_starts_no_onboarding(local_started, monkeypatch, onboarding):
+    where = local_started / "new-code"
+    asked = dict(project="myapp", repo_path=str(where), create=True, language="Python",
+                 framework="FastAPI", build="pip install -e .")
+    assert _act("product_first_source", yes=True, **asked).ok
+    onboarding.clear()
+
+    out = _act("product_first_source", **asked)
+
+    assert onboarding == [], "onboarding ran without the person's yes"
+    assert not out.ok and out.data["needs"] == "yes" and out.data["found"] is True, out.message
+    assert out.data["step"] == "manifest"
+
+    from beeverforge.box_prove import Proof, save
+
+    save(Proof(project="myapp", image="img:1", ok=True, findings=[]))
+    proven = _act("product_first_source", **asked)
+    assert proven.ok and proven.data["found"] is True and onboarding == [], proven.message
+
+
+def test_a_template_is_not_said_to_be_applied_to_a_repository_found_there(
+        local_started, monkeypatch, onboarding):
+    _hosted(local_started, monkeypatch, onboarding, existing=True)
+
+    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True, yes=True,
+               template="acme/starter", language="Python", framework="FastAPI",
+               build="pip install -e .")
+
+    assert out.ok, out.message
+    assert "acme/starter was NOT applied" in out.message, out.message
+
+
+def test_a_hosted_repository_with_no_manifest_is_missing_its_manifest(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from beeverforge import factory, namespace
+    from beeverforge.product.before_code import onboarding_missing_step
+
+    project = SimpleNamespace(name="myapp", repo_path="https://github.com/acme/myapp.git",
+                              manifest_path=".beeverforge/project.yaml",
+                              product=SimpleNamespace(awaiting_box_proof=True))
+    monkeypatch.setattr(factory, "resolve_repo_path", lambda p: tmp_path)
+    assert onboarding_missing_step(project) == "manifest"
+
+    manifest = namespace.resolve(tmp_path, project.manifest_path, project="myapp")
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text("version: 1\n")
+    assert onboarding_missing_step(project) == "box proof"
+
+    def unfetched(p):
+        raise RuntimeError("it could not be fetched")
+
+    monkeypatch.setattr(factory, "resolve_repo_path", unfetched)
+    assert onboarding_missing_step(project) == "box proof"

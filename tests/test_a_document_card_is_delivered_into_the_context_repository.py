@@ -469,7 +469,7 @@ def test_the_filing_records_each_document_as_the_cards_and_the_announcement_link
 
     from beeverforge.lifecycle import loops
 
-    monkeypatch.setattr("beeverforge.product.board.read_board", lambda project: ([], ""))
+    monkeypatch.setattr("beeverforge.product.board.read_board", lambda project, **_k: ([], ""))
     loop = Loop(kind="delivery", subject="#31", context={"issues": "#31"})
     said = loops.with_its_documents(project, loop)
     assert said.context["documents"] == NEW_RECORD

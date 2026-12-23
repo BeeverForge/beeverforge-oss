@@ -29,9 +29,11 @@ from beeverforge.adapters.forge.base import (
     ClaimFailed,
     ClaimUnanswered,
     CommentsNotListed,
+    CommitHand,
     ForgeAdapter,
     HeldBy,
     Holder,
+    Published,
     Release,
     ReleasePage,
     Reran,
@@ -43,6 +45,7 @@ from beeverforge.adapters.forge.base import (
     claim_ref,
     closed_work_item,
     error_anchored_excerpt,
+    findings_for_the_head,
     settled,
     stage_path,
 )
@@ -58,7 +61,7 @@ from beeverforge.adapters.github_cli import (
     refused,
 )
 from beeverforge.adapters.rate_limit import rate_limited, redact
-from beeverforge.contracts.checks import OLDER_HEAD
+from beeverforge.observability.limits import ci_log_max
 from beeverforge.util.bounded import BoundedDict
 
 log = logging.getLogger("beeverforge.forge.github")
@@ -143,6 +146,11 @@ _RELEASE_A_CLAIM = (
 #: read is retried blind (measured 2026-10-20 with three red runs: logs of 1 and 2, re-run 1-3).
 _RUNS_READ = 2
 
+#: How a run that came to its end ended, for `runs_on`: one somebody cancelled, or that had nothing
+#: to do, is neither green nor red. Any other word is a failure.
+_HOW_IT_ENDED = {"success": "success", "neutral": "success", "cancelled": "cancelled",
+                 "skipped": "cancelled"}
+
 #: THE LARGEST ARTEFACT WHOSE NAMES ARE READ, in bytes: GitHub serves an artefact only as one zip,
 #: so listing what is in it is downloading it, into memory. A larger one is "could not tell".
 ARTEFACT_BYTES = 20 * 1024 * 1024
@@ -157,6 +165,12 @@ _redact = redact
 # documents spell it differently (`require_code_owner_review` / `require_code_owner_reviews`,
 # `required_review_thread_resolution` / `required_conversation_resolution.enabled`). Both are
 # mapped through these, so a gate set twice is one row — named once, by one name.
+
+def _not_a_gate(name: str, kind: str) -> dict:
+    """How the base takes a merge, not whether this one may land: a base that wants the branch up
+    to date or a queue is not asked to merge a named commit (`merge_policy`)."""
+    return {"name": name, "blocking": False, "kind": kind, "remedy": ""}
+
 
 def _process_gate(name: str, remedy: str) -> dict:
     return {"name": name, "blocking": True, "kind": "process", "remedy": remedy}
@@ -222,6 +236,11 @@ def _ruleset_gates(rules: list) -> list[dict]:
             rows.append(_signed_commits_gate())
         elif kind == "required_status_checks":
             rows += _status_check_gates(params.get("required_status_checks"))
+            if params.get("strict_required_status_checks_policy"):
+                rows.append(_not_a_gate("Branch up to date", "up-to-date"))
+        elif kind == "merge_queue":
+            # no gate: it says how a merge is made, and the merge of a named commit is not one
+            rows.append(_not_a_gate("Merge queue", "queue"))
     return rows
 
 
@@ -246,7 +265,10 @@ def _classic_gates(protection: dict) -> list[dict]:
         rows.append(_process_gate("Locked branch",
                                   "The branch is locked (read-only): a repository administrator "
                                   "must unlock it before anything can merge."))
-    return rows + _status_check_gates(protection.get("required_status_checks"))
+    checks = protection.get("required_status_checks")
+    if isinstance(checks, dict) and checks.get("strict"):
+        rows.append(_not_a_gate("Branch up to date", "up-to-date"))
+    return rows + _status_check_gates(checks)
 
 
 def _named_once(rows: list[dict]) -> list[dict]:
@@ -850,6 +872,20 @@ class GitHubForge(ForgeAdapter):
             raise self._failure(p, f"gh pr merge --admin --match-head-commit failed: "
                                    f"{_redact(p.stderr)}")
 
+    def complete_named(self, *, pr: str, head: str) -> None:
+        """Merge `pr` at the commit `head` and at no other (`base.complete_at`): `gh pr merge` with
+        `--match-head-commit`, NO `--auto` (nothing waits armed for a later push) and NO `--admin`.
+        NOT REHEARSED on a live repository. On a branch with a merge queue the same command puts
+        the pull request in the queue, so a base with one is left out (`merge_policy`)."""
+        from beeverforge.adapters.forge.base import TheHeadMoved
+
+        p = self._gh(["pr", "merge", pr, "--repo", self.repo, "--squash",
+                      "--match-head-commit", head])
+        if p.returncode != 0:
+            if "head branch was modified" in (p.stderr or "").lower():
+                raise TheHeadMoved(_redact(p.stderr))
+            raise self._failure(p, f"gh pr merge --match-head-commit failed: {_redact(p.stderr)}")
+
     def close_pr(self, *, pr: str, reason: str = "") -> None:
         """`gh pr close` — closes without merging and LEAVES THE BRANCH. Deliberately no
         `--delete-branch`: the work must survive a discard, so the answer is reversible."""
@@ -859,6 +895,13 @@ class GitHubForge(ForgeAdapter):
         p = self._gh(argv)
         if p.returncode != 0:
             raise self._failure(p, f"gh pr close failed: {_redact(p.stderr)}")
+
+    def repository_of_pr(self, pr: str) -> str:
+        """`owner/name` out of a pull request's address (`base.repository_of_change`)."""
+        import re
+
+        found = re.search(r"://[^/]+/([^/]+/[^/]+)/pull/\d+", str(pr or ""))
+        return found.group(1) if found else ""
 
     def pr_merged(self, *, pr: str) -> bool:
         """Whether the PR (URL or number) has actually been merged — the workflow's
@@ -872,6 +915,25 @@ class GitHubForge(ForgeAdapter):
             return bool(_json.loads(p.stdout or "{}").get("mergedAt"))
         except ValueError as exc:
             raise RuntimeError("gh pr view returned malformed JSON") from exc
+
+    def change_refs(self, *, pr: str):
+        """The branch the pull request is on, the one it goes into, and its head commit, read in
+        one answer (`base.change_refs_of`)."""
+        import json as _json
+
+        from beeverforge.adapters.forge.base import ChangeRefs
+
+        p = self._gh(["pr", "view", pr, "--repo", self._repo_or_self(""),
+                      "--json", "headRefName,baseRefName,headRefOid"])
+        if p.returncode != 0:
+            raise self._failure(p, f"gh pr view failed: {_redact(p.stderr)}")
+        try:
+            data = _json.loads(p.stdout or "{}")
+        except ValueError as exc:
+            raise RuntimeError("gh pr view returned malformed JSON") from exc
+        return ChangeRefs(branch=str(data.get("headRefName") or ""),
+                          base=str(data.get("baseRefName") or ""),
+                          head=str(data.get("headRefOid") or ""))
 
     def pr_status(self, *, pr: str, repo: str = "") -> str:
         """The PR's lifecycle state for the durable merge-watch: "merged" | "closed" | "open".
@@ -1025,9 +1087,11 @@ class GitHubForge(ForgeAdapter):
         from beeverforge.adapters.forge.base import GatesNotListed
 
         where = f"{self.repo}@{base}"
-        rules, _ = self._api_read(f"repos/{self.repo}/rules/branches/{base}",
-                                  f"list the rules of {where}", list)
+        rules, said = self._api_read(f"repos/{self.repo}/rules/branches/{base}",
+                                     f"list the rules of {where}", list)
         if rules is None:
+            if re.search(r"\b(401|403)\b|bad credentials|not accessible", said, re.I):
+                raise GatesNotListed("the credential may not read the base's rules")
             return None
         rows = _ruleset_gates(rules)
 
@@ -1342,6 +1406,49 @@ class GitHubForge(ForgeAdapter):
         NOT fire when CI next goes green. A no-op if auto-merge wasn't armed."""
         self._gh(["pr", "merge", pr, "--repo", self.repo, "--disable-auto"])
 
+    _ARMING_QUERY = (
+        "query($owner: String!, $name: String!, $number: Int!) { viewer { login }"
+        " repository(owner: $owner, name: $name) { pullRequest(number: $number) {"
+        " state autoMergeRequest { enabledBy { login } } } } }")
+
+    def auto_merge_armed(self, *, pr: str):
+        """Whether `--auto` is armed on `pr`, by whom, and whether it is still open
+        (`base.arming_of`). RAISES when it cannot be read: unread is never "not armed".
+
+        THE PULL REQUEST'S OWN STATE, NEVER AN EXIT CODE: `gh pr merge --disable-auto` exits
+        non-zero both for a pull request nothing armed and for one it could not disarm. Ours is
+        the account that armed it being this credential's own (`viewer`), compared without the
+        `[bot]` suffix one of the two spellings carries."""
+        import json as _json
+
+        from beeverforge.adapters.forge.base import Arming
+
+        owner, _, name = self._repo_of_pr(pr).partition("/")
+        number = pr.rstrip("/").rsplit("/", 1)[-1].lstrip("#")
+        if not (owner and name and number.isdigit()):
+            raise RuntimeError(f"`{pr}` does not name a pull request on GitHub")
+        got = self._gh_read(["api", "graphql", "-f", f"query={self._ARMING_QUERY}",
+                             "-f", f"owner={owner}", "-f", f"name={name}",
+                             "-F", f"number={number}"], "read whether a merge is armed")
+        if got is None or got.returncode != 0:
+            why = _redact((got.stderr if got is not None else "") or "").strip()[-160:]
+            raise RuntimeError(f"GitHub did not say whether a merge is armed on {pr}"
+                               + (f" ({why})" if why else ""))
+        try:
+            data = _json.loads(got.stdout or "")["data"]
+            node = data["repository"]["pullRequest"]
+            state, request = str(node["state"]), node["autoMergeRequest"]
+            me = str((data.get("viewer") or {}).get("login") or "")
+        except (ValueError, KeyError, TypeError) as exc:
+            raise RuntimeError(f"GitHub's answer about {pr} could not be read ({exc})") from exc
+        if not state:
+            raise RuntimeError(f"GitHub's answer about {pr} names no state")
+        by = str(((request or {}).get("enabledBy") or {}).get("login") or "")
+        return Arming(armed=bool(request),
+                      ours=bool(request) and bool(me)
+                      and by.removesuffix("[bot]") == me.removesuffix("[bot]"),
+                      by=by if request else "", is_open=state == "OPEN")
+
     def _checks_json(self, pr: str, fields: str, *, required: bool) -> list[dict]:
         """`gh pr checks --json <fields>` as rows — `[]` when nothing is there, RAISING when the
         answer could not be read. One reader for the aggregate and for the rows, so the two
@@ -1498,8 +1605,6 @@ class GitHubForge(ForgeAdapter):
                 row["inconclusive"] = bool(said.get(row["name"])) and said[row["name"]] in words
         return out
 
-    _MARKED_COMMIT = re.compile(r"Commit:\s*`?([0-9a-f]{12,40})", re.IGNORECASE)
-
     def check_findings(self, *, pr: str, name: str) -> str:
         """The body of the newest PR comment that starts with `name`'s declared marker and names
         the head commit, redacted — `""` when there is none (see `check_findings_why`)."""
@@ -1508,11 +1613,8 @@ class GitHubForge(ForgeAdapter):
     def check_findings_why(self, *, pr: str, name: str) -> tuple[str, str]:
         """`(findings, "")`, or `("", why there are none)` — for a check the project declared.
 
-        THE COMMENT COUNTS ONLY WHEN IT BELONGS TO THIS HEAD: its body starts with the marker and
-        its `Commit:` line names the pull request's current head, and the project's declared
-        `author` wrote it. A comment naming an older head is a review of code that is gone. The
-        newest such comment by its creation wins: `gh` gives a comment no `updatedAt` (gh 2.102.0),
-        and a review that edits its one comment in place names the head it reviewed last.
+        Which comment counts is `base.findings_for_the_head`'s. `gh` gives a comment no `updatedAt`
+        (gh 2.102.0), so the newest is the newest created.
 
         RAISES `RuntimeError` WHEN GITHUB COULD NOT BE READ: an unreadable forge is not "no
         findings", and the caller names it as what it is."""
@@ -1536,30 +1638,12 @@ class GitHubForge(ForgeAdapter):
         except (ValueError, KeyError, TypeError) as exc:
             raise RuntimeError(f"GitHub answered something that is not the pull request's "
                                f"comments ({type(exc).__name__})") from None
-        marked = [c for c in comments
-                  if isinstance(c, dict) and str(c.get("body") or "").lstrip().startswith(marker)]
-        if not marked:
-            return "", f"no comment on the pull request starts with '{marker}'"
-        # ONLY THE DECLARED AUTHOR'S: anybody can comment, and the findings are a work order
-        strangers = [c for c in marked if not _same_login(_login_of(c), author)]
-        marked = [c for c in marked if _same_login(_login_of(c), author)]
-        if not marked:
-            return "", (f"the comment that starts with '{marker}' was written by "
-                        f"'{_login_of(strangers[-1]) or 'an unknown author'}', not by '{author}', "
-                        f"the author the project declared for it")
-        named_any = False
-        for c in sorted(marked, key=lambda c: str(c.get("createdAt") or ""), reverse=True):
-            body = str(c.get("body") or "")
-            named = [m.lower() for m in self._MARKED_COMMIT.findall(body)]
-            named_any = named_any or bool(named)
-            if head and any(head.lower().startswith(n) for n in named):
-                return _redact(body.strip()), ""
-        if not named_any:
-            return "", (f"the comment that starts with '{marker}' names no commit (`Commit: "
-                        f"<sha>`), so it cannot be told to be about the pull request's head "
-                        f"({head[:12]})")
-        return "", (f"the comment that starts with '{marker}' {OLDER_HEAD} "
-                    f"({head[:12]})")
+        text, why = findings_for_the_head(
+            [Published(author=_login_of(c), body=str(c.get("body") or ""),
+                       at=str(c.get("createdAt") or "")) for c in comments if isinstance(c, dict)],
+            marker=marker, author=author, head=head,
+            theirs=lambda c: _same_login(c.author, author))
+        return _redact(text), why
 
     def pr_head_sha(self, *, pr: str) -> str:
         """The SHA of the pull request's HEAD commit (#1200, `forge/base.py::head_sha_of`), or ""
@@ -1782,7 +1866,7 @@ class GitHubForge(ForgeAdapter):
             return None
         return _truncated(_redact(got.stdout or ""), max_chars)
 
-    def failed_ci_logs(self, *, pr: str, max_chars: int = 6000) -> str:
+    def failed_ci_logs(self, *, pr: str, max_chars: int = 0) -> str:
         """The failing log of the red REQUIRED checks that are workflow runs of the pull request's
         own repository — read from the run each of them links to, and from nothing else (#184).
 
@@ -1816,7 +1900,20 @@ class GitHubForge(ForgeAdapter):
             text, _why_not = self._failing_log(repo, rid)
             if text:
                 chunks.append(text)
-        return error_anchored_excerpt(_redact("\n".join(chunks)), max_chars)
+        return error_anchored_excerpt(_redact("\n".join(chunks)), max_chars or ci_log_max())
+
+    def failed_steps(self, *, pr: str) -> list[str]:
+        """The failed steps of the runs whose log `failed_ci_logs` reads, by name: the second column
+        of every line `gh run view --log-failed` prints (`job<TAB>step<TAB>text`)."""
+        repo = self._repo_of_pr(pr)
+        names: list[str] = []
+        for rid in self._failing_runs(repo, self.pr_checks(pr=pr))[0]:
+            text, why_not = self._failing_log(repo, rid)
+            if why_not:
+                raise RuntimeError(f"the failing log of run {rid} {why_not}")
+            names += [line.split("\t", 2)[1] for line in text.splitlines()
+                      if line.count("\t") >= 2]
+        return list(dict.fromkeys(names))
 
     def _failing_log(self, repo: str, rid: str) -> tuple[str, str]:
         """`(the failing log of run rid, "")` when it reads, else `("", why not)`: one definition
@@ -2043,6 +2140,35 @@ class GitHubForge(ForgeAdapter):
                         "at": r.get("createdAt") or ""})
         return out
 
+    def runs_on(self, *, branch: str, limit: int = 40) -> list[dict] | None:
+        """`RunsAgainForge.runs_on`: the branch's runs, whatever the workflow, without the ones a
+        timer started."""
+        import json as _json
+
+        p = self._gh([
+            "run", "list", "--repo", self.repo, "--branch", branch,
+            "--limit", str(max(1, min(int(limit), 100))), "--json",
+            "databaseId,headSha,status,conclusion,url,createdAt,workflowName,event",
+        ])
+        if p.returncode != 0:
+            raise self._failure(p, f"gh run list failed: {_redact(p.stderr)}")
+        try:
+            rows = _json.loads(p.stdout or "[]")
+        except ValueError as exc:
+            raise RuntimeError("gh run list returned malformed JSON") from exc
+        return [{"id": str(r.get("databaseId") or ""), "sha": r.get("headSha") or "",
+                 "status": ("pending" if (r.get("status") or "").lower() != "completed" else
+                            _HOW_IT_ENDED.get((r.get("conclusion") or "").lower(), "failure")),
+                 "url": r.get("url") or "", "at": r.get("createdAt") or "",
+                 "name": r.get("workflowName") or ""}
+                for r in rows if (r.get("event") or "").lower() != "schedule"]
+
+    def run_again(self, *, run: str) -> None:
+        """`RunsAgainForge.run_again`: `gh run rerun <id> --failed`."""
+        p = self._gh(["run", "rerun", str(run), "--failed", "--repo", self.repo])
+        if p.returncode != 0:
+            raise self._failure(p, f"gh run rerun refused: {_redact(p.stderr)}")
+
     def contains(self, *, sha: str, commit: str) -> bool | None:
         """`DeployHistoryForge.contains`, by the compare API: `sha...commit` reads `ahead` or
         `identical` when `sha` is `commit` or one of its ancestors, `behind` or `diverged` when it
@@ -2083,14 +2209,16 @@ class GitHubForge(ForgeAdapter):
 
     def changed_files(self, *, pr: str) -> list[ChangedFile] | None:
         """`ChangedFilesForge.changed_files`, from the pull request's own list of files, every page
-        of it. A rename is the file under its new name; its old name is not listed apart."""
+        of it. A rename is the file under its new name AND its old name as removed: a protected
+        file moved away (a pipeline into `docs/`) is a change to it, and Azure DevOps lists both."""
         import json as _json
 
         number = re.search(r"(\d+)/?$", str(pr or "").split("?", 1)[0].strip())
         if number is None:
             return None
         got = self._gh(["api", f"repos/{self._repo_of_pr(pr)}/pulls/{number.group(1)}/files",
-                        "--paginate", "--jq", ".[] | [.status, .filename] | @json"])
+                        "--paginate", "--jq",
+                        ".[] | [.status, .filename, .previous_filename] | @json"])
         if got.returncode != 0:
             log.warning("could not read the files of %s (%s)", pr,
                         _redact((got.stderr or "").strip())[:160])
@@ -2099,10 +2227,41 @@ class GitHubForge(ForgeAdapter):
         for line in (got.stdout or "").splitlines():
             if not line.strip():
                 continue
-            status, path = _json.loads(line)
+            status, path, *rest = _json.loads(line)
             out.append(ChangedFile(path=str(path), how={
                 "added": ADDED, "copied": ADDED, "renamed": ADDED, "removed": REMOVED,
             }.get(str(status), CHANGED)))
+            if rest and rest[0] and str(status) == "renamed":
+                out.append(ChangedFile(path=str(rest[0]), how=REMOVED))
+        return out
+
+    def commits(self, *, pr: str) -> list[CommitHand] | None:
+        """`base.commits_of` (#1303, F2): every commit on `pr`, oldest first, each as GitHub's own
+        `pulls/<n>/commits` names it — the MATCHED account for its author and its committer (""
+        when GitHub could not tie one to a verified email), beside the raw `commit.author`/
+        `commit.committer` text anybody with push access sets by hand."""
+        import json as _json
+
+        number = re.search(r"(\d+)/?$", str(pr or "").split("?", 1)[0].strip())
+        if number is None:
+            return None
+        got = self._gh(["api", f"repos/{self._repo_of_pr(pr)}/pulls/{number.group(1)}/commits",
+                        "--paginate", "--jq",
+                        ".[] | [.sha, (.author.login // \"\"), (.committer.login // \"\"), "
+                        ".commit.author.name, .commit.author.email, .commit.committer.name, "
+                        ".commit.committer.email] | @json"])
+        if got.returncode != 0:
+            log.warning("could not list the commits of %s (%s)", pr,
+                        _redact((got.stderr or "").strip())[:160])
+            return None
+        out: list[CommitHand] = []
+        for line in (got.stdout or "").splitlines():
+            if not line.strip():
+                continue
+            sha, al, cl, an, ae, cn, ce = _json.loads(line)
+            out.append(CommitHand(sha=str(sha), author_login=str(al), committer_login=str(cl),
+                                  author_name=str(an), author_email=str(ae),
+                                  committer_name=str(cn), committer_email=str(ce)))
         return out
 
     def file_link(self, *, path: str, commit: str, pr: str) -> str:
@@ -2567,6 +2726,16 @@ class GitHubForge(ForgeAdapter):
         self._raise_if_limited(p)
         name = p.stdout.strip()
         return name or None
+
+    def tags_at(self, *, sha: str) -> list[str]:
+        """The tags of the commit `sha` (`base.tags_at`), of the repository's first hundred."""
+        import json as _json
+
+        p = self._gh(["api", f"repos/{self.repo}/tags?per_page=100"])
+        if p.returncode != 0:
+            raise self._failure(p, f"the tags could not be listed: {_redact(p.stderr)}")
+        return [str(t.get("name") or "") for t in _json.loads(p.stdout or "[]")
+                if ((t.get("commit") or {}).get("sha") or "") == sha]
 
     def create_tag(self, *, tag: str, ref: str) -> None:
         # Idempotent (D-16): if the tag already exists, a retry is a no-op — never a

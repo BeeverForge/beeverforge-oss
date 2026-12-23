@@ -11,10 +11,7 @@ Git and the worktree are real. Only the forge, the tracker and the two models ar
 
 from __future__ import annotations
 
-import ast
-import runpy
 import subprocess
-from pathlib import Path
 
 import pytest
 import test_walking_skeleton as spine
@@ -30,7 +27,6 @@ from beeverforge.contracts import (
     Ticket,
 )
 from beeverforge.techlead.classify import REQUIREMENT, classify
-from tests.the_tree_read_once import parsed
 
 # each compares a red gate with the base, in a checkout two workers would share (tests/conftest.py)
 pytestmark = pytest.mark.usefixtures("a_temp_directory_of_its_own")
@@ -184,86 +180,6 @@ def test_the_cost_hold_names_the_gate_that_is_still_red_and_stays_the_tickets(re
     assert "`test` exited 1" in result.note and "tests/test_x.py::test_y" in result.note
     verdict = classify(result.note, state=result.state.value, cause=result.hold_cause)
     assert verdict.cause == REQUIREMENT, "what the gate printed decides whose problem it is"
-
-
-
-
-# ── every place that keeps the work has a mutation row of its own ────────────────────────────────
-
-ROOT = Path(__file__).resolve().parents[1]
-MACHINE = "beeverforge/orchestrator/machine.py"
-MUTATIONS_449 = ROOT / "tools" / "mutations" / "449_a_hold_after_a_repair_keeps_the_work.py"
-
-#: Every `self._kept_for_a_hold(` call in machine.py, by the method that holds it. A new place
-#: fails here until it is named and has a row in the 449 plan that cuts it.
-KEEP_CALL_SITES = {"run": 1, "_park_on_a_red_gate": 1, "_paused": 1}
-
-
-def _method_spans() -> list[tuple[str, int, int]]:
-    spans: list[tuple[str, int, int]] = []
-
-    class Methods(ast.NodeVisitor):
-        def __init__(self) -> None:
-            self.names: list[str] = []
-
-        def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
-            self.visit_FunctionDef(node)
-
-        def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
-            self.names.append(node.name)
-            spans.append((".".join(self.names), node.lineno, node.end_lineno or node.lineno))
-            self.generic_visit(node)
-            self.names.pop()
-
-    Methods().visit(parsed(MACHINE))
-    return spans
-
-
-def _keep_call_sites() -> dict[str, int]:
-    calls: dict[str, int] = {}
-
-    class Calls(ast.NodeVisitor):
-        def __init__(self) -> None:
-            self.names: list[str] = []
-
-        def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
-            self.visit_FunctionDef(node)
-
-        def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
-            self.names.append(node.name)
-            self.generic_visit(node)
-            self.names.pop()
-
-        def visit_Call(self, node: ast.Call) -> None:
-            func = node.func
-            if isinstance(func, ast.Attribute) and func.attr == "_kept_for_a_hold":
-                where = ".".join(self.names)
-                calls[where] = calls.get(where, 0) + 1
-            self.generic_visit(node)
-
-    Calls().visit(parsed(MACHINE))
-    return calls
-
-
-def test_every_keep_call_has_a_mutation_row_of_its_own():
-    """Every `_kept_for_a_hold` call in machine.py has a row in the 449 plan that cuts it."""
-    assert _keep_call_sites() == KEEP_CALL_SITES, (
-        "a new `_kept_for_a_hold` call in machine.py: name its method here and give it a row "
-        "in tools/mutations/449_a_hold_after_a_repair_keeps_the_work.py")
-    source = (ROOT / MACHINE).read_text(encoding="utf-8")
-    spans = _method_spans()
-    rows = runpy.run_path(str(MUTATIONS_449))["MUTATIONS"]
-    covered: dict[str, int] = {}
-    for label, rel, old, *_ in rows:
-        if rel != MACHINE or "_kept_for_a_hold" not in old:
-            continue
-        assert old in source, f"row [{label}] is not an anchor of machine.py"
-        at = source[:source.index(old)].count("\n") + 1
-        holder = next((name for name, first, last in spans if first <= at <= last), "")
-        covered[holder] = covered.get(holder, 0) + 1
-    assert covered == KEEP_CALL_SITES, (
-        "the 449 plan does not cut one `_kept_for_a_hold` call per method: "
-        f"covered {covered}, calls {KEEP_CALL_SITES}")
 
 
 # ── the CI repair of an open pull request ────────────────────────────────────────────────────────

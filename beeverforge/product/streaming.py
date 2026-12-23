@@ -79,13 +79,28 @@ def clean(text: str) -> str:
     return shown.rstrip()
 
 
+#: What a session is doing while it uses a tool of the factory's, by the stages a person already
+#: reads (`progress.STAGES`). One that is not here is the role looking.
+_STAGE_OF_A_TOOL = {
+    "overview": "board", "read_card": "board", "read_requirement": "requirements",
+    "propose_requirement": "drafting", "record_requirement": "writing", "write_cards": "writing",
+    "record_decision": "writing", "change_card": "writing", "start_work": "writing",
+    "hand_to_the_tech_lead": "writing", "prepare_the_work": "writing",
+    "close_card": "writing", "add_document": "writing", "remember": "writing",
+    "look": "board", "requirement": "drafting", "take_out": "writing", "card": "writing",
+    "hand_over": "writing", "questions": "writing", "keep": "writing",
+}
+
+
 def stage_of(tool: str, target: str) -> str:
     """The stage a tool call is — by WHAT IT OPENS, read off the file's own name: the facts pack
     keeps the requirements in `requirements.md`, the board in `board.md` and the cards' pull
     requests under `pulls/`; the corpus keeps requirements in a folder of that name. Anything else
-    is the role looking through the documentation. The tool's own name is never read: `Read`,
-    `Grep` and `Glob` open the same files."""
-    del tool
+    is the role looking through the documentation. A harness's own tool is never read by its name
+    (`Read`, `Grep` and `Glob` open the same files); one of the factory's is nothing but its
+    name."""
+    if tool.startswith("mcp__"):        # one of the factory's own, in a session (ADR-0061)
+        return _STAGE_OF_A_TOOL.get(tool.rsplit("__", 1)[-1], "looking")
     where = str(target or "").replace("\\", "/").lower()
     names = [p for p in where.split("/") if p]
     # THE PRODUCT'S OWN FILES, by exact names, and every one of them a markdown file:
@@ -105,8 +120,9 @@ class Pipe:
 
     def __init__(self, partial: Callable[[str], None], *,
                  say: Callable[[str], None] | None = None, clock=time.monotonic,
-                 interval: float = INTERVAL) -> None:
+                 interval: float = INTERVAL, gate: Callable[[str], str] | None = None) -> None:
         self._partial = partial
+        self._gate = gate
         # THE READER'S THREAD DOES NOT CARRY THE TURN'S CONTEXT: what the turn's thread holds — its
         # stage sink and its stop — is taken here, on construction, and used from any thread
         self._say = say or progress.bound()
@@ -126,6 +142,13 @@ class Pipe:
 
     def text(self, so_far: str) -> None:
         shown = clean(so_far)
+        if self._gate is not None:
+            try:
+                shown = self._gate(shown)
+            except Exception as exc:  # noqa: BLE001 — a gate that cannot say shows nothing more
+                log.warning("BEEVERFORGE_PRIVATE_GUARD_GATE_FAILED (%s) - nothing more of this "
+                            "answer is shown while it is written", str(exc)[:160])
+                return
         if self._turn is not None:
             self._turn.shown_now(shown)
         if not shown:

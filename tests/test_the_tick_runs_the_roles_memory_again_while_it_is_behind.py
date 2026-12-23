@@ -109,6 +109,42 @@ async def test_a_pass_that_fails_ends_the_loop_and_not_the_tick():
     assert said == "unchanged; conversations: ok; documents: none"
 
 
+async def test_a_tick_cancelled_during_a_pass_ends_cancelled_and_tells_nobody():
+    from temporalio.client import WorkflowFailureError
+    from temporalio.exceptions import CancelledError
+
+    RAN.clear()
+    reading, let_go = asyncio.Event(), asyncio.Event()
+
+    @activity.defn(name="remember_conversations")
+    async def remember(inp: KnowledgeRefreshInput) -> dict:
+        reading.set()
+        await let_go.wait()
+        return {"said": "read", "more": False}
+
+    stand_ins = _stand_ins(more_for=0)
+    stand_ins[3] = remember
+    env = await _env()
+    try:
+        async with Worker(env.client, task_queue="tq-memory", workflows=[KnowledgeRefreshWorkflow],
+                          activities=stand_ins, workflow_runner=UnsandboxedWorkflowRunner()):
+            handle = await env.client.start_workflow(
+                KnowledgeRefreshWorkflow.run, "acme", id=f"okf-{uuid.uuid4()}",
+                task_queue="tq-memory")
+            await asyncio.wait_for(reading.wait(), 30)
+            await handle.cancel()
+            try:
+                with pytest.raises(WorkflowFailureError) as ended:
+                    await asyncio.wait_for(handle.result(), 30)
+            finally:
+                let_go.set()
+    finally:
+        await env.shutdown()
+
+    assert isinstance(ended.value.cause, CancelledError)
+    assert "told:acme" not in RAN
+
+
 async def test_a_history_recorded_before_the_loop_still_replays(monkeypatch):
     real = wf.workflow.patched
 
@@ -219,6 +255,23 @@ def test_the_operators_are_told_once_while_the_memory_is_a_day_behind_and_again_
     remember.note_lag(project, behind)
     asyncio.run(acts.tell_the_operators_the_memory_is_behind(tell))
     assert len(said) == 2
+
+
+def test_a_notice_no_channel_took_is_tried_again_at_the_next_tick(tmp_path, monkeypatch):
+    from beeverforge.runtime import ready
+    from beeverforge.runtime.temporal import activities as acts
+
+    took = iter([False, True, True])
+    said: list[str] = []
+    monkeypatch.setattr(ready, "tell_the_operators",
+                        lambda project, card, sentence: said.append(sentence) or next(took))
+    _project_with_a_record(tmp_path, monkeypatch, lines=40, oldest_hours=30)
+
+    for _ in range(3):
+        asyncio.run(acts.tell_the_operators_the_memory_is_behind(
+            KnowledgeRefreshInput(project="acme")))
+
+    assert len(said) == 2, "tried again after it did not go out, and not after it did"
 
 
 def test_nothing_is_said_while_the_memory_is_less_than_a_day_behind(tmp_path, monkeypatch):

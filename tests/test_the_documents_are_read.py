@@ -1175,6 +1175,22 @@ def test_the_schedule_announces_each_new_document_to_the_room_and_nothing_else(
     assert report.told == 2 and "2 announced" in report.sentence()
 
 
+def test_a_requirement_the_role_wrote_is_read_and_announced_to_nobody(lark, tree, monkeypatch):
+    """Seen in a room: "I have read the new document requirements/0014-….md" under each thing its
+    people had asked for. It is the role's own work, told where it was agreed."""
+    heard = _heard(monkeypatch)
+    ingest(lark, root=tree, reader=bed.StubReader())
+    (tree / "requirements").mkdir(exist_ok=True)
+    (tree / "requirements" / "0099-a-print-button.md").write_text("# A print button\n")
+    (tree / "requirements-of-the-bank.md").write_text("# What the bank asks\n")
+
+    report = ingest(lark, root=tree, reader=bed.StubReader())
+
+    assert "requirements/0099-a-print-button.md" in report.ingested, "it is read all the same"
+    assert [h["text"] for h in heard if "0099" in h["text"]] == []
+    assert len(heard) == 1 and "requirements-of-the-bank.md" in heard[0]["text"]
+
+
 def test_a_pass_announces_at_most_a_few_new_documents(lark, tree, monkeypatch):
     from beeverforge.product.documents.ingest import TOLD_PER_PASS
 

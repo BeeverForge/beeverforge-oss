@@ -387,4 +387,6 @@ def of_result(result) -> dict | None:
                            if c.status != "passed" else {})}
                        for c in (getattr(review, "acceptance", None) or [])[:12]],
         "evidence_checked": bool(getattr(review, "evidence_checked", False)),
+        # WHAT HOLDS ITS MERGE, as the policy named it (`review/holds.py` says it)
+        **({"held_by": held.model_dump()} if (held := getattr(result, "held_by", None)) else {}),
     }

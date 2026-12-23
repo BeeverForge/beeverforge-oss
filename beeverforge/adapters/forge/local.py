@@ -80,6 +80,9 @@ _AS_COMMITTED = ("--no-ext-diff", "--no-textconv")
 class LocalForge:
     """The person's repository, and the pull requests in `board.db`."""
 
+    #: ITS REPOSITORIES ARE DIRECTORIES, each where its project was registered: a card of another
+    #: one is cloned from the path this forge answers, never from the project's own path respelled.
+    addresses_by_path = True
     #: WHAT THIS FORGE CAN DO BEYOND THE PORT (`contracts/forge_capabilities.py`, #1299). The core
     #: asks for nothing that is not here, and a contract test holds each name.
     capabilities = frozenset({
@@ -88,9 +91,13 @@ class LocalForge:
     })
 
     def __init__(self, project: str, repo_path: str, *, base: str = "main",
-                 db_path=None, token: str | None = None, token_provider=None) -> None:
+                 db_path=None, token: str | None = None, token_provider=None,
+                 stands_in: str = "") -> None:
         self.project = (project or "").strip()
         self.repo_path = str(repo_path or "")
+        #: The repository `repo_path` is, when it is ANOTHER repository of the product than the
+        #: project's own (a card of it is being built, #1288); `""` otherwise.
+        self.stands_in = (stands_in or "").strip()
         self.base = (base or "main").strip() or "main"
         self._db = db_path
         #: Accepted and ignored, as on the tracker row: every call site hands the forge axis a
@@ -134,6 +141,10 @@ class LocalForge:
         A URL IS RETURNED UNTOUCHED, because a project on this row may still name a repository
         somewhere else — the knowledge bundle's, say — and rewriting somebody's URL into a local
         path is how a clone silently reads the wrong tree."""
+        if self.stands_in and (repo or "").strip() in (self.stands_in, self.project):
+            # STANDING IN ANOTHER REPOSITORY, that one's name is this path, and the project's is not
+            return (self.repo_path if (repo or "").strip() == self.stands_in
+                    else self._member_path(self.project))
         name = (repo or "").strip()
         if not name or name == self.project:
             return self.repo_path
@@ -209,6 +220,10 @@ class LocalForge:
 
     def latest_tag(self) -> str | None:
         return self._out("describe", "--tags", "--abbrev=0") or None
+
+    def tags_at(self, *, sha: str) -> list[str]:
+        """The tags of the commit `sha` (`base.tags_at`)."""
+        return self._out("tag", "--points-at", sha).splitlines()
 
     def create_tag(self, *, tag: str, ref: str) -> None:
         p = self._git("tag", tag, ref)
@@ -295,8 +310,12 @@ class LocalForge:
 
         DECIDED BY `clone_url`, so the two cannot disagree: `""`, the project's name and anything
         else that resolves to `repo_path` are one repository and one key, and a lookup asked with
-        either spelling finds the same pull request."""
+        either spelling finds the same pull request. A forge standing in another repository
+        (`stands_in`) records that one's name, so the project's own forge finds the pull request
+        where it is."""
         name = (repo or "").strip()
+        if self.stands_in and self.clone_url(name) == self.repo_path:
+            return self.stands_in
         return "" if self.clone_url(name) == self.repo_path else name
 
     def pr_url(self, number: int) -> str:
@@ -505,6 +524,12 @@ class LocalForge:
                 "WHERE project = ? AND number = ? AND state = 'open'",
                 (reason or "", now_iso(), self.project, number))
 
+    def repository_of_pr(self, pr: str) -> str:
+        """The repository the row was opened against, `""` for the project's own
+        (`base.repository_of_change`)."""
+        row = self._row(pr)
+        return str(row["repo"] or "") if row else ""
+
     def pr_merged(self, *, pr: str) -> bool:
         row = self._row(pr)
         return bool(row and row["state"] == "merged")
@@ -517,6 +542,17 @@ class LocalForge:
         if row is None:
             raise KeyError(f"no pull request {pr!r} on {self.project!r}")
         return str(row["state"])
+
+    def change_refs(self, *, pr: str):
+        """The branch the pull request is on, the one it goes into, and its head commit
+        (`base.change_refs_of`)."""
+        from beeverforge.adapters.forge.base import ChangeRefs
+
+        row = self._row(pr)
+        if row is None:
+            raise KeyError(f"no pull request {pr!r} on {self.project!r}")
+        return ChangeRefs(branch=str(row["head"]), base=str(row["base"]),
+                          head=self._out("rev-parse", str(row["head"]), cwd=self._where(row)))
 
     def merge_commit_sha(self, *, pr: str) -> str | None:
         row = self._row(pr)
@@ -593,9 +629,6 @@ class LocalForge:
     def failed_ci_logs(self, *, pr: str) -> str:
         return ""
 
-    def check_findings(self, *, pr: str, name: str) -> str:
-        return ""
-
     def merge_gates(self, *, base: str) -> list[dict] | None:
         """`[]` — asked, and nothing gates a merge here (`forge/base.py::merge_gates_of`). `None`
         would say this row cannot tell, and it can: the forge is a directory on this machine."""
@@ -609,6 +642,10 @@ class LocalForge:
 
     def deploy_runs(self, *, workflow: str, branch: str, limit: int = 20) -> list[dict] | None:
         """`[]` — asked, and no run ever happens here: there is no CI on this machine."""
+        return []
+
+    def runs_on(self, *, branch: str, limit: int = 40) -> list[dict] | None:
+        """`[]` — asked, and nothing runs here."""
         return []
 
     def contains(self, *, sha: str, commit: str) -> bool | None:
@@ -638,6 +675,13 @@ class LocalForge:
     def disable_auto_merge(self, *, pr: str) -> None:
         """A no-op: nothing was armed. There is no asynchronous completion here — a merge either
         happened or it raised."""
+
+    def auto_merge_armed(self, *, pr: str):
+        """Never armed (`base.arming_of`): a merge here is made or raises. Open is the row's own
+        state; a pull request this forge does not hold RAISES, as `pr_status` does."""
+        from beeverforge.adapters.forge.base import Arming
+
+        return Arming(armed=False, is_open=self.pr_status(pr=pr) == "open")
 
     # ---- merging, which is a fast-forward and nothing else ----------------------------------
 

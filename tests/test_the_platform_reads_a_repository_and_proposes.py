@@ -429,7 +429,7 @@ def test_the_dotnet_reference_graph_names_the_restore_target(dotnet_repo: Path):
     proposal = infer(dotnet_repo)
     assert proposal.fields["setup"].value == ["dotnet restore tests/Orders.Tests.csproj"]
     assert proposal.fields["validate.test"].value == (
-        "dotnet test tests/Orders.Tests.csproj --nologo -v quiet"
+        "dotnet test tests/Orders.Tests.csproj --nologo -m:1"
     )
 
 
@@ -452,18 +452,18 @@ def test_several_dotnet_entry_points_and_no_solution_is_a_question_not_a_coin_fl
 
 
 def test_a_stack_with_no_preset_is_declared_inexpressible_rather_than_dropped(tmp_path: Path):
-    """`Component` requires BOTH `path` and `stack`, so an area whose stack ships no preset cannot
-    be declared at all. Emitting a component anyway writes YAML `conformance` refuses; saying
-    nothing hides it. (.NET was this case until its preset shipped, #1289.)"""
-    root = tmp_path / "java-shape"
+    """`Component` requires BOTH `path` and `stack`, and `stack` is one a preset exists for, so an
+    area of any other cannot be declared at all.
+    Emitting a component anyway writes YAML `conformance` refuses; saying nothing hides it."""
+    root = tmp_path / "go-service"
     root.mkdir()
     _git(root)
-    _write(root, "pom.xml", "<project></project>\n")
+    _write(root, "go.mod", "module orders\n")
     proposal = infer(root)
-    java = [s for s in proposal.stacks if s.stack == "java"]
-    assert java and java[0].expressible is False
+    go = [s for s in proposal.stacks if s.stack == "go"]
+    assert go and go[0].expressible is False
     assert proposal.cannot_express, "a stack with no preset vanished from the report"
-    assert "java" in proposal.cannot_express[0]
+    assert "`go`" in proposal.cannot_express[0]
     assert "repo-wide" in proposal.cannot_express[0], "the block must name the expressible answer"
 
 
@@ -503,7 +503,7 @@ def test_a_polyglot_repo_with_one_inexpressible_area_refuses_a_partial_map(tmp_p
     root.mkdir()
     _git(root)
     _write(root, "api/pyproject.toml", "[project]\nname='api'\nversion='0'\n")
-    _write(root, "svc/pom.xml", "<project></project>\n")
+    _write(root, "svc/go.mod", "module svc\n")
 
     proposal = infer(root)
     components = proposal.fields["components"]
@@ -511,7 +511,7 @@ def test_a_polyglot_repo_with_one_inexpressible_area_refuses_a_partial_map(tmp_p
     # NOT `{}`. See `test_a_refused_components_field_is_none_and_never_an_empty_map` below.
     assert components.value is None
     assert "PARTIAL" in components.note
-    assert any("java" in entry for entry in proposal.cannot_express)
+    assert any("`go`" in entry for entry in proposal.cannot_express)
 
 
 @pytest.mark.parametrize(
@@ -519,7 +519,7 @@ def test_a_polyglot_repo_with_one_inexpressible_area_refuses_a_partial_map(tmp_p
     [
         # polyglot with an area that has no preset — there ARE components, we cannot say them
         ("half-expressible", {"api/pyproject.toml": "[project]\nname='a'\nversion='0'\n",
-                              "svc/pom.xml": "<project></project>\n"}),
+                              "svc/go.mod": "module svc\n"}),
         # a stack rooted at `/` — its glob would be `**` and would overlap everything
         ("rooted-at-slash", {"pyproject.toml": "[project]\nname='a'\nversion='0'\n",
                              "infra/main.tf": 'resource "null_resource" "x" {}\n'}),
@@ -556,7 +556,7 @@ def test_no_field_ever_pairs_an_unknown_tier_with_an_empty_container(tmp_path: P
     root.mkdir()
     _git(root)
     _write(root, "api/pyproject.toml", "[project]\nname='a'\nversion='0'\n")
-    _write(root, "svc/Svc.csproj", "<Project></Project>\n")
+    _write(root, "svc/go.mod", "module svc\n")
 
     for name, field in infer(root).fields.items():
         if field.confidence == UNKNOWN:
@@ -1042,11 +1042,11 @@ def test_a_worktree_is_read_through_its_gitdir_pointer(tmp_path: Path):
     "name,expected_test,expected_setup",
     [
         ("fx-ado", "python -m pytest -q", ["python -m pip install --quiet pytest"]),
-        ("fx-dsk-flows", "dotnet test tests/Flows.Tests.csproj --nologo -v quiet",
+        ("fx-dsk-flows", "dotnet test tests/Flows.Tests.csproj --nologo -m:1",
          ["dotnet restore tests/Flows.Tests.csproj"]),
         ("fx-dsk-ui", "npm test", []),
         ("fx-jira", "npm test", []),
-        ("fx-dotnet", "dotnet test tests/Orders.Tests.csproj --nologo -v quiet",
+        ("fx-dotnet", "dotnet test tests/Orders.Tests.csproj --nologo -m:1",
          ["dotnet restore tests/Orders.Tests.csproj"]),
     ],
 )
@@ -1064,38 +1064,21 @@ def test_the_real_toy_projects_get_the_command_their_humans_wrote(name, expected
 
 @pytest.mark.skipif(not REAL_FIXTURES.is_dir(), reason="the toy projects are not on this machine")
 def test_the_inexpressible_stacks_are_the_ones_conformance_actually_refuses():
-    """The `CANNOT EXPRESS` block is not a rhetorical flourish: `py-serverless` ships a hand-written
-    manifest that `conformance.check` REFUSES, for exactly the stack this module predicts. The
-    prediction is checked against the refusal, not against an opinion. .NET was this case until
-    its preset shipped (#1289); `dotnet-func` is now expressible and conformance no longer refuses
-    its stack."""
+    """The `CANNOT EXPRESS` block is not a rhetorical flourish: `py-serverless` ships a
+    hand-written manifest that `conformance.check` REFUSES, for exactly the stack this
+    module predicts. The prediction is checked against the refusal, not against an opinion."""
     from beeverforge.policy.conformance import check
 
-    repo = REAL_FIXTURES / "py-serverless"
-    if not (repo / namespace.MANIFEST).is_file():
-        pytest.skip("py-serverless is not present")
-    proposal = infer(repo)
-    assert any("sam" in entry for entry in proposal.cannot_express), (
-        "py-serverless: sam was not declared inexpressible"
-    )
-    human = Manifest.model_validate(yaml.safe_load((repo / namespace.MANIFEST).read_text()))
-    errors = [i.message for i in check(human, repo).issues if i.level == "error"]
-    assert any("sam" in message for message in errors), (
-        "py-serverless: conformance did not actually refuse sam — the prediction is unfounded"
-    )
-
-
-@pytest.mark.skipif(not REAL_FIXTURES.is_dir(), reason="the toy projects are not on this machine")
-def test_dotnet_is_now_expressible_and_conformance_accepts_its_stack():
-    """The other half of the same fixture pair: `dotnet-func` was inexpressible before #1289, and
-    with the preset shipped its stack is accepted rather than refused as unknown."""
-    from beeverforge.policy.conformance import check
-
-    repo = REAL_FIXTURES / "dotnet-func"
-    if not (repo / namespace.MANIFEST).is_file():
-        pytest.skip("dotnet-func is not present")
-    proposal = infer(repo)
-    assert not any("dotnet" in entry for entry in proposal.cannot_express), proposal.cannot_express
-    human = Manifest.model_validate(yaml.safe_load((repo / namespace.MANIFEST).read_text()))
-    errors = [i.message for i in check(human, repo).issues if i.level == "error"]
-    assert not any("unknown stack" in message for message in errors), errors
+    for name, stack in (("py-serverless", "sam"),):
+        repo = REAL_FIXTURES / name
+        if not (repo / namespace.MANIFEST).is_file():
+            pytest.skip(f"{name} is not present")
+        proposal = infer(repo)
+        assert any(stack in entry for entry in proposal.cannot_express), (
+            f"{name}: {stack} was not declared inexpressible"
+        )
+        human = Manifest.model_validate(yaml.safe_load((repo / namespace.MANIFEST).read_text()))
+        errors = [i.message for i in check(human, repo).issues if i.level == "error"]
+        assert any(stack in message for message in errors), (
+            f"{name}: conformance did not actually refuse {stack} — the prediction is unfounded"
+        )

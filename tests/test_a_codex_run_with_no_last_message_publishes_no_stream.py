@@ -165,7 +165,8 @@ def test_a_failed_opencode_gate_repair_quotes_no_stream_in_its_pass_row(repo: Pa
     ticket = Ticket(id="#7", title="add health check", objective="expose /health", repo="o/r",
                     acceptance_criteria=[AcceptanceCriterion(text="GET /health returns 200")])
     runner = spine._runner(repo, spine.FakeTracker(ticket),
-                           Manifest(validate={"test": "test -f gate_ok.txt"}), tmp_path,
+                           Manifest(validate={
+                               "test": spine.of_the_card("test -f gate_ok.txt")}), tmp_path,
                            agent=_SilentOpenCodeRepair())
     runner.run("#7")
     assert runner.forge.opened, "no pull request was opened — this guard is measuring nothing"

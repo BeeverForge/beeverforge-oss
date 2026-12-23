@@ -9,6 +9,8 @@ dragging the product package in behind it.
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -94,6 +96,13 @@ class ProductConfig(BaseModel):
     #: (`product/clock.py`), and "ontem" is only true in somebody's zone: at 22:00 in São Paulo it
     #: is already tomorrow in UTC. Empty → UTC, and the role is told it is UTC.
     timezone: str = ""
+
+    #: WHO ANSWERS A MESSAGE TO THE PRODUCT ROLE (ADR-0061). `classic`: a run of the harness per
+    #: message, read-only, whose text the platform interprets. `session`: one continuing session per
+    #: conversation, whose hands are the factory's tools (`roles/session.py`). Both write the same
+    #: requirements, cards and record of what was said, so going back is this setting and loses
+    #: nothing. A harness that cannot hold a session is refused by name, never answered by less.
+    conversation: Literal["classic", "session"] = "classic"
 
     #: branch the requirements live on
     docs_branch: str = "main"

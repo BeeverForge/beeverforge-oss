@@ -355,6 +355,7 @@ def test_no_host_git_call_in_the_box_bypasses_the_runner(source):
 #: each source checkout's commit through `refresh._head`; and the job-time map reads the commit of
 #: a job's tree, a linked worktree of the cache, through `pipeline._head_commit`).
 CACHE_CALLERS = ("beeverforge/runtime/temporal/activities.py",
+                 "beeverforge/runtime/builders_reach.py",
                  "beeverforge/knowledge/generator.py", "beeverforge/onboarding/history.py",
                  "beeverforge/knowledge/system/refresh.py", "beeverforge/knowledge/pipeline.py")
 

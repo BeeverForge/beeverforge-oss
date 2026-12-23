@@ -406,6 +406,15 @@ _SAID = {
         "merged": "This card waits for {card}, whose change is merged and not delivered yet: the "
                   "deploy its project declares has not been seen green. It starts by itself once "
                   "it is delivered.",
+        "merged_since": "This card waits for {card}, whose change is merged since {at} and not "
+                        "delivered yet: the deploy its project declares has not been seen green. "
+                        "It starts by itself once it is delivered.",
+        "merged_red": "This card waits for {card}, whose change is merged: its deploy did not go "
+                      "green on {at}, and the Tech Lead is looking at it. This card starts "
+                      "by itself once that one is delivered.",
+        "merged_theirs": "This card waits for {card}, whose change is merged: its deploy did not "
+                         "go green on {at}, and the people who run the factory have to look at it. "
+                         "This card starts by itself once that one is delivered.",
         "unread": "This card waits for {card}, and whether that was delivered could not be read "
                   "for a while. {me} is not started until it can be, and it is asked again every "
                   "time the queue is looked at.",
@@ -487,6 +496,15 @@ _SAID = {
         "merged": "Este cartão espera por {card}, cuja mudança já foi integrada e ainda não foi "
                   "entregue: o deploy que o projeto declara ainda não foi visto com sucesso. Ele "
                   "começa sozinho quando ela for entregue.",
+        "merged_since": "Este cartão espera por {card}, cuja mudança foi integrada em {at} e ainda "
+                        "não foi entregue: o deploy que o projeto declara ainda não foi visto "
+                        "com sucesso. Ele começa sozinho quando ela for entregue.",
+        "merged_red": "Este cartão espera por {card}, cuja mudança foi integrada: o deploy dela "
+                      "não ficou verde em {at}, e o Tech Lead está cuidando. Este cartão começa "
+                      "sozinho quando ela for entregue.",
+        "merged_theirs": "Este cartão espera por {card}, cuja mudança foi integrada: o deploy dela "
+                         "não ficou verde em {at}, e quem opera a fábrica tem de olhar. Este "
+                         "cartão começa sozinho quando ela for entregue.",
         "unread": "Este cartão espera por {card}, e há algum tempo não é possível ler se ele foi "
                   "entregue. O {me} não começa enquanto não for possível, e isso é verificado de "
                   "novo a cada leitura da fila.",
@@ -661,7 +679,23 @@ def asked_of_a_person(named: list[tuple[str, str]], *, card: str, language=None)
                                                because=because[:SENTENCE_LIMIT])
 
 
-def said_blocked(verdict, waits_for: str, *, card: str, language=None) -> str:
+def since_when(history) -> tuple[str, str]:
+    """`(which sentence, the moment it names)` for a card merged and not delivered, from its record:
+    since when it is merged, or when its deploy was said not to have gone green and who has it. Two
+    empty words for a record that says neither. The moment and never a count of hours: the sentence
+    is said once, and one that changed every hour would be said every hour."""
+    from beeverforge.lifecycle import reading
+
+    rows = tuple(getattr(history, "rows", ()) or ())
+    if reading.held_by_its_deploy(history):
+        red = next(r for r in reversed(rows) if r.event == "parked")
+        return "merged_red" if reading.with_the_tech_lead(history) else "merged_theirs", red.ts
+    merged = next((r for r in reversed(rows) if r.event == "merged"), None)
+    return ("merged_since", merged.ts) if merged is not None and merged.ts else ("", "")
+
+
+def said_blocked(verdict, waits_for: str, *, card: str, language=None,
+                 since: tuple[str, str] = ("", "")) -> str:
     """The sentence on `card`, held by `waits_for`, a card that is not delivered and not merely open
     (`predecessors.Verdict`): the real reason, and what ends the wait — a delivery, or a person's
     word. It never says the card starts: nothing but those two starts it."""
@@ -673,6 +707,9 @@ def said_blocked(verdict, waits_for: str, *, card: str, language=None) -> str:
         shown = words["a_part"].format(part=_shown(verdict.part), card=first)
     if verdict.kind == predecessors.OPEN:
         return words["waits_part"].format(card=first)
+    if verdict.kind == predecessors.MERGED and since[0]:
+        at = since[1]
+        return words[since[0]].format(card=shown, at=f"{at[:10]} {at[11:16]} UTC")
     return words[verdict.kind].format(card=shown, me=_shown(card),
                                       until=words["until"].format(me=_shown(card), first=first))
 
