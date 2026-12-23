@@ -1526,10 +1526,16 @@ _FILING = {
                           "avisado e resolve."),
         "defect_failed": ("não consegui registrar esse problema agora. Nada foi escrito — o time "
                           "foi avisado e resolve."),
-        "ticket_unplaced": ("abri o cartão, mas ainda não consegui posicioná-lo no quadro — o "
-                            "time foi avisado e posiciona."),
+        "ticket_unplaced": ("abri o cartão, mas ainda não consegui posicioná-lo no quadro — "
+                            "tento de novo de hora em hora."),
         "defect_unplaced": ("registrei o problema, mas ainda não consegui posicionar o cartão no "
-                            "quadro — o time foi avisado e posiciona."),
+                            "quadro — tento de novo de hora em hora."),
+        "ticket_unplaced_by_hand": (
+            "abri o cartão, mas não consegui posicioná-lo no quadro — ele fica fora do quadro até "
+            "alguém o colocar lá."),
+        "defect_unplaced_by_hand": (
+            "registrei o problema, mas não consegui posicionar o cartão no quadro — ele fica fora "
+            "do quadro até alguém o colocar lá."),
         "queue_retried": ("não consegui colocar o {number} na fila agora — ficou anotado, e eu "
                           "tento de novo dentro de uma hora."),
         "queue_refused": ("não consegui colocar o {number} na fila agora. O time foi avisado e "
@@ -1547,10 +1553,16 @@ _FILING = {
                           "been told and will sort it out."),
         "defect_failed": ("I could not register that problem just now. Nothing was written — the "
                           "team has been told and will sort it out."),
-        "ticket_unplaced": ("I opened the card, but could not place it on the board yet — the "
-                            "team has been told and will place it."),
+        "ticket_unplaced": ("I opened the card, but could not place it on the board yet — I try "
+                            "again every hour."),
         "defect_unplaced": ("I registered the problem, but could not place the card on the board "
-                            "yet — the team has been told and will place it."),
+                            "yet — I try again every hour."),
+        "ticket_unplaced_by_hand": (
+            "I opened the card, but could not place it on the board — it stays off the board until "
+            "somebody places it there."),
+        "defect_unplaced_by_hand": (
+            "I registered the problem, but could not place the card on the board — it stays off "
+            "the board until somebody places it there."),
         "queue_retried": ("I could not put {number} in the queue just now — it is noted, and I "
                           "try again within the hour."),
         "queue_refused": ("I could not put {number} in the queue just now. The team has been "
@@ -5656,14 +5668,14 @@ class ProductModule:
             # THE BOARD'S OWN NAME FOR THE KEY (#496) comes back with the answer — the one the
             # door placed it by, and the one the log says, because the person reading it looks
             # for that column on their board, not for the platform's word
-            placed, column = self._filed_through_the_door(str(ref), by=reported_by,
-                                                          tracker=tracker, board=board,
-                                                          owed=owed)
+            placed, column, retried = self._filed_through_the_door(
+                str(ref), by=reported_by, tracker=tracker, board=board, owed=owed,
+                just_filed=True)
             if not placed:
                 log.warning("BEEVERFORGE_PRODUCT_TICKET_NOT_PLACED ref=%s column=%s — the card "
                             "exists but has no column, so the queue cannot see it until a person "
                             "places it", ref, column)
-                detail = said["ticket_unplaced"]
+                detail = said["ticket_unplaced" if retried else "ticket_unplaced_by_hand"]
         return WriteResult(ok=True, ref=str(ref), url=url, detail=detail)
 
     def file_defect(self, *, restated: str, reported_by: str, violates: int | None,
@@ -5757,8 +5769,8 @@ class ProductModule:
         detail = ""
         if key:
             # THE DEFECT'S PROMISE GOES THROUGH THE DOOR WITH ITS FILING (#414)
-            placed, column = self._filed_through_the_door(
-                str(ref), by=reported_by, tracker=tracker, board=board,
+            placed, column, retried = self._filed_through_the_door(
+                str(ref), by=reported_by, tracker=tracker, board=board, just_filed=True,
                 owed=self._track_defect(key, conversation=conversation, requester=requester))
             if not placed:
                 # A `False` FROM THE BOARD IS THE INVISIBLE-CARD STATE, NOT A QUIETER SUCCESS.
@@ -5769,7 +5781,7 @@ class ProductModule:
                             "exists "
                             "but has no column, so the queue cannot see it until a person places "
                             "it", ref, column)
-                detail = said["defect_unplaced"]
+                detail = said["defect_unplaced" if retried else "defect_unplaced_by_hand"]
         if linked:
             self._said_on_the_delivered_cards(tracker, linked, ref, lang)
         return WriteResult(ok=True, ref=str(ref), detail=detail)
@@ -6861,14 +6873,15 @@ class ProductModule:
                 return WriteResult(ok=True, ref=str(ref),
                                    detail=breakdown_said("unplaced_no_ref", language=lang),
                                    manual_verify=verified_by_a_person)
-        placed, column = self._filed_through_the_door(str(ref), by=filing.by, tracker=tracker,
-                                                      board=board)
+        placed, column, retried = self._filed_through_the_door(
+            str(ref), by=filing.by, tracker=tracker, board=board, just_filed=True)
         if board is not None and not placed:
             log.warning("BEEVERFORGE_PRODUCT_CARD_NOT_PLACED ref=%s column=%s — the card exists "
                         "but has no column, so the queue cannot see it until a person places it",
                         ref, column)
             return WriteResult(ok=True, ref=str(ref),
-                               detail=breakdown_said("unplaced", language=lang),
+                               detail=breakdown_said(
+                                   "unplaced" if retried else "unplaced_by_hand", language=lang),
                                manual_verify=verified_by_a_person)
         return WriteResult(ok=True, ref=str(ref), detail=elsewhere,
                            manual_verify=verified_by_a_person)
@@ -6948,7 +6961,8 @@ class ProductModule:
                 return
         elif stands != "":
             return
-        placed, column = self._filed_through_the_door(str(ref), by=by, tracker=tracker, board=board)
+        placed, column, _ = self._filed_through_the_door(str(ref), by=by, tracker=tracker,
+                                                         board=board)
         log.info("BEEVERFORGE_PRODUCT_FOUND_CARD_PLACED ref=%s column=%s placed=%s — a card an "
                  "earlier run of the breakdown wrote and never placed", ref, column, placed)
 
@@ -7021,11 +7035,14 @@ class ProductModule:
                           cause="the board could not say where a card filed now would start")
 
     def _filed_through_the_door(self, ref: str, *, by: str, tracker, board,
-                                owed: dict | None = None) -> tuple[bool, str]:
+                                owed: dict | None = None,
+                                just_filed: bool = False) -> tuple[bool, str, bool]:
         """THE CARD JUST WRITTEN GOES THROUGH ITS DOOR (ADR-0055, #414): `filed` puts it in the
         filing column — by the column's name, the board's own write it always was — and forgets
         the role's snapshot, recorded like every other change of a card. Returns whether it was
-        placed, and the board's own name for the column; `False` is the column-less card no queue
+        placed, the board's own name for the column, and whether the hourly round will place what
+        was not (`just_filed` says the card was written this moment, so it is recorded even while
+        the tracker cannot be read); `False` is the column-less card no queue
         can see (finding 56), which the caller says — naming the column as the board calls it. A
         placement the board refused is a failed effect of a RECORDED transition, so the hourly
         round places it again — "placement is repairable" used to be a comment.
@@ -7054,15 +7071,17 @@ class ProductModule:
                                by=str(by or "") or "the product role",
                                facts={"column": self.FILING_KEY if board is not None else "",
                                       "column_name": column,
+                                      **({"just_filed": True} if just_filed else {}),
                                       **({"owed": owed} if owed else {})},
                                tracker=tracker, board=board, columns={})
         except Exception as exc:  # noqa: BLE001 — the card exists; its placement is repairable
             log.info("card %s filed, and its door could not be gone through (%s)", ref, exc)
-            return False, column
+            return False, column, False
         if moved.refused:
             log.info("card %s filed, and its door refused it: %s", ref, moved.refused)
-            return False, column
-        return board is None or moved.outcome("place").startswith("placed"), column
+            return False, column, False
+        return (board is None or moved.outcome("place").startswith("placed"), column,
+                moved.recorded)
 
     def _in_repository_terms(self, value, home: str = "", *, product_wide: bool = False):
         """`_in_repository_terms(self, …)`, for a caller holding the module."""
@@ -7922,7 +7941,7 @@ class ProductModule:
         out: list[WriteResult] = []
         for number in numbers:
             try:
-                placed, column = self._filed_through_the_door(
+                placed, column, _ = self._filed_through_the_door(
                     f"#{number}", by=actor, tracker=tracker, board=board)
                 out.append(WriteResult(ok=placed, ref=f"#{number}", detail="" if placed else
                                        board_move_said("order_failed", language=lang, ref=number)))

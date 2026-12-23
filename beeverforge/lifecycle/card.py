@@ -140,7 +140,7 @@ def transition(project, card: str, event: CardEvent, *, by: str, why: str = "",
     Never raises: a refusal is a `Transition` with `refused`, and a port that failed is an outcome
     the sweep converges."""
     from beeverforge.contracts.refs import canonical_ref
-    from beeverforge.lifecycle.ports import Ports
+    from beeverforge.lifecycle.ports import Ports, Seen
     from beeverforge.product.voice import card_note, card_raced, card_refused
 
     card = canonical_ref(card)
@@ -178,6 +178,11 @@ def transition(project, card: str, event: CardEvent, *, by: str, why: str = "",
             card = seen.ref
             first_id = event_id
             continue
+        if seen.unread and event is CardEvent.FILED and (facts or {}).get("just_filed"):
+            # A CARD WRITTEN A MOMENT AGO IS OPEN AND ON NO COLUMN, whatever a tracker that does
+            # not answer would say: recorded all the same, so that a placement the forge refuses
+            # now is one the hourly round makes again (#951)
+            seen = Seen(state=None)
         if seen.cannot_tell:
             return Transition(card=card, event=event, refused=seen.cannot_tell,
                               unread=seen.unread)

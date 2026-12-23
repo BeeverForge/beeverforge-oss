@@ -4284,15 +4284,20 @@ _BREAKDOWN_SAID = {
         "en": ("I could not record “{title}” just now. The team has been told and will sort it "
                "out.")},
     "unplaced": {
-        "pt-BR": ("criado, mas o quadro recusou a colocação — o cartão está sem coluna e o time "
-                  "foi avisado."),
-        "en": ("created, but the board refused to place it — the card has no column and the team "
-               "has been told.")},
+        "pt-BR": ("criado, mas o quadro recusou a colocação — o cartão está sem coluna, e tento "
+                  "de novo de hora em hora."),
+        "en": ("created, but the board refused to place it — the card has no column, and it is "
+               "tried again every hour.")},
+    "unplaced_by_hand": {
+        "pt-BR": ("criado, mas o quadro recusou a colocação — o cartão fica sem coluna até alguém "
+                  "o colocar lá."),
+        "en": ("created, but the board refused to place it — the card has no column until "
+               "somebody places it there.")},
     "unplaced_no_ref": {
-        "pt-BR": ("criado, mas o quadro não aceitou a colocação — o cartão está sem coluna e o "
-                  "time foi avisado."),
-        "en": ("created, but the board did not take the placement — the card has no column and "
-               "the team has been told.")},
+        "pt-BR": ("criado, mas o quadro não aceitou a colocação — o cartão fica sem coluna até "
+                  "alguém o colocar lá."),
+        "en": ("created, but the board did not take the placement — the card has no column until "
+               "somebody places it there.")},
     # NO "REPOSITORY" IN THE ENGLISH: it is delivery vocabulary the sanitiser hides, and this is
     # said under a card that WAS filed — swapped for "I couldn't record that", it would be a lie
     "outside_sources": {
