@@ -11122,7 +11122,7 @@ async def _card_comment(*, project: str, issue: str, message: str, by: Actor) ->
 
 
 async def _product_file_ticket(*, project: str, title: str, by: Actor, body: str = "",
-                               yes: object = False) -> Outcome:
+                               yes: object = False, labels: object = None) -> Outcome:
     """Open a card as the person described it — no requirement behind it, nothing started."""
     import asyncio
 
@@ -11135,9 +11135,27 @@ async def _product_file_ticket(*, project: str, title: str, by: Actor, body: str
     if not _said_yes(yes):
         return refused(INVALID, "nothing was opened: this puts a card on the client's board and "
                                 "needs `yes`.")
+    from beeverforge.product import cards
+
+    wanted: list[str] = []
+    if labels:
+        tickets, error = await asyncio.to_thread(module._read_board, whole=True)
+        try:
+            wanted, strange = cards.spelled_labels(proj, tickets, labels)
+        except ValueError:
+            return refused(INVALID, "nothing was opened: `labels` is a list of label names.")
+        if strange:
+            used = ", ".join(cards.labels_in_use(proj, tickets)) or "none"
+            return refused(INVALID, f"nothing was opened: the board does not use the labels "
+                                    f"{', '.join(strange)}{' (it could not be read)' * bool(error)}"
+                                    f". It uses: {used}.")
     result = await asyncio.to_thread(
         lambda: module.file_ticket(title=name, described=(body or "").strip(),
                                    reported_by=by.id))
+    if wanted and result.ok and not result.existed:
+        lost = await asyncio.to_thread(cards.label_card, module._tracker(), result.ref, wanted)
+        if lost:
+            result.detail = f"{result.detail} Labels not written: {', '.join(lost)}.".strip()
     return _write_outcome(result, did="opened the card", project=proj.name)
 
 
@@ -17427,7 +17445,7 @@ CATALOG: dict[str, ActionSpec] = {
             run=_product_file_ticket,
             refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "title"),
-            optional=("body", "yes"),
+            optional=("body", "yes", "labels"),
         ),
         ActionSpec(
             name="product_queue",

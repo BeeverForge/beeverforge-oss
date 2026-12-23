@@ -35,6 +35,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from beeverforge.contracts.criteria import without_headings
+from beeverforge.contracts.labels import label_key
 from beeverforge.contracts.ticket import PRODUCT_OWNER
 from beeverforge.contracts.waiting import as_titled
 from beeverforge.observability.limits import cut
@@ -1002,6 +1003,8 @@ def checked_cards(project, module, cards: list, requirement, *,
             out_of_scope=card.get("out_of_scope") or [], target_repo=card.get("repository") or "",
             cites=requirement.number or None, builds_on=card.get("builds_on") or [],
             depends_on=card.get("waits_for") or [], completes=str(card.get("completes") or ""))
+        labels, strange = checks.spelled_labels(project, rows, card.get("labels"))
+        draft = draft.model_copy(update={"labels": labels})
         # AS IT WILL BE WRITTEN, proofs included: a card with no requirement behind it was judged on
         # its sections alone, so each of its criteria "named no proof" and none could be written
         body = (module._issue_body(draft, requirement, tracker) if requirement.number
@@ -1024,6 +1027,13 @@ def checked_cards(project, module, cards: list, requirement, *,
         if bad:
             refuses.append(f"builds_on {bad}: a card can only build on one listed before it "
                            f"(1 is the first)")
+        ranked = [str(x) for x in getattr(project, "pickup_priority", None) or []]
+        if strange:
+            used = ", ".join(checks.labels_in_use(project, rows)) or "none"
+            refuses.append(f"`labels` {strange}: the board does not use them. It uses: {used}")
+        elif ranked and not {label_key(x) for x in ranked} & {label_key(x) for x in labels}:
+            refuses.append(f"`labels`: this project ranks its work by label, so give one of "
+                           f"{', '.join(ranked)}")
         unknown = [w for w in draft.depends_on if str(w).lstrip("#") not in states]
         if unknown:
             refuses.append(f"waits_for {unknown}: no such card on the board")
@@ -1110,6 +1120,7 @@ class OneCard:
     after: tuple[str, ...] = ()
     #: what the pen answered for it (`WriteResult`), whole; None for one it was never handed
     made: object = None
+    labels: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1185,8 +1196,16 @@ def file_cards(project, module, drafts: list, requirement, *, by: str, requester
             done.append(OneCard(draft.title, why=why, made=made))
             continue
         results.append(made)
+        labelled: tuple[str, ...] = ()
+        if draft.labels and not made.existed:
+            from beeverforge.product.cards import label_card
+
+            lost = label_card(tracker, made.ref, draft.labels)
+            labelled = tuple(x for x in draft.labels if x not in lost)
+            if lost:
+                unsaid.append(f"{_ref(made.ref)}: the labels {', '.join(lost)}")
         done.append(OneCard(draft.title, on=_ref(made.ref), ok=True, existed=bool(made.existed),
-                            after=base, made=made))
+                            after=base, made=made, labels=labelled))
     if of_it and results:
         try:
             module._open_delivery(requirement, results, by=by, tracker=tracker,
@@ -1215,6 +1234,7 @@ def _what_was_filed(filed: Filed, asked: int, fault: bool, requirement,
             continue
         lines.append(f"- {one.on} {one.title}"
                      + (f" (after {', '.join(one.after)})" if one.after else "")
+                     + (f" [{', '.join(one.labels)}]" if one.labels else "")
                      + (" (it was already on the board)" if one.existed else ""))
         acts.append(Act(act, one.on, not one.existed, f"{one.on} “{one.title}” "
                         + ("was already on the board." if one.existed else "was written."),
@@ -1784,6 +1804,9 @@ CARD = arguments({
     "waits_for": said(TEXTS, "cards already on the board that must be delivered first, e.g. #12"),
     "completes": said(TEXT, "when this card is a part the requirement is listed as still missing "
                             "(`look` `do: requirement`): the title of that part, copied"),
+    "labels": said(TEXTS, "labels the board already uses: its type, and, where the project ranks "
+                          "its work by labels, one of those. A label it does not use is refused, "
+                          "and the refusal lists them"),
 }, ["title", "objective", "criteria"])
 
 

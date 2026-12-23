@@ -872,6 +872,8 @@ class IssueDraft(BaseModel):
     #: board wait on that title, and a front filed under a better one gave them nothing to wait for.
     #: Verified against the titles listed before it is honoured (`module.file_issues`).
     completes: str = ""
+    #: the labels the card is filed with, each one the board already uses (#946)
+    labels: list[str] = Field(default_factory=list)
 
     #: THE FRONTS OF THIS SAME BREAKDOWN THIS ONE NEEDS TO EXIST FIRST, by their position in the
     #: list (1 = the first) — `[]` when it stands alone (#576).
