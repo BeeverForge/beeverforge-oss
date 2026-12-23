@@ -4258,6 +4258,7 @@ async def ready_to_start(inp: ReadyInput) -> list[str]:
         answer = await _heartbeat_while(
             lambda issue=issue: ready.before_the_lane(project, issue),
             f"ready {inp.project}#{issue}")
+        ready.the_door_answered(inp.project, issue, answer.ok)
         if answer.ok:
             # THE CHECK TOOK ITS TIME, and a person may have changed their mind in it: a card taken
             # out of the queue meanwhile is not started because a scan minutes ago saw it there
@@ -8625,6 +8626,7 @@ async def scan_todo(inp: ScanInput) -> list[str]:
     if priority:
         admitted = _in_pickup_order(open_refs, admitted, labels_of, read, priority)
     admitted = _the_answered_first(inp.project, admitted)
+    admitted = ready.the_turned_away_last(inp.project, admitted)
     admitted = await _within_the_projects_lane(inp.project, admitted, beside=beside,
                                                depends=depends, record_waits=record_waits)
     return await _no_more_than_the_floor_has_free(admitted)
