@@ -1068,8 +1068,9 @@ again, it finds the product it started rather than refusing it.
 - **Created.** On one machine `product start` creates it, as `project init` does there: it is a
   directory the installation owns, seeded with `.beeverforge/product.yaml` naming the product and
   `sources: []`. On a hosted forge it is your organisation's to create — the portal, your
-  provisioning process — and then started on; the core never creates a repository in an
-  organisation from a name it was handed, and never a placeholder code repository at all.
+  provisioning process — and then started on; `product start` never creates a repository in an
+  organisation from a name it was handed. The product's first CODE repository is created by
+  `product first-source --create`, below.
 - **Reused.** A context repository that already exists — written before the factory, with its own
   structure — is started on as it is, and nothing in it is replaced. When it does not declare the
   product yet, `product start` says so, and `beeverforge product init myapp --write` proposes the
@@ -1107,7 +1108,32 @@ registry — in that order, so a refusal comes before anything is pushed and an 
 finished by running it again. A scaffold that already listed it is found, not written twice. A
 context that lists **other** repositories and not this one is refused, with nothing written: a
 repository joins a product that has sources by its context listing it, so list it there first
-(or start the product on a context of its own). Breaking a requirement into cards then needs no other step, and every
+(or start the product on a context of its own).
+
+When the code repository does **not** exist yet, `--create --dry-run` returns the plan — which
+repository, where, and from what — and makes nothing; `--create --yes` makes it in the product's
+forge organisation — empty, or from the template named with `--template` — and carries the
+person's yes, as `--create-context` does for the context. Without `--yes` the creation is refused
+with the plan and nothing is made:
+
+```bash
+beeverforge product first-source myapp myapp --create --dry-run
+beeverforge product first-source myapp myapp --create --yes
+beeverforge product first-source myapp myapp --create --yes --template acme/service-template
+```
+
+What the repository is to hold — its language, framework and build — is read from a document in
+the product's context when one says so, and is shown in the plan the dry run returns (`data.plan`;
+`data.holds` names each value and where it came from). Nothing is guessed: with no such document
+the person names them with `--language`, `--framework` and `--build`. Onboarding then runs on the
+new repository — its manifest, its box proof on this deployment, its module map — and the
+`context` is left as it is. **Breaking a requirement into cards waits until its box is proven**,
+and until then the product owner is told which onboarding step is missing (the manifest or the box
+proof). A second run finds the repository and says so without creating it twice; a credential that
+cannot create a repository in that organisation is refused by name. Both this and `product start`
+are action rows (`product_start`, `product_first_source`), the same on `POST /api/act/{name}`.
+
+Breaking a requirement into cards then needs no other step, and every
 acceptance files its own. The answer names the requirements accepted while the product waited;
 each is one `beeverforge product break-down myapp <number> --yes` away, asked by its product
 owner. A board is attached as for any project (`beeverforge project init myapp`).

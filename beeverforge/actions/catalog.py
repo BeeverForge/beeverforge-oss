@@ -7493,6 +7493,11 @@ async def _product_accept(*, project: str, number: str, by: Actor,
 
     if before_its_code(proj):
         return _with_the_breakdown_waiting(accepted, project=proj, number=num)
+    from beeverforge.product.before_code import onboarding_missing_step
+
+    if await asyncio.to_thread(onboarding_missing_step, proj):
+        return await asyncio.to_thread(
+            _with_the_breakdown_waiting, accepted, project=proj, number=num)
     return await _with_the_work_filed(accepted, project=proj.name, number=num, by=by, proj=proj)
 
 
@@ -7555,12 +7560,37 @@ async def _product_start(*, project: str, docs_repo: str, by: Actor, provider: o
                 why=got.why, active=got.active, reason=got.reason, link=got.link)
 
 
+def _the_creation_plan_said(got) -> str:
+    """The plan a dry run, or a creation refused for its missing yes, shows: which repository,
+    where, and from what."""
+    if got.plan.get("existing"):
+        return (f"{got.project}'s code repository already exists: {got.plan.get('repository')} "
+                f"({got.plan.get('where')})")
+    holds = dict(got.plan.get("holds") or {})
+    shape = (f"from the template {got.template}" if got.template else "empty")
+    return (f"Plan: create {got.plan.get('repository')} at {got.plan.get('where')} {shape}, "
+            f"holding language: {holds.get('language')}, framework: {holds.get('framework')}, "
+            f"build: {holds.get('build')}")
+
+
 async def _product_first_source(*, project: str, repo_path: str, by: Actor,
                                 token_env: object = "", board_owner: object = "",
-                                board_number: object = "") -> Outcome:
-    """Give a product that started before its code its code repository (#992): the first entry of
-    `sources:` in its context, then the registry's `repo_path` and axes — and the breakdown needs no
-    other step. `product.before_code.first_source` says why in that order.
+                                board_number: object = "", create: object = False,
+                                template: object = "", language: object = "",
+                                framework: object = "", build: object = "",
+                                dry_run: object = False, yes: object = False) -> Outcome:
+    """Give a product that started before its code its code repository (#992, #260): the first
+    entry of `sources:` in its context, then the registry's `repo_path` and axes — and the
+    breakdown needs no other step.
+
+    WITH `create` AND `dry_run` IT RETURNS THE PLAN — which repository, where, and from what
+    (template or empty, and what it is to hold) — and creates nothing. WITH `create` AND `yes` IT
+    MAKES THE REPOSITORY WHEN IT DOES NOT EXIST, in the product's forge organisation, empty or
+    from the `template` the person named; what the repository is to hold (language, framework,
+    build) comes from a document in the product's context or from the person, never guessed.
+    Without `yes`, creation is refused with the plan and nothing is made. Onboarding then runs on
+    the repository (`skip_context`: its context already exists), and the breakdown waits until
+    its box is proven. A second run finds the repository and says so.
 
     THE REQUIREMENTS THAT WAITED ARE NAMED, not broken down here: a breakdown is the product
     owner's to ask for (ADR-0057 D3, `product-owner`), and this act is the operator's. Each one is
@@ -7572,37 +7602,147 @@ async def _product_first_source(*, project: str, repo_path: str, by: Actor,
     found, bad = _project(project)
     if bad:
         return bad
+    making = _said_yes(create)
+    planning = _said_yes(dry_run)
+    consented = _said_yes(yes)
+    if planning and not making:
+        return refused(INVALID, "`dry_run` shows the plan of a creation — pass `create` with it. "
+                                "Nothing was done", project=found.name)
     try:
-        got = await asyncio.to_thread(
-            before_code.first_source, found.name, repo_path, token_env=str(token_env or ""),
-            board_owner=str(board_owner or ""), board_number=str(board_number or ""))
+        if making and (planning or not consented):
+            got = await asyncio.to_thread(
+                before_code.plan_first_source, found.name, repo_path,
+                template=str(template or ""), language=str(language or ""),
+                framework=str(framework or ""), build=str(build or ""))
+            if not got.found:
+                said = _the_creation_plan_said(got)
+                shown = {"project": got.project, "repo_path": got.repo_path, "entry": got.entry,
+                         "docs_repo": got.docs_repo, "listed_now": False, "waiting": [],
+                         "created": False, "found": False, "template": got.template,
+                         "holds": dict(got.holds), "hold_sources": dict(got.hold_sources),
+                         "plan": dict(got.plan), "dry_run": True, "onboarding": {}}
+                if planning:
+                    return done(f"{said} — a dry run: nothing was created; run it again with "
+                                f"`yes` to create it", onboarding_ok=True, **shown)
+                return refused(INVALID,
+                               f"{said} — nothing was created: creating {found.name}'s code "
+                               f"repository in its forge's organisation is consequential and needs "
+                               f"`yes`. Run it again with `yes` to create it.",
+                               needs="yes", onboarding_ok=False, **shown)
+            if planning:
+                return done(f"{_the_creation_plan_said(got)} — a dry run: nothing was created",
+                            project=got.project, repo_path=got.repo_path, entry=got.entry,
+                            docs_repo=got.docs_repo, listed_now=False, waiting=[],
+                            created=False, found=True, template="", holds={},
+                            hold_sources={}, plan=dict(got.plan), dry_run=True, onboarding={},
+                            onboarding_ok=True)
+            # FOUND ALREADY, AND NO `yes`: only say so. Onboarding opens pull requests and runs
+            # agent passes, so it is started by a call that carries the person's yes
+            said = _the_creation_plan_said(got)
+            shown = {"project": got.project, "repo_path": got.repo_path, "entry": got.entry,
+                     "docs_repo": got.docs_repo, "listed_now": False,
+                     "waiting": list(got.waiting), "created": False, "found": True,
+                     "template": "", "holds": {}, "hold_sources": {}, "plan": dict(got.plan),
+                     "onboarding": {}}
+            from beeverforge.registry import ProjectRegistry
+
+            current = await asyncio.to_thread(lambda: ProjectRegistry().get(found.name))
+            step = await asyncio.to_thread(before_code.onboarding_missing_step, current)
+            if step:
+                return refused(INVALID,
+                               f"{said}. Its onboarding is not finished (missing: {step}), and "
+                               f"nothing was started: onboarding opens pull requests and needs "
+                               f"`yes`. Run it again with `yes` to onboard it.",
+                               needs="yes", step=step, onboarding_ok=False, **shown)
+            return done(f"{said}. Nothing was done", onboarding_ok=True, **shown)
+        elif making:
+            got = await asyncio.to_thread(
+                before_code.create_first_source, found.name, repo_path,
+                token_env=str(token_env or ""), board_owner=str(board_owner or ""),
+                board_number=str(board_number or ""), template=str(template or ""),
+                language=str(language or ""), framework=str(framework or ""),
+                build=str(build or ""))
+        else:
+            got = await asyncio.to_thread(
+                before_code.first_source, found.name, repo_path, token_env=str(token_env or ""),
+                board_owner=str(board_owner or ""), board_number=str(board_number or ""))
     except before_code.Refused as exc:
         return _refused_before_code(exc)
-    listed = ("listed in `sources:` of" if got.listed_now else "already listed in `sources:` of")
-    said = (f"{got.project}'s first source is {got.entry}: {listed} {got.docs_repo}, and recorded "
-            f"as its code repository ({got.repo_path}). Breaking a requirement into cards needs "
-            "no other step now, and every acceptance files its own.")
+    if making:
+        if got.created:
+            said = (f"{got.project}'s code repository was created: {got.entry} ({got.repo_path}) "
+                    f"in its forge's organisation")
+        elif got.found:
+            said = (f"{got.project}'s code repository was found already there: {got.entry} "
+                    f"({got.repo_path})")
+        else:
+            said = f"{got.project}'s code repository is {got.entry} ({got.repo_path})"
+        if not got.plan.get("existing"):
+            holds = dict(got.plan.get("holds") or {})
+            what = (f"holding language: {holds.get('language')}, framework: "
+                    f"{holds.get('framework')}, build: {holds.get('build')}")
+            if got.found and got.template:
+                said += (f". The template {got.template} was NOT applied: the repository already "
+                         f"existed. It was to be {what}")
+            else:
+                shape = (f"from the template {got.template}" if got.template else "empty")
+                said += f". Plan: {shape}, {what}"
+        listed = ("listed in `sources:` of" if got.listed_now
+                  else "already listed in `sources:` of")
+        said += f"; {listed} {got.docs_repo} and recorded as its code repository"
+    else:
+        listed = ("listed in `sources:` of" if got.listed_now
+                  else "already listed in `sources:` of")
+        said = (f"{got.project}'s first source is {got.entry}: {listed} {got.docs_repo}, and "
+                f"recorded as its code repository ({got.repo_path}). Breaking a requirement into "
+                "cards needs no other step now, and every acceptance files its own.")
+    onboarding_data: dict = {}
+    if making:
+        from beeverforge.registry import ProjectRegistry
+
+        current = await asyncio.to_thread(lambda: ProjectRegistry().get(found.name))
+        step = await asyncio.to_thread(before_code.onboarding_missing_step, current)
+        if step:
+            onboard_out = await _onboard(project=found.name, by=by, skip_context=True)
+            onboarding_data = dict(onboard_out.data)
+            if onboard_out.ok and onboard_out.data.get("ok") is not False:
+                said += f". Onboarding: {onboard_out.message}"
+            else:
+                return refused(
+                    FAILED, f"{said}. Onboarding did not finish: {onboard_out.message}",
+                    project=got.project, repo_path=got.repo_path, entry=got.entry,
+                    docs_repo=got.docs_repo, listed_now=got.listed_now,
+                    waiting=list(got.waiting), created=got.created, found=got.found,
+                    template=got.template, holds=dict(got.holds),
+                    hold_sources=dict(got.hold_sources), plan=dict(got.plan),
+                    step=step, onboarding=onboarding_data, onboarding_ok=False)
+        elif getattr(getattr(current, "product", None), "awaiting_box_proof", False):
+            said += ". Its box is already proven, so onboarding needs nothing more"
     if got.waiting:
         numbers = ", ".join(str(n) for n in got.waiting)
         said += (f" Accepted while it waited: {numbers} — ask for each to be broken down "
                  f"(`beeverforge product break-down {got.project} <number> --yes`).")
     return done(said, project=got.project, repo_path=got.repo_path, entry=got.entry,
-                docs_repo=got.docs_repo, listed_now=got.listed_now, waiting=list(got.waiting))
+                docs_repo=got.docs_repo, listed_now=got.listed_now, waiting=list(got.waiting),
+                created=got.created, found=got.found, template=got.template,
+                holds=dict(got.holds), hold_sources=dict(got.hold_sources),
+                plan=dict(got.plan), onboarding=onboarding_data, onboarding_ok=True)
 
 
 def _with_the_breakdown_waiting(accepted: Outcome, *, project, number: int) -> Outcome:
-    """The acceptance on a product that started before its code (#992): the promise is recorded
-    and its breakdown waits for the code repository its cards would be worked in.
+    """The acceptance on a product that started before its code (#992), or whose created code
+    repository has not had its box proven by onboarding yet (#260): the promise is recorded and
+    its breakdown waits, saying what is missing.
 
     NO ENGINE IS CONNECTED TO, as for a reading of the code (#182): a breakdown that could file
     nothing is not started, and the sentence is the product's own, in the project's language —
-    the one every door into a breakdown says (`voice.breakdown_waits_for_code`). `filed` is in the
+    the one every door into a breakdown says (`before_code.breakdown_wait`). `filed` is in the
     data, empty, and `waits_for_code` is true, so a surface asks one key on every acceptance."""
-    from beeverforge.product.voice import breakdown_waits_for_code
+    from beeverforge.product.before_code import breakdown_wait
 
     data = {**accepted.data, "project": getattr(project, "name", ""), "number": number,
             "filed": [], "nothing_to_build": False, "waits_for_code": True}
-    said = breakdown_waits_for_code(number=number, language=getattr(project, "language", None))
+    said = breakdown_wait(project, number, getattr(project, "language", None))
     return done(f"{accepted.message} {said}", **data)
 
 
@@ -7935,6 +8075,11 @@ async def _product_break_down(*, project: str, number: str, by: Actor,
     via = getattr(by, "via", "") or "api"
     if not await asyncio.to_thread(lambda: may_act(proj, by.id, via=via)):
         return refused(DENIED, unauthorized_message(proj), project=proj.name, number=num)
+    from beeverforge.product.before_code import breakdown_wait
+
+    waiting = await asyncio.to_thread(breakdown_wait, proj, num, getattr(proj, "language", None))
+    if waiting:
+        return refused(CONFLICT, waiting, project=proj.name, number=num)
     ctx = await asyncio.to_thread(module.context)
     if not ctx.available:
         return refused(UNAVAILABLE, ctx.reason or "the product corpus could not be read.",
@@ -16675,22 +16820,42 @@ CATALOG: dict[str, ActionSpec] = {
         ActionSpec(
             name="product_first_source",
             summary="give a product that started before its code its code repository — the "
-                    "first entry of `sources:` and the registry's, so the breakdown starts",
+                    "first entry of `sources:` and the registry's, creating it when `create` "
+                    "asks and onboarding it, so the breakdown starts once its box is proven",
             run=_product_first_source,
-            refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE),
+            refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "repo_path"),
-            optional=("token_env", "board_owner", "board_number"),
+            optional=("token_env", "board_owner", "board_number", "create", "template",
+                      "language", "framework", "build", "dry_run", "yes"),
             needs_code=False,
             # IT GIVES A PROJECT ITS CODE REPOSITORY in the registry — the installation's (#741),
             # written through `product/before_code.py` like the start above
             installation=True,
             params={
-                "repo_path": "the code repository: its clone URL, or a path on this machine",
+                "repo_path": "the code repository: its clone URL, a path on this machine, or the "
+                             "name to create when `create` is true",
                 "token_env": "the name of the environment variable holding this project's "
                              "credential, when it is not the one its context is read with",
                 "board_owner": "who owns its board on the tracker, when the tracker's boards "
                                "have an owner",
                 "board_number": "its board's number, when the tracker numbers its boards",
+                "create": "`true` to create the code repository in the product's forge "
+                          "organisation when it does not exist — consequential: with `dry_run` "
+                          "the plan is returned and nothing is made; creating it needs `yes`; it "
+                          "is empty or from `template`, and onboarding then runs on it",
+                "template": "the repository template to create it from (`owner/name`), when it "
+                            "is not empty",
+                "language": "the programming language the repository is to hold, when no document "
+                            "in the product's context says so",
+                "framework": "the framework the repository is to hold, when no document in the "
+                             "product's context says so",
+                "build": "how the repository builds, when no document in the product's context "
+                         "says so",
+                "dry_run": "`true` with `create` to return the plan of the repository that would "
+                           "be created — which repository, where, and from what — and make "
+                           "nothing",
+                "yes": "`true` to create the repository `create` asks for; without it a creation "
+                       "is refused with the plan and nothing is made",
             },
         ),
         ActionSpec(
