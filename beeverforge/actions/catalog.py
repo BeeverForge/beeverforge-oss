@@ -2338,7 +2338,8 @@ def _four_eyes_refused(project, issue: str, by: Actor) -> Outcome | None:
             DENIED,
             f"four eyes are required on production, and #{ref} has no recorded requester the "
             f"platform can compare (it was opened by hand, before the record existed, or by "
-            f"somebody who was not signed in) — nothing was released. Another approver would be refused too: only whoever operates this "
+            f"somebody who was not signed in) — nothing was released. Another approver would be "
+            f"refused too: only whoever operates this "
             f"deployment can release it, by setting {FOUR_EYES_ENV} off (tell the operator).",
             reason=REQUESTER_UNKNOWN)
     # BOTH SIDES READ BY THE SAME RULE: the record keeps the id with a mention's marks taken off
