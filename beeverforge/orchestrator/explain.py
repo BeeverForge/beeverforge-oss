@@ -110,6 +110,7 @@ SAY: dict[str, dict[str, str]] = {
     "profile.project": {"en": "the project's own", "pt-BR": "do próprio projeto"},
     "profile.shipped": {"en": "shipped with the package", "pt-BR": "vem com o pacote"},
     "operator": {"en": "operator", "pt-BR": "operador"},
+    "gate_overlay": {"en": "gate overlay", "pt-BR": "camada de gates"},
     "intro": {
         "en": "What a planner or executor pass is handed, in order (the card is each ticket's "
               "own):",
@@ -315,12 +316,22 @@ def _profile(manifest, checkout: Path, language: str):
 
 
 def _header(profile, checkout: Path, language: str) -> list[str]:
-    """The profile the project declares — its chain, and where each link was read — and the
-    operator's directory when one is set."""
+    """The profile the project declares — its chain, and where each link was read — the
+    operator's directory and the gate overlay when either is set."""
     from beeverforge.orchestrator import operator_guidelines
+    from beeverforge.policy import gate_overlay
     from beeverforge.policy.profiles import FRAMEWORK_PROFILES_DIR, _locate
 
+    overlay_state = gate_overlay.doctor_state()
+    if overlay_state.status == "refused":
+        raise Refused(overlay_state.message)
+    overlay_line = ""
+    if overlay_state.status == "applied" and overlay_state.overlay is not None:
+        stamp = overlay_state.overlay.stamp
+        overlay_line = f"{gate_overlay.ENV_VAR}={stamp.describe()}"
     labels = [_say(SAY, "profile", language), _say(SAY, "operator", language)]
+    if overlay_line:
+        labels.append(_say(SAY, "gate_overlay", language))
     width = max(len(label) for label in labels)
     if profile is None:
         lines = [f"  {labels[0].ljust(width)}  {_say(SAY, 'profile.none', language)}"]
@@ -340,6 +351,8 @@ def _header(profile, checkout: Path, language: str) -> list[str]:
     directory = operator_guidelines.configured_dir()
     if directory is not None:
         lines.append(f"  {labels[1].ljust(width)}  {operator_guidelines.ENV_VAR}={directory}")
+    if overlay_line:
+        lines.append(f"  {labels[2].ljust(width)}  {overlay_line}")
     return lines
 
 
