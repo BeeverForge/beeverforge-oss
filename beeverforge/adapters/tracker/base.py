@@ -363,13 +363,17 @@ class WorkItem(BaseModel):
     #: Absent while the item is open — and absent too on a tracker that does not record it.
     closed_at: str | None = None
     closing_reason: ClosingReason | None = None
+    #: The release, milestone or version the tracker plans the item for, in its own spelling
+    #: (#984) — GitHub's milestone title, Jira's first fix version, Azure Boards' iteration path.
+    #: Absent on a tracker that keeps none (the file board) and folded to `None` when blank.
+    release: str | None = None
     #: The provider's own last-modified stamp: the reader's watermark, handed back as
     #: `updated_since` and never published — an update that changed nothing above (a comment) is
     #: not a change in the item's history.
     updated_at: str = ""
 
     @field_validator("type", "parent", "column", "opened_at", "closed_at", "closing_reason",
-                     mode="before")
+                     "release", mode="before")
     @classmethod
     def _blank_is_absent(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():

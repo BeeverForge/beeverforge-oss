@@ -62,7 +62,7 @@ def test_the_ready_card_behind_it_starts_at_the_next_look(world, poll, monkeypat
     assert door._column(world, first) == door._column(world, second), "and leaves it in the queue"
     assert poll() == ([second], [second]), "the one behind it is offered, and starts"
 
-    now[0] += ready.TURNED_AWAY_S + 1
+    now[0] += 30 * 60 + 1     # the half hour the release note promises
     assert poll()[0] == [first], "half an hour later it is asked again, at its own place"
 
 

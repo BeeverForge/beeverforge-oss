@@ -31,6 +31,18 @@ from beeverforge.contracts.state import RiskLevel
 _STRICT = ConfigDict(extra="forbid")
 _STRICT_BY_NAME = ConfigDict(populate_by_name=True, extra="forbid")
 
+DEPLOYMENT_ROLE_PREFIX = "deployment."
+
+
+def _refuse_deployment_roles(value: dict[str, object]) -> dict[str, object]:
+    reserved = sorted(str(k) for k in value if str(k).startswith(DEPLOYMENT_ROLE_PREFIX))
+    if reserved:
+        raise ValueError(
+            f"validate role(s) {', '.join(reserved)} start with `{DEPLOYMENT_ROLE_PREFIX}`, which "
+            "is reserved for gates the deployment's gate overlay adds; declare a role of your own "
+            "under `validate:` instead")
+    return value
+
 
 class DocRoles(BaseModel):
     """Docs are addressed by *role*, not by location (ADR-0001 D-9).
@@ -96,6 +108,11 @@ class Component(BaseModel):
     guidelines: list[str] = Field(default_factory=list)
     docs: ComponentDocs = Field(default_factory=ComponentDocs)
     risk: RiskLevel = RiskLevel.NORMAL
+
+    @field_validator("validation")
+    @classmethod
+    def _no_deployment_role(cls, value: dict[str, object]) -> dict[str, object]:
+        return _refuse_deployment_roles(value)
 
 
 class Environment(BaseModel):
@@ -497,6 +514,11 @@ class Manifest(BaseModel):
     # (`onboarding/forge_steps.py`). `box prove` names every other step no gate runs. Absent, a
     # project is told, and nothing of it changes.
     forge_only: list[ForgeOnlyStep] = Field(default_factory=list)
+
+    @field_validator("validation")
+    @classmethod
+    def _no_deployment_role(cls, value: dict[str, object]) -> dict[str, object]:
+        return _refuse_deployment_roles(value)
 
     docs: DocRoles = Field(default_factory=DocRoles)
     components: dict[str, Component] = Field(default_factory=dict)
