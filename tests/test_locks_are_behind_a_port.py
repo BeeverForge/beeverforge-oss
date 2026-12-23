@@ -230,12 +230,13 @@ def test_the_file_kind_holds_on_one_host_only(tmp_path):
         "test above would otherwise pass for the wrong reason")
 
 
-#: One lock in the core stands outside the port on purpose: the pytest plugin copied into an
-#: agent's box, where only the project's interpreter and pytest are guaranteed (`session_guard`).
+#: One lock in the core stands outside the port on purpose: the pytest plugin copied into a
+#: client's box, where only the project's interpreter and pytest are guaranteed and the core
+#: package may not be importable (`session_guard`).
 _STANDALONE = {
     "beeverforge/orchestrator/session_guard.py":
-        "a pytest plugin copied into a client's box under the project's own pytest; it imports the "
-        "standard library and pytest only",
+        "a pytest plugin copied into a client's box under the project's own pytest, where the "
+        "core package may not be importable; it imports the standard library and pytest only",
 }
 #: The compatibility facade re-exports the file adapter's class for tests that patch it; it never
 #: constructs a lock itself.
@@ -291,6 +292,9 @@ def test_the_guard_sees_a_planted_fcntl_or_direct_file_lock(tmp_path):
     allowed = tmp_path / "beeverforge" / "adapters" / "lock" / "file.py"
     allowed.parent.mkdir(parents=True)
     allowed.write_text("import fcntl\nclass FileLock:\n    pass\n")
+    standalone = tmp_path / "beeverforge" / "orchestrator" / "session_guard.py"
+    standalone.parent.mkdir(parents=True)
+    standalone.write_text("import fcntl\n")
 
     found = _lock_escapes(tmp_path)
 
@@ -298,3 +302,4 @@ def test_the_guard_sees_a_planted_fcntl_or_direct_file_lock(tmp_path):
     assert any("rogue.py" in f and "imports FileLock" in f for f in found), found
     assert any("rogue.py" in f and "constructs FileLock" in f for f in found), found
     assert not any("adapters/lock/file.py" in f for f in found), found
+    assert not any("orchestrator/session_guard.py" in f for f in found), found
