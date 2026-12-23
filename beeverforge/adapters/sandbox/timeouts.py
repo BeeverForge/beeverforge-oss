@@ -58,8 +58,8 @@ _ORCHESTRATION_OVERHEAD = 15 * 60  # clone, before the box starts
 # the counted pipeline is 36.5 h at the defaults below.
 #
 # AT THE MANIFEST'S DEFAULTS, because the workflow that sets the ceiling may not read a manifest.
-# The tests hold these numbers to the walls `orchestrator/machine.py` gives each step and to the
-# manifest's `repair_max_attempts`. The passes not counted (a recovery, a review's repair, a
+# The tests hold these numbers to the defaults of the manifest's `timeouts:` and of its
+# `repair_max_attempts`. The passes not counted (a recovery, a review's repair, a
 # conflict's at the merge) fit in what the counted ones leave: a call that reaches its wall parks
 # the job, so the walls never add up in full. A project that does run past it loses nothing: its
 # work is kept on its branch (#259) and the job parks, resumable.

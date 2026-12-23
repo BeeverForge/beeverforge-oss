@@ -1,24 +1,19 @@
 # Stack preset: .NET. See python.yaml for the rationale (ADR-0001 D-2).
 #
-# The commands run at the repository's root, where `dotnet` looks for ONE solution or project file.
-# If yours is elsewhere, or there are several, declare the gate with its path
-# (`test: dotnet test src/Shop.sln …`): `beeverforge onboard` writes it when it can tell which.
+# No version is named here: `dotnet` picks the SDK the repository asks for (`global.json`, the
+# target frameworks), and `box prove` says which one is missing from the box.
 stack: dotnet
 validate:
-  # alone and first: a package source the box cannot reach is said as a restore that failed, and
-  # not as the build that came after it
-  restore: "dotnet restore"
-  build: "dotnet build"
-  # ROLL FORWARD, because a project that targets several frameworks runs its tests once for each,
-  # and the box usually carries one runtime: `Major` runs an older target on the next newer runtime
-  # there is, and changes nothing where the right one is installed. A .NET Framework target (net48)
-  # does not run on Linux: such a project declares its own `test` with `--framework`.
-  #
-  # THE FILTER leaves out what needs the outside world, which the box does not have. A category is
-  # `Category` in xUnit, `TestCategory` in MSTest and either in NUnit, so each is named both ways:
-  # a name a framework does not know excludes nothing. It is VSTest's syntax: a project on
-  # Microsoft.Testing.Platform (`global.json`) declares its own `test`.
-  test: >-
-    DOTNET_ROLL_FORWARD=Major dotnet test --filter
-    "Category!=Integration&TestCategory!=Integration&Category!=E2E&TestCategory!=E2E&Category!=EndToEnd&TestCategory!=EndToEnd&Category!=External&TestCategory!=External"
-  lint: "dotnet format --verify-no-changes"
+  # Advisory, as a scanner is and for the same reason: on a repository that never ran it, it
+  # reports the whole history's formatting. A project that is clean sets `advisory: false`.
+  lint:
+    command: "dotnet format --verify-no-changes"
+    advisory: true
+  type: "dotnet build --nologo"
+  # `-m:1`: one test project at a time. Two that write at once mix their lines, and then nobody
+  # can read which tests failed. Quieter than this, two of the three test frameworks print only
+  # how many failed.
+  test: "dotnet test --nologo -m:1"
+# The tests, one per line. The exit code is the test tool's own: a list cut short by a project that
+# does not build is no list.
+test_inventory: "tests=$(dotnet test --list-tests --nologo -m:1) && printf '%s\\n' \"$tests\" | sed -n 's/^    //p'"

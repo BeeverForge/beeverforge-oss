@@ -89,9 +89,9 @@ def _git(args: list[str], cwd: Path | None = None,
     try:
         # A REPOSITORY A PERSON OWNS IS SERVED BY ITS OWNER (#893), a push as a clone
         with gitowner.serving(args) as served:
-            p = subprocess.run(["git", *ident, *served], cwd=cwd, capture_output=True, text=True,
-                               timeout=_GIT_TIMEOUT, check=False,
-                               env=env or gitcredential.forge_env(gitcredential.reached(args)))
+            command, env = gitcredential.signed(["git", *ident, *served], env)
+            p = subprocess.run(command, cwd=cwd, capture_output=True, text=True,
+                               timeout=_GIT_TIMEOUT, check=False, env=env)
     except gitowner.Refused as exc:
         return 128, _Refused(scrub(str(exc)))
     except subprocess.TimeoutExpired:
@@ -384,6 +384,61 @@ def open_review_request(forge, *, repo: str, head: str, base: str, title: str, b
         return ""
 
 
+SAME, OLDER, A_PERSONS = "same", "older", "a person's"
+#: What a branch beside a person's is named after: it says why it is not the platform's usual one.
+BESIDE_A_PERSONS = "-beside-a-hand-edit"
+
+
+def _the_file_there(checkout: Path, path: str) -> tuple[bool, dict[str, str]]:
+    """`(read, {file: text})` of `path` on the fetched branch: the one file, or a folder's files."""
+    rc, listed = _git(["ls-tree", "-r", "--name-only", "FETCH_HEAD", "--", path], cwd=checkout)
+    if rc != 0:
+        return False, {}
+    found: dict[str, str] = {}
+    for name in [n for n in listed.splitlines() if n.strip()]:
+        rc, text = _git(["show", f"FETCH_HEAD:{name}"], cwd=checkout)
+        if rc != 0:
+            return False, {}
+        found[name] = text
+    return True, found
+
+
+def _what_a_left_over_branch_holds(checkout: Path, clone_url: str, branch: str,
+                                   paths: tuple[str, ...]) -> str:
+    """`SAME` when the left-over `branch` carries the very files this run just wrote (a folder, as
+    its files), `A_PERSONS` when a commit beyond the base is not the platform's own (a person
+    corrected it, and a forced push would lose that), else `OLDER`: an earlier reading, written
+    anew. What cannot be told (the branch cannot be fetched or read) is `SAME`, so the earlier
+    promise holds: a branch pushed and never opened is finished, not pushed again."""
+    from beeverforge.credentials import bot_identity
+
+    rc, _ = _git(gitpin.pinned(["fetch", "--quiet", "--", clone_url,
+                                f"refs/heads/{branch}"]), cwd=checkout)
+    if rc != 0:
+        return SAME
+    bot = bot_identity()
+    rc, who = _git(["log", "--format=%an|%ae|%cn|%ce", "HEAD..FETCH_HEAD"], cwd=checkout)
+    if rc == 0 and any(set(line.split("|")) - {bot.name, bot.email}
+                       for line in who.splitlines() if line.strip()):
+        return A_PERSONS
+    for path in paths:
+        read, there = _the_file_there(checkout, path)
+        mine_at = checkout / path
+        if mine_at.is_dir():
+            mine = {p.relative_to(checkout).as_posix(): p.read_text(errors="replace")
+                    for p in mine_at.rglob("*") if p.is_file() and ".git" not in p.parts}
+        else:
+            try:
+                mine = {path: mine_at.read_text()}
+            except OSError:
+                return SAME
+        if not read:
+            return SAME
+        if set(mine) != set(there) or any(mine[k].strip() != there[k].strip() for k in mine):
+            return OLDER
+    return SAME
+
+
 def propose(*, checkout: Path, manifest_path: str, repo: str, clone_url: str, base: str,
             forge, project_name: str, summary: str = "", branch: str = BRANCH,
             extra_paths: list[str] | None = None,
@@ -424,7 +479,15 @@ def propose(*, checkout: Path, manifest_path: str, repo: str, clone_url: str, ba
     except Exception:  # noqa: BLE001 — an unreadable branch list is not a reason to write twice
         log.info("could not list %s's branches before proposing a manifest", repo, exc_info=True)
         branches = set()
-    if branch in branches:
+    held = (_what_a_left_over_branch_holds(checkout, clone_url, branch,
+                                           (manifest_path, *(extra_paths or ())))
+            if branch in branches else "")
+    beside = ""
+    if held == A_PERSONS:
+        # A PERSON'S CORRECTION IS NEVER OVERWRITTEN: the new proposal goes to a branch of its own
+        beside, branch = branch, branch + BESIDE_A_PERSONS
+    if held == SAME:
+        # A BRANCH THAT HOLDS AN OLDER PROPOSAL IS NOT FINISHED, it is written anew below.
         # THE WEDGE ARM. The branch exists with no OPEN pull request on it. Two very different
         # histories put it there: an attempt that pushed and then died (finish it — open the
         # review request on what it pushed), or a proposal that was MERGED and left its ref
@@ -495,4 +558,5 @@ def propose(*, checkout: Path, manifest_path: str, repo: str, clone_url: str, ba
                         detail=f"the manifest is committed and pushed on {branch}, but the pull "
                                f"request did not open — open it by hand against {base}")
     return Proposal(ok=True, url=url, ref=branch,
-                    detail=f"proposed as a pull request on {branch}")
+                    detail=f"proposed as a pull request on {branch}" + (
+                        f"; {beside} was corrected by hand and is left as it is" if beside else ""))

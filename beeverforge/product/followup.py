@@ -31,7 +31,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from beeverforge.contracts.refs import canonical_ref, ref_label
+from beeverforge.contracts.refs import canonical_ref, project_keys, ref_label
 from beeverforge.memory.ledger import ACCEPTANCE, DELIVERY, QUESTION, Loop, open_loop
 
 if TYPE_CHECKING:
@@ -269,10 +269,10 @@ _DELIVERED_DEFECT = {
     "en": "{sig}The problem reported here is fixed — the fix is in the product.",
 }
 _DELIVERED_REQ = {
-    "pt-BR": "{sig}O que foi pedido no requisito {subject} está pronto — todo o trabalho que saiu "
-             "dele foi concluído.",
-    "en": "{sig}What was asked for in requirement {subject} is ready — all the work that came out "
-          "of it is finished.",
+    "pt-BR": "{sig}O que foi pedido no requisito {subject}{about} está pronto — todo o trabalho "
+             "que saiu dele foi concluído.",
+    "en": "{sig}What was asked for in requirement {subject}{about} is ready — all the work that "
+          "came out of it is finished.",
 }
 #: A REQUIREMENT SINCE REMOVED (#490) is named as it was filed — its path — never by its number,
 #: which may be another text's now: what the person reads is what the acceptance judge is told
@@ -502,7 +502,8 @@ def _named_as_filed(loop: Loop, corpus, language: str | None, filed: dict[str, s
     gone = filed_and_gone(loop, corpus)
     if gone:
         return _say(filed, language).format(path=gone, **fields)
-    return _say(numbered, language).format(subject=loop.subject, number=loop.subject, **fields)
+    return _say(numbered, language).format(subject=loop.subject, number=loop.subject,
+                                           **{"about": "", **fields})
 
 
 def filed_and_gone(loop: Loop, corpus) -> str:
@@ -557,6 +558,15 @@ _WORKED_CORE = re.compile(
 #: A temporal adverb negates nothing.
 _CANNOT_DECIDE = re.compile(
     r"\b(no|nada|ni|sin|pas|nicht|niet|non)\b",
+    re.IGNORECASE)
+
+#: Words that turn "it worked" round, or take most of it back, wherever they stand: "it never
+#: worked" and "jamais funcionou" closed a delivery as accepted, and so did "it barely worked",
+#: "quase funcionou" and "funcionou mal". None of them is a denial by itself ("it never fails, it
+#: works"), so they are doubt too, and the judge reads the sentence.
+_TAKES_IT_BACK = re.compile(
+    r"\b(never|hardly|barely|scarcely|almost|nearly|sometimes|partly|partially|badly|poorly|"
+    r"jamais|quase|mal|parcialmente|[àa]s\s+vezes)\b",
     re.IGNORECASE)
 
 #: A word, in the letters the two catalogued languages write — what the length bound counts.
@@ -623,10 +633,11 @@ def requirements_named(text: str) -> set[str]:
 
 
 def names_an_acceptance(text: str) -> bool:
-    """Whether `text` says how a delivery went in its own words — a verdict in the past
-    ("funcionou", "it worked") — and so is about an acceptance whatever was asked last in the
-    conversation (K2). A bare "sim", "yes", "ok" or "não" is not, and NOR IS A REQUIREMENT'S
-    NUMBER: "sim, pode quebrar o requisito 9" names a requirement and answers the role's
+    """Whether `text` says how something went in its own words — a verdict in the past
+    ("funcionou", "it worked"). It is about the delivery when its question was the last thing asked;
+    when it was not, only with the delivery named and nothing else said (`says_only_how_it_went`),
+    since anything may have worked. A bare "sim", "yes", "ok" or "não" is not, and NOR IS A
+    REQUIREMENT'S NUMBER: "sim, pode quebrar o requisito 9" names one and answers the role's
     question. A number only picks WHICH acceptance a verdict is about (`requirements_named`)."""
     return bool(_HOW_IT_WENT.search(text or ""))
 
@@ -663,7 +674,7 @@ def acceptance_verdict(text: str) -> str:
     # positive list — so a COMPLAINT closed the delivery as the client's sign-off. Checked after
     # the denials, so an unambiguous "não" still wins in the safe direction.
     positive = _WORKED_CORE.search(body)
-    if not positive:
+    if not positive or _TAKES_IT_BACK.search(body):
         return ""
     # POSITION DECIDES, because a negator PRECEDES what it negates — in all four languages here.
     # An ambiguous token AFTER the positive word is the Portuguese locative ("resolveu NO
@@ -677,6 +688,199 @@ def acceptance_verdict(text: str) -> str:
     return "worked"
 
 
+#: A MESSAGE THAT OPENS AS AN ANSWER: a yes, or a no that stands on its own ("não, o total continua
+#: errado") — after the role's name or a mention. A "não" that goes on ("não me mandes isso agora")
+#: negates its own sentence and answers nothing by itself.
+_ANSWERS = re.compile(
+    r"^\W*(?:@\S+\s+|[\w.-]{1,20}[,:]\s+)?"
+    r"(?:(?P<yes>(?:sim|yes|yep|yeah|sí)\b)"
+    r"|(?:ainda\s+n[ãa]o|not\s+yet|n[ãa]o|no|nope|nah|negativo|n)\b"
+    r"(?=\s*(?:[,.!;:…—–-]|$)))",
+    re.IGNORECASE)
+
+#: A card as a person writes one: `#15`, `acme/web#4`, `WEB-9` — never a bare number, which counts.
+_CARD_NAMED = re.compile(r"(?:[\w.-]+/[\w.-]+)?#\d{1,12}\b|\b[A-Za-z][A-Za-z0-9_]*-\d{1,12}\b")
+#: Where one clause ends and the next begins, to tell what a verdict is said of from what is said
+#: beside it.
+_CLAUSE = re.compile(r"[.!?;,\n]+|\s+(?:e|and|mas|but)\s+", re.IGNORECASE)
+
+
+def cards_named(text: str) -> set[str]:
+    """The cards `text` names, in their one spelling, upper-cased."""
+    return {canonical_ref(named).upper() for named in _CARD_NAMED.findall(text or "")}
+
+
+def cards_delivered(loop: Loop) -> set[str]:
+    """The cards the delivery `loop` is about: every one it delivered (`issues`), and the one its
+    release would put live — as `cards_named` spells them."""
+    issues = str((loop.context or {}).get("issues") or "").split(",")
+    return {canonical_ref(n).upper() for n in (*issues, is_release(loop)) if n.strip()}
+
+
+#: THE ANSWER TO "DID IT WORK?" THAT CODE TAKES, WITH NO MODEL: a message made WHOLE of the words
+#: below. A verdict word anywhere in a message settled a delivery: "the client says it worked, I
+#: have not checked", "acho que funcionou", "it worked for now". A word that is in none of these
+#: lists leaves the message to the judge, or to the role when nobody had asked: so a word missing
+#: here costs one reading, and never a delivery closed on what nobody said.
+_IT_WORKS = frozenset("""
+    funciona funcionou funcionando funcionar resolveu resolvido resolvida
+    works worked working fixed solved
+""".split())
+_A_YES = frozenset("sim yes yep yeah".split())
+_A_NO_ALONE = frozenset("não nao nope no negativo".split())
+#: That it did not: a refusal right before its verdict, or a word that is one.
+_IT_DOES_NOT = re.compile(
+    r"\b(?:(?:(?:ainda\s+)?n[ãa]o|nunca|still\s+not|(?:still\s+)?(?:does|did|is|has)(?:n't|\s+not)|"
+    r"it's\s+(?:still\s+)?not)\s+(?:(?:est[áa]|t[áa])\s+(?:a\s+)?)?"
+    r"(?:work|works|worked|working|fixed|solved|funciona|funcionou|funcionando|funcionar|resolveu|"
+    r"resolvid[oa])|(?:still|continua|ainda\s+est[áa]|ainda\s+t[áa])\s+(?:broken|wrong|errad[oa])|"
+    r"continua\s+igual|broken|piorou|falhou)\b")
+#: THE WORDS THAT ADD NOTHING to a yes or to a verdict. No preposition: "funcionou por agora", "yes,
+#: for now" and "funciona para já" are made of words that say nothing one by one.
+_ADDS_NOTHING = frozenset("""
+    a aqui agora bem certinho certo confirmado confirmo conferi correto e está esta excelente
+    ficou finalmente foi gostei impecável isso isto já ja lindo mesmo muito o obg obrigado obrigada
+    ok okay ótimo otimo óptimo optimo perfeitamente perfeito ta tá testei tudo valeu
+    all and checked confirmed does everything finally fine good great has is it it's much now
+    perfect perfectly tested thanks that the this very well
+    sim sí yeah yep yes
+""".split())
+#: …and what adds nothing only as a whole.
+_NOTHING_WHOLE = re.compile(
+    r"\b(?:thank\s+you|(?:i|we)(?:\s+can)?\s+confirm|(?:i|we)\s+(?:tested|checked|tried)|"
+    r"confirmo\s+que|for\s+me|(?:para|por)\s+mim|as\s+expected|como\s+esperado|"
+    r"looks\s+(?:good|great|fine|perfect))\b")
+#: …and what a yes to a RELEASE also says: its question is whether to put the change live.
+_GOES_AHEAD = frozenset("""
+    ao ar avança avançar avancar coloca colocar faz ir isso libera liberar lança lançar para pode
+    podem podemos podes põe pôr por produção producao publica publicar seguir sobe subir
+    ahead can do go it let live please production publish put release ship to we
+""".split())
+#: What names a delivery beside a verdict: "o cartão do requisito 11 funcionou".
+_NAMES_IT = frozenset("""
+    requisito requirement req cartão cartao card ticket entrega delivery release versão versao
+    version de do da em no que
+""".split())
+#: A verdict somebody else is the author of ("resolveu o #15", "fixed it"), one of before ("já
+#: funcionou"), a question that lost its mark ("is it fixed"), and the English no before what it
+#: denies ("no #15 worked"; "no #15 funcionou" is "in #15 it worked"): none says how it went.
+_NOT_HOW_IT_WENT = re.compile(
+    r"\b(?:resolveu|solved|fixed)\s+(?:(?:o|a|the)\s+)*(?:_it_|it|that|this|isso|isto)\b|"
+    r"\bj[áa]\s+funcionou\b|^\W*(?:is|does|has|did)\b|\bno\s+_it_\s+(?:work|fix|solv|is\b|has\b)")
+#: The no that opens "no, it did not work".
+_A_NO_FIRST = re.compile(r"^\W*(?:n[ãa]o|no|nope)\b\s*(?=[^\w\s])")
+#: "no" as the English answer ("#15 worked, #16 no"): the Portuguese "no" has its noun after it.
+_A_NO = re.compile(r"\bno\s*(?:[^\w\s]|$)")
+#: Where a delivery was named, once its name is out of the sentence.
+_IT = " _it_ "
+
+
+def how_it_went(text: str, loop: Loop) -> str:
+    """`worked` | `did-not-work` when the WHOLE of `text` says how the delivery `loop` went, and ""
+    for any other message: the judge, who is told what was delivered, reads it
+    (`ProductModule.settle_acceptance`).
+
+    THE CLOSED READER OF AN ANSWER. Beside the verdict stand only the name of this delivery and
+    words that add nothing. A complaint that says what is wrong ("não, o total continua errado") is
+    read by the judge too: a no closes a delivery, and proposes a defect, as surely as a yes."""
+    if _not_of(loop, (text or "").lower()):
+        return ""
+    release = canonical_ref(is_release(loop)).upper()
+
+    def unnamed(said: str) -> str:
+        said = _CARD_NAMED.sub(_IT, _REQUIREMENT_NAMED.sub(_IT, said))
+        # a release is also named by its bare number ("o 412 funcionou", `module._named_release`)
+        return re.sub(r"\b\d{1,6}\b", lambda n: _IT if canonical_ref(n.group()).upper() == release
+                      else n.group(), said)
+
+    return verdict_whole(text, unnamed, release=bool(release))
+
+
+def verdict_whole(text: str, unnamed, *, release: bool = False) -> str:
+    """THE ONE READER OF "DID IT WORK?", for the classic role (`how_it_went`) and for a session
+    (`roles/consent.py`): `unnamed` puts `_IT` where the message names the delivery."""
+    from beeverforge.language.assent import only_words
+
+    body = (text or "").lower().replace("’", "'")
+    said = only_words(body, names=True)
+    if said is None:
+        return ""                   # a question, "funcionou 👎", "o cliente disse \"funcionou\""
+    glad, said = said != body, unnamed(said)
+    if " ".join(said.strip(" .,!…").split()) in _A_NO_ALONE:
+        return "" if glad else "did-not-work"
+    refused = _IT_DOES_NOT.search(said)
+    rest = _A_NO_FIRST.sub(" ", said) if refused else said
+    rest = _NOTHING_WHOLE.sub(" ", _IT_DOES_NOT.sub(" . ", rest))
+    words = set(re.findall(r"[^\W\d]+(?:'[^\W\d]+)*", rest)) - {_IT.strip()}
+    if re.search(r"\d", rest) or _A_NO.search(rest) or _NOT_HOW_IT_WENT.search(said):
+        return ""
+    yes, works = words & _A_YES, words & _IT_WORKS
+    if bool(refused) == bool(yes or works):
+        return ""                   # neither, or the two of them
+    # "o #15 funcionou, certo" asks; "sim, está tudo certo" answers
+    beside = (_ADDS_NOTHING - (frozenset() if yes else {"certo"})) | _IT_WORKS
+    if _IT.strip() in said:
+        beside |= _NAMES_IT
+    if release and yes:
+        beside |= _GOES_AHEAD
+    if words - beside or (refused and glad):
+        return ""                   # "não funcionou 👍" says two things
+    return "did-not-work" if refused else "worked"
+
+
+def says_only_how_it_went(text: str, loop: Loop) -> bool:
+    """Whether the whole of `text` says how the delivery `loop` went, in the past and once
+    (`names_an_acceptance`, `how_it_went`).
+
+    FOR A PERSON NOBODY HAD JUST ASKED, where the caller has also read that it names the delivery:
+    "o #15 funciona" may be said of anything, and "funcionou" of a meeting."""
+    return len(_HOW_IT_WENT.findall(text or "")) == 1 and bool(how_it_went(text, loop))
+
+
+def _not_of(loop: Loop, text: str) -> str:
+    """The first requirement or card `text` names that the delivery `loop` is not about, as it was
+    named — "" for a text that names none. A delivery is about its requirement, every card it
+    delivered (`issues`), and the card its release would put live. A word and a number joined by a
+    dash is a card only with the key this delivery's own cards have: "UTF-8" names none."""
+    marks = loop.context or {}
+    about = {str(int(n)) for n in (str(loop.subject), str(marks.get("requirement") or ""))
+             if n.isdigit() and not marks.get("ticket") and not marks.get("defect")}
+    for number in sorted(requirements_named(text), key=int):
+        if number not in about:
+            return f"REQ-{int(number):04d}"
+    cards = cards_delivered(loop)
+    keys = project_keys(cards)
+    return next((named for named in _CARD_NAMED.findall(text)
+                 if canonical_ref(named).upper() not in cards
+                 and ("#" in named or named.partition("-")[0].upper() in keys)), "")
+
+
+def about_something_else(text: str, loop: Loop) -> str:
+    """What in `text` says it is not about the delivery `loop` asked about — "" when nothing does.
+
+    ASKED BEFORE ANY VERDICT IS READ, AND IT ONLY EVER KEEPS A MESSAGE AWAY FROM ONE. A miss leaves
+    the question open, to be asked again; the reverse closed a delivery as failed on an order about
+    another requirement, and the order was never read. Three things say it: the message names a
+    requirement or a card this delivery is not about, it orders something else
+    (`intents.orders_something`), or it asks a question without answering first.
+
+    A VERDICT IN THE PERSON'S OWN WORDS ("funcionou", "it worked") SETTLES AS BEFORE, whatever is
+    said beside it; only what its own clause names counts, so "requirement 9 worked" is never read
+    as this one's."""
+    from beeverforge.product.intents import orders_something
+
+    body = (text or "").strip()
+    verdict = names_an_acceptance(body)
+    said_of_it = [c for c in _CLAUSE.split(body) if names_an_acceptance(c)] if verdict else [body]
+    other = next((found for clause in said_of_it if (found := _not_of(loop, clause))), "")
+    if other or verdict:
+        return f"it names {other}" if other else ""
+    answers = bool(_ANSWERS.search(body))
+    if orders_something(body, answering=answers):
+        return "it orders something else"
+    return "it asks a question" if "?" in body and not answers else ""
+
+
 def acceptance_question(loop: Loop, *, agent_name: str = "",
                         language: str | None = None) -> str:
     """Appended to the delivery announcement. One question, answerable in one word, with the exit
@@ -684,33 +888,38 @@ def acceptance_question(loop: Loop, *, agent_name: str = "",
     return _say(_ACCEPTANCE_Q, language)
 
 
-def _which(loop: Loop, *, ambiguous: bool, language: str | None = None, corpus=None) -> str:
-    """Which delivery this is about — spelled out ONLY when more than one was awaiting an answer.
+def _which(loop: Loop, *, language: str | None = None, corpus=None) -> str:
+    """Which delivery this is about — ALWAYS SAID, whoever asked and however many were waiting.
 
-    With two open acceptances a bare "sim, funcionou" settles against the most recent one, and the
-    client had no way to see which: a wrong guess closed the wrong delivery invisibly. Naming it
-    makes the guess correctable, which is the whole difference. With one open it would be noise, and
-    a channel that restates the obvious gets skimmed.
+    It was said only when more than one was open, "a channel that restates the obvious gets
+    skimmed". Then a yes to another question closed an old delivery as working, and the reply said
+    "I will consider it closed" with nothing to show WHAT: the person read it as their answer taken.
+    A reply that closes a record names the record, so a wrong closing is seen where it happens.
 
-    A requirement since removed is named as it was filed (`filed_and_gone`, #490), with `corpus`.
-    """
-    if not ambiguous:
-        return ""
-    if (loop.context or {}).get("ticket"):
+    By the requirement's number and title with `corpus`, and one since removed as it was filed
+    (`filed_and_gone`, #490)."""
+    marks = loop.context or {}
+    cards = ", ".join(ref_label(r.strip()) for r in str(marks.get("issues") or "").split(",")
+                      if r.strip())
+    if marks.get("ticket"):
         # A CARD SOMEBODY ASKED FOR IS NAMED BY ITS TITLE (#481) — the words it was filed under,
         # which tell two of the same person's cards apart, where "the card you asked for" would not
-        title = str(loop.context.get("title") or "")
-        return f" ({title})" if title else ""
-    if (loop.context or {}).get("defect"):
-        return _say(_WHICH_DEFECT, language)
-    return _named_as_filed(loop, corpus, language, _WHICH_FILED, _WHICH_REQUIREMENT)
+        named = str(marks.get("title") or "") or cards
+        return f" ({named})" if named else ""
+    if marks.get("defect"):
+        return _say(_WHICH_DEFECT, language).format(card=f", {cards}" if cards else "")
+    title = str(getattr(requirement_of(loop, corpus), "title", "") or "").strip()
+    return _named_as_filed(loop, corpus, language, _WHICH_FILED, _WHICH_REQUIREMENT,
+                           about=f", “{title}”" if title else "")
 
 
 #: WHAT A DELIVERY'S ANSWER IS TOLD, IN THE PROJECT'S LANGUAGE (#535). They were Portuguese
 #: whatever the project spoke, so an English client who said "yes, it works" was thanked in
 #: Portuguese — the class #429 found, in the replies the sweep had not reached.
-_WHICH_DEFECT = {"pt-BR": " (o problema que você reportou)", "en": " (the problem you reported)"}
-_WHICH_REQUIREMENT = {"pt-BR": " (o requisito {number})", "en": " (requirement {number})"}
+_WHICH_DEFECT = {"pt-BR": " (o problema que você reportou{card})",
+                 "en": " (the problem you reported{card})"}
+_WHICH_REQUIREMENT = {"pt-BR": " (o requisito {number}{about})",
+                      "en": " (requirement {number}{about})"}
 _WHICH_FILED = {"pt-BR": " (o requisito registrado como {path}, já removido)",
                 "en": " (the requirement filed as {path}, since removed)"}
 _ACCEPTED = {
@@ -735,18 +944,18 @@ _ACCEPTANCE_CHASE = {
 }
 
 
-def accepted_text(loop: Loop, *, agent_name: str = "", ambiguous: bool = False,
-                  language: str | None = None, corpus=None) -> str:
+def accepted_text(loop: Loop, *, agent_name: str = "", language: str | None = None,
+                  corpus=None) -> str:
     sig = f"{agent_name}: " if agent_name else ""
     return _say(_ACCEPTED, language).format(
-        sig=sig, which=_which(loop, ambiguous=ambiguous, language=language, corpus=corpus))
+        sig=sig, which=_which(loop, language=language, corpus=corpus))
 
 
-def rejected_text(loop: Loop, *, agent_name: str = "", ambiguous: bool = False,
-                  language: str | None = None, corpus=None) -> str:
+def rejected_text(loop: Loop, *, agent_name: str = "", language: str | None = None,
+                  corpus=None) -> str:
     sig = f"{agent_name}: " if agent_name else ""
     return _say(_REJECTED, language).format(
-        sig=sig, which=_which(loop, ambiguous=ambiguous, language=language, corpus=corpus))
+        sig=sig, which=_which(loop, language=language, corpus=corpus))
 
 
 #: How long a decision waits before one reminder. Longer than a question about a card: a decision
@@ -897,7 +1106,7 @@ def documents_line(loop: Loop, *, language: str | None = None) -> str:
 
 
 def delivered_text(loop: Loop, *, agent_name: str = "", language: str | None = None,
-                   corpus=None) -> str:
+                   corpus=None, title: str = "") -> str:
     """The sentence she could never say. Unprompted, because somebody asked for this weeks ago and
     has no reason to be watching a board to find out it happened.
 
@@ -912,7 +1121,11 @@ def delivered_text(loop: Loop, *, agent_name: str = "", language: str | None = N
 
     A REQUIREMENT SINCE REMOVED is a fourth (#490): with the `corpus`, a loop whose requirement is
     gone from the path it was filed from names that path, never "requirement N" — another text may
-    carry its number now."""
+    carry its number now.
+
+    `title` is the requirement's own, set beside its number when the project's role is a session and
+    could not say the news itself (`roles/news.py`): "requirement 13" alone does not say WHAT was
+    asked for. A classic project passes none, and its sentence is not a byte different."""
     sig = f"{agent_name}: " if agent_name else ""
     if (loop.context or {}).get("ticket"):
         from beeverforge.product.voice import _card
@@ -924,7 +1137,9 @@ def delivered_text(loop: Loop, *, agent_name: str = "", language: str | None = N
                                 language)) + documents_line(loop, language=language)
     if (loop.context or {}).get("defect"):
         return _say(_DELIVERED_DEFECT, language).format(sig=sig)
-    return (_named_as_filed(loop, corpus, language, _DELIVERED_FILED, _DELIVERED_REQ, sig=sig)
+    about = f" (“{title.strip()}”)" if title.strip() else ""
+    return (_named_as_filed(loop, corpus, language, _DELIVERED_FILED, _DELIVERED_REQ, sig=sig,
+                            about=about)
             + documents_line(loop, language=language))
 
 
@@ -1063,7 +1278,7 @@ def outcome_said(outcome: str, *, language: str | None = "en") -> str:
 
 def reopen_acceptance(project, subject: str, *, by: str, why: str = "", conversation: str = "",
                       ask: bool = True, language: str | None = "en",
-                      speaker: str | None = None) -> Reopened:
+                      speaker: str | None = None, look: bool = False) -> Reopened:
     """REOPEN THE ACCEPTANCE OF `subject` THAT WAS SETTLED BY MISTAKE (K2) — a "yes" to another
     question read as "it worked". See `module.reopen_acceptance`, which does it: a new acceptance
     loop with the closed one's context and the close it undoes, asked again where it was asked;
@@ -1071,4 +1286,4 @@ def reopen_acceptance(project, subject: str, *, by: str, why: str = "", conversa
     from beeverforge.product.module import reopen_acceptance as reopen
 
     return reopen(project, subject, by=by, why=why, conversation=conversation, ask=ask,
-                  language=language, speaker=speaker)
+                  language=language, speaker=speaker, look=look)

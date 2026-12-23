@@ -1,0 +1,421 @@
+"""An onboarding reads the steps a pipeline takes from a template of another repository of the
+product, and says what it could not read and what it proposed without it. Files are read and nothing
+of them is run."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+import the_git_bed
+from the_git_bed import a_repository_with_files
+
+from beeverforge.contracts.project import Project, ProviderRef
+from beeverforge.onboarding import onboard as ob
+from beeverforge.onboarding.infer import INFERRED, OBSERVED, infer, to_manifest_dict
+
+git_bed = the_git_bed.git_bed
+
+PIPELINE = """trigger: [main]
+resources:
+  repositories:
+    - repository: templates
+      type: git
+      name: Ledger/ledger-templates
+      ref: refs/tags/v2
+variables:
+  buildConfiguration: Release
+extends:
+  template: dotnet/service.yml@templates
+  parameters:
+    solution: Ledger.sln
+    extra:
+      - script: dotnet format Ledger.sln --verify-no-changes
+"""
+TEMPLATE = """parameters:
+  - name: solution
+    type: string
+  - name: integration
+    type: boolean
+    default: false
+  - name: extra
+    type: stepList
+    default: []
+jobs:
+  - job: build
+    steps:
+      - task: UseDotNet@2
+      - script: dotnet restore ${{ parameters.solution }}
+        displayName: Restore
+      - ${{ parameters.extra }}
+      - template: steps/test.yml
+        parameters:
+          solution: ${{ parameters.solution }}
+      - ${{ if eq(parameters.integration, true) }}:
+          - script: semgrep --config=auto .
+      - script: pip_audit --url $(FeedOfAdvisories)
+"""
+STEPS = """parameters:
+  solution: none.sln
+steps:
+  - script: >-
+      dotnet test ${{ parameters.solution }} -c $(buildConfiguration) --no-build
+      --results-directory $(Agent.TempDirectory)
+"""
+
+
+def _write(root: Path, files: dict[str, str]) -> Path:
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    return root
+
+
+def _ledger(tmp_path: Path, pipeline: str = PIPELINE, **more: str) -> Path:
+    return _write(tmp_path / "ledger", {"azure-pipelines.yml": pipeline, "Ledger.sln": "",
+                                        "src/Ledger.csproj": "<Project></Project>", **more})
+
+
+def _templates(tmp_path: Path, **more: str) -> Path:
+    return _write(tmp_path / "templates", {"dotnet/service.yml": TEMPLATE,
+                                           "dotnet/steps/test.yml": STEPS, **more})
+
+
+def _opens(root: Path | None, why: str = "", asked: list | None = None):
+    def elsewhere(name, ref):
+        if asked is not None:
+            asked.append((name, ref))
+        return root, why
+
+    return elsewhere
+
+
+def test_the_commands_of_the_template_are_read_filled_in_and_cited(tmp_path):
+    asked: list = []
+
+    proposal = infer(_ledger(tmp_path), elsewhere=_opens(_templates(tmp_path), asked=asked))
+
+    assert asked[0] == ("Ledger/ledger-templates", "v2"), "the tag the pipeline pins is the one read"
+    test, setup = proposal.fields["validate.test"], proposal.fields["setup"]
+    assert test.value == "dotnet test Ledger.sln -c Release --results-directory /tmp"
+    assert "`--no-build`" in test.note and test.confidence == OBSERVED
+    assert test.evidence[0].locator == "Ledger/ledger-templates: dotnet/steps/test.yml:5"
+    assert setup.value == ["dotnet restore Ledger.sln"], "the install of the job that runs the test"
+    assert setup.evidence[0].locator == "Ledger/ledger-templates: dotnet/service.yml:14"
+    assert proposal.fields["validate.lint"].value == "dotnet format Ledger.sln --verify-no-changes"
+    assert proposal.fields["validate.security"].value == "semgrep --config=auto .", (
+        "a step under a condition is a step")
+
+
+def test_a_command_with_a_value_no_file_gives_is_not_proposed_and_is_said(tmp_path):
+    proposal = infer(_ledger(tmp_path), elsewhere=_opens(_templates(tmp_path)))
+
+    said = [q for q in proposal.questions if "a value no file gives" in q]
+    assert len(said) == 1 and "`dotnet/service.yml@templates`, and 1 of the commands" in said[0]
+    assert "NOT read" not in " ".join(proposal.questions), "the rest of it was"
+    assert "FeedOfAdvisories" not in str(to_manifest_dict(proposal))
+
+
+def test_the_shells_own_substitution_is_no_missing_value(tmp_path):
+    steps = "steps:\n  - script: pytest --rootdir $(pwd)\n"
+    templates = _write(tmp_path / "t", {"dotnet/service.yml": steps})
+
+    proposal = infer(_ledger(tmp_path), elsewhere=_opens(templates))
+
+    assert proposal.fields["validate.test"].value == "pytest --rootdir $(pwd)"
+
+
+@pytest.mark.parametrize(("pipeline", "elsewhere", "why"), ids=range(4), argvalues=[
+    (PIPELINE, None, "it lives in the repository `Ledger/ledger-templates`"),
+    (PIPELINE, _opens(None, "the product declares no repository `Ledger/ledger-templates`"),
+     "the product declares no repository"),
+    (PIPELINE.replace("repository: templates", "repository: other"), _opens(None),
+     "`resources.repositories` maps `templates` to no repository"),
+    (PIPELINE.replace("type: git", "type: github"), _opens(None),
+     "`templates` is a repository on github"),
+])
+def test_what_could_not_be_read_is_said_with_what_was_proposed_without_it(
+        tmp_path, pipeline, elsewhere, why):
+    proposal = infer(_ledger(tmp_path, pipeline), elsewhere=elsewhere)
+
+    said = next(q for q in proposal.questions if "NOT read" in q)
+    assert why in said and "`azure-pipelines.yml`" in said
+    assert "`dotnet/service.yml@templates`" in said
+    assert "`setup`" in said, "what was proposed without it is named"
+    assert proposal.fields["setup"].confidence == INFERRED
+    assert "`dotnet/service.yml@templates`" in proposal.fields["setup"].note, (
+        "the note stands beside the command it may have got wrong")
+    # THE TESTS THE PIPELINE RUNS ARE IN THE TEMPLATE: an unfiltered `dotnet test` is not proposed
+    # in its place, because the pipeline may leave tests out
+    test = proposal.fields["validate.test"]
+    assert not test.known and "`dotnet/service.yml@templates`" in test.note
+    assert proposal.templates_not_read == ["dotnet/service.yml@templates"]
+
+
+@pytest.mark.parametrize(("files", "why"), [
+    ({"dotnet/service.yml": "steps:\n\t- script: pytest\n"}, "not a file this pass can parse"),
+    ({"README.md": ""}, "the repository `Ledger/ledger-templates` holds no such file"),
+])
+def test_a_template_that_is_not_there_or_does_not_parse_is_said(tmp_path, files, why):
+    templates = _write(tmp_path / "t", files)
+
+    proposal = infer(_ledger(tmp_path), elsewhere=_opens(templates))
+
+    assert any(why in q for q in proposal.questions), proposal.questions
+
+
+def test_a_path_out_of_the_template_repository_opens_nothing(tmp_path):
+    _write(tmp_path, {"secret.yml": "steps:\n  - script: pytest --outside\n"})
+    for way in ("../secret.yml", "/../secret.yml"):
+        pipeline = PIPELINE.replace("dotnet/service.yml", way)
+        proposal = infer(_ledger(tmp_path, pipeline), elsewhere=_opens(_templates(tmp_path)))
+        assert "--outside" not in str(proposal.model_dump()), way
+
+
+@pytest.mark.parametrize("odd", ["resources: 3\nvariables: 4\n", "resources: {repositories: x}\n",
+                                 "variables: [a, {name: b}]\nresources: {repositories: [1, {}]}\n"])
+def test_a_pipeline_of_any_shape_is_read_without_stopping_the_onboarding(tmp_path, odd):
+    templates = _write(tmp_path / "t", {"dotnet/service.yml": "parameters: 5\nsteps: 6\n"})
+
+    proposal = infer(_ledger(tmp_path, f"{odd}extends:\n  template: dotnet/service.yml@templates\n"),
+                     elsewhere=_opens(templates))
+
+    # read to its end, and the template is not read in any of these: no test command is made up
+    assert not proposal.fields["validate.test"].known
+    assert proposal.fields["setup"].confidence == INFERRED
+
+
+def test_templates_that_name_each_other_end(tmp_path):
+    loop = "steps:\n  - script: pytest -q\n  - template: {}\n"
+    templates = _write(tmp_path / "t", {"dotnet/service.yml": loop.format("again.yml"),
+                                        "dotnet/again.yml": loop.format("service.yml")})
+
+    proposal = infer(_ledger(tmp_path), elsewhere=_opens(templates))
+
+    assert proposal.fields["validate.test"].value == "pytest -q"
+    assert not [q for q in proposal.questions if "files deep" in q], "it goes round, not deep"
+
+
+def test_a_chain_of_templates_too_long_to_follow_is_said(tmp_path):
+    templates = _write(tmp_path / "t", {
+        f"dotnet/{name}.yml": f"steps:\n  - template: {after}.yml\n"
+        for name, after in zip(["service", *"abcdef"], "abcdefg", strict=False)})
+
+    proposal = infer(_ledger(tmp_path), elsewhere=_opens(templates))
+
+    assert any("files deep" in q for q in proposal.questions), proposal.questions
+
+
+def test_a_file_of_the_pipelines_own_repository_is_named_with_self(tmp_path):
+    templates = _write(tmp_path / "t", {
+        "dotnet/service.yml": "steps:\n  - template: ci/own.yml@self\n"})
+    root = _ledger(tmp_path, **{"ci/own.yml": "steps:\n  - script: pytest --own\n"})
+
+    proposal = infer(root, elsewhere=_opens(templates))
+
+    assert proposal.fields["validate.test"].value == "pytest --own"
+    assert proposal.fields["validate.test"].evidence[0].path == "ci/own.yml"
+
+
+@pytest.mark.parametrize(("inputs", "command"), [
+    ("command: test\n          projects: '**/*Tests.csproj'\n          arguments: -c Release",
+     "dotnet test Ledger.sln -c Release"),
+    ("command: test\n          projects: t/T.csproj", "dotnet test t/T.csproj"),
+])
+def test_the_task_that_runs_dotnet_is_read_and_is_no_line_of_the_pipelines(
+        tmp_path, inputs, command):
+    """A task's fields say a command nobody wrote: it is proposed as inferred, and left out of what
+    the pipelines are quoted as running, which the doctor holds a manifest against."""
+    pipeline = (f"trigger: [main]\nsteps:\n  - task: DotNetCoreCLI@2\n    inputs:\n"
+                f"          {inputs}\n  - task: DotNetCoreCLI@2\n    inputs:\n"
+                f"          command: push\n")
+
+    proposal = infer(_ledger(tmp_path, pipeline, **{"t/T.csproj": "<Project></Project>"}))
+
+    test = proposal.fields["validate.test"]
+    assert (test.value, test.confidence) == (command, INFERRED)
+    assert test.evidence[0].locator == "azure-pipelines.yml:3"
+    assert not proposal.ci_commands and not proposal.ci_files_with_checks
+    assert "dotnet push" not in str(proposal.model_dump())
+
+
+# ── the onboarding opens the repository the product declares ────────────────────────────────────
+
+def _tagged(work: Path, tag: str) -> Path:
+    """`work` with its one commit tagged, and a newer one on its main line."""
+    def git(*args):
+        subprocess.run(["git", "-C", str(work), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                       check=True, capture_output=True)
+
+    git("tag", tag)
+    (work / "dotnet/steps/test.yml").write_text("steps:\n  - script: pytest --newer\n")
+    git("commit", "-qam", "two")
+    return work
+
+
+def _project(docs: str = "") -> Project:
+    extra = {"product": {"docs_repo": docs}} if docs else {}
+    where = ProviderRef(kind="azure_devops", repo="ledger",
+                        options={"organization": "acme", "project": "Ledger"})
+    return Project(name="ledger", repo_path="/nowhere", tracker=where, forge=where, **extra)
+
+
+@pytest.fixture
+def cloned(tmp_path, monkeypatch, git_bed):
+    """The addresses asked for, each served by a repository on this machine; no box, no review."""
+    asked: list[str] = []
+    (tmp_path / "clones").mkdir()
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path / "clones"))
+    origins = {name: a_repository_with_files(git_bed, tmp_path / f"{name}-origin", files)
+               for name, files in {
+        "ledger": {"azure-pipelines.yml": PIPELINE, "Ledger.sln": "", "a.csproj": "<Project/>"},
+        "ledger-templates": {"dotnet/service.yml": TEMPLATE, "dotnet/steps/test.yml": STEPS},
+        "ledger-context": {".beeverforge/product.yaml": "product: ledger\nsources: [ledger, "
+                                                        "Ledger/ledger-templates]\n"}}.items()}
+    _tagged(origins["ledger-templates"], "v2")
+
+    def address(_view, repo="", token=None):
+        asked.append(repo)
+        return str(origins[repo.rsplit("/", 1)[-1]])
+
+    monkeypatch.setattr("beeverforge.adapters.forge.registry.build_forge", lambda *a, **k: object())
+    monkeypatch.setattr("beeverforge.adapters.forge.registry.clone_url_for", address)
+    monkeypatch.setattr(ob, "_prove_in_box", lambda *a, **k: ("proven", [], []))
+    proposed: list[str] = []
+
+    def propose(*, checkout, manifest_path, **_):
+        from types import SimpleNamespace
+
+        proposed.append((Path(checkout) / manifest_path).read_text())
+        return SimpleNamespace(ok=True, url="https://example.test/1", existed=False, detail="")
+
+    monkeypatch.setattr("beeverforge.onboarding.propose_manifest.propose", propose)
+    monkeypatch.setattr("beeverforge.onboarding.propose_manifest.already_proposed",
+                        lambda *a, **k: "")
+    return asked, proposed
+
+
+def test_an_onboarding_reads_the_template_of_a_repository_named_with_it(tmp_path, cloned):
+    asked, proposed = cloned
+
+    out = ob.onboard_source_repo(_project(), "ledger", declared=["ledger", "ledger-templates"])
+
+    assert out.ok, out.detail
+    assert "dotnet test Ledger.sln -c Release --results-directory /tmp" in proposed[0], (
+        "the tag's file, not the newer one of the main line")
+    assert asked == ["ledger", "ledger-templates"]
+    assert not list((tmp_path / "clones").iterdir()), "what was opened to be read is removed"
+
+
+def test_an_onboarding_asks_the_product_which_repositories_are_its_own(tmp_path, cloned):
+    asked, proposed = cloned
+
+    ob.onboard_source_repo(_project("ledger-context"), "ledger")
+
+    assert "-c Release" in proposed[0]
+    assert [r.lower() for r in asked] == ["ledger", "ledger-context", "ledger/ledger-templates"]
+
+
+def test_a_template_repository_of_the_forges_project_is_read_though_no_source_names_it(
+        tmp_path, cloned):
+    asked, proposed = cloned
+
+    out = ob.onboard_source_repo(_project(), "ledger")
+
+    assert out.ok, out.detail
+    assert asked == ["ledger", "Ledger/ledger-templates"]
+    assert "dotnet test Ledger.sln -c Release --results-directory /tmp" in proposed[0]
+    assert not any("NOT read" in q for q in out.questions)
+
+
+def test_a_template_repository_of_another_project_the_product_does_not_declare_is_not_opened(
+        tmp_path, cloned, monkeypatch):
+    asked, proposed = cloned
+    other = PIPELINE.replace("Ledger/ledger-templates", "Elsewhere/ledger-templates")
+    monkeypatch.setattr(ob, "_the_products_sources", lambda project: ([], ""))
+    ob_clone = Path(tmp_path / "ledger-origin")
+    (ob_clone / "azure-pipelines.yml").write_text(other)
+    subprocess.run(["git", "-C", str(ob_clone), "commit", "-qam", "other project"], check=True)
+
+    out = ob.onboard_source_repo(_project(), "ledger")
+
+    assert asked == ["ledger"] and "-c Release" not in proposed[0]
+    assert any("`Elsewhere/ledger-templates` is not a repository of this forge's project" in q
+               and "`sources:`" in q for q in out.questions)
+
+
+def test_the_same_name_in_another_project_is_another_repository(tmp_path, cloned):
+    here = ob._TheProductsRepositories(_project(), ["ledger-templates"], token=None)
+
+    assert here("Elsewhere/ledger-templates", "")[0] is None
+    assert here("Ledger/ledger-templates", "")[0] is not None
+    here.close()
+
+
+def test_a_clone_that_failed_is_said_with_no_address(tmp_path, cloned, monkeypatch):
+    monkeypatch.setattr("beeverforge.onboarding.propose_manifest.clone_for_proposal",
+                        lambda **k: (None, "fatal: https://bot:s3cr3t-value@example.test/x denied"))
+    here = ob._TheProductsRepositories(_project(), ["ledger-templates"], token=None)
+
+    root, why = here("ledger-templates", "v2")
+
+    assert root is None and "`ledger-templates` at `v2` could not be read" in why
+    assert "s3cr3t-value" not in why
+
+
+def test_nothing_of_a_template_is_run_by_the_reader(tmp_path, monkeypatch):
+    def refused(*a, **k):
+        raise AssertionError("a reader ran something")
+
+    monkeypatch.setattr(subprocess, "run", refused)
+    monkeypatch.setattr(subprocess, "Popen", refused)
+
+    assert infer(_ledger(tmp_path), elsewhere=_opens(_templates(tmp_path))).fields
+
+
+
+
+def test_what_to_do_about_a_template_nobody_read_is_said_with_it(tmp_path):
+    proposal = infer(_ledger(tmp_path), elsewhere=None)
+
+    said = next(q for q in proposal.questions if "NOT read" in q)
+    assert "sources:" in said and "what it runs" in said
+
+
+def test_an_unfiltered_test_command_is_proposed_where_the_pipeline_is_all_read(tmp_path):
+    pipeline = "steps:\n  - script: dotnet test Ledger.sln\n"
+
+    proposal = infer(_ledger(tmp_path, pipeline))
+
+    assert proposal.fields["validate.test"].value == "dotnet test Ledger.sln"
+    assert proposal.templates_not_read == []
+
+
+def test_a_repository_with_no_pipeline_at_all_is_given_the_stacks_convention(tmp_path):
+    root = _write(tmp_path / "plain", {"Ledger.sln": "", "src/Ledger.csproj": "<Project></Project>"})
+
+    proposal = infer(root)
+
+    assert proposal.fields["validate.test"].value == "dotnet test Ledger.sln --nologo -m:1"
+    assert proposal.fields["validate.test"].confidence == INFERRED
+
+
+def test_a_filter_the_pipeline_itself_runs_is_proposed_though_a_template_is_not_read(tmp_path):
+    pipeline = PIPELINE + "    after:\n      - script: dotnet test Ledger.sln --filter Category!=Dev\n"
+    pipeline = pipeline.replace("extends:", "steps:\n  - script: dotnet test Ledger.sln "
+                                "--filter Category!=Dev\nextends:", 1)
+
+    proposal = infer(_ledger(tmp_path, pipeline), elsewhere=None)
+
+    assert "--filter Category!=Dev" in str(proposal.fields["validate.test"].value)
+
+
+def test_the_convention_of_another_stack_is_proposed_though_a_template_is_not_read(tmp_path):
+    root = _write(tmp_path / "py", {"azure-pipelines.yml": PIPELINE, "pyproject.toml":
+                                    "[project]\nname='x'\n[tool.pytest.ini_options]\n",
+                                    "tests/test_a.py": "def test_a():\n    pass\n"})
+
+    proposal = infer(root, elsewhere=None)
+
+    assert proposal.fields["validate.test"].known, proposal.fields["validate.test"]

@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from beeverforge.adapters.board.columns import BEFORE_THE_FACTORY, BOARD_ORDER
 from beeverforge.contracts.state import PAST_THE_MERGE
-from beeverforge.runtime.temporal.vocabulary import ATTENTION_STATES, merge_wait_note
+from beeverforge.runtime.temporal.vocabulary import ATTENTION_STATES, ITS_TURN, merge_wait_note
 
 #: The stations of the line, left to right: `(key, label, what happens there, two-stage only)`. A
 #: project run by a single agent has no planner, so no `planning` station (ADR-0014).
@@ -76,6 +76,8 @@ STATES: dict[str, tuple[str, str]] = {
     # … a standing pull-request wait, in the engine's own words for what it is on (#148) …
     "merging": ("merge", f"Merging — {merge_wait_note(True)}"),
     "awaiting_your_merge": ("merge", f"The pull request is ready — {merge_wait_note(False)}"),
+    # … a job a person answered, which goes on at the next place free in its lane (ADR-0065) …
+    ITS_TURN: ("", "Answered — it goes on at the next place free in the lane"),
     # … and the lines only a card's journal carries
     "sizing": ("spec_validation", "Sizing the card — is it one small, testable change?"),
     "splitting": ("spec_validation", "Splitting the card into smaller ones"),

@@ -1,9 +1,15 @@
 # The handoff contract
 
 A **handoff** is a folder — or a `.zip` holding one — that a producer hands to a deployment: a
-prototype, a later round of requirements, a specification written somewhere else. BeeverForge
-reads it under one contract, so a producer on another machine can check its output against
-exactly what the factory runs.
+prototype, a later round of requirements, a specification written somewhere else. This page is
+its contract, and `beeverforge handoff check` holds a folder to it, so a producer on another
+machine can check its output before handing it over.
+
+**`product_import` does not read this contract yet.** The import
+([product-role.md](product-role.md)) reads its own `beeverforge-import.yaml`, leaves
+everything hidden out — `.beeverforge/`, so the manifest and the answers, included — and applies
+the deployment's own size limit to each document. A `take` here says the folder keeps the
+contract, not that an import lands all of it.
 
 The contract name is `beeverforge.handoff/1`. A manifest or answers file under the former
 OpenFactory 0.7 name is still read until BeeverForge 1.1 (see
@@ -71,8 +77,8 @@ It is optional; when it is there it is read under the same contract. The keys ar
 | `schema` | yes | `beeverforge.handoff/1`; any other contract version is refused by name |
 | `answers` | no | up to 100 answers; each has `question` (up to 400 characters), `answer` (up to 4000 characters) and an optional `answered_at` day as `YYYY-MM-DD` |
 
-Unknown keys are refused by name. Every value is one line, and the answer is stored as data the
-product owner reads, never as an instruction.
+Unknown keys are refused by name. Every value is one line, and an answer is data, never an
+instruction.
 
 <!-- reader: beeverforge.handoff.read_answers -->
 ```yaml
@@ -86,7 +92,7 @@ answers:
 ## The limits
 
 Every limit is a constant of this contract, never a setting of a deployment. A handoff past one is
-refused with a sentence naming the file and the limit.
+refused by the check with a sentence naming the file and the limit.
 
 | constant | value | what it bounds |
 |---|---|---|

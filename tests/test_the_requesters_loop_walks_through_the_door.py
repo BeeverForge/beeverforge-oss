@@ -88,6 +88,7 @@ from beeverforge.runtime.temporal.io import (
     MergeCheckInput,
     TicketRef,
 )
+from tests.what_the_platform_asked import asked_here
 
 LANG, AGENT, ROOM = "en", "Nina", "acme"
 ASKER, ADMIN = "ana-asked-77", "po-admin-12"
@@ -445,10 +446,16 @@ def _tried(ref: str, pr: str, head: str) -> None:
             heads={pr: head}, pr_urls=(pr,), expires_at=int(time.time()) + 3600))
 
 
+STILL_BROKEN = "still broken: the date column is missing"
+
+
 def _module(project):
     from beeverforge.product.module import ProductModule
 
-    return ProductModule(project, via="panel")
+    pen = ProductModule(project, via="panel")
+    # a complaint that says what is wrong is read by the judge of "did it work?", a model's call
+    pen._judge_acceptance = lambda text, **_k: "did-not-work" if text == STILL_BROKEN else ""
+    return pen
 
 
 def _settled(project, text: str):
@@ -596,9 +603,11 @@ async def test_a_card_walks_the_requesters_whole_loop_through_its_door(
 
         # ── staging "not yet": in their conversation, then the pass it becomes ──
         said = len(told)
-        no = await asyncio.to_thread(_settled, project, "still broken: the date column is missing")
+        asked_here(project, f"release-{ref}", THEIRS)
+        no = await asyncio.to_thread(_settled, project, STILL_BROKEN)
         assert no.not_yet == ref, no
-        assert no.reply == f"{AGENT}: " + voice.engine_said("release_declined", language=LANG)
+        assert no.reply == f"{AGENT}: " + voice.engine_said("release_declined", language=LANG,
+                                                             card=f"#{ref}")
         assert _rows(project, ref)[-1] == ("stage_rejected", "staged", "staged")
         rejected = _history(project, ref).rows[-1]
         assert rejected.by == ASKER and "date column" in rejected.why, rejected
@@ -673,7 +682,8 @@ async def test_a_card_walks_the_requesters_whole_loop_through_its_door(
         # ── production: their own "it worked" releases it (`release_by_requester`) ──
         said = len(told)
         worked = await asyncio.to_thread(_settled, project, "it worked")
-        assert worked.reply == f"{AGENT}: " + voice.engine_said("releasing", language=LANG)
+        assert worked.reply == f"{AGENT}: " + voice.engine_said("releasing", language=LANG,
+                                                                 card=f"#{ref}")
         result = await h.result()
 
     assert result.state is JobState.DONE
@@ -1047,7 +1057,7 @@ async def test_an_operators_approval_is_released_through_the_card_s_door(deploym
     from beeverforge.product import events
 
     ref, signals = _parked_at_the_last_gate(deployment, monkeypatch)
-    monkeypatch.setattr(catalog, "_prod_allowlist", lambda project: ["alice"])
+    monkeypatch.setattr(catalog, "_prod_allowlist", lambda project, card: ["alice"])
     monkeypatch.setattr("beeverforge.approvals.verify_approver", lambda *a, **kw: True)
 
     out = await actions.perform("approve_prod", by=actions.SYSTEM, project=ROOM, issue=ref,

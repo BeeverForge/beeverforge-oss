@@ -51,7 +51,9 @@ _LEXICON: dict[str, frozenset[str]] = {
         aquele aquela mesmo sem há devem precisamos precisam querem
         ficar fica ficam seja sejam dias
         faz fim põe pôr começa comece começar aprova aprove aprovar primeiro
-        primeira porquê cadê""".split()),
+        primeira porquê cadê
+        ninguem ninguém qd tb tbm pq obg vlw blz mt mto mta hj amanha pra pro vc vcs
+        produto produtos minuto minutos""".split()),
     "es": frozenset("""
         el los las unos unas fue fueron esto eso ese esa cual quien cuando donde sí gracias
         hola usted ustedes yo nosotros pero también entonces ya muy más estoy están tiene
@@ -268,10 +270,28 @@ _NOT_A_PAST = frozenset("bijou genou hibou caillou coucou joujou bayou tatou".sp
 _THE_HEAD = re.compile(r"(?:^|[.!?]\s+)o\s+(?!sea\b)(?=[^\W\d_])", re.IGNORECASE | re.UNICODE)
 
 
+#: PORTUGUESE TYPED WITHOUT ITS TILDE OR CEDILLA ("rececao", "direçao", "operacoes"): `-ao` after
+#: three letters, and `-coes`, which no other language of the list writes ("shoes" and "does" end in
+#: `-oes` without a `c`; the few `-ao` nouns of other languages are listed).
+_UNACCENTED = re.compile(r"^(?:[^\W\d_]{3,}ao|[^\W\d_]*[c\xe7]oes)$", re.UNICODE)
+_NOT_UNACCENTED = frozenset("cacao bacalao macao makao".split())
+
+
+#: Words Portuguese claims that English writes too ("pro users only"): they count only beside
+#: another word that is not one of these.
+_ALSO_ENGLISH = frozenset({"pro"})
+
+
 def _score(text: str) -> dict[str, int]:
     lowered = text.lower()
     words = _WORDS.findall(lowered)
     score = {code: sum(1 for w in words if w in counted) for code, counted in _COUNTED.items()}
+    shared = [w for w in words if w in _ALSO_ENGLISH and w in _COUNTED["pt"]]
+    if shared and score["pt"] == len(shared):
+        score["pt"] = 0
+    score["pt"] += sum(1 for w in words
+                       if w not in _NOT_UNACCENTED and w not in _COUNTED["pt"]
+                       and _UNACCENTED.match(w))
     score["pt"] += _articles(text) + len(_THE_HEAD.findall(text.strip()))
     score["pt"] += sum(1 for w in words if w not in _NOT_A_PAST and _PAST.match(w))
     for code, letters in _MARKS.items():
@@ -321,6 +341,20 @@ def read(text: str, *, firm: bool = False) -> str | None:
     return best
 
 
+def leaning(text: str) -> str | None:
+    """The one language a LONG message has any evidence of, or None when it has none, or of two.
+    `read` asks for two words of it there, and said nothing of "Quero poder ordenar as salas pelo
+    número de lugares": one Portuguese word, and not one of any other language in fourteen. A
+    sentence that long in another language holds words of that one."""
+    if len(_WORDS.findall((text or "").lower())) <= 6:
+        return None
+    ranked = sorted(_score(text).items(), key=lambda kv: kv[1], reverse=True)
+    (best, top), (_other, second) = ranked[0], ranked[1]
+    if not top or second:
+        return None
+    return (_portuguese(text) or "pt") if best == "pt" else best
+
+
 def speaking(text: str, *, before: list[str] = (), project: str | None = None,
              portuguese: str | None = None) -> str:
     """THE LANGUAGE A REPLY TO `text` IS IN: what the message says, else what the conversation was
@@ -331,22 +365,29 @@ def speaking(text: str, *, before: list[str] = (), project: str | None = None,
     showed, then `portuguese` (what the installation says: the project's setting, else the
     environment's, `product/language.py::installation_portuguese`), then the project's own
     language when it is Portuguese, then Brazilian."""
-    found = read(text)
+    return heard(text, before=before, project=project, portuguese=portuguese) or project or "en"
+
+
+def heard(text: str, *, before: list[str] = (), project: str | None = None,
+          portuguese: str | None = None, lean: bool = False) -> str | None:
+    """`speaking`, and None when neither the message nor what came before it says. With `lean`, a
+    long message whose only evidence is of one language says that one (`leaning`)."""
+    found = read(text) or (leaning(text) if lean else None)
     # A SHORT MESSAGE WITH ONE WORD OF ANOTHER LANGUAGE ("Manda o PDF, please") IS NOT A CHANGE OF
     # LANGUAGE: a change is followed at once on two words of evidence, and one word yields to what
     # the conversation was already speaking
-    if found is not None and read(text, firm=True) is None:
+    if found is not None and read(text, firm=True) is None and not (lean and leaning(text)):
         spoke = next((read(earlier) for earlier in before if read(earlier)), None)
         if spoke is not None and not (spoke == found or spoke.startswith(found)
                                       or found.startswith(spoke)):
             found = None
     if found is None:
         for earlier in before:
-            found = read(earlier)
+            found = read(earlier) or (leaning(earlier) if lean else None)
             if found:
                 break
     if found is None:
-        return project or "en"
+        return None
     if found == "pt":
         for earlier in (text, *before):
             variant = _portuguese(earlier)

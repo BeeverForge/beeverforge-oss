@@ -600,6 +600,12 @@ def distil(project, *, module, root: Path, said, distiller: Distiller | None = N
         raise semaphore.ModelUnderSemaphore("a conversation is distilled by a model, and a model "
                                             "is never asked under the product's semaphore")
     report = Report()
+    # NEVER INTO THE REPOSITORY: a conversation in which something was told in confidence
+    from beeverforge.memory import people
+    from beeverforge.product.index.items import conversation_digest
+
+    alone = people.confided_in(project)
+    said = [s for s in said if conversation_digest(str(s.where or "")) not in alone]
     ready = spans(project, said, distilled=distilled_in(root), now=now)
     distiller = distiller or ModelDistiller(project=project)
     deadline = None if budget_seconds is None else clock() + budget_seconds

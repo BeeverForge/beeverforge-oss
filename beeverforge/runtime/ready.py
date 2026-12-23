@@ -69,10 +69,13 @@ are told, once; IN SHADOW the card starts unjudged, recorded as such and said in
 from __future__ import annotations
 
 import logging
+import os
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from beeverforge.product import card_text
 from beeverforge.util.bounded import BoundedDict
 
 log = logging.getLogger("beeverforge.ready")
@@ -453,6 +456,21 @@ def forget(project, card: str) -> None:
 #: later, never not at all.
 _TRIED: BoundedDict[tuple[str, str], int] = BoundedDict(4096)
 
+#: A CHECK THAT REACHED ITS OWN LIMIT REACHES IT AGAIN, and each is a paid call: past `TRIES` of
+#: them the pickup's door tries the card once in this many seconds, where it tried at every poll
+#: for ever. A person who starts the card is never made to wait for it.
+SPENT_AGAIN_S = 3600
+_SPENT: BoundedDict[tuple[str, str], tuple[float, str]] = BoundedDict(4096)
+
+#: A card whose proof plan the tracker, or the card's own text, does not take: in shadow too.
+UNWRITTEN = "its proof plan could not be written"
+
+
+def rests(project_name: str, ref: str) -> bool:
+    """Whether the pickup waits before it asks this card's door again (`SPENT_AGAIN_S`)."""
+    until, why = _SPENT.get((project_name, _canonical(ref)), (0.0, ""))
+    return why.startswith(UNWRITTEN) and time.time() < until
+
 
 def before_the_lane(project, ref: str, *, by: str = "the workflow") -> Ready:
     """THE DOOR: whether `ref` may take its project's lane now — asked by every start door before a
@@ -469,12 +487,18 @@ def before_the_lane(project, ref: str, *, by: str = "the workflow") -> Ready:
     held = _in_a_circle(project, ref, card)
     if held is not None:
         return held
+    again_at, spent = _SPENT.get((name, card), (0.0, ""))
+    if by == "the workflow" and time.time() < again_at and (
+            not shadow or spent.startswith(UNWRITTEN)):
+        return Ready(ok=False, card=card, could_not_run=spent)
     try:
         v = acts._do_preflight(PreflightInput(project=name, issue=str(ref).lstrip("#")))
     except Exception as exc:  # noqa: BLE001 — a door that broke starts nothing, and says so
         why = f"the pre-flight failed ({str(exc)[:160]})"
         return (_unjudged_in_shadow(project, ref, why, by=by) if shadow
                 else _could_not_run(project, card, why))
+    if v.kind == UNWRITTEN:
+        return _could_not_run(project, card, v.reasons)
     if v.verdict == "fit" and v.degraded:
         if v.degraded in ADMITTED_BY_CONFIGURATION:
             _admitted_without_a_rehearsal(project, ref, v.degraded, by=by)
@@ -625,6 +649,8 @@ def _split_failed(project, ref: str, children: list, why: str, *, by_hand) -> Re
 def _could_not_run(project, card: str, why: str) -> Ready:
     """The check could not run: nothing starts, the next door tries again, and after `TRIES` in a
     row the operators are told — once, by name, in the log and on the project's channel."""
+    from beeverforge.runtime.rehearsal import at_its_limit
+
     name = str(getattr(project, "name", "") or "")
     tries = _TRIED.get((name, card), 0) + 1
     _TRIED[(name, card)] = tries
@@ -633,6 +659,8 @@ def _could_not_run(project, card: str, why: str) -> Ready:
     if tries == TRIES:
         tell_the_operators(project, card, _words(getattr(project, "language", None))[
             "could_not_run"].format(card=_shown(card), why=why[:300], tries=tries))
+    if tries >= TRIES and (at_its_limit(why) or why.startswith(UNWRITTEN)):
+        _SPENT[(name, card)] = (time.time() + SPENT_AGAIN_S, why[:300])
     return Ready(ok=False, card=card, could_not_run=why[:300])
 
 
@@ -1179,6 +1207,59 @@ def commits_now(project, ticket) -> dict | None:
     return {"code": code, "context": product_material.lent_commit(project, ticket)}
 
 
+def branch_tip_time(project, ticket) -> str | None:
+    """When the tip of the card's own branch was committed (ISO) — `""` when the card has no branch
+    on the forge, None when it could not be read (said in the log). What a held card is compared
+    against: a mending pushed to its branch after its last run ended is a change the card's text
+    never shows."""
+    from beeverforge.adapters.forge.registry import clone_url_for
+    from beeverforge.credentials import deployment_forge_token, forge_token_for
+    from beeverforge.runtime.card_repo import _ref_repo, branch_of
+
+    ref = getattr(ticket, "id", "")
+    repo, _bare = _ref_repo(project, ref)
+    token = forge_token_for(project) or deployment_forge_token(project) or ""
+    return tip_time_of(clone_url_for(project, repo, token=token), branch_of(project, ref))
+
+
+def tip_time_of(url: str, branch: str) -> str | None:
+    """The commit time (ISO) of `branch`'s tip on the repository at `url`: `""` when it has no such
+    branch, None when it could not be read. One `ls-remote`, and a one-commit fetch into a
+    throwaway repository only when the branch exists; no checkout is ever written."""
+    import subprocess
+    import tempfile
+
+    from beeverforge import gitcredential, gitowner, gitpin
+    from beeverforge.preview.demand import ls_remote, redact
+
+    tip = ls_remote(url, branch)
+    if not tip:
+        return tip
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
+    try:
+        with tempfile.TemporaryDirectory(prefix="bf-branch-tip-") as tmp, \
+                gitowner.upload_pack(url) as served:
+            steps = (gitpin.argv(["init", "-q", "--bare", tmp]),
+                     gitpin.argv(["-C", tmp, "fetch", "-q", "--depth=1", *served, "--", url,
+                                  f"+refs/heads/{branch}:refs/heads/tip"]),
+                     gitpin.argv(["-C", tmp, "log", "-1", "--format=%cI", "refs/heads/tip"]))
+            out = ""
+            for command in steps:
+                command, signed = gitcredential.signed(command, env)
+                done = subprocess.run(command, capture_output=True, text=True, timeout=60,
+                                      check=False, env=signed)
+                if done.returncode:
+                    log.info("BEEVERFORGE_COMMITS_UNREAD the tip of %s could not be read (%s)",
+                             branch, redact(done.stderr.strip()[:160]))
+                    return None
+                out = done.stdout.strip()
+            return out or None
+    except (OSError, subprocess.SubprocessError, gitowner.Refused) as exc:
+        log.info("BEEVERFORGE_COMMITS_UNREAD the tip of %s could not be read (%s)", branch,
+                 redact(str(exc)[:160]))
+        return None
+
+
 # ── material a person pasted in the thread ──────────────────────────────────────────────────────
 
 #: What the card's body says once the pasted material is filed and cited (ready-before-the-lane
@@ -1262,7 +1343,7 @@ def file_what_was_pasted(project, tracker, ticket) -> list[str]:
     said = words["said"].format(paths=", ".join(f"`{p}`" for p in paths))
 
     def act():
-        tracker.update_body(ref, body)
+        card_text.write(tracker, ref, cited, body)
 
     try:
         moved = transition(project, ref, CardEvent.EDITED, by="tech-lead",

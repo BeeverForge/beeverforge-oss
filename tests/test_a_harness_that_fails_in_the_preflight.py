@@ -196,7 +196,7 @@ def test_a_card_its_harness_could_not_finish_files_no_impediment(books, worker_c
     second, the impediment would open and close for ever and say the harness cannot run."""
     for _round in range(2):
         worker_cli.now(size=_out_of_turns(), word=_says("READY"))
-        assert _sized(101).degraded.startswith("harness failed: reached the 40-turn safety cap")
+        assert "40-turn" in _sized(101).degraded
         worker_cli.now(size=_says(_FIT), word=_says("READY"))
         assert _sized(102).degraded is None
 

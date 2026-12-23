@@ -77,7 +77,7 @@ PROSE = [
 
 @pytest.mark.parametrize("prose", PROSE)
 def test_prose_saying_superseded_by_does_not_stop_the_stamp(git_bed, tmp_path, prose):
-    origin = _origin(git_bed, tmp_path, _old(prose))
+    origin = _origin(git_bed, tmp_path, _old(prose, status="accepted"))
 
     res = _supersede(origin)
 

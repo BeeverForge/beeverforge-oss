@@ -77,7 +77,7 @@ fenced status block so the pipeline knows what to do:
    "default": "A"}
   ```
 
-**Prefer `assume` over `blocked`.** A parked job blocks every other ticket behind it, so only
+**Prefer `assume` over `blocked`.** A question waits for a person, for hours or days, so only
 block when a wrong guess is genuinely costly and irreversible-ish. Never block on something you
 can reasonably default. And this is SEPARATE from your read-only access (see Rules) — lacking
 write/run tools is NEVER a blocker and must never appear here.
