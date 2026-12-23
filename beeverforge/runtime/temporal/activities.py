@@ -5130,15 +5130,22 @@ async def work_history_projects() -> list[str]:
     THE ROUND IS ONE ACTIVITY PER PROJECT (`WorkHistoryWorkflow`), and this is its first step. It
     was one activity walking every project under one limit: a tracker that hung took the round of
     every project after it. Now a project is its own activity with its own limit."""
-    from beeverforge.observability import board_publication, delivery, publication, work_history
+    from beeverforge.observability import (
+        board_publication,
+        delivery,
+        publication,
+        requirements_publication,
+        work_history,
+    )
     from beeverforge.observability.registry import deployment_metrics_sink, metrics_sink_kind
 
     sink = deployment_metrics_sink()
     if not any(publication.takes(sink, m)
-               for m in (work_history.MODEL, board_publication.MODEL, *delivery.MODELS)):
+               for m in (work_history.MODEL, board_publication.MODEL,
+                         requirements_publication.MODEL, *delivery.MODELS)):
         activity.logger.info("BEEVERFORGE_WORK_HISTORY the %s sink takes none of work history, "
-                             "the board nor delivery — nothing is read and nothing is published",
-                             metrics_sink_kind())
+                             "the board, delivery nor requirements — nothing is read and "
+                             "nothing is published", metrics_sink_kind())
         return []
     try:
         return [p.name for p in ProjectRegistry().list() if p.enabled]
@@ -5167,7 +5174,12 @@ async def publish_work_history(project_name: str) -> str:
     from beeverforge.adapters.tracker.registry import build_tracker
     from beeverforge.credentials import tracker_token_for
     from beeverforge.factory import bot_token_provider_for
-    from beeverforge.observability import board_publication, delivery, work_history
+    from beeverforge.observability import (
+        board_publication,
+        delivery,
+        requirements_publication,
+        work_history,
+    )
     from beeverforge.observability.registry import deployment_metrics_sink
     from beeverforge.paths import project_memory_dir
 
@@ -5211,6 +5223,9 @@ async def publish_work_history(project_name: str) -> str:
         # when the row does not say one: its own read, never the poller's pickup read
         parts.append("board: " + board_publication.publish_project(
             project, sink=sink, fallback_cadence=WORK_HISTORY_MIN_SECONDS).said)
+        # THE REQUIREMENTS (#1180), beside the board and under this round's own time limit
+        parts.append("requirements: " + requirements_publication.publish_project(
+            project, sink=sink, clock=clock, until=until).said)
         return f"{project.name}: " + "; ".join(parts + notes)
 
     task = asyncio.ensure_future(asyncio.to_thread(_one))

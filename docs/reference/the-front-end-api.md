@@ -253,6 +253,15 @@ a start; an entry that names no card is left out. `parent` and `children` are th
 as far as its list answers them: the platform's own board answers both, Jira and Azure DevOps answer
 `parent` alone, and GitHub answers neither, so an empty value there does not say the card has none.
 
+**The requirement each card carries out.** Each card of `GET /api/v1/board/{project}`, the cards
+in Done that were closed as delivered included, and of the board published through the sink
+carries `requirement`: the number of the requirement its own `## Source` section cites (or, for a
+defect, the heading over the promise it breaks). `null` means the card cites none, which is not the
+same as a card whose text could not be parsed: that is also `null`, and the read logs a warning and
+still answers. It is read from the card's own text by the same reader the product role uses
+(`_cited_requirement`), with no request per card: anybody who can write the card can change it, so
+hold it no higher than the card's body.
+
 **One card, without its board.** `GET /api/v1/cards/{project}/{ref}` answers the detail the board's
 drawer reads — `ref`, `readable`, `state`, `title`, `body`, `opened_by_product` and the card's
 controls (`started`, `finished`, `removes`, `open`, `words`) — and nothing of the board: no columns,

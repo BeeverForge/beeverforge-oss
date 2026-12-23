@@ -2448,7 +2448,11 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
     """
     from beeverforge.adapters.board import build_board
     from beeverforge.adapters.board.base import Watchable, column_view
-    from beeverforge.adapters.tracker.parse import relation_fields, requester_fields
+    from beeverforge.adapters.tracker.parse import (
+        relation_fields,
+        requester_fields,
+        requirement_field,
+    )
     from beeverforge.adapters.tracker.registry import build_tracker
     from beeverforge.areas import area_fields
     from beeverforge.credentials import deployment_tracker_token, tracker_token_for
@@ -2488,7 +2492,7 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
         # depends on the requester read every card again, one at a time, to learn it.
         cards = [{"ref": s.ref, "column": placed.get(s.ref, ""), "title": s.title,
                   "labels": list(s.labels or []), "updated_at": s.updated_at or "",
-                  **requester_fields(s.body),
+                  **requester_fields(s.body), **requirement_field(s.body),
                   **relation_fields(s)}
                  for s in summaries]
         # AND THE AREAS IT IS EXPECTED TO TOUCH (#1162), from the same body: no read of its own

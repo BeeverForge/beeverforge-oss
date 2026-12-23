@@ -1053,3 +1053,24 @@ def requester_fields(body: str) -> dict:
     fm, md = _split_front_matter(text)
     return {"requester": _requester(fm, md), "requester_forge": _requester_forge(fm, md),
             "requester_read": True}
+
+
+def requirement_field(body: str) -> dict:
+    """The requirement a card says it carries out, from its own text (#1179).
+
+    `_cited_requirement` is the one reader of a card's citation (`product.module`): its `## Source`
+    section, or a defect's heading. A card that cites none is `null`, never zero or `""`. A text
+    that cannot be parsed is `null` too, with a warning, and the board read stands: one card's
+    malformed text must not take the whole board down.
+
+    THE CARD'S OWN TEXT, AND NOTHING MORE. Anybody who can write the card can change it, so a rule
+    about what a card may do holds it no higher than the card's body.
+    """
+    from beeverforge.product.module import _cited_requirement
+
+    try:
+        return {"requirement": _cited_requirement(body or "")}
+    except Exception as exc:  # noqa: BLE001 — one unparsed card is null, not a failed board read
+        log.warning("a card's requirement could not be read from its text (%s) — the field is "
+                    "null and the read stands", str(exc)[:160])
+        return {"requirement": None}

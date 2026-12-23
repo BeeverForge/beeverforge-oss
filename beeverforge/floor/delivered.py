@@ -100,7 +100,11 @@ def _delivered_of(closed, *, placed: dict, shown: set[str], board, names, everyt
     can draw it in — newest first, before any page offset. Each is drawn like every other card:
     with the areas it is expected to touch (#1162), said in `language`."""
     from beeverforge.adapters.board.base import stage_column
-    from beeverforge.adapters.tracker.parse import relation_fields, requester_fields
+    from beeverforge.adapters.tracker.parse import (
+        relation_fields,
+        requester_fields,
+        requirement_field,
+    )
     from beeverforge.areas import area_fields
     from beeverforge.product.triage import Ticket
 
@@ -120,7 +124,8 @@ def _delivered_of(closed, *, placed: dict, shown: set[str], board, names, everyt
         if column:
             out.append({"ref": s.ref, "column": column, "title": s.title,
                         "labels": list(s.labels or []), "updated_at": s.updated_at or "",
-                        **requester_fields(s.body), **relation_fields(s)})
+                        **requester_fields(s.body), **requirement_field(s.body),
+                        **relation_fields(s)})
             out[-1].update(area_fields(s.body, language))
     return out
 

@@ -21,7 +21,7 @@ is attached to every GitHub Release as `integration-contract.json`, and carries:
       "installation": false
     }
   },
-  "read_models": ["attention", "board", "change_requests", "decisions", "floor", "jobs", "releases", "work_history"],
+  "read_models": ["attention", "board", "change_requests", "decisions", "floor", "jobs", "releases", "requirements", "work_history"],
   "checks": {"factory": ["factory.engine"], "project": ["project.knowledge_map"]},
   "credentials": ["ANTHROPIC_API_KEY"],
   "environment": ["BEEVERFORGE_ENGINE_DEADLINE"],
@@ -37,7 +37,7 @@ The example is abridged: the committed file holds every entry. Its shape is:
 | `schema` | the file's shape (`beeverforge.integration-contract/1`), so a reader can tell a later shape apart |
 | `release` | the package version this file describes; it is generated from `beeverforge.__version__` |
 | `actions` | every catalogued action, with its `required` and `optional` parameters, every refusal reason it can answer in `data.reason` (`refusals`), whether it needs an admin, and whether it changes the installation itself |
-| `read_models` | the read models the engine publishes through the metrics/event sink: `floor`, `jobs`, `attention`, `decisions`, `work_history`, `board`, `change_requests`, `releases` |
+| `read_models` | the read models the engine publishes through the metrics/event sink: `floor`, `jobs`, `attention`, `decisions`, `work_history`, `board`, `change_requests`, `releases`, `requirements` |
 | `checks` | the health checks `GET /api/v1/health` publishes: `factory` and `project`, each with the check names of [`health.md`](health.md) |
 | `credentials` | the credential environment-variable names the code reads — names only, never a value |
 | `environment` | every other environment-variable name the code reads, derived from the code by AST scan |
@@ -50,6 +50,7 @@ checks from the modules that publish them
 ([`observability/panel_models.py`](../../beeverforge/observability/panel_models.py),
 [`work_history.py`](../../beeverforge/observability/work_history.py),
 [`board_publication.py`](../../beeverforge/observability/board_publication.py),
+[`requirements_publication.py`](../../beeverforge/observability/requirements_publication.py),
 [`delivery.py`](../../beeverforge/observability/delivery.py),
 [`factory_health.py`](../../beeverforge/observability/factory_health.py)); the credential and
 environment names from `environ.names_read`; the addressing rules from

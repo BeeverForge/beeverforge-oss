@@ -128,7 +128,7 @@ _LIST_FIELDS = ("System.Id,System.Title,System.Description,System.State,System.W
 #: The fields one work item's HISTORY is built from (#934) — what a `WorkItem` carries, no text.
 _HISTORY_FIELDS = ("System.Id,System.WorkItemType,System.State,System.Tags,System.Parent,"
                    "System.BoardColumn,System.CreatedDate,Microsoft.VSTS.Common.ClosedDate,"
-                   "System.ChangedDate")
+                   "System.ChangedDate,System.IterationPath")
 
 #: How many ids one query of a board read asks for. The service answers 20,000 at most and refuses
 #: a query that would name more; half of it is one request for nearly every project, and the next
@@ -805,8 +805,15 @@ class AzureBoardsTracker:
             closed_at=(fields.get("Microsoft.VSTS.Common.ClosedDate") or None) if closed else None,
             closing_reason=({"not_planned": "wont_do", "completed": "done"}.get(reason)
                             if closed else None),
+            release=self._planned_for(fields.get("System.IterationPath")),
             updated_at=str(fields.get("System.ChangedDate") or ""),
         )
+
+    def _planned_for(self, iteration: object) -> str | None:
+        """The iteration a work item is planned for, as the vendor writes its path. AN ITEM NOBODY
+        PLANNED SITS ON THE ROOT, which is the project's own name: that is no release (#984)."""
+        path = str(iteration or "").strip().strip("\\")
+        return None if path.casefold() == self.project.casefold() else path or None
 
     def _summaries(self, ids: list[str], *, wanted: str,
                    limit: int) -> tuple[list[TicketSummary], str]:
