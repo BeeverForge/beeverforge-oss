@@ -273,7 +273,7 @@ include = ["beeverforge*", "openfactory"]
 # every pack against it before writing, and a wheel without it could not write one at all.
 # `certify/*.yaml` IS THE THRESHOLDS `certify verify` HOLDS A PACK TO (#356): without it, no pip
 # install could verify a pack against the numbers the submissions bot uses.
-beeverforge = ["presets/*.yaml", "org_defaults/**/*.md", "org_defaults/**/*.yaml", "api/*.html",
+beeverforge = ["presets/*.yaml", "roles/instructions/*.md", "org_defaults/**/*.md", "org_defaults/**/*.yaml", "api/*.html",
                "certify/*.json", "certify/*.yaml"]
 
 [tool.ruff]
@@ -328,18 +328,11 @@ markers = [
     "network: reaches a real non-loopback address on purpose; tests/conftest.py refuses that for every other test (#335)",
     # Long-running; excluded by `-m 'not slow'`. Declared so the run stops warning about it.
     "slow: minutes rather than seconds",
-    # A test whose assertion is its own CPU time. CI runs the suite with xdist, and neighbours on
-    # the same cores inflate a process's CPU time: the map test below measured 7.6–8.0 s alone and
-    # 13.1 s beside three workers on a four-core runner (2026-10-12). `make test-alone` runs these
-    # in a process of their own, after the rest.
-    "alone: asserts its own CPU time, so it runs with no neighbours on its cores",
     # A test that walks or parses this repository's own tree: `rglob` / `os.walk` / `git ls-files`
-    # over the checkout, directly or through a helper. About 290 tests do, and the guards among
-    # them each hold a parsed copy of the package (`tests/the_tree_read_once.py`, ~260 MB a worker),
+    # over the checkout, directly or through a helper. The guards among them each hold a parsed copy of the package (`tests/the_tree_read_once.py`, ~260 MB a worker),
     # so a gate on a box with few CPUs and little memory can leave them out with
     # `-m "not whole_tree"`. CI still runs them — no job's selection mentions the marker — and a
-    # human merges only after that. A walk of a `tmp_path` or a fixture directory is not marked.
-    # `tests/test_a_whole_tree_test_carries_its_marker.py` holds the label both ways (#545).
+    # human merges only after that. A walk of a `tmp_path` or a fixture directory is not marked (#545).
     "whole_tree: walks or parses this repository's own tree; a gate on a small box can add -m 'not whole_tree' (CI still runs it)",
     # A test that meets THE DOOR BEFORE THE LANE as it is (ready-before-the-lane). Every start door
     # asks it before a job exists, and it brings up the card's checkout, reads the product's

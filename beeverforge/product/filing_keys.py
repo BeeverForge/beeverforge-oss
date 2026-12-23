@@ -75,6 +75,7 @@ class Decision:
     kind: str
     card: str = ""
     cards: tuple[str, ...] = ()
+    unplaced: bool = False
     digest: str = ""
     original_at: float = 0.0
     claimed_at: float = 0.0
@@ -258,7 +259,8 @@ def begin(project, *, subject: str, key: str, digest: str,
             if entry["state"] == SETTLED:
                 if str(entry.get("digest") or "") != digest:
                     return Decision("reused", card=str(entry.get("card") or ""))
-                return Decision("repeat", card=str(entry.get("card") or ""))
+                return Decision("repeat", card=str(entry.get("card") or ""),
+                                unplaced=bool(entry.get("unplaced")))
             if now - float(entry["at"]) <= WRITE_BOUND_SECONDS:
                 return Decision("in_flight")
             original_at = float(entry["at"])
@@ -315,7 +317,8 @@ def settle_result(project, *, subject: str, key: str, digest: str, cards: list[s
         if entry["state"] == SETTLED:
             if str(entry.get("digest") or "") != digest:
                 return Decision("reused", card=str(entry.get("card") or ""))
-            return Decision("repeat", card=str(entry.get("card") or ""))
+            return Decision("repeat", card=str(entry.get("card") or ""),
+                            unplaced=bool(entry.get("unplaced")))
         if claimed_at is not None and float(entry["at"]) != float(claimed_at):
             return Decision("in_flight")
         if len(found) > 1:
@@ -345,7 +348,7 @@ def settle_result(project, *, subject: str, key: str, digest: str, cards: list[s
         return Decision("file")
 
 
-def settled(project, *, subject: str, key: str, card: str,
+def settled(project, *, subject: str, key: str, card: str, unplaced: bool = False,
             now: float | None = None) -> None:
     """Record the card a keyed call filed, so a repeat answers it without touching the board."""
     now = _now() if now is None else float(now)
@@ -358,6 +361,9 @@ def settled(project, *, subject: str, key: str, card: str,
             return
         entry["state"] = SETTLED
         entry["card"] = str(card or "")
+        if unplaced:
+            # a repeat answers what the first call said, and it said the card is on no column
+            entry["unplaced"] = True
         data["keys"] = _prune(entries, now, keep=entry)
         _write(path, data)
 

@@ -38,7 +38,7 @@ from pathlib import Path
 
 from beeverforge import gitpin
 from beeverforge.adapters import gitworktrees
-from beeverforge.adapters.credential import foundry
+from beeverforge.adapters.credential import foundry, package_feeds
 from beeverforge.adapters.sandbox.base import (
     BranchHeldElsewhere,
     OutputBuffer,
@@ -1144,8 +1144,13 @@ class WorktreeSandbox(SandboxAdapter):
     #: run on this host, in groups the stop kills and carrying the mark it sweeps for, and the kill
     #: reports whether they all ended (`Stop.kill_clean`).
     stop_ends_its_processes = True
+    #: THE BOX'S COMMANDS ARE PROCESSES OF THE WORKER'S OWN USER, on its own filesystem: what a
+    #: reading role may open there is bounded by the harness's rules alone (`agent/claude_code.py::
+    #: _ground_of`), where a container's is bounded by what it mounts.
+    on_the_host = True
 
     def __init__(self, *, root: Path | str, extra_env: tuple[str, ...] = (),
+                 feeds: package_feeds.PackageFeeds | None = None,
                  setup_credential: SetupCredential | None = None) -> None:
         # where worktrees are created, and where `stage_input` stages a prompt beside them.
         # THE BOX OWNS ITS TYPE (#380). It kept whatever it was handed, and most judging callers
@@ -1162,6 +1167,10 @@ class WorktreeSandbox(SandboxAdapter):
             raise ValueError(
                 f"box.env entries must be environment variable NAMES, got {bad!r}")
         self.extra_env = tuple(extra_env)
+        #: The identity that reads the project's package feeds (registry `box.feeds`), and whether
+        #: the command about to run is handed it: as on the container box.
+        self.feeds = feeds
+        self.hands_feeds = False
         # what `setup:` alone is handed (#570), refused where it could not be shown to be gone
         if setup_credential is not None and (refusal := refused_here()):
             raise ValueError(f"box.setup_identity_env cannot be used here: {refusal}")
@@ -1182,6 +1191,10 @@ class WorktreeSandbox(SandboxAdapter):
         self._output = OutputBuffer()
         #: A job's stop (#44), set by `JobRunner.hears` on a job's box only; see `run`.
         self.stop: Stop | None = None
+        #: The directory `lend_read_only` was handed: a reading role is given it by name.
+        self.lent = ""
+        #: What every command starts with, as on the container box.
+        self.prologue = ""
         self._started: Started | None = None  # the last command, while a stop can end it (#455)
 
     def guidelines_path(self, host_dir: Path) -> str | None:
@@ -1213,7 +1226,8 @@ class WorktreeSandbox(SandboxAdapter):
             lent = Path(host_dir).resolve()
         except OSError:
             return None
-        return str(lent)
+        self.lent = str(lent)
+        return self.lent
 
     def prepare(
         self, *, repo_path: Path, base_branch: str, branch: str, checkout_existing: bool = False,
@@ -1776,8 +1790,9 @@ class WorktreeSandbox(SandboxAdapter):
         where it always did.
         """
         stop = self.stop
+        fed = package_feeds.for_a_command(self, workspace)
         started = self._started = Started(stop) if stop is not None else None
-        env = _scrubbed_env(self.extra_env)
+        env = {**fed, **_scrubbed_env(self.extra_env)}
         # A PASS NEVER OUTLIVES THE TOKEN IT CARRIES (#1236): the harness reads it once, at start.
         timeout, bound = foundry.bound_pass(timeout, env.get(foundry.AUTH_TOKEN_ENV))
         if stop is not None:
@@ -1787,7 +1802,7 @@ class WorktreeSandbox(SandboxAdapter):
         if handed := self.handed:
             env.update(handed.environment())
         proc = subprocess.Popen(
-                command, shell=True, cwd=workspace.path,
+                self.prologue + command, shell=True, cwd=workspace.path,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, errors="replace", bufsize=1,
                 env=env, **own_group(stop),
@@ -1797,6 +1812,7 @@ class WorktreeSandbox(SandboxAdapter):
         with adopted(stop, proc):
             return foundry.said_at_the_wall(run_and_stream(
                 proc, command=command, timeout=timeout, buffer=self._output, on_output=on_output,
+                mask=package_feeds.withholding(fed),
                 clean=handed.withhold if handed else None,
                 end=started.end if started is not None else None,
             ), bound)

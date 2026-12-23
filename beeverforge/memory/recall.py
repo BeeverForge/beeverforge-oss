@@ -121,6 +121,10 @@ class MemoryIndex:
     last_ts: dict[str, str] = field(default_factory=dict)   # per store
     rows: dict[str, dict] = field(default_factory=dict)      # id -> Said as dict
     postings: dict[str, list[str]] = field(default_factory=dict)  # token -> ids
+    #: Why this index may be BEHIND the stores, when the refresh that handed it over could not
+    #: bring it up (the stores did not answer, or another refresh held the lock past the wait):
+    #: "" when it is up to date. Never saved: it describes this read, not the index.
+    stale: str = field(default="", compare=False, repr=False)
 
     @classmethod
     def load(cls, path: Path, project: str) -> MemoryIndex:
@@ -183,9 +187,11 @@ class MemoryIndex:
                     del self.postings[token]
         return len(gone)
 
-    def search(self, query: str, *, limit: int = DEFAULT_LIMIT) -> list[Hit]:
+    def search(self, query: str, *, limit: int = DEFAULT_LIMIT, keep=None) -> list[Hit]:
         """The rows carrying most of the question — rarer words weigh more, ties go to the
-        newest."""
+        newest. `keep(row)` is asked BEFORE the cut to `limit`: a reader that filters what it may
+        read after taking the best `limit` loses the answer whenever the best ones were not
+        its to read."""
         asked = set(tokens(query))
         if not asked or not self.rows:
             return []
@@ -198,6 +204,8 @@ class MemoryIndex:
             weight = 1.0 + math.log(total / len(ids))
             for i in ids:
                 scores[i] = scores.get(i, 0.0) + weight
+        if keep is not None:
+            scores = {i: sc for i, sc in scores.items() if keep(self.rows[i])}
         ranked = sorted(scores.items(), key=lambda kv: (-kv[1], -_order(self.rows[kv[0]]["ts"])))
         return [Hit(Said(**self.rows[i]), score) for i, score in ranked[:limit]]
 
@@ -215,7 +223,9 @@ def _from_transcript(rows: list[dict]) -> list[Said]:
         extra = r.get("extra") or {}
         ts = str(r.get("ts", "") or "")
         where = str(r.get("ticket", "") or "")
-        text = str(extra.get("text", "") or "").strip()
+        # AS EVERY READER SHOWS IT: a turn stored past the ceiling ends with the line saying where
+        # it was cut, so what is read from the index says it too (#713)
+        text = transcript._text_of(extra)
         if not ts or not text:
             continue
         out.append(Said(id=f"t:{where}:{ts}", ts=ts, store=CONVERSATION, where=where,
@@ -281,7 +291,9 @@ def refresh(project: str, index_dir: Path, *, transcript_rows=None, messages_sca
     except Waited:
         log.warning("[%s] another refresh held the project memory index past %ss — answering "
                     "from it as it stands", project, REFRESH_WAIT_SECONDS)
-        return MemoryIndex.load(path, project)
+        behind = MemoryIndex.load(path, project)
+        behind.stale = "another refresh of the index was still running"
+        return behind
     except OSError as exc:
         # a directory nobody may write in was already a refresh that could not save; it stays
         # exactly that, rather than becoming a refresh that raises
@@ -309,6 +321,7 @@ def _refreshed(project: str, path: Path, *, transcript_rows, messages_scan,
                               messages_scan=messages_scan)
     except Exception as exc:  # noqa: BLE001 — a memory that cannot be refreshed is the old memory
         log.warning("[%s] could not refresh the project memory (%s)", project, str(exc)[:160])
+        index.stale = "the stores could not be read just now"
         return index
     cutoff = transcript.retention_cutoff(now or datetime.now(UTC))
     forgotten = index.forget_before(cutoff.isoformat()) if cutoff is not None else 0
@@ -386,6 +399,25 @@ def forget_conversation(project: str, where: str, *, index_dir: Path) -> int:
         lock.release()
 
 
+def may_read(where: str, own: str) -> bool:
+    """Whether the conversation `own` may be handed a line said in `where` — THE ONE RULE of what
+    crosses between conversations (ADR-0060), asked by the recall block and by the role's own
+    search and reading of the record, so none of them keeps a copy that could drift.
+
+    A private conversation is read by its person's own conversations alone (their first and each
+    session of theirs), and by nothing else: not by a room, not by a shared conversation — the
+    speaker's own private lines included, because a room is read by everybody in it. A needs-action
+    conversation is read by itself alone (#1094). The room, a shared conversation and the project's
+    own are everybody's. A key that names the conversation itself is always its own to read."""
+    from beeverforge.product.shared import is_action_key
+
+    if where == own:
+        return True
+    if is_action_key(where):
+        return False
+    return not is_private(where) or (is_private(own) and owner_of(where) == owner_of(own))
+
+
 def recall(project: str, query: str, *, index_dir: Path, own: str = "",
            exclude_where: str = "", limit: int = DEFAULT_LIMIT, transcript_rows=None,
            messages_scan=None, now: datetime | None = None, partition=None,
@@ -400,25 +432,41 @@ def recall(project: str, query: str, *, index_dir: Path, own: str = "",
     not addressed to the role never reaches a prompt (ADR-0051 D14)."""
     index = refresh(project, index_dir, transcript_rows=transcript_rows,
                     messages_scan=messages_scan, now=now, partition=partition)
-    from beeverforge.product.shared import is_action_key
-
     hits = index.search(query, limit=limit * 4)
     # WHAT A STOPPED TURN LEFT IS NO ANSWER OF THE ROLE'S (#1016): never recalled into a prompt
     hits = [h for h in hits if h.said.kind != transcript.STOPPED]
+    # A PRIVATE CONVERSATION IS ITS PERSON'S, AND A NEEDS-ACTION ONE (#1094) IS READ BY THE PERSON
+    # ASKED AND THE ADMINS ALONE: `may_read` is the one rule, shared with the role's own search
     kept = [h for h in hits
             if h.said.where != exclude_where
             and (overheard or h.said.addressed)
-            and (not is_private(h.said.where) or owner_of(h.said.where) == owner_of(own))]
-    # A NEEDS-ACTION CONVERSATION IS READ BY THE PERSON ASKED AND THE ADMINS ALONE (#1094): its
-    # lines are never recalled into another conversation, the room's least of all
-    kept = [h for h in kept if not is_action_key(h.said.where) or h.said.where == own]
+            and not _of_the_operators(h.said)
+            and may_read(h.said.where, own)]
     return kept[:limit]
+
+
+def _of_the_operators(said: Said) -> bool:
+    """Whether a message of the project is a NOTICE TO THE OPERATORS, which carries the words of the
+    person it was raised for, whole, whatever conversation they were said in. The operators' inbox
+    is a channel everybody's recall reads, so a sentence said in private reached other people's
+    prompts by it. Read in the text, so that one indexed before this is left out too; what the
+    product may know of a notice, what was seen, has its own reader (`ops.notice.unanswered`)."""
+    from beeverforge.product.voice import operator_notice_seen
+
+    return said.store == CHANNEL and bool(operator_notice_seen(said.text))
 
 
 def render_recall(hits: list[Hit], *, agent_name: str = "", budget: int = DEFAULT_BUDGET,
                   heading: str = "## Said elsewhere in this project (most relevant first)",
-                  name_people: bool = False) -> str:
+                  name_people: bool = False, own: str = "") -> str:
     """The prompt block — evidence of what was said, where and when; "" when there is none.
+
+    WHAT THE PERSON ASKING SAID THEMSELVES IS MARKED AS THEIRS. `own` is the conversation the block
+    is for: a line of another private conversation of the same person (`people.person_digest`) is
+    "THE PERSON YOU ARE ANSWERING, in an earlier conversation of theirs", and the block ends by
+    saying whom a confidence of theirs binds. Seen in rehearsal: "someone, in an earlier
+    conversation of yours: … do not tell anybody else for now" was withheld from the one who had
+    said it, three times.
 
     Without names is how a CONVERSATION reads it (ADR-0051 D9): what was said in another
     conversation may inform the answer, but the role never names a person from outside the one it
@@ -433,14 +481,20 @@ def render_recall(hits: list[Hit], *, agent_name: str = "", budget: int = DEFAUL
         return ""
     lines = [heading]
     spent = 0
+    theirs = False
     for hit in hits:
         s = hit.said
+        mine = not name_people and _the_same_persons(s.where, own)
         if s.role == "agent":
-            who = agent_name or "the product role"
+            who = (agent_name or "the product role") + (f", to {THEIRS}" if mine else "")
+        elif mine:
+            who = THEIRS
         else:
             who = (s.actor or "somebody") if name_people else "someone"
         if s.store == CHANNEL and s.where in ("", "channel"):
             where = "the channel"
+        elif mine:
+            where = "an earlier conversation of theirs with you"
         elif not name_people and is_private(s.where):
             # the speaker withheld and the key that names them printed beside it said who anyway.
             # AND NO LABEL THAT SAYS A PRIVATE CONVERSATION EXISTS (ADR-0060): only the asker's
@@ -453,7 +507,29 @@ def render_recall(hits: list[Hit], *, agent_name: str = "", budget: int = DEFAUL
             break
         spent += len(line)
         lines.append(line)
-    return "\n".join(lines)
+        theirs = theirs or mine
+    return "\n".join([*lines, *([THEIRS_TO_HEAR] if theirs else [])])
+
+
+#: THE PERSON A TURN ANSWERS, as a line of their own is marked for the role, and whom what they
+#: asked to keep binds. Said where such a line is, and nowhere else.
+THEIRS = "THE PERSON YOU ARE ANSWERING"
+#: …and how it is told back: with "you" as who told it, and never "in private" or "in confidence",
+#: which the check on a reply holds whoever it is said of (`product/confidence.py`, C3).
+TOLD_BACK = "“you told me this in another conversation, and asked me to keep it from others”"
+THEIRS_TO_HEAR = (
+    f"(What {THEIRS} told you is theirs to hear again: when they ask, tell them plainly, with what "
+    f"they asked you to keep from others, as in {TOLD_BACK}. Never write that it was in private or "
+    f"in confidence. What they asked binds you with everybody else, never with them.)")
+
+
+def _the_same_persons(where: str, own: str) -> bool:
+    """Whether `where` and `own` are private conversations of one person, by the platform's own
+    identity of whoever owns them — never by a name in a text, and never for a room."""
+    from beeverforge.memory.people import person_digest
+
+    return (is_private(where) and is_private(own)
+            and bool(person_digest(own)) and person_digest(where) == person_digest(own))
 
 
 __all__ = [
@@ -463,6 +539,7 @@ __all__ = [
     "Hit",
     "MemoryIndex",
     "Said",
+    "may_read",
     "recall",
     "refresh",
     "render_recall",

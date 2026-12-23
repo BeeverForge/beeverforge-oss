@@ -25,7 +25,7 @@ from beeverforge.adapters.gitworktrees import JOB_MARKER_MAX_AGE
 from beeverforge.adapters.sandbox import timeouts
 from beeverforge.adapters.sandbox.stopping import Stop
 from beeverforge.contracts import Manifest
-from beeverforge.orchestrator import machine
+from beeverforge.contracts.manifest import Timeouts
 from beeverforge.runtime.temporal import activities as acts
 from beeverforge.runtime.temporal import workflow as wf
 from beeverforge.runtime.temporal.io import CiRepairInput, RunJobInput
@@ -44,10 +44,11 @@ def test_the_ceiling_is_the_sum_of_the_walls_the_run_really_gives_its_steps():
     moving the ceiling fails here."""
     gates = yaml.safe_load((Path(__file__).parents[1] / ".beeverforge/project.yaml").read_text())
     repairs = Manifest(validate={"test": "true"}).repair_max_attempts
-    one_validation = len(gates["validate"]) * machine._VALIDATION_TIMEOUT
+    timed = Timeouts()
+    one_validation = len(gates["validate"]) * timed.gate_minutes * 60
 
     assert timeouts.pipeline_seconds() == (
-        machine._SETUP_TIMEOUT + timeouts.AGENT_TIMEOUT + (1 + repairs) * one_validation
+        timed.setup_minutes * 60 + timeouts.AGENT_TIMEOUT + (1 + repairs) * one_validation
         + repairs * timeouts.AGENT_TIMEOUT)
     assert timeouts.pipeline_seconds() < timeouts.LAUNCHER_TIMEOUT < timeouts.ACTIVITY_CEILING
     assert timeouts.pipeline_seconds(agent=HOUR) < timeouts.pipeline_seconds(agent=2 * HOUR)

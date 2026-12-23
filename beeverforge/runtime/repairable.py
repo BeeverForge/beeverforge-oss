@@ -35,9 +35,10 @@ from collections.abc import Callable
 
 from beeverforge.adapters.forge.base import DIFF_CUT_MARKER, LOG_CUT_MARKER
 from beeverforge.contracts import JobState, RunResult
+from beeverforge.contracts import stop as stops
 from beeverforge.contracts.checks import ASK, NO_EVIDENCE, REPAIR, decide
 from beeverforge.contracts.checks import read as read_checks
-from beeverforge.techlead.classify import GATE
+from beeverforge.techlead.classify import GATE, typed
 
 
 def what_to_repair(forge_of: Callable[[], object], issue: str,
@@ -84,6 +85,7 @@ def what_to_repair(forge_of: Callable[[], object], issue: str,
     # throttle need different people, and the rules read that better than a guess made here.
     if decision is not None:
         note, hold_cause = decision.note, GATE
+        stop = stops.of(stops.CHECK_NO_PASS_SETTLES, check=decision.checks, was=decision.why)
         if decision.why == NO_EVIDENCE:
             # THE WATCH DECIDED TO REPAIR, from evidence this read no longer finds: a log or a
             # review's findings that went away between the two reads (a comment deleted, a new
@@ -94,9 +96,10 @@ def what_to_repair(forge_of: Callable[[], object], issue: str,
         note, hold_cause = (
             f"the checks on this pull request could not be read ({failure}), so no repair pass "
             f"was launched on a failure nobody saw — resume to read them again"), ""
+        stop = typed(stops.of(stops.CHECKS_UNREAD, tried={"read": 2}), note)
     return RunResult(ticket_id=issue, state=JobState.ON_HOLD, pr_url=pr_url,
                      merge_refused=True, code_changed=False, note=note,
-                     hold_cause=hold_cause), ""
+                     hold_cause=hold_cause, stop=stop), ""
 
 
 #: git's C-style escapes inside a quoted path (`quote_c_style` in git's quote.c); an octal `\ooo`

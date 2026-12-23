@@ -478,6 +478,21 @@ def test_a_repeat_through_post_api_act_answers_the_first_card_and_files_nothing(
     assert len(_cards(world)) == 1
 
 
+@pytest.mark.parametrize("row, params", _rows())
+def test_a_repeat_says_what_the_first_call_said_when_the_card_reached_no_column(
+        world, clock, monkeypatch, row, params):
+    from beeverforge.product.module import ProductModule
+
+    monkeypatch.setattr(ProductModule, "_filed_through_the_door",
+                        lambda self, *a, **k: (False, "Backlog"))
+    first = _act(row, key="unplaced-key-123", yes=True, **params)
+    again = _act(row, key="unplaced-key-123", yes=True, **params)
+
+    assert first.ok and again.data["repeat"] is True
+    assert "could not place" in first.message, first.message
+    assert again.message == first.message
+
+
 def test_a_key_reused_and_in_flight_through_http_answer_409_with_their_reasons(client):
     headers = {"Authorization": f"Bearer {BEARER}"}
     payload = {"project": ROOM, "title": "HTTP conflict", "body": "", "yes": True,
@@ -488,6 +503,16 @@ def test_a_key_reused_and_in_flight_through_http_answer_409_with_their_reasons(c
     r = client.post("/api/act/product_file_ticket", headers=headers, json={"params": different})
     assert r.status_code == 409 and r.json()["code"] == "conflict"
     assert r.json()["data"]["reason"] == "key_reused"
+
+    from beeverforge.registry import ProjectRegistry
+
+    project = ProjectRegistry().get(ROOM)
+    subject = ANA
+    digest = filing_keys.content_digest("product_file_ticket", title="HTTP pending", body="")
+    filing_keys.begin(project, subject=subject, key="http-pending-key", digest=digest)
+    pending = {**payload, "title": "HTTP pending", "key": "http-pending-key"}
+    r = client.post("/api/act/product_file_ticket", headers=headers, json={"params": pending})
+    assert r.status_code == 409 and r.json()["data"]["reason"] == "key_in_flight", r.text
 
 
 def test_the_rows_declare_key_and_its_reasons_and_actions_lists_them(client):

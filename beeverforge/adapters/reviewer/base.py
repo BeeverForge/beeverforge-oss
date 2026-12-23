@@ -23,6 +23,9 @@ from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
 from beeverforge.contracts import ReviewResult, Ticket, ValidationResult
 from beeverforge.contracts.run import AGENT_ACCOUNT_HEADING
 
+#: What sets how long one review may run. A review the clock stopped names it in its `summary`.
+REVIEW_TIMEOUT_VARIABLE = "BEEVERFORGE_REVIEW_TIMEOUT"
+
 #: HOW A CRITERION IS PASSED, said to every reviewer the same way (#447). The platform checks the
 #: citation against the gates that ran (`review/evidence.py`) — so the rule the model is given and
 #: the rule the code applies are one rule, and a verdict means the same whichever harness wrote it.

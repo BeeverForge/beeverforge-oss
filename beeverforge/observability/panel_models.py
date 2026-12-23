@@ -40,6 +40,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from beeverforge.adapters.abilities import BOARD
 from beeverforge.observability.publication import (
     Publication,
     PublishedRow,
@@ -90,7 +91,7 @@ def cadence(boards: Iterable[object]) -> int:
     not a positive integer is not an answer either."""
     found: list[int] = []
     for board in boards:
-        ask = getattr(board, "poll_seconds", None)
+        ask = BOARD.ask(board, "poll_seconds")
         if not callable(ask):
             continue
         try:

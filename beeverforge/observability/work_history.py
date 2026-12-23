@@ -28,6 +28,7 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
+from beeverforge.adapters.abilities import TRACKER
 from beeverforge.adapters.tracker.base import WorkItem, WorkItemPage
 from beeverforge.observability import publication
 from beeverforge.observability.publication import PagedRead, PublishedRow, RoundResult
@@ -58,10 +59,10 @@ def publish_round(project: str, *, tracker: object, sink: object, state_path: Pa
     """One round of `project`'s history: read what the budget allows, publish what changed.
 
     NEVER RAISES for a tracker or a sink (`publication.publish_round`)."""
-    fetch = getattr(tracker, "work_items", None)
+    fetch = TRACKER.ask(tracker, "work_items")
     read = None if not callable(fetch) else PagedRead(
         fetch=fetch, page_type=WorkItemPage, row=_row, stamp=lambda i: i.updated_at,
-        budgeted=tracker, page_cost=getattr(tracker, "history_page_cost", 1))
+        budgeted=tracker, page_cost=TRACKER.ask(tracker, "history_page_cost", 1))
     return publication.publish_round(project, MODEL, read=read, sink=sink, state_path=state_path,
                                      clock=clock, page_size=page_size, max_pages=max_pages,
                                      every_seconds=every_seconds, missing="unreadable",

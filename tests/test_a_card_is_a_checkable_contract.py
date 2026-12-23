@@ -621,6 +621,9 @@ def test_a_pasted_table_becomes_a_filed_document_and_a_citation(git_bed, tmp_pat
         def comments(self, ref):
             return thread
 
+        def get_ticket(self, ref):
+            return card
+
         def update_body(self, ref, body):
             edits.append((ref, body))
 

@@ -568,6 +568,10 @@ async def _intake(client, *, now: datetime | None = None) -> dict | None:
         return None
 
 
+#: How many projects' boxes one floor read asks about at once.
+_BOX_READS_AT_ONCE = 4
+
+
 def _projects() -> list[dict] | None:
     """Name, pickup switch and box verdict per project — the three the ladder judges.
 
@@ -588,9 +592,9 @@ def _projects() -> list[dict] | None:
         # would tell the floor there are no projects, which is a claim.
         log.warning("floor: could not read the project list (%s)", str(exc)[:160])
         return None
-    rows = []
-    for p in found:
-        rows.append({"name": p.name,
+
+    def one(p) -> dict:
+        return {"name": p.name,
                      "enabled": bool(p.enabled) if getattr(p, "enabled", None) is not None
                                 else None,
                      "box": health(p),
@@ -606,7 +610,18 @@ def _projects() -> list[dict] | None:
                      "readiness": _readiness_of(p),
                      # …AND THE START CHECK, MEASURED (proof at the source): the holds at the
                      # merge it could have known — None when the store could not be read
-                     "start_check": _escapes_of(p)})
+                     "start_check": _escapes_of(p),
+                     # …AND THE FORGE BUILDS RED AFTER GREEN GATES, by how the box stands to the
+                     # step that failed — None when the store could not be read
+                     "forge_red": _forge_reds_of(p)}
+
+    # SIDE BY SIDE, FEW AT A TIME: each project's box read may wait on its repository's forge, and
+    # one after another they made a floor answer the sum of every project's wait. A pool of its
+    # own, so these waits never take the panel's shared threads; the rows keep the registry's order.
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=max(1, min(_BOX_READS_AT_ONCE, len(found)))) as pool:
+        rows = list(pool.map(one, found))
     return rows
 
 
@@ -635,6 +650,19 @@ def _escapes_of(project) -> dict | None:
         return escapes.counters(project)
     except Exception as exc:  # noqa: BLE001 — an unread counter is left out, never zero
         log.warning("floor: the start check's escapes of %s could not be read (%s)",
+                    getattr(project, "name", "?"), str(exc)[:160])
+        return None
+
+
+def _forge_reds_of(project) -> dict | None:
+    """`project`'s red forge builds (`runtime/forge_reds.py::counters`), or None when they could not
+    be read — said in the log there."""
+    try:
+        from beeverforge.runtime import forge_reds
+
+        return forge_reds.counters(project)
+    except Exception as exc:  # an unread counter is left out, never zero
+        log.warning("floor: the red forge builds of %s could not be read (%s)",
                     getattr(project, "name", "?"), str(exc)[:160])
         return None
 

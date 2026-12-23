@@ -44,6 +44,8 @@ from typing import Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
 
+from beeverforge.adapters.abilities import ask_either
+
 log = logging.getLogger("beeverforge.metrics")
 
 
@@ -252,7 +254,7 @@ def pages_allowed(budgeted: object, most: int, *, cost: int = 1) -> int:
     spending blind a budget the jobs share is the one thing it must not do."""
     from beeverforge.adapters.tracker.base import NOT_REPORTED, Budget
 
-    probe = getattr(budgeted, "budget", None)
+    probe = ask_either(budgeted, "budget")
     if not callable(probe):
         return most
     try:

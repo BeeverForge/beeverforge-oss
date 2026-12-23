@@ -224,23 +224,29 @@ def _ws():
     return SimpleNamespace(branch="beeverforge/9", path=Path("."))
 
 
-def test_the_stored_set_answers_when_the_base_is_the_proven_commit_and_the_box_is_not_called():
+def test_the_stored_set_answers_for_what_it_found_red_and_that_is_not_run_again():
+    """The other test was green on the day of the proof. It is asked of the base again, and where
+    the base cannot be asked (as here) what the proof said of it stands."""
     box = _NoBox()
     got = base_red.compare(
         sandbox=box, ws=_ws(), ref=COMMIT, parse=_failing_tests, criteria="",
         failing=_failing("tests/test_a.py::test_one", "tests/test_c.py::test_new"),
         stored={GATE: frozenset(IDS)})
 
-    assert box.calls == []
+    assert box.calls and not any("test_one" in c for c in box.calls)
     assert got.base_red == ("tests/test_a.py::test_one",)
     assert got.owed == ("tests/test_c.py::test_new",)
 
 
-def test_a_stored_empty_set_says_nothing_is_red_on_base_without_a_rerun():
-    box = _NoBox()
-    got = base_red.compare(sandbox=box, ws=_ws(), ref=COMMIT, parse=_failing_tests, criteria="",
+@pytest.mark.parametrize(("box", "red"), [(_NoBox, False), ("_Rerunning", True)])
+def test_a_stored_empty_set_is_of_the_day_of_the_proof_and_the_base_is_asked_again(box, red):
+    """A test written around a date is green until that day, and red on the base from then on. A
+    base that does not answer leaves what the proof said."""
+    got = base_red.compare(sandbox=(globals()[box] if isinstance(box, str) else box)(), ws=_ws(),
+                           ref=COMMIT, parse=_failing_tests, criteria="",
                            failing=_failing("tests/test_a.py::test_one"), stored={GATE: frozenset()})
-    assert box.calls == [] and got.base_red == () and got.owed == ("tests/test_a.py::test_one",)
+    assert (got.base_red, got.owed)[not red] == ("tests/test_a.py::test_one",)
+    assert (got.base_red, got.owed)[red] == ()
 
 
 def test_a_card_that_names_the_test_still_owes_it_though_the_stored_set_has_it():
@@ -367,7 +373,7 @@ def test_the_red_set_is_kept_per_gate_and_a_passing_gate_holds_an_empty_one():
 
 def test_two_gates_that_share_a_relative_id_are_not_one_set():
     """Red on base in the root gate only: the card breaking `services/api`'s own test of the same
-    relative id is owed by the card, and the box is not called for it."""
+    relative id is owed by the card, and the other gate's set is not read for it."""
     box = _NoBox()
     stored = {GATE: frozenset({"tests/test_shared.py::test_x"}), SUB_GATE: frozenset()}
     failing = [
@@ -378,7 +384,6 @@ def test_two_gates_that_share_a_relative_id_are_not_one_set():
     got = base_red.compare(sandbox=box, ws=_ws(), ref=COMMIT, parse=_failing_tests, criteria="",
                            failing=failing, stored=stored)
 
-    assert box.calls == []
     assert got.base_red == () and got.owed == ("tests/test_shared.py::test_x",)
 
 
