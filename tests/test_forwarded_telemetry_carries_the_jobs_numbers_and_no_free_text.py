@@ -275,6 +275,31 @@ def test_a_second_scan_numbers_a_new_card_by_its_place_in_the_waiting_queue(tmp_
     assert [(p.issue, p.queue_position) for p in params] == [("2", 2)]
 
 
+def test_the_poller_hands_over_the_column_the_project_picks_up_from(monkeypatch):
+    """A project may wait in a column of its own name: read under another, no card has a place."""
+    from beeverforge.runtime.temporal import poller
+    from beeverforge.runtime.temporal.io import PollInput
+
+    handed = []
+
+    async def execute(activity, *args, **_kw):
+        name = activity.__name__
+        if name == "start_jobs":
+            handed.append(args[0])
+            return args[0].issues
+        return {"available_slots": 1, "scan_todo": ["7"], "ready_to_start": ["7"]}[name]
+
+    async def tick(_self):
+        return [{"project": "p", "pickup_status": "Ready", "board_owner": "p", "board_number": "p"}], None
+
+    monkeypatch.setattr(poller.workflow, "execute_activity", execute)
+    monkeypatch.setattr(poller.workflow, "patched", lambda _name: True)
+    monkeypatch.setattr(poller.PollWorkflow, "_tick_around_each_vendors_budget", tick)
+    asyncio.run(poller.PollWorkflow().run(PollInput()))
+
+    assert [one.pickup_status for one in handed] == ["Ready"]
+
+
 def test_the_manual_scan_numbers_a_card_by_its_place_in_the_waiting_queue(monkeypatch):
     from beeverforge import actions
     from beeverforge.registry import ProjectRegistry
