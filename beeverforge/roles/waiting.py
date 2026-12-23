@@ -39,11 +39,13 @@ def _write(project, row: dict) -> None:
     tmp.replace(path)
 
 
-def put(project, *, person: str, conversation: str, message: str, draft: dict) -> dict:
+def put(project, *, person: str, conversation: str, message: str, draft: dict,
+        heard: dict | None = None) -> dict:
     """A proposal kept, not yet shown: `shown` becomes true when the turn ends with the role's own
-    words sent to the person (`mark_shown`)."""
+    words sent to the person (`mark_shown`). `heard` is what their yes touches as it is now, for
+    the write to be held against (`new_text.Does.read`)."""
     row = {"id": "S" + secrets.token_hex(3), "person": person, "conversation": conversation,
-           "message": message, "at": time.time(), "shown": False, "draft": draft,
+           "message": message, "at": time.time(), "shown": False, "draft": draft, "heard": heard,
            "state": WAITS, "outcome": ""}
     with _locked(project):
         _write(project, row)
@@ -76,6 +78,15 @@ def settle(project, row_id: str, state: str, outcome: str = "") -> None:
         row = get(project, row_id)
         if row is not None and row.get("state") == WAITS:
             _write(project, {**row, "state": state, "outcome": outcome})
+
+
+def to_be_heard_again(project, row_id: str, *, message: str, heard: dict) -> None:
+    """What `row_id` touches changed since they heard it: kept, and heard only when the turn that
+    answers `message` tells them, so that only a later message of theirs can agree to it."""
+    with _locked(project):
+        row = get(project, row_id)
+        if row is not None and row.get("state") == WAITS:
+            _write(project, {**row, "message": message, "shown": False, "heard": heard})
 
 
 def mark_shown(project, message: str, at: float | None = None) -> None:

@@ -160,7 +160,8 @@ def overview(desk: Desk) -> str:
 
     context = desk.module(fresh=True).context(refresh=True)
     out = [f"# Who is talking to you: {desk.person}" + ("" if desk.may_agree() else (
-        f" — NOT allowed to change what the product promises, hand over or queue (only: "
+        f" — may ASK: `requirement` `do: propose` and their yes record it as their request. NOT "
+        f"allowed to agree to what the product promises, hand over or queue (only: "
         f"{desk.who_may()})"))]
     out += _handed_over(desk)
     out += _proposed_here(desk)
@@ -486,9 +487,10 @@ def write_requirement(desk: Desk, title: str, why: str, must_be_true: list,
                       out_of_scope: list | None = None, decided_by_you: list | None = None,
                       replaces: int | None = None, cards: list | None = None,
                       build: bool = True, for_the_tech_lead: str = "",
-                      instead_of: str = "") -> Done:
+                      instead_of: str = "", heard: dict | None = None) -> Done:
     """WHAT THEY DICTATE IS WRITTEN AT ONCE, agreed, in their name (the one commit `confirm`
-    performs). A YES WITH A CHANGE is this with `instead_of`: that proposal is done by it."""
+    performs). A YES WITH A CHANGE is this with `instead_of`: that proposal is done by it. `heard`
+    is `confirm`'s: what the yes touches as it was when they heard the proposal."""
     from beeverforge.roles import waiting
 
     if instead_of:
@@ -497,7 +499,8 @@ def write_requirement(desk: Desk, title: str, why: str, must_be_true: list,
         if no := _why_not(desk, waiting.get(desk.project, str(instead_of).strip())):
             raise Refused(f"Nothing was written in place of {instead_of}: {no}.")
     done = propose_requirement(desk, title, why, must_be_true, out_of_scope, decided_by_you,
-                               replaces, cards, build, for_the_tech_lead, at_once=True)
+                               replaces, cards, build, for_the_tech_lead, at_once=True,
+                               heard=heard)
     if instead_of and any(a.written or a.unchanged for a in done.acts):
         waiting.settle(desk.project, str(instead_of).strip(), waiting.DONE,
                        "written with their change")
@@ -508,11 +511,23 @@ def propose_requirement(desk: Desk, title: str, why: str, must_be_true: list,
                         out_of_scope: list | None = None, decided_by_you: list | None = None,
                         replaces: int | None = None, cards: list | None = None,
                         build: bool = True, for_the_tech_lead: str = "",
-                        at_once: bool = False, instead_of: str = "") -> Done:
+                        at_once: bool = False, instead_of: str = "",
+                        heard: dict | None = None) -> Done:
     """The terms, kept under a number and laid under the reply; for a person whose yes is enough,
     ONE ACT of everything that yes does: the terms, the cards word for word, the queue. Nothing
-    runs between their yes and those writes, so what would be written after it is shown before."""
-    _may(desk, "write")
+    runs between their yes and those writes, so what would be written after it is shown before.
+
+    ONE WHO MAY NOT AGREE ASKS ALL THE SAME (record 0061: "the request waits for the one who may"):
+    theirs is recorded as proposed, in their name, and builds nothing until one who may agrees."""
+    from beeverforge.product.speaker import is_guest
+
+    own = not desk.may_agree()
+    if own and is_guest(desk.person):
+        _may(desk, "write")
+    if own and cards:
+        raise Refused(f"{desk.person} may ask and may not have it built: leave `cards` out. It is "
+                      f"recorded as proposed and waits for {desk.who_may()}. Nothing was kept.")
+    build = bool(build) and not own
     by_the_tech_lead = who_writes_cards.the_tech_lead(desk.project)
     if by_the_tech_lead and cards:
         raise Refused("A proposal here has no cards: the Tech Lead writes them after their yes. "
@@ -557,7 +572,7 @@ def propose_requirement(desk: Desk, title: str, why: str, must_be_true: list,
     more = "".join(f"\nWarning, {w}" for w in warnings)
     found = on_record_or_nothing(desk, _join(wish), skip=number)
     try:
-        told = _put_in_front(desk, number)
+        told = _put_in_front(desk, number, heard)
     except Refused as no:
         raise Refused(with_the_record(Done(f"{no}{more}"), found).text) from no
     return with_the_record(Done(told.text + more, told.acts), found)
@@ -579,10 +594,14 @@ def _kept(desk: Desk, terms: dict, cards, build: bool, for_the_tech_lead: str,
     row = waiting.put(
         desk.project, person=desk.person, conversation=desk.conversation, message=desk.turn,
         draft={**terms, "cards": _as_given(cards or []), "build": bool(build),
-               "for_the_tech_lead": str(for_the_tech_lead or "").strip()})
+               "for_the_tech_lead": str(for_the_tech_lead or "").strip()},
+        heard=what_it_touches(desk, terms).read)
     if instead_of:
         waiting.settle(desk.project, instead_of, waiting.DROPPED, "replaced by " + row["id"])
     more = "".join(f"\nWarning, {w}" for w in warnings)
+    more += "" if desk.may_agree() else (
+        f"\n{desk.person} may ask for this and may not agree to it: their yes records it as their "
+        f"request, and nothing is built until it is agreed by {desk.who_may()}. Say so.")
     found = on_record_or_nothing(desk, _join([terms["title"], terms["why"], terms["must_be_true"]]))
     return with_the_record(Done(
         f"KEPT as `{row['id']}`, and NOTHING WAS WRITTEN. Tell them in your own words what you "
@@ -612,12 +631,21 @@ def _as_given(cards: list) -> list[dict]:
 
 
 
-def _put_in_front(desk: Desk, number: int) -> Done:
+def what_it_touches(desk: Desk, terms: dict, *, fresh: bool = False):
+    """What a yes to `terms` does to the requirements and the cards that are there
+    (`new_text.Does`); `fresh` reads them from the repository again."""
+    module = desk.module(fresh=fresh)
+    if fresh:
+        module.context(refresh=True)
+    draft, who = _as_a_draft(desk, terms)
+    return module.what_a_yes_does(draft, asked_by=who)
+
+
+def _put_in_front(desk: Desk, number: int, heard: dict | None = None) -> Done:
     """Proposal `number` under this reply: its text, and the act their yes performs when this
     person's yes is enough."""
     kept = desk.proposals()[number]
-    draft, who = _as_a_draft(desk, kept)
-    does = desk.module().what_a_yes_does(draft, asked_by=who)
+    does = what_it_touches(desk, kept)
     entry = {"kind": "session", "act": "proposal", "proposal": number,
              **{k: kept.get(k) for k in ("title", "why", "must_be_true", "out_of_scope",
                                          "decided_by_you", "replaces")},
@@ -626,7 +654,7 @@ def _put_in_front(desk: Desk, number: int) -> Done:
                 if kept.get("tech_lead") else {}),
              "revises": does.number, "by": kept.get("by") or desk.person,
              # WHAT THEY READ OF WHAT THEIR YES TOUCHES, held against what is there at the write
-             "as_read": does.read, "touches": _beside_the_terms(
+             "as_read": heard or does.read, "touches": _beside_the_terms(
                  desk, does, int(kept.get("replaces") or 0)),
              "touched": _touched(does, int(kept.get("replaces") or 0)),
              "asked_in": kept.get("conversation") or desk.conversation,
