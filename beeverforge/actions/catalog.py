@@ -38,11 +38,16 @@ from beeverforge import gitcredential, gitowner, gitpin, namespace
 from beeverforge.actions.base import (
     ARCHIVE_MISMATCH,
     ARCHIVE_NEWER,
+    BAD_PARAMETERS,
     CONFLICT,
     DENIED,
     FAILED,
     FLOOR,
     INVALID,
+    KEY_AMBIGUOUS,
+    KEY_IN_FLIGHT,
+    KEY_REUSED,
+    KEY_STORE_FULL,
     MEMORY_PRESENT,
     NOT_FOUND,
     PRODUCT,
@@ -9445,8 +9450,143 @@ async def _product_import(*, project: str, by: Actor, source: str = "", origin: 
                           landed=list(getattr(result, "landed", []) or []))
 
 
+def _filing_key_text(raw: object) -> tuple[str, Outcome | None]:
+    """`(key, None)` for an optional filing key, or `("", refusal)` when it is the wrong shape."""
+    text = "" if raw is None else str(raw)
+    if not text:
+        return "", None
+    from beeverforge.product import filing_keys
+
+    if not filing_keys.valid_key(text):
+        return "", refused(
+            INVALID,
+            "a filing key is 8 to 128 characters of letters, digits and `.`, `_`, `:`, `-` — "
+            "nothing was filed.",
+            reason=BAD_PARAMETERS,
+        )
+    return text, None
+
+
+def _filing_outcome(module, proj, *, did: str, card: str, repeat: bool, result=None,
+                    unplaced: bool = False) -> Outcome:
+    """The outcome of a keyed filing: the first call's, or a repeat answering its card."""
+    from types import SimpleNamespace
+
+    if repeat:
+        try:
+            url = str(module._tracker().ticket_url(card) or "")
+        except Exception as exc:  # noqa: BLE001 — a repeat's link is a courtesy; the card ref is not
+            log.info("could not name the ticket URL for %s on a repeat (%s)",
+                     card, type(exc).__name__)
+            url = ""
+        result = SimpleNamespace(ok=True, ref=card, url=url, number=0, merged=False,
+                                 existed=False, thread="",
+                                 detail=module.said_unplaced(did) if unplaced else "")
+    outcome = _write_outcome(result, did=did, project=proj.name)
+    return replace(outcome, data={**outcome.data, "card": str(card), "repeat": bool(repeat)})
+
+
+def _key_answers(module, project, decision, *, did: str) -> Outcome | None:
+    """What a key answers when its call files nothing; None when the call is to file."""
+    from beeverforge.product import filing_keys
+
+    if decision.kind == "file":
+        return None
+    if decision.kind == "repeat":
+        return _filing_outcome(module, project, did=did, card=decision.card, repeat=True,
+                               unplaced=decision.unplaced)
+    if decision.kind == "reused":
+        return refused(
+            CONFLICT,
+            f"this key already filed {decision.card} with different content — nothing was filed; "
+            "use a new key or send the same content.",
+            reason=KEY_REUSED, project=project.name, card=decision.card)
+    if decision.kind == "ambiguous":
+        return refused(
+            CONFLICT,
+            f"this key's proof is on more than one card ({', '.join(decision.cards)}) — nothing "
+            "was filed; use a new key.",
+            reason=KEY_AMBIGUOUS, project=project.name)
+    if decision.kind == "full":
+        return refused(
+            UNAVAILABLE,
+            f"this project already holds {filing_keys.MAX_KEYS} live filing keys, and the oldest "
+            f"expires at {filing_keys.when(decision.expires_at)} — nothing was filed; send the "
+            "call without a key, or wait until then.",
+            reason=KEY_STORE_FULL, project=project.name)
+    if decision.kind == "unavailable":
+        return refused(UNAVAILABLE, decision.sentence, project=project.name)
+    return refused(
+        CONFLICT,
+        "a call with this key is already being filed — nothing was filed; retry in a moment.",
+        reason=KEY_IN_FLIGHT, project=project.name)
+
+
+def _settled_by_the_board(module, project, decision, *, subject: str, key: str, digest: str,
+                          proof: str):
+    """The decision on a key an earlier call left pending past its bound, from the cards that carry
+    its proof. A board that could not be read leaves the record as it was."""
+    from beeverforge.product import filing_keys
+
+    try:
+        cards, unreadable = module.cards_with_filing_key(proof)
+    except Exception as exc:  # noqa: BLE001 — an unreadable board is not an empty one
+        log.warning("the board could not be read while settling a filing key (%s)",
+                    type(exc).__name__)
+        cards, unreadable = [], True
+    claim = {"subject": subject, "key": key, "original_at": decision.original_at,
+             "claimed_at": decision.claimed_at}
+    if not unreadable:
+        return filing_keys.settle_result(project, digest=digest, cards=cards, **claim)
+    try:
+        filing_keys.restore_pending(project, **claim)
+    except filing_keys.Unavailable as exc:
+        log.warning("could not restore the pending filing key record: %s", exc.sentence)
+    return filing_keys.Decision(
+        "unavailable",
+        sentence="the board could not be read to settle the earlier filing with this key — "
+                 "nothing was filed; retry once the board is readable.")
+
+
+def _filed_with_key(*, project, module, by: Actor, key: str, digest: str, did: str,
+                    file_it) -> Outcome:
+    """One keyed filing: reserve, settle a stale pending record by the board, file, record.
+
+    ONE THREAD FROM THE RESERVE TO THE RECORD, so a caller that hangs up in the middle leaves
+    behind a filing that ends and a key that knows its card."""
+    from beeverforge.product import filing_keys
+
+    whose = {"subject": filing_keys.subject_of(by), "key": key, "digest": digest}
+    try:
+        proof = filing_keys.proof(project, whose["subject"], key)
+        decision = filing_keys.begin(project, **whose)
+        if decision.kind == "settle":
+            decision = _settled_by_the_board(module, project, decision, proof=proof, **whose)
+    except filing_keys.Unavailable as exc:
+        return refused(UNAVAILABLE, exc.sentence, project=project.name)
+    answer = _key_answers(module, project, decision, did=did)
+    if answer is not None:
+        return answer
+    filing = filing_keys.Filing(project, proof=proof, claimed_at=decision.claimed_at, **whose)
+    result = None
+    try:
+        result = file_it(filing)
+    finally:
+        if result is None or not result.ok:
+            filing.failed()
+    if result.ok:
+        if result.detail:
+            # the one thing a filed card's answer says beyond the card (`said_unplaced`)
+            filing.wrote(str(result.ref), unplaced=True)
+        return _filing_outcome(module, project, did=did, card=str(result.ref), repeat=False,
+                               result=result)
+    answer = _key_answers(module, project, filing.decision, did=did) if filing.decision else None
+    return answer or _write_outcome(result, did=did, project=project.name)
+
+
 async def _product_file_defect(*, project: str, restated: str, by: Actor, violates: str = "",
-                               severity: str = "", yes: object = False) -> Outcome:
+                               severity: str = "", key: str = "",
+                               yes: object = False) -> Outcome:
     """Register a broken promise as work — classified, citing the requirement it violates.
 
     `violates` IS OPTIONAL AND MEANINGFUL WHEN ABSENT: a defect nobody can tie to a written
@@ -9465,12 +9605,27 @@ async def _product_file_defect(*, project: str, restated: str, by: Actor, violat
         against, bad_num = _requirement_number(violates)
         if bad_num:
             return bad_num
+    key_text, bad_key = _filing_key_text(key)
+    if bad_key:
+        return bad_key
     if not _said_yes(yes):
         return refused(INVALID, "nothing was filed: this puts a card on the client's board and "
                                 "needs `yes`.")
+    severity_text = (severity or "").strip()
+    if key_text:
+        from beeverforge.product import filing_keys
+
+        digest = filing_keys.content_digest("product_file_defect", restated=said,
+                                            violates=against, severity=severity_text)
+        return await asyncio.to_thread(lambda: _filed_with_key(
+            project=proj, module=module, by=by, key=key_text, digest=digest,
+            did="filed the defect",
+            file_it=lambda filing: module.file_defect(
+                restated=said, reported_by=by.id, violates=against, severity=severity_text,
+                filing=filing)))
     result = await asyncio.to_thread(
         lambda: module.file_defect(restated=said, reported_by=by.id, violates=against,
-                                   severity=(severity or "").strip()))
+                                   severity=severity_text))
     return _write_outcome(result, did="filed the defect", project=proj.name)
 
 
@@ -11114,7 +11269,7 @@ async def _card_comment(*, project: str, issue: str, message: str, by: Actor) ->
 
 
 async def _product_file_ticket(*, project: str, title: str, by: Actor, body: str = "",
-                               yes: object = False) -> Outcome:
+                               key: str = "", yes: object = False) -> Outcome:
     """Open a card as the person described it — no requirement behind it, nothing started."""
     import asyncio
 
@@ -11124,12 +11279,24 @@ async def _product_file_ticket(*, project: str, title: str, by: Actor, body: str
     name = (title or "").strip()
     if not name:
         return refused(INVALID, "say what the card is called — an empty title opens nothing.")
+    key_text, bad_key = _filing_key_text(key)
+    if bad_key:
+        return bad_key
     if not _said_yes(yes):
         return refused(INVALID, "nothing was opened: this puts a card on the client's board and "
                                 "needs `yes`.")
+    described = (body or "").strip()
+    if key_text:
+        from beeverforge.product import filing_keys
+
+        digest = filing_keys.content_digest("product_file_ticket", title=name, body=described)
+        return await asyncio.to_thread(lambda: _filed_with_key(
+            project=proj, module=module, by=by, key=key_text, digest=digest,
+            did="opened the card",
+            file_it=lambda filing: module.file_ticket(
+                title=name, described=described, reported_by=by.id, filing=filing)))
     result = await asyncio.to_thread(
-        lambda: module.file_ticket(title=name, described=(body or "").strip(),
-                                   reported_by=by.id))
+        lambda: module.file_ticket(title=name, described=described, reported_by=by.id))
     return _write_outcome(result, did="opened the card", project=proj.name)
 
 
@@ -16888,18 +17055,26 @@ CATALOG: dict[str, ActionSpec] = {
             scope=PRODUCT,
             summary="register a broken promise as work, citing the requirement it violates",
             run=_product_file_defect,
-            refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            refuses=(BAD_PARAMETERS, INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED,
+                     KEY_REUSED, KEY_IN_FLIGHT, KEY_STORE_FULL, KEY_AMBIGUOUS),
             required=("project", "restated"),
-            optional=("violates", "severity", "yes"),
+            optional=("violates", "severity", "key", "yes"),
+            params={"key": "an optional 8 to 128 character idempotency key of letters, digits, "
+                           "`.`, `_`, `:`, `-`; the same call with the same key answers the card "
+                           "already filed and files nothing"},
         ),
         ActionSpec(
             name="product_file_ticket",
             scope=PRODUCT,
             summary="open a card as the person described it — no requirement behind it",
             run=_product_file_ticket,
-            refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            refuses=(BAD_PARAMETERS, INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED,
+                     KEY_REUSED, KEY_IN_FLIGHT, KEY_STORE_FULL, KEY_AMBIGUOUS),
             required=("project", "title"),
-            optional=("body", "yes"),
+            optional=("body", "key", "yes"),
+            params={"key": "an optional 8 to 128 character idempotency key of letters, digits, "
+                           "`.`, `_`, `:`, `-`; the same call with the same key answers the card "
+                           "already filed and files nothing"},
         ),
         ActionSpec(
             name="product_queue",
