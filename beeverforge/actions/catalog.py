@@ -4683,7 +4683,10 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
     # a click will do from this field alone. A page that guessed from `status == "observed"` would
     # agree today and drift the day the rule learns something the status does not say.
     findings = await asyncio.to_thread(_corpus_findings, module, corpus, proj.name)
-    rows = [{"number": r.number, "title": r.title, "status": r.status, "slug": r.slug,
+    from beeverforge.product.requirement_view import promise
+
+    rows = [{"why": promise(str(r.body or "")), "number": r.number,
+             "title": r.title, "status": r.status, "slug": r.slug,
              "asked_by": r.asked_by, "date": r.date, "path": r.path,
              "has_decisions": bool(r.has_decisions), "affects": list(r.affects or ()),
              "came_from_the_code": r.came_from_the_code,
