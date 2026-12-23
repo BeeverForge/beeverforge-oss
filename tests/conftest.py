@@ -98,6 +98,24 @@ def _strip() -> None:
 
 
 @pytest.fixture(autouse=True, scope="session")
+def _a_busy_machine_fails_no_workflow() -> None:
+    """THE ENGINE GIVES ONE STEP OF A WORKFLOW TWO SECONDS OF THE WALL CLOCK, and fails the step
+    past them. On a machine busy with the rest of the suite a step of a second takes more, so a
+    test failed or passed by what ran beside it. A minute still ends a workflow that never
+    yields."""
+    from temporalio.worker import _workflow
+
+    made = _workflow._WorkflowWorker.__init__
+
+    def patient(self, *args, **kwargs) -> None:
+        made(self, *args, **kwargs)
+        if self._deadlock_timeout_seconds is not None:
+            self._deadlock_timeout_seconds = 60
+
+    _workflow._WorkflowWorker.__init__ = patient
+
+
+@pytest.fixture(autouse=True, scope="session")
 def _no_live_credentials_at_import() -> None:
     """Strip before anything is collected.
 
@@ -292,11 +310,42 @@ def an_idle_engine_for_pickup(monkeypatch, request, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _a_limit_is_counted_where_its_test_is(monkeypatch, request, tmp_path_factory) -> None:
+    """A limit a test reaches is counted in a directory of that test, unless the test says where
+    (`BEEVERFORGE_STATE_DIR`): on a machine that can write the deployment's own state directory,
+    the counts of one test were read by the health answer of the next."""
+    import hashlib
+
+    from beeverforge.observability import limits
+
+    own = hashlib.sha1(request.node.nodeid.encode()).hexdigest()[:12]
+    where, named = tmp_path_factory.getbasetemp() / "limits" / own, limits._path
+    monkeypatch.setattr(limits, "_path", lambda project: (
+        named(project) if os.environ.get("BEEVERFORGE_STATE_DIR") else where / f"{project}.json"))
+
+
+@pytest.fixture(autouse=True)
+def _a_place_given_is_counted_where_its_test_is(monkeypatch, request, tmp_path_factory) -> None:
+    """The place one test's card took in the lane is not the next test's, unless the test says where
+    (`BEEVERFORGE_STATE_DIR`): it is written in the state directory and stands for minutes, so on a
+    machine that can write the deployment's own, a card of another test held the lane."""
+    import hashlib
+
+    from beeverforge.runtime import lane_places
+
+    own = hashlib.sha1(request.node.nodeid.encode()).hexdigest()[:12]
+    where, named = tmp_path_factory.getbasetemp() / "places" / own, lane_places._path
+    monkeypatch.setattr(lane_places, "_path", lambda: (
+        named() if os.environ.get("BEEVERFORGE_STATE_DIR") else where / "lane-places.json"))
+
+
+@pytest.fixture(autouse=True)
 def _the_boards_process_state_starts_empty() -> None:
     """The board metadata cache and the GraphQL hold live for the process (#728): a test that
     filled one must not hand the next its columns, or its spent budget."""
-    from beeverforge.adapters.tracker import github_project
+    from beeverforge.adapters.tracker import github_project, parse
 
+    parse._UNREAD.clear()               # …nor a fence the log has already named
     github_project._META_CACHE.clear()
     github_project._HOLD.clear()
 
@@ -515,7 +564,7 @@ def _a_card_is_verified_before_the_lane_unless_the_test_meets_the_door(monkeypat
 
     # WHAT A DOOR REMEMBERS IN THIS PROCESS STARTS EMPTY: two tests' repositories made in the same
     # second have the same head, and a verdict one left would answer the next one's door
-    for memory in (ready._LATEST, ready._TRIED, ready._TOLD, ready._SAID):
+    for memory in (ready._LATEST, ready._TRIED, ready._SPENT, ready._TOLD, ready._SAID):
         memory.clear()
     # THE SUITE'S PROJECTS MEET THE DOOR AS A GATE unless one says otherwise: what the door and
     # the pre-flight HOLD is what most of these tests are about, and their projects were written
@@ -1327,6 +1376,48 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             fh.write(f"{stamp} seed={seed} {rep.nodeid}\n")
 
 
+#: Where the platform called git past the door that hands it its sign-in, in this test.
+_HANDED_OTHERWISE: list[str] = []
+_A_SIGN_IN = re.compile(r"://[^/@\s:]+:[^/@\s]+@")
+
+
+def _watch_every_git_the_platform_starts() -> None:
+    """GIT IS HANDED ITS SIGN-IN BY ITS ENVIRONMENT (`gitcredential.signed`), by every call of the
+    platform's that any test makes: recorded where the process starts, and said by the fixture
+    below, because a caller that tolerates a failed git would hide a raise."""
+    import subprocess
+    import sys
+
+    real = subprocess.Popen.__init__
+    package = os.sep + "beeverforge" + os.sep
+
+    def started(self, args, *more, **how):
+        words = [args] if isinstance(args, str | bytes | os.PathLike) else [str(a) for a in args]
+        if any(isinstance(w, str) and _A_SIGN_IN.search(w) for w in words) \
+                and os.path.basename(str(words[0])) == "git":
+            frame = sys._getframe(1)
+            while frame is not None and frame.f_code.co_filename == subprocess.__file__:
+                frame = frame.f_back
+            if frame is not None and package in frame.f_code.co_filename \
+                    and f"{os.sep}tests{os.sep}" not in frame.f_code.co_filename:
+                _HANDED_OTHERWISE.append(f"{frame.f_code.co_filename}:{frame.f_lineno}")
+        real(self, args, *more, **how)
+
+    subprocess.Popen.__init__ = started
+
+
+_watch_every_git_the_platform_starts()
+
+
+@pytest.fixture(autouse=True)
+def _git_is_handed_its_sign_in_by_its_environment():
+    _HANDED_OTHERWISE.clear()
+    yield
+    assert not _HANDED_OTHERWISE, (
+        f"git is handed its sign-in by its environment (`gitcredential.signed`): "
+        f"{sorted(set(_HANDED_OTHERWISE))}")
+
+
 def code_only(source: str) -> str:
     """`source` with every COMMENT and every DOCSTRING removed — the code, and only the code.
 
@@ -1401,3 +1492,18 @@ def _the_bench_is_not_the_case(monkeypatch) -> None:
     monkeypatch.setattr(_md, "entry_points", _filtered)
     from beeverforge import plugins as _plugins
     monkeypatch.setattr(_plugins, "_cache", None)
+
+
+#: THE STAND-IN FORGE STARTS EMPTY IN EVERY TEST: some thirty engine tests borrow the one of
+#: `test_the_merge_gate_is_heard_on_every_path`, whose lists live as long as the process. A merge
+#: one of them recorded made the next one's job end as merged, in whatever file shared the worker.
+@pytest.fixture(autouse=True)
+def _the_stand_in_forge_starts_empty() -> None:
+    import sys
+
+    name = "test_the_merge_gate_is_heard_on_every_path"
+    for loaded in (name, f"tests.{name}"):  # two modules when both spellings are imported
+        if bed := sys.modules.get(loaded):
+            for left in ("_REPAIRS", "_CLOSED", "_MERGED", "_HOLD_REPAIR", "_HOLD_READ",
+                         "_UPDATES", "_AT", "_FORCED"):
+                getattr(bed, left).clear()

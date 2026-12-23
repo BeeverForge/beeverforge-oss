@@ -34,10 +34,15 @@ last writer, a requirement's promise over several cards, goes through each card'
 
 from __future__ import annotations
 
-from beeverforge.lifecycle.card import Transition, back_in_the_backlog, transition
+from beeverforge.lifecycle.card import (
+    Transition,
+    a_job_began,
+    back_in_the_backlog,
+    transition,
+)
 from beeverforge.lifecycle.executor import converge
 from beeverforge.lifecycle.observed import observe
 from beeverforge.lifecycle.table import OBSERVED, CardEvent, State
 
-__all__ = ["OBSERVED", "CardEvent", "State", "Transition", "back_in_the_backlog", "converge",
-           "observe", "transition"]
+__all__ = ["OBSERVED", "CardEvent", "State", "Transition", "a_job_began", "back_in_the_backlog",
+           "converge", "observe", "transition"]

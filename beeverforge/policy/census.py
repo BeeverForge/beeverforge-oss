@@ -18,11 +18,12 @@ human-gate refactors and be turned off within a week. So the GATE is a drop in t
 rename leaves untouched (minus one, plus one), and the vanished identifiers are carried as the
 REASON. A gate that refuses without naming what it refused is a gate nobody can argue with.
 
-WHY THE COMMAND IS THE PROJECT'S AND THE PLATFORM SHIPS NONE. `floor.yaml` already answers this
+WHY THE COMMAND IS THE PROJECT'S AND THE PLATFORM GUESSES NONE. `floor.yaml` already answers this
 about `test:` and the answer holds here word for word: there is no command that enumerates a
 project's tests in every language, build system and repository layout, and a guessed one either
 fails everywhere (noise) or succeeds having enumerated nothing — a census of the empty set, which
-is a green light over exactly the hole this closes.
+is a green light over exactly the hole this closes. A stack preset may ship one for its stack
+(`test_inventory:` beside its `validate:`), and a project that declares its own always wins.
 
 WHAT IS NOT HERE, stated so it is not mistaken for done. §3.2 asks for skip/xfail detection
 alongside the census, and this is only the census. A test that is collected and skipped is still
@@ -49,14 +50,24 @@ MAX_SHOWN = 12
 
 
 def inventory_command(manifest: Manifest) -> str | None:
-    """The project's declared enumerate-the-tests command, or None.
+    """The enumerate-the-tests command the project declares, else its stack preset's, or None.
 
     Repo-wide and deliberately not per-component: a census is a statement about the whole suite,
     and a per-component one would answer a question nobody asked — whether the tests of the area
     this diff happened to touch got smaller, which is not the hole.
     """
     cmd = (manifest.test_inventory or "").strip()
-    return cmd or None
+    return cmd or _the_presets(manifest)
+
+
+def _the_presets(manifest: Manifest) -> str | None:
+    """The command a stack preset ships, when the project declares none and ONE stack of its
+    components ships one: two would each list half of the suite, and neither is the project's."""
+    from beeverforge.policy.presets import load_preset
+
+    shipped = {str(load_preset(c.stack).get("test_inventory") or "").strip()
+               for c in manifest.components.values()} - {""}
+    return shipped.pop() if len(shipped) == 1 else None
 
 
 def inventory_of(stdout: str | None) -> tuple[str, ...]:
@@ -112,6 +123,22 @@ def vanished(before: tuple[str, ...], after: tuple[str, ...]) -> tuple[str, ...]
     """
     later = set(after)
     return tuple(t for t in before if t not in later)
+
+
+def a_merge_must_keep(*, old_base: tuple[str, ...], tip: tuple[str, ...],
+                      new_base: tuple[str, ...]) -> tuple[str, ...]:
+    """The tests a merge of the moved base into a card's branch must still hold, from three
+    censuses each taken on a clean tree: the base the card started from, the card's tip, and the
+    base as it is now.
+
+    A PASS THAT RESOLVES A CONFLICT HAS NO CLEAN TREE BEFORE IT ON THE NEW BASE (the tree it starts
+    from carries conflict markers, and an inventory that parses the files does not run on it), and
+    a COUNT across two bases hides a deletion behind a test the base added. So what must be there
+    is named: a test both sides still have, a test the card added, a test the base added. A test
+    the base itself removed, and one the card removed (which its own review read), is not asked
+    for. Sorted, so the same three censuses always name the same tests in the same order."""
+    was, card, base = set(old_base), set(tip), set(new_base)
+    return tuple(sorted((card & base) | (card - was) | (base - was)))
 
 
 def reason(before_count: int | None, after_count: int | None, gone: tuple[str, ...],

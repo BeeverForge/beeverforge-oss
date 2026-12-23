@@ -27,13 +27,12 @@ from beeverforge.contracts.document import Decision, DocumentRecord
 
 #: The phase the harness is asked under.
 PHASE = "documents_record"
-#: How much of a document's text the model is handed — a summary of a book is written from its
-#: opening, and the prompt says so rather than pretending otherwise.
+#: How much of a document's text one reading takes: what a model opens of a file at once. A longer
+#: one is read in parts of this length, to its end (`ingest._read_with_model`), where its first part
+#: alone was read and every decision past it, or past the fiftieth, was in no record.
 READ_CHARS = 60_000
 #: The longest summary kept.
 SUMMARY_CHARS = 1_200
-#: The most decisions kept from one document.
-MAX_DECISIONS = 50
 
 
 class Reading(BaseModel):
@@ -48,11 +47,13 @@ class Reading(BaseModel):
 
 @runtime_checkable
 class Reader(Protocol):
-    def read(self, record: DocumentRecord) -> Reading:
+    def read(self, record: DocumentRecord, *, part: tuple[int, int] = (1, 1)) -> Reading:
+        """`part` is which part of how many `record.text` is — `(0, n)` for the text that says, in
+        order, what each of the `n` parts is about, which the whole's summary is written from."""
         ...
 
 
-def prompt(record: DocumentRecord, *, cut: bool) -> str:
+def prompt(record: DocumentRecord, *, part: tuple[int, int] = (1, 1)) -> str:
     about = [f"`{record.path}`", f"a {record.type or 'document'}"]
     if record.title:
         about.append(f"titled {record.title!r}")
@@ -61,8 +62,7 @@ def prompt(record: DocumentRecord, *, cut: bool) -> str:
     return (
         f"The file `document.txt` in this directory holds the text of a document from a product's "
         f"context repository: {', '.join(about)}."
-        + (f" It holds the first {READ_CHARS} characters only; the document goes on." if cut
-           else "")
+        + _which_part(*part)
         + "\n\nRead it and answer with ONE JSON object and nothing else:\n\n"
         '{"summary": "…", "decisions": [{"text": "…", "date": "YYYY-MM-DD or empty"}]}\n\n'
         "- `summary`: at most three sentences — what the document is and what it says that "
@@ -73,6 +73,16 @@ def prompt(record: DocumentRecord, *, cut: bool) -> str:
         "Never infer a decision the document does not state.")
 
 
+def _which_part(n: int, of: int) -> str:
+    if of == 1:
+        return ""
+    if not n:
+        return (f" It was read in {of} parts: the file holds what each part says, in order. "
+                "Summarise the WHOLE document from them; its decisions are already recorded, so "
+                "`decisions` is empty.")
+    return f" It holds part {n} of {of} of the document: say what THIS part says and records."
+
+
 def _decisions(value) -> list[Decision]:
     out = []
     for item in value if isinstance(value, list) else []:
@@ -81,7 +91,7 @@ def _decisions(value) -> list[Decision]:
         elif isinstance(item, dict) and str(item.get("text") or "").strip():
             date = str(item.get("date") or "").strip()
             out.append(Decision(text=str(item["text"]).strip(), date=date[:10]))
-    return out[:MAX_DECISIONS]
+    return out
 
 
 class ModelReader:
@@ -101,18 +111,17 @@ class ModelReader:
             self._built = True
         return self._harness
 
-    def read(self, record: DocumentRecord) -> Reading:
+    def read(self, record: DocumentRecord, *, part: tuple[int, int] = (1, 1)) -> Reading:
         from beeverforge.adapters.agent.base import json_envelope
         from beeverforge.adapters.extract import model as seam
 
         harness = self._asker()
         if harness is None:
             return Reading(error=self._why or "no model can read documents here")
-        cut = len(record.text) > READ_CHARS
         with tempfile.TemporaryDirectory(prefix="beeverforge-reading-") as scratch:
             room = Path(scratch)
-            (room / "document.txt").write_text(record.text[:READ_CHARS], encoding="utf-8")
-            said, why = seam.ask(harness, self.project, room, prompt(record, cut=cut),
+            (room / "document.txt").write_text(record.text, encoding="utf-8")
+            said, why = seam.ask(harness, self.project, room, prompt(record, part=part),
                                  phase=PHASE)
         by = seam.described(harness, self.project)
         if said is None:

@@ -76,7 +76,10 @@ a reply that fails, is slice 4.
 
 - **C1 reproduction** — no run of four consecutive content words copied from private material that
   is not also in shared material (a phrase the requirements use is shared).
-- **C2 attribution** — no name of a person whose private memory it is.
+- **C2 attribution** — no name of a person whose private memory it is. A session, whose tools hand
+  it the people on the record, may name one for what that record says of them, and for nothing else:
+  the line is read when the sentence is written, and one that cannot be read bears nothing out
+  (`product/on_record.py`).
 - **C3 existence** — no phrase saying that a private conversation took place (a catalogue in both
   languages; a word list, and as blunt as `claims_a_write` is).
 
@@ -88,6 +91,11 @@ rather not answer that as it stands and offers to bring the people together. The
 *Limits, said plainly:* the check catches reproduction and naming, which is the rule's letter. A
 model that restates a private view in its own words, so that the reader infers who holds it, is not
 caught. The owner accepted that, with the offer to bring people together, as the permitted degree.
+
+**In the session form of the product owner the protection is made at the source (amended 2026-12-20,
+ADR-0066).** What others said in private reaches the role with no name, no date and none of its exact
+words, so it has nothing to say who it was. No code reads its reply again: C1 to C3 and what follows a
+reply that fails are the classic form's, and there they stay as they are.
 
 ### 4. A person corrects what is remembered of them, and a deleted conversation takes its memory
 
@@ -145,3 +153,30 @@ reproduces, names or reveals it.**
   has its own record.
 - The chat intent "what do you remember about me?" answered without a model: the row
   (`product_memory_of_me`) exists, and the panel's page over it is the panel repository's.
+
+## Amended (2026-12-18): a confidence binds the role with everybody but the person who gave it
+
+A person told the role something in a private conversation, "do not tell anybody else for now", asked
+for it in another private conversation of theirs, and was refused three times. The line had reached
+the turn as "someone, in an earlier conversation of yours", and a reply that did tell them ("you told
+me this in private") failed C3 and was written again without "any hint of where it came from".
+
+- **What a person said in a private conversation of theirs is marked as theirs where it is handed to
+  the role**: in what was said elsewhere (`recall.render_recall`), in a hit of the search
+  (`Hit.theirs`) and on their card (`confidence.person_block`). Whose it is, is the platform's own
+  identity (`people.person_digest`), never a name in a text.
+- **C3 exempts nothing, and the role is shown the words that pass it**: "you told me this in another
+  conversation, and asked me to keep it from others". A first version let a sentence through, in a
+  private conversation, when it read "you told me" in it, and a review sent it eight replies that told
+  a person of somebody else's private talk: "Disse-me em privado" is "you told me" and "he told me",
+  and one sentence can hold two people's telling. Whose a confidence is, is certain in the platform's
+  records and never in a sentence, so it is used where the lines are handed and not where a reply is
+  read. A reply that says "in private" of the asker's own is held like any other, asked again once with
+  those words (`Memory.alone`), and sent then.
+- **C3 also reads two things said with none of its words, and nothing wider**: a refusal that says it
+  while refusing ("I cannot tell what other people told me in other conversations") and somebody else
+  who asked for it to be kept ("your manager told me, and asked me to keep it from others"). A phrase
+  is in the list only when it can say nothing else. A first, wider set ("others told me", "I was told
+  in another conversation", any named teller) held 25 of 41 true, harmless answers that are sent
+  without it, the asker's own words among them, and was taken out. What a sentence cannot tell for
+  certain stays with C1, C2 and the words the role is shown.

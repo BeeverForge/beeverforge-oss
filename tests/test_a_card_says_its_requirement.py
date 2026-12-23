@@ -162,21 +162,24 @@ def test_a_card_whose_text_cannot_be_parsed_has_no_requirement_and_logs_a_warnin
 
 def test_a_state_from_before_the_field_republishes_the_board_once(deployment):
     from beeverforge.api.app import board_view
+    from beeverforge.api.read_models import BoardRead
     from beeverforge.observability import board_publication
     from beeverforge.observability.publication import PublishedState, content_hash
     from beeverforge.paths import project_memory_dir
 
     _cards(deployment)
     project = deployment[0]
-    old = board_view(project.name)
+    # the state the publisher itself leaves, then the same body as it was hashed before the field
+    board_publication.publish_project(project, after_action=True, sink=Sink(), clock=Clock())
+    old = BoardRead.model_validate(board_view(project.name)).model_dump(mode="json")
     for card in old["cards"]:
-        card.pop("requirement", None)
+        card.pop("requirement")
     state_path = project_memory_dir(project) / "board.json"
     state_path.parent.mkdir(parents=True, exist_ok=True)
-    old_header = content_hash({"readable": True, "available": True})
     state = PublishedState(state_path)
+    current = BoardRead.model_validate(board_view(project.name)).model_dump(mode="json")
+    assert state.hashes["board"] == content_hash(current), "this hashes what the publisher hashes"
     state.hashes["board"] = content_hash(old)
-    state.data["header"] = old_header
     state.save()
 
     sink = Sink()

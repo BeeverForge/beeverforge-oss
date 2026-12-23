@@ -306,7 +306,11 @@ def test_the_chat_handler_and_the_panel_turn_share_ONE_settling_stage():
                     isinstance(n, ast.Call) and getattr(n.func, "attr", None) == "settle_acceptance"
                     for n in ast.walk(fn)):
                 callers.add(fn.name)
-    assert callers == {"settle"}, f"the acceptance verdict is implemented in {sorted(callers)}"
+    # `_do_acceptance` is the same verdict given through a session (ADR-0061), in the executor a
+    # person's order or their yes runs: a project's messages reach the stage or the session, never
+    # both, and both call the one function
+    assert callers == {"settle", "_do_acceptance"}, (
+        f"the acceptance verdict is implemented in {sorted(callers)}")
 
 
 # ── the rescued capabilities, by running the panel's turn ──────────────────────────────────────

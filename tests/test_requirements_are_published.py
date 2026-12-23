@@ -523,4 +523,5 @@ def test_every_row_that_writes_the_corpus_or_files_cards_carries_the_publication
                 for d in node.decorator_list)
     }
     assert {"_product_accept", "_product_drop", "_product_break_down", "_product_baseline",
-            "_product_import", "_product_file_ticket", "_product_file_defect"} <= wrapped
+            "_product_import", "_product_file_ticket", "_product_file_defect",
+            "_product_propose"} <= wrapped

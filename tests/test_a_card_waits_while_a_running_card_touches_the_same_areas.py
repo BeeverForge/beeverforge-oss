@@ -353,6 +353,26 @@ def test_a_running_card_still_in_todo_holds_the_earlier_card_that_overlaps_it(mo
     assert refs["R"] not in lanes.recorded("shop")
 
 
+def test_a_running_card_handed_in_with_the_queue_still_holds_the_card_before_it(monkeypatch,
+                                                                              tmp_path):
+    """The hold's own contract, whoever calls it: a card that is both running and in the queue,
+    BEHIND the card that overlaps it, holds that card all the same (the poller and the button cut
+    such cards out first, so only a direct call shows it)."""
+    from beeverforge.adapters.tracker.registry import build_tracker
+    from beeverforge.registry import ProjectRegistry
+
+    refs = _a_board(monkeypatch, tmp_path, running={}, in_todo={"A": "a", "R": "a"})
+    project = ProjectRegistry().get("shop")
+    tracker = build_tracker(project)
+    read = {r: tracker.get_ticket(r) for r in refs.values()}
+
+    kept, held = asyncio.run(act.not_beside_an_overlapping_card(
+        project, 2, [refs["R"]], [refs["A"], refs["R"]], read, tracker=tracker,
+        queue_map=act._QueueMap({}, [], [], {})))
+
+    assert kept == [] and held == {refs["A"]: overlap.Hold(behind=refs["R"], area="a")}
+
+
 def test_a_card_that_depends_on_a_held_card_does_not_start_through_the_scan(monkeypatch,
                                                                            tmp_path):
     """Y waits behind X (both `a`); Z (`b`) depends on Y and touches nothing running, yet it does

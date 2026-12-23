@@ -26,6 +26,7 @@ import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
+from beeverforge.adapters.abilities import TRACKER
 from beeverforge.techlead import comments
 from beeverforge.util.bounded import BoundedDict
 
@@ -60,6 +61,8 @@ class Look:
     comments: tuple[comments.Pending, ...] = ()
     unread: tuple[str, ...] = ()
     then: Place = field(default_factory=Place)
+    #: …and the ones already too old to be answered when they were first seen
+    late: tuple[comments.Pending, ...] = ()
 
 
 #: Where each project's look got to, in this process.
@@ -88,10 +91,11 @@ def _since_its_stamp(tracker, place: Place, *, now: datetime) -> tuple[list[str]
 
 
 def _named(tracker, place: Place, *, now: datetime) -> tuple[list[str], Place]:
-    ask = getattr(tracker, "commented_since", None)
+    ask = TRACKER.ask(tracker, "commented_since")
     if not callable(ask):
         return _since_its_stamp(tracker, place, now=now)
-    refs = ask((place.since or now - comments.LOOKBACK).isoformat())
+    # THE FIRST LOOK ASKS FURTHER BACK, for what came while nobody looked (`Look.late`)
+    refs = ask((place.since or now - comments.LATE).isoformat())
     if refs is None:
         raise comments.CouldNotTell("the tracker did not say which cards were commented on")
     return [str(r) for r in refs], Place(since=now - OVERLAP)
@@ -122,7 +126,7 @@ def new(project, tracker, *, now: datetime | None = None) -> Look:
         if thread is None:
             unread.append(card)
             continue
-        said += comments.people_said(card, thread, answered=set(), since=now - comments.LOOKBACK)
+        said += comments.people_said(card, thread, answered=set(), since=now - comments.LATE)
     if said:
         answered = comments.answered_ids(loop_store.read(name, strict=True))
         said = [p for p in said if p.id not in answered]
@@ -130,7 +134,9 @@ def new(project, tracker, *, now: datetime | None = None) -> Look:
         log.warning("%s project=%s — the threads of %s could not be read; they are read again at "
                     "the next look", UNREAD, name, ", ".join(f"#{c}" for c in unread[:10]))
     said.sort(key=lambda p: p.at)
-    return Look(comments=tuple(said), unread=tuple(unread),
+    old = [p for p in said if (at := comments._when(p.at)) and at < now - comments.LOOKBACK]
+    return Look(comments=tuple(p for p in said if p not in old), unread=tuple(unread),
+                late=tuple(old),
                 then=replace(then, owed=frozenset(unread)))
 
 

@@ -24,6 +24,8 @@ from datetime import UTC, datetime, timedelta
 
 from beeverforge.lifecycle import record
 from beeverforge.lifecycle.table import (
+    ANSWER_BY,
+    JOB_ENDED,
     MERGED_FOR_YOU,
     RELEASE_ASKS,
     RELEASE_CLOSES,
@@ -138,6 +140,8 @@ def _loop_facts(notice: str, facts) -> dict[str, object]:
     if notice in (STAGED_FOR_YOU, TRIED):
         return {"where": str(facts.get("where") or ""), "run": str(facts.get("run") or ""),
                 "who": str(facts.get("who") or "")}
+    if notice in (ANSWER_BY, JOB_ENDED):
+        return {"until": str(facts.get("until") or "")}
     return {}
 
 

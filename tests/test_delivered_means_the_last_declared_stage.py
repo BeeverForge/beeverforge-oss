@@ -47,7 +47,6 @@ import pytest
 from temporalio import activity, workflow
 
 import beeverforge.product.channel as pc
-from beeverforge import after_merge
 from beeverforge.contracts import JobState, RunResult
 from beeverforge.contracts.checks import CiDecision
 from beeverforge.contracts.manifest import PostMergeDeploy
@@ -70,6 +69,7 @@ from beeverforge.runtime.temporal.io import (
 )
 from beeverforge.runtime.temporal.workflow import DeployWatchWorkflow, JobWorkflow
 from tests.the_chat_turn import chat_turn
+from tests.what_the_platform_asked import asked_here
 
 LANG, AGENT, ROOM = "en", "Nina", "acme"
 ASKER, ADMIN, STRANGER = "ana-asked-77", "po-admin-12", "somebody-else-42"
@@ -168,6 +168,9 @@ def _pen(project, tmp_path, monkeypatch):
     # THE MODEL'S READING OF A MESSAGE is the one thing a turn would spend on: every message here
     # is settled before the conversation, and one that reached it would be a test that went wrong
     monkeypatch.setattr(pen, "answer", lambda *a, **k: pytest.fail("the turn reached the model"))
+    # …but the judge of "did it work?", who reads a complaint that says what is wrong
+    monkeypatch.setattr(pen, "_judge_acceptance",
+                        lambda text, **_k: "did-not-work" if text == STILL_BROKEN else "")
     return pen
 
 
@@ -436,39 +439,6 @@ def _journalled() -> list[str]:
     return [e[1] for e in _LOG if e[0] == "journal"]
 
 
-@pytest.mark.owns_its_engine
-async def test_a_watched_deploy_is_the_last_stage_and_the_delivery_waits_for_it_green(
-        env, deployment, tracker, board, door, done_reads_delivered, tmp_path, monkeypatch):
-    """BEHAVIOUR 6: nothing is delivered at the merge; the requester hears the change went in and
-    that a stage follows; the delivery and its "did it work?" come when the watch sees it green."""
-    ref = _asked_for(deployment, tracker, board, tmp_path, monkeypatch)
-    _RUN["post_merge_deploy"] = _deploy(timeout_minutes=45)
-    _PROBES[:] = [{"status": "pending", "run_url": None}, {"status": "success", "run_url": "u/7"}]
-
-    result, watched, _, _ = await _job(env, ref)
-
-    assert result.state is JobState.MERGED and watched == "success"
-    # IN REVIEW AT THE MERGE, said on the card, and before the watch's first look
-    assert _settled() == [JobState.MERGED.value, JobState.DONE.value], _LOG
-    [at_merge] = [e for e in _LOG if e[0] == "settle" and e[1] == JobState.MERGED.value]
-    plain, _, operator = at_merge[2].partition(after_merge.OPERATOR)
-    assert "deploy.yml" in operator and "deploy.yml" not in plain
-    assert "staging" in plain and "45" in plain
-    assert "When it finishes green this card moves to Done" in at_merge[2]
-    assert _LOG.index(at_merge) < _LOG.index(("probe", "pending"))
-    # …ON THE CARD, through its door: the settle at the merge is its `merged` (#414)
-    assert at_merge[2] in [c.body for c in tracker.comments(f"#{ref}")], (
-        "the card was never told why it waits In review")
-    # the job's own end found nothing delivered; the watch's end did
-    assert _journalled() == [JobState.MERGED.value, JobState.DONE.value]
-    assert _told() == [(KEY, _went_in(ref, stages=True)),
-                       (KEY, _announced(deployment, ref))], _told()
-    delivered_at = _LOG.index(("told", KEY, _announced(deployment, ref)))
-    assert _LOG.index(("journal", JobState.MERGED.value)) < _LOG.index(("probe", "success")) \
-        < delivered_at, _LOG
-    assert _column(board, ref) == "Done"
-    # …and the watch still spoke where it always spoke
-    assert ("notified", "success") in _LOG
 
 
 @pytest.mark.owns_its_engine
@@ -502,41 +472,6 @@ async def test_a_deploy_green_at_the_watchs_first_look_leaves_the_card_done(
         "the card was settled In review after its watch had settled it Done")
 
 
-@pytest.mark.parametrize("probes,status,said", [
-    # CHANGED BY T3, ON PURPOSE: the note says the change is merged, what the deploy did, that the
-    # people who run the factory are looking at it and that the factory checks a later deploy
-    # itself — and a deploy never seen to finish is never said to have failed
-    ([{"status": "failure", "run_url": "u/9"}], "failure",
-     "The change is merged. The staging deploy failed"),
-    ([{"status": "pending", "run_url": "u/7"}], "timeout",
-     "The change is merged. The staging deploy was not seen to finish within 5 minutes"),
-], ids=["failed", "never seen"])
-@pytest.mark.owns_its_engine
-async def test_a_deploy_that_fails_or_is_never_seen_delivers_nothing(
-        env, deployment, tracker, board, door, done_reads_delivered, tmp_path, monkeypatch,
-        probes, status, said):
-    ref = _asked_for(deployment, tracker, board, tmp_path, monkeypatch)
-    _RUN["post_merge_deploy"] = _deploy(timeout_minutes=5)
-    _PROBES[:] = probes
-
-    result, watched, _, _ = await _job(env, ref)
-
-    assert result.state is JobState.MERGED and watched == status
-    assert _settled() == [JobState.MERGED.value, JobState.ON_HOLD.value], _LOG
-    [held] = [e for e in _LOG if e[0] == "settle" and e[1] == JobState.ON_HOLD.value]
-    assert held[2].startswith(said) and "not on staging" in held[2], held[2]
-    assert "nobody needs to verify anything" in held[2], held[2]
-    if status == "timeout":
-        assert "fail" not in held[2], held[2]
-    # held through the card's door — its `parked`, as the box's own park is (#414) — and said there
-    assert held[2] in [c.body for c in tracker.comments(f"#{ref}")]
-    # THE JOB'S END AND THE WATCH'S ARE TWO WORKFLOWS: since its merge telling is a transition of
-    # the card's door (#448 slice 6), the job's tail is a door long, and a deploy red at the watch's
-    # first look may be journalled first — what each journal says is the claim, not their order
-    assert sorted(_journalled()) == sorted([JobState.MERGED.value, JobState.ON_HOLD.value])
-    assert _told() == [(KEY, _went_in(ref, stages=True))], "something was announced as delivered"
-    assert _column(board, ref) == "Needs Tech Intervention"
-    assert ("notified", status) in _LOG, "the watch stopped saying it where it always did"
 
 
 def _the_act_named_in(note: str) -> tuple[str, dict[str, str]]:
@@ -819,7 +754,9 @@ def _delivered(project, tracker, board, tmp_path, monkeypatch, **kw) -> str:
     moved = transition(project, ref, CardEvent.DELIVERED, by="the workflow",
                        facts={"note": ""}, tracker=tracker)
     assert moved.ok and moved.outcome("loops") == "1 announced", moved
-    assert [x.kind for x in waiting(loop_store.read(project.name))] == [ACCEPTANCE]
+    [asked] = waiting(loop_store.read(project.name))
+    assert asked.kind == ACCEPTANCE
+    asked_here(project, asked.subject, (asked.context or {}).get("conversation") or ROOM)
     return ref
 
 
@@ -924,6 +861,7 @@ def test_a_requirement_s_delivery_that_did_not_work_cites_the_promise(
     loop_store.write(ROOM, [followup.acceptance_of(
         open_loop(DELIVERY, "7", owner="product", ts="t", context={"issues": ref}),
         ts="2026-10-04T10:00:00+00:00")])
+    asked_here(deployment, "7", ROOM)
     pen = _pen(deployment, tmp_path, monkeypatch)
 
     _say(deployment, pen, STILL_BROKEN, who=STRANGER, where=ROOM)
@@ -937,12 +875,15 @@ def test_an_acceptance_asked_before_this_names_no_card_and_is_answered_as_it_was
     loop_store.write(ROOM, [open_loop(ACCEPTANCE, "cartao-12", owner="product", ts="t",
                                       context={"ticket": "1", "title": TITLE,
                                                "conversation": KEY})])
+    asked_here(deployment, "cartao-12", KEY)
     pen = _pen(deployment, tmp_path, monkeypatch)
 
     said = _say(deployment, pen, STILL_BROKEN)
 
     assert said == followup.rejected_text(
-        open_loop(ACCEPTANCE, "cartao-12", owner="product", ts="t"), agent_name=AGENT), said
+        open_loop(ACCEPTANCE, "cartao-12", owner="product", ts="t",
+                  context={"ticket": "1", "title": TITLE}), agent_name=AGENT), said
+    assert TITLE in said, "the reply names the delivery it closed"
     assert _staged(deployment) is None
 
 

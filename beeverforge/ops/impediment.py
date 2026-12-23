@@ -32,6 +32,7 @@ from __future__ import annotations
 import logging
 import threading
 
+from beeverforge.contracts.in_part import why_in_part
 from beeverforge.language import variant
 from beeverforge.util.bounded import BoundedDict
 
@@ -219,8 +220,9 @@ def still_open(project, *, own_board=None, tracker=None) -> list[tuple[str, str]
         if trk is None:
             return []
         listed = trk.list_tickets(state="open")
-        if listed is None:
-            raise RuntimeError("the factory's own board could not be read")
+        if listed is None or why_in_part(listed):
+            raise RuntimeError("the factory's own board could not be read"
+                               + (" to its end" if listed is not None else ""))
         cards = [(str(t.ref), t.title, t.state) for t in listed]
     return [(cause_of[title], ref) for ref, title, state in cards
             if title in cause_of and state != "closed"]

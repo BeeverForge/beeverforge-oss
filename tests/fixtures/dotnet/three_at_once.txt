@@ -1,0 +1,76 @@
+Test run for /work/tests/Ledger.MTests/bin/Debug/net10.0/Ledger.MTests.dll (.NETCoreApp,Version=v10.0)
+Test run for /work/tests/Ledger.Tests/bin/Debug/net10.0/Ledger.Tests.dll (.NETCoreApp,Version=v10.0)
+A total of 1 test files matched the specified pattern.
+Test run for /work/tests/Ledger.NTests/bin/Debug/net10.0/Ledger.NTests.dll (.NETCoreApp,Version=v10.0)
+A total of 1 test files matched the specified pattern.
+A total of 1 test files matched the specified pattern.
+  Failed Adds_rows (1,2,4) [69 ms]
+  Error Message:
+   Assert.AreEqual failed. Expected:<4>. Actual:<3>. 'expected' expression: 'sum', 'actual' expression: 'Account.Add(a, b)'.
+  Stack Trace:
+     at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.ThrowAssertAreEqualFailed(Object expected, Object actual, String userMessage) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:line 665
+   at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.AreEqual[T](T expected, T actual, IEqualityComparer`1 comparer, String message, String expectedExpression, String actualExpression) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:line 492
+   at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.AreEqual[T](T expected, T actual, String message, String expectedExpression, String actualExpression) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:line 405
+   at Ledger.MTests.AccountTests.Adds_rows(Int32 a, Int32 b, Int32 sum) in /work/tests/Ledger.MTests/AccountTests.cs:line 11
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeDirectByRefWithFewArgs(Object obj, Span`1 copyOfArgs, BindingFlags invokeAttr)
+  Failed Adds_two [63 ms]
+  Error Message:
+   Assert.AreEqual failed. Expected:<5>. Actual:<4>. 'expected' expression: '5', 'actual' expression: 'Account.Add(2, 2)'.
+  Stack Trace:
+     at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.ThrowAssertAreEqualFailed(Object expected, Object actual, String userMessage) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:line 665
+   at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.AreEqual[T](T expected, T actual, IEqualityComparer`1 comparer, String message, String expectedExpression, String actualExpression) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:line 492
+   at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.AreEqual[T](T expected, T actual, String message, String expectedExpression, String actualExpression) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:line 405
+   at Ledger.MTests.AccountTests.Adds_two() in /work/tests/Ledger.MTests/AccountTests.cs:line 7
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+
+Failed!  - Failed:     2, Passed:     0, Skipped:     0, Total:     2, Duration: 260 ms - Ledger.MTests.dll (net10.0)
+[xUnit.net 00:00:02.26]     Ledger.Tests.AccountTests.Adds_rows(a: 5, b: 5, sum: 11) [FAIL]
+[xUnit.net 00:00:02.34]     Ledger.Tests.AccountTests.Adds_rows(a: 1, b: 2, sum: 4) [FAIL]
+  Failed Adds_rows(1,2,4) [451 ms]
+  Error Message:
+     Assert.That(Account.Add(a, b), Is.EqualTo(sum))
+  Expected: 4
+  But was:  3
+
+  Stack Trace:
+     at Ledger.NTests.AccountTests.Adds_rows(Int32 a, Int32 b, Int32 sum) in /work/tests/Ledger.NTests/AccountTests.cs:line 9
+
+1)    at Ledger.NTests.AccountTests.Adds_rows(Int32 a, Int32 b, Int32 sum) in /work/tests/Ledger.NTests/AccountTests.cs:line 9
+
+
+  Failed Adds_two [< 1 ms]
+  Error Message:
+     Assert.That(Account.Add(2, 2), Is.EqualTo(5))
+  Expected: 5
+  But was:  4
+
+  Stack Trace:
+     at Ledger.NTests.AccountTests.Adds_two() in /work/tests/Ledger.NTests/AccountTests.cs:line 6
+
+1)    at Ledger.NTests.AccountTests.Adds_two() in /work/tests/Ledger.NTests/AccountTests.cs:line 6
+
+
+
+Failed!  - Failed:     2, Passed:     0, Skipped:     0, Total:     2, Duration: 532 ms - Ledger.NTests.dll (net10.0)
+  Failed Ledger.Tests.AccountTests.Adds_rows(a: 5, b: 5, sum: 11) [38 ms]
+  Error Message:
+   Assert.Equal() Failure: Values differ
+Expected: 11
+Actual:   10
+  Stack Trace:
+     at Ledger.Tests.AccountTests.Adds_rows(Int32 a, Int32 b, Int32 sum) in /work/tests/Ledger.Tests/AccountTests.cs:line 15
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeDirectByRefWithFewArgs(Object obj, Span`1 copyOfArgs, BindingFlags invokeAttr)
+  Failed Ledger.Tests.AccountTests.Adds_rows(a: 1, b: 2, sum: 4) [< 1 ms]
+  Error Message:
+   Assert.Equal() Failure: Values differ
+Expected: 4
+Actual:   3
+  Stack Trace:
+     at Ledger.Tests.AccountTests.Adds_rows(Int32 a, Int32 b, Int32 sum) in /work/tests/Ledger.Tests/AccountTests.cs:line 15
+   at InvokeStub_AccountTests.Adds_rows(Object, Span`1)
+   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+
+Failed!  - Failed:     2, Passed:     1, Skipped:     0, Total:     3, Duration: 139 ms - Ledger.Tests.dll (net10.0)

@@ -296,7 +296,9 @@ async def test_a_parked_job_sees_its_pull_request_merged_without_a_command(env, 
         h = await _start(env)
         result = await h.result()
     assert result.state == JobState.MERGED, (result.state, result.note)
-    assert W.runs == [0], "the builder ran again on a pull request already merged"
+    # THE FACTORY'S OWN TRY, ten minutes into an impediment and hours before the merge (ADR-0065)
+    ran = [0, 1] if where == "an impediment" else [0]
+    assert W.runs == ran, "the builder ran again on a pull request already merged"
     assert W.marked, "the job was never parked, so this proves nothing"
     assert W.told[0] - done_at <= PROMPTLY
     assert [s for s, _ in W.settled] == [JobState.DONE.value]
@@ -472,8 +474,9 @@ def _before(monkeypatch):
     from temporalio import workflow as tw
 
     real = tw.patched
+    later = (wf._THE_ENDING_IS_WATCHED, wf._A_STOP_IS_RUN_ONCE_MORE)
     monkeypatch.setattr(tw, "patched", lambda name: False
-                        if name.startswith(wf._THE_ENDING_IS_WATCHED) else real(name))
+                        if name.startswith(later) else real(name))
 
 
 async def test_a_job_begun_before_this_replays_and_is_watched_from_its_next_look(env, monkeypatch):

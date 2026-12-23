@@ -67,9 +67,9 @@ def _git(
     forge: str = "",
 ) -> tuple[int, str]:
     """Run one git command. Returns (returncode, combined output) — never raises, so every
-    caller can branch on the code instead of guarding a try. One that reaches a URL carrying the
-    platform's credential asks no credential helper (#744): the URL in `args`, or `forge` for a
-    push to an `origin` a clone wrote that URL down as."""
+    caller can branch on the code instead of guarding a try. One that reaches the forge with the
+    platform's credential is handed its sign-in by its environment (#744): for the URL in `args`,
+    or for `forge`, where a push names the `origin` a clone of it left."""
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     if author:
         name, email = author
@@ -77,14 +77,14 @@ def _git(
             "GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email,
             "GIT_COMMITTER_NAME": name, "GIT_COMMITTER_EMAIL": email,
         })
-    env = gitcredential.cleared_for(gitcredential.reached((forge, *args)), env)
     try:
         # A REPOSITORY A PERSON OWNS IS SERVED BY ITS OWNER (#893): the push to `origin` too,
         # which `forge` names where `args` hold no URL
         with gitowner.serving(args, forge) as served:
+            command, env = gitcredential.signed(["git", *gitpin.HOOKLESS, *served], env,
+                                                forge=forge)
             p = subprocess.run(
-                ["git", *gitpin.HOOKLESS, *served],
-                cwd=str(cwd) if cwd else None, capture_output=True, text=True,
+                command, cwd=str(cwd) if cwd else None, capture_output=True, text=True,
                 timeout=_GIT_TIMEOUT, env=env, check=False,
             )
     except gitowner.Refused as exc:

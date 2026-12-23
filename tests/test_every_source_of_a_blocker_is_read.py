@@ -107,6 +107,48 @@ def test_what_the_factory_gave_up_on_is_the_operators(deployment):
     assert theirs.group == YOU and theirs.forward == ""
 
 
+def test_a_stop_the_factory_runs_once_more_says_so_before_and_after(deployment):
+    """ADR-0065: it is the factory's while it tries, and a person's, with what was tried, after."""
+    card = _card(deployment, "Export the report")
+    [item] = _of(deployment, _job(card, kind="self_healing", acting=_acted(
+        who="factory", doing="running_it_again", next_at=LATER))).items
+    assert item.group == HANDLED and "runs it once more" in item.what and item.acts == ()
+    [item] = _of(deployment, _job(card, note="it stopped", acting=_acted(
+        who="person", doing="tried"))).items
+    assert item.group == YOU and "already ran it again once" in item.why, item.why
+    assert "it stopped" in item.why and item.acts
+
+
+def test_a_card_that_was_answered_waits_for_a_place_and_for_nobody(deployment):
+    card = _card(deployment, "Export the report")
+    row = {**_job(card, state="waiting_its_turn", kind="waiting_its_turn", acting=_acted(
+        who="factory", doing="waiting_its_turn")), "attention": False, "place": "asked"}
+    [item] = _of(deployment, row).items
+    assert item.group == HANDLED and item.acts == (), item
+    assert "waits for a place" in item.what and "next place free" in item.next
+
+
+def test_a_card_whose_job_ended_with_no_answer_is_listed_until_somebody_answers(deployment):
+    """No job holds it and no clock moves it, so a list of the jobs alone would lose it."""
+    from beeverforge.contracts import JobState
+    from beeverforge.lifecycle import CardEvent, transition
+    from beeverforge.lifecycle.table import LEFT_UNANSWERED
+
+    card = _card(deployment, "Export the report")
+    _tracker(deployment).set_state(f"#{card}", JobState.ON_HOLD)
+    moved = transition(deployment, f"#{card}", CardEvent.PARKED, by="the workflow", event_id="e1",
+                       facts={"job_state": "on_hold", "note": "n", "ended": True, LEFT_UNANSWERED: {
+                           "at": LATER, "why": "which way?", "branch": ""}},
+                       tracker=_tracker(deployment))
+    assert not moved.refused, moved
+    [item] = _of(deployment).items
+    assert (item.card, item.source, item.since) == (card, "left", LATER)
+    assert "which way?" in item.why and [a["act"] for a in item.acts] == [
+        "product_resume_parked", "skip"]
+    # …and the job somebody's answer starts is the one that is read
+    assert _of(deployment, _job(card, state="running")).items == []
+
+
 def test_the_tech_leads_pass_on_a_review_is_listed_while_it_runs_and_said_after(deployment):
     card = _card(deployment, "Export the report")
     running = _job(card, state="repairing", kind="merge_wait", working=True,
@@ -214,10 +256,11 @@ def test_the_part_that_is_missing_is_named_with_why_and_several_are_named_and_co
 
     one = left("Price table")
     assert one.what == "“Price table”, of requirement 7, is not a card yet"
-    assert "it names no test" in one.why and len(one.why) < 360
+    assert "it names no test" in one.why and len(one.why) < 420
     many = left("Price table", "Rates", "Menu", "Screen", "Report")
     assert many.what == "5 parts of requirement 7 are not cards yet"
-    assert many.why == "Missing: Price table; Rates; Menu, and 2 more."
+    assert many.why == ("With no card: Price table; Rates; Menu, and 2 more. Whether the product "
+                        "already does it is not known from here.")
 
 
 def test_a_title_two_cards_carry_is_a_persons_to_tell_apart(deployment):

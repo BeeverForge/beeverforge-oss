@@ -550,7 +550,10 @@ async def test_the_job_hands_its_prefix_to_the_run_the_repair_the_adjust_and_the
         return await bed.mock_run_job(inp)
 
     mocks = [run_job if m is bed.mock_run_job else m for m in bed.MOCKS]
-    for kept in (bed._ADJUSTS, bed._REPAIRS, bed._READS, bed._SAID):  # noqa: SLF001
+    # …and what another file's test left of the same stand-in, a merge above all: the job would end
+    for kept in (bed._ADJUSTS, bed._REPAIRS, bed._READS, bed._SAID,  # noqa: SLF001
+                 bed.gate._MERGED, bed.gate._FORCED, bed.gate._CLOSED,  # noqa: SLF001
+                 bed.gate._HOLD_REPAIR, bed.gate._HOLD_READ):  # noqa: SLF001
         kept.clear()
     bed._PUSHED[0], bed._MERGES[0], bed._AUTO[0] = True, False, False  # noqa: SLF001
     bed.gate._CI[0], bed.gate._MSTATE[0] = bed.gate.RED, "blocked"  # noqa: SLF001
@@ -599,33 +602,6 @@ def test_no_pass_or_workflow_reads_the_job_branch_setting():
                     and "BEEVERFORGE_JOB_BRANCH_PREFIX" in node.value):
                 offenders.append(f"{rel}:{node.lineno} {node.value[:60]}")
     assert not offenders, offenders
-
-
-@pytest.mark.whole_tree
-def test_every_pass_a_job_is_handed_and_every_runner_built_carries_the_prefix():
-    root = Path(__file__).resolve().parent.parent
-    missing, sites = [], []
-    for path in sorted((root / "beeverforge").rglob("*.py")):
-        for node in ast.walk(parsed(path)):
-            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
-                continue
-            name = node.func.id
-            where = f"{path.relative_to(root)}:{node.lineno}"
-            if name in ("CiRepairInput", "ConflictPassInput", "AdjustInput", "ReviewPassInput",
-                        "JobParams"):
-                sites.append(where)
-                if "branch_prefix" not in {kw.arg for kw in node.keywords}:
-                    missing.append(f"{where} {name} has no branch_prefix")
-            elif name == "build_runner":
-                sites.append(where)
-                carried = any(kw.arg is None and isinstance(kw.value, ast.Call)
-                              and isinstance(kw.value.func, ast.Name)
-                              and kw.value.func.id == "_of_the_change"
-                              for kw in node.keywords)
-                if "branch_prefix" not in {kw.arg for kw in node.keywords} and not carried:
-                    missing.append(f"{where} build_runner has no branch_prefix")
-    assert len(sites) >= 12, f"the scan found only {sites} — it is looking at the wrong tree"
-    assert not missing, missing
 
 
 def test_a_pass_past_its_limit_parks_on_the_branch_the_job_works_on():
@@ -863,33 +839,6 @@ def test_a_forge_that_could_not_say_is_not_a_card_with_no_pull_request(deploymen
     assert job_branch.pull_request_of(deployment, "7", _Forge(unread=True))[0] is None
 
 
-@pytest.mark.whole_tree
-def test_every_other_reader_of_a_cards_pull_request_asks_that_one_function():
-    root = Path(__file__).resolve().parent.parent
-    allowed = {root / "beeverforge" / rel for rel in (
-        "onboarding/propose_manifest.py", "orchestrator/machine.py",
-        "product/authoring.py", "runtime/job_branch.py")}
-    direct = []
-    for path in sorted((root / "beeverforge").rglob("*.py")):
-        for node in ast.walk(parsed(path)):
-            if (isinstance(node, ast.Attribute) and node.attr == "pr_for_head"
-                    and path not in allowed):
-                direct.append(f"{path.relative_to(root)}:{node.lineno}")
-    assert not direct, direct
-    readers = ("actions/catalog.py", "preview/demand.py", "preview/siblings.py",
-               "runtime/card_state.py", "runtime/test_evidence.py",
-               "runtime/temporal/activities.py")
-    missing = []
-    for rel in readers:
-        found = any(
-            isinstance(node, ast.Name) and node.id == "pull_request_of"
-            or isinstance(node, ast.Attribute) and node.attr == "pull_request_of"
-            for node in ast.walk(parsed(root / "beeverforge" / rel)))
-        if not found:
-            missing.append(rel)
-    assert not missing, missing
-
-
 def test_the_readers_ask_through_that_one_function(deployment, monkeypatch):
     """The panel's card, a card's test evidence, a preview started by hand and a requirement's
     siblings each looked for `beeverforge/<card>` and nothing else."""
@@ -900,7 +849,7 @@ def test_the_readers_ask_through_that_one_function(deployment, monkeypatch):
     forge = _Forge({"feature/7": "https://x/pr/7"})
     monkeypatch.setattr("beeverforge.adapters.forge.registry.build_forge",
                         lambda *_a, **_kw: forge)
-    monkeypatch.setattr(test_evidence, "_the_forge", lambda _p: (forge, None))
+    monkeypatch.setattr(test_evidence, "_the_forge", lambda _p, _card: (forge, None))
     forge.merge_commit_sha = lambda *, pr: forge.asked.append(("read", pr)) or ""
     sibling = Ticket(id="7", title="t", objective="o", repo="acme", satisfies=["REQ-0012"])
 

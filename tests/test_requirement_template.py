@@ -317,7 +317,7 @@ def _beside_the_draft() -> list[str]:
         if hints[name] is str:
             texts.append(name)
         else:
-            assert hints[name] in (int, RequirementTemplate | None), (
+            assert hints[name] in (int, bool, RequirementTemplate | None), (
                 f"{name}: {hints[name]} is a kind of value this test does not fill")
     return texts
 

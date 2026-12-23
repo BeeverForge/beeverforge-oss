@@ -194,7 +194,7 @@ def test_each_layer_says_what_went_with_its_count(remembered):
     assert "1 card verdicts, 1 preview records, 1 panel messages" in lines["records"], lines
     assert lines["records"].endswith(", 1 preview allowances, 0 readiness verdicts, "
                                      "0 readiness counts, 0 start-check escapes, "
-                                     "0 conflicts"), lines
+                                     "0 red forge builds, 0 Tech Lead's tries, 0 conflicts"), lines
     assert "1 intake cases, 2 events told" in lines["intake"], lines
     assert "1 closed cards" in lines["closed cards"], lines
     assert lines["context"].startswith("· context: kept"), lines
@@ -604,7 +604,8 @@ def test_every_kind_it_forgets_is_one_the_store_knows_and_never_the_people():
     # the card's door keeps a record of every transition (ADR-0055); a forgotten project's cards
     # are removed, and that record must not outlive them
     assert "card_transition" in forget.RECORD_KINDS
-    kept = {"agent_run", "job", "techlead_watch", "product_sweep"}
+    # …and who set how the project runs, and why, is the deployment's: an administrator's act
+    kept = {"agent_run", "job", "techlead_watch", "product_sweep", "project_mode"}
     assert not kept & set(forget.RECORD_KINDS)
     # EVERY KIND IS DECIDED, NOT ONLY THE ONES LISTED: #477 added `preview_shape` — who allowed a
     # change its own shape — and nothing forgot it. A new kind is forgotten by a layer or kept by
