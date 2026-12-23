@@ -159,6 +159,10 @@ def project_add(
         None, help="The tracker's kind when it is not the forge's, e.g. `jira` beside a GitHub "
                    "repository; --token-env is then the tracker's credential. Its options: "
                    "`beeverforge project set-tracker-options`"),
+    option: list[str] = typer.Option(  # noqa: B008 — typer's own idiom
+        None, "--option",
+        help="axis.key=value for a first registration — `tracker.<key>`, `forge.<key>` or "
+             "`box.<key>`, repeatable: `--option forge.identity=workload --option box.cpus=4`"),
     enabled: bool = typer.Option(
         False, "--enabled", help="Pick cards up at once. Without it pickup is off until the box "
                                  "is proved: `beeverforge act enable -p <name>`"),
@@ -181,6 +185,7 @@ def project_add(
                        ado_project=ado_project or "", repository=repository or "",
                        work_item_type=work_item_type or "", token_env=token_env or "",
                        model=model or "", language=language or "", tracker=tracker or "",
+                       options=list(option or []),
                        enabled="on" if enabled else "")
     if outcome.ok:
         typer.echo(outcome.message if outcome.data["changed"] else f"· {outcome.message}")
@@ -219,10 +224,19 @@ def _refuse_the_row(outcome, name: str) -> None:
 
 
 def _says_the_row(outcome, name: str) -> None:
-    """A row's success as this file prints one — `✓` and the row's sentence — or its refusal."""
+    """A row's success as this file prints one — `✓` and the row's sentence — or its refusal.
+    A row that answers a `diff` (a dry run of an option setter) prints each path's old and new
+    value beside the sentence, so the person sees what it would write before writing it."""
     if not outcome.ok:
         _refuse_the_row(outcome, name)
     typer.echo(f"✓ {outcome.message}")
+    diff = outcome.data.get("diff") if isinstance(outcome.data, dict) else None
+    if isinstance(diff, dict):
+        for path, change in diff.items():
+            old = change.get("from") if isinstance(change, dict) else None
+            new = change.get("to") if isinstance(change, dict) else None
+            typer.echo(f"  {path}: {old if old is not None else '(unset)'} → "
+                       f"{new if new is not None else '(unset)'}")
 
 
 def _model_recognition_note(project: str, model: str) -> str:
@@ -333,6 +347,44 @@ def project_set_box_image(
     and a changed one marks the box's proof stale, so the next job or `box prove` proves it."""
     # A MAPPING ONTO THE `project_set_box_image` ROW (#569): the row validates, writes and marks.
     _says_the_row(_perform("project_set_box_image", project=name, image=image), name)
+
+
+@project_app.command("set-box-options")
+def project_set_box_options(
+    name: str,
+    options: Annotated[list[str], typer.Argument(
+        help="key=value, one per option — env=NAME1,NAME2 network=acme-egress cpus=4 "
+             "pull_credential=file:acme-registry setup_identity_env=ACME_FEED_TOKEN "
+             "feeds=workload")],
+    dry_run: bool = typer.Option(False, "--dry-run", help="show the change and write nothing"),
+) -> None:
+    """Set this project's box options besides `image` — the environment NAMES the box may receive
+    (`env`), `cache_volume`, `network`, `cpus`, `memory`, the image pull credential
+    (`pull_credential`, `pull_username`), the variable `setup:` alone is handed a minted token
+    from (`setup_identity_env`) and who reads the private package feeds (`feeds`). `env` and
+    `pull_credential` never name a factory, forge or tracker credential; `cache_volume` and
+    `network` are docker names, not `host`. Merged into what the registry holds; an empty value
+    or `null` clears the option. An unknown key or a wrong type is refused by name and nothing is
+    changed. `beeverforge project set-box-image` sets the image itself."""
+    _says_the_row(_perform("project_set_box_options", project=name, options=list(options),
+                           dry_run=dry_run), name)
+
+
+@project_app.command("set-forge-options")
+def project_set_forge_options(
+    name: str,
+    options: Annotated[list[str], typer.Argument(
+        help="key=value, one per option — identity=workload identity_client_id=<client-id> "
+             "token_env=ACME_ADO_PAT; token_env=null removes it")],
+    dry_run: bool = typer.Option(False, "--dry-run", help="show the change and write nothing"),
+) -> None:
+    """Set this project's forge options — the machine's own workload identity (`identity`,
+    `identity_client_id`) and the NAME of the variable holding its forge credential (`token_env`),
+    merged into what the registry holds. A value of `null` removes the option, so a project
+    switches between a token and the workload identity without editing the file. An unknown key
+    or a wrong type is refused by name and nothing is changed."""
+    _says_the_row(_perform("project_set_forge_options", project=name, options=list(options),
+                           dry_run=dry_run), name)
 
 
 @project_app.command("set-rounds")
@@ -697,21 +749,31 @@ def project_set_tracker_options(
     options: Annotated[list[str], typer.Argument(
         help="key=value, one per option — site=https://tracker.example email=bot@acme.example "
              "project_key=ACME 'status_map={\"todo\": \"To Do\"}'")],
+    dry_run: bool = typer.Option(False, "--dry-run", help="show the change and write nothing"),
 ) -> None:
     """Set this project's tracker options — on Jira its site (and `api_base`, the gateway its
     REST calls go through when that is not the site), account e-mail, project key, `scope_jql`,
     `status_map`, `not_delivered_status` and the rest its row reads; on Azure DevOps its team,
     board, area-to-repository map, column and state maps, and workload identity.
-    Options are merged into what the project holds; an `areas` map replaces that map as a whole.
+    Options are merged into what the project holds; an `areas` map replaces that map as a whole;
+    a value of `null` removes the option, so a credential can be switched without an edit.
     A credential is named by its variable with `token_env`, never given. An option the tracker
     does not read, an unbalanced `scope_jql`, a `status_map` that is not an object of the core's
     stages and a credential's value are refused, and nothing is changed. `beeverforge doctor
     <name>` then reads the board with them."""
     # A MAPPING ONTO THE `project_set_tracker_options` ROW (#1010): the row decides and writes.
-    outcome = _perform("project_set_tracker_options", project=name, options=list(options))
+    outcome = _perform("project_set_tracker_options", project=name, options=list(options),
+                       dry_run=dry_run)
     if not outcome.ok:
         _refuse_the_row(outcome, name)
     typer.echo(f"✓ {outcome.message}" if outcome.data["changed"] else f"· {outcome.message}")
+    diff = outcome.data.get("diff") if isinstance(outcome.data, dict) else None
+    if isinstance(diff, dict):
+        for path, change in diff.items():
+            old = change.get("from") if isinstance(change, dict) else None
+            new = change.get("to") if isinstance(change, dict) else None
+            typer.echo(f"  {path}: {old if old is not None else '(unset)'} → "
+                       f"{new if new is not None else '(unset)'}")
 
 
 @project_app.command("export-memory")

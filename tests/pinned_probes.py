@@ -145,6 +145,7 @@ GREEN_ANSWERS: dict[str, Any] = {
     # The credential reads everything about the checks (#963), so no `ci_read` line.
     "ci_read": lambda: "",
     "box_gate": lambda: None,  # nothing holds pickup — the box is proven
+    "project_options": lambda: (True, "acme: no project option is set in the registry", ""),
     "foreign_proofs": lambda: False,  # a single-repo project: no foreign proof recorded
     "api_budget": _a_budget_with_room,
     "open_proposal": lambda: "",  # no proposal is open; the manifest above is merged

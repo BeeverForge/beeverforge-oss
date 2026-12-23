@@ -484,6 +484,11 @@ class Probes:
     #: one question is how the two drift.
     #: None = an older Probes; the check is skipped rather than invented.
     box_gate: Callable[[], str | None] | None = None
+    #: `(ok, sentence, remedy)` for the project's registry options (#213): where each option in
+    #: effect comes from (the registry key, the deployment environment or the framework default)
+    #: and any key in the entry the model does not know, which `extra="ignore"` drops. None = an
+    #: older Probes or an entry not in the registry; the check is skipped.
+    project_options: Callable[[], tuple[bool, str, str]] | None = None
     #: The port's answer for the API budget this project's reads spend: a
     #: `tracker.base.Budget`, the `NOT_REPORTED` sentinel (the vendor has none), or — when the
     #: vendor has one and the read FAILED — the `BudgetUnreadable` the port raised, carrying the
@@ -735,6 +740,11 @@ def diagnose(probes: Probes) -> Report:
     if probes.repo_path:
         findings.append(_guarded("repo_path", probes.repo_path))
     findings.append(_guarded("manifest", lambda: _manifest(probes)))
+    if probes.project_options:
+        options_finding = _guarded(
+            "project_options", lambda: Finding("project_options", *probes.project_options()))
+        if options_finding.message:
+            findings.append(options_finding)
     stale = _guarded("folder", lambda: _folder(probes)) if probes.checkout else None
     if stale is not None and stale.message:
         findings.append(stale)
@@ -3385,6 +3395,69 @@ def _former_names_probe(project, checkout: pathlib.Path | None) -> list:
     return former_in_use.probe(checkout=checkout, journals=project_log_dir(project))
 
 
+def project_options_line(project) -> tuple[bool, str, str]:
+    """Where each option a project's registry entry sets comes from, and any key the model does
+    not know (#213).
+
+    `Project` and `BoxConfig` ignore unknown keys on purpose, so a mistyped `identity:` or a
+    `box.netwrok:` loads and does nothing; the registry logs it into a file nobody reads. This
+    names every ignored key as a FAIL, and on a known entry says where each option in effect came
+    from — the registry key that sets it, the deployment environment for `box.image`, or the
+    framework default — never the value of an option that could hold a credential."""
+    import os
+
+    from beeverforge.contracts import aliases
+    from beeverforge.registry import ProjectRegistry, unknown_entry_keys
+
+    registry = ProjectRegistry()
+    raw = next((entry for entry in registry.entries_as_written().values()
+                if isinstance(entry, dict) and entry.get("name") == project.name),
+               registry.entries_as_written().get(project.name))
+    if not isinstance(raw, dict):
+        return True, "", ""
+    unknown = unknown_entry_keys(raw)
+    if unknown:
+        return (
+            False,
+            f"{project.name}: the registry entry sets options this build does not know: "
+            f"{', '.join(sorted(unknown))} — they are ignored, so whatever they were meant to "
+            f"configure is not configured",
+            f"rename or remove {', '.join(sorted(unknown))} in {registry.path}; every option the "
+            f"guides name has a verb (`beeverforge project set-...`)",
+        )
+    paths: list[str] = []
+    box = raw.get("box")
+    if isinstance(box, dict):
+        paths.extend(f"box.{key}" for key in sorted(box) if key != "image")
+    for axis in ("tracker", "forge"):
+        ref = raw.get(axis)
+        options = ref.get("options") if isinstance(ref, dict) else None
+        if isinstance(options, dict):
+            paths.extend(f"{axis}.options.{key}" for key in sorted(options))
+    for key in sorted(raw):
+        if key in {"name", "repo_path", "box", "tracker", "forge", "ci", "preview"}:
+            continue
+        if key in aliases.PROJECT_KEYS:
+            continue
+        paths.append(key)
+    parts = ["the registry sets " + ", ".join(paths) if paths else
+             "no project option is set in the registry"]
+    declared_box = raw.get("box") if isinstance(box, dict) else None
+    if isinstance(declared_box, dict) and str(declared_box.get("image") or "").strip():
+        parts.append("box.image comes from the registry (`box.image`)")
+    elif (os.environ.get("BEEVERFORGE_SANDBOX_IMAGE") or "").strip():
+        parts.append("box.image comes from the deployment environment "
+                     "(`BEEVERFORGE_SANDBOX_IMAGE`)")
+    else:
+        from beeverforge.adapters.sandbox.registry import DEFAULT_BOX_IMAGE
+
+        parts.append(f"box.image comes from the framework default (`{DEFAULT_BOX_IMAGE}`)")
+    return (True,
+            f"{project.name}: " + "; ".join(parts)
+            + " — the registry is the file, and an option not named here is the model's default",
+            "")
+
+
 def probes_for(project) -> Probes:
     """The live probes for a registered project. Each one answers narrowly and never raises past
     `_guarded`."""
@@ -4220,6 +4293,7 @@ def probes_for(project) -> Probes:
         harness_on_path=_on_path,
         manifest=lambda: load_manifest(project),
         box_gate=_box_gate,
+        project_options=lambda: project_options_line(project),
         foreign_proofs=_foreign_proofs,
         api_budget=_api_budget_probe,
         open_proposal=_open_proposal,
