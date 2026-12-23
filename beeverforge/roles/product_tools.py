@@ -1747,6 +1747,7 @@ def forget_kept(desk: Desk, entry: str = "", term: str = "") -> Done:
 
 
 def search(desk: Desk, text: str, limit: int = 8) -> str:
+    from beeverforge.product import module as product_module
     from beeverforge.product.index import retrieval
 
     if not str(text).strip():
@@ -1765,8 +1766,11 @@ def search(desk: Desk, text: str, limit: int = 8) -> str:
     # decided it, on the word of a search that never opens a conversation
     note = (f"\n\nNote: {found.degraded}." if found.degraded else "") + (
         "\n\nWhat people said in conversations was not searched: `find` `do: said` does.")
+    # …AND A KNOWLEDGE SOURCE THE DEPLOYMENT SWITCHED ON, which only the classic turn asked
+    beside = product_module.found_by_the_source(desk.module(), str(text), person=desk.person,
+                                                via=desk.via, hits=found.hits)
     return (("\n".join(lines) or "Nothing found in the documents, the requirements and the cards.")
-            + _the_facts_on_record(desk, str(text))) + note
+            + _the_facts_on_record(desk, str(text))) + (f"\n\n{beside}" if beside else "") + note
 
 
 def _the_facts_on_record(desk: Desk, text: str = "") -> str:

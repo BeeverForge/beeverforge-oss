@@ -560,19 +560,42 @@ def _the_knowledge_search(module):
     return module._knowledge_asked
 
 
+def found_by_the_source(module, text: str, *, person: str = "", via: str = "", hits=()) -> str:
+    """What the project's knowledge source holds about `text` (ADR-0052 D15), for one search a
+    session of a role makes: its passages, each under its label, or the one line saying it could
+    not be searched. "", with nothing asked, where no source is switched on for this project.
+    `hits` are what the product's own search just found: never handed twice."""
+    from beeverforge.adapters.knowledge_source import registry
+    from beeverforge.product import knowledge_found
+    from beeverforge.product.model import scrub_credentials
+
+    if not text.strip() or not registry.reads_for(module.project):
+        return ""
+    asked = knowledge_found.ask(
+        text, project=module.project, product=_the_knowledge_product(module),
+        excluding=_read_natively(module),
+        person=_the_person_named(module.project, person, via))
+    found, gaps = asked.found(lambda: _read_natively_this_turn(module, hits))
+    return scrub_credentials("\n\n".join([*found.values(), *gaps]))
+
+
 def _the_knowledge_person(module) -> str:
     """THE PERSON A TURN'S SEARCH NAMES TO THE SERVICE (#916): the speaker, as the deployment's
     identity knows them (`answer`'s `speaker`, the platform's id for the person — never a word of
     the message) — and only when the product's binding asks for it (`product.knowledge.
     names_person`, off unless said, because the subject leaves the deployment). A turn nobody
     identified — the worker's own sweep, a guest of a chat vendor — names none."""
+    return _the_person_named(module.project, getattr(module, "_facts_for", ""),
+                             getattr(module, "_facts_via", ""))
+
+
+def _the_person_named(project, person, via) -> str:
     from beeverforge.adapters.knowledge_source import registry
     from beeverforge.product.speaker import is_guest, is_shell
 
-    who = str(getattr(module, "_facts_for", "") or "").strip()
+    who = str(person or "").strip()
     # A SHELL USER IS A LOGIN ON THE HOST, NOT A SUBJECT: no identity provider knows it
-    if (not who or is_guest(who) or is_shell(getattr(module, "_facts_via", ""))
-            or not registry.names_person(module.project)):
+    if not who or is_guest(who) or is_shell(via or "") or not registry.names_person(project):
         return ""
     return who
 
@@ -594,7 +617,7 @@ def _the_knowledge_found(module) -> tuple[dict[str, str], list[str]]:
     return module._known_before
 
 
-def _read_natively_this_turn(module):
+def _read_natively_this_turn(module, hits=None):
     """What the role reads natively this turn, for the safety net: the context repository, the
     board's cards, the paths and texts of what the product's own search handed, the paths its
     index holds and their texts — asked only for the tails of the addresses weighed — the
@@ -620,7 +643,7 @@ def _read_natively_this_turn(module):
         log.debug("the board could not be read for the knowledge source's safety net",
                   exc_info=True)
         cards = []
-    hits = list(getattr(module, "_found_before_hits", None) or [])
+    hits = list(getattr(module, "_found_before_hits", None) or [] if hits is None else hits)
     return Native(
         repositories=frozenset(place_of(each) for each in repositories if each),
         cards=frozenset(f"{place_of(tracker)}/issues/{str(card.number).lstrip('#')}"
