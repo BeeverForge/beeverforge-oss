@@ -163,12 +163,11 @@ def push_from_the_hosts_own_repository(*, git_dir: Path, branch: str, target: st
     with _the_hosts_own_repository(git_dir=git_dir, branch=branch, run=run, redact=redact,
                                    ambient_env=ambient_env) as (own, env, ref, commit), \
             _received(target) as received:
-        env = _asking_no_helper(target, env, ambient_env)
         # --no-verify beside the hooks override, as main's push had it (#182): a pre-push hook is
         # handed the authenticated URL
-        rc, out = run(gitpin.argv([*_HOOKLESS, "-C", str(own), "push", *_force(ref, lease),
-                                   "--no-verify", *received, "--", target, f"{ref}:{ref}"]),
-                      env=env)
+        rc, out = _reaching(run, gitpin.argv(
+            [*_HOOKLESS, "-C", str(own), "push", *_force(ref, lease), "--no-verify", *received,
+             "--", target, f"{ref}:{ref}"]), env)
         if rc != 0:
             if LEASE_REFUSED in out:
                 raise PushRefused(f"push refused: {redact(out)}", branch=branch)
@@ -201,11 +200,10 @@ def keep_the_remote_tip(*, git_dir: Path, branch: str, target: str, run: Runner,
     with _the_hosts_own_repository(git_dir=git_dir, branch=branch, run=run, redact=redact,
                                    ambient_env=ambient_env) as (own, env, ref, _), \
             gitowner.upload_pack(target) as read, gitowner.receive_pack(target) as received:
-        env = _asking_no_helper(target, env, ambient_env)
         theirs = "refs/beeverforge/remote-tip"
-        rc, out = run(gitpin.argv([*_HOOKLESS, "-c", "core.alternateRefsCommand=true", "-C",
-                                   str(own), "fetch", "-q", "--no-tags", *read, "--", target,
-                                   f"+{ref}:{theirs}"]), timeout=180, env=env)
+        rc, out = _reaching(run, gitpin.argv(
+            [*_HOOKLESS, "-c", "core.alternateRefsCommand=true", "-C", str(own), "fetch", "-q",
+             "--no-tags", *read, "--", target, f"+{ref}:{theirs}"]), env, timeout=180)
         if rc != 0:
             raise RuntimeError(f"could not read {branch!r} on the remote to keep it: "
                                f"{redact(out).strip()[:300]}")
@@ -216,19 +214,20 @@ def keep_the_remote_tip(*, git_dir: Path, branch: str, target: str, run: Runner,
             raise RuntimeError(f"could not read {branch!r} on the remote to keep it: "
                                f"{redact(out).strip()[:300]}")
         kept = f"{branch}-kept-{tip[:12]}"
-        rc, out = run(gitpin.argv([*_HOOKLESS, "-C", str(own), "push", "--no-verify", *received,
-                                   "--", target, f"{tip}:refs/heads/{kept}"]), env=env)
+        rc, out = _reaching(run, gitpin.argv(
+            [*_HOOKLESS, "-C", str(own), "push", "--no-verify", *received, "--", target,
+             f"{tip}:refs/heads/{kept}"]), env)
         if rc != 0:
             raise RuntimeError(f"could not keep {branch!r} on {kept!r}: "
                                f"{redact(out).strip()[:300]}")
         return kept, tip
 
 
-def _asking_no_helper(target: str, env: dict[str, str],
-                      ambient_env: Mapping[str, str] | None) -> dict[str, str]:
-    """The platform's credential is shown to no credential helper (#744). The forge door reads no
-    configuration file one could be in, but a deployment can set one through the environment."""
-    return env if ambient_env is not None else gitcredential.cleared_for(target, env)
+def _reaching(run: Runner, argv: list[str], env: dict[str, str], **how) -> tuple[int, str]:
+    """A call that reaches the remote, the forge's or a person's `origin`, handed its sign-in by its
+    environment (#744)."""
+    argv, env = gitcredential.signed(argv, env, theirs=True)
+    return run(argv, env=env, **how)
 
 
 def _force(ref: str, lease: str | None) -> list[str]:

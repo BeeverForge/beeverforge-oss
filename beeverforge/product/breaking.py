@@ -17,6 +17,7 @@ engine cannot be reached, through its caller's own sentence (#178).
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 
 log = logging.getLogger(__name__)
 
@@ -31,7 +32,8 @@ WAITS = "waits"
 
 
 async def start(project, number: int, *, actor: str, asked_for: bool, conversation: str = "",
-                room: str = "", requester: str = "", language: str = "", client=None) -> str:
+                room: str = "", requester: str = "", language: str = "", client=None,
+                for_the_tech_lead: str = "", build: bool = False) -> str:
     """Start the requirement's breakdown on the worker: `STARTED`, or `RUNNING` when the engine
     refused a second start of it. RAISES when the engine cannot be reached — the caller says that
     nothing was filed, in its own words.
@@ -71,7 +73,8 @@ async def start(project, number: int, *, actor: str, asked_for: bool, conversati
             "ProductBreakdownWorkflow",
             ProductBreakdownInput(project=name, number=number, actor=actor, asked_for=asked_for,
                                   conversation=conversation, room=room, requester=requester,
-                                  language=language or ""),
+                                  language=language or "",
+                                  for_the_tech_lead=for_the_tech_lead, build=bool(build)),
             id=breakdown_workflow_id(name, number), task_queue=TASK_QUEUE)
     except WorkflowAlreadyStartedError:
         log.info("BEEVERFORGE_PRODUCT_BREAKDOWN_RUNNING project=%s req=%s — the conversation "
@@ -150,6 +153,200 @@ def running_now(project, number: int) -> bool:
     from beeverforge.product.door import _run
 
     return bool(_run(running(project, number)))
+
+
+def _a_change_at_work(project, number: int, but: str = "") -> bool:
+    """Whether another change of REQ-`number` is being written now. TWO AT ONCE
+    READ THE SAME BOARD: neither saw the card the other wrote, and one correction said once, in the
+    requirement and to the Tech Lead, was two cards of the same work, both built."""
+    from beeverforge.roles import handing, outbox
+
+    return any(handing.running_now(project, row["id"]) for row in outbox.rows(
+        project, state=outbox.BEGUN) if row.get("kind") == outbox.HANDED and row["id"] != but
+        and not row.get("held_by")
+        and int((row.get("order") or {}).get("requirement") or 0) == number)
+
+
+def wait_behind(project, number: int, row: dict) -> None:
+    """ONE REQUIREMENT, ONE PREPARATION AT A TIME (person.md P3): a hand-over about REQ-`number`'s
+    own breakdown or change, still running, is kept here — never started on the engine, never
+    prepared from nothing beside it — until that one ends (`release_waiting`). The waiting is the
+    engine's, not the role's: durable (`outbox`), and survives a restart."""
+    from beeverforge.roles import outbox
+
+    outbox.begin_anew(project, {**row, "held_by": number, "running": False})
+
+
+def _handed_row(order: dict) -> dict:
+    from beeverforge.roles import outbox
+
+    return {"kind": outbox.HANDED, "id": order["id"], "order": order, "turn": order["turn"],
+           "build": bool(order["build"]), "conversation": order["asked_in"],
+           "room": order["channel"], "actor": order["by"], "language": order["language"]}
+
+
+def _running(project, number: int) -> bool:
+    """False when the engine cannot say: the caller's own door tries anyway, as it always did."""
+    if not number:
+        return False
+    try:
+        return running_now(project, number)
+    except Exception as exc:  # noqa: BLE001 — not known running: treated as not running
+        log.warning("could not ask whether REQ-%s's breakdown runs (%s)", number, exc)
+        return False
+
+
+def hand_over_now_or_wait(project, number: int, order: dict) -> str:
+    """A hand-over started now, through `outbox`'s one door — unless REQ-`number`'s own breakdown
+    is running, or another change of it, when it is `wait_behind` instead. `outbox.BEGUN`, or
+    whatever else `outbox.start` answers; `"waits"` when it was kept."""
+    from beeverforge.roles import outbox
+
+    row = _handed_row(order)
+    if _running(project, number):
+        wait_behind(project, number, row)
+        return "waits"
+    try:
+        behind_a_change = bool(number) and _a_change_at_work(project, number)
+    except Exception as exc:  # noqa: BLE001 — not known: the start itself says what is wrong
+        log.warning("could not ask whether a change of REQ-%s is written now (%s)", number, exc)
+        behind_a_change = False
+    if behind_a_change:         # …its own word says whether it is built, never the breakdown's
+        wait_behind(project, number, {**row, "own_word": True})
+        return "waits"
+    return outbox.start(project, row)
+
+
+def decision_message_if_held(desk, number: int, said_so: str) -> str:
+    """"" unless REQ-`number`'s own breakdown is running (person.md R1): a decision then reaches
+    the same door and the same treatment a hand-over does — carried, never read here, kept
+    (`wait_behind`) and applied once that breakdown ends, said plainly instead of "its cards:
+    none"."""
+    from beeverforge.roles import handing, who_writes_cards
+
+    if not (who_writes_cards.the_tech_lead(desk.project) and _running(desk.project, number)):
+        return ""
+    order = {"said": said_so, "found": "", "fault": False, "requirement": number, "card": "",
+             "started": False, "build": False, "linked": "", "by": desk.person,
+             "asked_in": desk.conversation, "turn": desk.turn, "language": desk.language or "",
+             "channel": desk.conversation, "id": handing.order_id(), "actor": desk.person}
+    wait_behind(desk.project, number, _handed_row(order))
+    return (f"REQ-{number:04d}'s work is being prepared now: this change is applied when it "
+            "ends.")
+
+
+def prepared_message(number: int, running: bool, build: bool) -> str:
+    """What `prepare_the_work` answers (person.md P4): already running, no second one started, and
+    what was asked about queuing it was not recorded there — or begun now, and told it as what the
+    outbox record says will happen: queued once it is ready, or waiting for a person to say so,
+    never a promise the engine does not keep."""
+    if running:
+        held = " What was just asked about queuing it was not recorded." if build else ""
+        return (f"REQ-{number:04d}'s work is being prepared already: no second one was "
+                f"started.{held}")
+    queued = "it will be queued" if build else "nothing starts until they say so"
+    return (f"The Tech Lead prepares REQ-{number:04d}'s work now, in the background. It takes "
+            f"minutes; the person is told here when it ends, and {queued}.")
+
+
+def with_its_build(project, row: dict) -> dict:
+    """A row kept behind a breakdown (`wait_behind`), as it is started once that ended: queued when
+    ready if its own order said so, or the requirement's did (person.md U1). The requirement's
+    word is not taken from work that was taken back, for a card that is there already (it keeps
+    its place), nor for somebody who may not queue. Any other row, as it is."""
+    from beeverforge.product.module import may_act
+    from beeverforge.roles import outbox
+
+    if not row.get("held_by"):
+        return row
+    if row.get("own_word"):
+        return {**row, "held_by": 0}
+    its = outbox.get(project, outbox.breakdown_id(project, int(row["held_by"]))) or {}
+    order = row.get("order") or {}
+    build = bool(row.get("build") or (
+        its.get("build") and its.get("state") != outbox.LET_GO and not order.get("card")
+        and may_act(project, str(row.get("actor") or ""))))
+    return {**row, "held_by": 0, "build": build, "order": {**order, "build": build}}
+
+
+def release_waiting(project, number: int, ending: bool = False, but: str = "") -> list[str]:
+    """What is kept behind REQ-`number`'s breakdown or change (`wait_behind`): THE FIRST OF IT is
+    started, now that nothing else of the requirement is being written; the next when that one
+    ends. It then reads what was filed before it and changes it, through the one door every
+    hand-over goes through. `ending`: called by the breakdown's own last round, and `but`: by the
+    hand-over that ends, whose execution the engine still lists as running. Started as
+    `with_its_build` says (person.md U1)."""
+    from beeverforge.roles import outbox
+
+    try:
+        if not ending and running_now(project, number) or _a_change_at_work(project, number, but):
+            return []
+    except Exception as exc:  # noqa: BLE001 — tried again next round
+        log.warning("could not ask what of REQ-%s is being written (%s)", number, exc)
+        return []
+    held = sorted((row for row in outbox.rows(project, state=outbox.BEGUN)
+                   if row.get("held_by") == number), key=lambda row: float(row.get("since") or 0))
+    return [row["id"] for row in held[:1]
+            if outbox.start(project, with_its_build(project, row)) == outbox.BEGUN]
+
+
+def on_its_way(project, ref: str, number: int | None, turn: str) -> str:
+    """"" or the section that says a change was asked for that may touch card `ref` and has not
+    ended: one handed over on the card itself, or on REQ-`number`, which it is of. Somebody who
+    asked while the Tech Lead wrote a change another person had asked for was told that it "never
+    reached" the card, fifteen seconds before it was on it. WHAT THE CHANGE IS is not said: it was
+    told in somebody's conversation, and this reader may not be in it. NEVER THAT IT IS NOT WRITTEN
+    YET: an order ends only once it was told. One that is on this card already (`written`) is not
+    on its way to it: told as "another change", it was the one the reader was looking at. And never
+    the order that `turn` itself writes or tells: it knows what became of that one."""
+    from beeverforge.roles import outbox
+
+    try:
+        begun = outbox.rows(project, state=outbox.BEGUN)
+    except Exception as exc:  # noqa: BLE001 — said, and the card is read all the same
+        log.warning("whether a change of #%s is on its way could not be read (%s)", ref, exc)
+        return ("\n\n## A change on its way\n\nWhether one was asked for and has not ended could "
+                "not be read just now.")
+    now = [row for row in begun
+           if (order := row.get("order")) and row["id"] not in turn
+           and ref not in (row.get("written") or ()) and (
+               str(order.get("card") or "") == ref or (number and not order.get("card") and int(
+                   order.get("requirement") or 0) == number))]
+    if not now:
+        return ""
+    since = datetime.fromtimestamp(min(float(row.get("since") or 0) for row in now), UTC)
+    return (f"\n\n## A change on its way\n\n{len(now)} asked for since {since:%Y-%m-%d %H:%M} UTC, "
+            f"on it or on its requirement, and not told as finished: the Tech Lead was handed it, "
+            f"and the text above may have it already, or not yet.")
+
+
+def held_note(project, number: int) -> str:
+    """"" unless something still waits behind REQ-`number`'s own breakdown (`wait_behind`) as it
+    ends: a sentence added to what that end is told (person.md U2), so the telling never names the
+    first card alone — a change already accepted, with no card of its own yet, read here as what it
+    is, never asked about again as though it had not been, and never read from what the person
+    said."""
+    from beeverforge.roles import outbox
+
+    held = [row for row in outbox.rows(project, state=outbox.BEGUN)
+            if row.get("held_by") == number]
+    if not held:
+        return ""
+    one = len(held) == 1
+    return (f" {len(held)} more change{' to it was' if one else 's to it were'} accepted while it "
+            f"was being prepared, and {'goes' if one else 'go'} to the Tech Lead next: no yes is "
+            f"needed for {'it' if one else 'them'}.")
+
+
+def holds(project, row: dict) -> bool:
+    """Whether an outbox row is kept behind work of its requirement that still runs
+    (`wait_behind`), or that the engine cannot say of: the hourly round never starts it beside."""
+    try:
+        return bool(row.get("held_by")) and (running_now(project, int(row["held_by"]))
+                                             or _a_change_at_work(project, int(row["held_by"])))
+    except Exception as exc:  # noqa: BLE001 — asked again next round
+        log.warning("could not ask whether REQ-%s's breakdown runs (%s)", row["held_by"], exc)
+        return True
 
 
 #: The breakdowns running now, as the engine's visibility lists them: ONE query for the product,

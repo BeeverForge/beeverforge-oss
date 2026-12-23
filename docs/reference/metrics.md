@@ -63,8 +63,9 @@ any other kind of row is not forwarded at all. The local store, the panel and th
 readers are untouched: they still hold and show `title` and `why`.
 
 The forwarded `job` row carries `project`, `ticket`, `ts`, `kind`, `state`, `wall_s`,
-`total_cost_usd`, `knowledge` and the seven numbers above (`queue_position` is omitted from the
-payload when it could not be read). The forwarded `card_transition` row carries `project`,
+`total_cost_usd`, `knowledge`, `ending` (on an ending row only) and the seven numbers above. A
+number the row holds no value for is left out of the payload: an ending row has none of them, and
+`queue_position` is absent when it could not be read. The forwarded `card_transition` row carries `project`,
 `ticket`, `ts`, `kind`, `event`, `before`, `after` and `effects`. The job's `title`, the card
 record's `why`, the actor `by`, the effect outcome rows and the card's free-form `facts` (which
 include the ticket's title) are never forwarded; neither is `pr_url`.

@@ -76,12 +76,11 @@ def rebase_in_the_hosts_own_repository(*, git_dir: Path, branch: str, base: str,
     through either door, and commits as the factory's bot (#276)."""
     with _the_hosts_own_repository(git_dir=git_dir, branch=branch, run=run, redact=redact,
                                    ambient_env=ambient_env) as (own, env, _, commit):
-        env = _reaching(target, env, git_dir=git_dir, ambient_env=ambient_env)
-        _fetch(own, target, f"+refs/heads/{base}:{_BASE}", run=run, redact=redact, env=env,
+        address, env = _reaching(target, env, git_dir=git_dir)
+        _fetch(own, address, f"+refs/heads/{base}:{_BASE}", run=run, redact=redact, env=env,
                what=f"fetching {base!r} to rebase onto it failed")
         scratch = own.parent
-        mine = _reaching(target, _as_the_bot(_own_configuration_only(scratch)), git_dir=git_dir,
-                         ambient_env=ambient_env)
+        _, mine = _reaching(target, _as_the_bot(_own_configuration_only(scratch)), git_dir=git_dir)
 
         def git(where: Path, *args: str, **more: str) -> tuple[int, str]:
             return run(["git", *_HOOKLESS, "-C", str(where), *args], timeout=180,
@@ -148,9 +147,8 @@ def bring_a_branch_in(branch: str, *, git_dir: Path, have: Iterable[str], target
             f"{exc} — check that the host's temporary directory is writable and has space") from exc
     try:
         own = scratch / "repo.git"
-        env = _reaching(target, (dict(ambient_env) if ambient_env is not None
-                                 else _own_configuration_only(scratch)),
-                        git_dir=git_dir, ambient_env=ambient_env)
+        address, env = _reaching(target, (dict(ambient_env) if ambient_env is not None
+                                          else _own_configuration_only(scratch)), git_dir=git_dir)
         # refs as files whatever the configuration prefers: they are written and read as data below
         rc, out = run(gitpin.argv([*_HOOKLESS, "init", "--bare", "-q", str(own)]),
                       env={**env, "GIT_DEFAULT_REF_FORMAT": "files"})
@@ -169,7 +167,7 @@ def bring_a_branch_in(branch: str, *, git_dir: Path, have: Iterable[str], target
                 *_HOOKLESS, "-c", "gc.auto=0", "-c", "maintenance.auto=false",
                 # one pack, never loose files: a directory made for one is this process's alone
                 "-c", "fetch.unpackLimit=1", "-c", "core.alternateRefsCommand=true",
-                "-C", str(own), "fetch", "-q", "--no-tags", *served, "--", target,
+                "-C", str(own), "fetch", "-q", "--no-tags", *served, "--", address,
                 f"+refs/heads/{branch}:{_BASE}"]), timeout=180,
                 env={**env, "GIT_OBJECT_DIRECTORY": str(git_dir / "objects")})
         if rc != 0:
@@ -229,25 +227,26 @@ def said_of_the_rebase() -> Iterator[None]:
         raise RuntimeError(f"rebase failed:{said[len(pushed):]}") from exc
 
 
-def _reaching(target: str, env: Mapping[str, str], *, git_dir: Path,
-              ambient_env: Mapping[str, str] | None) -> dict[str, str]:
-    """`env`, for a git command that may ask `target` for something, through the push's door.
+def _reaching(target: str, env: Mapping[str, str], *,
+              git_dir: Path) -> tuple[str, dict[str, str]]:
+    """`(target as git is handed it, env)`, for a git command that may ask `target` for something.
 
-    The platform's credential is asked of no helper (#744). And when the job's repository is a
-    PARTIAL clone (a person's `git clone --filter`, known by the `.promisor` file beside its pack),
-    git is told where to ask for what that clone left out. The forge sends a changed file as a
-    difference from the version the clone's commits name, and a partial clone may never have
-    received that version: the fetch then ended in "unresolved deltas left after unpacking" (git
-    2.50.1), and the replay needs it to merge the two sides.
+    Git is handed its sign-in by the environment (#744, `gitcredential.signed`). And when the job's
+    repository is a PARTIAL clone (a person's `git clone --filter`, known by the `.promisor` file
+    beside its pack), git is told where to ask for what that clone left out. The forge sends a
+    changed file as a difference from the version the clone's commits name, and a partial clone may
+    never have received that version: the fetch then ended in "unresolved deltas left after
+    unpacking" (git 2.50.1), and the replay needs it to merge the two sides.
 
-    NAMED IN THE ENVIRONMENT, NEVER IN A FILE. `target` carries the forge's token, and a job on the
-    worktree box runs as the worker's user: written to the host's repository's `config`, the token
-    was there for it to read for as long as the rebase took (review of #1361)."""
-    given = dict(env) if ambient_env is not None else gitcredential.cleared_for(target, env)
+    NAMED IN THE ENVIRONMENT, NEVER IN A FILE: a job on the worktree box runs as the worker's user,
+    and could read what the host's repository's `config` holds for as long as the rebase took
+    (review of #1361)."""
+    (address,), signed = gitcredential.signed([target], env, theirs=True)
+    given = signed or {}
     if any((git_dir / "objects" / "pack").glob("*.promisor")):
-        for key, value in (("url", target), ("promisor", "true")):
+        for key, value in (("url", address), ("promisor", "true")):
             given.update(gitcredential.appended(given, f"remote.forge.{key}", value))
-    return given
+    return address, given
 
 
 def _fetch(own: Path, target: str, refspec: str, *, run: Runner, redact: Callable[[str], str],

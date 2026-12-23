@@ -16,6 +16,9 @@ and each is told:
     its files              each one's claim dropped, and a file no other conversation holds
                            erased, bytes and all (`attachments.forget_conversation`)
     its plan               the requirement titles the role laid out in it (`plans`, #485)
+    its session            the role's home for it (the harness's own transcript, the last message
+                           it was told, what its tools did), its ground and its proposals
+                           (`roles.places.forget`)
 
 WHAT THE CONVERSATION ALREADY BECAME STAYS: a requirement it drafted, a decision it recorded, a
 fact it taught, a card it opened, a summary filed into the context repository — those are the
@@ -146,6 +149,7 @@ def delete(project, *, conversation: str) -> Deleted:
     from beeverforge.product.index.retrieval import forget_conversation as forget_searches
     from beeverforge.product.index.store import Index
     from beeverforge.product.key import product_key
+    from beeverforge.roles import places
 
     key = product_key(project)
     lines, complete = transcript.erase(project, thread=conversation)
@@ -176,6 +180,13 @@ def delete(project, *, conversation: str) -> Deleted:
 
     planned = forget_plan(project, conversation)
     dropped = _drop_what_waits(project, conversation)
+    # THE SESSION THE ROLE HELD FOR IT: its transcript, its last message, its proposals. Left, the
+    # next message under the same key went on with everything the person was told was erased.
+    session_failed = None
+    try:
+        places.forget(project, conversation)
+    except Exception as exc:  # noqa: BLE001 - raised below, after the other erasures
+        session_failed = exc
     if is_private(conversation):
         owner = owner_of(conversation)
         names = titles(key, owner)
@@ -190,20 +201,23 @@ def delete(project, *, conversation: str) -> Deleted:
                 memories, complete)
     if memory_failed is not None:
         raise memory_failed
+    if session_failed is not None:
+        raise session_failed
     return Deleted(lines=lines, remembered=remembered, indexed=indexed, searches=searches,
                    complete=complete, memories=memories)
 
 
 def _drop_what_waits(project, conversation: str) -> int:
     """A proposal staged in a conversation that is gone has nobody to answer it: dropped from this
-    process's staging, never recorded. How many — the durable row is left to expire on its own
-    clock (`staging.PROPOSAL_TTL_SECONDS`), and a click on it finds the conversation deleted."""
+    process's staging, and its rows closed in the store so nobody writes to it again
+    (`staging.forget_conversation`). How many."""
     from beeverforge.product import staging
 
     dropped = 0
     try:
         if staging.forget(conversation) is not None:
             dropped += 1
+        dropped += staging.forget_conversation(project, conversation)
     except Exception as exc:  # noqa: BLE001 — the deletion stands; the log says what stayed
         log.warning("BEEVERFORGE_PRODUCT_STAGING_NOT_DROPPED product=%s conversation=%s (%s)",
                     getattr(project, "name", "?"), conversation, exc)
@@ -238,6 +252,7 @@ def share(project, *, conversation: str, name: str, by: str) -> Shared:
     from beeverforge.product.index.retrieval import forget_conversation as forget_searches
     from beeverforge.product.index.store import Index
     from beeverforge.product.key import product_key
+    from beeverforge.roles import places
 
     key = product_key(project)
     item = shared.create(key, name=name, by=by, from_private=True)
@@ -273,6 +288,8 @@ def share(project, *, conversation: str, name: str, by: str) -> Shared:
                           index_dir=project_memory_dir(project))
         Index(key).forget_conversation(conversation, wait=WAIT_SECONDS)
         forget_searches(key, conversation)
+        places.forget(project, conversation)    # the private session: it held every word of it
+        _drop_what_waits(project, conversation)  # what ended in it is told nowhere
         owner = owner_of(conversation)
         names = titles(key, owner)
         if names.pop(session_of(conversation), None) is not None:

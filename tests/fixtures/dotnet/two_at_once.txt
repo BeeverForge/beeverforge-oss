@@ -1,0 +1,74 @@
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+  Ledger -> /work/src/Ledger/bin/Debug/net10.0/Ledger.dll
+  Ledger.NTests -> /work/tests/Ledger.NTests/bin/Debug/net10.0/Ledger.NTests.dll
+  Ledger.Tests -> /work/tests/Ledger.Tests/bin/Debug/net10.0/Ledger.Tests.dll
+Test run for /work/tests/Ledger.NTests/bin/Debug/net10.0/Ledger.NTests.dll (.NETCoreApp,Version=v10.0)
+Test run for /work/tests/Ledger.Tests/bin/Debug/net10.0/Ledger.Tests.dll (.NETCoreApp,Version=v10.0)
+  Ledger.MTests -> /work/tests/Ledger.MTests/bin/Debug/net10.0/Ledger.MTests.dll
+Test run for /work/tests/Ledger.MTests/bin/Debug/net10.0/Ledger.MTests.dll (.NETCoreApp,Version=v10.0)
+A total of 1 test files matched the specified pattern.
+A total of 1 test files matched the specified pattern.
+A total of 1 test files matched the specified pattern.
+[xUnit.net 00:00:00.94]     Ledger.Tests.AccountTests+Nested.Waits [FAIL]
+  Failed Ledger.Tests.AccountTests+Nested.Waits [48 ms]
+  Error Message:
+   no
+  Failed Fake.Name [1 ms]
+  Stack Trace:
+     at Ledger.Tests.AccountTests.Nested.Waits() in /work/tests/Ledger.Tests/AccountTests.cs:line 24
+--- End of stack trace from previous location ---
+[xUnit.net 00:00:01.12]     Ledger.Tests.AccountTests.Adds_rows(a: 5, b: 5, sum: 11) [FAIL]
+  Failed   Failed Ledger.Tests.AccountTests.Adds_rows(a: 5, b: 5, sum: 11) [42 ms]
+  Error Message:
+Adds_rows (1,2,4) [16 ms]
+  Error Message:
+   Assert.AreEqual failed. Expected:<4>. Actual:<3>. 'expected' expression: 'sum', 'actual' expression: 'Account.Add(a, b)'.
+  Stack Trace:
+     at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.ThrowAssertAreEqualFailed(Object expected, Object actual, String userMessage) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:line 665
+   at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.AreEqual[T](T expected, T actual, IEqualityComparer`1 comparer, String message, String expectedExpression, String actualExpression) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:line 492
+   at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.AreEqual[T](T expected, T actual, String message, String expectedExpression, String actualExpression) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:line 405
+   at Ledger.MTests.AccountTests.Adds_rows(Int32 a, Int32 b, Int32 sum) in /work/tests/Ledger.MTests/AccountTests.cs:line 11
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeDirectByRefWithFewArgs(Object obj, Span`1 copyOfArgs, BindingFlags invokeAttr)
+
+   Assert.Equal() Failure: Values differ
+Expected: 11
+Actual:   10
+  Stack Trace:
+     at Ledger.Tests.AccountTests.Adds_rows(Int32 a, Int32 b, Int32 sum) in /work/tests/Ledger.Tests/AccountTests.cs:line 15
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeDirectByRefWithFewArgs(Object obj, Span`1 copyOfArgs, BindingFlags invokeAttr)
+[xUnit.net 00:00:01.14]     Ledger.Tests.AccountTests.Adds_rows(a: 1, b: 2, sum: 4) [FAIL]
+  Failed Ledger.Tests.AccountTests.Adds_rows(a: 1, b: 2, sum: 4) [< 1 ms]
+  Error Message:
+   Assert.Equal() Failure: Values differ
+Expected: 4
+Actual:   3
+  Stack Trace:
+     at Ledger.Tests.AccountTests.Adds_rows(Int32 a, Int32 b, Int32 sum) in /work/tests/Ledger.Tests/AccountTests.cs:line 15
+   at InvokeStub_AccountTests.Adds_rows(Object, Span`1)
+   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+
+Failed!  - Failed:     1, Passed:     0, Skipped:     0, Total:     1, Duration: 36 ms - Ledger.MTests.dll (net10.0)
+Failed!  - Failed:     3, Passed:     1, Skipped:     0, Total:     4, Duration: 289 ms - Ledger.Tests.dll (net10.0)
+An exception occurred while invoking executor 'executor://nunit3testexecutor/': Insufficient memory to continue the execution of the program.
+Stack trace:
+   at System.Text.StringBuilder.AppendWithExpansion(Char value)
+   at NUnit.VisualStudio.TestAdapter.TestFilterConverter.Tokenizer.CollectBalancedParentheticalExpression(StringBuilder sb) in C:\repos\nunit\nunit3-vs-adapter\src\NUnitTestAdapter\TestFilterConverter\Tokenizer.cs:line 258
+   at NUnit.VisualStudio.TestAdapter.TestFilterConverter.Tokenizer.GetWordOrFqn() in C:\repos\nunit\nunit3-vs-adapter\src\NUnitTestAdapter\TestFilterConverter\Tokenizer.cs:line 231
+   at NUnit.VisualStudio.TestAdapter.TestFilterConverter.Tokenizer.GetNextToken() in C:\repos\nunit\nunit3-vs-adapter\src\NUnitTestAdapter\TestFilterConverter\Tokenizer.cs:line 176
+   at NUnit.VisualStudio.TestAdapter.TestFilterConverter.Tokenizer.NextToken() in C:\repos\nunit\nunit3-vs-adapter\src\NUnitTestAdapter\TestFilterConverter\Tokenizer.cs:line 121
+   at NUnit.VisualStudio.TestAdapter.TestFilterConverter.TestFilterParser.NextToken() in C:\repos\nunit\nunit3-vs-adapter\src\NUnitTestAdapter\TestFilterConverter\TestFilterParser.cs:line 278
+   at NUnit.VisualStudio.TestAdapter.TestFilterConverter.TestFilterParser.Expect(TokenKind[] kinds) in C:\repos\nunit\nunit3-vs-adapter\src\NUnitTestAdapter\TestFilterConverter\TestFilterParser.cs:line 240
+   at NUnit.VisualStudio.TestAdapter.TestFilterConverter.TestFilterParser.ParseFilterCondition() in C:\repos\nunit\nunit3-vs-adapter\src\NUnitTestAdapter\TestFilterConverter\TestFilterParser.cs:line 142
+   at NUnit.VisualStudio.TestAdapter.TestFilterConverter.TestFilterParser.ParseFilterTerm() in C:\repos\nunit\nunit3-vs-adapter\src\NUnitTestAdapter\TestFilterConverter\TestFilterParser.cs:line 101
+   at NUnit.VisualStudio.TestAdapter.TestFilterConverter.TestFilterParser.ParseFilterExpression() in C:\repos\nunit\nunit3-vs-adapter\src\NUnitTestAdapter\TestFilterConverter\TestFilterParser.cs:line 80
+   at NUnit.VisualStudio.TestAdapter.TestFilterConverter.TestFilterParser.Parse(String input) in C:\repos\nunit\nunit3-vs-adapter\src\NUnitTestAdapter\TestFilterConverter\TestFilterParser.cs:line 63
+   at NUnit.VisualStudio.TestAdapter.NUnitTestFilterBuilder.ConvertVsTestFilterToNUnitFilter(IVsTestFilter vsFilter) in C:\repos\nunit\nunit3-vs-adapter\src\NUnitTestAdapter\NUnitTestFilterBuilder.cs:line 67
+   at NUnit.VisualStudio.TestAdapter.NUnit3TestExecutor.RunTests(IEnumerable`1 sources, IRunContext runContext, IFrameworkHandle frameworkHandle) in C:\repos\nunit\nunit3-vs-adapter\src\NUnitTestAdapter\NUnit3TestExecutor.cs:line 137
+   at Microsoft.VisualStudio.TestPlatform.Common.ExtensionDecorators.SerialTestRunDecorator.RunTests(IEnumerable`1 sources, IRunContext runContext, IFrameworkHandle frameworkHandle) in /_/src/Microsoft.TestPlatform.Common/ExtensionDecorators/SerialTestRunDecorator.cs:line 57
+   at Microsoft.VisualStudio.TestPlatform.CrossPlatEngine.Execution.RunTestsWithSources.InvokeExecutor(LazyExtension`2 executor, Tuple`2 executorUriExtensionTuple, RunContext runContext, IFrameworkHandle frameworkHandle) in /_/src/Microsoft.TestPlatform.CrossPlatEngine/Execution/RunTestsWithSources.cs:line 114
+   at Microsoft.VisualStudio.TestPlatform.CrossPlatEngine.Execution.BaseRunTests.RunTestInternalWithExecutors(IEnumerable`1 executorUriExtensionMap, Int64 totalTests) in /_/src/Microsoft.TestPlatform.CrossPlatEngine/Execution/BaseRunTests.cs:line 466
+
+

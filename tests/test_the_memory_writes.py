@@ -1164,7 +1164,7 @@ class _Writes:
 
         def write(*_a, **_k):
             self.called.append(name)
-            done = SimpleNamespace(ok=True, existed=False, ref="#1", url="", detail="",
+            done = SimpleNamespace(ok=True, existed=False, ref="#1", url="", detail="", also="",
                                    number=7, merged=False, just_asked=False,
                                    nothing_to_build=False)
             return [done] if name in ("promote", "reorder") else done
@@ -1174,7 +1174,7 @@ class _Writes:
 
 #: What each confirmation writes, by the kind staged — every kind the executor knows.
 WRITES = {"queue": "promote", "defect": "file_defect", "ticket": "file_ticket",
-          "reorder": "reorder", "accept": "accept", "drop": "drop",
+          "reorder": "reorder", "accept": "accept", "drop": "drop", "supersede": "supersede",
           "decision": "record_decision", "close": "close_card", "align": "align_card",
           "correct": "correct_card", "fact": "note_fact", "draft": "propose",
           # #448: another pass, the card's bar corrected with it
@@ -1199,7 +1199,9 @@ WRITES = {"queue": "promote", "defect": "file_defect", "ticket": "file_ticket",
           # several proposals under one yes: what a card waits for and the queue, in the order shown
           "together": "correct_split",
           # a run of the project's checks, for the evidence of a card's tests
-          "tests": "test_evidence.start"}
+          "tests": "test_evidence.start",
+          # #1276: an act only a session stages, here the agreement to a requirement by its number
+          "session": "accept"}
 
 
 def _entry(kind: str) -> dict:
@@ -1214,6 +1216,8 @@ def _entry(kind: str) -> dict:
                                           "reason": ""}]} if kind == "batch" else {}),
             **({"parts": [{"kind": "waits", "number": "1", "depends_on": [], "reason": ""},
                           {"kind": "queue", "numbers": ["1"]}]} if kind == "together" else {}),
+            **({"act": "agree"} if kind == "session" else {}),
+            **({"in_favour_of": 2} if kind == "supersede" else {}),
             # the manual-verify question is its requester's alone (#1085): the walk's yes is theirs
             **({"requester": "helena"} if kind == "manual_verify" else {})}
 
@@ -1256,7 +1260,8 @@ def test_every_confirmation_writes_when_it_is_confirmed(kind, monkeypatch):
     confirm_module.confirm(project, key="walk", entry=entry, module=module, user="helena")
 
     # a read is no write waiting: a decision first reads which open questions it answers (2026-12-13)
-    wrote = [verb for verb in module.called if verb != "context"]
+    # …and a session's act asks once more who may, before its first write (#1276)
+    wrote = [verb for verb in module.called if verb not in ("context", "acceptance_refused")]
     assert wrote and wrote[0] == WRITES[kind], module.called
 
 

@@ -34,6 +34,8 @@ def hands_back[F: Callable](method: F) -> F:
         result = method(self, *args, **kwargs)
         if result is not None and hasattr(result, "handed_back"):
             result.handed_back = list(self._handed_back)
+            if result.handed_back and result.handed_back[-1].state == result.state:
+                result.handed_back[-1].stop = getattr(result, "stop", None)
         return result
 
     return handing_back  # type: ignore[return-value]

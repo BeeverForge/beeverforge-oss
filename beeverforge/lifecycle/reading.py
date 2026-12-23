@@ -250,6 +250,27 @@ def held_by_its_deploy(history) -> bool:
             and _settled(after[0], "parked", "on_hold"))
 
 
+def its_own_park(history):
+    """The card's park that is the watch's OWN telling of why it is held (`lead`, written by
+    `settle_ticket` when a session has the stop before any person): the latest one, when the watch
+    parked the card more than once, else the first. A later park with no `lead` is a hand-over's own
+    bookkeeping (`handed_over._its_deploy`), never a fresh occurrence — so giving the stop up again
+    does not make it a new one (#1294)."""
+    parks = [row for row in getattr(history, "rows", ()) or ()
+             if str(getattr(row, "event", "") or "") == "parked"]
+    return next((row for row in reversed(parks) if (getattr(row, "facts", None) or {}).get("lead")),
+                parks[0])
+
+
+def with_the_tech_lead(history) -> bool:
+    """Whether the card's last park is the Tech Lead's session's before any person's (the `lead` of
+    `settle_ticket`): nobody was told of it, and the card did not go to a person's column."""
+    for row in reversed(tuple(getattr(history, "rows", ()) or ())):
+        if str(getattr(row, "event", "") or "") == "parked":
+            return bool((getattr(row, "facts", None) or {}).get("lead"))
+    return False
+
+
 def deploy_evidence(history) -> dict:
     """What the card's record says of the deploy that did not go green — the failing stage, the run
     and the telling lines of its log (`facts["deploy"]` of the watch's park) — as the latest row

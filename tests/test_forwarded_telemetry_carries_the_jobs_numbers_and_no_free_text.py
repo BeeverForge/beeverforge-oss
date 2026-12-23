@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import json
+from types import SimpleNamespace
 
 from beeverforge.api.metrics_view import dashboard
 from beeverforge.lifecycle import record
@@ -232,7 +233,7 @@ class _Starter:
         self.params.append(params)
 
 
-def _poller_start(monkeypatch, tmp_path, issues: list[str], *, busy=(), unread=()):
+def _poller_start(monkeypatch, tmp_path, issues: list[str], *, busy=(), unread=(), column=None):
     from beeverforge.contracts.project import Project, ProviderRef
     from beeverforge.registry import ProjectRegistry
     from beeverforge.runtime import job_branch
@@ -255,6 +256,9 @@ def _poller_start(monkeypatch, tmp_path, issues: list[str], *, busy=(), unread=(
         return ""
 
     monkeypatch.setattr(job_branch, "for_a_new_job", for_a_new_job)
+    waiting = list(issues if column is None else column)
+    monkeypatch.setattr("beeverforge.adapters.board.build_board", lambda *_a, **_kw: SimpleNamespace(
+        items_in_status=lambda _status: waiting))
     asyncio.run(act.start_jobs(StartJobsInput(project="p", issues=issues, sandbox="worktree")))
     return engine.params
 
@@ -358,3 +362,51 @@ def test_both_pickup_doors_stamp_the_queue_position():
         for call in calls:
             assert "queue_position" in _keywords(call), (
                 f"{path}::{function} starts a job without the pickup position")
+
+
+def test_a_card_the_pre_flight_left_out_still_holds_its_place(tmp_path, monkeypatch):
+    params = _poller_start(monkeypatch, tmp_path, ["2"], column=["9", "1", "2"])
+
+    assert [(p.issue, p.queue_position) for p in params] == [("2", 3)]
+
+
+def test_a_column_that_cannot_be_read_leaves_the_position_absent(tmp_path, monkeypatch):
+    params = _poller_start(monkeypatch, tmp_path, ["2"], column=[])
+
+    assert [(p.issue, p.queue_position) for p in params] == [("2", None)]
+
+
+def test_a_forwarded_ending_row_says_so_and_carries_no_null_count(tmp_path, monkeypatch):
+    sink = _sink(tmp_path, monkeypatch)
+    job_record.record_job_ending(project="acme", issue="7", state="merged")
+
+    (sent,) = forwarding.forward_rows(sink.scan())
+
+    assert sent["ending"] is True and sent["state"] == "merged"
+    assert not forwarding._ABSENT_WHEN_UNSET & set(sent), sent
+
+
+def test_the_attended_poll_records_each_cards_place_in_the_column(monkeypatch):
+    for call in _calls_in("beeverforge/cli.py", "poll", "_drive_one"):
+        assert "queue_position" in _keywords(call)
+    (call,) = _calls_in("beeverforge/cli.py", "_drive_one", "record_job")
+    assert "queue_position" in _keywords(call)
+
+
+def test_the_row_takes_the_lane_and_the_budget_of_a_registered_project(tmp_path, monkeypatch):
+    from beeverforge.contracts.project import Project, ProviderRef
+    from beeverforge.registry import ProjectRegistry
+
+    sink = _sink(tmp_path, monkeypatch)
+    repo = tmp_path / "repo"
+    (repo / ".beeverforge").mkdir(parents=True)
+    (repo / ".beeverforge" / "project.yaml").write_text("effort_budget_turns: 250\n")
+    monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(tmp_path / "registry.yaml"))
+    ProjectRegistry().add(Project(
+        name="acme", repo_path=str(repo), lane=3,
+        tracker=ProviderRef(kind="local", repo="acme", options={})))
+
+    job_record.record_job(project="acme", issue="7", ts=TS, state="merged", spent_turns=10)
+
+    (job,) = sink.records_of_kind("acme", "job")
+    assert job["lanes"] == 3 and job["effort_budget_turns"] == 250

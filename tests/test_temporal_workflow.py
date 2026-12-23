@@ -151,7 +151,7 @@ async def failed_then_ok(inp: RunJobInput) -> RunResult:
     # A box crash arrives as a RETURNED FAILED result (the entrypoint always emits a contract
     # result). It must PARK like any impediment — not complete-and-free the floor.
     _FAILED_CALLS.append(inp.issue)
-    if len(_FAILED_CALLS) == 1:
+    if len(_FAILED_CALLS) <= 2:     # the run, and the one more the factory makes by itself
         return RunResult(ticket_id=inp.issue, state=JobState.FAILED,
                          note="box failed: prepare crashed")
     return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN)
@@ -1193,13 +1193,17 @@ async def test_failed_result_parks_instead_of_freeing_the_floor(env: WorkflowEnv
     )
     async with worker:
         h = await _start(env.client, JobParams(project="p", issue="9", sandbox="fargate"))
-        await _wait_parked(h)  # FAILED → parked as an impediment, floor held
+        await _wait_parked(h)  # FAILED → parked, for the factory to run it once more (ADR-0065)
         act = await h.query(JobWorkflow.awaiting_action)
-        assert act and act["kind"] == "impediment"
+        assert act and act["kind"] == "self_healing" and act["acting"]["who"] == "factory"
+        await env.sleep(timedelta(minutes=12))
+        await _wait_parked(h)  # …and FAILED again → parked for a person
+        act = await h.query(JobWorkflow.awaiting_action)
+        assert act and act["kind"] == "impediment" and len(_FAILED_CALLS) == 2
         await h.signal(JobWorkflow.act_on_impediment, args=["resume"])
         result = await h.result()
     assert result.state == JobState.PR_OPEN  # operator resumed → the re-run succeeded
-    assert len(_FAILED_CALLS) == 2
+    assert len(_FAILED_CALLS) == 3
 
 
 _MARK_CALLS: list[dict] = []
@@ -1212,16 +1216,22 @@ async def spy_mark_needs_action(inp: HoldSyncInput) -> str:
     return "creator-bob"  # the ticket's author, so the coordinator can route the escalation
 
 
+@activity.defn(name="run_job")
+async def failed_on_a_rule(inp: RunJobInput) -> RunResult:
+    # a stop no second run settles, so the job parks for a person at once (ADR-0065)
+    return RunResult(ticket_id=inp.issue, state=JobState.FAILED, hold_cause="policy",
+                     note="the push was refused by a rule")
+
+
 @pytest.mark.asyncio
 async def test_park_reconciles_board_to_needs_action(env: WorkflowEnvironment):
     # #394: the in-job orchestrator sets the board as it parks — but a crashed/timed-out job dies
     # first, leaving the ticket reading "In progress" while it actually needs a human. The
     # WORKFLOW must reconcile the tracker itself (→ Needs Action) when it parks an impediment.
-    _FAILED_CALLS.clear()
     _MARK_CALLS.clear()
     worker = Worker(
         env.client, task_queue=TQ, workflows=JOB_FLOWS,
-        activities=[failed_then_ok, mock_status_merged, mock_stop_job, mock_refresh_knowledge,
+        activities=[failed_on_a_rule, mock_status_merged, mock_stop_job, mock_refresh_knowledge,
                     mock_promote_staging, mock_release_prod, spy_mark_needs_action],
     )
     async with worker:
@@ -1231,7 +1241,7 @@ async def test_park_reconciles_board_to_needs_action(env: WorkflowEnvironment):
         assert _MARK_CALLS[0]["state"] == JobState.FAILED.value  # the parked state, mapped by tracker
         assert _MARK_CALLS[0]["issue"] == "9"
         assert _MARK_CALLS[0]["event_id"] == "", "a park the workflow made was taken for one applied"
-        await h.signal(JobWorkflow.act_on_impediment, args=["resume"])
+        await h.signal(JobWorkflow.act_on_impediment, args=["skip"])
         await h.result()
 
 
@@ -1280,7 +1290,7 @@ async def hold_then_ok(inp: RunJobInput) -> RunResult:
     _IMP_CALLS.append(inp.issue)
     if len(_IMP_CALLS) == 1:  # first pass: an impediment about the run (a refinement ends the job)
         return RunResult(ticket_id=inp.issue, state=JobState.ON_HOLD,
-                         note="validations failed: acceptance tests red after 2 repair attempt(s)")
+                         note="validations failed after 2 repair attempt(s): acceptance tests red")
     return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url="https://x/pr/9")
 
 
@@ -1291,9 +1301,9 @@ async def always_hold(inp: RunJobInput) -> RunResult:
                      note="validations failed after 2 repair attempt(s)")
 
 
-async def test_impediment_parks_holding_the_floor_then_resume_reruns(env: WorkflowEnvironment):
-    # ADR-0010 single-line strict: an impediment PARKS (holds the floor) instead of completing;
-    # the operator's Resume re-runs the (now-fixed) ticket from the top → it merges.
+async def test_impediment_parks_instead_of_completing_then_resume_reruns(env: WorkflowEnvironment):
+    # ADR-0010: an impediment PARKS instead of completing; the operator's Resume re-runs the
+    # (now-fixed) ticket from the top → it merges.
     _IMP_CALLS.clear()
     worker = Worker(
         env.client, task_queue=TQ, workflows=JOB_FLOWS,
@@ -1606,6 +1616,27 @@ async def test_impediment_deadline_auto_frees_the_floor(env: WorkflowEnvironment
     assert result.state == JobState.ON_HOLD  # the park it reached, untouched (nobody acted)
 
 
+async def test_a_park_the_tech_lead_owns_is_never_skipped_by_the_deadline(env: WorkflowEnvironment):
+    # #1294: on a project whose Tech Lead's loop is on, the job is started with
+    # `deadline_skips=False`, and the deadline that abandons a forgotten park does not fire — the
+    # park holds until somebody answers, and only a person skips it
+    worker = Worker(
+        env.client, task_queue=TQ, workflows=JOB_FLOWS,
+        activities=[always_hold, mock_status_merged, mock_stop_job, mock_refresh_knowledge, mock_promote_staging,
+                    mock_release_prod],
+    )
+    async with worker:
+        h = await _start(env.client, JobParams(project="p", issue="43", promote=False,
+                                               impediment_deadline_days=1, deadline_skips=False))
+        await _wait_parked(h)
+        await env.sleep(timedelta(days=3))
+        still = await h.query("awaiting_action")
+        await h.signal(JobWorkflow.act_on_impediment, args=["skip"])
+        result = await h.result()
+    assert still and still.get("wakes_at") is None
+    assert result.state == JobState.SKIPPED
+
+
 @activity.defn(name="read_ci_checks")
 async def mock_ci_failure(inp: MergeCheckInput) -> CiDecision:
     """A blocking build, red, with its log — the one reading that is handed to a repair (#184)."""
@@ -1784,12 +1815,12 @@ async def test_a_crash_stops_the_task_and_parks(env: WorkflowEnvironment):
     async with worker:
         h = await _start(env.client, JobParams(project="p", issue="77", sandbox="fargate",
                                                impediment_deadline_days=1))
-        # crash → stop the task → park; no operator signal → the deadline auto-skips (frees the
-        # floor). result() time-skips the activity retries AND the 1-day park in one go.
+        # crash → stop the task → the factory runs it once more (ADR-0065) → the same → park; no
+        # operator signal → its job ends. result() time-skips the retries AND the 1-day park.
         result = await h.result()
     assert result.state == JobState.ON_HOLD
     assert "errored" in (result.note or "")  # the crash was parked as an impediment, not swallowed
-    assert _STOPPED == ["77"]  # the lingering task was stopped before parking
+    assert _STOPPED == ["77", "77"]  # the lingering task of each run was stopped
 
 
 async def test_a_crash_on_an_add_on_box_stops_it_from_the_STAMPED_traits(env: WorkflowEnvironment):
@@ -1812,7 +1843,7 @@ async def test_a_crash_on_an_add_on_box_stops_it_from_the_STAMPED_traits(env: Wo
                                                impediment_deadline_days=1))
         result = await h.result()
     assert result.state == JobState.ON_HOLD
-    assert _STOPPED == ["78"], "a remote add-on box crashed and nothing stopped it"
+    assert _STOPPED == ["78", "78"], "a remote add-on box crashed and nothing stopped it"
 
 
 _PROMOTED_ON: list[tuple[str, str]] = []

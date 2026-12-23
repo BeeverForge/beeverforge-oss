@@ -33,7 +33,16 @@ JOB_FIELDS: tuple[str, ...] = (
     "state", "wall_s", "total_cost_usd", "knowledge",
     "repair_passes", "review_rounds", "recoveries", "turns_total",
     "effort_budget_turns", "lanes", "queue_position",
+    # tells a job's ending row from an attempt's, which a collector skips when it counts attempts
+    "ending",
 )
+
+#: Fields left out of a payload when the row holds no value: unread, or a number an ending row does
+#: not have. A null is never sent in their place.
+_ABSENT_WHEN_UNSET = frozenset({
+    "repair_passes", "review_rounds", "recoveries", "turns_total", "effort_budget_turns", "lanes",
+    "queue_position",
+})
 
 #: The fields of a `card_transition` row that may leave the cell. Its transition fields live in
 #: the local row's `extra`; `why`, `by`, `event_id` and `facts` are not here, and neither is an
@@ -58,10 +67,11 @@ def _plain(row: Any) -> Mapping[str, Any] | None:
 def forward_row(row: Any) -> dict[str, Any] | None:
     """The allowlisted payload of ONE local row, or None for a kind that is not forwarded.
 
-    Only fields named in `JOB_FIELDS` or `CARD_RECORD_FIELDS` are copied. `queue_position` is
-    omitted when None: "could not be read" is absent, never a position of 0. A `card_transition`
-    row without an `event` is an effect's outcome, not a transition, and is not forwarded. The
-    source row is never modified, so the cell's own store and panel keep every field they had."""
+    Only fields named in `JOB_FIELDS` or `CARD_RECORD_FIELDS` are copied. A number of
+    `_ABSENT_WHEN_UNSET` is omitted when None: "could not be read" is absent, never a 0. A
+    `card_transition` row without an `event` is an effect's outcome, not a transition, and is not
+    forwarded. The source
+    row is never modified, so the cell's own store and panel keep every field they had."""
     plain = _plain(row)
     if plain is None:
         return None
@@ -85,7 +95,7 @@ def forward_row(row: Any) -> dict[str, Any] | None:
             value = extra[field]
         else:
             continue
-        if field == "queue_position" and value is None:
+        if field in _ABSENT_WHEN_UNSET and value is None:
             continue
         out[field] = value
     return out
