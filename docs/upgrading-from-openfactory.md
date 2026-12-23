@@ -22,6 +22,8 @@ line when it read a document under its OpenFactory 0.7 name.
 | `import openfactory`, `from openfactory.<module> import …` | `beeverforge`, `beeverforge.<module>` | 1.1 |
 | the `openfactory` command | `beeverforge` | 1.1 |
 | an evidence pack (`openfactory.certify/1`) or a thresholds file (`openfactory.certify.thresholds/1`) handed to `beeverforge certify verify` | `beeverforge.certify/1`, `beeverforge.certify.thresholds/1` | 1.1 |
+| the contract name `openfactory.handoff/1` in a handoff handed to `beeverforge handoff check` | `beeverforge.handoff/1` | 1.1 |
+| the `.openfactory/` folder of a handoff | `.beeverforge/` | no end set |
 | the Temporal task queue `openfactory-jobs` and `openfactory-*` workflow ids | BeeverForge's queue and ids | 1.0 |
 
 The `OPENFACTORY_*` names of the panel's logins are not read at all: `OPENFACTORY_PANEL_TOKEN`,

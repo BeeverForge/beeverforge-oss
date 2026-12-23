@@ -11,6 +11,8 @@ command takes a project handle. Adding a project is data, not code.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import json
 import logging
 import sys
 import time
@@ -1441,6 +1443,79 @@ def conformance_adapter(
 
 box_app = typer.Typer(help="The ephemeral environment a job runs in.")
 app.add_typer(box_app, name="box")
+
+
+@contextlib.contextmanager
+def _used_wrongly_exits_3():
+    """`handoff` answers 2 for a source it cannot read, so a command used wrongly exits 3 there
+    rather than the app's usual 2."""
+    try:
+        yield
+    except Exception as exc:  # noqa: BLE001 — click's usage errors are named below
+        if any(base.__name__ == "UsageError" for base in type(exc).__mro__):
+            exc.show()
+            raise typer.Exit(3) from None
+        raise
+
+
+class _HandoffGroup(typer.core.TyperGroup):
+    def make_context(self, info_name, args, parent=None, **extra):
+        with _used_wrongly_exits_3():
+            return super().make_context(info_name, args, parent=parent, **extra)
+
+    def resolve_command(self, ctx, args):
+        with _used_wrongly_exits_3():
+            return super().resolve_command(ctx, args)
+
+
+class _HandoffCheck(typer.core.TyperCommand):
+    def make_context(self, info_name, args, parent=None, **extra):
+        with _used_wrongly_exits_3():
+            return super().make_context(info_name, args, parent=parent, **extra)
+
+
+handoff_app = typer.Typer(help="Check a handoff a producer wrote for a deployment.",
+                          cls=_HandoffGroup)
+app.add_typer(handoff_app, name="handoff")
+
+
+@handoff_app.command("check", cls=_HandoffCheck)
+def handoff_check(
+    source: str = typer.Argument(..., help="a handoff folder or .zip to check"),
+    as_json: bool = typer.Option(False, "--json",
+                                 help="print the verdict and its findings as JSON"),
+) -> None:
+    """Check a handoff folder or .zip against the contract.
+
+    Exits 0 when the handoff is taken, 1 when it is refused, 2 when it cannot be read, 3 when
+    this command is used wrongly and 4 when the check itself fails."""
+    from beeverforge import handoff
+
+    try:
+        result = handoff.check(source)
+    except handoff.HandoffCheckError as exc:
+        said = " ".join(str(exc).split()) or type(exc).__name__
+        typer.echo(said[:300])
+        raise typer.Exit(4) from None
+    except Exception as exc:  # noqa: BLE001 — a failed check is exit 4, never a refusal
+        said = " ".join(str(exc).split()) or type(exc).__name__
+        typer.echo(f"the handoff check failed: {said[:300]}")
+        raise typer.Exit(4) from None
+    if as_json:
+        typer.echo(json.dumps(result.as_dict(), sort_keys=True))
+    else:
+        for note in result.notes:
+            typer.echo(note)
+        for finding in result.findings:
+            typer.echo(finding.sentence)
+        if result.verdict == handoff.TAKE:
+            typer.echo(f"{source}: take")
+    code = {"take": 0, "refuse": 1, "unreadable": 2}.get(result.verdict)
+    if code is None:
+        typer.echo(f"the handoff check failed: the check answered {result.verdict!r}, not a "
+                   f"verdict")
+        raise typer.Exit(4)
+    raise typer.Exit(code)
 
 
 @box_app.command("prove")
