@@ -1572,12 +1572,14 @@ the panel shows it as needing action. Skipping that ask was the older behaviour 
 shape backwards: the shops with the shortest pipelines were the only ones never asked to look at
 anything (#122).
 
-**Only on a remote box, today.** The promotion runs the job's box program with a promotion phase,
-and only a remote box runs that program — `worktree` and `container` run a job and have no
-promotion. On a local box `beeverforge doctor` fails `post_merge` for a manifest that declares
-`environments:`, before the first card is taken; without that check the job would fail after its
-merge and the card would never reach Done. On a local box, use a) instead: the deploy watch reads
-your CI through the forge and needs no box at all.
+**On any box.** A remote box runs the promotion as a task of its own; every other box — `worktree`
+and `container` among them — runs it on the worker, which holds the forge credential and reads the
+manifest from the repository the project is registered with. The walk runs no command of the
+manifest and no agent: it reads each stage's deploy status and `health_url`, creates the production
+tag on an approval, and writes the card. Before #1438 only a remote box could, and
+`beeverforge doctor` failed `post_merge` for a manifest that declared `environments:` on a local
+box; it no longer does, and a job there reaches the production gate and is released from the panel
+as on any other box.
 
 ### c) Ask a person to try it — the product role
 

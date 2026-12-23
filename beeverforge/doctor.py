@@ -2737,29 +2737,13 @@ def _post_merge(p: Probes) -> Finding:
 
     So this check says which of the three worlds a project is in, and the remedy names the key.
 
-    A FAILURE FOR WHAT THIS DEPLOYMENT CANNOT DO (#172). A chain declared on a box that has no
-    promotion is not a choice, it is a job that fails after its merge — see the check below.
+    A CHAIN IS NOT REFUSED ON A LOCAL BOX ANY MORE (#1438; it was, by #172). The durable workflow
+    promotes whenever the manifest declares environments, and every box now walks the chain: a
+    remote box as a task of its own, any other on the worker (`activities._run_promotion`).
     """
     manifest = p.manifest()
     watch = getattr(manifest, "post_merge_deploy", None)
     envs = list(getattr(manifest, "environments", {}) or {})
-    # A CHAIN THIS DEPLOYMENT'S BOX CANNOT WALK (#172). The durable workflow promotes whenever the
-    # manifest declares environments — `should_promote = params.promote or
-    # bool(result.environments)`, and `result.environments` is `manifest.environments.keys()` —
-    # with or without a deploy watch, and `_run_promotion` refuses every box that is not remote.
-    # So this check said `ok … the promotion chain observes …` and the job it let through failed
-    # AFTER its merge, card short of Done, the remedy arriving on the path where it costs the most.
-    # Same question (`installed_box_traits(...).remote`), same words (`no_local_promotion`), asked
-    # before any card is taken. A box nothing here can name (`_traits` → None) reads as before.
-    # The start-time `--promote` flag is a job's, not the deployment's, so no check can see it.
-    box = _traits(p) if envs else None
-    if box is not None and not box.remote:
-        from beeverforge.after_merge import no_local_promotion
-
-        what, remedy = no_local_promotion(box.name)
-        return Finding("post_merge", False,
-                       f"after a merge: the promotion chain ({', '.join(envs)}) cannot run on "
-                       f"this deployment — {what}", remedy)
     # WHETHER ANYBODY CAN BE SENT ANYWHERE (#122). A watched deploy with no address reports that a
     # pipeline was green, which tells a reviewer nothing about whether the product is right — and
     # the whole reason the operator raised this was that a green staging deploy asked nobody to
