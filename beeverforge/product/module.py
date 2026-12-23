@@ -3357,8 +3357,9 @@ class ProductModule:
         sentence in the prompt, never the turn.
 
         `own` is the registry project's own repository: addressed by the registry's spelling and
-        read on the registry's declared base. Every other source is addressed as `sources:` spells
-        it and read on its own default branch, since the registry declares no branch for it.
+        read on the registry's declared base, else on the manifest's. Every other source is
+        addressed as `sources:` spells it and read on its own default branch, since the registry
+        declares no branch for it.
 
         A source brought up less than `BEEVERFORGE_SOURCES_FRESH_SECONDS` ago, for the same branch,
         is served as it was without asking its forge (#369): a commit pushed inside that window
@@ -3367,7 +3368,9 @@ class ProductModule:
             NOT_ADDRESSABLE,
             NOT_CHECKED_OUT,
             Checkout,
+            declared_elsewhere,
             fresh_for,
+            no_declared_branch,
             why_not,
         )
 
@@ -3391,6 +3394,15 @@ class ProductModule:
                               load_manifest_base_branch(self.project, default="") if own else "")
             if path is None:
                 return Checkout(why=why_not(cache.failure))
+            declared = declared_elsewhere(self.project, path) if own else ""
+            if declared:
+                # its own cache key, so that neither checkout is moved back and forth each turn
+                path = cache.sync(f"{self._source_key(repo)}--base", url, declared)
+                if path is None:
+                    log.warning("product: the base branch %s the manifest of %s declares could "
+                                "not be checked out (%s)", declared,
+                                getattr(self.project, "name", "?"), why_not(cache.failure))
+                    return Checkout(why=no_declared_branch(declared))
             if not cache.partial:
                 log.info("product: the source %s of %s was cloned WHOLE — its forge does not "
                          "serve partial clones", repo, getattr(self.project, "name", "?"))
@@ -6436,6 +6448,16 @@ class ProductModule:
                                 load_manifest_base_branch(self.project, default=""))
         if path is None:
             return None, None
+        from beeverforge.product.sources import declared_elsewhere
+
+        declared = declared_elsewhere(self.project, path)
+        if declared:
+            path = RepoCache().sync(f"{self.project.name}-source--base", url, declared)
+            if path is None:
+                log.warning("product: the base branch %s the manifest of %s declares could not be "
+                            "checked out — the baseline has nothing to read", declared,
+                            self.project.name)
+                return None, None
         # THE WORKSPACE IS TOLD WHAT THE CHECKOUT ACTUALLY IS, not what this line hoped. Both
         # fields said `main` regardless, so on a `master` client every judgement the baseline
         # produced described its branch by a name that does not exist there.
