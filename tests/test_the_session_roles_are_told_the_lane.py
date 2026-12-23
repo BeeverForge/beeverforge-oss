@@ -60,3 +60,12 @@ def test_both_read_a_card_awaiting_refinement_as_that(floor):  # noqa: F811
 
     assert "awaiting refinement" in po.lower()
     assert not refused and "awaiting refinement" in lead.lower()
+
+
+def test_the_tech_lead_searches_what_the_product_holds(floor):  # noqa: F811
+    ref = floor.a_card("Reports keep the total filter")
+
+    text, refused = floor.call("search", text="total filter")
+
+    assert not refused, text
+    assert "Reports keep the total filter" in text, ref
