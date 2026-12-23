@@ -33,6 +33,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
+from beeverforge.adapters.agent.base import private_home
 from beeverforge.paths import journal_stem
 from beeverforge.roles.tool import Act, Refused
 
@@ -411,8 +412,8 @@ class Shelf:
     process, where no message is being answered (`door_acts.py`)."""
 
     def __init__(self, where: Path) -> None:
-        self.where = Path(where)
-        self.where.mkdir(parents=True, exist_ok=True)
+        # a proposal holds what a person said: this user's alone, and so is all under it (#16)
+        self.where = private_home(Path(where))
 
     @property
     def _rows(self) -> Path:

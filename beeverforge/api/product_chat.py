@@ -900,7 +900,7 @@ async def serve(ws, *, actor, watch, close_code) -> None:
         data = dict(outcome.data or {})
         await _tell({"kind": "ack", "id": said_id, "ok": outcome.ok, "text": outcome.message,
                      "state": data.get("state", ""), "ahead": data.get("ahead", 0),
-                     "product": sub.product})
+                     "product": sub.product, "conversation": sub.conversation})
         if outcome.ok and data.get("state") == "queued" and int(data.get("ahead") or 0) >= 1:
             # A MESSAGE SENT WHILE THE ROLE ANSWERS IS KEPT, IN ITS PLACE — and says so on the
             # status line (#1030), for the sender's socket alone
@@ -930,7 +930,7 @@ async def serve(ws, *, actor, watch, close_code) -> None:
                                         thread=sub.conversation)
         await _tell({"kind": "ack", "id": stop_id, "ok": outcome.ok, "text": outcome.message,
                      "state": "stopping" if outcome.ok else "", "ahead": 0,
-                     "product": sub.product})
+                     "product": sub.product, "conversation": sub.conversation})
         if outcome.ok:
             fan.poke(sub.product, sub.conversation)
 
@@ -960,7 +960,7 @@ async def serve(ws, *, actor, watch, close_code) -> None:
                 await _tell({"kind": "refused", "id": str(asked.get("id") or "")[:128],
                              "why": "something broke on our side — nothing was sent; try again "
                                     "in a moment.",
-                             **({"product": sub.product}
+                             **({"product": sub.product, "conversation": sub.conversation}
                                 if sub is not None and asked.get("kind") in ("say", "earlier",
                                                                              "stop")
                                 else {})})
@@ -1002,7 +1002,13 @@ async def serve(ws, *, actor, watch, close_code) -> None:
                 why = frame["ended"]["why"]
                 await ws.close(code=close_code(why), reason=why)
                 return
-            if generation is None or generation == state["generation"]:
+            if generation is None:
+                await ws.send_json(frame)
+                _published(frame)
+            elif generation == state["generation"]:
+                # OF THE SUBSCRIBED CONVERSATION, SAID ON THE FRAME (#239): a client that follows
+                # several routes by it
+                frame = {**frame, "conversation": state["sub"].conversation}
                 await ws.send_json(frame)
                 _published(frame)
     except Exception as exc:  # noqa: BLE001 — a page that left ends the loop; anything else is said

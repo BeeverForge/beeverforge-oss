@@ -2242,7 +2242,8 @@ class ProductRole:
         verdict = _verdict_token(raw, ("reject", "approve", "neither"))
         if verdict:
             return verdict
-        log.warning("unparseable confirmation verdict %r — leaving the proposal pending", raw[:80])
+        log.warning("unparseable confirmation verdict of %d characters — leaving the proposal "
+                    "pending", len(raw))
         return "neither"
 
     def judge_claim(self, *, sandbox, workspace, reply: str, claim: str, record: str,
@@ -2284,7 +2285,8 @@ class ProductRole:
             return ""
         verdict = _verdict_token(raw, ("false", "true", "neither"))
         if not verdict:
-            log.warning("unparseable verdict on a claim of a write %r — the reply stands", raw[:80])
+            log.warning("unparseable verdict of %d characters on a claim of a write — the reply "
+                        "stands", len(raw))
         return verdict or "neither"
 
     def judge_acceptance(self, *, sandbox, workspace, reply: str, delivered: str) -> str:
@@ -2336,7 +2338,7 @@ class ProductRole:
         verdict = _verdict_token(raw, ("did-not-work", "worked", "other", "neither"))
         if verdict:
             return verdict
-        log.warning("unparseable acceptance verdict %r — leaving it open", raw[:80])
+        log.warning("unparseable acceptance verdict of %d characters — leaving it open", len(raw))
         return "neither"
 
     def judge_same(self, *, sandbox, workspace, request: str, candidates: list[str]) -> str:
@@ -2374,7 +2376,7 @@ class ProductRole:
         raw = _full_answer(res) or ""
         verdict = _verdict_token(raw, ("none", *(str(n) for n in range(1, len(candidates) + 1))))
         if not verdict:
-            log.warning("unparseable same-request verdict %r", raw[:80])
+            log.warning("unparseable same-request verdict of %d characters", len(raw))
         return verdict
 
     def draft(self, *, sandbox, workspace, request: str, asked_by: str = "",

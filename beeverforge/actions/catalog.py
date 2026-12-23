@@ -4519,7 +4519,8 @@ def _not_done(said: str, why: str, *, did: str, **payload) -> Outcome:
 
 
 def _failed(said: str, *, did: str, **payload) -> Outcome:
-    """A product write that was tried and did not happen, as `/api/act` answers it: 500 `failed`,
+    """A product write that was tried and did not happen — or a read or a message that could not be
+    served (#186) — as `/api/act` answers it: 500 `failed`,
     the sentence unchanged, and a reference that is in `data["reference"]` AND in the one line
     logged here — `_not_done`'s failure arm, and a worker's answer that is not ok where no word can
     travel (`product_baseline`), or that names no outcome (`product_answer`). FAILED only, so a
@@ -4941,7 +4942,8 @@ async def _product_pending(*, project: str, by: Actor) -> Outcome:
         waiting = await asyncio.to_thread(messages.pending, proj.name)
     except Exception:  # noqa: BLE001 — an unreadable store is an answer, not a crash
         log.exception("could not read what is staged for %s", proj.name)
-        return refused(FAILED, "I could not read what is waiting just now.", project=proj.name)
+        return _failed("I could not read what is waiting just now.", did="product_pending",
+                       project=proj.name)
 
     rows = []
     for q in waiting:
@@ -5564,7 +5566,8 @@ async def _product_needs_action(*, project: str, by: Actor, limit: object = 10) 
         # an engine rather than from a repo slug.
         log.exception("the product role could not review what is parked for %s (%s)",
                       proj.name, exc)
-        return refused(FAILED, "I could not work that out just now.", project=proj.name)
+        return _failed("I could not work that out just now.", did="product_needs_action",
+                       project=proj.name)
 
     raw = raw or {}
     if not raw.get("ok"):
@@ -6921,7 +6924,7 @@ async def _product_say(*, project: str, message: str = "", by: Actor, thread: st
         ack = await door.receive(said_it, project=proj, client=client)
         if not ack.accepted:
             log.error("the door refused a message for %s: %s", proj.name, ack.reason)
-            return refused(FAILED, ack.reason, project=proj.name)
+            return _failed(ack.reason, did="product_say", project=proj.name)
         return done(ack.text or "", project=proj.name, measured_on=_measured_on(by), thread=key,
                     id=ack.id, state=ack.state, ahead=ack.ahead, duplicate=ack.duplicate,
                     replies=[], acknowledged=ack.text, pending=True, asks=False, token="",
@@ -6929,7 +6932,7 @@ async def _product_say(*, project: str, message: str = "", by: Actor, thread: st
     ack, replies = await door.converse(said_it, project=proj, client=client)
     if not ack.accepted:
         log.error("the door refused a message for %s: %s", proj.name, ack.reason)
-        return refused(FAILED, ack.reason, project=proj.name)
+        return _failed(ack.reason, did="product_say", project=proj.name)
     if replies is None:
         # the wait ended first: the message is enqueued and its answer will be published — the
         # acknowledgement is the honest thing to show until then
@@ -8309,11 +8312,12 @@ async def _product_queue(*, project: str, by: Actor, limit: object = 20) -> Outc
             id=f"beeverforge-product-queue-{proj.name}-{want}", task_queue=TASK_QUEUE)
     except Exception:  # noqa: BLE001 — a proposal path must degrade, never raise
         log.exception("the product role could not propose a queue for %s", proj.name)
-        return refused(FAILED, "I could not work that out just now.")
+        return _failed("I could not work that out just now.", did="product_queue",
+                       project=proj.name)
 
     raw = raw or {}
     if raw.get("error"):
-        return refused(FAILED, str(raw["error"]), project=proj.name)
+        return _failed(str(raw["error"]), did="product_queue", project=proj.name)
     return done(f"queue proposed for {proj.name}.", project=proj.name,
                 readiness=raw.get("readiness"), proposal=raw.get("proposal"),
                 measured_on=_measured_on(by))
@@ -16123,6 +16127,43 @@ def _withheld(text: object, *secrets: str) -> str:
     return scrubbed(text, *secrets, limit=sys.maxsize)
 
 
+def _what_the_sources_claim(project, sources: list[str], into: Path) -> dict[str, str | None]:
+    """The `docs_repo` each source's manifest declares (#244): `""` for none, None when the
+    manifest could not be read. The registry project's own repository is read as the project's
+    manifest is; every other one from a shallow clone of its default branch."""
+    import subprocess
+
+    from beeverforge.contracts.project import before_its_code
+    from beeverforge.loader import load_manifest
+    from beeverforge.product.config import _source_repo, normalize_repo
+    from beeverforge.product.onboard import context_clone_url
+
+    claims: dict[str, str | None] = {}
+    if not sources:
+        return claims
+    own = "" if before_its_code(project) else normalize_repo(_source_repo(project))
+    for at, source in enumerate(sources):
+        try:
+            if own and normalize_repo(source) == own:
+                manifest = load_manifest(project)
+            else:
+                url, checkout = context_clone_url(project, source), into / f"source-{at}"
+                with gitowner.upload_pack(url) as served:
+                    command, env = gitcredential.signed(gitpin.argv(
+                        ["clone", "--no-local", "--depth", "1", "-q", *served, "--", url,
+                         str(checkout)]))
+                    subprocess.run(command, capture_output=True, check=True, env=env,
+                                   timeout=_A_CONTEXT_GIT_S)
+                manifest = load_manifest(project, repo_root=checkout)
+            claims[source] = str(manifest.docs_repo or "").strip()
+        except Exception as exc:  # noqa: BLE001 — said to the person as not read
+            # ITS KIND ONLY: what git raises is its whole argv, and the address carries a credential
+            log.info("[%s] the manifest of %s could not be read (%s)", project.name,
+                     normalize_repo(source), type(exc).__name__)
+            claims[source] = None
+    return claims
+
+
 def _the_declaration_step(project, docs_repo: str, root: Path, *, sources: list[str],
                           write: bool, made_now: bool, shown: dict, withhold: list[str]) -> dict:
     """The product's declaration in its context repository, as one step: already there, shown,
@@ -16169,7 +16210,8 @@ def _the_declaration_step(project, docs_repo: str, root: Path, *, sources: list[
         # base is what every later step assumes.
         subprocess.run(["git", "-C", str(root), "checkout", "-B", "main"],
                        capture_output=True, text=True, timeout=60)
-    result = plan(project, root, sources=sources)
+    result = plan(project, root, sources=sources,
+                  claims=_what_the_sources_claim(project, sources, root.parent))
     if result.refusal:
         return _step("declaration", STEP_FAILED, result.refusal)
     shown.update(docs_repo=result.docs_repo, requirements_dir=result.requirements_dir,
