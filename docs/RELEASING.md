@@ -397,8 +397,7 @@ candidate, and for a night or a hotfix the workflow could not finish.
   `tests/test_what_a_release_removes_is_registered.py` fails once the version reaches that release:
   remove the old path and its entry first. Each version's "Upgrade notes" list every entry's `said`
   and the release that stops reading it. An entry's `paths` are the only shipped files besides the
-  compatibility layer allowed an `openfactory` name
-  (`tests/test_new_code_says_no_openfactory_name.py`).
+  compatibility layer allowed an `openfactory` name.
 
 ### 2. The version pull request
 

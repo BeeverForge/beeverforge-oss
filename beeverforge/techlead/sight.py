@@ -21,6 +21,7 @@ import importlib
 import logging
 import shutil
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -63,17 +64,20 @@ def _readiness_module():
         return None
 
 
-def _manifest_of(project):
-    """The project's manifest from the worker's own synced checkout of its code repository."""
+def _manifest_of(project, repo: str = ""):
+    """The project's manifest from the worker's own synced checkout of its code repository — or of
+    `repo`, another repository of its product, on that one's own default branch."""
     from beeverforge.adapters.forge.registry import clone_url_for, repo_of
     from beeverforge.credentials import deployment_forge_token, forge_token_for
     from beeverforge.loader import load_manifest, load_manifest_base_branch
+    from beeverforge.runtime.card_repo import _checkout_key
     from beeverforge.runtime.repo_cache import RepoCache
 
     token = forge_token_for(project) or deployment_forge_token(project) or ""
-    path = RepoCache().sync(f"{project.name}-techlead-manifest",
-                            clone_url_for(project, repo_of(project), token=token),
-                            load_manifest_base_branch(project, default=""))
+    key = _checkout_key(project, repo) if repo else project.name
+    path = RepoCache().sync(f"{key}-techlead-manifest",
+                            clone_url_for(project, repo or repo_of(project), token=token),
+                            "" if repo else load_manifest_base_branch(project, default=""))
     if path is None:
         raise RuntimeError("could not reach the repository to read its manifest")
     return load_manifest(project.model_copy(update={"repo_path": str(path)}))
@@ -110,6 +114,34 @@ def _reach_of(per_card, card) -> dict:
         return {}
 
 
+def _gates_by_repository(project, module) -> Callable[[object], list | None]:
+    """The blocking gates a card's run would be held by, read once per repository: the project's,
+    and for a card its board runs in another repository of the product, THAT one's (#1288) — the
+    manifest the door before the lane reads, so this view and the door never differ. None when it
+    could not be read, said in the log, and for a card no job of this board runs."""
+    from beeverforge.runtime import card_repo
+
+    known: dict[str, list | None] = {}
+
+    def of(card) -> list | None:
+        home = ""
+        try:
+            home = card_repo.runs_elsewhere(project, getattr(card, "belongs_to", None))
+            if home not in known:
+                known[home] = None
+                if not home or card_repo.not_run_here(project, home) is None:
+                    known[home] = module.gates_of(
+                        _manifest_of(project, home) if home else _manifest_of(project))
+        except Exception as exc:  # noqa: BLE001 -- see above
+            known[home] = None
+            log.warning("could not read the manifest of %s for its gates (%s) -- the queue is "
+                        "judged without them", home or getattr(project, "name", "?"),
+                        str(exc)[:160])
+        return known[home]
+
+    return of
+
+
 def judge(project, cards, *, tracker=None, language: str | None = None,
           siblings=None, judged: set[str] | None = None) -> tuple[dict[str, NotReady | None], bool]:
     """`({ref: NotReady | None}, asked)` -- the start check of every one of `cards` (contract
@@ -134,13 +166,7 @@ def judge(project, cards, *, tracker=None, language: str | None = None,
     # THE PROJECT'S BLOCKING GATES, so a criterion no check can run is judged (a layout card in a
     # project with no browser gate). A manifest that cannot be read leaves them UNJUDGED (None),
     # said in the log -- never read as a project with no gates at all.
-    gates = None
-    if cards and hasattr(module, "gates_of"):
-        try:
-            gates = module.gates_of(_manifest_of(project))
-        except Exception as exc:  # noqa: BLE001 -- see above
-            log.warning("could not read the manifest of %s for its gates (%s) -- the queue is "
-                        "judged without them", getattr(project, "name", "?"), str(exc)[:160])
+    gates_of = _gates_by_repository(project, module) if hasattr(module, "gates_of") else None
     around = list(siblings) if siblings is not None else list(cards or [])
     # THE PRODUCT'S DOCUMENTS ARE IN THE BUILDER'S REACH (builder-has-the-product): the same
     # question the start check asks -- of the tree each card's run would be lent, its pin else
@@ -150,6 +176,7 @@ def judge(project, cards, *, tracker=None, language: str | None = None,
     out: dict[str, NotReady | None] = {}
     for card in cards or []:
         try:
+            gates = gates_of(card) if gates_of is not None else None
             found = module.readiness(card, around, gates=gates, builder_reach=None,
                                      **_reach_of(product, card))
             # WHAT STOPS THE START, AS THE DOOR READS IT: a problem a pattern read off the card's
@@ -303,7 +330,10 @@ def _from_the_board(project, tickets):
             raise LookupError(f"#{ref} is not in the board read")
         card = parse_ticket_body(id=str(found.number), title=found.title or "",
                                  body=found.body or "", repo=repo)
-        return card.model_copy(update={"state": found.state or "open"})
+        return card.model_copy(update={
+            "state": found.state or "open",
+            # …AND THE REPOSITORY ITS BOARD KEEPS BESIDE IT, which its text need not say (#1288)
+            "belongs_to": getattr(found, "repo", "") or card.belongs_to})
 
     return read
 
@@ -561,7 +591,7 @@ def render_queue(cards, verdicts: dict[str, str], *, why: str = "",
             verdict = f"a start door turns it back to the backlog -- {turned}"
         head = (f"in a circle of waits, or behind one ({shown(circle)}), so it has no number"
                 if circle else
-                "will not start as it is, so it has no number" if turned else
+                "it has no number" if turned else
                 f"waits for {', '.join(_shown(w) for w in held)} (no number until then)" if held
                 else f"no number: it {said_needs_label(lacks)}" if lacks
                 else f"No. {number}" if number is not None
@@ -642,12 +672,13 @@ def render_edges(cards, *, unread=()) -> str:
     return "\n".join(lines) + "\n"
 
 
-def render_holds(parked: list[dict], queued: list[str], *, why: str = "",
+def render_holds(parked: list[dict], *, why: str = "",
                  lane: dict | None = None, awaiting: dict[str, str] | None = None) -> str:
-    """What each stop holds behind it — said as the PROJECT'S LANE (`lanes.told_lines`): how many
-    cards it builds at a time, how many run, which card holds it and since when, what waits behind
-    it and what frees it; the floor only as the deployment's ceiling (#1031). And the cards
-    awaiting refinement with the product owner, which hold no lane (`runtime/endings.py`)."""
+    """What each stop holds behind it — nothing of the lane (ADR-0065), only the cards that
+    `depends_on` it — beside the PROJECT'S LANE (`lanes.told_lines`): how many cards it builds at a
+    time, which work now, which take the next places and what waits behind them; the floor only as
+    the deployment's ceiling (#1031). And the cards awaiting refinement with the product owner,
+    which hold no lane (`runtime/endings.py`)."""
     from beeverforge.runtime import lanes
 
     lines = ["# What each stop holds behind it", ""]
@@ -660,9 +691,8 @@ def render_holds(parked: list[dict], queued: list[str], *, why: str = "",
         lines.append("Nothing is stopped, so nothing is held.")
     for job in parked:
         lines.append(f"- {_shown(job.get('issue', '?'))} {job.get('title', '')} is stopped, "
-                     f"waiting on {job.get('waiting') or 'a person'}; it holds its place in the "
-                     f"project's lane, and {len(queued)} queued card(s) wait behind it"
-                     + (f": {', '.join(_shown(q) for q in queued[:12])}" if queued else ""))
+                     f"waiting on {job.get('waiting') or 'a person'}; it holds no place in the "
+                     f"project's lane, and only a card that depends on it waits for it")
     if awaiting:
         lines += ["", "## Awaiting refinement with the product owner", "",
                   "In the backlog because a run found they need refining: they hold no lane, and "

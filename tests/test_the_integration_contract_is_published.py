@@ -42,6 +42,26 @@ def _contract() -> dict:
     return json.loads(CONTRACT.read_text(encoding="utf-8"))
 
 
+def test_has_action_without_a_file_answers_from_the_installed_code_outside_a_checkout(
+        tmp_path, monkeypatch, capsys):
+    from beeverforge.api.contract import main
+
+    name, param = _action_parameters()
+    monkeypatch.chdir(tmp_path)
+
+    assert main(["--has-action", name, "--param", param]) == 0
+    assert "the installed release" in capsys.readouterr().out
+    assert main(["--has-action", name, "--file", "missing.json"]) == 2
+
+
+def test_the_check_says_a_file_it_cannot_read(tmp_path, capsys):
+    from beeverforge.api.contract import main
+
+    assert main(["--check", str(tmp_path / "missing.json")]) == 1
+    said = capsys.readouterr().err
+    assert "could not read" in said and COMMAND in said
+
+
 def _action_parameters() -> tuple[str, str]:
     """An action and a parameter it takes, read from the catalogue rather than typed in."""
     from beeverforge import actions
@@ -295,22 +315,32 @@ def test_re_running_the_release_assembly_replaces_the_contract_never_adds_a_seco
     assert sum(1 for line in sums if line.split()[-1] == CONTRACT.name) == 1
 
 
-def test_the_release_workflow_checks_the_contract_before_it_publishes():
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    steps = workflow["jobs"]["release"]["steps"]
-    checks = [i for i, s in enumerate(steps)
-              if COMMAND in str(s.get("run", "")) and "--check" in str(s.get("run", ""))]
-    collect = [i for i, s in enumerate(steps)
-               if "collect-release-assets.sh" in str(s.get("run", ""))]
-    publish = [i for i, s in enumerate(steps)
-               if str(s.get("uses", "")).startswith("softprops/action-gh-release")]
+def _waits_for(jobs: dict, name: str, wanted: str) -> bool:
+    needs = jobs[name].get("needs") or []
+    needs = [needs] if isinstance(needs, str) else needs
+    return wanted in needs or any(_waits_for(jobs, n, wanted) for n in needs)
 
-    assert len(checks) == 1 and len(collect) == 1 and len(publish) == 1, (checks, collect, publish)
-    assert checks[0] < collect[0] < publish[0], (
-        "the contract check must run before the assets are assembled and the release is published")
-    assert not steps[checks[0]].get("continue-on-error"), "a failed check must fail the release"
-    assert steps[publish[0]]["with"]["files"] == "dist/*", (
+
+def test_the_release_workflow_checks_the_contract_before_it_publishes():
+    jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    steps = jobs["contract"]["steps"]
+    [check] = [s for s in steps
+               if COMMAND in str(s.get("run", "")) and "--check" in str(s.get("run", ""))]
+
+    assert not check.get("continue-on-error") and not jobs["contract"].get("continue-on-error")
+    assert "if" not in jobs["contract"], (
+        "a skipped job would skip the images every push to main publishes")
+    for publishing in ("base_image", "images", "pypi", "release"):
+        assert _waits_for(jobs, publishing, "contract"), (
+            f"{publishing} publishes without waiting for the contract check")
+        condition = str(jobs[publishing].get("if", ""))
+        assert "always()" not in condition and "failure()" not in condition, publishing
+    [publish] = [s for s in jobs["release"]["steps"]
+                 if str(s.get("uses", "")).startswith("softprops/action-gh-release")]
+    assert publish["with"]["files"] == "dist/*", (
         "the release does not attach every file the assembly writes")
+    assert publish["with"]["overwrite_files"] is True, (
+        "a re-run of the release must replace the contract, not add a second")
 
 
 def test_the_release_workflow_test_runs_the_check_on_a_changed_parameter(tmp_path, capsys):
@@ -325,7 +355,7 @@ def test_the_release_workflow_test_runs_the_check_on_a_changed_parameter(tmp_pat
     changed.write_text(json.dumps(document), encoding="utf-8")
 
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    step = next(s for s in workflow["jobs"]["release"]["steps"]
+    step = next(s for s in workflow["jobs"]["contract"]["steps"]
                 if COMMAND in str(s.get("run", "")) and "--check" in str(s.get("run", "")))
     assert re.search(r"python\s+-m\s+beeverforge\.api\.contract\s+--check", str(step["run"]))
     assert main(["--check", str(changed)]) == 1

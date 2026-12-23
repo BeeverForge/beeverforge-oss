@@ -208,7 +208,8 @@ conversation asked (`product/last_asked.py`)? Each role or platform line records
 a card's question, or `said`. A yes refused out loud leaves its act asked; an act staged by an
 executor without its buttons is what its reply asks. If the last thing asked was the role's own
 question, the message goes to the role with the act still staged and the acceptance still open. When
-the record cannot say, the order is the one it always was. The judge (`module.confirmed`) runs only
+the record cannot say, the order is the one it always was (except for a delivery's acceptance in a
+conversation where nothing was asked of the person: ADR-0025 as amended 2026-12-18). The judge (`module.confirmed`) runs only
 for the act just asked, so a conversation with a proposal staged no longer pays for it on every
 reply.
 

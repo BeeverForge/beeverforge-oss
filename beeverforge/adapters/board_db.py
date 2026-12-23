@@ -87,6 +87,11 @@ _SCHEMA = (
     # queue in, and the one `LocalBoard.place_after` writes. A file made before the column existed
     # gains it through `_ADDED_COLUMNS`, and every card a writer puts in a column joins it at the
     # bottom through `_TRIGGERS`.
+    #
+    # `repo` IS THE REPOSITORY THE CARD'S CHANGE BELONGS TO (#1288), when the product has several.
+    # NULL is "nobody wrote it here", never "the project's own": the card's own front matter says
+    # it then (`LocalTracker.repository_of`), which is how every card written before the column
+    # existed is read, with no migration to run and none to have half run.
     """CREATE TABLE IF NOT EXISTS cards (
            project      TEXT NOT NULL,
            ref          INTEGER NOT NULL,
@@ -100,6 +105,7 @@ _SCHEMA = (
            created_at   TEXT NOT NULL,
            updated_at   TEXT NOT NULL,
            position     INTEGER NOT NULL DEFAULT 0,
+           repo         TEXT,
            PRIMARY KEY (project, ref)
        )""",
     # Ordered by `seq` rather than by the timestamp: two comments written in the same second must
@@ -222,6 +228,9 @@ _ADDED_COLUMNS = (
     # Whether the door that wrote a comment admitted its writer as an operator (`card_comment`).
     # `0` for every comment written before the column existed: nobody's word is never a yes.
     ("comments", "by_operator", "INTEGER NOT NULL DEFAULT 0"),
+    # The repository a card's change belongs to (#1288). NO DEFAULT, so a card already on a running
+    # board is NULL: not recorded here, read off its front matter (`cards` above).
+    ("cards", "repo", "TEXT"),
 )
 
 #: A CARD THAT ENTERS A COLUMN JOINS IT AT THE BOTTOM, whoever moved it there (#512).

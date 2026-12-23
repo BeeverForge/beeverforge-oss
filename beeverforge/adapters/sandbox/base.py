@@ -445,8 +445,8 @@ class OutputBuffer:
 
 def run_and_stream(
     proc: subprocess.Popen, *, command: str, timeout: int, buffer: OutputBuffer | None = None,
-    on_output: Callable[[str], None] | None = None, end: Callable[[], object] | None = None,
-    clean: Callable[[str], str] | None = None,
+    on_output: Callable[[str], None] | None = None, mask: Callable[[str], str] | None = None,
+    end: Callable[[], object] | None = None, clean: Callable[[str], str] | None = None,
 ) -> tuple[int, str]:
     """Drive an already-started process to its end: `(exit_code, combined_output)`, with every
     complete line added to `buffer` and handed to `on_output` as it arrives.
@@ -466,6 +466,9 @@ def run_and_stream(
     nothing — which is precisely the stall this exists to notice — and the wall-clock wall would
     never fire. So the thread blocks on the pipe and this thread blocks on `wait(timeout=…)`; the
     clock belongs to the process, the lines belong to the reader.
+
+    `mask` is what each line goes through before anything keeps it or is handed it: how a box takes
+    out a credential it gave the command.
 
     ONE OUTPUT, INTERLEAVED. The two implementations used to return `stdout + stderr` — every line
     of one, then every line of the other — because `capture_output=True` hands back two strings.
@@ -496,6 +499,7 @@ def run_and_stream(
             # on an orphan's pipe. The moment the box starts its NEXT command this thread stops
             # being a reader and becomes a contaminant, so it stops at the first line it cannot
             # place — including the push side, whose observer belongs to a run that has returned.
+            line = mask(line) if mask is not None else line
             if not sink.add(line, generation):
                 return
             if on_output is None:

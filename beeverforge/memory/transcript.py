@@ -170,6 +170,17 @@ ADDRESSED_MARK = "addressed"
 #: summary, the distillation, the recall across conversations, the product's index.
 STOPPED = "stopped"
 
+#: The kind of a STEP of the work kept for the conversation's session and SAID TO NOBODY (#1292,
+#: `product/door.py::keep`). It is not a line of the conversation as the people in it know it: their
+#: page and their list do not show it, it is not the role's last answer, and it asks nothing.
+STEP = "step"
+
+
+def unsaid(row: dict) -> bool:
+    """Whether a row is a step nobody was told (`STEP`)."""
+    return str((row.get("extra") or {}).get(KIND_MARK) or "") == STEP
+
+
 #: The key in a row's `extra` that marks WHAT KIND OF REPLY a role line was (#457): the model's
 #: answer, or one of the platform's own sentences — a crash reply, an unavailable, a hand-off. The
 #: distillation reads only an answer as the role's; a platform sentence is handed to no model and
@@ -217,6 +228,64 @@ def filed_rows(filed) -> list[dict]:
         out.append({"id": ident[:64], "name": str(got.get("name") or "")[:300],
                     "cards": [str(c)[:40] for c in (got.get("cards") or [])][:10]})
     return out[:FILED_MAX]
+
+#: The key in a role's row that says WHERE THE PROPOSALS APPENDED WHOLE BEGIN AND END in its text
+#: (`product/engine.py::Fold`): `{title, start, end, terms, out, decided}` each, `start`/`end` in
+#: code points of the stored text. A row without it has none, and its text is one message: every
+#: row written before this, and every classic project's, reads exactly as it did.
+FOLDS_MARK = "folds"
+
+
+def fold_rows(folds, *, length: int | None = None) -> list[dict]:
+    """`folds` as the rows a turn carries, from dicts or models that dump to one: anything that is
+    not a span inside the text (`length`, when it is known) is dropped, in the order they lie, so a
+    reader never cuts a message in a place it does not have."""
+    out: list[dict] = []
+    for one in folds if isinstance(folds, (list, tuple)) else ():
+        got = one.model_dump() if hasattr(one, "model_dump") else one
+        if not isinstance(got, dict):
+            continue
+        try:
+            start, end = int(got.get("start")), int(got.get("end"))
+        except (TypeError, ValueError):
+            continue
+        if not 0 <= start < end or (length is not None and end > length) \
+                or (out and start < out[-1]["end"]):
+            continue
+        out.append({"title": str(got.get("title") or "")[:300], "start": start, "end": end,
+                    **{k: max(0, int(got.get(k) or 0)) for k in ("terms", "out", "decided")}})
+    return out
+
+
+#: The key in a role's row that holds THE WHOLE BEHIND ITS SHORT TEXT (`product/engine.py::SeeAll`):
+#: `{label, parts: [{kind, title, items, text}], line_start, line_end}`, the line's span in code
+#: points of the stored text. A row without it has none, and reads as it always did.
+SEE_ALL_MARK = "see_all"
+
+
+def see_all_row(see_all, *, shift: int = 0, length: int | None = None) -> dict | None:
+    """`see_all` as the row a turn carries, from a dict or a model that dumps to one; the span of
+    its plain line moved by `shift` and dropped when it is not inside the text (`length`). Anything
+    that opens nothing is none."""
+    got = see_all.model_dump() if hasattr(see_all, "model_dump") else see_all
+    if not isinstance(got, dict) or not str(got.get("label") or "").strip():
+        return None
+    parts = [{"kind": str(p.get("kind") or "")[:20], "title": str(p.get("title") or "")[:200],
+              "items": [str(i) for i in p.get("items") or ()][:200],
+              "text": str(p.get("text") or "")}
+             for p in got.get("parts") or () if isinstance(p, dict)
+             and (p.get("items") or str(p.get("text") or "").strip())]
+    if not parts:
+        return None
+    try:
+        start, end = int(got.get("line_start", -1)) - shift, int(got.get("line_end", -1)) - shift
+    except (TypeError, ValueError):
+        start = end = -1
+    if not 0 <= start < end or (length is not None and end > length):
+        start = end = -1
+    return {"label": str(got["label"])[:200], "parts": parts, "line_start": start,
+            "line_end": end}
+
 
 #: The key in a role's row that says WHAT A PERSON'S YES PERFORMED, card by card (the sandbox check
 #: of 2026-12-12): `{act, card, written, said}` each — the act, the card as the board spells it
@@ -298,6 +367,10 @@ class Turn:
     #: WHAT A PERSON'S YES PERFORMED, when this line is the platform's record of it
     #: (`PERFORMED_MARK`): `{act, card, written, said}` each.
     performed: tuple = ()
+    #: WHERE THE PROPOSALS APPENDED WHOLE ARE in `text` (`FOLDS_MARK`), `()` for a row without.
+    folds: tuple = ()
+    #: THE WHOLE BEHIND THE SHORT TEXT (`SEE_ALL_MARK`), `None` for a row without.
+    see_all: dict | None = None
     #: HOW LONG THE ROLE'S ANSWER TOOK, in seconds (#1017): from the person's message to the
     #: moment the reply was written. `None` for a line that is not an answer, and for every row
     #: written before it was measured - unknown, never zero.
@@ -350,7 +423,9 @@ def partition(project, *, registry=None) -> Partition:
             from beeverforge.registry import ProjectRegistry
 
             registry = ProjectRegistry()
-        everyone = list(registry.list())
+        # one this version refuses for a word is a member all the same: a deletion that left its
+        # rows behind would be reported as done
+        everyone = list(getattr(registry, "all_registered", registry.list)())
     except Exception as exc:  # noqa: BLE001 — the siblings are a read, the project's own is not
         log.warning("[%s] could not read the registry for the product's other projects (%s)",
                     name, exc)
@@ -397,7 +472,8 @@ def record(project, *, thread: str, role: str, text: str, actor: str = "",
            channel: str = "", message_id: str = "", in_reply_to: str = "",
            addressed: bool = True, attachments: list | None = None, at: str = "",
            kind: str = ANSWER, received: str = "", asks: str = "",
-           filed: list | None = None, performed: list | None = None) -> str:
+           filed: list | None = None, performed: list | None = None,
+           folds: list | None = None, see_all=None) -> str:
     """Append one turn; returns the `ts` it was written under, or "" when nothing was.
 
     `at` is WHEN IT WAS SAID — the moment the message arrived, stamped once where it came in
@@ -440,6 +516,7 @@ def record(project, *, thread: str, role: str, text: str, actor: str = "",
     lets a handler that records the incoming message ON ARRIVAL exclude that same turn from the
     history it renders one moment later — without it, the current message shows up twice in the
     prompt (once as history, once as the question)."""
+    lead = len(text or "") - len((text or "").lstrip())
     text = (text or "").strip()
     if not text or not thread:
         return ""
@@ -479,6 +556,18 @@ def record(project, *, thread: str, role: str, text: str, actor: str = "",
             # WHAT A YES PERFORMED, card by card: the platform's record of a write, never the
             # role's words (the sandbox check of 2026-12-12)
             extra[PERFORMED_MARK] = performed_rows(performed)
+        if folds and role != "person":
+            # WHERE THE PROPOSALS APPENDED WHOLE ARE in the text, for a page that draws them closed
+            # (the text itself stays whole): only spans that lie inside what is kept
+            kept = fold_rows([{**f, "start": f["start"] - lead, "end": f["end"] - lead}
+                              for f in fold_rows(folds)], length=len(extra["text"]))
+            if kept:
+                extra[FOLDS_MARK] = kept
+        if see_all and role != "person":
+            # THE WHOLE BEHIND THE SHORT TEXT, for a page that opens it in one click, kept with the
+            # row so a conversation opened again draws the same
+            if kept := see_all_row(see_all, shift=lead, length=len(extra["text"])):
+                extra[SEE_ALL_MARK] = kept
         if where.marked:
             extra[PRODUCT_MARK] = where.key
         deployment_metrics_sink().record(MetricRecord(
@@ -531,6 +620,8 @@ def _since_the_answer(project, thread: str, said: datetime) -> float | None:
     previous = None
     for row in newest_rows(project, thread, limit=BEFORE_ROWS):
         when = _said_at(str(row.get("ts", "")))
+        if unsaid(row):
+            continue        # a step the person was never told is no answer of the role's
         if when is None or when >= said or not str((row.get("extra") or {}).get("text", "")
                                                     ).strip():
             continue
@@ -977,7 +1068,11 @@ def _turn(row: dict) -> Turn:
                 attachments=tuple(extra.get("attachments") or ()),
                 filed=tuple(filed_rows(extra.get(FILED_MARK))),
                 performed=tuple(performed_rows(extra.get(PERFORMED_MARK))),
-                took_s=_took_of(extra))
+                took_s=_took_of(extra),
+                folds=tuple(fold_rows(extra.get(FOLDS_MARK), length=len(str(extra.get("text", ""))
+                                                                        .strip()))),
+                see_all=see_all_row(extra.get(SEE_ALL_MARK),
+                                    length=len(str(extra.get("text", "")).strip())))
 
 
 #: How many turns one PAGE of a conversation holds, for the people in it (#566): the catch-up a
@@ -1026,7 +1121,7 @@ def page(project, *, thread: str, before: str = "",
     more = len(found) > limit
     found = found[-limit:] if limit > 0 else []
     cursor = str(found[0].get("sk", "") or found[0].get("ts", "")) if more and found else ""
-    return [_turn(r) for r in found], cursor
+    return [_turn(r) for r in found if not unsaid(r)], cursor
 
 
 #: The mark an erased line carries when a store cannot delete a conversation's rows outright, and

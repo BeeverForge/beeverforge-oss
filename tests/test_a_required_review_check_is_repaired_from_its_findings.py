@@ -25,9 +25,7 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 
-from beeverforge.adapters.forge.azure_devops import AzureReposForge
 from beeverforge.adapters.forge.github import GitHubForge
-from beeverforge.adapters.forge.local import LocalForge
 from beeverforge.contracts import AgentRunResult, JobState, Manifest, RunResult, checks
 from beeverforge.contracts.checks import ASK, FINDINGS_HEADING, REPAIR, CiDecision, decide
 from beeverforge.contracts.manifest import CheckDecl
@@ -205,11 +203,9 @@ def test_a_decision_repairs_from_the_findings_and_cuts_them_like_a_log():
 
 
 def test_a_forge_that_cannot_read_them_leaves_the_decision_an_ask():
-    for forge in (LocalForge.__new__(LocalForge), AzureReposForge.__new__(AzureReposForge)):
-        assert forge.check_findings(pr="1", name=NAME) == ""
     f, _ = _forge()
 
-    class Blind:  # a forge with the declaration and no reader: Azure DevOps, an add-on
+    class Blind:  # a forge with the declaration and no reader: an add-on
         checks_are_typed = True
         declared_checks = DECLARED
 

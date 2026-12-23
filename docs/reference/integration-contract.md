@@ -77,9 +77,9 @@ python -m beeverforge.api.contract --check path/to/integration-contract.json
 ```
 
 It regenerates the contract in memory and exits 1, naming the command above, when the file differs
-or cannot be generated. The release workflow runs `--check` before it assembles the release assets
-and before `action-gh-release` creates the GitHub Release, so a drifted file fails the release and
-publishes no release.
+or cannot be generated. A file it cannot read is said as such, also with exit 1. The release workflow
+runs `--check` before any job publishes, so a drifted file fails the release: no image, no wheel
+and no GitHub Release is published.
 
 ## Asking what a release has
 
@@ -92,8 +92,9 @@ python -m beeverforge.api.contract --has-action resume --param choice --file int
 ```
 
 Exit 0 means yes; exit 1 means no, and the printed line names the action or parameter that is
-missing. Use `--file` with the `integration-contract.json` attached to the release you care about,
-or without `--file` for the release installed beside the command. Without `--param` it answers only
+missing; exit 2 means the contract could not be read. Use `--file` with the
+`integration-contract.json` attached to the release you care about, or leave `--file` out for the
+release installed beside the command, whose contract is generated from its own code. Without `--param` it answers only
 whether the action exists.
 
 ## What a consumer should know

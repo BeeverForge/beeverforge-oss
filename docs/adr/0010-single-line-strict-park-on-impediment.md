@@ -1,6 +1,9 @@
 # ADR 0010 — Single-line strict: the queue advances only on a clean merge (park on any impediment)
 
-- **Status:** **Accepted; shipped.**
+- **Status:** **Accepted; shipped.** **Partly superseded by
+  [ADR-0065](0065-a-card-that-waits-for-a-person-holds-no-place.md):** an impediment still parks the
+  job, but a job that waits for a person no longer holds its slot, and a park nobody answers is no
+  longer skipped by a clock.
 - **Date:** 2026-07-17
 - **Supersedes** the part of [ADR-0007](0007-floor-frees-at-merge.md) that let `needs_refinement`
   / `on_hold` **free** the floor. Relates to ADR-0004 (CI-repair pause), ADR-0001 [D-12].
@@ -210,6 +213,16 @@ that saw the gate (`events.lanes_held_at_the_gate`): the requester in the conver
 accept the change or say what to change — and the operators on the card, with `BEEVERFORGE_LANE_HELD`
 in the log. Again every 24 hours while the wait lasts, at most 7 times per wait, the seventh saying
 it is the last. A gate with no card behind it is said by the 48-hour telling alone, as before.
+
+## Amended 2026-12-19 — the lane counts the jobs that work (ADR-0065)
+
+The owner of the deployment decided it: what the strict line protected, the order between cards, is
+declared since 2026-12-09, and what it cost was lanes held for days by cards nobody was building.
+[ADR-0065](0065-a-card-that-waits-for-a-person-holds-no-place.md) replaces two sentences of this
+record: "a parked workflow blocks the next ticket" and "the park auto-**skips**, freeing the floor".
+The amendment of 2026-12-12 above is kept for a different end: a pull request that waits for a
+person holds nobody up by its place any more, so what its requester hears is which cards DEPEND on
+it.
 
 ## Amended 2026-12-19 — a park holds its lane, and not the other lanes' merges (#1324)
 

@@ -1,0 +1,16 @@
+........................................................F..........      [100%]
+=================================== FAILURES ===================================
+__________________________ test_the_main_line_is_red ___________________________
+
+    def test_the_main_line_is_red() -> None:
+>       assert PLANTER, "planted: the main line is red"
+E       AssertionError: planted: the main line is red
+E       assert False
+
+tests/test_rehearsal_red_main.py:9: AssertionError
+=============================== warnings summary ===============================
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/test_rehearsal_red_main.py::test_the_main_line_is_red - Assertio...
+1 failed, 66 passed, 244 deselected, 1 warning in 0.15s
+make: *** [Makefile:13: test] Error 1

@@ -27,8 +27,8 @@ The failure message names the command that writes it again.
 
 `--check [path]` compares a file against what the code generates and exits 1 when it differs.
 `--has-action NAME [--param NAME] [--file path]` answers whether a release's contract has an
-action, and whether that action takes a parameter, with exit 0 when it does and 1 when it does
-not.
+action, and whether that action takes a parameter, with exit 0 when it does, 1 when it does not
+and 2 when the contract cannot be read. Without `--file` the release is the installed one.
 """
 
 from __future__ import annotations
@@ -146,13 +146,20 @@ def render() -> str:
     return json.dumps(document(), separators=(",", ":"), ensure_ascii=False) + "\n"
 
 
-def _answer(path: Path, action: str, param: str | None) -> int:
-    """Answer whether a release's contract has `action`, and whether it takes `param`."""
+#: How an answer names the contract when no `--file` was given.
+INSTALLED = "the installed release"
+
+
+def _answer(path: Path | None, action: str, param: str | None) -> int:
+    """Answer whether a release's contract has `action`, and whether it takes `param`. Without a
+    `path` the release is the installed one, and its contract is generated from its own code: the
+    committed file is in a checkout, not in an installation."""
     try:
-        loaded = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        print(f"could not read {path}: {exc}", file=sys.stderr)
+        loaded = document() if path is None else json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001 — unread is exit 2, never "no"
+        print(f"could not read {path or INSTALLED}: {exc}", file=sys.stderr)
         return 2
+    path = path or INSTALLED
     actions = loaded.get("actions") if isinstance(loaded, dict) else None
     if not isinstance(actions, dict):
         print(f"{path} is not an integration contract", file=sys.stderr)
@@ -189,11 +196,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="with --has-action, answer whether the action takes this parameter")
     parser.add_argument("--file", metavar="PATH",
                         help="with --has-action, the release's contract "
-                             "(default: the committed one)")
+                             "(default: the installed release's)")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
 
     if args.has_action is not None:
-        return _answer(Path(args.file or args.path or COMMITTED), args.has_action, args.param)
+        given = args.file or args.path
+        return _answer(Path(given) if given else None, args.has_action, args.param)
     if args.param is not None:
         parser.error("--param needs --has-action")
 
@@ -208,8 +216,10 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         try:
             committed = target.read_text(encoding="utf-8")
-        except OSError:
-            committed = ""
+        except (OSError, UnicodeError) as exc:
+            print(f"could not read {target}: {exc}\n\nWrite it again with:\n\n    {COMMAND}\n",
+                  file=sys.stderr)
+            return 1
         if committed != expected:
             print(f"{target} is not what the code generates. Write it again with:\n\n"
                   f"    {COMMAND}\n", file=sys.stderr)

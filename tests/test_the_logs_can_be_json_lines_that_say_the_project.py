@@ -187,6 +187,9 @@ OUTSIDE_THE_LOG = {
         "announce": "the one door for a line for a person: it prints only where the process's "
                     "lines are not JSON",
         "configure": "hands stderr to the log's own handler"},
+    "beeverforge/roles/relay.py": {
+        "main": "the program a harness starts as its tool server, a process of its own: what it "
+                "writes is the tool protocol, read by the harness and by nobody else"},
     "beeverforge/observability/health.py": {
         "probe": "the probe a healthcheck runs, a process of its own (`python -m "
                  "beeverforge.observability.health`) whose stderr `docker inspect` shows"},
@@ -195,8 +198,10 @@ OUTSIDE_THE_LOG = {
                     "agent starts there: it speaks to that terminal, and no process of the "
                     "deployment imports it"},
     "beeverforge/runtime/boxed_job.py": dict.fromkeys(
-        ("_options", "_no_identity", "_a_count", "_said", "run_boxed", "run_ci_repair",
-         "_told_the_declared_checks", "run_conflict_pass", "run_review_pass", "_emit"),
+        ("_options", "_no_identity", "_a_count", "_said", "_published", "run_boxed",
+         "run_ci_repair", "_told_the_declared_checks", "run_conflict_pass", "run_review_pass",
+         "run_after_main",
+         "_emit", "_what_stopped_it"),
         "the program a remote box runs (`python -m beeverforge.runtime.boxed_job`), reached from "
         "its `main` only: its stdout is the box's log, whose result line the host parses"),
     "beeverforge/runtime/temporal/schedule.py": {
@@ -529,9 +534,9 @@ LINE_LEVELS = {
     # verdict of the text that was judged, and its job ends without a pass — never silent
     ("beeverforge/runtime/temporal/activities.py", "_read_again",
      "BEEVERFORGE_CARD_CHANGED_UNDER_THE_DOOR "): NEVER_SILENT,
-    ("beeverforge/adapters/sandbox/container.py", "ContainerSandbox._start",
+    ("beeverforge/adapters/sandbox/container.py", "ContainerSandbox._remove_the_leftover",
      "BEEVERFORGE: removing the leftover box "): NEVER_SILENT,
-    ("beeverforge/adapters/sandbox/container.py", "ContainerSandbox._start",
+    ("beeverforge/adapters/sandbox/container.py", "ContainerSandbox._remove_the_leftover",
      "BEEVERFORGE: could not remove the leftover box "): NEVER_SILENT,
     ("beeverforge/adapters/agent/claude_code.py", "_snapshot_session",
      "BEEVERFORGE_RESUME: the session snapshot is "): NEVER_SILENT,
@@ -541,6 +546,8 @@ LINE_LEVELS = {
      "BEEVERFORGE_RESUME: session snapshot failed ("): NEVER_SILENT,
     ("beeverforge/adapters/agent/claude_code.py", "_restore_session",
      "BEEVERFORGE_RESUME: session restore failed ("): NEVER_SILENT,
+    ("beeverforge/adapters/agent/claude_code.py", "ClaudeCodeAdapter.converse",
+     "BEEVERFORGE_TOKEN: token '"): NEVER_SILENT,
     ("beeverforge/adapters/agent/claude_code.py", "ClaudeCodeAdapter._invoke",
      "BEEVERFORGE_TOKEN: token '"): NEVER_SILENT,
     ("beeverforge/adapters/agent/claude_code.py", "ClaudeCodeAdapter._invoke",

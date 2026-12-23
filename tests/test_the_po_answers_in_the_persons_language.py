@@ -294,7 +294,8 @@ def test_a_requirement_a_portuguese_sim_confirms_is_recorded_in_the_projects_lan
     written = {}
     monkeypatch.setattr(product_module, "propose_requirement",
                         lambda **kw: written.update(kw) or SimpleNamespace(
-                            ok=True, number=7, url="", existed=False, merged=True))
+                            ok=True, number=7, url="", existed=False, merged=True,
+                            revised=False))
     project = _project("en").model_copy(update={"language": "pt-BR", "recorded_language": "en"})
     project.product.admins = ["U1"]
     context = SimpleNamespace(available=True, requirements_dir="r",
