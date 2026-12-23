@@ -170,6 +170,8 @@ GREEN_ANSWERS: dict[str, Any] = {
     # run on the framework baseline plus each project's own. A test about a missing/empty
     # directory names its own tier.
     "operator_guidelines": lambda: _no_operator_guidelines(),
+    # No deployment gate overlay configured — the ordinary case, an `ok` finding.
+    "gate_overlay": lambda: _no_gate_overlay(),
     # No axis declares `identity: workload` (#373) — the ordinary case, and NOT a check skipped:
     # `probes_for` sets this only where a declaration makes the metadata endpoint a credential,
     # so a project that declares none has no such line. A test about a declared identity names
@@ -241,6 +243,12 @@ def _no_operator_guidelines():
     from beeverforge.orchestrator.operator_guidelines import OperatorTier
 
     return OperatorTier(configured=False)
+
+
+def _no_gate_overlay():
+    from beeverforge.policy import gate_overlay
+
+    return gate_overlay.OverlayState()
 
 
 def a_fully_pinned_probe_set(**over) -> doctor.Probes:

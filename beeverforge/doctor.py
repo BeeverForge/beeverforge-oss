@@ -543,6 +543,10 @@ class Probes:
     #: without the organisation's standards while nothing fails. None = an older Probes; the check
     #: is skipped rather than invented.
     operator_guidelines: Callable[[], object] | None = None
+    #: The DEPLOYMENT's gate overlay state (`policy/gate_overlay.py`): whether the operator's
+    #: `BEEVERFORGE_GATE_OVERLAY` applied, is unset, or was refused before it could tighten the
+    #: floor. None = an older Probes; the check is skipped.
+    gate_overlay: Callable[[], object] | None = None
     #: How this machine searches and reads a product (`ReadingState`) — None for a project with no
     #: product module, whose documents nobody reads (#337). None = an older Probes, too.
     product_reading: Callable[[], ReadingState] | None = None
@@ -750,6 +754,8 @@ def diagnose(probes: Probes) -> Report:
     if probes.operator_guidelines:
         findings.append(_guarded("operator_guidelines",
                                  lambda: _operator_guidelines(probes)))
+    if probes.gate_overlay:
+        findings.append(_guarded("gate_overlay", lambda: _gate_overlay(probes)))
     findings.append(_guarded("quality_floor", lambda: _floor(probes)))
     if probes.ci_checks:
         findings.append(_guarded("ci_declared", lambda: _ci_declared(probes)))
@@ -1948,6 +1954,30 @@ def _operator_guidelines(p: Probes) -> Finding:
     if r:
         detail += f" + {r} reference doc{'' if r == 1 else 's'}"
     return Finding("op_guidelines", True, f"{tier.dir}{ver}: {detail}")
+
+
+def _gate_overlay(p: Probes) -> Finding:
+    """The deployment's own gate overlay: unset, applied with its stamp, or refused."""
+    from beeverforge.policy.gate_overlay import ENV_VAR, OverlayState
+
+    answer = p.gate_overlay() if p.gate_overlay else None
+    if not isinstance(answer, OverlayState) or answer.status == "unset":
+        return Finding(
+            "gate_overlay", True,
+            f"no deployment gate overlay set ({ENV_VAR}) — every project inherits the shipped "
+            f"floor unchanged")
+    if answer.status == "refused":
+        return Finding(
+            "gate_overlay", False,
+            answer.message or "the deployment gate overlay was refused",
+            answer.remedy or f"fix the overlay or unset {ENV_VAR}")
+    overlay = answer.overlay
+    if overlay is None:
+        return Finding("gate_overlay", True, f"{ENV_VAR} is set and added nothing")
+    return Finding(
+        "gate_overlay", True,
+        f"{overlay.stamp.describe()} — {len(overlay.gates)} gate(s) and "
+        f"{len(overlay.protected_paths)} protected path(s) added")
 
 
 def _normalised(command: str) -> str:
@@ -4229,6 +4259,7 @@ def probes_for(project) -> Probes:
         # THE DEPLOYMENT's central guidelines (#318) — read from the environment, so it is the
         # same tier `build_context` feeds the agent, reported before the first ticket.
         operator_guidelines=lambda: _operator_guidelines_tier(),
+        gate_overlay=lambda: _gate_overlay_state(),
         product_reading=_reading_probe if getattr(project, "product", None) else None,
         product_conversation=(lambda: _conversation_probe(project)
                               if _a_product(project) else None),
@@ -4731,3 +4762,9 @@ def _operator_guidelines_tier():
     from beeverforge.orchestrator.operator_guidelines import gather
 
     return gather()
+
+
+def _gate_overlay_state():
+    from beeverforge.policy.gate_overlay import doctor_state
+
+    return doctor_state()

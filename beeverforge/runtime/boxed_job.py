@@ -671,6 +671,11 @@ def main() -> int:
     issue = os.environ.get("BEEVERFORGE_ISSUE", "")
     try:
         cfg = config_from_env(dict(os.environ))
+        # the deployment's own gates, or nothing runs here (#185), as at the worker's door
+        from beeverforge.policy import gate_overlay
+
+        if refused := gate_overlay.refusal_in_a_box():
+            raise RuntimeError(refused)
         # DETERMINISTIC workdir (C2, audit HIGH): the agent CLI keys its session transcripts by
         # the working directory's PATH. A random mkdtemp per container meant a resumed run's cwd
         # never matched the paused run's, so a restored session could not be found by --resume.

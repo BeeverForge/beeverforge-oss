@@ -95,10 +95,23 @@ def _load_environment() -> None:
     former_names.warn(former_names.carry_over())
 
 
+def _refuse_refused_gate_overlay(ctx: typer.Context | None = None) -> None:
+    command = getattr(ctx, "invoked_subcommand", "") if ctx is not None else ""
+    if command in ("doctor", "explain"):
+        return
+    from beeverforge.policy import gate_overlay
+
+    state = gate_overlay.doctor_state()
+    if state.status == "refused":
+        typer.echo(f"✗ {state.message}")
+        raise typer.Exit(2)
+
+
 @app.callback()
-def _main() -> None:
+def _main(ctx: typer.Context | None = None) -> None:
     """Runs before every command (including subcommands), so every entry loads the same way."""
     _load_environment()
+    _refuse_refused_gate_overlay(ctx)
 
 
 @project_app.command("add")

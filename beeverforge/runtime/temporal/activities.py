@@ -1548,8 +1548,12 @@ def _remote_launch(project, kind: str, build_box: Callable[[dict[str, str]], Box
     non-empty, which `box_launch_credentials` answers only for a declaring launcher: a launcher
     that declares nothing is called with exactly the keywords every launcher was called with
     before the declaration existed (`AcmeRunner.launch` takes no `references`)."""
+    from beeverforge.policy import gate_overlay
+
     runner = remote_box(kind)
     env, references = box_launch_credentials(project, kind, runner)
+    # the deployment's own gates run where the gates run, or the box says why they cannot (#185)
+    extra_env = {**gate_overlay.carried(), **extra_env}
     if references:
         launch["references"] = references
     _unless_stopped("launch on the remote box")
