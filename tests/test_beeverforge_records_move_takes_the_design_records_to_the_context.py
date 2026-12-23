@@ -182,6 +182,15 @@ def product(tmp_path, monkeypatch, git_bed):
         monkeypatch.setattr(
             forge_registry, "clone_url_for",
             lambda project, repo="", **kw: str(remotes.get(repo, tmp_path / "nowhere.git")))
+        # the source manifest is read through `resolve_repo_path`, which asks `_authenticated`;
+        # the requirements publication reads it after a card action, so point it at the fake
+        # remotes instead of the real forge URL.
+        from beeverforge import factory as factory_module
+
+        monkeypatch.setattr(
+            factory_module, "_authenticated",
+            lambda project, url, token="":
+            str(remotes["acme/api"]) if url.endswith("/acme/api.git") else url)
         monkeypatch.setattr(tracker_registry, "build_tracker",
                             lambda project, **kw: built.tracker())
         monkeypatch.setattr(boards, "build_board",

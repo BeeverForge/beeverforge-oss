@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from beeverforge.contracts import Manifest
 from beeverforge.contracts.state import RiskLevel
-from beeverforge.policy import floor
+from beeverforge.policy import floor, gate_overlay
 from beeverforge.policy.presets import available_stacks, load_preset, org_default_validation
 from beeverforge.policy.profiles import ResolvedProfile
 
@@ -144,7 +144,9 @@ def floor_reason(manifest: Manifest) -> str | None:
     roles = ", ".join(f"`{m}`" for m in missing)
     remedy = " ".join(_ROLE_REMEDY.get(m, _GENERIC_REMEDY.format(role=m)) for m in missing)
     remedy += " The next tick picks it up."
-    if "security" in missing and org_default_validation() is None:
+    if "security" in missing and gate_overlay.refusal():
+        remedy = gate_overlay.refusal()
+    elif "security" in missing and org_default_validation() is None:
         # A DIFFERENT FAULT WEARING THE SAME SENTENCE. Every project inherits a `security` gate
         # from `org_defaults/floor.yaml`, so this role can only be missing when that file could
         # not be read — which is a broken INSTALL, not a client who forgot a line. Blaming the
@@ -211,7 +213,10 @@ def check(manifest: Manifest, repo_root: Path) -> ConformanceReport:
     #    a missing `org_defaults/floor.yaml` makes the next check blame a client repository for a
     #    gate the platform failed to supply. An error, not a warning: it is the only issue in this
     #    report that no edit to `.beeverforge/project.yaml` can fix.
-    if org_default_validation() is None:
+    refused = gate_overlay.refusal()
+    if refused:
+        issues.append(ConformanceIssue(level="error", message=refused))
+    elif org_default_validation() is None:
         issues.append(
             ConformanceIssue(
                 level="error",

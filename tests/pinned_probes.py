@@ -145,6 +145,7 @@ GREEN_ANSWERS: dict[str, Any] = {
     # The credential reads everything about the checks (#963), so no `ci_read` line.
     "ci_read": lambda: "",
     "box_gate": lambda: None,  # nothing holds pickup — the box is proven
+    "project_options": lambda: (True, "acme: no project option is set in the registry", ""),
     "foreign_proofs": lambda: False,  # a single-repo project: no foreign proof recorded
     "api_budget": _a_budget_with_room,
     "open_proposal": lambda: "",  # no proposal is open; the manifest above is merged
@@ -170,6 +171,8 @@ GREEN_ANSWERS: dict[str, Any] = {
     # run on the framework baseline plus each project's own. A test about a missing/empty
     # directory names its own tier.
     "operator_guidelines": lambda: _no_operator_guidelines(),
+    # No deployment gate overlay configured — the ordinary case, an `ok` finding.
+    "gate_overlay": lambda: _no_gate_overlay(),
     # No axis declares `identity: workload` (#373) — the ordinary case, and NOT a check skipped:
     # `probes_for` sets this only where a declaration makes the metadata endpoint a credential,
     # so a project that declares none has no such line. A test about a declared identity names
@@ -241,6 +244,12 @@ def _no_operator_guidelines():
     from beeverforge.orchestrator.operator_guidelines import OperatorTier
 
     return OperatorTier(configured=False)
+
+
+def _no_gate_overlay():
+    from beeverforge.policy import gate_overlay
+
+    return gate_overlay.OverlayState()
 
 
 def a_fully_pinned_probe_set(**over) -> doctor.Probes:

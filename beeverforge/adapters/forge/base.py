@@ -759,8 +759,12 @@ class RepositoryCreatingForge(Protocol):
     """
 
     def create_repository(self, *, name: str, private: bool = True,
-                          description: str = "") -> tuple[str, bool]:
+                          description: str = "", template: str = "") -> tuple[str, bool]:
         """`(repo, created)` — the `owner/name` that now exists, and whether WE made it.
+
+        `template` is the repository template the person named (`owner/name`), when the new
+        repository is to start from one; empty asks for an empty repository. A forge that cannot
+        create from a template refuses by name rather than silently making an empty one.
 
         IDEMPOTENT, AND THE SECOND VALUE IS WHY. A repository that already exists is the expected
         case, not a failure: a client may have made it themselves, an earlier onboarding may have

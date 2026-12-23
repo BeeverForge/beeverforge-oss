@@ -197,6 +197,25 @@ def test_an_update_that_changes_no_published_field_publishes_nothing(state):
     assert len(sink.given) == 1
 
 
+def test_moving_an_item_to_another_release_republishes_it_and_nothing_else_does(state):
+    tracker, sink, clock = Tracker([_item(1)]), Sink(), Clock()
+    _round(tracker, sink, clock, state)
+    assert "release" not in sink.rows()[0].body
+    sink.given.clear()
+
+    clock.tick()
+    tracker.change("1", release="2027 Q1", updated_at=clock().isoformat())
+    _round(tracker, sink, clock, state)
+
+    assert [r.key for r in sink.given[-1].rows] == ["1"]
+    assert sink.rows()[-1].body["release"] == "2027 Q1"
+    sink.given.clear()
+    clock.tick()
+    tracker.change("1", updated_at=clock().isoformat())
+    _round(tracker, sink, clock, state)
+    assert sink.given == [], "an update that changes no published field, release included, publishes nothing"
+
+
 # ── paging within the budget, and the backfill across rounds ─────────────────────────────────────
 
 

@@ -47,6 +47,7 @@ organisation's to create, as it always was.
 from __future__ import annotations
 
 import logging
+import re
 import subprocess
 import tempfile
 from dataclasses import dataclass, field
@@ -109,6 +110,17 @@ class Sourced:
     listed_now: bool
     #: the accepted requirements whose breakdown waited for the code, in number order
     waiting: tuple[int, ...] = field(default_factory=tuple)
+    #: the repository was created by this call (`product_first_source` with `create`)
+    created: bool = False
+    #: a second run found the repository already there, and this call changed nothing in it
+    found: bool = False
+    #: the template the person named, or "" for an empty repository
+    template: str = ""
+    #: what the repository is to hold: language, framework and build, each with where it came from
+    holds: dict[str, str] = field(default_factory=dict)
+    hold_sources: dict[str, str] = field(default_factory=dict)
+    #: what the create plan said before the repository was made
+    plan: dict[str, object] = field(default_factory=dict)
 
 
 # ── start ──────────────────────────────────────────────────────────────────────────────────────
@@ -292,7 +304,7 @@ def _link(project) -> tuple[bool, str, str]:
 # ── the first source ───────────────────────────────────────────────────────────────────────────
 
 def first_source(name: str, repo_path: str, *, token_env: str = "", board_owner: str = "",
-                 board_number: str = "") -> Sourced:
+                 board_number: str = "", awaiting_box_proof: bool = False) -> Sourced:
     """Give `name`, a product that started before its code, its code repository at `repo_path`.
 
     THE SAME AXES `project add` WRITES (`doors.axes_for`), on the forge the context lives on: the
@@ -343,6 +355,8 @@ def first_source(name: str, repo_path: str, *, token_env: str = "", board_owner:
     row = {**project.model_dump(mode="json"), "repo_path": ref, "forge": None, "ci": None,
            **{axis: ref_.model_dump(mode="json") for axis, ref_ in axes.items()}}
     row["product"] = {**row["product"], "docs_repo": docs_repo}
+    if awaiting_box_proof:
+        row["product"] = {**row["product"], "awaiting_box_proof": True}
     would_be = Project(**row)
     entry = _source_repo(would_be)
     if not normalize_repo(entry):
@@ -495,3 +509,557 @@ def _waiting(project) -> tuple[int, ...]:
         return ()
     return tuple(sorted(r.number for r in corpus.requirements
                         if r.is_promise and not r.came_from_the_code))
+
+
+# ── creating the first source when it does not exist (#260) ────────────────────────────────────
+
+#: What a code repository needs to say it is to hold, before a person agrees to create it.
+_HOLDS = ("language", "framework", "build")
+_HOLD_LINE = re.compile(
+    r"^\s*(?:(?:#{1,6}|[-*+])\s+)?(?:\*\*|__)?(language|framework|build)(?:\*\*|__)?\s*[:=]\s*"
+    r"(.+?)\s*$", re.IGNORECASE)
+_HOLD_TABLE = re.compile(
+    r"^\s*\|\s*(?:\*\*)?(language|framework|build)(?:\*\*)?\s*\|\s*(.+?)\s*\|", re.IGNORECASE)
+_HOLD_EXTENSIONS = frozenset({".md", ".markdown", ".txt", ".yaml", ".yml", ".json", ".toml"})
+#: How much of one language, framework or build value a document may name; its end is cut.
+_HOLD_CHARS = 500
+#: How many context documents are read for what the code repository is to hold; later ones are
+#: not read.
+_HOLD_FILES = 400
+#: How much of a forge's refusal is quoted when creating the repository fails; its end is cut.
+_FORGE_REFUSAL_CHARS = 400
+
+
+def _clean_hold(value: object) -> str:
+    text = " ".join(str(value or "").split()).strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"', "`"):
+        text = text[1:-1].strip()
+    from beeverforge.runtime.failure_evidence import scrubbed
+
+    return scrubbed(text)[:_HOLD_CHARS] if text else ""
+
+
+def _holds_in_document(rel: str, text: str) -> dict[str, tuple[str, str]]:
+    """The explicit language, framework and build a document states, with `path:line`.
+
+    ONLY A LABEL SOMEBODY WROTE: an unlabelled guess from prose is exactly what the rule forbids.
+    A YAML/JSON mapping is read by its own keys; a text line is read when it begins with one of the
+    three labels (optionally as a bullet, a Markdown heading, in bold, or in a Markdown table)."""
+    found: dict[str, tuple[str, str]] = {}
+
+    def keep(key: str, value: object, where: str) -> None:
+        key = (key or "").strip().lower()
+        said = _clean_hold(value)
+        if key in _HOLDS and said and key not in found:
+            found[key] = (said, where)
+
+    if Path(rel).suffix.lower() in (".yaml", ".yml", ".json", ".toml"):
+        try:
+            from beeverforge.util import yaml_io
+
+            data = yaml_io.load(text)
+        except Exception as exc:  # noqa: BLE001 — not a mapping we can read is no declaration
+            log.info("the declaration %s could not be read as YAML (%s) — it names no hold",
+                     rel, str(exc)[:120])
+            data = None
+        if isinstance(data, dict):
+            for key, value in data.items():
+                if isinstance(key, str) and isinstance(value, str | int | float):
+                    keep(key, value, rel)
+            for block in ("repository", "repo", "holds", "stack", "project"):
+                inner = data.get(block)
+                if isinstance(inner, dict):
+                    for key, value in inner.items():
+                        if isinstance(key, str) and isinstance(value, str | int | float):
+                            keep(key, value, rel)
+    for at, line in enumerate(text.splitlines(), 1):
+        for pattern in (_HOLD_LINE, _HOLD_TABLE):
+            match = pattern.match(line)
+            if match:
+                keep(match.group(1), match.group(2), f"{rel}:{at}")
+                break
+    return found
+
+
+def _holds_in_tree(root: Path) -> tuple[dict[str, tuple[str, str]], str]:
+    """`(holds, conflict)` read from every document in the context checkout at `root`: each value
+    with its `path:line`, or the sentence refusing two documents that disagree."""
+    found: dict[str, list[tuple[str, str]]] = {}
+    files = sorted(
+        (p for p in root.rglob("*")
+         if p.is_file() and ".git" not in p.parts and p.suffix.lower() in _HOLD_EXTENSIONS),
+        key=lambda p: p.relative_to(root).as_posix())[:_HOLD_FILES]
+    for path in files:
+        try:
+            if path.stat().st_size > 1_000_000:
+                continue
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        rel = path.relative_to(root).as_posix()
+        for key, (value, where) in _holds_in_document(rel, text).items():
+            found.setdefault(key, []).append((value, where))
+    out: dict[str, tuple[str, str]] = {}
+    for key in _HOLDS:
+        rows = found.get(key) or []
+        if not rows:
+            continue
+        shapes = {" ".join(v.split()).casefold() for v, _ in rows}
+        if len(shapes) > 1:
+            shown = "; ".join(f"{v!r} at {where}" for v, where in rows[:4])
+            return out, (f"the product's context documents disagree about {key}: {shown} — "
+                         f"nothing was created; keep the one that is true")
+        out[key] = rows[0]
+    return out, ""
+
+
+def _holds_from_context(project) -> tuple[dict[str, tuple[str, str]], str]:
+    """What the product's context says its code repository is to hold, if any document does."""
+    try:
+        from beeverforge.product.loader import load_product_context
+
+        ctx = load_product_context(project)
+    except Exception as exc:  # noqa: BLE001 — no readable context is no declaration, said
+        log.info("could not read %s's context for what its repository holds (%s)",
+                 getattr(project, "name", "?"), str(exc)[:160])
+        return {}, ""
+    root = Path(getattr(ctx, "docs_path", "") or "")
+    if not str(root) or not root.is_dir():
+        return {}, ""
+    return _holds_in_tree(root)
+
+
+def _creation_holds(project, *, language: str, framework: str, build: str
+                    ) -> tuple[dict[str, str], dict[str, str], list[str]]:
+    """`(holds, sources, missing)` — each named by the person, else read from a context document.
+    A document and a name that disagree are refused rather than one silently winning."""
+    named = {"language": language, "framework": framework, "build": build}
+    values: dict[str, str] = {}
+    sources: dict[str, str] = {}
+    from_context: dict[str, tuple[str, str]] = {}
+    from_context, conflict = _holds_from_context(project)
+    if conflict:
+        raise Refused(CONFLICT, conflict)
+    for key in _HOLDS:
+        said = _clean_hold(named[key])
+        if said:
+            values[key] = said
+            sources[key] = "named by the person"
+            if key in from_context and " ".join(from_context[key][0].split()).casefold() != \
+                    " ".join(said.split()).casefold():
+                raise Refused(CONFLICT, f"the context document says {key} is "
+                                        f"{from_context[key][0]!r} at {from_context[key][1]} and "
+                                        f"the caller named {said!r} — nothing was created; keep "
+                                        f"the one that is true")
+        elif key in from_context:
+            values[key], sources[key] = from_context[key]
+    missing = [key for key in _HOLDS if key not in values]
+    return values, sources, missing
+
+
+def _source_entry(project) -> str:
+    from beeverforge.product.config import _source_repo
+
+    return _source_repo(project)
+
+
+def _same_repository(project, kind: str, ref: str) -> bool:
+    """Whether `ref` names the code repository the project already has."""
+    from beeverforge import doors
+    from beeverforge.product.config import normalize_repo
+
+    held = str(getattr(project, "repo_path", "") or "").strip()
+    if kind == "local":
+        try:
+            return Path(held).expanduser().resolve() == Path(ref).expanduser().resolve()
+        except OSError:
+            return held == ref
+    wanted = normalize_repo(ref)
+    if kind == "github":
+        if "://" in ref or ref.startswith("git@"):
+            wanted = normalize_repo(doors.infer_repo(ref))
+        elif "/" not in ref:
+            owner = normalize_repo(str(getattr(getattr(project, "product", None), "docs_repo",
+                                               "") or ""))
+            owner = owner.split("/")[0] if "/" in owner else owner
+            wanted = normalize_repo(f"{owner}/{ref}") if owner else ""
+        for candidate in (held, _source_entry(project)):
+            got = normalize_repo(candidate)
+            if "://" in candidate or candidate.startswith("git@"):
+                got = normalize_repo(doors.infer_repo(candidate))
+            if got and wanted and got == wanted:
+                return True
+        return False
+    leaf = wanted.rpartition("/")[2] if wanted else ""
+    for candidate in (held, _source_entry(project)):
+        norm = normalize_repo(candidate)
+        if norm and leaf and (norm == wanted or norm.rpartition("/")[2] == leaf):
+            return True
+    return False
+
+
+def _creation_target(project, kind: str, ref: str) -> tuple[str, str]:
+    """`(leaf, label)` the forge is asked to create. The organisation is the context's, never
+    the caller's: an address in another organisation is refused before anything is made."""
+    from beeverforge import doors
+    from beeverforge.product.config import normalize_repo
+
+    if kind == "local":
+        path = Path(ref).expanduser()
+        return str(path), str(path)
+    docs_repo = str(getattr(getattr(project, "product", None), "docs_repo", "") or "").strip()
+    if kind == "github":
+        context = doors.infer_repo(docs_repo) if ("://" in docs_repo or
+                                                   docs_repo.startswith("git@")) else docs_repo
+        context = normalize_repo(context)
+        owner = context.split("/")[0] if "/" in context else context
+        raw = ref.strip()
+        if "://" in raw or raw.startswith("git@"):
+            coordinate = doors.infer_repo(raw)
+        elif "/" in raw.strip("/"):
+            coordinate = raw.strip("/")
+        else:
+            coordinate = f"{owner}/{raw.strip('/')}" if owner else raw.strip("/")
+        coordinate = normalize_repo(coordinate)
+        if not coordinate or len(coordinate.split("/")) != 2:
+            raise Refused(INVALID, f"{ref!r} is not a repository reference — name the repository "
+                                   f"as `owner/name` or by its clone URL")
+        if owner and coordinate.split("/")[0] != owner:
+            raise Refused(INVALID, f"{coordinate} is not in {owner}, the organisation the "
+                                   f"product's context repository {docs_repo} lives in — a first "
+                                   f"source is created there, never in another organisation")
+        return coordinate.split("/")[-1], coordinate
+    if kind == "azure_devops":
+        org, ado_project, leaf = doors.ado_coordinates(ref)
+        options = dict(getattr(getattr(project, "forge", None), "options", None) or {})
+        mine_org = str(options.get("organization") or "").strip()
+        mine_project = str(options.get("project") or "").strip()
+        if ref.strip().startswith("http") or ref.strip().startswith("git@"):
+            if not (org and ado_project and leaf):
+                raise Refused(INVALID, f"{ref!r} carries no organisation, project and repository")
+            if mine_org and org.lower() != mine_org.lower():
+                raise Refused(INVALID, f"{ref!r} is in another organisation ({org}) — a first "
+                                       f"source is created in {mine_org}")
+            if mine_project and ado_project.lower() != mine_project.lower():
+                from beeverforge import plugins
+                from beeverforge.adapters.forge.registry import forge_row
+
+                named = plugins.display_name(forge_row(project), "")
+                where = f"the {named} project" if named else "the project"
+                raise Refused(INVALID, f"{ref!r} is in {where} {ado_project}, not {mine_project}, "
+                                       f"where this product's context lives")
+            return leaf, f"{ado_project}/{leaf}"
+        raw = ref.strip().strip("/")
+        if "/" in raw:
+            project_part, _, name_part = raw.rpartition("/")
+            if mine_project and project_part.lower() != mine_project.lower():
+                raise Refused(INVALID, f"{raw!r} names the project {project_part}, not "
+                                       f"{mine_project}, where this product's context lives")
+            raw = name_part
+        return raw, f"{mine_project}/{raw}" if mine_project else raw
+    raw = ref.strip().strip("/").split("/")[-1]
+    return raw, raw
+
+
+def _creation_forge(project, kind: str, docs_repo: str):
+    """The project's forge, pointed at the context repository for the creation it owns: the
+    organisation comes from there, never from a caller's free text."""
+    from beeverforge.adapters.forge.registry import build_forge
+    from beeverforge.contracts.forge_capabilities import can
+    from beeverforge.product.onboard import _context_token
+
+    view = project.model_copy(deep=True)
+    axis = getattr(view, "forge", None) or getattr(view, "tracker", None)
+    if axis is not None:
+        view.forge = axis.model_copy(update={"repo": docs_repo})
+    forge = build_forge(view, token=_context_token(project))
+    if not can(forge, "create_repository"):
+        raise Refused(INVALID, f"this deployment's forge ({type(forge).__name__}) cannot create a "
+                               f"repository — create {docs_repo.split('/')[0]}'s code repository "
+                               f"itself and give it as the first source "
+                               f"(`beeverforge product first-source "
+                               f"{getattr(project, 'name', '<project>')} <repository>`)")
+    return forge
+
+
+def _create_local_repository(path: str, template: str) -> tuple[str, bool]:
+    """Make an empty repository at `path` on this machine, or find the one an earlier run made.
+    `(path, created)`. RAISES `Refused` when the path exists and is not a repository of its own."""
+    import shutil
+
+    from beeverforge import gitowner
+
+    where = Path(path).expanduser()
+    if where.exists():
+        if gitowner.is_repository(where):
+            return str(where), False
+        if not (where.is_dir() and not any(where.iterdir())):
+            raise Refused(CONFLICT, f"{where} already exists and is not a git repository — "
+                                    f"nothing was created; choose another path or move what is "
+                                    f"there")
+    if template:
+        source = Path(template).expanduser()
+        if not source.is_dir():
+            raise Refused(INVALID, f"this machine's local forge cannot create from the template "
+                                   f"{template!r} — it is not a directory here; create the "
+                                   f"repository without `template` or name a local directory")
+        shutil.copytree(source, where, ignore=shutil.ignore_patterns(".git"),
+                        dirs_exist_ok=True)
+    elif not where.exists():
+        where.mkdir(parents=True, exist_ok=True)
+    made = subprocess.run(gitpin.argv(["init", "-q", "-b", "main", str(where)]),
+                          capture_output=True, text=True, timeout=_GIT_TIMEOUT, check=False)
+    if made.returncode != 0:
+        raise Refused(UNAVAILABLE, f"{where} could not be made a git repository: "
+                                   f"{(made.stderr or made.stdout or '').strip()[-200:]}")
+    if template:
+        from beeverforge.credentials import bot_identity
+
+        bot = bot_identity()
+        ident = ["-c", f"user.name={bot.name}", "-c", f"user.email={bot.email}"]
+        for args in (["add", "-A"],
+                     ["commit", "-qm", f"{where.name}: from the template {template}"]):
+            done = subprocess.run(gitpin.argv([*ident, "-C", str(where), *args]),
+                                  capture_output=True, text=True, timeout=_GIT_TIMEOUT,
+                                  check=False)
+            if done.returncode != 0:
+                raise Refused(UNAVAILABLE, f"the template could not be committed at {where}: "
+                                           f"{(done.stderr or done.stdout or '').strip()[-200:]}")
+    return str(where), True
+
+
+@dataclass(frozen=True)
+class _Planned:
+    """A first source's creation planned, and the forge to carry it out when the plan is made."""
+
+    plan: dict[str, object]
+    project: object
+    kind: str
+    docs_repo: str
+    leaf: str
+    label: str
+    template: str
+    holds: dict[str, str]
+    hold_sources: dict[str, str]
+    forge: object | None = None
+    existing: bool = False
+
+
+def _plan_first_source(name: str, ref: str, *, template: str = "", language: str = "",
+                       framework: str = "", build: str = "") -> _Planned:
+    """What creating `name`'s first code repository would make — which repository, where and from
+    what — validating every refusal before anything can be created. RAISES `Refused`."""
+    from beeverforge.contracts.project import before_its_code
+    from beeverforge.registry import ProjectRegistry
+
+    registry = ProjectRegistry()
+    project = registry.get(name)
+    forge_axis = getattr(project, "forge", None) or project.tracker
+    kind = (getattr(forge_axis, "kind", "") or "github").strip().lower()
+    ref = (ref or "").strip()
+    if not ref:
+        raise Refused(INVALID, f"name {name}'s code repository — the repository to create, as "
+                               f"its forge names it or a path on this machine")
+    if ref.startswith("-"):
+        raise Refused(INVALID, f"a repository is named `owner/name` or a path, not {ref!r}")
+    from beeverforge import doors
+
+    try:
+        foreign = doors.foreign_host(ref, provider=kind)
+    except ValueError:
+        foreign = ref
+    if foreign:
+        raise Refused(INVALID, f"{ref!r} belongs to another forge — {kind} is the forge that "
+                               f"{name}'s context repository is read through, and its code is "
+                               f"created on the same forge so one credential reads both")
+    if not before_its_code(project):
+        if not _same_repository(project, kind, ref):
+            raise Refused(CONFLICT, f"{name} already has its code repository "
+                                    f"({project.repo_path}) — a first source is given once; "
+                                    f"another repository of the product is listed with "
+                                    f"`beeverforge product init {name} --source <repository>`")
+        docs_repo = str(getattr(getattr(project, "product", None), "docs_repo", "") or "")
+        entry = _source_entry(project) or project.repo_path
+        plan: dict[str, object] = {
+            "project": name, "repository": entry, "where": project.repo_path, "kind": kind,
+            "template": "", "empty": True, "holds": {}, "sources": {}, "missing": [],
+            "existing": True,
+        }
+        return _Planned(plan=plan, project=project, kind=kind, docs_repo=docs_repo,
+                        leaf=entry.split("/")[-1], label=entry, template="", holds={},
+                        hold_sources={}, existing=True)
+
+    docs_repo = str(getattr(getattr(project, "product", None), "docs_repo", "") or "").strip()
+    holds, hold_sources, missing = _creation_holds(
+        project, language=str(language or ""), framework=str(framework or ""),
+        build=str(build or ""))
+    if missing:
+        raise Refused(INVALID, f"nothing was created: the product's context has no document that "
+                               f"says what {name}'s repository is to hold, and nothing is guessed "
+                               f"— name {', '.join(missing)} (and the rest of language, framework "
+                               f"and build if no document says it)")
+    leaf, label = _creation_target(project, kind, ref)
+    template = (template or "").strip()
+    if template and (template.startswith("-") or any(ch.isspace() for ch in template) or (
+            kind != "local" and "/" not in template)):
+        raise Refused(INVALID, f"a template repository is named `owner/name`, not {template!r} — "
+                               f"nothing was created")
+    forge = None
+    if kind == "local":
+        from beeverforge import gitowner
+
+        where = label
+        target = Path(where)
+        if target.exists() and not gitowner.is_repository(target) and not (
+                target.is_dir() and not any(target.iterdir())):
+            raise Refused(CONFLICT, f"{target} already exists and is not a git repository — "
+                                    f"nothing was created; choose another path or move what is "
+                                    f"there")
+        if template and not Path(template).expanduser().is_dir():
+            raise Refused(INVALID, f"this machine's local forge cannot create from the template "
+                                   f"{template!r} — it is not a directory here; create the "
+                                   f"repository without `template` or name a local directory")
+    else:
+        forge = _creation_forge(project, kind, docs_repo)
+        try:
+            where = forge.clone_url(label, token=None)
+        except (RuntimeError, ValueError) as exc:
+            raise Refused(INVALID, f"{label!r} has no clone URL on {kind}: {exc} — nothing was "
+                                   f"created") from None
+    plan = {
+        "project": name, "repository": label, "where": where, "kind": kind,
+        "template": template, "empty": not template, "holds": dict(holds),
+        "sources": dict(hold_sources), "missing": [], "language": holds["language"],
+        "framework": holds["framework"], "build": holds["build"], "existing": False,
+    }
+    return _Planned(plan=plan, project=project, kind=kind, docs_repo=docs_repo, leaf=leaf,
+                    label=label, template=template, holds=dict(holds),
+                    hold_sources=dict(hold_sources), forge=forge)
+
+
+def _sourced_from_plan(planned: _Planned) -> Sourced:
+    """The outcome a plan reports without writing anything."""
+    if planned.existing:
+        project = planned.project
+        return Sourced(project=planned.plan["project"], repo_path=project.repo_path,
+                       entry=_source_entry(project), docs_repo=planned.docs_repo,
+                       listed_now=False, waiting=_waiting(project), created=False, found=True,
+                       template="", holds={}, hold_sources={}, plan=dict(planned.plan))
+    return Sourced(project=str(planned.plan["project"]), repo_path=str(planned.plan["where"]),
+                   entry=planned.label, docs_repo=planned.docs_repo, listed_now=False,
+                   waiting=(), created=False, found=False, template=planned.template,
+                   holds=dict(planned.holds), hold_sources=dict(planned.hold_sources),
+                   plan=dict(planned.plan))
+
+
+def plan_first_source(name: str, ref: str, *, template: str = "", language: str = "",
+                      framework: str = "", build: str = "") -> Sourced:
+    """The dry run of `create_first_source`: the plan of which repository would be made, where,
+    and from what, and nothing is made. RAISES `Refused` for what creation would refuse."""
+    return _sourced_from_plan(
+        _plan_first_source(name, ref, template=template, language=language, framework=framework,
+                          build=build))
+
+
+def create_first_source(name: str, ref: str, *, token_env: str = "", board_owner: str = "",
+                        board_number: str = "", template: str = "", language: str = "",
+                        framework: str = "", build: str = "") -> Sourced:
+    """`product_first_source` with `create` and the person's `yes`: make the code repository in
+    the product's forge organisation when it does not exist — empty, or from the template the
+    person names — then give it to the product through `first_source`.
+
+    WHAT IT IS TO HOLD IS READ, NOT GUESSED: a document in the product's context that says its
+    language, framework and build is read; where none does, the person names what is missing.
+    The plan answering it is built by `_plan_first_source` before the repository is made and
+    returned with the outcome. A second run finds the repository and says so; a credential that
+    may not create it is refused by name with nothing written."""
+    planned = _plan_first_source(name, ref, template=template, language=language,
+                                framework=framework, build=build)
+    if planned.existing:
+        return _sourced_from_plan(planned)
+    kind, template, plan = planned.kind, planned.template, planned.plan
+    if kind == "local":
+        target_ref, created = _create_local_repository(planned.leaf, template)
+        found = not created
+    else:
+        forge = planned.forge
+        try:
+            if template:
+                full, created = forge.create_repository(
+                    name=planned.leaf, template=template,
+                    description=f"{name}'s code repository, created by BeeverForge.")
+            else:
+                full, created = forge.create_repository(
+                    name=planned.leaf,
+                    description=f"{name}'s code repository, created by BeeverForge.")
+        except (RuntimeError, ValueError) as exc:
+            from beeverforge.runtime.failure_evidence import scrubbed
+
+            said = scrubbed(gitpin.without_pin(str(exc)))[:_FORGE_REFUSAL_CHARS]
+            if "product declare" in said:
+                said = said.split("Or create the repository yourself", 1)[0].rstrip(" .")
+            raise Refused(UNAVAILABLE, f"{name}'s code repository could not be created in the "
+                                       f"{kind} organisation: {said} — create it yourself and give "
+                                       f"it as the first source (`beeverforge product first-source "
+                                       f"{name} <repository>`), or grant the credential permission "
+                                       f"to create repositories there. Nothing was written") \
+                from None
+        found = not created
+        plan["repository"] = full
+        target_ref = forge.clone_url(full, token=None)
+        plan["where"] = target_ref
+    made = first_source(name, target_ref, token_env=token_env, board_owner=board_owner,
+                        board_number=board_number, awaiting_box_proof=True)
+    return Sourced(project=made.project, repo_path=made.repo_path, entry=made.entry,
+                   docs_repo=made.docs_repo, listed_now=made.listed_now, waiting=made.waiting,
+                   created=created, found=found, template=template, holds=dict(planned.holds),
+                   hold_sources=dict(planned.hold_sources), plan=plan)
+
+
+def onboarding_missing_step(project) -> str:
+    """The onboarding step a product created through `product_first_source create` still waits
+    for, or `""` when its box is proven (`product_first_source`'s own flag keeps every other
+    project exactly as it was)."""
+    cfg = getattr(project, "product", None)
+    if not getattr(cfg, "awaiting_box_proof", False):
+        return ""
+    from beeverforge import box_prove
+
+    proof = box_prove.load(getattr(project, "name", "?") or "?")
+    if proof is not None and proof.ok and not proof.stale:
+        return ""
+    raw = str(getattr(project, "repo_path", "") or "").strip()
+    if not raw:
+        return "box proof"
+    from beeverforge import namespace
+    from beeverforge.factory import looks_like_a_clone_url, resolve_repo_path
+
+    hosted = looks_like_a_clone_url(raw)
+    try:
+        # A hosted repository is read through the worker's cached checkout of its default branch
+        root = resolve_repo_path(project) if hosted else Path(raw).expanduser()
+        manifest = namespace.resolve(root, project.manifest_path,
+                                     project=getattr(project, "name", ""))
+        if not manifest.is_file():
+            return "manifest"
+    except Exception as exc:  # noqa: BLE001 — a local manifest nobody can read is the missing step
+        log.info("could not read %s's manifest to see whether onboarding put it there (%s)",
+                 getattr(project, "name", "?"), str(exc)[:160])
+        # an unfetched repository says nothing about its manifest
+        return "box proof" if hosted else "manifest"
+    return "box proof"
+
+
+def breakdown_wait(project, number: int, language: str | None = None) -> str:
+    """The sentence every door into a breakdown says while it may not start: the code has not
+    started (before its source), or its onboarding's box is not proven yet — naming the missing
+    step — and `""` when it may start."""
+    from beeverforge.contracts.project import before_its_code
+    from beeverforge.product.voice import breakdown_waits_for_code, breakdown_waits_for_onboarding
+
+    if before_its_code(project):
+        return breakdown_waits_for_code(number=number, language=language)
+    step = onboarding_missing_step(project)
+    if step:
+        return breakdown_waits_for_onboarding(number=number, step=step, language=language)
+    return ""

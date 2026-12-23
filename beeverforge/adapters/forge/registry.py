@@ -159,6 +159,30 @@ _azure_devops.when_unreadable = (
     "On Azure DevOps specifically: a repository in ANOTHER project of the organisation must be "
     "qualified `Project/repo`, and the PAT must cover that project (docs/setup/azure-devops.md).")
 
+#: WHAT AN ACTION MAY WRITE TO THIS ROW'S OPTIONS (#213), each with its shape, as the tracker
+#: row declares its own (`adapters/tracker/registry.py::settable_options`). The identity options
+#: are the ones `adapters/credential/registry.py::declared_identity` reads, and `token_env` is
+#: the variable the credential resolution reads — every key here is read by the builder or the
+#: credential resolution, and a test holds both sides equal.
+_github.settable_options = {  # type: ignore[attr-defined]
+    "token_env": "credential",
+}
+_azure_devops.settable_options = {  # type: ignore[attr-defined]
+    "identity": "identity", "identity_client_id": "text", "token_env": "credential",
+}
+_local.settable_options = {}  # type: ignore[attr-defined]
+
+
+def settable_options(kind: str) -> dict[str, str]:
+    """`{option: shape}` an action may write to a forge of `kind` (#213) — what its row declares
+    as `settable_options`, `{}` for a row that declares none or a kind with no row."""
+    kind = (kind or "").strip().lower()
+    builder = FORGES.get(kind) or plugins.builder("forge", kind, builtin=FORGES)
+    declared = getattr(builder, "settable_options", None)
+    if not isinstance(declared, dict):
+        return {}
+    return {str(k): str(v) for k, v in declared.items()}
+
 
 #: kind → builder. GitLab joins as one row here plus `forge/gitlab.py`; nothing else changes.
 FORGES: dict[str, Callable[..., object]] = {

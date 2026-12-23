@@ -128,6 +128,9 @@ class Ports:
         from beeverforge.observability.board_publication import publish_project
 
         publish_project(self.project, after_action=True)
+        from beeverforge.observability.requirements_publication import schedule_for
+
+        schedule_for(self.project)
 
     def sink(self):
         from beeverforge.lifecycle.record import keyed_sink

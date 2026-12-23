@@ -37,7 +37,18 @@ def load_preset(stack: str) -> dict:
     path = _PRESETS_DIR / f"{stack}.yaml"
     if not path.exists():
         return {}
-    return yaml_io.load(path.read_text()) or {}
+    data = yaml_io.load(path.read_text()) or {}
+    if isinstance(data, dict) and isinstance(data.get("validate"), dict):
+        from beeverforge.contracts.manifest import DEPLOYMENT_ROLE_PREFIX
+
+        reserved = sorted(str(k) for k in data["validate"]
+                          if str(k).startswith(DEPLOYMENT_ROLE_PREFIX))
+        if reserved:
+            raise ValueError(
+                f"preset {path.name} declares validate role(s) {', '.join(reserved)} under the "
+                f"reserved `{DEPLOYMENT_ROLE_PREFIX}` prefix — that prefix is for gates the "
+                f"deployment's gate overlay adds")
+    return data
 
 
 def available_stacks() -> list[str]:
@@ -45,8 +56,8 @@ def available_stacks() -> list[str]:
 
 
 @lru_cache(maxsize=1)
-def floor_document() -> dict | None:
-    """The deployment's floor, read and parsed ONCE — or None if this install cannot read it.
+def shipped_floor_document() -> dict | None:
+    """The floor the package ships, read and parsed ONCE — or None if this install cannot read it.
 
     ONE PARSE, BECAUSE TWO GATES TURN ON IT. `org_default_validation` below and
     `protected.floor_protected_paths` both ask this file a question and both turn the answer into a
@@ -109,11 +120,23 @@ def floor_document() -> dict | None:
     return raw
 
 
+@lru_cache(maxsize=1)
+def floor_document() -> dict | None:
+    """The shipped floor with this deployment's gate overlay merged in, or None if either is
+    unreadable or the overlay is refused (`policy/gate_overlay.py`)."""
+    base = shipped_floor_document()
+    if base is None:
+        return None
+    from beeverforge.policy import gate_overlay
+
+    return gate_overlay.merge_into(base)
+
+
 #: Every memoised answer about `floor.yaml`, so ONE call clears all of them. The parse moved down
-#: into `floor_document()`, so clearing an accessor alone would leave the stale document in place —
-#: and a test that rewrote the floor would read the old one, silently, and only in whichever test
-#: happened to run second.
-_FLOOR_CACHES: list = [floor_document]
+#: into `shipped_floor_document()`, so clearing an accessor alone would leave the stale document in
+#: place — and a test that rewrote the floor would read the old one, silently, and only in
+#: whichever test happened to run second.
+_FLOOR_CACHES: list = [shipped_floor_document, floor_document]
 
 
 def register_floor_cache(fn) -> None:
