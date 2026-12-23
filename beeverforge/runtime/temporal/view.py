@@ -2113,6 +2113,16 @@ async def merge_gate(client: Client, project: str, issue: str) -> dict | None:
     return await handle.query(JobWorkflow.awaiting_merge) or None
 
 
+async def park_gate(client: Client, project: str, issue: str) -> dict | None:
+    """What a park that hears `adjust` publishes, read as a gate — None when no job is RUNNING on
+    the card or its park takes no words for the builder."""
+    handle = job_handle(client, project, issue)
+    described = await handle.describe()
+    if described.status != WorkflowExecutionStatus.RUNNING:
+        return None
+    return await _a_park_that_hears_adjust(handle)
+
+
 async def release_gate(client: Client, project: str, issue: str) -> dict | None:
     """What the job on this card publishes while it waits at the LAST gate, before the product's
     users — `{adjust_passes, adjusts_left, hears}` — or None when no job is RUNNING there (#448

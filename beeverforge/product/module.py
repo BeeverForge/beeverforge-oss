@@ -9316,6 +9316,26 @@ class ProductModule:
                 "too_long", ref=number, length=len(said), limit=limit, language=lang))
         return None
 
+    def _the_park_hears_adjust(self, number: str) -> bool:
+        from beeverforge.product import parked
+
+        found = (parked.read(self.project, only=number) or {}).get(number)
+        return found is not None and found.hears_adjust
+
+    def _sent_to_the_builder(self, number: str, *, actor: str, said: str, bar: list[str],
+                             vouched: bool) -> WriteResult:
+        """`send_back`, answered in the words a resume's caller reads."""
+        from beeverforge.product import adjust
+
+        sent = self.send_back(number, actor=actor, instruction=said, criteria=bar,
+                              vouched=vouched)
+        if not sent.ok:
+            return sent
+        headline = adjust.headline(sent, instruction=said,
+                                   language=getattr(self.project, "language", None))
+        return WriteResult(ok=True, ref=sent.ref,
+                           detail=" ".join(filter(None, [headline, sent.detail])))
+
     def _the_park_refused(self, number: str) -> WriteResult | None:
         """The engine's word on the card: parked on a person, and not on a question."""
         from beeverforge.product import parked
@@ -9360,8 +9380,13 @@ class ProductModule:
         number = canonical_ref(number)
         said = (instruction or "").strip()
         bar = [str(c).strip() for c in criteria or () if str(c).strip()]
-        refused = (self._resume_refused(number, actor=actor, said=said, bar=bar, vouched=vouched)
-                   or self._the_park_refused(number))
+        refused = self._resume_refused(number, actor=actor, said=said, bar=bar, vouched=vouched)
+        if refused is None and said and self._the_park_hears_adjust(number):
+            # WORDS FOR THE BUILDER, AT A STOP THAT CAN HAND THEM OVER: a resume would only run
+            # again the step that failed, and no builder would read them
+            return self._sent_to_the_builder(number, actor=actor, said=said, bar=bar,
+                                             vouched=vouched)
+        refused = refused or self._the_park_refused(number)
         if refused is not None:
             return refused
         body = self._card_body(number)
