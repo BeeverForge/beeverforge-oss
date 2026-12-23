@@ -1,0 +1,42 @@
+"""A runner that publishes a test by its class and not its file: the named test is found by its
+own name when only one class has it, and is never taken as proven when more than one does."""
+
+from __future__ import annotations
+
+import pytest
+
+from beeverforge.runtime import test_evidence as te
+
+NAMED = "tests/AuthTests.cs::RevokesToken"
+
+
+class _Forge:
+    def __init__(self, *names):
+        self.names = names
+
+    def test_run(self, *, run, timeout):
+        return {"id": run, "tests": [{"name": n, "result": "passed"} for n in self.names]}
+
+
+def _came_to(named, *published):
+    return te.read_run(_Forge(*published), "1", [named]).tests[0][1]
+
+
+def test_the_only_class_with_the_tests_name_is_the_test():
+    assert _came_to(NAMED, "Ledger.TokenServiceTests.RevokesToken",
+                    "Ledger.TokenServiceTests.Other") == te.PASSED
+
+
+def test_the_same_name_in_two_classes_proves_nothing():
+    assert _came_to(NAMED, "Ledger.TokenServiceTests.RevokesToken",
+                    "Ledger.SessionTests.RevokesToken") == te.AMBIGUOUS
+
+
+@pytest.mark.parametrize("named, published", [
+    # the file's own class ran and does not have it
+    (NAMED, ("Ledger.AuthTests.Other", "Ledger.SessionTests.RevokesToken")),
+    # a runner that publishes the module names another one
+    ("tests/test_auth.py::test_revoke", ("tests.test_login.test_revoke",)),
+])
+def test_what_contradicts_the_file_is_not_the_test(named, published):
+    assert _came_to(named, *published) == te.NOT_IN_IT
