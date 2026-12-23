@@ -40,7 +40,7 @@ def test_a_question_about_a_proposal_ends_with_no_work_in_the_queue(session):
     second = turn(session, harness, "does the first term include the administrators?")
     print("W1 reply:", second.text.replace("\n", " / ")[:400])
     print("W1 performed:", [(r.act, r.card, r.written) for r in second.performed], _columns(session))
-    print("W1 confirmation model asked:", len(session.judged), "| claim judge asked:", len(harness.judged))
+    print("W1 claim judge asked:", len(harness.judged))
     assert set(_columns(session).values()) <= {"Backlog"}, "a question put work in the queue"
 
 

@@ -555,8 +555,8 @@ class Probes:
     #: How this machine searches and reads a product (`ReadingState`) — None for a project with no
     #: product module, whose documents nobody reads (#337). None = an older Probes, too.
     product_reading: Callable[[], ReadingState] | None = None
-    #: `(project, harness)` when the registry asks for `product.conversation: session` on a harness
-    #: that cannot hold one — the role then answers every message with "I cannot answer" — else
+    #: `(project, harness)` when the product role's harness cannot hold a continuing session — the
+    #: role then answers every message with "I cannot answer" — else
     #: None. None = a project with no product module, or an older Probes: no line.
     product_conversation: Callable[[], tuple[str, str] | None] | None = None
     #: `(project, harness)` when the registry asks for `tech_lead.mode: session` on a harness that
@@ -907,21 +907,22 @@ def _reading_findings(p: Probes) -> list[Finding]:
 
 
 def _conversation_findings(p: Probes) -> list[Finding]:
-    """A line only when the setting cannot hold: a project on `classic`, or on `session` with a
-    harness that holds one, has nothing to report."""
+    """A line only when the conversation cannot be held: a harness that holds a session has nothing
+    to report."""
     try:
         stuck = p.product_conversation()
     except Exception as exc:  # a probe that fails is a line, never a missing one
         return [Finding("product_conversation", False,
-                        f"could not check the product role's conversation setting: {exc}")]
+                        f"could not check the product role's conversation: {exc}")]
     if stuck is None:
         return []
     project, harness = stuck
     return [Finding("product_conversation", False,
-                    f"{project} asks for `product.conversation: session`, and the product role's "
-                    f"harness `{harness}` cannot hold a continuing session — every message to the "
-                    f"role is answered with \"I cannot answer\"",
-                    f"beeverforge product conversation {project} classic")]
+                    f"{project}'s product role runs on the `{harness}` harness, which cannot hold "
+                    f"a continuing session — every message to the role is answered with "
+                    f"\"I cannot answer\"",
+                    "choose a harness that can, with `BEEVERFORGE_HARNESS_PRODUCT` or the "
+                    "project's `harness:` setting")]
 
 
 def _tech_lead_session_findings(p: Probes) -> list[Finding]:
@@ -4548,11 +4549,9 @@ def _a_product(project) -> bool:
 
 
 def _conversation_probe(project) -> tuple[str, str] | None:
-    """`(project, harness)` when `session` is asked for and its harness cannot hold one."""
+    """`(project, harness)` when the product role's harness cannot hold a session."""
     from beeverforge.adapters.agent.registry import product_harness_converses
 
-    if getattr(project.product, "conversation", "classic") != "session":
-        return None
     kind, can = product_harness_converses(project)
     return None if can else (project.name, kind)
 

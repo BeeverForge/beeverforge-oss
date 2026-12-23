@@ -258,16 +258,6 @@ def _put(project, cases: dict[str, Case], case: Case, *, now: float) -> Case:
     return case
 
 
-def current(project, thread: str, user: str, *, now: float | None = None) -> Case | None:
-    """The open case this person has in this conversation, or None."""
-    now = time.time() if now is None else now
-    with _LOCK:
-        cases = _bucket(project, now=now)
-        mine = [c for c in cases.values()
-                if c.thread == thread and c.opened_by == user and c.open]
-        return max(mine, key=lambda c: c.updated_ts) if mine else None
-
-
 def _latest_open(cases: dict[str, Case], thread: str, *, states=OPEN_STATES) -> Case | None:
     found = [c for c in cases.values() if c.thread == thread and c.state in states]
     return max(found, key=lambda c: c.updated_ts) if found else None
@@ -490,14 +480,6 @@ def render_case(case: Case) -> str:
     return "\n".join(lines)
 
 
-def block_for(project, thread: str, user: str, *, now: float | None = None) -> str:
-    """The prompt block: this person's intake in this conversation, or "" when there is none."""
-    case = current(project, thread, user, now=now)
-    if case is None or not case.facts:
-        return ""
-    return "## This intake so far (typed — continue it, do not start over)\n" + render_case(case)
-
-
 def hook(event: str, project, thread: str, entry: dict | None = None, *,
          displaced: dict | None = None, said: str = "") -> None:
     """The staging's and the executor's one door — never raises: a case is bookkeeping about a
@@ -546,20 +528,6 @@ def _reset_for_tests() -> None:
 
 
 __all__ = [
-    "CASE_TTL_SECONDS",
-    "CLASSIFIED",
-    "COLLECTING",
-    "CONFIRMED",
-    "DROPPED",
-    "FILED",
-    "PROPOSED",
-    "Case",
-    "block_for",
-    "current",
-    "drop_copies",
-    "forget_project",
-    "hook",
-    "note_turn",
-    "open_cases",
-    "render_case",
+    "CASE_TTL_SECONDS", "CLASSIFIED", "COLLECTING", "CONFIRMED", "DROPPED", "FILED", "PROPOSED",
+    "Case", "drop_copies", "forget_project", "hook", "note_turn", "open_cases", "render_case",
 ]

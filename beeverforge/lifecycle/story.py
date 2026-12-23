@@ -330,78 +330,6 @@ def delivered(histories: dict) -> list[tuple[str, str]]:
     return sorted(out, key=lambda item: item[1], reverse=True)
 
 
-#: How many lines the account of one card holds at most: the newest, the rest counted.
-ACCOUNT_AT_MOST = 40
-
-#: What each event of a card's record says in the account (`account`); one not here is not in it.
-_ACCOUNT = {"filed": "filed", "promoted": "put in the queue",
-            "picked_up": "the factory started it",
-            "pr_opened": "pull request opened", "parked": "stopped", "resumed": "resumed",
-            "accepted": "accepted by the person who tried it", "merged": "merged",
-            "staged": "staged", "released": "put in production", "delivered": "delivered",
-            "discarded": "stopped and put back in the backlog", "skipped": "given up",
-            "stopped": "stopped", "refused": "refused", "closed": "closed",
-            "withdrawn": "withdrawn", "removed": "removed", "reopened": "reopened",
-            "question_asked": "a question was asked", "question_answered": "the question was "
-                                                                            "answered"}
-
-
-def account(history, *, card: str) -> str:
-    """WHAT HAPPENED ON ONE CARD, IN ORDER, FROM ITS RECORD, as the product owner retells it: one
-    line for each event — the workspace's repair beside the pull request it is part of, each pass on
-    it with who asked and what it changed or put back, the review's word, the merge, the deploy, the
-    delivery. DETERMINISTIC: a fact the record does not hold is not said, and one it could not say
-    (a pass from before the record kept what it changed) is said as not recorded. "" for a card
-    with no record."""
-    rows_ = tuple(getattr(history, "rows", ()) or ())
-    lines = []
-    merged: dict[str, int] = {}
-    for row in rows_:
-        event = str(getattr(row, "event", "") or "")
-        facts = getattr(row, "facts", None) or {}
-        what = _ACCOUNT.get(event)
-        if event == "merged":
-            # THE SAME MERGE IS TOLD ONCE (the record holds it twice: the settle and the note)
-            if _the_same_merge(row, merged) is not None:
-                continue
-            for mark in _merge_marks(row):
-                merged[mark] = len(lines)
-        if event == "adjusted":
-            what = " ".join(x for x in (
-                f"pass {facts.get('pass_number')} on the pull request"
-                if facts.get("pass_number") else "a pass on the pull request",
-                f"asked: {_cut(getattr(row, 'why', ''))}." if getattr(row, "why", "") else "",
-                (_the_pass(facts) or "what it changed was not recorded") + ".") if x)
-        if what is None and not facts.get("deploy"):
-            continue
-        extra = []
-        if event == "pr_opened":
-            extra += [_repaired(facts), f"The review's word then: "
-                      f"{verdict_said(facts['review'], 'en')}." if facts.get("review") else ""]
-        why = _why(row) if event in _STOPPED | {"parked"} else ""
-        deploy = facts.get("deploy") if isinstance(facts.get("deploy"), dict) else {}
-        if deploy:
-            what = what or "deploy " + " ".join(
-                x for x in (str(deploy.get("status") or ""), str(deploy.get("stage") or "")) if x)
-            what = " ".join(x for x in (what, _the_deploys_line(deploy)) if x)
-        link = str(facts.get("pr_url") or deploy.get("run_url") or deploy.get("url") or "")
-        when = str(getattr(row, "ts", "") or "")[:16].replace("T", " ")
-        by = str(getattr(row, "by", "") or "")
-        lines.append("- " + " — ".join(x for x in (
-            when, f"by {by}" if by and event != "adjusted" else "", what, why,
-            " ".join(x for x in extra if x), link) if x)
-            + (f" (asked by {by})" if event == "adjusted" and by else ""))
-    if not lines:
-        return ""
-    cut = len(lines) - ACCOUNT_AT_MOST
-    head = [f"{cut} earlier event(s) of the record are not listed here."] if cut > 0 else []
-    return "\n".join([f"# What happened on #{str(card).lstrip('#')}, from its record, in order", "",
-                      "Retell THIS, in the person's language, and nothing that is not here: it is "
-                      "the card's record, complete. A setup repair is part of the pull request; a "
-                      "pass that put a file back undid what the repair or an earlier pass "
-                      "changed.", "", *head, *lines[-ACCOUNT_AT_MOST:]])
-
-
 # ── THE ACCOUNT'S KEY LINES, said by the platform under the reply ──────────────────────────────
 
 #: THE SENTENCES THE PLATFORM SAYS OF A CARD'S MOVES, one catalogue for the language a person
@@ -488,17 +416,6 @@ def merged_by_name(facts) -> str:
 
     names = as_people([str((facts or {}).get("merged_by") or "")])
     return names[0] if names else ""
-
-
-def who_merged(history) -> str:
-    """The person who merged the card's pull request by hand, from its record — the latest merge
-    row that names one — or "" when none does or the record holds no merge."""
-    for row in reversed(tuple(getattr(history, "rows", ()) or ())):
-        if str(getattr(row, "event", "") or "") == "merged":
-            who = merged_by_name(getattr(row, "facts", None))
-            if who:
-                return who
-    return ""
 
 
 def verdict_said(word, language: str | None = None) -> str:

@@ -242,8 +242,6 @@ def _from_the_index(query: set[str], hit) -> Match | None:  # noqa: C901 — one
     return None
 
 
-
-
 def _best(query: set[str], *candidates: set[str]) -> tuple[int, float]:
     return max((overlap(query, c) for c in candidates), key=lambda t: (t[1], t[0]),
                default=(0, 0.0))
@@ -251,28 +249,3 @@ def _best(query: set[str], *candidates: set[str]) -> tuple[int, float]:
 
 def _plausible(shared: int, score: float) -> bool:
     return shared >= MIN_SHARED and score >= MIN_SCORE
-
-
-def render(matches: list[Match], *, name_people: bool = True) -> str:
-    """The prompt section — or "" when there is nothing to say, so no section is drawn.
-
-    `name_people=False` is how a CONVERSATION reads it (ADR-0051 D9, `ProductModule.already_asked`):
-    a match was asked for by somebody, usually in another conversation, and the role never names a
-    person from outside the one it is in — not even when the saved record names its requester, as
-    a requirement's front matter does. What was asked, and where it lives, is what crosses."""
-    if not matches:
-        return ""
-    lines = [
-        "# Possibly already asked (checked for you across the board, the requirements and the "
-        "open decisions — and the product's memory: its closed cards of any age, its dropped and "
-        "superseded requirements, its documents and its distilled conversations)",
-        "",
-        "If one of these IS what the person is asking for, say so and point at it by its "
-        "reference — do not draft it again. If none is, ignore this list; it is a lead, not a "
-        "verdict.",
-        "",
-    ]
-    for m in matches:
-        who = f", asked by {m.who}" if m.who and name_people else ""
-        lines.append(f"- {m.kind} {m.ref} «{m.title}» — {m.where}{who}")
-    return "\n".join(lines) + "\n"

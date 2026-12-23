@@ -1377,26 +1377,25 @@ product:
 
 `cards: {author: techlead | product}` (default `techlead`), beside `product:` in the project's entry, says who writes the cards of
 a requirement's breakdown, of a fault and of a small change: the Tech Lead, or the product role. Read as set
-in the registry, for the classic role and for a session alike.
+in the registry.
 
-`conversation: classic | session` (default `classic`) says who answers a message to the role: `classic` runs
-the harness afresh for each message; `session` answers through one continuing session per conversation, and the
-same role answers what the factory asks it by itself. **The Tech Lead writes the cards on a project whose role is a
-session** (`cards.author: techlead`, the default, as for the classic role): the product role speaks business language
-and writes the requirement, and its proposal has no cards (only `for_the_tech_lead`, what it found while it looked,
-which is never shown in the chat). The person's yes writes and agrees the requirement and starts the Tech Lead's work
-through the one door every breakdown goes through; that work is the Tech Lead's own turn, with its own page, its own
-harness and model (`harness.techlead`) and its own name in the cost ledger (`techlead_breakdown`, `techlead_cards`), and
-it does not need `tech_lead.mode: session`. What the yes said about building decides whether the cards that work wrote
-new go in the queue when it ends (the ones it found already on the board never do); a fault, a small change and a card
-to correct are handed to the Tech Lead the same way (`hand_to_the_tech_lead`), in the background and told when they
-end. `cards.author: product` is the way back: the role proposes the requirement with its cards, writes the cards of a
-fault itself, and a breakdown asked for on the page is its turn too, exactly as before. `session` is opt-in and needs a harness that can hold one, so `beeverforge product conversation <name> session`
-refuses before writing when it cannot, naming the harness and the setting that changes it
-(`BEEVERFORGE_HARNESS_PRODUCT`, or the project's `harness:`), and `beeverforge doctor` reports a registry that
-asks for it anyway. Nothing is lost either way — requirements, cards and what was said are the same records —
-and `beeverforge product conversation <name> classic` goes back. With no value the verb says which is in use.
-`--why` is kept with who changed it. It is refused for a product role that is switched off (`enabled: false`).
+The product role answers through one continuing session per conversation, and the same role answers what the factory
+asks it by itself. **The Tech Lead writes the cards** (`cards.author: techlead`, the default): the product role speaks
+business language and writes the requirement, and its proposal has no cards (only `for_the_tech_lead`, what it found
+while it looked, which is never shown in the chat). The person's yes writes and agrees the requirement and starts the
+Tech Lead's work through the one door every breakdown goes through; that work is the Tech Lead's own turn, with its own
+page, its own harness and model (`harness.techlead`) and its own name in the cost ledger (`techlead_breakdown`,
+`techlead_cards`), and it does not need `tech_lead.mode: session`. What the yes said about building decides whether the
+cards that work wrote new go in the queue when it ends (the ones it found already on the board never do); a fault, a
+small change and a card to correct are handed to the Tech Lead the same way (`hand_to_the_tech_lead`), in the background
+and told when they end. `cards.author: product` has the product role propose the requirement with its cards, write the
+cards of a fault itself, and take a breakdown asked for on the page as its turn too.
+
+The role needs a harness that can hold a session (`BEEVERFORGE_HARNESS_PRODUCT`, or the project's `harness:`);
+`beeverforge doctor` reports one that cannot.
+
+`conversation: classic | session` is **ignored**: there is one way to converse. Both words still load, so a registry
+written before is not refused, and `beeverforge product conversation <name>` only says that there is nothing to choose.
 
 `beeverforge product people set <name> ana:admin caio:engineer --yes` (without `--yes` it only shows the change) (the `product_people_set` action; `product people list` and
 `product_people_list` read it back) writes `admins` and `engineers` as one list in one registry write: a person left out is

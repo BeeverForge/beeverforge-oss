@@ -39,13 +39,6 @@ def _titles(said: Iterable[str]) -> list[str]:
     return list(out.values())
 
 
-def in_the_marker(said: str) -> list[str]:
-    """The parts of `[[QUEBRAR: REQ-N; falta: <title> | <title>]]`, from what follows `falta:`."""
-    from beeverforge.product.role import _unquoted
-
-    return _titles(_unquoted(part) for part in (said or "").split("|"))
-
-
 def as_given(value: object) -> list[str] | None:
     """The parts a caller of the catalogue gave: a list of titles, or text with one per line. `[]`
     for nothing given, and None for what cannot be read as titles, which is never "no parts"."""

@@ -52,11 +52,6 @@ WAIT_S = 30
 _LOOK_S = 0.5
 
 
-def gives_news(project) -> bool:
-    """Whether the product role of this project tells what was delivered itself: it is a session."""
-    return session.chosen(project)
-
-
 def reading_tools() -> tuple[Tool, ...]:
     """What the session is handed for a turn nobody spoke in: the tools that only read."""
     from beeverforge.roles.tools import grouped

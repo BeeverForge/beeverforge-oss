@@ -142,22 +142,6 @@ def history(project, rows=None, *, card: str = "") -> list[Outside]:
                   key=lambda o: o.since)
 
 
-def told(project, cards: Iterable[str], *, language: str | None = None, zone=None,
-         rows=None) -> list[str]:
-    """One sentence for each action written about any of `cards`, open or closed, in the order they
-    were written: when it was recorded and by whom, and — for a closed one — when it was marked done
-    and by whom. `[]` for none, and when the ledger could not be read (said in the log: the role
-    is then told nothing, and never that nothing was recorded)."""
-    try:
-        found = [o for card in dict.fromkeys(canonical_ref(c) for c in cards or () if c)
-                 for o in history(project, rows, card=card)]
-    except Exception as exc:  # noqa: BLE001 — told nothing, and never "nothing was written"
-        log.warning("BEEVERFORGE_OUTSIDE_HISTORY_UNREAD project=%s (%s)",
-                    getattr(project, "name", "?"), str(exc)[:160])
-        return []
-    return told_each(project, found, language=language, zone=zone)
-
-
 def told_each(project, found: Iterable[Outside], *, language: str | None = None,
               zone=None) -> list[str]:
     """The sentence of each of `found`, oldest first (`told`)."""
@@ -265,8 +249,10 @@ def said(key: str, one: Outside | None = None, *, project, language: str | None 
         card=f"#{str(card or (one.card if one else '')).lstrip('#')}")
 
 
-__all__ = ["DONE", "NotKept", "Outside", "ask_again", "done", "history", "needed", "said",
-           "told", "told_each", "waiting", "written"]
+__all__ = [
+    "DONE", "NotKept", "Outside", "ask_again", "done", "history", "needed", "said", "told_each",
+    "waiting", "written",
+]
 
 
 def is_theirs(one: Outside, *, person: str, conversation: str, admin: bool) -> bool:

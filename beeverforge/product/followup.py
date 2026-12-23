@@ -39,108 +39,6 @@ if TYPE_CHECKING:
 
 OWNER = "product"
 
-#: How long a question waits before she reminds the person once. DAYS, not hours: a product owner
-#: who chases the morning after is not diligent, they are exhausting, and the requirement they are
-#: chasing about was rarely urgent enough to justify it.
-CHASE_AFTER_HOURS = 48.0
-
-#: How many questions one pass may ask. A cap, and the reason is the first real sweep: a board
-#: with 52 backlog cards produced THIRTEEN questions in one burst — thirteen separate messages,
-#: which is not a colleague asking something, it is an inbox event. Nobody answers thirteen
-#: questions; they mute the channel, and then the fourteenth — the one that mattered — is unread.
-#: The rest are not lost: they are still findings in the weekly report, and the next pass asks the
-#: next few once these are resolved.
-MAX_QUESTIONS_PER_PASS = 3
-
-#: Findings worth putting to a NAMED person rather than reporting to the room. Everything triage
-#: notices is worth writing down; only some of it is worth interrupting somebody about, and the
-#: difference is whether one identifiable person can resolve it.
-#:
-#: THESE ARE triage.py's OWN WORDS, and a test derives that module's vocabulary from its source and
-#: asserts this is a subset. The first version of this tuple was invented here — five plausible
-#: codes, ONE of which triage actually emits — and it read a `.code` attribute Observations do not
-#: have. Both mistakes are the same mistake: writing both sides of a boundary from memory instead
-#: of reading the side that already existed. The question loop shipped fully inert, eleventh
-#: instance of the built-tested-reached-by-nothing class, and the only reason it was caught is
-#: that the author went looking for it before anybody trusted it.
-#:
-#: `closed-elsewhere` and `container-complete` are deliberately absent: those are board hygiene the
-#: report already covers, not something one identifiable person is sitting on.
-ASKABLE = ("no-criteria", "stalled", "waiting-too-long", "done-but-open")
-
-
-@dataclass(frozen=True)
-class Question:
-    """One thing she needs from one person."""
-
-    ticket: str
-    code: str
-    text: str
-    person: str = ""
-    #: the card's own title — carried so the question can NAME what it is about. "sobre o #412"
-    #: alone, in a channel whose audience does not open the board, is a question nobody can even
-    #: understand, let alone answer.
-    title: str = ""
-
-
-def questions_from(findings, tickets, *, language: str | None = None) -> list[Question]:
-    """What is worth asking a person, and who to ask.
-
-    The assignee first, then whoever the board says owns it. Never a guess: an unowned finding is
-    still asked, addressed to the channel, because an unowned problem is still a problem — it just
-    cannot be anybody's to answer until somebody claims it."""
-    # KEYED CANONICALLY (C-05). The two sides reach here from different readers — the findings from
-    # triage, the cards from the board — and `#412` against `412` is a miss that shows up as a
-    # question addressed to nobody rather than as an error.
-    by_number = {canonical_ref(t.number): t for t in tickets}
-    out: list[Question] = []
-    for finding in findings:
-        # `.kind` and `.detail` are triage.Observation's real field names — never aliased here,
-        # so a rename there breaks THIS line and the vocabulary test, not the behaviour in prod.
-        code = str(finding.kind)
-        if code not in ASKABLE or not finding.ticket:
-            continue
-        ticket = by_number.get(canonical_ref(finding.ticket))
-        assignees = [a for a in (getattr(ticket, "assignees", []) or [])
-                     # the factory assigns ITSELF on pickup, so a stalled ticket's assignee is
-                     # usually the bot — and the sweep once addressed a question to the robot, by
-                     # name, in front of the client. A bot is never "the person who can answer".
-                     if "bot" not in str(a).lower()]
-        # `stalled` means the FACTORY is holding it (in progress, untouched) — the person listed
-        # on the card did not go quiet, the machine did. That question belongs to the room.
-        person = "" if code == "stalled" else (assignees[0] if assignees else "")
-        # The client hears the QUESTION, in their language — never triage's own prose. The detail
-        # is English platform vocabulary ("no acceptance criteria…"), two kinds of which carry
-        # words from the jargon list; it shipped verbatim until a reviewer caught it.
-        from beeverforge.product.voice import question_for
-
-        out.append(Question(
-            # `int(...)` sat here and the field is typed `str` — a frozen dataclass validates
-            # nothing, so the annotation was decoration and this line would have raised on the
-            # first Jira ref, inside the sweep, taking every other question down with it.
-            ticket=canonical_ref(finding.ticket), code=code, text=question_for(code, language),
-            person=person, title=str(getattr(ticket, "title", "") or ""),
-        ))
-    return out
-
-
-def to_open(questions: list[Question], waiting: list[Loop], *, ts: str) -> list[Loop]:
-    """Loops for questions she is not already waiting on.
-
-    Asking the same thing twice is how a channel teaches people that her messages are noise — and
-    it is indistinguishable, from the reader's side, from an agent that is not paying attention."""
-    already = {(loop.subject, loop.about) for loop in waiting if loop.kind == QUESTION}
-    fresh = [
-        open_loop(QUESTION, str(q.ticket), owner=OWNER, about=q.code, ts=ts,
-                  context={"person": q.person, "asked": q.text[:300], "title": q.title[:120]})
-        for q in questions
-        if (str(q.ticket), q.code) not in already
-    ]
-    # Capped counting what is ALREADY open, not just what is new: three fresh questions a week on
-    # top of ten unanswered ones is the same flood arriving slowly.
-    room = max(0, MAX_QUESTIONS_PER_PASS - len([x for x in waiting if x.kind == QUESTION]))
-    return fresh[:room]
-
 
 def answered(waiting: list[Loop], live_keys: set[str]) -> dict[tuple[str, str, str], str]:
     """Which open questions the board has resolved — `{(kind, subject, about): outcome}`.
@@ -216,37 +114,6 @@ def cancelled_cards(loop: Loop) -> set[str]:
 #: the justification stops being a reason and becomes wallpaper, and the messages read as a bot
 #: looping rather than a colleague asking.
 
-#: THE PLATFORM'S OWN WORDS, PER LANGUAGE (#160). Every composer below wrote Brazilian Portuguese
-#: unconditionally — on a surface that reaches whoever the registry says this client is, in a
-#: product whose `DEFAULT_LANGUAGE` is English. An English-speaking client was going to be
-#: asked, in Portuguese, whether a delivery worked.
-#:
-#: TRANSLATED IN A TABLE, NEVER GENERATED, for the reason `voice.py` gives beside its own: these
-#: are the strings whose jargon-freedom is asserted, and a model-produced translation puts exactly
-#: the operator vocabulary this surface exists to keep out back into the client's channel, in a
-#: language nobody is checking.
-_WHY_ASKING_T = {
-    "pt-BR": ("Enquanto isso não estiver claro eu não consigo transformar isso em trabalho "
-              "sem chutar, e prefiro perguntar."),
-    "en": ("Until this is clear I cannot turn it into work without guessing, and I would rather "
-           "ask."),
-}
-_ONE_LINE = {
-    "pt-BR": "{who}sobre o {about}: {asked}",
-    "en": "{who}about {about}: {asked}",
-}
-_BATCH_HEAD = {
-    "pt-BR": "{sig}Tenho {n} coisas que preciso entender antes de transformar em trabalho:",
-    "en": "{sig}There are {n} things I need to understand before I can turn this into work:",
-}
-_CHASE = {
-    "pt-BR": ("{sig}{who}voltando no {about}, que perguntei há {days} dias: {asked}\n\n"
-              "Se não for prioridade agora, tudo bem — me diga e eu paro de cobrar. "
-              "Só não quero que fique parado sem ninguém saber."),
-    "en": ("{sig}{who}coming back to {about}, which I asked about {days} days ago: {asked}\n\n"
-           "If it is not a priority right now that is fine — tell me and I will stop chasing. "
-           "I just do not want it sitting still with nobody aware of it."),
-}
 _ACCEPTANCE_Q = {
     "pt-BR": ("\n\nDeu para conferir? Se resolveu, é só me dizer que sim — se não resolveu, me "
               "conte o que ainda está errado que eu registro. Sem pressa: só não quero dar como "
@@ -254,14 +121,6 @@ _ACCEPTANCE_Q = {
     "en": ("\n\nDid you get a chance to check? If it works, just tell me so — if it does not, "
            "tell me what is still wrong and I will write it down. No rush: I only do not want to "
            "call something done while it is still getting in your way."),
-}
-_DECISION_CHASE = {
-    "pt-BR": ("{sig}{who}ainda preciso de uma decisão sua sobre isto: {asked}\n\n"
-              "Se não for prioridade agora, me diga e eu paro de perguntar — só não quero seguir "
-              "como se estivesse decidido."),
-    "en": ("{sig}{who}I still need a decision from you on this: {asked}\n\n"
-           "If it is not a priority right now, tell me and I will stop asking — I just do not "
-           "want to carry on as though it had been decided."),
 }
 _DELIVERED_DEFECT = {
     "pt-BR": "{sig}O problema que foi reportado aqui está corrigido — a correção já entrou no "
@@ -339,67 +198,6 @@ def _say(catalogue: dict[str, str], language: str | None) -> str:
     from beeverforge.product.voice import _pick
 
     return _pick(catalogue, language)
-
-
-
-def _one_line(loop: Loop, mention: str = "", *, language: str | None = None) -> str:
-    who = f"{mention} — " if mention else ""
-    title = (loop.context or {}).get("title", "")
-    about = f"{ref_label(loop.subject)} ({title})" if title else ref_label(loop.subject)
-    return _say(_ONE_LINE, language).format(
-        who=who, about=about, asked=loop.context.get("asked", ""))
-
-
-def ask_text(loop: Loop, *, mention: str = "", agent_name: str = "",
-             language: str | None = None) -> str:
-    """How ONE question reaches the person, in the client's terms.
-
-    A wrong mention is worse than none (see `people.py`), so `mention` is whatever that module
-    resolved — a real `<@U…>` when it identified somebody, a plain name when it could not."""
-    sig = f"{agent_name}: " if agent_name else ""
-    return (f"{sig}{_one_line(loop, mention, language=language)}\n\n"
-            f"{_say(_WHY_ASKING_T, language)}")
-
-
-def ask_batch(pairs: list[tuple[Loop, str]], *, agent_name: str = "",
-              language: str | None = None) -> str:
-    """Every question a pass asks, as ONE message.
-
-    Three separate posts, each repeating the same closing paragraph, is what actually reached the
-    client channel — and it reads as a machine emptying a queue, not as somebody asking. One
-    message, one reason, one line per ticket: the same information at a third of the noise, and
-    each line still names its own person and its own card."""
-    if not pairs:
-        return ""
-    if len(pairs) == 1:
-        loop, mention = pairs[0]
-        return ask_text(loop, mention=mention, agent_name=agent_name, language=language)
-    sig = f"{agent_name}: " if agent_name else ""
-    lines = [_say(_BATCH_HEAD, language).format(sig=sig, n=len(pairs)), ""]
-    lines += [f"• {_one_line(loop, mention, language=language)}" for loop, mention in pairs]
-    lines += ["", _say(_WHY_ASKING_T, language)]
-    return "\n".join(lines)
-
-
-def chase_text(loop: Loop, *, mention: str = "", agent_name: str = "", days: int = 2,
-               language: str | None = None) -> str:
-    """The one reminder. Says it is a reminder, so nobody reads it as a new question they missed.
-
-    `days` is COMPUTED from when the loop opened, never hardcoded: the first version said "há dois
-    dias" while the only caller runs weekly — every reminder a client ever read would have stated
-    an interval that never happened, and a message caught once in a small lie discredits all the
-    true ones."""
-    who = f"{mention} — " if mention else ""
-    sig = f"{agent_name}: " if agent_name else ""
-    title = (loop.context or {}).get("title", "")
-    about = f"{ref_label(loop.subject)} ({title})" if title else ref_label(loop.subject)
-    return _say(_CHASE, language).format(sig=sig, who=who, about=about, days=days,
-                                        asked=loop.context.get("asked", ""))
-
-
-#: How long before she nudges an unanswered "did it work?". Longer than a question's chase: the
-#: person has to actually go and USE the thing before they can answer honestly.
-ACCEPTANCE_AFTER_HOURS = 72.0
 
 
 def acceptance_of(loop: Loop, *, ts: str) -> Loop:
@@ -888,99 +686,6 @@ def acceptance_question(loop: Loop, *, agent_name: str = "",
     return _say(_ACCEPTANCE_Q, language)
 
 
-def _which(loop: Loop, *, language: str | None = None, corpus=None) -> str:
-    """Which delivery this is about — ALWAYS SAID, whoever asked and however many were waiting.
-
-    It was said only when more than one was open, "a channel that restates the obvious gets
-    skimmed". Then a yes to another question closed an old delivery as working, and the reply said
-    "I will consider it closed" with nothing to show WHAT: the person read it as their answer taken.
-    A reply that closes a record names the record, so a wrong closing is seen where it happens.
-
-    By the requirement's number and title with `corpus`, and one since removed as it was filed
-    (`filed_and_gone`, #490)."""
-    marks = loop.context or {}
-    cards = ", ".join(ref_label(r.strip()) for r in str(marks.get("issues") or "").split(",")
-                      if r.strip())
-    if marks.get("ticket"):
-        # A CARD SOMEBODY ASKED FOR IS NAMED BY ITS TITLE (#481) — the words it was filed under,
-        # which tell two of the same person's cards apart, where "the card you asked for" would not
-        named = str(marks.get("title") or "") or cards
-        return f" ({named})" if named else ""
-    if marks.get("defect"):
-        return _say(_WHICH_DEFECT, language).format(card=f", {cards}" if cards else "")
-    title = str(getattr(requirement_of(loop, corpus), "title", "") or "").strip()
-    return _named_as_filed(loop, corpus, language, _WHICH_FILED, _WHICH_REQUIREMENT,
-                           about=f", “{title}”" if title else "")
-
-
-#: WHAT A DELIVERY'S ANSWER IS TOLD, IN THE PROJECT'S LANGUAGE (#535). They were Portuguese
-#: whatever the project spoke, so an English client who said "yes, it works" was thanked in
-#: Portuguese — the class #429 found, in the replies the sweep had not reached.
-_WHICH_DEFECT = {"pt-BR": " (o problema que você reportou{card})",
-                 "en": " (the problem you reported{card})"}
-_WHICH_REQUIREMENT = {"pt-BR": " (o requisito {number}{about})",
-                      "en": " (requirement {number}{about})"}
-_WHICH_FILED = {"pt-BR": " (o requisito registrado como {path}, já removido)",
-                "en": " (the requirement filed as {path}, since removed)"}
-_ACCEPTED = {
-    "pt-BR": "{sig}Ótimo — considero encerrado então{which}. Obrigada por confirmar.",
-    "en": "{sig}Great — I will consider it closed, then{which}. Thank you for confirming.",
-}
-_REJECTED = {
-    "pt-BR": ("{sig}Entendido — então NÃO está resolvido{which}, e eu não vou dar como entregue. "
-              "Me conta o que ainda acontece que eu registro como defeito contra a promessa que "
-              "ficou por cumprir."),
-    "en": ("{sig}Understood — so it is NOT resolved{which}, and I will not count it as delivered. "
-           "Tell me what still happens and I will record it as a defect against the promise that "
-           "was not kept."),
-}
-_ACCEPTANCE_CHASE = {
-    "pt-BR": ("{sig}{who}voltando no que te entreguei: chegou a conferir? Um \"sim\" ou um \"não "
-              "resolveu\" já me basta — se não for prioridade agora, me diga e eu paro de "
-              "perguntar."),
-    "en": ("{sig}{who}coming back to what I delivered: did you get to check it? A \"yes\" or a "
-           "\"it did not work\" is enough — if it is not a priority right now, tell me and I "
-           "will stop asking."),
-}
-
-
-def accepted_text(loop: Loop, *, agent_name: str = "", language: str | None = None,
-                  corpus=None) -> str:
-    sig = f"{agent_name}: " if agent_name else ""
-    return _say(_ACCEPTED, language).format(
-        sig=sig, which=_which(loop, language=language, corpus=corpus))
-
-
-def rejected_text(loop: Loop, *, agent_name: str = "", language: str | None = None,
-                  corpus=None) -> str:
-    sig = f"{agent_name}: " if agent_name else ""
-    return _say(_REJECTED, language).format(
-        sig=sig, which=_which(loop, language=language, corpus=corpus))
-
-
-#: How long a decision waits before one reminder. Longer than a question about a card: a decision
-#: usually needs somebody to talk to somebody else.
-DECISION_AFTER_HOURS = 48.0
-
-
-def decision_chase_text(loop: Loop, *, mention: str = "", agent_name: str = "",
-                        language: str | None = None) -> str:
-    """The reminder. It REPEATS THE DECISION, because a person reading this days later has none of
-    the conversation in front of them — "voltando naquilo que te perguntei" is a reminder only for
-    somebody who already remembers, which is exactly who does not need one."""
-    who = f"{mention} " if mention else ""
-    sig = f"{agent_name}: " if agent_name else ""
-    asked = (loop.context or {}).get("asked", "").strip()
-    return _say(_DECISION_CHASE, language).format(sig=sig, who=who, asked=asked)
-
-
-def acceptance_chase_text(loop: Loop, *, mention: str = "", agent_name: str = "",
-                          language: str | None = None) -> str:
-    who = f"{mention} " if mention else ""
-    sig = f"{agent_name}: " if agent_name else ""
-    return _say(_ACCEPTANCE_CHASE, language).format(sig=sig, who=who)
-
-
 def release_of(issue: str, *, channel: str, ts: str, requirement: str = "",
                where: str = "", conversation: str = "", requester: str = "",
                run: str = "") -> Loop:
@@ -1141,44 +846,6 @@ def delivered_text(loop: Loop, *, agent_name: str = "", language: str | None = N
     return (_named_as_filed(loop, corpus, language, _DELIVERED_FILED, _DELIVERED_REQ, sig=sig,
                             about=about)
             + documents_line(loop, language=language))
-
-
-def waiting_line(project_name: str, *, language: str | None = None) -> str:
-    """What the product role is still waiting on, as one line — or "" when she is waiting on
-    nothing, or when the ledger could not be read.
-
-    THE READ AND THE SENTENCE, TOGETHER, IN THE PRODUCT PACKAGE (C-24). This lived inside the
-    Slack channel, where it opened the memory store, filtered loop kinds and wrote Portuguese —
-    an application's logic inside one provider's adapter, which is the layer model upside down.
-    A channel asks the role what it is waiting on; it does not work it out.
-
-    Never raises: a status that answers without this line is a smaller answer, and an exception
-    inside a chat listener is not an answer at all."""
-    try:
-        from beeverforge.memory import store as loop_store
-
-        # `waiting` is imported HERE and not at module scope because this file already binds that
-        # name as a parameter in `to_open` — a module-level import would shadow silently.
-        from beeverforge.memory.ledger import waiting as open_loops
-        from beeverforge.product.agenda import audience
-
-        loops = open_loops(loop_store.read(project_name), owner=OWNER)
-        questions = [x.subject for x in loops if x.kind == QUESTION]
-        # THE ROOM'S DELIVERIES ONLY (#267 slice 3): this line is said wherever "status" is asked,
-        # and a delivery owed to somebody in their own conversation is not a room's to count
-        deliveries = len([x for x in loops if x.kind == DELIVERY
-                          and audience(x, room=project_name).room])
-        if not questions and not deliveries:
-            return ""
-        from beeverforge.product.voice import still_waiting
-
-        return still_waiting(questions=questions, deliveries=deliveries, language=language)
-    except Exception as exc:  # noqa: BLE001 — the status still answers without this line
-        import logging
-
-        logging.getLogger("beeverforge.product").info(
-            "could not read the open loops for the status line (%s)", exc)
-        return ""
 
 
 # ── reopening an acceptance settled by mistake (K2) ────────────────────────────────────────────

@@ -72,7 +72,6 @@ import logging
 import os
 import re
 import threading
-import uuid
 from dataclasses import dataclass
 from datetime import timedelta
 
@@ -306,9 +305,7 @@ async def _admit(message: Message, *, project=None, client=None,
     `report`, `announce`), which alone may hand it a message carrying replies. `kind` is what the
     conversation reads the item as: "" for a message or an answer, `io.EVENT_KIND` for something
     that happened, which waits its turn."""
-    from beeverforge.product.engine import reads_only
     from beeverforge.product.key import product_key
-    from beeverforge.roles import session
 
     if project is None:
         project = _registered(message.project)
@@ -330,10 +327,7 @@ async def _admit(message: Message, *, project=None, client=None,
 
         took_part = await asyncio.to_thread(transcript.took_part, project,
                                             conversation=message.conversation)
-    # THE WORD LISTS ANSWER NOBODY WHERE THE ROLE IS A SESSION (ADR-0061): "how are we doing?" is a
-    # message like any other there, answered by the one who knows the conversation
-    fast = not event and not session.chosen(project) and reads_only(message.text)
-    arrival = _arrival(message, project, fast=fast,
+    arrival = _arrival(message, project,
                        agent_name=getattr(cfg, "agent_name", "") or "", took_part=took_part,
                        kind=kind if event else "", asked=asked)
     try:
@@ -410,13 +404,7 @@ def _asks_whether_the_role_took_part(message: Message) -> bool:
         and not is_direct(message)
 
 
-def _a_session(project) -> bool:
-    from beeverforge.roles import session
-
-    return session.chosen(project)
-
-
-def _arrival(message: Message, project, *, fast: bool, agent_name: str,
+def _arrival(message: Message, project, *, agent_name: str,
              took_part: bool = False, kind: str = "", asked: bool = False):
     from beeverforge.runtime.temporal.io import Arrival
 
@@ -425,7 +413,7 @@ def _arrival(message: Message, project, *, fast: bool, agent_name: str,
                    in_reply_to=message.in_reply_to, source=message.source,
                    fingerprint=message.fingerprint, via=message.via,
                    language=getattr(project, "language", "") or "", agent_name=agent_name,
-                   fast=fast, session=_a_session(project),
+                   session=True,
                    replies=[r.model_dump(mode="json") for r in message.replies],
                    context=dict(message.context or {}), direct=is_direct(message),
                    attachments=[dict(a) for a in message.attachments],
@@ -702,47 +690,6 @@ def say(project, message: Message, *, notify=None) -> list[Reply]:
         return [Reply(text=broke(language=lang), in_reply_to=message.id,
                       conversation=message.conversation, addressed_to=message.speaker)]
     return [r for r in (replies or []) if r.kind != "receipt"]
-
-
-def tell(project, *, conversation: str, text: str, room: str = "", in_reply_to: str = "",
-         addressed_to: str = "") -> bool:
-    """An INTERNAL EVENT through the door: something the role says outside a turn — the outcome
-    of an asynchronous task it started (ADR-0051 D6) — recorded in the product's memory FIRST and
-    then published to the conversation it belongs to. Returns whether the door took it.
-
-    RECORDED BEFORE IT IS DELIVERED (D13): a proactive message sent by a bare `say` was the one
-    turn ADR-0024's audit found memory without, so the person who answered it was answered by a
-    role that did not know what it had asked."""
-    from beeverforge.memory import transcript
-
-    name = getattr(project, "name", "") or ""
-    said = (text or "").strip()
-    if not said or not conversation:
-        return False
-    try:
-        # WITH WHAT IT ANSWERS (#402): the reply below is published naming `in_reply_to`, and a
-        # record that did not name it too was the same answer told two ways — the page's catch-up
-        # could not find in the transcript the answer it had just been handed live.
-        # THE PLATFORM SPEAKING, NOT THE ROLE'S ANSWER (#457): the outcome of an asynchronous task
-        # is an announcement, recorded with a kind the distillation never reads as the role's.
-        transcript.record(project, thread=conversation, role="agent", text=said, channel=room,
-                          in_reply_to=in_reply_to, kind=ANNOUNCEMENT)
-    except Exception:  # noqa: BLE001 — the record must never cost the telling
-        log.warning("[%s] could not record what the role told %s", name, conversation,
-                    exc_info=True)
-    reply = Reply(text=said, in_reply_to=in_reply_to, conversation=conversation,
-                  addressed_to=addressed_to)
-    event = Message(id=uuid.uuid4().hex, project=name, conversation=conversation, room=room,
-                    text=said, in_reply_to=in_reply_to, via=EVENT, replies=(reply,))
-    try:
-        ack = _run(_admit(event, project=project))
-    except Exception:  # noqa: BLE001 — the work happened; only the telling failed, and says so
-        log.exception("[%s] the door could not take what the role told %s", name, conversation)
-        return False
-    if not ack.accepted:
-        log.error("[%s] the door refused what the role told %s: %s", name, conversation,
-                  ack.reason)
-    return ack.accepted
 
 
 async def report(project, *, id: str, conversation: str, replies, room: str = "",

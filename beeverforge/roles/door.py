@@ -92,11 +92,6 @@ def language_of(desk: Desk) -> str | None:
 # ── what the role is told ───────────────────────────────────────────────────────────────────────
 
 
-
-
-
-
-
 def _acts(rows) -> tuple[Act, ...]:
     """The platform's rows of what a yes performed (`confirm._performed_row`), as acts."""
     return tuple(Act(str(r.get("act") or ""), str(r.get("card") or ""), bool(r.get("written")),
@@ -111,21 +106,10 @@ def kind_of(entry: dict) -> str:
     return str(entry.get("act") or "") if kind == "session" else kind
 
 
-def acts_of(entry: dict) -> list[dict]:
-    """The acts an entry holds: each of a reply's that were put together, else the entry itself.
-    `parts` of any other kind is its own matter (a correction's are the sections it rewrites)."""
-    return list(entry.get("parts") or ()) if entry.get("kind") == "together" else [entry]
-
-
 def _key(desk: Desk) -> str:
     from beeverforge.product.staging import key_for
 
     return key_for(desk.conversation, desk.person)
-
-
-
-
-
 
 
 # ── the door ────────────────────────────────────────────────────────────────────────────────────
@@ -155,13 +139,6 @@ def _the_roles_reason(desk: Desk, entry: dict) -> dict:
             "reason": the_roles_reason(why, proposed=False, language=recorded(desk.project))}
 
 
-
-
-
-
-
-
-
 def may_not(desk: Desk, entry: dict) -> str:
     """Why this person's yes could not perform `entry`: asked BEFORE it is staged, of the gates the
     yes itself goes through (`confirm._may_say_yes`), so nothing is shown that nobody here can
@@ -171,8 +148,6 @@ def may_not(desk: Desk, entry: dict) -> str:
     staged = {**entry, "requester": desk.person}
     return str(confirm._may_say_yes(desk.project, staged, desk.person, via=desk.via,
                                     module=desk.module()) or "")
-
-
 
 
 def _now(desk: Desk, entry: dict, on: str) -> Done:
@@ -217,7 +192,6 @@ def _cards_of(entry: dict) -> list[str]:
     return [str(n).lstrip("#") for n in entry.get("numbers") or [entry.get("number") or ""] if n]
 
 
-
 def who_is_told(desk: Desk, cards) -> tuple[list[str], list[str]]:
     """`(the cards whose delivery this person is told of here, the others)`, from the record."""
     from beeverforge.roles.door_acts import ways_here
@@ -230,7 +204,6 @@ def said_of_who_is_told(desk: Desk, cards, language) -> str:
     from beeverforge.roles.door_acts import said_of, ways_here
 
     return said_of(ways_here(desk, cards), language)
-
 
 
 def _and_who_is_told(desk: Desk, kind: str, entry: dict) -> str:
@@ -247,15 +220,7 @@ def _and_who_is_told(desk: Desk, kind: str, entry: dict) -> str:
             + ("You may say so." if not others else "Never promise to tell them."))
 
 
-# ── the reply goes out ──────────────────────────────────────────────────────────────────────────
-
-
-
-
-
 # ── a yes, a no ─────────────────────────────────────────────────────────────────────────────────
-
-
 
 
 def _after_the_act(desk: Desk, record, what) -> None:
@@ -267,27 +232,3 @@ def _after_the_act(desk: Desk, record, what) -> None:
         log.error("BEEVERFORGE_ROLE_DONE_UNRECORDED project=%s: an act was done and its record "
                   "failed (%s: %s)", getattr(desk.project, "name", "?"), type(exc).__name__,
                   str(exc)[:200], exc_info=True)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

@@ -610,9 +610,9 @@ criteria of their own:
 
 ```markdown
 
-### A session project: the Tech Lead writes the cards (ADR-0061)
+### The Tech Lead writes the cards (ADR-0061)
 
-Where `product.conversation` is `session` and `cards.author` is `techlead` (the default), a person's yes to a
+Where `cards.author` is `techlead` (the default), a person's yes to a
 proposal writes and agrees the requirement and answers at once; the work of turning it into cards is started after it
 as `ProductBreakdownWorkflow` (the same workflow and id as a page's "Break down" and the command line) and runs as the
 Tech Lead's turn on the worker. A fault, a small change or a card to correct is `TechLeadCardsWorkflow` (one id per

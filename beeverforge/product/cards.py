@@ -53,7 +53,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from beeverforge.contracts.labels import label_key, labels_of
-from beeverforge.language import variant
 from beeverforge.observability import limits
 from beeverforge.product import readiness
 from beeverforge.util import utf8, yaml_io
@@ -176,7 +175,6 @@ TEMPLATE_FILE = "template.md"
 #: for, and a defect — reality disagreeing with a promise. The same loop, the same rubric; the
 #: layout differs where the card's readers look for different sections (`module._WHAT_WAS_ASKED`).
 _TEMPLATES = {"ticket": TEMPLATE_FILE, "defect": "defect-template.md"}
-_SECTION_OF = {"ticket": "request", "defect": "defect"}
 #: THE LAYOUT IS WRITTEN IN A LANGUAGE, AND THE MODEL WRITES IN THE LAYOUT'S (#429). The shipped
 #: templates were Portuguese only: a project speaking English got English frames around a card
 #: whose headings — and, following them, every sentence the drafter wrote — were Portuguese. So a
@@ -186,8 +184,6 @@ RUBRIC_FILE = "rubric.yaml"
 
 _DEFAULTS = Path(__file__).resolve().parent.parent / "org_defaults" / OVERRIDE_DIR
 
-#: The fields a draft carries and a template may place — the whole vocabulary of `{name}`.
-FIELDS = ("objective", "description", "done_when", "out_of_scope", "related", "source_quote")
 
 Judge = Callable[[str], "str | None"]
 
@@ -254,68 +250,6 @@ class CardDraft:
                     related=items("related"), source_quote=text("source_quote"),
                     questions=items("questions"))
         return draft if (draft.title or draft.description) else None
-
-
-#: How a criterion says the proof the person asked for, on the card they confirm: what the start
-#: check reads back (`criteria.proof_in_words`).
-_PROOF_SAID = {"en": "{criterion} (proof: {proof})", "pt-BR": "{criterion} (prova: {proof})"}
-_PROOF_WORD = {"en": {}, "pt-BR": {"reading": "leitura"}}
-
-
-def _with_its_proof(draft: CardDraft, language: str | None) -> list[str]:
-    """Each criterion as the card says it, with the proof the person asked for at its end — unless
-    its own words already say one, or they asked for none."""
-    from beeverforge.contracts.criteria import parse, proof_in_words
-
-    out = []
-    for i, criterion in enumerate(draft.done_when):
-        proof = parse(draft.proves_with[i]) if i < len(draft.proves_with) else None
-        if proof is None or proof_in_words(criterion) is not None:
-            out.append(criterion)
-            continue
-        out.append(_pick(_PROOF_SAID, language).format(
-            criterion=criterion.rstrip(" ."),
-            proof=_pick(_PROOF_WORD, language).get(proof.spelled, proof.spelled)))
-    return out
-
-
-def render(draft: CardDraft, template: str, *, language: str | None = None) -> str:
-    """The card's markdown: `template` with each `{field}` filled — and every section whose fields
-    are all empty left out, so a card with nothing out of scope has no empty heading saying so.
-    A criterion carries the proof the person asked for, in `language`, so they confirm that too.
-
-    A SECTION is a `## ` heading and what follows it up to the next one. Text before the first
-    heading is kept as it is."""
-    values = {
-        "objective": draft.objective or draft.title,
-        "description": draft.description,
-        "done_when": "\n".join(f"- {c}" for c in _with_its_proof(draft, language)),
-        "out_of_scope": "\n".join(f"- {c}" for c in draft.out_of_scope),
-        "related": "\n".join(f"- {c}" for c in draft.related),
-        "source_quote": "\n".join(f"> {line}" for line in draft.source_quote.splitlines()
-                                  if line.strip()),
-    }
-    kept = []
-    for section in _sections(template):
-        named = _placeholders(section)
-        if named and not any(values.get(n, "").strip() for n in named):
-            continue
-        kept.append(_fill(section, values))
-    return re.sub(r"\n{3,}", "\n\n", "".join(kept)).strip() + "\n"
-
-
-def _sections(template: str) -> list[str]:
-    return [part for part in re.split(r"(?m)^(?=## )", template) if part]
-
-
-def _placeholders(text: str) -> list[str]:
-    return re.findall(r"\{([a-z_]+)\}", text)
-
-
-def _fill(section: str, values: dict[str, str]) -> str:
-    # NOT `str.format`: a template is a product's own file, and a literal brace in its prose (a
-    # JSON example, a set) must be text, not a KeyError that loses the card
-    return re.sub(r"\{([a-z_]+)\}", lambda m: values.get(m.group(1), m.group(0)), section)
 
 
 # ── the floor: what no rubric can switch off ───────────────────────────────────────────────────
@@ -607,35 +541,6 @@ def _shipped(name: str) -> str:
     return (_DEFAULTS / name).read_text(encoding="utf-8")
 
 
-def _in_language(name: str, language: str | None, where: Path | None = None, *,
-                 another_region: bool = True) -> str:
-    """`template.md` as `template.<language>.md`; the name itself for no language.
-
-    With `where`, the file of that directory whose code serves the language (#491), by the
-    resolver the phrasebooks use: `template.pt-BR.md` for a `pt` conversation. The name was built
-    from the code as typed, so `pt` asked for `template.pt.md`, which nobody ships, and the card
-    of a Portuguese conversation got English headings. `another_region` is the resolver's."""
-    lang = (language or "").strip()
-    if not lang:
-        return name
-    stem, dot, ext = name.rpartition(".")
-    if not dot:
-        return f"{name}.{lang}"
-    if where is not None:
-        files = {p.name[len(stem) + 1:-len(ext) - 1]: p.name
-                 for p in where.glob(f"{stem}.*.{ext}")}
-        served = variant.serving(files, lang, another_region=another_region)
-        if served:
-            return files[served]
-    return f"{stem}.{lang}.{ext}"
-
-
-def _shipped_for(name: str, language: str | None) -> str:
-    """The shipped layout for `language` — its own file when one ships, the default's otherwise."""
-    own = _in_language(name, language, _DEFAULTS)
-    return _shipped(own) if (_DEFAULTS / own).is_file() else _shipped(name)
-
-
 def _own(docs_path: str, name: str) -> Path | None:
     if not docs_path:
         return None
@@ -655,74 +560,6 @@ def load_rubric(docs_path: str = "") -> Rubric:
             log.warning("BEEVERFORGE_CARD_RUBRIC_REFUSED path=%s — %s; the shipped rubric is used",
                         own, exc)
     return Rubric.parse(_shipped(RUBRIC_FILE), source="shipped")
-
-
-def load_template(docs_path: str = "", kind: str = "ticket", language: str | None = None) -> str:
-    """The product's card template when its context repository has a usable one, the shipped one
-    otherwise — each in `language` when there is one in it (#429): the product's
-    `cards/template.<language>.md` first, then its `cards/template.md`, then the shipped layout in
-    that language. THE PRODUCT'S OWN STILL WINS over a shipped one in the right language: a product
-    that wrote its layout decided what its cards look like.
-
-    USABLE IS MEASURED, NOT ASSUMED: a sample card is rendered through it and must keep every
-    field, pass the pickup gate, and keep the section `correct_card` rewrites (#156). A template
-    that renamed the criteria heading to one the parser does not know would otherwise make every
-    card fail the floor — and the product would never get a card at all."""
-    name = _TEMPLATES[kind]
-    theirs = Path(docs_path) / OVERRIDE_DIR if docs_path else None
-    # THE PRODUCT'S OWN TIER NEVER REACHES FOR ANOTHER REGION (#491): a product that keeps only
-    # `template.pt-PT.md` would give that layout to a Brazilian conversation, ahead of its own
-    # `template.md` and of the Brazilian layout that ships. The shipped tier, the last, does.
-    in_language = _in_language(name, language, theirs, another_region=False)
-    for candidate in dict.fromkeys((in_language, name)):
-        own = _own(docs_path, candidate)
-        if own is None:
-            continue
-        text, problem = _own_template(own, kind)
-        if not problem:
-            return text
-        log.warning("BEEVERFORGE_CARD_TEMPLATE_REFUSED path=%s — %s; the shipped template is used",
-                    own, problem)
-    return _shipped_for(name, language)
-
-
-def _own_template(own: Path, kind: str) -> tuple[str, str]:
-    """A product's template file and why it cannot be a template for `kind` — `""` when it can.
-    Bytes that are not UTF-8 text cannot: the decoder's sentence names the file, the offset and
-    the remedy, so the refusal tells its author what to re-save."""
-    text, unread = utf8.decode(own.read_bytes(), str(own))
-    if text is None:
-        return "", unread
-    return text, template_problem(text, kind)
-
-
-def template_problem(text: str, kind: str = "ticket") -> str:
-    """Why `text` cannot be a template for a card of `kind` — `""` when it can."""
-    from beeverforge.adapters.tracker.parse import parse_ticket_body
-    from beeverforge.orchestrator.machine import spec_verdict
-    from beeverforge.product.module import _WHAT_WAS_ASKED, _section_re
-
-    unknown = sorted(set(_placeholders(text)) - set(FIELDS))
-    if unknown:
-        return (f"it names fields no draft has: {', '.join(unknown)} "
-                f"(the fields: {', '.join(FIELDS)})")
-    missing = [f for f in ("description", "done_when") if f"{{{f}}}" not in text]
-    if missing:
-        return f"it leaves out {', '.join(missing)}, which every card must carry"
-    sample = CardDraft(title="t", objective="o", description="d " * 12, done_when=["c"],
-                       out_of_scope=["x"], related=["r"], source_quote="q")
-    body = render(sample, text)
-    refused = spec_verdict(parse_ticket_body(id="sample", title="t", body=body, repo=""))
-    if refused:
-        return f"the pickup gate refuses what it renders: {refused}"
-    # FOUND BY WHAT IT MEANS, UNDER ANY NAME IT HAS (#429): `_section_re` is the reader a
-    # correction uses, so a layout it can read is one a correction can rewrite — in either language
-    section = _WHAT_WAS_ASKED[_SECTION_OF[kind]]
-    if not _section_re(section).search(body):
-        return (f"it has no '## {section}' section around {{description}} (or that section "
-                f"under another name the platform reads), which is the section a correction of "
-                f"the card rewrites")
-    return ""
 
 
 # ── the judge ──────────────────────────────────────────────────────────────────────────────────
@@ -1000,38 +837,6 @@ def build_judge(project) -> Judge | None:
 
 # ── the loop ───────────────────────────────────────────────────────────────────────────────────
 
-@dataclass
-class Composed:
-    """What the loop ended with. `card` is set when there is a card to show for the yes; `ask` when
-    there is not, and the person must be asked something first."""
-
-    draft: CardDraft | None = None
-    card: str = ""
-    ruling: Ruling | None = None
-    #: the card was not judged — no judge, or an answer that could not be read — and the
-    #: confirmation must say so
-    unjudged: bool = False
-    ask: str = ""
-    attempts: int = 0
-    rubric: str = ""
-    #: the card is shown although the judge still blocks it — the person already answered the
-    #: judge's question once, and the remaining findings travel with the card for their yes
-    disputed: bool = False
-
-    @property
-    def ok(self) -> bool:
-        return bool(self.card) and self.draft is not None
-
-
-@dataclass(frozen=True)
-class Answered:
-    """The person's answer to the question a card was held on, with what the loop had then."""
-
-    question: str
-    answer: str
-    draft: CardDraft
-    findings: tuple[str, ...] = ()
-
 
 @dataclass(frozen=True)
 class OpenQuestion:
@@ -1062,57 +867,6 @@ _OPEN: BoundedDict[str, OpenQuestion] = BoundedDict(500)
 #: later hold of this process whose own record did not land. `TOLD` follows `EXPIRED`: the person
 #: was told that it ended.
 TAKEN, EXPIRED, REPLACED, TOLD = "taken", "expired", "replaced", "told"
-
-
-def hold_question(key: str, composed: Composed, request: str, *, kind: str = "ticket",
-                  extra: dict | None = None, project=None, conversation: str = "") -> None:
-    """Keep the card a blocked loop ended with, so the person's next message ANSWERS its question.
-
-    THE ANSWER USED TO START THE WHOLE TURN AGAIN. On the first live card the judge blocked twice
-    and asked; the person answered, and that answer was a new message like any other: the product
-    role's full answer (143 s, 16 turns exploring the code), a new gesture, and the whole loop from
-    the first draft — nine model calls and about ten minutes for one card. The question is held
-    here instead, under the person's own key in that conversation, and the answer goes straight to
-    one redraft (`compose(answered=...)`).
-
-    IN THE STORE, AS A HOLD — NOT IN THIS PROCESS ALONE, AND NOT AS A STAGED PROPOSAL (#452). It
-    was kept in this process on purpose, the cost written as "only the shortcut". Measured, the
-    cost was the answer: the worker restarted, the person's "it's the Home screen" arrived as a new
-    message, and the role started the card over — the question forgotten in public. A staged entry
-    is still the wrong record: it carries buttons on the panel, a place in the product's write
-    sequence and an intake transition, and a question is none of those. So it is a `held` row
-    (`messages.HELD`) under `waiting.question_token(key)`, carrying the request, the draft, the
-    findings and its written deadline, read by whichever process the answer reaches
-    (`held_question`). `conversation` is where it was asked, said on the record for the readers
-    that list a conversation's waits (`waiting.in_conversation`)."""
-    if composed.draft is None:
-        return
-    _hold(key, OpenQuestion(
-        request=request, ask=composed.ask, draft=composed.draft,
-        findings=tuple(composed.ruling.findings) if composed.ruling else (),
-        at=time.time(), kind=kind, extra=tuple(sorted((extra or {}).items()))),
-        project=project, conversation=conversation)
-
-
-def hold_again(key: str, held: OpenQuestion, *, project=None, conversation: str = "") -> None:
-    """A question that ended (`ended_question`), held from now on as it was."""
-    _hold(key, replace(held, at=time.time()), project=project, conversation=conversation)
-
-
-def _hold(key: str, held: OpenQuestion, *, project, conversation: str) -> None:
-    _OPEN[key] = held
-    if project is None:
-        return
-    from beeverforge.memory import messages
-    from beeverforge.product.waiting import question_token
-
-    # THE ROW'S STAMP IS THE HOLD'S OWN MOMENT, so a copy and its record compare as one hold
-    if not messages.hold(getattr(project, "name", "") or "", held.ask,
-                         token=question_token(key), channel=conversation or key,
-                         payload=_freeze_question(held),
-                         expires=_iso(held.at + QUESTION_TTL_SECONDS), now=_iso(held.at)):
-        log.warning("the card question held for %s was not written — its answer reaches only "
-                    "this process, and a restart reads it as a new message", key)
 
 
 def held_question(key: str, *, project=None) -> OpenQuestion | None:
@@ -1154,38 +908,6 @@ def close_question(key: str, *, project=None) -> None:
     messages.release(getattr(project, "name", "") or "", token=question_token(key), answer=TAKEN)
 
 
-def ended_question(key: str, *, project=None) -> tuple[OpenQuestion, bool] | None:
-    """The card's question that waited its time with no answer under `key`, and whether the person
-    was told: the store's row says it, so a restart loses neither the question nor the draft. None
-    for one that was answered or asked again, and past a week (`staging.LAPSED_KEPT_S`)."""
-    if project is None:
-        return None
-    from beeverforge.memory import messages
-    from beeverforge.product.staging import LAPSED_KEPT_S
-    from beeverforge.product.waiting import question_token
-
-    try:
-        row, closed = next(((m, c) for m, c in messages.held(getattr(project, "name", "") or "")
-                            if m.token == question_token(key)), (None, None))
-    except Exception:  # noqa: BLE001 — the message is a conversation like any other
-        log.info("could not read the card questions that ended", exc_info=True)
-        return None
-    if row is None or closed is None or closed.answer not in (EXPIRED, TOLD):
-        return None
-    held = _thaw_question(row.payload)
-    if held is None or time.time() - held.at > LAPSED_KEPT_S:
-        return None
-    return held, closed.answer == TOLD
-
-
-def tell_ended(key: str, *, project=None) -> None:
-    """The person was told that the question under `key` ended: it is not said again."""
-    from beeverforge.memory import messages
-    from beeverforge.product.waiting import question_token
-
-    messages.release(getattr(project, "name", "") or "", token=question_token(key), answer=TOLD)
-
-
 #: The store had nothing to say about this key, and this process's copy decides.
 _NOT_ASKED = object()
 
@@ -1225,20 +947,6 @@ def _from_the_store(key: str, project, local: OpenQuestion | None):
     return _thaw_question(row.payload)
 
 
-def _iso(at: float) -> str:
-    return datetime.fromtimestamp(at, UTC).isoformat()
-
-
-def _freeze_question(held: OpenQuestion) -> str:
-    """The held question as JSON another process rebuilds whole (`_thaw_question`)."""
-    from dataclasses import asdict
-
-    return json.dumps({"request": held.request, "ask": held.ask, "draft": asdict(held.draft),
-                       "findings": list(held.findings), "at": held.at, "kind": held.kind,
-                       "extra": [list(pair) for pair in held.extra]},
-                      ensure_ascii=False, default=str)
-
-
 def _thaw_question(payload: str) -> OpenQuestion | None:
     """The held question back, or None — never a half-built one: a redraft from a draft that lost
     its criteria would be the card the person already answered for, worse."""
@@ -1259,179 +967,6 @@ def _thaw_question(payload: str) -> OpenQuestion | None:
         log.warning("could not read a held card question back — its answer is read as a new "
                     "message", exc_info=True)
         return None
-
-
-#: What the role is told it is writing, by kind — the one sentence that differs (#392).
-_ASKED = {
-    "ticket": ("The person asked you to open a card on the board, and you agreed. Write that card "
-               "now. "),
-    "defect": ("The person reported something the product does wrong, and you read it as a broken "
-               "promise to register for a fix. Write that defect card now: `description` says what "
-               "is happening — what was observed, where, under which conditions, and what should "
-               "happen instead — and `done_when` is the behaviour the fix restores. "),
-}
-
-
-#: WHAT A REDRAFT IS WRITTEN FROM (#661), shared with the requirement's drafter (`role.draft`): the
-#: draft the person was shown, kept whole except where they changed it. An adjustment drafted from
-#: the last message alone dropped everything the adjustment did not repeat.
-REPLACING_HEADING = "The draft this replaces, as the person was shown it"
-REPLACING_RULE = ("The person's last message adjusts it, or answers it. Write the WHOLE draft the "
-                   "conversation has now established: this one, with what they changed applied, "
-                   "and everything they did not change kept. Never the adjustment alone. What you "
-                   "write must say what your reply to them said it would.")
-
-
-def draft_prompt(*, conversation: str, request: str, reply: str, intake: str, title: str,
-                 template: str, feedback: list[str], kind: str = "ticket",
-                 language: str | None = None, replacing: str = "",
-                 records_rule: str = "", known: str = "") -> str:
-    """What the role is asked when it drafts (or redrafts) a card — in `language` when one is
-    named (#429): "the person's language" left the model to infer it, and it inferred it from
-    the layout."""
-    from beeverforge.product.voice import language_rules
-
-    written_in = (f"Write every field in {language}, the conversation's language — whatever "
-                  f"language the layout below or the documents are in — except `source_quote`, "
-                  f"which is the person's words as they said them."
-                  if language else "Write it in the person's language.")
-    rules = language_rules(language) if language else ""
-    again = ""
-    if feedback:
-        again = ("\n\n## Your previous draft was not good enough\n\nChange exactly this, and keep "
-                 "what was right:\n" + "\n".join(f"- {f}" for f in feedback))
-    return (
-        _ASKED[kind]
-        + "The card is the ONLY thing the coding agent will read: it never sees this conversation, "
-        "so everything the conversation established that an implementer needs must be on the card "
-        "— what was observed or asked for, where, under which conditions, what an attached file "
-        "showed, which earlier card it relates to and why — and nothing the conversation did not "
-        f"establish. {written_in}\n\n"
-        + (f"{rules}\n\n" if rules else "")
-        + "Rules:\n"
-        f"- `title`: at most {TITLE_LIMIT} characters, naming the part of the product and the "
-        "problem or wish. Never the request itself.\n"
-        "- `description`: your restatement of the work. NEVER the message that asked for the card "
-        "(\"cria um card\", \"pode seguir\") — that message is the gesture, not the work.\n"
-        "- `done_when`: observable statements a reviewer can check without opening the code, "
-        "covering what the conversation said 'fixed' means. Never HOW to build it.\n"
-        "- `proves_with`: one entry per `done_when`, in order: HOW THE PERSON SAID it is proven, "
-        "and only that. `reading` when they said it is proven by reading (\"proven by reading\", "
-        "\"provado por leitura\", \"read it and check\"), `test` when they asked for a test, "
-        "`manual-verify` when they said they check it themselves. Said of the whole request, it is "
-        "every entry's. Never choose one for them: leave \"\" where they said nothing — the "
-        "factory decides those.\n"
-        "- `out_of_scope`: only what the conversation excluded; [] otherwise.\n"
-        "- `related`: earlier cards or requirements the conversation connected to this one, each "
-        "as {\"ref\": \"#N\", \"why\": str}; [] otherwise.\n"
-        "- `source_quote`: the person's own words that best describe the problem, copied EXACTLY "
-        "from the conversation; \"\" if none describe it.\n"
-        "- `questions`: what an implementer needs that the conversation never said"
-        + (", and that what the platform knows (below) does not answer" if known else "")
-        + ". Do not invent an answer to fill a field — ask.\n"
-        "- Nothing private or unrelated to the work from the conversation goes on the card.\n"
-        + (f"- {records_rule}\n" if records_rule and not known else "") + "\n"
-        + (f"## What the platform knows\n\n{known}\n\n" if known else "") +
-        f"## The card's layout (for your orientation; you only fill the fields)\n\n{template}\n"
-        f"\n## The conversation (oldest first)\n\n{conversation.strip() or '(no earlier messages)'}"
-        + (f"\n\n## What you know about this request so far\n\n{intake.strip()}" if intake else "")
-        + f"\n\n## The message that asked for the card\n\n{request.strip()}"
-        + (f"\n\n## Your reply to it\n\n{reply.strip()}" if reply else "")
-        + (f"\n\n## The title you proposed\n\n{title.strip()}" if title else "")
-        + (f"\n\n## {REPLACING_HEADING}\n\n{REPLACING_RULE}\n\n{replacing.strip()}"
-           if replacing else "")
-        + again
-        + "\n\n## Answer\n\nAnswer at once with ONLY a JSON object (no prose, no code fences, "
-        "nothing to look up — everything the card is written from is above):\n"
-        '{"title": str, "objective": str, "description": str, "done_when": [str], '
-        '"proves_with": [str], "out_of_scope": [str], "related": [{"ref": str, "why": str}], '
-        '"source_quote": str, "questions": [str]}'
-    )
-
-
-def compose(*, draft: Callable[[str], dict | None], judge: Judge | None, rubric: Rubric,
-            template: str, conversation: str, request: str, reply: str = "", intake: str = "",
-            title: str = "", project_name: str = "",
-            answered: Answered | None = None, kind: str = "ticket",
-            language: str | None = None, replacing: str = "", records=None,
-            known: str = "") -> Composed:
-    """Draft, check and judge one card — at most `ATTEMPTS` drafts — and say what came of it.
-
-    `draft` is the role's JSON call (a prompt in, a dict or None out); `judge` the judge's text
-    call, or None when there is none. Neither runs under the product's semaphore: nothing here
-    writes (ADR-0051 D8).
-
-    `answered` is the person's answer to the question an earlier run was held on: ONE redraft from
-    the draft it held, with the answer and the findings, and — when the judge still blocks — the
-    card is shown anyway with what the judge still says (`disputed`). The person was asked once;
-    asking again is the loop the answer exists to end, and their yes is still the only write."""
-    feedback: list[str] = []
-    rounds = ATTEMPTS
-    if answered is not None:
-        rounds = 1
-        feedback = [f"You asked the person: {answered.question or 'what was missing'} — and they "
-                    f"answered: {answered.answer.strip()}. Use their answer.",
-                    "Your previous draft, to keep what was right and change what the answer "
-                    "changes: " + json.dumps(answered.draft.__dict__, ensure_ascii=False),
-                    *answered.findings]
-    last: Composed = Composed(rubric=f"{rubric.id}@{rubric.version}")
-    from beeverforge.product import progress
-
-    for attempt in range(1, rounds + 1):
-        # WHAT THE PERSON WAITS THROUGH, SAID WHILE THEY WAIT (#395): the loop is minutes of model
-        # calls, and each names itself on the surface that can show it
-        progress.stage("card_draft", step=attempt, of=rounds)
-        card = CardDraft.from_answer(draft(draft_prompt(
-            conversation=conversation, request=request, reply=reply, intake=intake, title=title,
-            template=template, feedback=feedback, kind=kind, language=language,
-            replacing=replacing,
-            records_rule=records.rule() if records is not None else "", known=known)))
-        if card is None:
-            log.info("[%s] the card draft could not be read (attempt %s)", project_name, attempt)
-            feedback = ["your answer was not the JSON object asked for"]
-            continue
-        body = render(card, template, language=language)
-        last = Composed(draft=card, attempts=attempt, rubric=f"{rubric.id}@{rubric.version}")
-        problems = floor(card, body, request=request, conversation=conversation,
-                         language=language, records=records)
-        if problems:
-            log_verdict(project_name, attempt, rubric, floor=problems)
-            feedback = problems
-            continue
-        if judge is None:
-            return Composed(draft=card, card=body, unjudged=True, attempts=attempt,
-                            rubric=last.rubric)
-        progress.stage("card_review", step=attempt, of=rounds)
-        said = ruling(judge(judge_prompt(
-            rubric, conversation=conversation, request=request, card=f"# {card.title}\n\n{body}",
-            reply=reply, answer=answered.answer if answered is not None else "",
-            language=language, names_a_check=False, known=known)), rubric)
-        if said is None:
-            log.warning("BEEVERFORGE_CARD_JUDGE_UNREADABLE project=%s attempt=%s — the card is "
-                        "shown unjudged", project_name, attempt)
-            return Composed(draft=card, card=body, unjudged=True, attempts=attempt,
-                            rubric=last.rubric)
-        log_verdict(project_name, attempt, rubric, said=said)
-        if said.passed:
-            return Composed(draft=card, card=body, ruling=said, attempts=attempt,
-                            rubric=last.rubric)
-        last.ruling = said
-        feedback = list(said.findings) or list(said.because)
-    if (answered is not None and last.draft is not None and last.ruling is not None
-            and not last.ruling.passed):
-        return Composed(draft=last.draft, ruling=last.ruling,
-                        card=render(last.draft, template, language=language),
-                        attempts=last.attempts, rubric=last.rubric, disputed=True)
-    _drafts_spent(project_name)
-    # TWO FAILURES FILE NOTHING. What is missing now is something only the person knows, and the
-    # judge said which question gets it; the draft's own questions are the second source.
-    ask = ""
-    if last.ruling is not None and last.ruling.ask:
-        ask = last.ruling.ask
-    elif last.draft is not None and last.draft.questions:
-        ask = " ".join(last.draft.questions[:2])
-    last.ask = ask
-    return last
 
 
 def log_verdict(project_name: str, attempt: int, rubric: Rubric, *, said: Ruling | None = None,

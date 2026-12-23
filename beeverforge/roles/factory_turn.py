@@ -79,11 +79,11 @@ def take(project, module, *, place: Place, turn: str, role: Role, about: str,
     agent = agent if agent is not None else session._agent_of(module)
     if not converses(agent):
         kind = getattr(agent, "name", type(agent).__name__)
-        log.error("BEEVERFORGE_ROLE_SESSION_UNAVAILABLE project=%s: `product.conversation` asks "
-                  "for a session and the harness %s cannot hold one — choose `%s`, or another "
-                  "harness for this role", name, kind, session.CLASSIC)
-        raise CannotBeAsked(f"`product.conversation` asks for a session and the harness {kind} "
-                            f"cannot hold one")
+        log.error("BEEVERFORGE_ROLE_SESSION_UNAVAILABLE project=%s: the product role works in a "
+                  "session and the harness %s cannot hold one — choose another harness for this "
+                  "role", name, kind)
+        raise CannotBeAsked(f"the product role works in a session and the harness {kind} cannot "
+                            f"hold one")
     _sweep(project)
     home = place.home
     again = (home / "session.json").is_file()

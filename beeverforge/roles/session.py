@@ -1,10 +1,8 @@
 """ONE MESSAGE ANSWERED BY THE CONVERSATION'S SESSION (#1277, ADR-0061).
 
-WHO ANSWERS IS THE ONLY THING THAT CHANGES. `product/engine.py::turn` stays the door: it records the
-person's message on arrival and the answer after, in the same record; it hears the Stop, counts what
-the turn spent, withdraws the answer of an attempt that died. A project that chose a session has its
-message answered here instead of by the classic stages, and goes back by changing the same setting:
-both write the same requirements, the same cards and the same record of what was said.
+`product/engine.py::turn` is the door: it records the person's message on arrival and the answer
+after, in the same record; it hears the Stop, counts what the turn spent, withdraws the answer of an
+attempt that died. The message is answered here.
 
 THE SESSION GOES ON; ITS GROUND IS FRESH. One session per conversation, kept by the harness in the
 conversation's own home and gone on with by name. The documents and the code it reads are laid again
@@ -45,9 +43,6 @@ log = logging.getLogger("beeverforge.roles")
 #: The page the product role is instructed with, whole, in place of the harness's own.
 INSTRUCTIONS = Path(__file__).resolve().parent / "instructions" / "product.md"
 
-#: The setting's two values (`contracts/product.py::ProductConfig.conversation`).
-CLASSIC, SESSION = "classic", "session"
-
 #: How much of what was said before a session opens is handed to it, in characters.
 PAST = 24_000
 
@@ -55,12 +50,6 @@ PAST = 24_000
 MEANWHILE = 8_000
 
 PHASE = "product_answer"
-
-
-def chosen(project) -> bool:
-    """Whether this project's conversations with the product role are sessions."""
-    product = getattr(project, "product", None)
-    return str(getattr(product, "conversation", "") or CLASSIC) == SESSION
 
 
 # ── one turn ────────────────────────────────────
@@ -86,10 +75,9 @@ def answer(ex, *, arrival_ts: str = "", again: bool = False):
     refuse_a_model_here(PHASE)
     agent = _agent_of(ex.module)
     if not converses(agent):
-        log.error("BEEVERFORGE_ROLE_SESSION_UNAVAILABLE project=%s: `product.conversation` asks "
-                  "for a session and the harness %s cannot hold one — choose `%s`, or another "
-                  "harness for this role", name, getattr(agent, "name", type(agent).__name__),
-                  CLASSIC)
+        log.error("BEEVERFORGE_ROLE_SESSION_UNAVAILABLE project=%s: the product role converses in "
+                  "a continuing session and the harness %s cannot hold one — choose another "
+                  "harness for this role", name, getattr(agent, "name", type(agent).__name__))
         return voice.cannot_answer(alerted=False, language=ex.lang)
     with one_turn_at_a_time(home):
         sandbox, ground, desk.ground = lay_the_ground(ex.module, ex.project, ex.thread)
@@ -189,14 +177,6 @@ def _marked(act, line: str, lang=None) -> str:
     return ("✔ " if act.written else "✗ ") + line + back
 
 
-
-
-
-
-
-
-
-
 class _Plan:
     """What one turn changes between its asks: the memory it is asked with and what it was last
     told of what it remembers."""
@@ -261,7 +241,7 @@ def page_of(project) -> Path:
 
 
 def _agent_of(module):
-    """The harness the product role speaks through, as the classic path builds it."""
+    """The harness the product role speaks through."""
     given = getattr(module, "_agent", None)
     if given is not None:
         return given
@@ -523,15 +503,6 @@ def _laid_files(ex, ground: Path, files, earlier: bool, first: int) -> str:
 def _put(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
-
-
-# ── what is shown beside the answer ─────────────────────────
-
-
-
-
-
-
 
 
 # ── what the person reads when the role said nothing ────────────────────────────────────────────

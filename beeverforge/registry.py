@@ -1024,9 +1024,9 @@ class ProjectRegistry:
             self._save_raw(raw)
 
     def set_conversation(self, name: str, conversation: str) -> None:
-        """Who answers a message to the product role: `classic` or `session` (ADR-0061). The one
-        write of `product.conversation`, so a front end never edits the file itself. Refused for a
-        project with no `product:` block, and for any other word — a typo written to the file
+        """Write `product.conversation`, which is ignored (ADR-0061): only to put right an entry
+        whose word this version does not know, so a front end never edits the file itself. Refused
+        for a project with no `product:` block, and for any other word — a typo written to the file
         would stop the registry loading at all."""
         if conversation not in ("classic", "session"):
             raise ValueError(f"{conversation!r} is neither `classic` nor `session`")

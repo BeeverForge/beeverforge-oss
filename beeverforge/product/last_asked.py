@@ -78,11 +78,6 @@ def staged(token: str) -> str:
     return mark(STAGED, blake2b(str(token or "").encode(), digest_size=8).hexdigest())
 
 
-def staged_ref(token: str) -> str:
-    """The `ref` a line that staged `token` records (`staged`)."""
-    return staged(token).partition(":")[2]
-
-
 @dataclass(frozen=True)
 class Asked:
     """What the last line asked: its kind and the one question (`ref`), the line's own words
@@ -208,73 +203,6 @@ def of(project, thread: str, *, before: str = "", speaker: str = "",
 
 # ── in a room: what came between a showing and the yes to it ────────────────────────────────────
 
-def _of(row: dict, key: str) -> str:
-    return str((row.get("extra") or {}).get(key) or "")
-
-
-def _a_plain_answer(row: dict | None, project) -> bool:
-    """Whether a person's line is, whole, a plain yes or a plain no, by the one reader of a yes:
-    one that came with a file says more."""
-    from beeverforge.product import consent
-
-    return row is not None and not (row.get("extra") or {}).get("attachments") and (
-        consent.plain_yes(_of(row, "text"), project=project)
-        or consent.plain_no(_of(row, "text"), project=project))
-
-
-def _said(rows: list[dict], before: datetime | None):
-    """`(when, row, whether a person wrote it, the person's line it is or answers)` for every line
-    said here before `before`, oldest first."""
-    from beeverforge.memory.transcript import unsaid
-
-    wrote = {_of(r, "id"): r for r in rows if str(r.get("role", "")) == "person" and _of(r, "id")}
-    for row in rows:
-        when = _moment(str(row.get("ts", "")))
-        if (when is None or unsaid(row) or not _of(row, "text").strip()
-                or (before is not None and when >= before)):
-            continue
-        person = str(row.get("role", "")) == "person"
-        yield when, row, person, row if person else wrote.get(_of(row, "in_reply_to"))
-
-
-def _about_the_showing(row: dict, person: bool, behind: dict | None, *, ref: str, project) -> bool:
-    """Whether a line somebody else wrote, or was told, is about the showing `ref` itself: their
-    own plain yes or no, or the platform's fixed line that answers it, which carries the showing's
-    mark ("that needs an admin's yes", `engine.Settled.asks`)."""
-    from beeverforge.memory.transcript import ASKS_MARK
-
-    return _a_plain_answer(behind, project) and (
-        person or _of(row, ASKS_MARK) == f"{STAGED}:{ref}")
-
-
-def came_between(rows: list[dict], *, project, speaker: str, ref: str, before: datetime | None,
-                 since: datetime | None = None, asked_by: str = "") -> list[str]:
-    """WHAT STANDS, IN A ROOM, BETWEEN THE LAST SHOWING OF `ref` AND WHAT `speaker` WROTE AT
-    `before`: every line somebody else wrote, and every line the role or the platform said to
-    somebody else, but for the two that are about that showing. `since` is a moment it is known to
-    have been in front of them, for a record that does not hold the line. What was said to
-    `speaker`, or to everybody, is read by the caller.
-
-    A SHOWING IS SAID TO `speaker`, TO EVERYBODY, OR ONCE TO `asked_by`, who asked for the act and
-    for whom `speaker` may say yes. Any other line about the act ("that needs an admin's yes", to a
-    colleague's "yes, close #1") counts for nothing with the line it answers, and hides nothing that
-    was said before."""
-    from beeverforge.memory.transcript import ASKS_MARK
-
-    between, shown = [], False
-    for when, row, person, behind in _said(rows, before):
-        who = _of(behind or {}, "actor")
-        others = (person or bool(_of(row, "in_reply_to"))) and who != speaker
-        if others and _about_the_showing(row, person, behind, ref=ref, project=project):
-            continue
-        if _of(row, ASKS_MARK) == f"{STAGED}:{ref}":
-            a_showing = not others or (not shown and who in ("", asked_by))
-            between = [] if a_showing else [one for one in between if one is not behind]
-            shown = True
-        elif others and (since is None or when > since):
-            between.append(row)
-    return [_of(row, "text") for row in between]
-
 
 class Reader:
     """What was last asked in one conversation before one message, read ONCE per message, by the
@@ -298,47 +226,6 @@ class Reader:
                                                                  speaker=self.speaker)
         return self._asked
 
-    def offered_since(self, ref: str) -> bool:
-        """Whether the act `ref` was OFFERED — its buttons on a line, whoever that line answered —
-        after the last line asked of this person: in a room the role offers one person's act, and
-        somebody who may confirm it (a product admin, its requester) is asked it too. The caller
-        says who may (`engine.settle`)."""
-        asked = self.asked
-        mark = f"{STAGED}:{ref}"
-        from beeverforge.memory.transcript import ASKS_MARK
-
-        offered = [when for when, row in _lines(getattr(self, "_seen", []), before=self.before)
-                   if str((row.get("extra") or {}).get(ASKS_MARK) or "") == mark]
-        if not offered:
-            return False
-        last = _moment(asked.at) if asked.known else None
-        return last is None or max(offered) >= last
-
-    def came_between(self, ref: str, *, asked_by: str = "") -> list[str]:
-        """What stands between the last showing of the act `ref`, which `asked_by` asked for, and
-        this message, in a room: a bare yes after any of it does nothing (`came_between`). Nothing
-        does in a private conversation. A showing that is not in the window read is further back
-        than all of it."""
-        from beeverforge.product.conversation import is_private
-
-        asked = self.asked
-        if not self._read or not self.speaker or is_private(self.thread):
-            return []
-        # …and a record written before lines said what they asked: since the last one said to them
-        since = None if asked.known else _moment(asked.at)
-        return came_between(self._seen, project=self.project, speaker=self.speaker, ref=ref,
-                            before=_moment(self.before), since=since, asked_by=asked_by)
-
-    def answers(self, kind: str, ref: str = "") -> bool:
-        """Whether a bare yes or no here answers the `kind` question `ref` (any of the kind, for
-        no `ref`): it is what was last asked — or the record cannot say."""
-        asked = self.asked
-        if not asked.known:
-            return True
-        if asked.kind != kind:
-            return False
-        return not ref or not asked.ref or asked.ref == str(ref)
-
     @property
     def nothing_asked(self) -> bool:
         """Whether the record was read and NO line of the role or the platform here asked this
@@ -351,11 +238,6 @@ class Reader:
         could not be read, and a line written before lines said what they asked, are not this."""
         asked = self.asked
         return self._read and not asked.known and not asked.at
-
-    def the_roles_own(self) -> bool:
-        """Whether the last line was the role's own words (where it asks its decisions) — or the
-        record cannot say."""
-        return not self.asked.known or self.asked.kind in (SAID, STAGED)
 
 
 class _Unknown(Reader):
@@ -371,5 +253,7 @@ class _Unknown(Reader):
 NOTHING_KNOWN: Reader = _Unknown()
 
 
-__all__ = ["ACCEPTANCE", "CARD", "KINDS", "NOTHING_KNOWN", "SAID", "STAGED", "UNKNOWN", "Asked",
-           "Reader", "mark", "of", "parse", "staged", "staged_ref"]
+__all__ = [
+    "ACCEPTANCE", "CARD", "KINDS", "NOTHING_KNOWN", "SAID", "STAGED", "UNKNOWN", "Asked", "Reader",
+    "mark", "of", "parse", "staged",
+]
