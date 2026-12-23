@@ -4138,6 +4138,11 @@ def _refuse_panel_flags_without_the_panel(panel_host: str | None, panel_port: in
         raise typer.Exit(code=2)
 
 
+#: `worker.DRAIN_SECONDS` and the minute a cancelled pass takes to end, with room. Written here
+#: because this command answers before it imports the worker (#178).
+_WORKER_STOPS_WITHIN_S = 140.0
+
+
 def _worker_with_panel(*, panel_host: str, panel_port: int | None) -> None:
     """`worker --with-panel`: the worker and the panel under `host.run`, which supervises (#363).
 
@@ -4170,7 +4175,9 @@ def _worker_with_panel(*, panel_host: str, panel_port: int | None) -> None:
     for line in planned.said:
         say(f"! {line}")
     say(f"the panel will be at {planned.reach[_PANEL.name]} (listening on {panel_host})")
-    code = host.run(planned.plan, say=say, env=planned.env)
+    # THE WORKER IS GIVEN ITS TIME TO STOP, which is longer than a panel's: what it runs is
+    # let finish, and what cannot is cancelled (`worker.DRAIN_SECONDS`)
+    code = host.run(planned.plan, say=say, env=planned.env, grace=_WORKER_STOPS_WITHIN_S)
     if code:
         raise typer.Exit(code)
 

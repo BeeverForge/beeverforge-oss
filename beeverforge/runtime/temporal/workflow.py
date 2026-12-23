@@ -907,10 +907,12 @@ _EACH_TRY_KEEPS_ITS_CAUSE = "each-refresh-try-keeps-its-cause"
 def _a_tries_end(exc: BaseException) -> tuple[str, str | None]:
     """`(its cause in words, None)` for a try that failed for a reason of its own — or `("", the
     step it was on)` for one INTERRUPTED: its worker stopped answering (its heartbeat stopped, as
-    when the worker is restarted), which is no cause of the refresh's."""
+    when the worker is killed) or was told to stop under it, which is no cause of the refresh's."""
     cause = exc.__cause__
     if isinstance(cause, TimedOut) and cause.type == TimeoutType.HEARTBEAT:
         return "", next((str(d) for d in (cause.last_heartbeat_details or ()) if d), "")
+    if isinstance(cause, ApplicationError) and cause.type == _WORKER_SHUTDOWN:
+        return "", ""   # the engine carries no step with this one
     return _why_the_refresh_failed(exc), None
 
 
