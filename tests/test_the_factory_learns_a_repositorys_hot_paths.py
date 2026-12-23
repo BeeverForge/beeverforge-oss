@@ -445,20 +445,6 @@ def test_the_panels_board_escapes_a_hot_path_with_angle_brackets():
     assert "no card waited" in html, html
 
 
-@pytest.mark.whole_tree
-def test_the_panel_is_the_only_board_front_end_and_draws_the_hot_paths():
-    """The tree's only board front end is the panel page, and its board draws `hot_paths`; the
-    guard reads the front-end files themselves, not a comment about them."""
-    from pathlib import Path
-
-    root = Path(__file__).resolve().parents[1]
-    fronts = sorted(p for p in (root / "beeverforge").rglob("*")
-                    if p.is_file() and p.suffix in {".html", ".js", ".mjs", ".ts", ".tsx",
-                                                    ".jsx", ".vue"})
-    assert fronts == [root / "beeverforge/api/panel.html"], [str(p) for p in fronts]
-    assert "data-hot-paths" in fronts[0].read_text(encoding="utf-8")
-
-
 # ── a declared derived file does not hold a card at the start, hot or not ───────────────────────
 
 def test_a_derived_file_does_not_hold_a_card_at_the_start(monkeypatch, tmp_path):

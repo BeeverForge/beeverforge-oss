@@ -340,7 +340,8 @@ class BoardRead(ReadModel):
     project maps to no stage. `pickup_column` is the column work is picked up from, which a
     misconfigured board may not have. `backlog_column` is the column of a card nobody queued, and
     `None` on a board that has none. All three are `None` wherever `columns` is. `why` is the
-    sentence of a board that was read and has no columns (#689), where `columns` is `None`."""
+    sentence of a board that was read and has no columns (#689), where `columns` is `None`, or of
+    one that was read in part, where they are there."""
 
     project: str | None = None
     columns: list[str] | None = None

@@ -38,12 +38,13 @@ import logging
 import urllib.parse
 
 from beeverforge.contracts import JobState
+from beeverforge.contracts.in_part import list_of, map_of, why_in_part
 
 log = logging.getLogger("beeverforge.board.jira")
 
-#: One page is plenty for a pickup queue and bounds a runaway read. A backlog longer than this is
-#: reported rather than silently truncated — the same rule the GitHub board follows at 2000 cards.
-_MAX_ISSUES = 200
+#: How many issues one page asks for: Jira answers at most 100 of them whatever is asked. The pages
+#: are followed to the end (`tracker.jira.every_page`).
+_PAGE = 100
 
 #: `/rest/api/3/search` IS GONE — Atlassian removed it, and a live call answers 410 *"A API
 #: solicitada foi removida. Migre para a API /rest/api/3/search/jql"*. Found the first time this
@@ -141,31 +142,34 @@ class JiraProjectBoard:
         `None` versus `[]` is the protocol's hardest rule and this is where it is decided: an
         unreachable Jira and an empty backlog are the same shape to a caller that collapses
         them, and the collapse reads as "nothing is queued"."""
-        from beeverforge.adapters.tracker.jira import scope_named
+        from beeverforge.adapters.tracker.jira import every_page, scope_named
 
-        query = urllib.parse.urlencode({
-            "jql": jql, "maxResults": _MAX_ISSUES, "fields": fields,
-        })
+        def page(token: str | None) -> dict:
+            query = urllib.parse.urlencode({
+                "jql": jql, "maxResults": _PAGE, "fields": fields,
+                **({"nextPageToken": token} if token else {}),
+            })
+            answer = self._tracker._call("GET", f"{_SEARCH_PATH}?{query}")
+            if answer.get("issues") is None:
+                raise ValueError("the answer has no `issues` field")
+            return answer
+
         try:
-            data = self._tracker._call("GET", f"{_SEARCH_PATH}?{query}")
+            issues, why = every_page(page)
         except Exception as exc:  # noqa: BLE001 — unreadable is never "empty"
             # the scope is named: a condition Jira cannot parse answers 400 and lands here (#752)
             log.warning("could not search %s%s (%s) — the caller must treat this as UNREADABLE, "
                         "never as an empty board", self.project_key,
                         scope_named(self._scope()), str(exc)[:200])
             return None
-        issues = data.get("issues")
-        if issues is None:
-            log.warning("jira search for %s returned no `issues` field — treating as unreadable",
-                        self.project_key)
-            return None
-        # NO SILENT TRUNCATION. The new endpoint reports completeness as `isLast`; a missing
-        # `isLast` is read as "there may be more" rather than as "that was everything", because
-        # a queue quietly missing its tail looks exactly like a queue that is done.
-        if not data.get("isLast", False):
-            log.warning("%s has more issues matching %r than this read returned (stopped at %s) — "
-                        "the queue may be missing items", self.project_key, jql, _MAX_ISSUES)
-        return issues
+        # NO SILENT TRUNCATION. The new endpoint reports completeness as `isLast`; an answer that
+        # does not say it, and names no next page, is read as "there may be more" rather than as
+        # "that was everything", because a queue quietly missing its tail looks exactly like a
+        # queue that is done.
+        if why:
+            log.warning("%s: %s matching %r — the queue may be missing items", self.project_key,
+                        why, jql)
+        return list_of(issues, why)
 
     def _scope(self) -> str:
         """The tracker's `scope_jql`, through `getattr` so the port does not learn it (#752)."""
@@ -188,7 +192,8 @@ class JiraProjectBoard:
         issues = self._search(f"{self._issues_where()} ORDER BY Rank ASC")
         if issues is None:
             return None
-        return {str(i.get("key")): self._status_of(i) for i in issues if i.get("key")}
+        return map_of({str(i.get("key")): self._status_of(i) for i in issues if i.get("key")},
+                      why_in_part(issues))
 
     def holds(self, ref: str) -> bool | None:
         """Whether the card `ref` is in this project's slice: `True`, `False`, or `None` when the
@@ -345,14 +350,16 @@ class JiraProjectBoard:
         `[]` on an unreadable project rather than a raise: this is the poller's hottest read, and
         `scan_todo` already treats an empty queue as "nothing to do this tick". The warning in
         `_search` is what says which of the two happened."""
-        return [str(i.get("key")) for i in (self._queue(status) or []) if i.get("key")]
+        found = self._queue(status) or []
+        return list_of([str(i.get("key")) for i in found if i.get("key")], why_in_part(found))
 
     def items_in_status_with_labels(self, status: str) -> list[tuple[str, list[str]]]:
         """`items_in_status`, each issue with its `labels` — asked as one more field of the SAME
         search, so the queue and its labels are one call (`Labelled`)."""
-        return [(str(i.get("key")),
-                 [str(x) for x in ((i.get("fields") or {}).get("labels") or []) if x])
-                for i in (self._queue(status, fields="status,labels") or []) if i.get("key")]
+        found = self._queue(status, fields="status,labels") or []
+        return list_of([(str(i.get("key")),
+                         [str(x) for x in ((i.get("fields") or {}).get("labels") or []) if x])
+                        for i in found if i.get("key")], why_in_part(found))
 
     def _queue(self, status: str, *, fields: str = "status") -> list[dict] | None:
         """The search behind the pickup queue, in the backlog's own rank order."""

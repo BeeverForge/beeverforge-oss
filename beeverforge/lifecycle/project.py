@@ -35,7 +35,9 @@ def _sink():
         return record.keyed_sink()
     except record.Unrecordable as exc:
         log.warning("BEEVERFORGE_PROJECT_RECORD_REFUSED — %s", exc)
-        return None
+    except Exception as exc:  # noqa: BLE001 — a store that cannot be built costs the row alone
+        log.warning("BEEVERFORGE_PROJECT_RECORD_UNAVAILABLE — %s", exc)
+    return None
 
 
 def _remember(sink, project: str, event: str, *, by: str, facts: dict | None = None) -> bool:

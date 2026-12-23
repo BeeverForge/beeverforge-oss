@@ -24,6 +24,7 @@ from beeverforge.adapters.sandbox.base import (
     DaemonTimedOut,
 )
 from beeverforge.contracts import JobState, RunResult
+from beeverforge.contracts import stop as stops
 from beeverforge.contracts.handover import in_the_file
 from beeverforge.orchestrator.errors import SetupFailed
 from beeverforge.techlead.classify import TREE
@@ -61,9 +62,9 @@ def on_an_open_pull_request(job: JobRunner, ticket_ref: str, pr_url: str, *, aut
     base = ticket.base_branch or job.manifest.base_branch
     branch = job._job_branch(ticket)
 
-    def as_it_was(note: str, **more) -> RunResult:
+    def as_it_was(note: str, stop: stops.Stop, **more) -> RunResult:
         return job._hold(ticket, owner, note, JobState.ON_HOLD, branch=branch, pr_url=pr_url,
-                         merge_refused=True, code_changed=False, **more)
+                         merge_refused=True, code_changed=False, stop=stop, **more)
 
     job._set_state(ticket, JobState.VALIDATING if in_turn else JobState.REPAIRING)
     job._lend_the_product(ticket, at=job._lent_to_the_run(ticket))
@@ -73,8 +74,10 @@ def on_an_open_pull_request(job: JobRunner, ticket_ref: str, pr_url: str, *, aut
             remote_url=job.forge.push_remote())  # the branch lives on the forge, not in the cache
     except (BranchHeldElsewhere, DaemonTimedOut) as exc:
         job._give_back_the_product()
-        return as_it_was(str(exc),
-                         **({"hold_cause": TREE} if isinstance(exc, BranchHeldElsewhere) else {}))
+        if isinstance(exc, BranchHeldElsewhere):
+            stop = stops.of(stops.BRANCH_HELD, branch=branch, file=exc.path)
+            return as_it_was(str(exc), stop, hold_cause=TREE)
+        return as_it_was(str(exc), stops.of(stops.BOX_HOST_SILENT, value=exc.name))
     except BaseException:
         job._give_back_the_product()
         raise
@@ -84,7 +87,7 @@ def on_an_open_pull_request(job: JobRunner, ticket_ref: str, pr_url: str, *, aut
         try:
             job._run_setup(ticket, ws)
         except SetupFailed as exc:
-            return as_it_was(str(exc))
+            return as_it_was(str(exc), job._stop_of_the_setup("", exc, mended=False))
         result, read = _the_first_decision(job, ticket, ws, base, decided_from)
         result.branch, result.pr_url = branch, pr_url
         result.auto_merge = auto = auto and read
@@ -100,7 +103,8 @@ def on_an_open_pull_request(job: JobRunner, ticket_ref: str, pr_url: str, *, aut
             held = job._hold(
                 ticket, owner, f"{base} moved {_BASES} times while PR {pr_url} was being checked "
                 "on it, so it was not merged: resume it when fewer changes are merged by hand.",
-                JobState.ON_HOLD, branch=branch, pr_url=pr_url)
+                JobState.ON_HOLD, branch=branch, pr_url=pr_url,
+                stop=stops.of(stops.REBASE_FAILED, base=base, tried={"update": _BASES}))
         if held is None and auto and (pushed or in_turn):
             held = job._merge_it(ticket, ws, pr_url, base, branch, result, owner)
         if held is not None:

@@ -36,6 +36,8 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from beeverforge.adapters.abilities import TRACKER
+
 log = logging.getLogger("beeverforge.runtime.predecessors")
 
 DELIVERED, OPEN, MERGED = "delivered", "open", "merged"
@@ -162,7 +164,7 @@ def read(project, ref: str, *, tracker, not_found: Callable[[Exception], bool],
         split."""
         from beeverforge.contracts.refs import canonical_ref, split_parent_of
 
-        asked = getattr(tracker, "children_of", None)
+        asked = TRACKER.ask(tracker, "children_of")
         me, split, gone = canonical_ref(ref), [], []
         for child in ([str(c) for c in asked(ref) or []] if callable(asked) else []):
             try:

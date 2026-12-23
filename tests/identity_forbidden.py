@@ -82,9 +82,8 @@ ROOT = Path(__file__).resolve().parents[1]
 #: would be a second place a name can hide.
 REAL_FILE = ROOT / "tests" / ".identity-forbidden.txt"
 
-#: Local-only content the prose scanner must skip: the real list itself, and mutation plans that
-#: plant real names (run by path, never committed — `.gitignore` names both).
-LOCAL_ONLY = ("tests/.identity-forbidden.txt", "tools/mutations/local/")
+#: Local-only content the prose scanner must skip: the real list itself (`.gitignore` names it).
+LOCAL_ONLY = ("tests/.identity-forbidden.txt",)
 
 #: One entry per SHAPE a real identity takes. Invented names on reserved example domains, so they
 #: can never be somebody's; kept in the tree so the bite tests, the positive twins and the union
@@ -130,18 +129,14 @@ SYNTHETIC_MUST_CATCH: tuple[str, ...] = (
     "the account is 123456789012 and the app is ExampleCoBot",
 )
 
-#: The tracked paths that legitimately carry the SYNTHETIC tokens: this module, the two guards
-#: that plant them in their positive twins, and the mutation plans that put them back into the
-#: tree to prove the guards bite. None of these may carry a real one, and that is SCANNED, not
+#: The tracked paths that legitimately carry the SYNTHETIC tokens: this module and the two guards
+#: that plant them in their positive twins. None of these may carry a real one, and that is SCANNED, not
 #: trusted: both guards read these files with `real_only()` — the union minus the synthetic
 #: shapes — so an exempt file is exempt from the shapes it plants and from nothing else.
 ALLOWED_TO_NAME_THEM = frozenset({
     "tests/identity_forbidden.py",
     "tests/test_the_product_carries_no_owners_name.py",
     "tests/test_the_product_carries_no_ones_past.py",
-    "tools/mutations/137_owners_name.py",
-    "tools/mutations/189_no_client_name_either.py",
-    "tools/mutations/public_identity_guard_has_no_names.py",
 })
 
 
@@ -171,17 +166,18 @@ NAMESPACE_LITERAL = re.compile(r"\b[A-Z][A-Za-z0-9]*(?:\.[A-Z][A-Za-z0-9]*){2,}\
 #: Azure DevOps board adapter must send under that exact name, and `System.*` is the .NET base
 #: library a knowledge fixture parses. These name a protocol; they name no tenant, so they say
 #: nothing about who our clients are.
-VENDOR_NAMESPACE_ROOTS: frozenset[str] = frozenset({"Microsoft", "System"})
+VENDOR_NAMESPACE_ROOTS: frozenset[str] = frozenset({"Microsoft", "NUnit", "System"})
 
 #: Roots THIS TREE invented, each traceable to where it was invented. `ACM` is the synthetic
 #: organisation the fixtures already use everywhere else (`AcmeCorp`, `acme-ai`, `AcmeFixtures`),
 #: as the three-letter shape a namespace segment takes; `Flows` is the namespace root of the .NET
-#: module `tests/test_knowledge.py` writes for itself before parsing it back.
+#: module `tests/test_knowledge.py` writes for itself before parsing it back; `Ledger` is the
+#: product the recorded outputs under `fixtures/dotnet/` were made with, invented for them.
 #:
 #: NOTHING GOES IN HERE TO SILENCE A FAILURE. The entry is the claim "we made this name up", and
 #: `test_every_DECLARED_root_is_used_by_something` refuses an idle one — an allow-list entry that
 #: nothing uses is a hole waiting for the next name to be dropped into.
-OUR_NAMESPACE_ROOTS: frozenset[str] = frozenset({"ACM", "Flows"})
+OUR_NAMESPACE_ROOTS: frozenset[str] = frozenset({"ACM", "Flows", "Ledger"})
 
 
 def foreign_namespaces(text: str) -> list[tuple[int, str]]:

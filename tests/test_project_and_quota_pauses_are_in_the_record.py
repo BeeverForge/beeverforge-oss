@@ -196,3 +196,17 @@ def test_a_record_that_cannot_be_read_back_after_a_pause_does_not_fail_the_tick(
     assert rows and rows[0]["state"] == "low"
     monkeypatch.setattr(project_record.record, "read_events", real)
     assert _events() == [("paused", "quota")]
+
+
+def test_a_store_that_cannot_be_built_costs_neither_the_switch_nor_the_tick(monkeypatch):
+    from beeverforge.lifecycle import project as project_record
+    from beeverforge.lifecycle import record
+
+    def broken():
+        raise ValueError("unknown metrics sink")
+
+    monkeypatch.setattr(record, "keyed_sink", broken)
+
+    assert project_record.pickup("demo", enabled=False, by="ana") is False
+    project_record.for_budgets([{"kind": "github", "state": "low", "projects": ["demo"]}])
+    assert project_record.events("demo") == ()

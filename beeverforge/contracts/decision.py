@@ -33,6 +33,11 @@ class DecisionOption(BaseModel):
     consequence: str = ""  # what happens if this is picked — the whole point of options
     recommended: bool = False  # the machine's suggestion (exactly one should be true)
 
+    def as_told(self) -> str:
+        """The option a person chose, in the words the run that goes on with it is told."""
+        return f"DECISION {self.key} — {self.label}" + (
+            f" ({self.consequence})" if self.consequence else "")
+
 
 class DecisionRequest(BaseModel):
     """A parked job's question + the ways forward. `stage` says who asked (plan/size/impediment/

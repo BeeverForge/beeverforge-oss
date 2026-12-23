@@ -128,4 +128,4 @@ def test_a_board_that_cannot_be_read_costs_the_panel_that_warning_only(tmp_path,
 
     assert out.ok, out
     assert [f for f in out.data["findings"] if f["path"] == f"requirements/{OLD}"] == []
-    assert "could not be read" in caplog.text, caplog.text
+    assert "the removed requirements of" in caplog.text, caplog.text

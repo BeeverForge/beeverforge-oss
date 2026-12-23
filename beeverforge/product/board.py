@@ -60,7 +60,9 @@ from pydantic import BaseModel, field_validator
 
 from beeverforge.adapters.forge.registry import repo_of
 from beeverforge.adapters.tracker.base import whole_read_is_cheap
+from beeverforge.contracts.in_part import list_of, why_in_part
 from beeverforge.contracts.refs import canonical_ref, ref_sort_key
+from beeverforge.observability import limits
 from beeverforge.product.triage import Ticket
 
 log = logging.getLogger("beeverforge.product")
@@ -86,9 +88,8 @@ _LIMIT = 300
 #: rather than two snapshots of one board that could disagree about a card.
 _WHOLE = 0
 
-#: How many CHANGED tickets one incremental read merges. Its own constant rather than a literal,
-#: because it is the ceiling that decides what a quiet refresh can silently miss: more than this
-#: many cards updated since the watermark and the oldest of them wait for the next full sweep.
+#: How many CHANGED tickets one incremental read merges. A read that comes back full may have left
+#: the oldest changes out, so it is not merged at all: the board is swept whole instead.
 _REFRESH_LIMIT = 100
 
 #: How long before the whole board is swept again from scratch. The backstop for what an
@@ -184,10 +185,18 @@ def read_board(project, *, token: str | None = None, limit: int = _LIMIT,
     `limit` is the caller's WINDOW on the whole board the sweep keeps: the `limit` cards updated
     most recently, or every card for `0` (the product's read model, #267).
 
+    A BOARD READ IN PART IS NOT A WHOLE ONE (`contracts/in_part.py`). A caller that asked for every
+    card judges with every card — a title already there, what a card waits for, the queue, how many
+    were delivered — so for `0` the part that was read comes with an error that says it is one.
+    A window of the newest cards is as good out of a part, and is answered as always.
+
     `tracker` is the injection point for a caller that already holds one (and for tests). Left out,
     this builds the project's own through the registry — the reader is reached from a chat listener
     and from a scheduled sweep, and neither of them has an adapter to hand."""
     tickets, error = _read_whole(project, token=token, fresh=fresh, tracker=tracker)
+    if limit <= 0 and not error and (why := why_in_part(tickets)):
+        error = (f"the board of {repo_of(project)} was read in part ({why}): what needs every card "
+                 f"is not judged on some of them")
     return _window(tickets, limit), error
 
 
@@ -269,7 +278,7 @@ def _list(tracker, repo: str, **kw) -> list | None:
         return None
     if found is None:
         return None
-    return list(found)
+    return list_of(found, why_in_part(found))
 
 
 def _sweep(*, project, tracker, repo: str, token, name: str,
@@ -285,7 +294,10 @@ def _sweep(*, project, tracker, repo: str, token, name: str,
         # every downstream judgement (idle floor, stalled work, closing questions) keys on where
         # cards sit, and half-data here becomes confident wrong answers there.
         return [], f"the board columns of {repo} could not be read (throttled or unreachable)"
-    tickets = [_ticket(s, columns) for s in summaries]
+    why = "; ".join(w for w in (why_in_part(summaries), why_in_part(columns)) if w)
+    if why:
+        limits.reached("board", name, shown=len(summaries), what="cards")
+    tickets = list_of([_ticket(s, columns) for s in summaries], why)
     _remember(name, tickets)
     return tickets, ""
 
@@ -305,10 +317,13 @@ def _refresh(snapshot, *, project, tracker, repo: str, token,
     _, since, known = snapshot
     if not since:
         return [], "no watermark"
+    part = why_in_part(known)      # a part stays a part until a sweep reads the board to its end
 
     changed = _list(tracker, repo, state="all", updated_since=since, limit=_REFRESH_LIMIT)
     if changed is None:
         return [], "could not read the updates"
+    if len(changed) >= _REFRESH_LIMIT:
+        return [], "more cards changed than one refresh reads"
     # A REMOVED CARD IS NEVER UPDATED AGAIN, so the read above cannot see it go (#384): measured
     # live, a card removed from the board went on being triaged and described here, from this
     # process's snapshot, with nothing that would ever correct it. The row that removes says what
@@ -320,12 +335,12 @@ def _refresh(snapshot, *, project, tracker, repo: str, token,
         return [], "could not tell which cards were removed"
     gone_refs = {canonical_ref(r) for r in gone}
     if gone_refs:
-        known = [t for t in known if t.number not in gone_refs]
+        known = list_of([t for t in known if t.number not in gone_refs], part)
 
     if not changed:
         with _LOCK:
             _SNAPSHOT[name] = (snapshot[0], since, known)
-        return list(known), ""
+        return list_of(known, part), ""
 
     columns = _columns(project, _credential(project, token))
     by_number = {t.number: t for t in known}
@@ -344,8 +359,8 @@ def _refresh(snapshot, *, project, tracker, repo: str, token,
         # NEWEST FIRST, and the ref is a string now (C-05): `-t.number` cannot negate one, and
         # plain string order would put #10 above #9. `ref_sort_key` gives a numeric key
         # per prefix; `reversed` is how you descend a tuple key.
-        merged = sorted(by_number.values(), key=lambda t: ref_sort_key(t.number),
-                        reverse=True)
+        merged = list_of(sorted(by_number.values(), key=lambda t: ref_sort_key(t.number),
+                                reverse=True), part)
         _remember(name, merged, swept_at=snapshot[0])
         return merged, ""
     for issue in changed:
@@ -365,7 +380,8 @@ def _refresh(snapshot, *, project, tracker, repo: str, token,
     # earlier draft of this left the assignment indented under that branch and `merged` unbound
     # whenever the board answered with NO columns — readable but empty, which is what a fresh
     # project looks like. Every refresh must produce a list.
-    merged = sorted(by_number.values(), key=lambda t: ref_sort_key(t.number), reverse=True)
+    merged = list_of(sorted(by_number.values(), key=lambda t: ref_sort_key(t.number),
+                            reverse=True), part or why_in_part(columns))
     _remember(name, merged, swept_at=snapshot[0])
     return merged, ""
 
@@ -399,6 +415,7 @@ def _ticket(summary, columns: dict[str, str]) -> Ticket:
         assignees=list(summary.assignees),
         updated_days_ago=_days_ago(summary.updated_at),
         updated_at=summary.updated_at,
+        repo=str(getattr(summary, "repo", "") or ""),
     )
 
 

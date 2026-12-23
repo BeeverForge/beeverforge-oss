@@ -327,6 +327,31 @@ class Gate(BaseModel):
     timeout_minutes: int | None = None
 
 
+class Timeouts(BaseModel):
+    """How long each step of a run is waited for, in minutes, where a project needs other than the
+    defaults: a restore of a large solution, a suite of an hour, a deploy that is always slow. The
+    stop of a step that reached its time names the key that gives it more (`named`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: each command of `setup:`
+    setup_minutes: int = Field(30, ge=1, le=120)
+    #: a gate of `validate:` that declares no `timeout_minutes` of its own
+    gate_minutes: int = Field(30, ge=1, le=120)
+    #: the command that lists the project's tests
+    inventory_minutes: int = Field(5, ge=1, le=60)
+    #: the run of `e2e_workflow` a card asks for
+    e2e_minutes: int = Field(25, ge=1, le=120)
+    #: the deploys still running along the promotion chain, all its stages together: past the first
+    #: look the engine waits and looks again, so no box stands for them
+    promotion_minutes: int = Field(120, ge=1, le=1440)
+
+    def named(self, key: str) -> str:
+        """The words a stop says its limit with: how long it was, and the key that sets it."""
+        return (f"{getattr(self, key)} minutes (`timeouts.{key}` in `.beeverforge/project.yaml` "
+                f"gives it more)")
+
+
 #: The validation-context key that carries what the MANIFEST CANNOT KNOW about its own project:
 #: that the CI watching it reads no deploy at all, and that CI's kind (#518). Which CI watches a
 #: project is the REGISTRY's (`forge.options.ci`, or the forge's kind — `local` maps to `none`),
@@ -402,6 +427,26 @@ class CheckDecl(BaseModel):
         return self
 
 
+class ForgeOnlyStep(BaseModel):
+    """A step of the project's pull-request pipeline that the box cannot run, and why.
+
+    THE REASONS ARE A CLOSED LIST because "we do not run it" is not one: each names something a box
+    has not got, so a step that fits none of them is a check the box can run — a dependency audit, a
+    secret scan — and belongs under `validate:`."""
+
+    model_config = _STRICT
+
+    #: The step as the pipeline names it (`displayName`, `name`), or its command when it has none.
+    step: str = Field(min_length=1)
+    reason: Literal[
+        "needs-a-secret",       # a service connection, a key vault, an authenticated feed
+        "needs-containers",     # it builds, starts or serves a container image
+        "deploys",              # it changes something that runs
+        "reports",              # it publishes or records a result and decides nothing
+        "reads-the-pull-request",  # it is about the pull request, not the code
+    ]
+
+
 class Manifest(BaseModel):
     model_config = _STRICT_BY_NAME
 
@@ -435,6 +480,11 @@ class Manifest(BaseModel):
         return v
 
     setup: list[str] = Field(default_factory=list)  # how to install deps
+    # WHAT `setup:` STARTS FROM (`orchestrator/clean_environment.py`). `image`, the default: the
+    # Python the box image carries, packages included, as always. `clean`: a Python environment that
+    # holds no package, entered by every command of the box, so an unpinned requirement installs the
+    # version the project's own pipeline installs.
+    setup_environment: Literal["image", "clean"] = "image"
     base_branch: str = "main"
 
     # Repo-wide validation (e.g. a repo-wide `make test` run across the whole repo).
@@ -442,6 +492,11 @@ class Manifest(BaseModel):
     # to the touched components. YAML key `validate:`; attribute `validation` to
     # avoid shadowing BaseModel.validate.
     validation: dict[str, str | Gate] = Field(default_factory=dict, alias="validate")
+
+    # THE STEPS OF THE PROJECT'S OWN REQUIRED BUILD THAT THE BOX CANNOT RUN, each with its reason
+    # (`onboarding/forge_steps.py`). `box prove` names every other step no gate runs. Absent, a
+    # project is told, and nothing of it changes.
+    forge_only: list[ForgeOnlyStep] = Field(default_factory=list)
 
     docs: DocRoles = Field(default_factory=DocRoles)
     components: dict[str, Component] = Field(default_factory=dict)
@@ -745,6 +800,9 @@ class Manifest(BaseModel):
     # is checked on the tests it can have changed, not on the whole suite. The cost ceiling and
     # the effort budget end the loop earlier.
     repair_max_attempts: int = Field(5, ge=0, le=10)
+
+    #: How long each step of a run is waited for on this project (`Timeouts`).
+    timeouts: Timeouts = Field(default_factory=Timeouts)
 
     # Post-merge deploy WATCH (ADR-0005). When the project deploys itself via its own CI
     # (e.g. a GitHub Actions `deploy` workflow on push to main), the platform OBSERVES that

@@ -56,7 +56,7 @@ async def ask_for_card_tests(inp: CardTestsRun) -> str:
     from beeverforge.runtime import test_evidence
 
     def ask() -> str:
-        forge, _manifest = test_evidence._the_forge(ProjectRegistry().get(inp.project))
+        forge, _manifest = test_evidence._the_forge(ProjectRegistry().get(inp.project), inp.card)
         before = forge.latest_run(workflow=inp.pipeline)
         forge.dispatch_workflow(workflow=inp.pipeline, ref=inp.branch)
         return str((before or {}).get("id") or "")
@@ -71,7 +71,7 @@ async def look_at_card_tests(inp: CardTestsTold) -> str:
     from beeverforge.runtime import test_evidence
 
     def look() -> str:
-        forge, _manifest = test_evidence._the_forge(ProjectRegistry().get(inp.project))
+        forge, _manifest = test_evidence._the_forge(ProjectRegistry().get(inp.project), inp.card)
         run = forge.latest_run(workflow=inp.pipeline) or {}
         new = str(run.get("id") or "")
         done = str(run.get("status") or "").lower() == "completed"

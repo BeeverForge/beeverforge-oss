@@ -14,6 +14,8 @@ acts. This tree writes through more doors, and each counts here:
   * the door before the lane (`runtime/ready.py`): its verdicts, its counters, the operators it
     tells, and the cards its split makes (`activities._do_split`);
   * an impediment's card (`ops/impediment.py`), which a turn opens when one of its steps breaks;
+  * the Tech Lead's account of a card (`techlead/tried.py`): the row its loop writes when a
+    notice a turn raises goes through it;
   * the proofs written on a card (`criterion_kinds.written_on_the_card`), through the card door.
 
 A door that wrote nothing NEW (a filing found there already, a card found by its title, a counter
@@ -339,6 +341,23 @@ def test_the_proofs_written_on_a_card_count_through_the_card_door(tmp_path, monk
     assert rewritten == [] and again == 0
 
 
+# ── the Tech Lead's account of a card ────────────────────────────────────────────────────────────
+
+def test_the_tech_leads_account_counts_a_row_the_store_took_and_not_one_it_held_already(keyed):
+    from beeverforge.techlead import tried
+
+    ledger = tried.StoreLedger()
+    row = tried.Try(card="7", stop="s1", at="2026-01-05T10:00:00+00:00", play="check_delivery",
+                    mode="shadow", result=tried.WOULD)
+
+    took, kept = _counted(lambda: ledger.add("acme", row))
+    assert kept and took == 1
+    assert ledger.tries("acme", "7") == [row], "the scene was not set: nothing recorded"
+
+    again, kept_again = _counted(lambda: ledger.add("acme", row))
+    assert not kept_again and again == 0, "a row the store held already was counted on the turn"
+
+
 # ── the guard: every write of the tree goes through a door that counts it ────────────────────────
 
 #: EVERY DOOR A WRITE GOES THROUGH, and what it writes. Each counts it on the running turn
@@ -365,11 +384,15 @@ DOORS = {
     ("runtime/ready.py", "tell_the_operators"): "the door before the lane: the operators told",
     ("runtime/temporal/activities.py", "_do_split"): "the door before the lane: a split's cards",
     ("ops/impediment.py", "_report"): "an impediment's card, which a turn opens when a step breaks",
+    ("techlead/tried.py", "add"):
+        "the Tech Lead's account of a card: a row of what its loop tried, when a turn's notice "
+        "goes through the loop",
 }
 
 #: WHAT WRITES AND IS NO PRODUCT TURN'S, each with why. The list cannot outlive its code: a
 #: function named here that no longer writes is reported.
 NOT_A_TURNS = {
+    ("testing/vendors.py", "card"): "a card of the board a test made for itself",
     ("product/semaphore.py", "check_and_write"):
         "the product record's door is its one caller, `ProductModule._checked_write`, which "
         "counts what the semaphore let run",
@@ -381,6 +404,9 @@ NOT_A_TURNS = {
         "derived knowledge (the module map, the system layer), published by the pipeline's run; a "
         "turn's question for the pipeline is counted at its inbox (`knowledge/requests.py::_write`)",
     ("knowledge/system/refresh.py", "refresh_system"): "the system layer, on the knowledge clock",
+    ("ops/modes.py", "remember"):
+        "who set how a project runs, put down by the administrator's rows alone: no role's tool "
+        "and no play calls one",
     ("lifecycle/record.py", "write"):
         "the card's record, written by the card door alone, which counts the move",
     ("lifecycle/record.py", "write_outcome"):
@@ -392,7 +418,12 @@ NOT_A_TURNS = {
     ("observability/job_record.py", "record_job_ending"): "a job's ending, sealed by its run",
     ("observability/job_record.py", "record_conflicts"):
         "a conflict with the base, recorded by the driver that ran the job",
+    ("runtime/unanswered.py", "_documents_on_a_branch"):
+        "what a job had written when it ended with nobody's answer, put on a branch by its own run "
+        "or by the hourly round",
     ("runtime/escapes.py", "count"): "an escape, counted where a job's merge is decided",
+    ("runtime/forge_reds.py", "count"):
+        "a red forge build, counted where the merge watch asks for its repair",
     ("actions/catalog.py", "_card_create"): "an operator's row (`card_create`)",
     ("onboarding/preview_propose.py", "_as_card"):
         "the onboarding preview's card (`beeverforge preview propose`)",

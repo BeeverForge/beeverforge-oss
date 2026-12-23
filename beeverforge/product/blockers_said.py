@@ -38,9 +38,20 @@ SAID = {
             "wedged_why": "It has run for hours with nothing left that can move it on.",
             "impediment": "The work on {card} stopped",
             "no_service": "The work on {card} waits for a service that did not answer",
+            "again": "The work on {card} stopped, and the factory runs it once more",
+            "turn": "{card} was answered and waits for a place to go on",
+            "turn_next": "It takes the next place free, before any new card.",
+            "base": "The Tech Lead is bringing what went in meanwhile into the change for {card}",
             "settling": "The Tech Lead is settling what the review found in the change for {card}",
             "back_to_merge": "The change comes back to its merge when that is done.",
+            "looking": "The work on {card} stopped, and the Tech Lead is looking at it",
+            "looking_merge": "The change for {card} does not go in by itself, and the Tech Lead is "
+                             "looking at it",
+            "looking_next": "Nobody has to do anything: a person is asked only if it cannot settle "
+                            "it, by {at} at the latest if it says nothing.",
+            "lead_tried": "What the Tech Lead found and tried: {tried}",
             "tried": "The factory tried {n} times, and it did not pass by itself.",
+            "ran_again": "The factory already ran it again once, and it stopped again.",
             "settled_no_more": "The Tech Lead already had it corrected once, and this is what is "
                                "still left.",
         },
@@ -49,6 +60,8 @@ SAID = {
             "theirs": "A question about it was put to {who}.",
             "on_the_card": "A question about it was put to {who}, on the card.",
             "forward": "{subject} waits for your answer to the question the Tech Lead put to you.",
+            "changed": ("The card was corrected since, or just before, and may say it already: "
+                        "read it first."),
         },
         "by_hand": {
             "what": "{subject} cannot start until a person accepts verifying it by hand",
@@ -61,9 +74,13 @@ SAID = {
             "what": "{n} parts of requirement {req} are not cards yet",
             "what_one": "One part of requirement {req} is not a card yet",
             "what_named": "“{title}”, of requirement {req}, is not a card yet",
-            "which": "Missing: {titles}.",
-            "which_more": "Missing: {titles}, and {n} more.",
+            # NEVER "MISSING": a part with no card may be in the product already, and the list was
+            # told as what the product lacks
+            "which": "With no card: {titles}.",
+            "which_more": "With no card: {titles}, and {n} more.",
             "because": "It was not filed because: {cause}",
+            "not_known": "Whether the product already does it is not known from here.",
+            "decided": "Decided on that requirement: {decisions}.",
             "no_card": "Cards wait for “{title}”, and no card has that name",
             "which_one": "Cards wait for “{title}”, and more than one card has that name: {cards}",
             "could_be": "Cards of that requirement that could be it: {cards}.",
@@ -80,12 +97,18 @@ SAID = {
             "circle": "{n} cards wait for one another, so none of them can start",
             "circle_why": "The circle is {circle}. Somebody says that one of them does not wait.",
         },
+        "left": {
+            "what": "The work on {card} ended because nobody answered what it stopped on",
+            "why": "What was done is kept, and an answer starts it again.",
+        },
         "deploy": {
             "what": "The change for {card} is merged and not delivered: its deploy failed, or was "
                     "not seen to finish",
             "why": "The people who run the factory have to look at that deploy.",
             "why_read": "{said} {where}",
             "next": "The factory delivers it by itself as soon as a later deploy has it.",
+            "lead_what": "The change for {card} is merged, its deploy did not go green, and the "
+                         "Tech Lead is looking at it",
             "unconfirmed_what": "The change for {card} is merged and not delivered: nothing "
                                 "confirmed its deploy, and nothing is checking it now",
             "unconfirmed_why": "Its deploy check ended without an answer. The factory reads the "
@@ -103,6 +126,7 @@ SAID = {
             "changed": "Since it was raised: {changes}.",
             "old": "The card states quoted below are from when it was raised, not from now.",
             "state_closed": "closed", "state_open": "open", "state_in": "in {column}",
+            "over_closed": "its card is closed", "over_moves": "its card is being worked on again",
             "is": "{card} is {state}", "was_now": "{card} was {was} and is now {now}",
             "rested": "it rested on {card} being {was}; {card} is now {now}",
         },
@@ -181,6 +205,7 @@ SAID = {
             "by_hand": "Whether the cards that wait for an acceptance could all be read.",
             "parts": "The parts that cards wait for could not be read.",
             "queue": "What the cards of the queue wait for could not all be read.",
+            "left": "The cards whose work ended with no answer could not be read.",
             "deploys": "The cards' record of their deploys could not be read.",
             "notices": "What the operators were told could not be read.",
             "problems": "The factory's own problem cards could not be read.",
@@ -221,10 +246,22 @@ SAID = {
             "wedged_why": "Ele roda há horas e não resta nada que o faça avançar.",
             "impediment": "O trabalho no {card} parou",
             "no_service": "O trabalho no {card} espera por um serviço que não respondeu",
+            "again": "O trabalho no {card} parou, e a fábrica o executa mais uma vez",
+            "turn": "O {card} foi respondido e espera uma vaga para continuar",
+            "turn_next": "Ele ocupa a próxima vaga livre, antes de qualquer cartão novo.",
+            "base": "O Tech Lead está trazendo para a mudança do {card} o que entrou nesse meio "
+                    "tempo",
             "settling": "O Tech Lead está resolvendo o que a revisão encontrou na mudança do "
                         "{card}",
             "back_to_merge": "A mudança volta ao seu merge quando isso terminar.",
+            "looking": "O trabalho no {card} parou, e o Tech Lead está cuidando",
+            "looking_merge": "A mudança do {card} não entra sozinha, e o Tech Lead está olhando "
+                             "para ela",
+            "looking_next": "Ninguém precisa fazer nada: uma pessoa só é chamada se ele não "
+                            "conseguir resolver, no máximo até {at} se ele não disser nada.",
+            "lead_tried": "O que o Tech Lead encontrou e tentou: {tried}",
             "tried": "A fábrica tentou {n} vezes, e não passou sozinho.",
+            "ran_again": "A fábrica já o executou de novo uma vez, e ele parou outra vez.",
             "settled_no_more": "O Tech Lead já mandou corrigir uma vez, e isto é o que ainda "
                                "falta.",
         },
@@ -233,6 +270,8 @@ SAID = {
             "theirs": "Uma pergunta sobre isso foi feita a {who}.",
             "on_the_card": "Uma pergunta sobre isso foi feita a {who}, no cartão.",
             "forward": "{subject} espera pela sua resposta à pergunta do Tech Lead.",
+            "changed": ("O cartão foi corrigido depois disto, ou pouco antes, e talvez já o diga: "
+                        "leia-o primeiro."),
         },
         "by_hand": {
             "what": "{subject} não pode começar até uma pessoa aceitar verificá-lo à mão",
@@ -245,9 +284,11 @@ SAID = {
             "what": "{n} partes do requisito {req} ainda não são cartões",
             "what_one": "Uma parte do requisito {req} ainda não é um cartão",
             "what_named": "“{title}”, do requisito {req}, ainda não é um cartão",
-            "which": "Faltam: {titles}.",
-            "which_more": "Faltam: {titles}, e mais {n}.",
+            "which": "Sem cartão: {titles}.",
+            "which_more": "Sem cartão: {titles}, e mais {n}.",
             "because": "Não foi criado porque: {cause}",
+            "not_known": "Se o produto já faz isto, não se sabe daqui.",
+            "decided": "Decidido nesse requisito: {decisions}.",
             "no_card": "Há cartões à espera de “{title}”, e nenhum cartão tem esse nome",
             "which_one": "Há cartões à espera de “{title}”, e mais de um cartão tem esse nome: "
                          "{cards}",
@@ -265,12 +306,18 @@ SAID = {
             "circle": "{n} cartões esperam uns pelos outros, e por isso nenhum pode começar",
             "circle_why": "O círculo é {circle}. Alguém diz que um deles não espera.",
         },
+        "left": {
+            "what": "O trabalho no {card} terminou porque ninguém respondeu ao que o parou",
+            "why": "O que foi feito está guardado, e uma resposta o retoma.",
+        },
         "deploy": {
             "what": "A mudança do {card} já foi integrada e não foi entregue: o deploy falhou, ou "
                     "não foi visto terminar",
             "why": "Quem opera a fábrica tem de olhar esse deploy.",
             "why_read": "{said} {where}",
             "next": "A fábrica o entrega sozinha assim que um deploy seguinte a contiver.",
+            "lead_what": "A mudança do {card} já foi integrada, o deploy dela não ficou verde, e o "
+                         "Tech Lead está cuidando",
             "unconfirmed_what": "A mudança do {card} já foi integrada e não foi entregue: nada "
                                 "confirmou o deploy dela, e nada o está verificando agora",
             "unconfirmed_why": "A verificação do deploy terminou sem resposta. A fábrica lê a "
@@ -289,6 +336,8 @@ SAID = {
             "old": "Os estados de cartões citados abaixo são do momento em que foi levantado, não "
                    "de agora.",
             "state_closed": "fechado", "state_open": "aberto", "state_in": "em {column}",
+            "over_closed": "o cartão dele está fechado",
+            "over_moves": "o cartão dele está sendo trabalhado de novo",
             "is": "{card} está {state}", "was_now": "{card} estava {was} e agora está {now}",
             "rested": "assentava em {card} estar {was}; {card} está agora {now}",
         },
@@ -371,6 +420,7 @@ SAID = {
             "by_hand": "Nem todos os cartões que esperam uma aceitação puderam ser lidos.",
             "parts": "As partes pelas quais os cartões esperam não puderam ser lidas.",
             "queue": "Nem tudo o que os cartões da fila esperam pôde ser lido.",
+            "left": "Os cartões cujo trabalho terminou sem resposta não puderam ser lidos.",
             "deploys": "O registro dos deploys dos cartões não pôde ser lido.",
             "notices": "O que foi avisado aos operadores não pôde ser lido.",
             "problems": "Os cartões de problema da própria fábrica não puderam ser lidos.",
