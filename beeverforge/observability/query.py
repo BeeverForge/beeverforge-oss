@@ -568,7 +568,7 @@ def _from_the_store(block: dict, gaps: dict, rows: list[dict], names: list[str],
                 facts = row.facts or {}
                 text = str(facts.get("note") or facts.get("reason") or row.why or "")
                 state = str(facts.get("job_state") or "")
-                cause = classify(text, state=state).cause
+                cause = classify(text, state=state, stop=facts.get("stop")).cause
                 parks[cause if cause in parks else "unknown"] += 1
     block["parks"] = parks
 

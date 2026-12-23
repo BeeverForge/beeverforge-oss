@@ -67,6 +67,9 @@ class Ticket(BaseModel):
     updated_days_ago: int | None = None
     #: the raw `updatedAt`, kept so an incremental board read can ask for "everything since"
     updated_at: str = ""
+    #: the repository the card's change belongs to, from a board that keeps it beside a ref that
+    #: does not say it (`TicketSummary.repo`); "" for a card that names none
+    repo: str = ""
     has_open_pr: bool = False
     parent: str | None = None
     children: list[str] = Field(default_factory=list)

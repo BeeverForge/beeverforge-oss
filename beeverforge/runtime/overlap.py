@@ -3,8 +3,9 @@
 With a lane above one, the queue took the next card in board order even when it would change the
 files a card already running is changing, and the two collided at merge. The areas a card is
 expected to touch are recorded on it (`areas.py`); here a card whose areas share one with a card
-that RUNS — or is parked with its pull request open: its job holds the lane until the merge
-(ADR-0007) — is held, and the next card that does not overlap starts in the free place.
+that holds a place in the lane is held, and the next card that does not overlap starts in the free
+place. A card that waits for a person holds no place (ADR-0065) and holds no other for its areas:
+two changes of the same lines are met when the second one merges, by the rebase.
 
 THE RULES, each one a decision about a guess:
   - a card with `unknown` areas overlaps EVERYTHING, both ways: it never starts beside another
@@ -13,7 +14,8 @@ THE RULES, each one a decision about a guess:
     is started on a guess, and none is parked for it;
   - a card that starts in this scan holds the cards after it that overlap it, as a running one does;
   - a card never goes before a card it `depends_on` that is held: it is dropped with it;
-  - SERIAL PATHS (#1323): two cards that touch one serial path (`serial_paths:` in the manifest)
+  - two cards whose changes are in two REPOSITORIES of the product share nothing, whatever their
+    areas are called and however little is known of them (#1288): no file is in both;
     never run together, whatever their areas. It is checked BEFORE the areas, so the sentence
     names the path. A card whose serial reading failed (None) holds a card that touches a serial
     path, with the cause; a serial list the manifest refused holds every card with one ahead.
@@ -72,7 +74,7 @@ class Hold(NamedTuple):
 
 def is_on(project, lane: int) -> bool:
     """Whether `project` holds a card for an overlap: when its lane is more than one — with one
-    lane a card never starts beside another, so there is nothing to hold — and its `hold_overlap`
+    lane no card is built beside another, so there is nothing to hold — and its `hold_overlap`
     does not say no (unset is on)."""
     return int(lane) > 1 and getattr(project, "hold_overlap", None) is not False
 
@@ -211,9 +213,17 @@ def _bare(ref: object) -> str:
     return str(ref).strip().lstrip("#")
 
 
+def _apart(repositories: Mapping[str, str] | None, ref: str, other: str) -> bool:
+    """Whether the two cards are known to be in two repositories."""
+    known = repositories or {}
+    mine, theirs = known.get(ref) or "", known.get(other) or ""
+    return bool(mine and theirs) and mine.casefold() != theirs.casefold()
+
+
 def decide(order: Sequence[str], running: Sequence[str],
            areas: Mapping[str, Sequence[str] | None], *,
            depends_on: Mapping[str, Sequence[str]] | None = None,
+           repositories: Mapping[str, str] | None = None,
            serials: Mapping[str, Sequence[str] | None] | None = None,
            serial_cause: Mapping[str, Sequence[str]] | None = None,
            serial_refused: Sequence[str] | None = None
@@ -226,6 +236,8 @@ def decide(order: Sequence[str], running: Sequence[str],
     read it, or None for a card whose areas could not be read. A card with nothing ahead of it has
     nothing to overlap, so a card that cannot be read is held only when something is ahead of it. A
     card dropped for what it `depends_on` is neither kept nor in `held`: its own wait says why.
+    `repositories` names the repository each card's change is in; a card it does not name is taken
+    to be in any of them.
 
     EVERY RUNNING CARD IS AHEAD OF EVERY CARD IN `order`, wherever it sits in the queue. A card
     whose job runs can still be in the column — it stays there until its job moves it, and a person
@@ -254,6 +266,8 @@ def decide(order: Sequence[str], running: Sequence[str],
         hold = None
         # THE SERIAL PATHS FIRST, against every card ahead: the sentence names the path
         for other in ahead:
+            if _apart(repositories, ref, other):
+                continue
             if serial_refused:
                 hold = Hold(behind=other, area=SERIAL_REFUSED, cause=str(serial_refused[0]),
                             detail=str(serial_refused[1]) if len(serial_refused) > 1 else "")
@@ -263,6 +277,8 @@ def decide(order: Sequence[str], running: Sequence[str],
                 break
         mine = _as_prediction(areas.get(ref))
         for other in ahead if hold is None else ():
+            if _apart(repositories, ref, other):
+                continue
             theirs = _as_prediction(areas.get(other))
             area, cause, detail = _shared(mine, theirs)
             if area:

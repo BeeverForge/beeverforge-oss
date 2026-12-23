@@ -11,7 +11,7 @@ from __future__ import annotations
 #: The `BoxConfig` fields `project_set_box_options` writes.
 BOX_OPTION_FIELDS: tuple[str, ...] = (
     "env", "cache_volume", "network", "cpus", "memory",
-    "pull_credential", "pull_username", "setup_identity_env",
+    "pull_credential", "pull_username", "setup_identity_env", "feeds",
 )
 
 #: The axis prefix `project_add`'s `options` items may name.

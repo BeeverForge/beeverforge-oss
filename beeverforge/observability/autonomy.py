@@ -171,7 +171,7 @@ def autonomy(records: Iterable[dict], project: str, *, since: object = None,
                 facts = row.facts or {}
                 text = str(facts.get("note") or facts.get("reason") or row.why or "")
                 state = str(facts.get("job_state") or "")
-                reasons[classify(text, state=state).cause] += 1
+                reasons[classify(text, state=state, stop=facts.get("stop")).cause] += 1
         merged = next((r for r in history.rows if r.event == MERGED), None)
         if merged is None or not _within(merged.ts, start):
             continue

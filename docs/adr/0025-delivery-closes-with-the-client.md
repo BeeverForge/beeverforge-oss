@@ -206,3 +206,35 @@ record said otherwise.
   door.
 - **When the record cannot say** (no line of the role's here, a line written before this, a store
   that cannot be read) the settlers keep the order they had.
+
+## Amended (2026-12-18): a message that is not about the delivery settles nothing, and a closing names what it closed
+
+Rehearsed on a large board, the rule above let three messages close deliveries they did not speak of.
+"Split REQ-17 into cards, it is not to be built yet" and "card #76 still follows REQ-24, move it to
+REQ-25", each the first message of a new conversation, closed another delivery as not working, and a
+defect nobody had asked for was filed. In a room, "yes, do what she asked" closed one as working. No
+model had read any of them: a short message with one word of either list was the verdict, and a
+conversation where nothing had been asked of the person kept the old order, the newest delivery of
+the product.
+
+- **Nothing asked of them here is not "the record cannot say".** A record that was read and holds no
+  line that asked this person anything settles no delivery on a yes or a no
+  (`last_asked.Reader.nothing_asked`). An unreadable store, and a line
+  written before lines said what they asked, keep the order they had. No other settler changes.
+- **Which delivery first, then whether the message is about it, then the verdict.** Before the word
+  list and before any model, a message that names a requirement or a card the delivery is not about,
+  that orders something else, or that asks a question without answering first, is kept away from it
+  (`followup.about_something_else`). Each can only leave the question open, to be asked again.
+- **A word in passing is no verdict.** The lists decide for a verdict in the person's own words, a no
+  that stands on its own, a yes with nothing beside it but how the thing works, and a message that is
+  nothing but the verdict (`followup.answers_on_its_face`). The judge reads the rest.
+- **The judge is told the delivery its verdict settles**, with its title and cards, not the newest
+  one open, and may answer that the message is about something else.
+- **Where the question was not the last thing asked, a verdict word settles nothing on its own.** "A
+  reunião funcionou bem, obrigado" and "the client says it worked, I have not checked" closed the
+  newest delivery for a person nobody had asked. Such a message settles a delivery only when it names
+  it, by its requirement or a card of it, and says nothing but how it went
+  (`followup.says_only_how_it_went`); every other one goes to the role, and the delivery stays open,
+  to be asked again. This replaces "a reply that says how it went in its own words settles whatever
+  was asked last", above. Where the question was the last thing asked, nothing changes.
+- **A reply that closes a delivery names it**, with one waiting as much as with two.

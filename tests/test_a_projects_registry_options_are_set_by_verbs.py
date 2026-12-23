@@ -255,6 +255,10 @@ def test_clearing_a_legacy_trackers_identity_is_refused_while_setup_identity_env
                                 "identity": "workload"}},
         "box": {"setup_identity_env": "ACME_FEED_TOKEN"},
     }}}))
+    # the entry is good as it stands: the forge inherits the tracker's identity, and it takes a write
+    assert _project("legacy").forge.options["identity"] == "workload"
+    assert _act("project_set_tracker_options", project="legacy", options={"team": "Desk"},
+                dry_run=True).ok
     before = path.read_bytes()
 
     out = _act("project_set_tracker_options", project="legacy", options={"identity": "null"})
@@ -571,3 +575,83 @@ def test_every_key_a_setup_guide_tells_the_reader_to_write_has_a_verb():
                                            f"that writes it")
     assert all(seen.values()), f"the guides no longer show a key for each axis: {seen}"
     assert not missing, "\n  ".join(missing)
+
+
+# ── what a panel may not hand a box ──────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("asked", [
+    {"env": "BEEVERFORGE_BOT_TOKEN"},
+    {"env": "ACME_SCANNER_TOKEN,BEEVERFORGE_GH_APP_KEY_CONTENT"},
+    {"env": "AZURE_DEVOPS_PAT"},
+    {"env": "GH_TOKEN"},
+    {"env": "OPENFACTORY_BOT_TOKEN"},
+    {"env": "ACME_FORGE_TOKEN"},
+    {"pull_credential": "env:BEEVERFORGE_BOT_TOKEN"},
+    {"pull_credential": "file:ACME_FORGE_TOKEN"},
+])
+def test_a_factory_or_forge_credential_is_never_handed_to_a_box_by_a_verb(registered, asked):
+    assert _act("project_set_forge_options", project="api",
+                options={"token_env": "ACME_FORGE_TOKEN"}).ok
+    before = registered.read_bytes()
+
+    out = _act("project_set_box_options", project="api", options=asked)
+
+    assert out.code == actions.INVALID and next(iter(asked)) in out.message, out
+    assert registered.read_bytes() == before
+
+
+def test_the_names_a_harness_route_needs_are_still_a_boxs(registered):
+    names = "CLAUDE_CODE_USE_BEDROCK,AWS_REGION,ANTHROPIC_API_KEY,OPENAI_API_KEY"
+
+    out = _act("project_set_box_options", project="api", options={"env": names})
+
+    assert out.ok, out
+    assert _project().box.env == names.split(",")
+
+
+@pytest.mark.parametrize("asked", [
+    {"cache_volume": "/"},
+    {"cache_volume": "/var/run/docker.sock"},
+    {"cache_volume": "cache:rw"},
+    {"network": "host"},
+    {"network": "container:beeverforge-worker-1"},
+])
+def test_a_box_is_given_a_volume_or_a_network_by_name_only(registered, asked):
+    before = registered.read_bytes()
+
+    out = _act("project_set_box_options", project="api", options=asked)
+
+    assert out.code == actions.INVALID and next(iter(asked)) in out.message, out
+    assert registered.read_bytes() == before
+
+
+def test_project_add_refuses_the_credential_it_names_itself_in_box_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(tmp_path / "registry.yaml"))
+    monkeypatch.setenv("BEEVERFORGE_SANDBOX", "container")
+
+    out = _act("project_add", project="web", repo_path="https://github.com/acme/web.git",
+               token_env="ACME_WEB_TOKEN", options="box.env=ACME_WEB_TOKEN")
+
+    assert out.code == actions.INVALID and "ACME_WEB_TOKEN" in out.message, out
+    assert not (tmp_path / "registry.yaml").exists()
+
+
+def test_scope_epic_is_a_work_item_number(registered):
+    before = registered.read_bytes()
+
+    out = _act("project_set_tracker_options", project="api", options={"scope_epic": "Payments"})
+
+    assert out.code == actions.INVALID and "scope_epic" in out.message, out
+    assert registered.read_bytes() == before
+    assert _act("project_set_tracker_options", project="api", options={"scope_epic": "4120"}).ok
+
+
+def test_the_package_feeds_reader_is_set_by_the_box_verb(registered):
+    asked = '{"identity": "workload", "identity_client_id": "1111-2222"}'
+
+    assert _act("project_set_box_options", project="api", options={"feeds": asked}).ok
+    assert _project().box.feeds == {"identity": "workload", "identity_client_id": "1111-2222"}
+    bad = _act("project_set_box_options", project="api", options={"feeds": "a-token"})
+    assert bad.code == actions.INVALID and "feeds" in bad.message, bad
+    assert _act("project_set_box_options", project="api", options={"feeds": "null"}).ok
+    assert _project().box.feeds is None

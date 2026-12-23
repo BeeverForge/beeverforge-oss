@@ -145,6 +145,13 @@ def declared(forge: object) -> frozenset[str] | None:
     return said
 
 
+def undeclared(forge: object, method: str) -> bool:
+    """Whether `forge`'s adapter declares what it can do and left out the capability `method` is
+    part of. False for an adapter that declares nothing, and for a method of no capability."""
+    names, of = declared(forge), _OF_METHOD.get(method)
+    return names is not None and of is not None and of not in names
+
+
 def asked(forge: object, method: str) -> Callable | None:
     """`forge`'s `method`, when its adapter declares the capability it is part of, else None: the
     one way the core reaches an optional act. An adapter with no declaration is read by the

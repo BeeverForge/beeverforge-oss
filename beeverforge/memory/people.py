@@ -63,7 +63,7 @@ PRIVATE, ROOM, SHARED, PRODUCT = "private", "room", "shared", "product"
 ORIGINS = (PRIVATE, ROOM, SHARED, PRODUCT)
 
 #: The kinds of a person's card, and of the product's memory.
-CARD_KINDS = ("asked", "decided", "preference", "open")
+CARD_KINDS = ("asked", "decided", "preference", "open", "confidence")
 PRODUCT_KINDS = ("promised", "decided", "learned")
 #: The label of a nameless paraphrase of what somebody said in private (`Held in confidence`).
 VIEW_LABELS = ("view", "concern", "preference", "constraint")
@@ -240,6 +240,13 @@ def events(project) -> list[dict]:
     return out
 
 
+def confided_in(project) -> set[str]:
+    """The conversations (digests) in which a person told something in confidence, taken back since
+    or not: what is read out of them is their person's alone."""
+    return {str(e.get("conversation") or "") for e in events(project)
+            if e.get("kind") == "confidence"} - {""}
+
+
 def fold(rows: list[dict]) -> State:
     """The log as it stands: the newest event of an entry wins, a withdrawn one is gone."""
     done = State()
@@ -353,7 +360,9 @@ def correct(project, *, person: str, entry: str, text: str = "") -> Corrected:
     _blank(project, lambda row: row.get("id") == old.id and row.get("op") in (ADD, SUPERSEDE)
            and bool(str(row.get("text") or ""))
            and (not respelled or " ".join(str(row.get("text")).split()) == old.text))
-    return Corrected(True, entry=new, removed=not said)
+    # THE ENTRY TAKEN OUT IS HANDED BACK TOO on a removal (`new` is None then): a caller that
+    # names what it removed, not merely that it did, needs the words that are now gone from here
+    return Corrected(True, entry=new or old, removed=not said)
 
 
 def _take_back(project, *, event: str, ident: str, ticket: str, at: str) -> bool:
@@ -411,19 +420,23 @@ def forget_conversation(project, conversation: str) -> int:
     from beeverforge.observability.metrics import TicketDeletingSink
     from beeverforge.observability.registry import deployment_metrics_sink
     from beeverforge.product.index.items import conversation_digest
+    from beeverforge.product.speaker import sealed
 
     digest = conversation_digest(conversation)
     if not digest:
         return 0
-    gone = [e for e in state(project).entries.values() if e.conversation == digest]
+    # …and under the short digest: a session's `remember` wrote its entries with it at first
+    marks = (digest, sealed(conversation))
+    gone = [e for e in state(project).entries.values() if e.conversation in marks]
     for entry in gone:
         _write(project, event=FORGET, ident=entry.id, ticket=NO_CONVERSATION, extra={})
     sink = deployment_metrics_sink()
     if isinstance(sink, TicketDeletingSink):
         key = _key(project)
-        sink.delete_ticket(key, KIND, digest)
+        for mark in marks:
+            sink.delete_ticket(key, KIND, mark)
     else:
-        _blank(project, lambda row: row.get("conversation") == digest)
+        _blank(project, lambda row: row.get("conversation") in marks)
     return len(gone)
 
 

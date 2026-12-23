@@ -108,24 +108,60 @@ kept from reaching the endpoint itself, so `beeverforge doctor` adds a `box_iden
 - **remote box**: it receives the minted token and never the declaration. What the remote
   machine can reach is for its own platform to bound.
 
-**A private package source is not reached through the identity unless you turn it on.** Only a
-remote box's launcher is handed the minted token. A container or worktree box is handed none, and
-neither is the box that proves your `setup:` during onboarding, which is built from the same
-settings as the job's box. So a `setup:` that restores from a private feed (a `nuget.config` listing
-your organisation's Azure Artifacts feed, for example) fails in both the proof and the job, with the
-same error. The box runs code the agent wrote, so the identity's token is deliberately kept out of
-it. There are two ways to restore from a private feed:
+**A private package feed is read by an identity you name for it.** Declaring the identity on an
+axis hands a box no token: the box runs code the agent wrote. A .NET repository whose
+`nuget.config` lists an Azure Artifacts feed needs one, so the registry says who may read it:
 
-- **A credential scoped to reading that feed**: name its variable in the project's `box.env`, and have
-  your `setup:` hand it to the build tool the way the tool reads one. Every command in the box can
-  read it.
-- **The identity's own token, for `setup:` alone**: name a variable in `box.setup_identity_env`
-  ([what it does and what it asks of your `setup:`](../reference/configuration.md#the-registry)). It is
-  minted when `setup:` starts, and the job stops unless it is gone when `setup:` ends. This build asks
-  for a token for Azure DevOps as a whole, so it also reaches your repositories and boards, and
-  whoever can change what `setup:` runs can read it. A job resumed after a stop, a CI repair and a card
-  stacked on another are not handed it, so they fail at `setup:` and go to the operators. Whether
-  Azure Artifacts accepts it for your feed was not measured: `beeverforge box prove` shows it.
+```yaml
+box:
+  feeds: {identity: workload, identity_client_id: <client id of the feeds' reader>}
+```
+
+It is written with `beeverforge project set-box-options <name> 'feeds={"identity": "workload",
+"identity_client_id": "<client id>"}'`.
+
+- **Give it an identity of its own.** A managed identity's token cannot be narrowed to
+  "packages, read": it opens everything that identity opens in the organisation. Assign the
+  machine a second, user-assigned identity, add it to the organisation as a user, make it a
+  **Feed Reader** of the feeds (the feed's settings → Permissions) and nothing else, and write its
+  client id here. Without `identity_client_id` it is the machine's own, which can usually push.
+- **It cannot be the identity a forge pushes and merges with.** The gates run the tests the agent
+  wrote, and what the gates hold, those tests can read. With the forge's own identity there, a change
+  could open the repository and merge itself, whatever the review said. So a second identity, one
+  that only reads packages, is needed even where the first could read the feeds. An identity that is
+  the forge's, of this project or of another of the installation, is refused by name: `beeverforge
+  doctor` and `beeverforge box prove` fail, and nothing is handed to any command. It is compared by
+  what the tokens say too, so the machine's own identity written with its client id in one place
+  and without it in the other is still seen as one.
+- **What is handed, and to what.** The worker mints the token and hands it, as a value, to the
+  commands the framework runs for the project (`setup:`, the gates, the list of tests, the proof of
+  the box), in the variable NuGet reads (`NuGetPackageSourceCredentials_<feed>`). It is asked again
+  for each command, so a job longer than a token still restores. Only feeds a `nuget.config` of the
+  repository names, at Azure Artifacts' own addresses, are handed one. It is withheld from what
+  those commands print.
+- **The agent's own pass is not handed it.** It works with the packages `setup:` restored. A
+  change that asks for a package nobody restored yet is restored and built by the gates, after the
+  pass. Tests the agent wrote do run under the gates: this is why the identity is a reader.
+- **The box is cut off from the metadata endpoint**, as a Microsoft Foundry project's is, so it
+  needs a network of its own (`bridge`, not `host`).
+- **The feed's name in `nuget.config` holds only letters, digits and `_`.** NuGet reads the
+  credential from a variable named after the feed, and a shell drops a variable named with a `-`,
+  a `.` or a space. Rename the `key`; the address stays.
+- `beeverforge box prove` asks each feed from inside the box, before `setup:`, and says by name
+  which one *refused this identity* and which one *could not be reached*.
+
+A remote box is not handed one, and a project that declares `box.feeds` is refused there before
+anything is launched. For any other feed, and for a tool other than NuGet, give the box a credential
+scoped to reading it: name its variable in the project's `box.env`.
+
+**For another kind of private source, the identity's own token may be turned on for `setup:` alone.**
+Name a variable in `box.setup_identity_env`
+([what it does and what it asks of your `setup:`](../reference/configuration.md#the-registry)). It is
+minted when `setup:` starts, and the job stops unless it is gone when `setup:` ends. This build asks
+for a token for Azure DevOps as a whole, so it also reaches your repositories and boards, and
+whoever can change what `setup:` runs can read it. A job resumed after a stop, a CI repair and a card
+stacked on another are not handed it, so they fail at `setup:` and go to the operators. Whether
+Azure Artifacts accepts it for your feed was not measured: `beeverforge box prove` shows it.
 
 ## 2 · Tell `init`, fill one row
 

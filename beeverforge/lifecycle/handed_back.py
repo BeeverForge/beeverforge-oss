@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import logging
 
+from beeverforge.contracts import stop as stops
 from beeverforge.contracts.state import JobState
 from beeverforge.lifecycle.table import CardEvent
 from beeverforge.runtime.job_branch import BRANCH
@@ -129,6 +130,8 @@ def apply(project, card: str, result, *, event_id: str = "", tracker=None) -> li
         # refused carries the forge's whole sentence, and the box already wrote it on the card
         why = str(back.reason or "")[:400]
         facts: dict[str, object] = {"job_state": back.state.value, "note": "", "reason": why}
+        if entry := stops.kept(back.stop):
+            facts["stop"] = entry       # what kind of stop it is, for whoever counts them
         facts.update(predicted)
         facts.update(changed)
         if event is CardEvent.PARKED and back.state is JobState.NEEDS_REFINEMENT:

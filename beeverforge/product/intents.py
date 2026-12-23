@@ -230,6 +230,46 @@ def _unquote(value: str) -> str:
 _NAMES_A_CARD = re.compile(r"#\d{1,12}\b|\b[A-Z][A-Z0-9_]*-\d{1,12}\b")
 
 
+#: AN ORDER ABOUT THE PLATFORM'S OWN THINGS, in a clause of its own: what the retired rows above
+#: read (split, align, close, correct, write, withdraw, queue, show), said of a requirement, a card
+#: or the queue. Read to keep a message away from a question it does not answer
+#: (`followup.about_something_else`), never to act on it: what is ordered is the role's to read. The
+#: things are named because a product's own words share the verbs — "não, fecha a janela sozinho" is
+#: a fault, and orders nothing.
+_OF_THE_PLATFORM = (r"(?:requisitos?|requirements?|req-?\d+|cart(?:ão|ao|ões|oes)|cards?|tickets?|"
+                    r"fila|queue|backlog)")
+#: Where an order opens: a clause of its own, after what is said politely or agreed before it.
+_OPENS_AN_ORDER = (r"(?:^|[,.!?;:\n—–-]|\b(?:e|and|mas|but|por favor|please|pode|podes|can you|"
+                   r"agora|now|sim|yes)\b)\s*")
+_ORDERS = re.compile(
+    _OPENS_AN_ORDER + r"(?:part[ae]|partir|divid[ae]|separ[ae]|quebr[ae]|split|break|"
+    r"pass[ae]|mud[ae]|mov[ae]|troc[ae]|alinh[ae]|move|change|align|"
+    r"fech[ae]|encerr[ae]|close|cri[ae]|abr[ae]|create|open|file|"
+    r"escrev[ae]|redig[ae]|regist[ae]|registr[ae]|anot[ae]|write|draft|record|"
+    r"corrig[ae]|correct|retir[ae]|tir[ae]|apag[ae]|descart[ae]|withdraw|drop|remove|"
+    r"p[oõ]e|ponha|met[ae]|coloc[ae]|coloque|put|add|"
+    r"mostr[ae]|list[ae]|show|list)(?:-(?:me|nos|o|a|os|as))?\s"
+    r"[^.!?;\n]{0,60}?\b" + _OF_THE_PLATFORM + r"\b"
+    # …AND AN ORDER THAT POINTS AT WHAT SOMEBODY ELSE SAID: "sim, faz o q ela pediu" was the answer
+    # to the role's question, and was recorded as a delivery that works. What the person themselves
+    # asked is not one: "sim, faz o que pedi" may say how the thing works, and the judge reads it
+    r"|" + _OPENS_AN_ORDER + r"(?:faz|faça|façam|segue|do|follow)\s+(?:exatamente\s+|exactly\s+)?"
+    r"(?:(?:o|a|os|as|aquilo)\s+q(?:ue)?|como|what(?:ever)?|as)\s+"
+    r"(?!(?:eu|I|we|pedi|queria|quero|preciso|esperava)\b)\w", re.IGNORECASE)
+
+
+def orders_something(text: str, *, answering: bool = False) -> bool:
+    """Whether `text` asks the role for one of its own acts: a typed intent (`match_intent`), cards
+    to put in the queue (`queueing.asked_to_queue`), or an act on a requirement, a card or the
+    queue. `answering` — the message opens with a yes or a no — leaves the typed intents out:
+    "sim, podemos avançar" is the yes to what was asked, and no order for the queue."""
+    from beeverforge.product.queueing import asked_to_queue
+
+    body = text or ""
+    return bool((not answering and match_intent(body)) or asked_to_queue(body)
+                or _ORDERS.search(body))
+
+
 def match_intent(text: str) -> tuple[str, dict] | None:
     """`(intent, captures)` for the first row the message matches, or None."""
     body = text or ""

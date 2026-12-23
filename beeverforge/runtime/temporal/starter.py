@@ -17,9 +17,11 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from beeverforge import former_names
+from beeverforge.contracts.tech_lead import is_a_session
 from beeverforge.factory import resolve_box_image
 from beeverforge.namespace import operator_path
 from beeverforge.registry import ProjectRegistry
+from beeverforge.runtime.card_repo import branch_id_of_a_job
 from beeverforge.runtime.claims import shared_board
 from beeverforge.runtime.temporal import TASK_QUEUE
 from beeverforge.runtime.temporal.connection import (
@@ -28,6 +30,7 @@ from beeverforge.runtime.temporal.connection import (
     connect_at_birth,
 )
 from beeverforge.runtime.temporal.io import JobParams
+from beeverforge.runtime.temporal.job_life import job_ends_by
 from beeverforge.runtime.temporal.workflow import JobWorkflow
 
 log = logging.getLogger("beeverforge.starter")
@@ -64,19 +67,26 @@ async def main() -> None:
     # THE LANE AND THE FLOOR HOLD HERE TOO, asked as the action layer's `start` asks them
     # (`lanes.holds_a_start`): a shell on the host may force the lane, and the log says so; the
     # floor is the deployment's one budget of agent slots, and `--force` does not lift it.
-    from beeverforge.runtime import lanes
+    from beeverforge.contracts.project import stopped_days
+    from beeverforge.runtime import kept, lane_places, lanes
     from beeverforge.runtime.temporal import max_concurrent_jobs
 
-    project = ProjectRegistry().get(args.project)
-    ids = [wf.id async for wf in client.list_workflows(
-        'WorkflowType="JobWorkflow" AND ExecutionStatus="Running"')]
+    project, everyone = ProjectRegistry().get(args.project), ProjectRegistry().list()
     lane, slots = lanes.lane_of(project), max_concurrent_jobs()
-    held, mine = lanes.holds_a_start(ids, args.project, args.issue,
-                                     [p.name for p in ProjectRegistry().list()],
-                                     lane=lane, slots=slots)
+    sized = {**{p.name: lanes.lane_of(p) for p in everyone}, args.project: lane}
+
+    async def counted() -> lane_places.Floor:
+        return await lane_places.floor(
+            client, 'WorkflowType="JobWorkflow" AND ExecutionStatus="Running"',
+            names=[p.name for p in everyone])
+
+    floor, given = await counted(), lane_places.given()
+    held, mine = lanes.holds_a_start(floor, args.project, args.issue, sized=sized, slots=slots,
+                                     given=given)
     if held == lanes.FLOOR_FULL:
         raise logs.exiting(log, "starter: " + lanes.said_the_floor_is_full(
-            args.issue, len(ids), slots, language=getattr(project, "language", None)))
+            args.issue, lane_places.used(floor, sized, slots, given), slots,
+            language=getattr(project, "language", None)))
     if held == lanes.LANE_FULL:
         if not args.force:
             raise logs.exiting(log, "starter: " + lanes.said_waits(
@@ -130,20 +140,42 @@ async def main() -> None:
         raise logs.exiting(log, "starter: " + str(exc)) from None
 
     wf_id = f"beeverforge-{args.project}-{args.issue}"
-    handle = await client.start_workflow(
-        JobWorkflow.run,
-        JobParams(
-            project=args.project, issue=args.issue, sandbox=args.sandbox, promote=args.promote,
-            # Resolved at launch like every other entry point, or this one quietly runs the
-            # framework image for a project that declares its own (ADR-0037 D4).
-            image=resolve_box_image(ProjectRegistry().get(args.project), sandbox=args.sandbox),
-            adjust_passes=ProjectRegistry().get(args.project).adjust_passes,  # #448
-            shared_board=shared_board(ProjectRegistry().get(args.project)),  # #749
-            branch_prefix=prefix,
-        ),
-        id=wf_id,
-        task_queue=TASK_QUEUE,
-    )
+    # ITS PLACE, COUNTED AGAIN AND WRITTEN DOWN AS IT STARTS: the checks above can take minutes, and
+    # another door may have given the place away meanwhile. `--force` passes the lane, never the
+    # floor
+    floor = await counted()
+    if (why := lane_places.take(
+            wf_id, args.project, args.issue,
+            allowed=lambda now: lanes.holds_a_start(
+                floor, args.project, args.issue, sized=sized, slots=slots, given=now)[0])) and not (
+                    args.force and why == lanes.LANE_FULL):
+        raise logs.exiting(log, f"starter: #{args.issue} is not started: the place it was to take "
+                                f"was given to another card meanwhile ({why}).")
+    try:
+        handle = await client.start_workflow(
+            JobWorkflow.run,
+            JobParams(
+                project=args.project, issue=args.issue, sandbox=args.sandbox, promote=args.promote,
+                # Resolved at launch like every other entry point, or this one quietly runs the
+                # framework image for a project that declares its own (ADR-0037 D4).
+                image=resolve_box_image(ProjectRegistry().get(args.project), sandbox=args.sandbox),
+                adjust_passes=ProjectRegistry().get(args.project).adjust_passes,  # #448
+                shared_board=shared_board(ProjectRegistry().get(args.project)),  # #749
+                lead_is_a_session=is_a_session(ProjectRegistry().get(args.project)),
+                stops_have_codes=True,
+                impediment_deadline_days=stopped_days(project),
+                branch_id=branch_id_of_a_job(ProjectRegistry().get(args.project), args.issue),
+                branch_prefix=prefix,
+                **kept.for_the_next_job(args.project, args.issue),
+            ),
+            id=wf_id,
+            task_queue=TASK_QUEUE,
+            execution_timeout=job_ends_by(),
+        )
+    except Exception:
+        lane_places.give_back(wf_id)    # nothing began, so the place is not this card's
+        raise
+    kept.taken_up(args.project, args.issue)
     print(f"started workflow id={wf_id} (run {handle.result_run_id}) — awaiting…", flush=True)
     result = await handle.result()
     print("RESULT:", result.model_dump_json(indent=2), flush=True)

@@ -216,6 +216,13 @@ def _git(args: list[str], cwd: Path | None = None, env: dict[str, str] | None = 
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 
+def _from_the_forge(args: list[str], cwd: Path | None = None, *,
+                    base: Mapping[str, str] | None = None) -> tuple[int, str]:
+    """`_git`, handed its sign-in by its environment where an address in `args` carries one."""
+    command, env = gitcredential.signed(args, base)
+    return _git(command, cwd=cwd, env=env, base=base)
+
+
 def _head(path: Path) -> str:
     from beeverforge.adapters.sandbox.worktree import _scrubbed_env
 
@@ -320,19 +327,27 @@ def _a_configuration_of_its_own() -> Iterator[dict[str, str]]:
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+@contextlib.contextmanager
+def _the_forges_door(clone_url: str, otherwise: Mapping[str, str] | None = None
+                     ) -> Iterator[Mapping[str, str] | None]:
+    """The environment a git call to `clone_url` runs in: one of its own for a URL that carries the
+    platform's credential (#400), else `otherwise` (None is this process's)."""
+    if gitcredential.carries_credential(clone_url):
+        with _a_configuration_of_its_own() as alone:
+            yield alone
+    else:
+        yield otherwise
+
+
 def _the_remotes_head(clone_url: str) -> tuple[int, str]:
     """`ls-remote`'s answer. A refusal is one more trouble here: the clone that follows says it.
 
     A URL carrying the platform's credential reads no user or system git configuration (#400)."""
     try:
         with gitowner.upload_pack(clone_url) as served:
-            args = gitpin.pinned(["ls-remote", "--symref", *served, "--", clone_url, "HEAD"])
-            if gitcredential.carries_credential(clone_url):
-                with _a_configuration_of_its_own() as alone:
-                    rc, out = _git(args, env=gitcredential.forge_env(clone_url, alone),
-                                   base=alone)
-            else:
-                rc, out = _git(args, env=gitcredential.forge_env(clone_url))
+            with _the_forges_door(clone_url) as base:
+                rc, out = _from_the_forge(gitpin.pinned(["ls-remote", "--symref", *served, "--",
+                                                         clone_url, "HEAD"]), base=base)
     except gitowner.Refused as exc:
         return 128, str(exc)
     return rc, out
@@ -513,19 +528,13 @@ class RepoCache:
                 # copied file by file while the source's own maintenance repacks it.
                 from beeverforge.adapters.sandbox.worktree import _scrubbed_env
 
-                clone = gitpin.pinned(["clone", "--no-local", *read,
-                                       *(["--branch", base_branch] if base_branch else []),
-                                       "--", clone_url, str(master)])
-                if gitcredential.carries_credential(clone_url):
-                    with _a_configuration_of_its_own() as alone:
-                        rc, out = _git(clone, env=gitcredential.forge_env(clone_url, alone),
-                                       base=alone)
-                else:
-                    # THE FILTER THE WORKING TREE NAMES RUNS IN THE JOB'S ENVIRONMENT (#400), as
-                    # the master's reset does: a worker credential is not in it.
-                    clean = _scrubbed_env()
-                    rc, out = _git(clone, env=gitcredential.forge_env(clone_url, clean),
-                                   base=clean)
+                # THE FILTER THE WORKING TREE NAMES RUNS IN THE JOB'S ENVIRONMENT (#400), as the
+                # master's reset does: a worker credential is not in it.
+                with _the_forges_door(clone_url, _scrubbed_env()) as base:
+                    rc, out = _from_the_forge(gitpin.pinned(
+                        ["clone", "--no-local", *read,
+                         *(["--branch", base_branch] if base_branch else []), "--", clone_url,
+                         str(master)]), base=base)
             if rc != 0:
                 # GIT'S WHOLE SENTENCE (#592): the last 160 characters cut inside the object's path,
                 # and the words before it, what git was doing when the file was not there, were
@@ -718,27 +727,21 @@ class RepoCache:
         move FETCH_HEAD and the reset below would silently use a stale ref."""
         from beeverforge.adapters.sandbox.worktree import _scrubbed_env
 
-        clean = _scrubbed_env()
-        if gitcredential.carries_credential(clone_url):
-            with _a_configuration_of_its_own() as alone:
-                return RepoCache._reset_as_the_forge(path, base_branch, clone_url, alone)
-        return RepoCache._reset_as_the_forge(path, base_branch, clone_url, clean)
+        with _the_forges_door(clone_url, _scrubbed_env()) as base:
+            return RepoCache._reset_as_the_forge(path, base_branch, clone_url, base)
 
     @staticmethod
     def _reset_as_the_forge(path: Path, base_branch: str, clone_url: str,
-                            base: dict[str, str]) -> bool:
+                            base: Mapping[str, str]) -> bool:
         """`_reset`'s steps in `base`: the workload's own, with no user or system configuration in
         reach when the forge URL carried the platform's credential (#400)."""
         spec = f"+refs/heads/{base_branch}:refs/remotes/origin/{base_branch}"
         with gitowner.upload_pack(clone_url) as served:
             fetch = (gitpin.pinned(["fetch", *served, "--", clone_url, spec]) if clone_url
                      else gitpin.pinned(["fetch", "--", "origin", base_branch]))
-            steps = ((fetch, gitcredential.forge_env(clone_url, base)),
-                     (["checkout", "-f", base_branch], None),
-                     (["reset", "--hard", f"origin/{base_branch}"], None),
-                     (["clean", "-fdx"], None))
-            for args, env in steps:
-                rc, _ = _git(args, cwd=path, env=env, base=base)
+            for args in (fetch, ["checkout", "-f", base_branch],
+                         ["reset", "--hard", f"origin/{base_branch}"], ["clean", "-fdx"]):
+                rc, _ = _from_the_forge(args, cwd=path, base=base)
                 if rc != 0:
                     return False
         # a checkout cloned before this was fixed still holds a token in .git/config
@@ -847,10 +850,6 @@ def _plan(node: _Dir, prefix: str, *, top: bool = False) -> tuple[list[str] | No
     return listed, left_out
 
 
-#: A URL's userinfo — how a clone URL carries a credential — in any scheme.
-_USERINFO_URL = gitcredential.USERINFO_URL
-
-
 def _in_the_cone(path: str, cone: list[str] | None) -> bool:
     """Whether `path` is checked out by `cone` (`sparse_cone`'s answer): every file when nothing is
     left out; otherwise the root's files, those under any listed directory, and the files directly
@@ -865,25 +864,17 @@ def _in_the_cone(path: str, cone: list[str] | None) -> bool:
 
 
 def _credential_env(clone_url: str) -> tuple[str, dict[str, str]]:
-    """`(public, env)`: the URL git may WRITE DOWN, and the environment that lets it authenticate
-    without writing anything down.
+    """`(public, env)`: the address git may WRITE DOWN, and the environment it is handed its sign-in
+    by, for every git process of a sync.
 
-    WHY NOT THE URL AS AN ARGUMENT, the way `RepoCache._reset` fetches. A partial clone fetches its
-    blobs LATER — at the checkout, from the remote it was cloned from — so the credential has to
-    reach that remote whenever git decides to fetch, not only on the one command this module spells.
-    And a filtered fetch from a URL given as an argument RECORDS that URL as a promisor remote in
-    `.git/config` (`remote.<url>.promisor`), which would write the token to disk — measured on git
-    2.50 while building this. So the remote is the public URL, and `url.<credentialed>.insteadOf
-    <public>` rewrites it in memory for every git process that inherits this environment: nothing
-    is persisted, nothing is on a command line, and the entries a deployment already set through
-    `GIT_CONFIG_COUNT` are kept."""
-    public = _USERINFO_URL.sub(r"\1", clone_url or "", count=1)
-    env = {"GIT_TERMINAL_PROMPT": "0"}
-    if public and public != clone_url:
-        env.update(gitcredential.appended(os.environ, f"url.{clone_url}.insteadOf", public))
-        # AFTER `insteadOf`, counted over it: no helper is asked to get, store or erase the
-        # token, on this call or on the lazy fetches that inherit this environment (#744)
-        env.update(gitcredential.helper_cleared({**os.environ, **env}))
+    THE WHOLE SYNC, NOT ONE COMMAND. A partial clone fetches its blobs LATER — at the checkout, from
+    the remote it was cloned from — so the sign-in has to reach that remote whenever git decides to
+    fetch, and every git process that inherits this environment has it (#744). The entries a
+    deployment already set through `GIT_CONFIG_COUNT` are kept."""
+    from beeverforge.adapters.sandbox.worktree import _scrubbed_env
+
+    (public,), env = gitcredential.signed([clone_url or ""],
+                                          {**_scrubbed_env(), "GIT_TERMINAL_PROMPT": "0"})
     return public, env
 
 
@@ -930,14 +921,15 @@ def _sparse_environments(clone_url: str, credential: dict[str, str]
                          ) -> Iterator[tuple[dict[str, str], dict[str, str]]]:
     """`(the forge's environment, the checkout's)` for one sparse sync (#400).
 
-    WITH A CREDENTIALED URL the forge's environment carries the credential's rewrite and reads no
-    user or system configuration (`_a_configuration_of_its_own`); the checkout's keeps no rewrite,
+    WITH A CREDENTIALED URL the forge's environment carries what git signs in with and reads no
+    user or system configuration (`_a_configuration_of_its_own`); the checkout's has no sign-in,
     so a filter the tree names runs with no token. Without one both are what the sync always
-    passed: the credential env is only the prompt off."""
+    passed: `credential` is only the prompt off."""
     if gitcredential.carries_credential(clone_url):
         with _a_configuration_of_its_own() as alone:
             clean = {**alone, "GIT_TERMINAL_PROMPT": "0"}
-            yield {**alone, **credential}, clean
+            _, signed_in = gitcredential.signed([clone_url], clean)
+            yield signed_in or clean, clean
     else:
         yield credential, dict(credential)
 
@@ -1224,7 +1216,7 @@ class SparseRepoCache(RepoCache):
         return True
 
     def _failed(self, project: str, said: str, *, keep: slice = _GITS_TAIL) -> None:
-        self.failure = _USERINFO_URL.sub(r"\1***@", _scrub(said or "")).strip()
+        self.failure = gitcredential.USERINFO_URL.sub(r"\1***@", _scrub(said or "")).strip()
         log.warning("BEEVERFORGE_CACHE: sparse sync failed for %s (%s)", project,
                     self.failure[keep])
         return None
