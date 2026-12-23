@@ -257,14 +257,15 @@ def transition(project, card: str, event: CardEvent, *, by: str, why: str = "",
             known["observed"] = True
         if late:
             known["late"] = True
-        known.setdefault("title", seen.title)
-        known.setdefault("opened_by", seen.opened_by)
-        # WHERE THE REQUESTER ASKED, READ BEFORE ANYTHING IS APPLIED: the card's delivery loop
-        # says it, and a cancellation closes that loop — so a telling applied after it, or by the
-        # sweep an hour later, would find nobody's conversation and say it to the room
-        known.setdefault("conversation", ports.asked_in(card))
-        if "note" not in known:     # the caller's own words win, and only then is one composed
-            known["note"] = card_note(event.value, who=by, why=why, language=language)
+        if event is not CardEvent.SIZED:
+            known.setdefault("title", seen.title)
+            known.setdefault("opened_by", seen.opened_by)
+            # WHERE THE REQUESTER ASKED, READ BEFORE ANYTHING IS APPLIED: the card's delivery
+            # loop says it, and a cancellation closes that loop — a telling applied after it, or
+            # by the sweep an hour later, would find nobody's conversation and say it to the room
+            known.setdefault("conversation", ports.asked_in(card))
+            if "note" not in known:  # the caller's own words win, and only then is one composed
+                known["note"] = card_note(event.value, who=by, why=why, language=language)
         effects = consequences(event, known)
         lands = after(event, known)
         row = record.Row(card=card, seq=history.next_seq, event_id=this_id, event=event.value,

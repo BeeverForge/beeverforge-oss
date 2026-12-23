@@ -8860,7 +8860,8 @@ _CARD_DONE_TO = {
               "released": "liberado para produção", "picked_up": "começado",
               "instructed": "instruído por um comentário",
               "amended": "com uma frase atualizada",
-              "held_behind": "retido atrás de outro cartão", "hold_lifted": "liberado da espera"},
+              "held_behind": "retido atrás de outro cartão", "hold_lifted": "liberado da espera",
+              "sized": "dimensionado"},
     "en": {"discarded": "discarded", "skipped": "skipped", "stopped": "stopped",
            "closed": "closed", "withdrawn": "withdrawn", "removed": "removed",
            "reopened": "reopened", "filed": "filed", "promoted": "queued",
@@ -8873,7 +8874,8 @@ _CARD_DONE_TO = {
            "released": "released to production", "picked_up": "started",
            "instructed": "instructed by a comment",
            "amended": "amended in one sentence",
-           "held_behind": "held behind another card", "hold_lifted": "let go of its wait"},
+           "held_behind": "held behind another card", "hold_lifted": "let go of its wait",
+           "sized": "sized"},
 }
 _CARD_REFUSED = {
     "pt-BR": "O {ref} está {where} — não pode ser {done} a partir daí. Nada foi alterado.",
