@@ -7490,6 +7490,9 @@ async def _product_accept(*, project: str, number: str, by: Actor,
     accepted = _write_outcome(result, did=f"accepted requirement {num}", project=proj.name)
     if not accepted.ok:
         return accepted
+    from beeverforge.product.plans import AGREED
+
+    await asyncio.to_thread(_plan_item_moved, proj, num, AGREED)
     if getattr(result, "nothing_to_build", False) is True:
         return _with_nothing_to_build(accepted, project=proj, number=num)
     from beeverforge.contracts.project import before_its_code
@@ -7656,6 +7659,8 @@ async def _with_the_work_filed(accepted: Outcome, *, project: str, number: int,
     believing cards exist that do not.
     """
     filed: list[dict] = []
+    import asyncio
+
     try:
         if by.via == "panel":
             # THE PANEL ANSWERS AT ONCE, AND THE CARDS ARE WRITTEN AFTER IT. The breakdown is the
@@ -7685,7 +7690,9 @@ async def _with_the_work_filed(accepted: Outcome, *, project: str, number: int,
         # act, and saying so is what lets the module refuse a reading of the code (#182).
         filed = await _broken_down_on_the_worker(project=project, number=number, by=by,
                                                  asked_for=False)
+        await asyncio.to_thread(_plan_item_broken_down, proj, number, filed)
     except _AlreadyBreakingDown as running:
+        await asyncio.to_thread(_plan_item_broken_down, proj, number)
         data = {**accepted.data, "project": project, "number": number,
                 "filed": running.filed or [], "nothing_to_build": False, "running": True}
         return done(f"{accepted.message} {_the_running_breakdown(number, running.filed)}",
@@ -7739,8 +7746,28 @@ async def _breakdown_started_for_the_panel(project: str, number: int, *, by: Act
     conversation, room = await asyncio.to_thread(_where_it_was_written, project, number)
     if not conversation and proj is not None:
         conversation = room = await asyncio.to_thread(room_of, proj)
-    return await breaking.start(proj if proj is not None else project, number, actor=by.id,
-                                asked_for=asked_for, conversation=conversation, room=room)
+    started = await breaking.start(proj if proj is not None else project, number, actor=by.id,
+                                   asked_for=asked_for, conversation=conversation, room=room)
+    if started != breaking.WAITS:
+        await asyncio.to_thread(_plan_item_broken_down, proj, number)
+    return started
+
+
+def _plan_item_moved(proj, number: int, state: str) -> None:
+    """The plan item written as REQ-`number` moved on, as the conversation's own yes moves it
+    (#869): an act from the panel or the command line is the same act. Never costs the act."""
+    from beeverforge.product import confirm
+
+    if proj is not None:
+        confirm._requirement_moved(proj, number, state)
+
+
+def _plan_item_broken_down(proj, number: int, filed: list | None = None) -> None:
+    """…broken down, unless `filed` — what the breakdown answered — holds no card."""
+    from beeverforge.product.plans import BROKEN_DOWN
+
+    if filed is None or any(row.get("ok") for row in filed):
+        _plan_item_moved(proj, number, BROKEN_DOWN)
 
 
 def _the_started_breakdown(number: int, started: str) -> str:
@@ -7970,7 +7997,9 @@ async def _product_break_down(*, project: str, number: str, by: Actor,
                         number=num, filed=[], running=True)
         filed = await _broken_down_on_the_worker(project=proj.name, number=num, by=by,
                                                  asked_for=True)
+        await asyncio.to_thread(_plan_item_broken_down, proj, num, filed)
     except _AlreadyBreakingDown as running:
+        await asyncio.to_thread(_plan_item_broken_down, proj, num)
         data = {"project": proj.name, "number": num, "filed": running.filed or [],
                 "running": True}
         said = _the_running_breakdown(num, running.filed) + kept
