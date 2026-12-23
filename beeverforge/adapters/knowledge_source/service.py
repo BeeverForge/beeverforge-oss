@@ -39,6 +39,8 @@ import json
 import logging
 import math
 import os
+import re
+import ssl
 import threading
 import time
 import uuid
@@ -61,6 +63,15 @@ from beeverforge.adapters.knowledge_source.base import (
 log = logging.getLogger("beeverforge.knowledge_source")
 
 URL_ENV = "BEEVERFORGE_KNOWLEDGE_URL"
+#: A PEM file of CA certificates trusted for the service's address alone, after the process's own
+#: roots. Only this row's client is handed the context it builds: the forge, the tracker and every
+#: other client of the process keep their trust store.
+CA_FILE_ENV = "BEEVERFORGE_KNOWLEDGE_CA_FILE"
+#: A CA file may be at most this many bytes: a certificate bundle is kilobytes, and a larger file
+#: is refused after reading one byte more, rather than read into a worker's memory.
+MAX_CA_FILE_BYTES = 1_048_576
+#: A PEM private key block, in any of its names (RSA, EC, OPENSSH, PKCS#8, encrypted).
+_PRIVATE_KEY_PEM = re.compile(rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----", re.IGNORECASE)
 
 #: The service's search door, as it is found (its stream).
 SEARCH_PATH = "/api/search/stream"
@@ -120,6 +131,46 @@ def _address(said: str) -> str:
         raise NotAsked(f"{URL_ENV} is plain http to another machine, and the token would cross the "
                        f"network in clear: give its https address")
     return said.rstrip("/")
+
+
+def _ca_file_named() -> str:
+    """The CA file the deployment named, stripped, or "" when unset."""
+    return (os.environ.get(CA_FILE_ENV) or "").strip()
+
+
+def _verify() -> ssl.SSLContext | None:
+    """The trust store for this row's client: the process's own roots and, when `CA_FILE_ENV`
+    names a PEM file, the CA certificates that file holds — for Knowledge's address alone, because
+    only this row's client is handed the context. None when unset: the row trusts what it does
+    today.
+
+    The file is read and checked when the row is built: a missing or unreadable file, one holding
+    no certificate, or one holding a private key is `NotAsked`, naming the setting and never a
+    byte of the file."""
+    named = _ca_file_named()
+    if not named:
+        return None
+    try:
+        with open(named, "rb") as handle:
+            pem = handle.read(MAX_CA_FILE_BYTES + 1)
+    except OSError as exc:
+        raise NotAsked(f"{CA_FILE_ENV} names a file that cannot be read "
+                       f"({type(exc).__name__}): give a PEM file of CA certificates") from None
+    if len(pem) > MAX_CA_FILE_BYTES:
+        raise NotAsked(f"{CA_FILE_ENV} names a file larger than {MAX_CA_FILE_BYTES} bytes: give "
+                       f"a PEM file of CA certificates") from None
+    if _PRIVATE_KEY_PEM.search(pem):
+        raise NotAsked(f"{CA_FILE_ENV} holds a private key: give a PEM file of CA certificates, "
+                       f"never a private key") from None
+    context = httpx.create_ssl_context(verify=True)
+    try:
+        # A bundle often names each CA in a comment, in any language: what is not ASCII is never
+        # part of a certificate, and must not make the whole file "no certificate".
+        context.load_verify_locations(cadata=pem.decode("ascii", "ignore"))
+    except (ssl.SSLError, ValueError):
+        raise NotAsked(f"{CA_FILE_ENV} holds no certificate: give a PEM file of CA certificates"
+                       ) from None
+    return context
 
 
 def _variable(reference: str) -> tuple[str, str]:
@@ -242,11 +293,13 @@ class KnowledgeService:
 
     def __init__(self, *, url: str, token_env: str,
                  timeout: float = registry.DEFAULT_BOUND_SECONDS,
-                 transport: httpx.BaseTransport | None = None) -> None:
+                 transport: httpx.BaseTransport | None = None,
+                 verify: ssl.SSLContext | None = None) -> None:
         self.url = url
         self.token_env = token_env
         self.timeout = timeout
         self._transport = transport
+        self._verify = verify
 
     def __repr__(self) -> str:
         return f"KnowledgeService(url={self.url!r})"
@@ -256,6 +309,7 @@ class KnowledgeService:
         """The row as the deployment and this product configured it, or `NotAsked` naming what is
         missing. The token is not read here: it is read at each search, before anything is sent."""
         url = _address((os.environ.get(URL_ENV) or "").strip())
+        verify = _verify()
         token_env = registry.token_env_of(project)
         if not token_env:
             raise NotAsked(f"this product names no `product.knowledge.token_env` in the registry: "
@@ -266,7 +320,7 @@ class KnowledgeService:
                         "role has its own token", getattr(project, "name", "?"), other)
             raise NotAsked("the token this product names is named by another product too (the "
                            "platform's log says which): each product's role has its own token")
-        return cls(url=url, token_env=token_env, timeout=registry.bound())
+        return cls(url=url, token_env=token_env, timeout=registry.bound(), verify=verify)
 
     def search(self, query: str, *, product: str = "", excluding: tuple[Place, ...] = (),
                stop: threading.Event | None = None, person: str = "") -> Iterator[Found]:
@@ -282,7 +336,9 @@ class KnowledgeService:
         for attempt in (1, 2):
             try:
                 with httpx.Client(timeout=self.timeout, follow_redirects=False,
-                                  transport=self._transport) as client:
+                                  transport=self._transport,
+                                  verify=self._verify if self._verify is not None else True
+                                  ) as client:
                     with client.stream(
                             "POST", f"{self.url}{SEARCH_PATH}", content=json.dumps(body),
                             headers={"Authorization": f"Bearer {_the_token(self.token_env)}",
