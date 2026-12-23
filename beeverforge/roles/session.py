@@ -78,7 +78,8 @@ def answer(ex, *, arrival_ts: str = "", again: bool = False):
         log.error("BEEVERFORGE_ROLE_SESSION_UNAVAILABLE project=%s: the product role converses in "
                   "a continuing session and the harness %s cannot hold one — choose another "
                   "harness for this role", name, getattr(agent, "name", type(agent).__name__))
-        return voice.cannot_answer(alerted=False, language=ex.lang)
+        return voice.cannot_answer(alerted=_the_team_is_told(
+            ex.project, "the role's harness cannot hold a session"), language=ex.lang)
     with one_turn_at_a_time(home):
         sandbox, ground, desk.ground = lay_the_ground(ex.module, ex.project, ex.thread)
         sent = _files_of(ex, ground)
@@ -130,10 +131,13 @@ def answer(ex, *, arrival_ts: str = "", again: bool = False):
                     for act in _one_line_each((*desk.acts(), *desk.refusals()))]
     ex.filed = desk.filed()
     spoke = bool(text) and (ran is None or getattr(ran, "ok", True))
+    if spoke:
+        _it_answers_again(ex.project)
     if not text:
         text = _when_it_said_nothing(desk, ran, [], ex.lang)
         if not text and not desk.acts():
-            return voice.cannot_answer(alerted=False, language=ex.lang)
+            return voice.cannot_answer(alerted=_the_team_is_told(
+                ex.project, str(getattr(ran, "summary", "") or "")), language=ex.lang)
     # WHAT IS SHOWN IS WHAT THE ROLE SAYS (record 0066): the platform lays nothing under a reply
     # but the receipt of what was done. What the role put in front of them is staged ONCE as the
     # reply goes out (`door.stage`), for `confirm` to perform. A TURN WHOSE WORDS DID NOT REACH THEM
@@ -145,6 +149,29 @@ def answer(ex, *, arrival_ts: str = "", again: bool = False):
         if all(r["at"] <= heard for r in _rows(told)):
             told.unlink(missing_ok=True)
     return Reply(text=text)
+
+
+def _the_team_is_told(project, why: str) -> bool:
+    """The role's own model gave no answer (#437): the operators' notice is opened, once per cause,
+    and the board is asked again each time, because the person is about to be told the team knows.
+    A usage limit is not one: it has its own line, with its hour, and lifts by itself."""
+    from beeverforge.ops import impediment
+    from beeverforge.product.model import scrub_credentials
+
+    # SCRUBBED, THEN CUT: the harness's words may echo a credential, and they go to a ticket
+    detail = scrub_credentials(why.strip())[:400] or "no cause declared"
+    log.warning("BEEVERFORGE_PRODUCT_CANNOT_ANSWER project=%s — %s", getattr(project, "name", "?"),
+                detail)
+    return bool(impediment.report(project, impediment.PRODUCT_CANNOT_ANSWER, f"answer: {detail}",
+                                  recheck=True))
+
+
+def _it_answers_again(project) -> None:
+    """…and the next answered turn closes it."""
+    from beeverforge.ops import impediment
+
+    impediment.resolved(project, impediment.PRODUCT_CANNOT_ANSWER,
+                        evidence="the product role answered a turn")
 
 
 def _one_line_each(acts) -> list:
@@ -543,7 +570,9 @@ def _when_it_said_nothing(desk: Desk, ran, laid: list[dict], language) -> str:
     limited = getattr(ran, "pause_reason", None) == "rate_limit" or bool(
         re.search(r"limit", str(getattr(ran, "summary", "") or ""), re.I))
     if not limited:
-        return voice.cannot_answer(alerted=False, language=language) if desk.acts() else ""
+        return voice.cannot_answer(alerted=_the_team_is_told(
+            desk.project, str(getattr(ran, "summary", "") or "")),
+            language=language) if desk.acts() else ""
     words = _pick(_NOTHING_SAID, language)
     when = _when_it_lifts(ran)
     return words["limit"] + (words["limit_at"].format(when=when) if when else words["limit_later"])
