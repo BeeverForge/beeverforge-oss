@@ -97,10 +97,9 @@ read as 409 `conflict` (a known limitation,
 one of these rows that writes, or from `product_refine_card`, `product_align_card`,
 `product_break_down`, `product_baseline` and `product_answer` (which the worker runs), carries
 `data.reference`, and the panel's log line for that failure carries the same `reference=…` — for a
-write the role reported, the `BEEVERFORGE_PRODUCT_FAILURE_ANSWERED` line. The rows that only read
-or converse — `product_pending`, `product_blockers`, `product_needs_action`, `product_say` and
-`product_queue` — do
-not carry one yet. A row whose implementation raised answers `code: "failed"` with
+write the role reported, the `BEEVERFORGE_PRODUCT_FAILURE_ANSWERED` line. So does a 500 `failed`
+from the rows that only read or converse: `product_pending`, `product_needs_action`, `product_say`
+and `product_queue`. A row whose implementation raised answers `code: "failed"` with
 `data.reason: "raised"`, and its `data.reference` names the `action … raised` log line.
 
 **`product_answer` says whether the staged write happened (#187).** An approval whose write the

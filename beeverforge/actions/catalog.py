@@ -4491,7 +4491,8 @@ def _not_done(said: str, why: str, *, did: str, **payload) -> Outcome:
 
 
 def _failed(said: str, *, did: str, **payload) -> Outcome:
-    """A product write that was tried and did not happen, as `/api/act` answers it: 500 `failed`,
+    """A product write that was tried and did not happen — or a read or a message that could not be
+    served (#186) — as `/api/act` answers it: 500 `failed`,
     the sentence unchanged, and a reference that is in `data["reference"]` AND in the one line
     logged here — `_not_done`'s failure arm, and a worker's answer that is not ok where no word can
     travel (`product_baseline`), or that names no outcome (`product_answer`). FAILED only, so a
@@ -4950,7 +4951,8 @@ async def _product_pending(*, project: str, by: Actor) -> Outcome:
         waiting = await asyncio.to_thread(messages.pending, proj.name)
     except Exception:  # noqa: BLE001 — an unreadable store is an answer, not a crash
         log.exception("could not read what is staged for %s", proj.name)
-        return refused(FAILED, "I could not read what is waiting just now.", project=proj.name)
+        return _failed("I could not read what is waiting just now.", did="product_pending",
+                       project=proj.name)
 
     rows = []
     for q in waiting:
@@ -5572,7 +5574,8 @@ async def _product_needs_action(*, project: str, by: Actor, limit: object = 10) 
         # an engine rather than from a repo slug.
         log.exception("the product role could not review what is parked for %s (%s)",
                       proj.name, exc)
-        return refused(FAILED, "I could not work that out just now.", project=proj.name)
+        return _failed("I could not work that out just now.", did="product_needs_action",
+                       project=proj.name)
 
     raw = raw or {}
     if not raw.get("ok"):
@@ -6929,7 +6932,7 @@ async def _product_say(*, project: str, message: str = "", by: Actor, thread: st
         ack = await door.receive(said_it, project=proj, client=client)
         if not ack.accepted:
             log.error("the door refused a message for %s: %s", proj.name, ack.reason)
-            return refused(FAILED, ack.reason, project=proj.name)
+            return _failed(ack.reason, did="product_say", project=proj.name)
         return done(ack.text or "", project=proj.name, measured_on=_measured_on(by), thread=key,
                     id=ack.id, state=ack.state, ahead=ack.ahead, duplicate=ack.duplicate,
                     replies=[], acknowledged=ack.text, pending=True, asks=False, token="",
@@ -6937,7 +6940,7 @@ async def _product_say(*, project: str, message: str = "", by: Actor, thread: st
     ack, replies = await door.converse(said_it, project=proj, client=client)
     if not ack.accepted:
         log.error("the door refused a message for %s: %s", proj.name, ack.reason)
-        return refused(FAILED, ack.reason, project=proj.name)
+        return _failed(ack.reason, did="product_say", project=proj.name)
     if replies is None:
         # the wait ended first: the message is enqueued and its answer will be published — the
         # acknowledgement is the honest thing to show until then
@@ -8168,11 +8171,12 @@ async def _product_queue(*, project: str, by: Actor, limit: object = 20) -> Outc
             id=f"beeverforge-product-queue-{proj.name}-{want}", task_queue=TASK_QUEUE)
     except Exception:  # noqa: BLE001 — a proposal path must degrade, never raise
         log.exception("the product role could not propose a queue for %s", proj.name)
-        return refused(FAILED, "I could not work that out just now.")
+        return _failed("I could not work that out just now.", did="product_queue",
+                       project=proj.name)
 
     raw = raw or {}
     if raw.get("error"):
-        return refused(FAILED, str(raw["error"]), project=proj.name)
+        return _failed(str(raw["error"]), did="product_queue", project=proj.name)
     return done(f"queue proposed for {proj.name}.", project=proj.name,
                 readiness=raw.get("readiness"), proposal=raw.get("proposal"),
                 measured_on=_measured_on(by))
