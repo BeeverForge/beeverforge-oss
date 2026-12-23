@@ -604,8 +604,9 @@ def test_every_kind_it_forgets_is_one_the_store_knows_and_never_the_people():
     # the card's door keeps a record of every transition (ADR-0055); a forgotten project's cards
     # are removed, and that record must not outlive them
     assert "card_transition" in forget.RECORD_KINDS
-    # …and who set how the project runs, and why, is the deployment's: an administrator's act
-    kept = {"agent_run", "job", "techlead_watch", "product_sweep", "project_mode"}
+    # …and who set how the project runs, and why, is the deployment's: an administrator's act.
+    # So is the durable record of every action call (#43): evidence kept for its documented year
+    kept = {"agent_run", "job", "techlead_watch", "product_sweep", "project_mode", "audit"}
     assert not kept & set(forget.RECORD_KINDS)
     # EVERY KIND IS DECIDED, NOT ONLY THE ONES LISTED: #477 added `preview_shape` — who allowed a
     # change its own shape — and nothing forgot it. A new kind is forgotten by a layer or kept by

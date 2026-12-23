@@ -1402,6 +1402,7 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
                               image=scan_image, adjust_passes=proj.adjust_passes,
                               branch_prefix=prefix,  # #742
                               shared_board=shared_board(proj),  # #749
+                              correlation_id=getattr(by, "correlation_id", ""),
                               deadline_skips=deadline_skips(proj),
                               lead_is_a_session=is_a_session(proj),
                               stops_have_codes=True,
@@ -1581,7 +1582,8 @@ async def _start(*, project: str, issue: str, by: Actor, sandbox: str = "",
     log_dir.mkdir(parents=True, exist_ok=True)
     out = (log_dir / f"{issue}-run.log").open("w")
     subprocess.Popen(  # noqa: S603 — fixed argv, no shell, every element is ours or validated
-        [sys.executable, "-m", "beeverforge.cli", "run", found.name, issue, "--sandbox", sandbox],
+        [sys.executable, "-m", "beeverforge.cli", "run", found.name, issue, "--sandbox", sandbox,
+         "--correlation-id", getattr(by, "correlation_id", "")],
         stdout=out, stderr=out,
     )
     return done(f"#{issue}: started ({sandbox}) — {by} asked. Follow it at {log_dir}.{unchecked}"
@@ -1802,6 +1804,7 @@ async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote:
                                job_branch.for_a_new_job, found, issue),
                            adjust_passes=found.adjust_passes,
                            shared_board=shared_board(found),  # #749
+                           correlation_id=getattr(by, "correlation_id", ""),
                            deadline_skips=deadline_skips(found),
                            lead_is_a_session=is_a_session(found),
                            stops_have_codes=True,
@@ -3160,7 +3163,8 @@ async def _recheck(*, project: str, issue: str, by: Actor) -> Outcome:
                              timeout_minutes=watch.timeout_minutes,
                              url=getattr(watch, "url", "") or "",
                              delivers=not getattr(manifest, "environments", None),
-                             expects=expects, lead_first=is_a_session(proj)),
+                             expects=expects, lead_first=is_a_session(proj),
+                             correlation_id=getattr(by, "correlation_id", "")),
             # ONE ID PER MERGE: two looks at once (two rounds, a round and a person) cannot both
             # start a watch on it, whatever each read of the engine said a moment before
             id=f"beeverforge-deploy-{proj.name}-{issue}-recheck-{_one_per(str(pr))}",

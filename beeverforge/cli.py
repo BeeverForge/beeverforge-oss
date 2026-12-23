@@ -4431,7 +4431,7 @@ def _apart(project, issue: str, key: str) -> dict[str, str]:
 
 
 def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = True,
-               repo_key: str = "", branch_id: str = ""):
+               repo_key: str = "", branch_id: str = "", correlation_id: str = ""):
     """One attended job — AND the record of what it spent.
 
     THE ATTENDED DRIVER IS A SPENDER TOO, and it was the one that recorded nothing. A ticket run
@@ -4452,6 +4452,7 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
     from datetime import UTC, datetime
 
     from beeverforge.lifecycle.handed_back import apply as the_outcomes_go_through_the_door
+    from beeverforge.observability import audit
     from beeverforge.observability.job_record import (
         BY_THE_ATTENDED_DRIVER,
         record_conflicts,
@@ -4460,6 +4461,8 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
         record_job_ending,
     )
 
+    correlation_id = (audit.sanitize_correlation_id(correlation_id)
+                      or audit.current_correlation_id() or audit.new_correlation_id())
     started = time.monotonic()
     from beeverforge.adapters.sandbox.stopping import Stop
     from beeverforge.namespace import BadJobBranchPrefix
@@ -4495,7 +4498,8 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
     # its own, which neither signal reaches, so both are raised here as Ctrl-C is
     previous = _stop_on_signals()
     try:
-        result = runner.run(issue, **({"said_since": said} if said else {}))
+        with audit.correlation_scope(correlation_id):
+            result = runner.run(issue, **({"said_since": said} if said else {}))
     except KeyboardInterrupt:
         # between two passes no command is waited on, and what `setup:` left is in its own group
         stop.request("the attended run was interrupted")
@@ -4528,7 +4532,9 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
     # it every job this driver ran read as never ended, and a one-machine deployment's evidence
     # pack counted none. Never a reason to change what happened to the job.
     try:
-        record_ending(view, str(issue), state, by=BY_THE_ATTENDED_DRIVER, note=result.note or "")
+        with audit.correlation_scope(correlation_id):
+            record_ending(view, str(issue), state, by=BY_THE_ATTENDED_DRIVER,
+                          note=result.note or "")
     except Exception as exc:  # noqa: BLE001 — the job ended; the record failing must not undo it
         log.warning("BEEVERFORGE_OUTCOME_NOT_JOURNALLED %s#%s ended as %s and its journal does "
                     "not say so (%s)", view.name, issue, state, str(exc)[:160])
@@ -4555,6 +4561,9 @@ def run(
     force: bool = typer.Option(False, "--force",
                                help="start the card even when the factory did not verify it "
                                     "before the lane (recorded in the log)"),
+    correlation_id: str = typer.Option(None, "--correlation-id",
+                                       help="the action's correlation id for the audit record and "
+                                            "this job's events; generated when omitted"),
 ) -> None:
     """Drive one ticket through the state machine."""
     project = _with_its_code(_get_project(name), "running a ticket")
@@ -4581,7 +4590,7 @@ def run(
     box = _box_kind(sandbox)
     resolved = resolve_box_image(view, explicit=image, sandbox=box)
     result = _drive_one(view, issue, sandbox=box, image=resolved, review=review,
-                        **_apart(project, issue, key))
+                        correlation_id=correlation_id or "", **_apart(project, issue, key))
     typer.echo(result.model_dump_json(indent=2))
     if result.state not in _DONE_STATES:
         raise typer.Exit(1)
@@ -4858,6 +4867,54 @@ def actions_list() -> None:
         typer.echo(f"{entry.name:<14}{takes:<44}{entry.summary}{mark}")
 
 
+@app.command("audit")
+def audit_cmd(
+    actor: str = typer.Option(None, "--actor", help="Only records for this actor id or display"),
+    action: str = typer.Option(None, "--action", help="Only records for this action"),
+    project: str = typer.Option(None, "--project", "-p", help="Only records for this project"),
+    outcome: str = typer.Option(None, "--outcome",
+                                help="`ok`, `refused`, or a refusal code or reason"),
+    since: str = typer.Option(None, "--since",
+                              help="Earliest time, ISO-8601 (UTC when it carries no offset)"),
+    until: str = typer.Option(None, "--until",
+                              help="Latest time, ISO-8601 (UTC when it carries no offset)"),
+    limit: int = typer.Option(100, "--limit",
+                              help="At most this many records, oldest first "
+                                   "(the newest kept; 1 to 1000)"),
+    as_json: bool = typer.Option(False, "--json", help="Print the records as JSON"),
+) -> None:
+    """List the durable audit records: who asked the factory to do what, allowed or refused.
+
+    Reads `observability/audit.py::records` — the same filters and bound as `GET /api/v1/audit` —
+    from the deployment's metrics store (the local default is sqlite). Records are returned oldest
+    first, at most `limit` (newest when more match); `--since` and `--until` are inclusive."""
+    from beeverforge.observability import audit
+    from beeverforge.observability.query import StoreUnreadable
+
+    try:
+        found = audit.records(actor=actor, action=action, project=project, outcome=outcome,
+                              since=since, until=until, limit=limit)
+    except audit.FilterError as exc:
+        typer.echo(f"✗ {exc}", err=True)
+        raise typer.Exit(2) from None
+    except StoreUnreadable as exc:
+        typer.echo(f"✗ {exc}", err=True)
+        raise typer.Exit(1) from None
+    if as_json:
+        import json
+
+        typer.echo(json.dumps([record.as_dict() for record in found], indent=2))
+        return
+    for record in found:
+        who = record.actor_display or record.actor_id or "anonymous"
+        typer.echo(f"{record.ts} {who} (via {record.via}) {record.action} "
+                   f"{'ok' if record.ok else 'refused'} code={record.code or '-'} "
+                   f"reason={record.reason or '-'} project={record.project or '-'} "
+                   f"correlation={record.correlation_id}")
+    if not found:
+        typer.echo("no audit records match.")
+
+
 @app.command("act")
 def act_cmd(
     name: str = typer.Argument(..., help="Which action — see `beeverforge actions`"),
@@ -4893,8 +4950,12 @@ def act_cmd(
         # audit line, not the authority. Named rather than a catch-all, so this stays a defined
         # branch instead of a swallow (`tests/test_no_silent_failures.py`).
         who = "unknown"
+    from beeverforge.observability.audit import new_correlation_id
+
     outcome = asyncio.run(act_layer.perform(
-        name, by=act_layer.Actor(id=who, display=who, via="cli", admin=True), **params))
+        name, by=act_layer.Actor(id=who, display=who, via="cli", admin=True,
+                                 identity_provider="cli", correlation_id=new_correlation_id()),
+        **params))
     if as_json:
         typer.echo(_json.dumps({"ok": outcome.ok, "code": outcome.code,
                                 "message": outcome.message, "data": dict(outcome.data)}, indent=2))
@@ -4966,8 +5027,12 @@ def _perform(name: str, **params: object):
     from beeverforge import actions as act_layer
 
     who = _shell_user()
+    from beeverforge.observability.audit import new_correlation_id
+
     return asyncio.run(act_layer.perform(
-        name, by=act_layer.Actor(id=who, display=who, via="cli", admin=True), **params))
+        name, by=act_layer.Actor(id=who, display=who, via="cli", admin=True,
+                                 identity_provider="cli", correlation_id=new_correlation_id()),
+        **params))
 
 
 def _show(value: object) -> list[str]:

@@ -92,7 +92,10 @@ MetricKind = Literal["agent_run", "job", "product_sweep", "techlead_watch", "age
                      # Who changed a project's mode, when and why (`ops/modes.py`): one append-only
                      # row per change of how its stopped cards are handled, how its start check
                      # stands or who answers for its product role, read back by the doctor.
-                     "project_mode"]
+                     "project_mode",
+                     # One call to `actions.perform`, allowed or refused (#43): the durable audit
+                     # record, append-only, under its own kind (`observability/audit.py`).
+                     "audit"]
 
 
 class MetricRecord(BaseModel):

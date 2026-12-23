@@ -42,6 +42,8 @@ implemented by none of them.**
 from __future__ import annotations
 
 import asyncio
+import dataclasses
+import functools
 import hashlib
 import inspect
 import logging
@@ -312,6 +314,53 @@ def announce(name: str, outcome: Outcome) -> None:
             log.warning("a listener of action %s raised (%s)", name, str(exc)[:160])
 
 
+def _with_audit_record(call):
+    """Wrap `perform` so every return path leaves one durable audit record (#43).
+
+    The record is built after the row's own Outcome comes back — allowed or refused, early or
+    after the runner — with the transport's correlation id (taken from the request header, the
+    CLI's generated id, or one generated here), inside a context the job's events read. A sink
+    that cannot write is logged and never fails the action.
+
+    OFF THE EVENT LOOP: naming the product reads the registry and the row is a write of a file
+    other processes share, which may wait for its lock. One call's record never makes every other
+    request wait.
+
+    A CALL THAT WAS CUT leaves its record too: a cancellation or an interrupt passes through, and
+    by then the row may have acted. It is recorded as `failed`, reason `raised`."""
+    @functools.wraps(call)
+    async def audited(name: str, /, *, by: Actor, **params: object) -> Outcome:
+        from beeverforge.observability import audit as _audit
+
+        key = (name or "").strip().lower()
+        correlation_id = (_audit.sanitize_correlation_id(getattr(by, "correlation_id", ""))
+                          or _audit.new_correlation_id())
+        actor = (dataclasses.replace(by, correlation_id=correlation_id)
+                 if isinstance(by, Actor) else by)
+
+        def leave(outcome: Outcome) -> None:
+            try:
+                _audit.emit(_audit.make_record(
+                    action=key, by=actor, params=_loggable(key, params, outcome),
+                    ok=outcome.ok, code=outcome.code, correlation_id=correlation_id,
+                    reason="" if outcome.ok else str(outcome.data.get("reason") or "")))
+            except Exception as exc:  # noqa: BLE001 — the action's answer stands whatever it did
+                log.warning("could not build the audit record for %s (%s)", key, str(exc)[:160])
+
+        try:
+            with _audit.correlation_scope(correlation_id):
+                outcome = await call(name, by=actor, **params)
+        except BaseException:
+            # nothing may be awaited while the caller's cancellation passes through
+            leave(refused(FAILED, f"{key} was cut before it answered", reason=RAISED))
+            raise
+        await asyncio.to_thread(leave, outcome)
+        return outcome
+
+    return audited
+
+
+@_with_audit_record
 async def perform(name: str, /, *, by: Actor, **params: object) -> Outcome:
     """Run one action. Always returns an `Outcome`; only what is not an `Exception` passes through.
 

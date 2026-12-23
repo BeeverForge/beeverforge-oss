@@ -21,6 +21,7 @@ disagreed, and an import path is what a reader believes.
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import subprocess
@@ -38,6 +39,33 @@ if TYPE_CHECKING:
 
 RESULT_PREFIX = "BEEVERFORGE_RESULT_JSON:"
 _DONE = {"pr_open", "merged", "done", "awaiting_prod_approval"}
+
+
+def _in_its_correlation(fn):
+    """Run a box program inside the correlation id the worker handed it (#43), so every job event
+    the box writes into its journal carries the id of the action that started the job."""
+    @functools.wraps(fn)
+    def wrapped(cfg, *args, **kwargs):
+        from beeverforge.observability import audit
+
+        correlation = (getattr(cfg, "correlation_id", "")
+                       or os.environ.get("BEEVERFORGE_CORRELATION_ID", ""))
+        with audit.correlation_scope(correlation):
+            return fn(cfg, *args, **kwargs)
+
+    return wrapped
+
+
+def _entered_with_its_correlation(fn):
+    """`main`, whose correlation id is read from the box's environment."""
+    @functools.wraps(fn)
+    def wrapped(*args, **kwargs):
+        from beeverforge.observability import audit
+
+        with audit.correlation_scope(os.environ.get("BEEVERFORGE_CORRELATION_ID", "")):
+            return fn(*args, **kwargs)
+
+    return wrapped
 
 
 def clone_url(cfg: BoxConfig, *, token: str | None) -> str:
@@ -133,6 +161,9 @@ class BoxConfig:
     may_start_over: bool = False
     #: #1324: the job merges in its repository's turn (`activities._the_turn_env`)
     merges_in_turn: bool = False
+    #: THE CORRELATION ID OF THE ACTION OR JOB THAT STARTED THIS BOX RUN (#43), so every job event
+    #: it writes carries it. Empty for a box launched by no action.
+    correlation_id: str = ""
 
 
 def materialize_app_key(env: dict[str, str], *, dest_dir: Path) -> str | None:
@@ -240,6 +271,7 @@ def config_from_env(env: dict[str, str]) -> BoxConfig:
         tried_once=([c for c in env["BEEVERFORGE_TRIED_ONCE"].split(",") if c]
                     if "BEEVERFORGE_TRIED_ONCE" in env else None),
         finished=_finished(env.get("BEEVERFORGE_FINISHED")),
+        correlation_id=env.get("BEEVERFORGE_CORRELATION_ID") or "",
     )
 
 
@@ -385,6 +417,7 @@ def _project_for(cfg: BoxConfig, *, repo_dir: Path | None):
     )
 
 
+@_in_its_correlation
 def run_boxed(cfg: BoxConfig, *, workdir: Path, token: str | None) -> object:
     """Clone, register the project against the clone, and run the job. Returns a
     RunResult. Kept import-light so the pure helpers above stay unit-testable."""
@@ -469,6 +502,7 @@ def _told_the_declared_checks(forge, project):
     return tell_declared_checks(forge, manifest)
 
 
+@_in_its_correlation
 def run_ci_repair(cfg: BoxConfig, *, workdir: Path, token: str | None, human: bool = False):
     """One repair pass on the existing branch, pushed to the same PR. Runs INSIDE the task — it
     has gh + creds + the clone. The durable workflow drives the bounded loop.
@@ -522,6 +556,7 @@ def run_ci_repair(cfg: BoxConfig, *, workdir: Path, token: str | None, human: bo
         **({"main_in": True} if os.environ.get("BEEVERFORGE_MAIN_IN") == "1" else {}))
 
 
+@_in_its_correlation
 def run_after_main(cfg: BoxConfig, *, workdir: Path, token: str | None):
     """A card that waits for the main line, run on today's (`JobRunner.after_main`): the clone and
     the project's commands, and no agent."""
@@ -539,6 +574,7 @@ def run_after_main(cfg: BoxConfig, *, workdir: Path, token: str | None):
                              _decided_from(os.environ.get("BEEVERFORGE_DECIDED_FROM")) or {})
 
 
+@_in_its_correlation
 def run_conflict_pass(cfg: BoxConfig, *, workdir: Path, token: str | None):
     """Put the open pull request's branch on its latest base, INSIDE the task (#1303): one builder
     pass on what conflicts, the gates, the review."""
@@ -562,6 +598,7 @@ def run_conflict_pass(cfg: BoxConfig, *, workdir: Path, token: str | None):
                                     unread=os.environ.get("BEEVERFORGE_UNREAD") == "1")
 
 
+@_in_its_correlation
 def run_review_pass(cfg: BoxConfig, *, workdir: Path, token: str | None):
     """Read the open pull request again and publish a fresh verdict — a person asked (#181).
 
@@ -603,6 +640,7 @@ def _decided_from(raw: str | None) -> dict | None:
     return found if isinstance(found, dict) else None
 
 
+@_in_its_correlation
 def run_promotion(cfg: BoxConfig, phase: str, *, workdir: Path, token: str | None):
     """Run the post-merge promotion INSIDE the task (it has gh + creds + the cloned repo's
     manifest — the worker has none of those). phase=staging observes staging → parks;
@@ -660,6 +698,7 @@ def _what_stopped_it(exc: Exception):
         return stop
 
 
+@_entered_with_its_correlation
 def main() -> int:
     from beeverforge.contracts import JobState, RunResult
 

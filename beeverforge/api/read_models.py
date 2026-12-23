@@ -859,6 +859,34 @@ class ActionsRead(RootModel[list[ActionRow]]):
     """`/api/actions` — the catalogue of what this deployment can be asked to do."""
 
 
+class AuditRecordRow(ReadModel):
+    """One durable audit record of a call to an action (`observability/audit.py`): who asked,
+    through which identity provider and transport, the action and its redacted parameters, the
+    outcome (`ok`, `code`, `reason`), the correlation id, the deployment, the project and its
+    product when there is one, and the time."""
+
+    ts: str | None = None
+    actor_id: str | None = None
+    actor_display: str | None = None
+    actor_label: str | None = None
+    identity_provider: str | None = None
+    via: str | None = None
+    action: str | None = None
+    params: dict[str, Any] | None = None
+    ok: bool | None = None
+    code: str | None = None
+    reason: str | None = None
+    correlation_id: str | None = None
+    deployment: str | None = None
+    project: str | None = None
+    product: str | None = None
+
+
+class AuditRead(RootModel[list[AuditRecordRow]]):
+    """`/api/v1/audit` — audit records by actor, action, project, outcome and period, the same
+    filters and bound as `beeverforge audit`."""
+
+
 # ── the deployment ──────────────────────────────────────────────────────────────────────────────
 
 class ImageRead(ReadModel):

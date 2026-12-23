@@ -1583,7 +1583,7 @@ class DeployWatchWorkflow:
             await workflow.execute_activity(
                 record_outcome,
                 HoldSyncInput(project=inp.project, issue=inp.issue, state=state.value,
-                              note=note[:400]),
+                              note=note[:400], correlation_id=inp.correlation_id),
                 start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY)
         except Exception:  # noqa: BLE001 — never fail a watch over its record
             workflow.logger.warning("%s#%s reached %s and its journal does not say so",
@@ -3868,6 +3868,8 @@ class JobWorkflow:
                 may_start_over=(workflow.patched(_A_CONFLICT_STARTS_OVER)
                                 and not self._started_over),
                 merges_in_turn=workflow.patched(_MERGES_IN_ITS_TURN),
+                # the action that started this job put its audit record's id here (#43)
+                correlation_id=params.correlation_id,
             ),
             # strictly MORE than the agent's own wall, so the wall fires first and the
             # stop arrives as a diagnosis rather than a silent cancel — see timeouts.py
@@ -4462,7 +4464,8 @@ class JobWorkflow:
         call = workflow.execute_activity(
             record_outcome,
             HoldSyncInput(project=params.project, issue=params.issue, state=state,
-                          note=(note or "")[:400], pr_url=pr_url),
+                          note=(note or "")[:400], pr_url=pr_url,
+                          correlation_id=params.correlation_id),
             start_to_close_timeout=timedelta(minutes=2),
             retry_policy=_RETRY,
         )
@@ -5488,6 +5491,7 @@ class JobWorkflow:
                         change=params.change,  # #448 slice 4: the branch of this change
                         may_be_old=self._old_reds < _OLD_REDS_ARE_RUN_AGAIN,
                         main_in=self._main_comes_in(),
+                        correlation_id=params.correlation_id,
                         branch_prefix=params.branch_prefix,
                     ),
                     start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
@@ -6049,6 +6053,7 @@ class JobWorkflow:
                 AfterMainInput(project=params.project, issue=params.issue, pr_url=pr_url,
                                sandbox=params.sandbox, attempt=self._main_runs,
                                change=params.change, branch_prefix=params.branch_prefix,
+                               correlation_id=params.correlation_id,
                                decided={
                                    **self._as_it_was_last_read(result).what_the_policy_reads(),
                                    "waits_for_main": result.waits_for_main.model_dump(),
@@ -6389,6 +6394,7 @@ class JobWorkflow:
                     project=params.project, issue=params.issue, pr_url=pr_url,
                     sandbox=params.sandbox, attempt=self._conflict_runs, change=params.change,
                     branch_prefix=params.branch_prefix, review=params.review, auto=auto,
+                    correlation_id=params.correlation_id,
                     decided_from=result.decision_inputs(),
                     may_start_over=(workflow.patched(_A_CONFLICT_STARTS_OVER)
                                     and not self._started_over),
@@ -6691,6 +6697,7 @@ class JobWorkflow:
                                 change=params.change,
                                 done_again=self._done_again,
                                 branch_prefix=params.branch_prefix,
+                                correlation_id=params.correlation_id,
                                 # what the first decision read, so the merge is asked again (K8)
                                 decided_from=result.decision_inputs() if decides else None),
                 start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
@@ -6750,6 +6757,7 @@ class JobWorkflow:
                         done_again=self._done_again,
                         instruction=("" if threads else
                                      str(gate.get("instruction") or "")[:_ADJUST_CHARS]),
+                        correlation_id=params.correlation_id,
                         source=gate.get("source") or (REVIEW_THREAD if threads else ""), by=who,
                         change=params.change, branch_prefix=params.branch_prefix,
                         main_in=gate.get("source") != THE_BASE_MOVED and self._main_comes_in()),
@@ -7250,6 +7258,7 @@ class JobWorkflow:
                 ReviewPassInput(project=params.project, issue=params.issue, pr_url=pr_url,
                                 sandbox=params.sandbox, attempt=attempt + self._head_reads,
                                 change=params.change, branch_prefix=params.branch_prefix,
+                                correlation_id=params.correlation_id,
                                 decided_from=result.decision_inputs(),
                                 first=first),
                 start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
@@ -7721,6 +7730,7 @@ class JobWorkflow:
                     url=getattr(cfg, "url", "") or "", delivers=delivers,
                     expects=list(getattr(result, "expected_artefacts", None) or []),
                     lead_first=params.lead_is_a_session,
+                    correlation_id=params.correlation_id,
                 ),
                 id=watch_id,
                 # inherit the parent's task queue (beeverforge-jobs in prod) so the same worker
@@ -7779,7 +7789,8 @@ class JobWorkflow:
         try:
             v = await workflow.execute_activity(
                 preflight_check,
-                PreflightInput(project=params.project, issue=params.issue),
+                PreflightInput(project=params.project, issue=params.issue,
+                               correlation_id=params.correlation_id),
                 start_to_close_timeout=timedelta(minutes=20),
                 heartbeat_timeout=timedelta(seconds=120),
                 retry_policy=_ONCE,  # a flaky gate must not delay the job — degrade instead
@@ -7831,7 +7842,8 @@ class JobWorkflow:
             while True:
                 try:
                     split_in = SplitInput(project=params.project, issue=params.issue,
-                                          children=v.children, reasons=v.reasons)
+                                          children=v.children, reasons=v.reasons,
+                                          correlation_id=params.correlation_id)
                     if workflow.patched("split-requires-child-criteria"):
                         split_in.child_criteria_required = v.child_criteria_required
                     note = await workflow.execute_activity(
@@ -7903,7 +7915,8 @@ class JobWorkflow:
         try:
             g = await workflow.execute_activity(
                 gather_context,
-                GatherInput(project=params.project, issue=params.issue, touches=list(v.touches)),
+                GatherInput(project=params.project, issue=params.issue, touches=list(v.touches),
+                            correlation_id=params.correlation_id),
                 # the sum of its parts: a clone, up to `okf_concept_budget` authoring passes, a
                 # publish, and up to QUESTIONS_PER_CARD product-role answers at ~12 minutes each
                 start_to_close_timeout=timedelta(minutes=90),
@@ -9061,6 +9074,7 @@ class JobWorkflow:
         staging = await self._until_its_deploys_end(
             promote_staging,
             PromoteInput(project=params.project, issue=params.issue,
+                         correlation_id=params.correlation_id,
                          **self._promotion_box(
                              params, live=workflow.patched("promotion-box-kind"))),
             start_to_close_timeout=timedelta(minutes=40),  # > the launcher's 30min (R2)
@@ -9196,6 +9210,7 @@ class JobWorkflow:
         released = await self._until_its_deploys_end(
             release_prod,
             ReleaseInput(project=params.project, issue=params.issue, **self._approval,
+                         correlation_id=params.correlation_id,
                          **self._promotion_box(
                              params, live=workflow.patched("promotion-box-kind"))),
             start_to_close_timeout=timedelta(minutes=40),  # > the launcher's 30min (R2)

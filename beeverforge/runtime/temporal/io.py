@@ -195,6 +195,10 @@ class JobParams(BaseModel):
     #: branch its repairs push to. "" is the product's own, which is what a history that predates
     #: the field worked under. Handed to every pass, beside `change`.
     branch_prefix: str = ""
+    #: THE CORRELATION ID OF THE ACTION THAT STARTED THIS JOB (#43): carried into `RunJobInput`
+    #: and the job's events so a record of who asked for what leads to the journal of what it
+    #: started. Empty on a job no action started, and on a history recorded before it.
+    correlation_id: str = ""
 
     def traits(self) -> BoxTraits:
         """What the WORKFLOW may ask about this job's box, with no I/O: the stamped traits, else the
@@ -272,6 +276,10 @@ class RunJobInput(BaseModel):
     #: whether the job waits for its repository's turn to merge (#1324): with more than one lane
     #: the run then opens its pull request and merges nothing. False is every job recorded before.
     merges_in_turn: bool = False
+    #: THE CORRELATION ID OF THE ACTION THAT STARTED THIS JOB (#43), so every event the pass
+    #: writes into the journal carries the id in the action's audit record. Empty on a job no
+    #: action started.
+    correlation_id: str = ""
 
 
 class PreflightInput(BaseModel):
@@ -279,6 +287,8 @@ class PreflightInput(BaseModel):
 
     project: str
     issue: str
+    #: THE CORRELATION ID OF THE ACTION OR JOB THAT ASKED FOR THIS PASS (#43); empty for none.
+    correlation_id: str = ""
 
 
 class PreflightVerdict(BaseModel):
@@ -342,6 +352,8 @@ class GatherInput(BaseModel):
     project: str
     issue: str
     touches: list[str] = []
+    #: THE CORRELATION ID OF THE ACTION OR JOB THAT ASKED FOR THIS GATHER (#43); empty for none.
+    correlation_id: str = ""
 
 
 class GatherVerdict(BaseModel):
@@ -368,6 +380,8 @@ class SplitInput(BaseModel):
     #: refuse a child without its own criteria (#1148). False on an input written before this
     #: field, so a split already in flight is carried out as it was proposed.
     child_criteria_required: bool = False
+    #: THE CORRELATION ID OF THE ACTION OR JOB THAT CAUSED THIS SPLIT (#43); empty for none.
+    correlation_id: str = ""
 
 
 #: What `pr_mergeable_state` answers, in place of `clean`/`unstable`, for a pull request the
@@ -538,6 +552,9 @@ class CiRepairInput(BaseModel):
 
     #: `JobParams.branch_prefix` (#742), the other half of that name
     branch_prefix: str = ""
+    #: THE CORRELATION ID OF THE ACTION THAT STARTED THE JOB (#43): every event this pass writes
+    #: carries it. Empty on a history recorded before this field or a job no action started.
+    correlation_id: str = ""
 
 class MainLookInput(BaseModel):
     """Whether the main line moved since a card that waits for it was last held against it."""
@@ -569,6 +586,8 @@ class AfterMainInput(BaseModel):
     branch_prefix: str = ""
     #: what its merge is decided on (`RunResult.what_the_policy_reads`), and what it waits for
     decided: dict = Field(default_factory=dict)
+    #: as `CiRepairInput.correlation_id` (#43)
+    correlation_id: str = ""
 
 
 class ConflictPassInput(CiRepairInput):
@@ -643,6 +662,9 @@ class AdjustInput(BaseModel):
     main_in: bool = False
     #: `JobParams.branch_prefix` (#742), the other half of that name
     branch_prefix: str = ""
+    #: THE CORRELATION ID OF THE ACTION THAT STARTED THE JOB (#43): every event this pass writes
+    #: carries it. Empty on a history recorded before this field or a job no action started.
+    correlation_id: str = ""
 
 
 class AnswerThreadsInput(BaseModel):
@@ -691,6 +713,9 @@ class ReviewPassInput(BaseModel):
     #: THE COMMIT THE CHANGE WAS FIRST READ AT, when the factory corrected it since and this reading
     #: decides its merge (`orchestrator/read_again.py`). "" on every other reading.
     first: str = ""
+    #: THE CORRELATION ID OF THE ACTION THAT STARTED THE JOB (#43): every event this pass writes
+    #: carries it. Empty on a history recorded before this field or a job no action started.
+    correlation_id: str = ""
 
 
 class ReReviewSaidInput(BaseModel):
@@ -785,6 +810,9 @@ class PromoteInput(BaseModel):
     #: How many minutes the workflow has waited for its deploys, when it looks again for as long as
     #: one still runs (`PromotionRunner.waited`); None from a workflow that looks once.
     waited: int | None = None
+    #: THE CORRELATION ID OF THE ACTION THAT STARTED THE JOB (#43): every event this promotion
+    #: writes carries it. Empty on a history recorded before this field or a job no action started.
+    correlation_id: str = ""
 
 
 class ReleaseInput(BaseModel):
@@ -797,6 +825,8 @@ class ReleaseInput(BaseModel):
     sandbox: str = ""
     #: see `PromoteInput.waited`
     waited: int | None = None
+    #: see `PromoteInput.correlation_id`
+    correlation_id: str = ""
 
 
 class GateSealInput(BaseModel):
@@ -1411,6 +1441,9 @@ class HoldSyncInput(BaseModel):
     #: The card's own branch, for the diagnosis to read the code the pull request holds and not the
     #: main line (#1022). `""` for an input recorded before this field: the base, as before.
     branch: str = ""
+    #: THE CORRELATION ID OF THE ACTION THAT STARTED THE JOB (#43), for the ending line written
+    #: into its journal; empty on a history recorded before this field or a job no action started.
+    correlation_id: str = ""
     #: THE WHOLE CAUSE of a job that failed past its retries (`RunResult.failure`), for the
     #: diagnosis to read after the note, which is the short sentence. `""` for an input recorded
     #: before this field and for every park that has none.
@@ -1531,6 +1564,9 @@ class DeployWatchInput(BaseModel):
     #: go green goes to it before any person, and nobody's channel hears of it. False for every
     #: watch started before this field.
     lead_first: bool = False
+    #: THE CORRELATION ID OF THE ACTION OR JOB THAT STARTED THIS WATCH (#43), for the ending line
+    #: it writes into the card's journal; empty on a watch started before this field.
+    correlation_id: str = ""
 
 
 class RunContentsInput(BaseModel):
