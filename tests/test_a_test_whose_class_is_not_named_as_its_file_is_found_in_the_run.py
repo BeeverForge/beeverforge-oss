@@ -27,6 +27,11 @@ def test_the_only_class_with_the_tests_name_is_the_test():
                     "Ledger.TokenServiceTests.Other") == te.PASSED
 
 
+def test_a_class_published_with_its_namespace_is_a_class():
+    assert _came_to("tests/Unit/SessionTest.php::testRevoke",
+                    "Tests\\Unit\\TokenTests::testRevoke") == te.PASSED
+
+
 def test_the_same_name_in_two_classes_proves_nothing():
     assert _came_to(NAMED, "Ledger.TokenServiceTests.RevokesToken",
                     "Ledger.SessionTests.RevokesToken") == te.AMBIGUOUS

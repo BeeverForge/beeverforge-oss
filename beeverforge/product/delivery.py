@@ -84,7 +84,7 @@ _RECORD_ASKED = re.compile(
 #: cache" — after the tags a title may open with ("[API] ADR for …").
 _TITLE_OPENS_WITH_THE_RECORD = re.compile(
     r"^(?:\W*\[[^\]\n]*\])*\W*ADR\b(?![\s\-]*\d)(?:\s*(?::|—|–)|\s+(?:-\s|(?:proposals?|proposta"
-    r"|for|on|about|para|sobre|de|da|do)\b))",
+    r"|for|about|para|sobre)\b))",
     re.IGNORECASE)
 
 
@@ -92,10 +92,13 @@ def _record_asked(text: str) -> bool:
     return bool(_RECORD_ASKED.search(text))
 
 
-def _title_asks(title: str) -> bool:
-    """Whether a card's TITLE asks for a design record — the one reading of a title."""
+def _delivers_a_record(card) -> bool:
+    """Whether a card's title or objective asks for a design record as its DELIVERY: stricter than
+    `asks_for_a_record`, because a card taken for one is not built as code."""
+    title = str(getattr(card, "title", "") or "")
     return bool(_record_asked(title) or _TITLE_OPENS_WITH_THE_RECORD.search(title)
-                or _TITLE_IS_THE_RECORD.search(title))
+                or _TITLE_NAMES_THE_RECORD.search(title)
+                or _record_asked(str(getattr(card, "objective", "") or "")))
 
 
 #: THE ENDINGS A FILE OF A REPOSITORY CARRIES. A dotted name is a path only when it ends as one of
@@ -181,7 +184,8 @@ def paths_named(card) -> list[str]:
 
 def asks_for_a_record(title: str, *texts: str) -> bool:
     """Whether a card so titled, saying `texts`, asks for a design record as what it delivers."""
-    return _title_asks(title) or any(_record_asked(t) for t in texts)
+    return bool(_record_asked(title) or _TITLE_OPENS_WITH_THE_RECORD.search(title)
+                or _TITLE_IS_THE_RECORD.search(title) or any(_record_asked(t) for t in texts))
 
 
 def _paths(card) -> list[str]:
@@ -244,20 +248,21 @@ def _the_folder_decides(card) -> bool:
         return False
     if said in DELIVERIES:
         return True
-    if asks_for_a_record(str(getattr(card, "title", "") or ""),
-                         str(getattr(card, "objective", "") or "")):
+    if _delivers_a_record(card):
         return True
     return bool(documents_named(card, records_folder(None)[0]))
 
 
 #: A TITLE THAT IS THE RECORD'S OWN: "Design record ADR-0006: a VPN connection is …", "Registro de
-#: design: …". The card's deliverable is named by its title, with no verb of making it. Nothing but
-#: the record's number stands before the colon ("ADR page: …" is about a page), and a bare
-#: "ADR-0012: …" cites one.
+#: design: …". The card's deliverable is named by its title, with no verb of making it.
+_THE_RECORDS_NAME = (r"(?:design\s+record|architecture\s+decision\s+record"
+                     r"|regist(?:o|ro)\s+de\s+(?:design|decis(?:ão|ao)(?:\s+de\s+arquitet?ura)?))\b")
 _TITLE_IS_THE_RECORD = re.compile(
-    r"^\W*(?:(?:design\s+record|architecture\s+decision\s+record"
-    r"|regist(?:o|ro)\s+de\s+(?:design|decis(?:ão|ao)(?:\s+de\s+arquitet?ura)?))\b"
-    r"(?:[\s\-]*(?:ADR[\s\-]*)?\d+)?|ADR\b)\s*(?::|—|–)", re.IGNORECASE)
+    rf"^\W*(?:ADR\b|{_THE_RECORDS_NAME})[^:\n]{{0,40}}(?::|—|–)", re.IGNORECASE)
+#: …with nothing but the record's number before the colon: "Design record page: add a filter" is
+#: about a page, and "ADR-0012: …" cites one.
+_TITLE_NAMES_THE_RECORD = re.compile(
+    rf"^\W*{_THE_RECORDS_NAME}(?:[\s\-]*(?:ADR[\s\-]*)?\d+)?\s*(?::|—|–)", re.IGNORECASE)
 
 
 def records_a_decision(card, *, also: str = "") -> bool:
@@ -308,8 +313,7 @@ def delivery_of(card, *, context: bool, records_dir: str, unread: str = "") -> D
                         why=("" if said == CODE else "the card says it delivers "
                              + ("documents and code" if said == BOTH else "documents")))
     named = documents_named(card, records_dir)
-    asked = asks_for_a_record(str(getattr(card, "title", "") or ""),
-                              str(getattr(card, "objective", "") or ""))
+    asked = _delivers_a_record(card)
     if not (named or asked):
         return Delivery(records_dir=records_dir)
     why = (f"the card names `{named[0]}`, in the product's design records" if named

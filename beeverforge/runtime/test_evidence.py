@@ -62,7 +62,8 @@ AMBIGUOUS = "ambiguous"
 #: test.
 _PUBLISHED_BY_CLASS = frozenset({".cs", ".fs", ".vb", ".java", ".kt", ".kts", ".scala", ".groovy",
                                  ".php", ".swift"})
-_SOURCE_PATH = re.compile(r"[\\/]|\.(?:cs|fs|vb|java|kt|kts|scala|groovy|php|swift)\b")
+#: What says a file and not a class: a `/`, or the file's ending. A `\\` alone separates namespaces.
+_SOURCE_PATH = re.compile(r"/|\.(?:cs|fs|vb|java|kt|kts|scala|groovy|php|swift)\b")
 
 
 @dataclass(frozen=True)
