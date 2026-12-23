@@ -3231,7 +3231,10 @@ class JobRunner:
         settled = self._settled(review_input.ticket, review,
                                 review_input.validations if ran is None else ran)
         self._count_what_a_limit_held(review_input, settled)
-        return settled
+        # WITHHELD HERE, on the raw words, before anything keeps or cuts them: the job's workflow
+        # narrates, records and projects this result, and cannot withhold (it has no environment to
+        # read). After `settle`, which matches the reviewer's words to the card's as written
+        return _review_withheld(settled)
 
     def _count_what_a_limit_held(self, review_input: ReviewInput, settled: ReviewResult) -> None:
         """The criteria this reading left for a person because a limit kept from it the document
