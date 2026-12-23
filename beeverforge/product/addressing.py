@@ -87,6 +87,16 @@ def without_the_roles_address(text: str, project=None) -> str:
 DIRECT, ASKED, MENTION, REPLY = "direct", "asked", "mention", "reply"
 REASONS = (DIRECT, ASKED, MENTION, REPLY)
 
+#: What each rule means, in one sentence a machine-readable contract can publish beside the rule's
+#: name (`api/contract.py`): the text a client reads is the same definition this module decides by.
+RULE_MEANS = {
+    DIRECT: "the conversation is the role and one person alone",
+    ASKED: "the conversation is one the platform opened to ask its speaker something, and the "
+           "speaker may answer in it",
+    MENTION: "the transport detected the role named in the message",
+    REPLY: "the message replies inside a conversation the role takes part in",
+}
+
 
 def why_addressed(*, direct: bool, mentioned: bool, in_reply_to: str,
                   takes_part: bool, asked: bool = False) -> str:
@@ -129,5 +139,6 @@ def can_only_be_kept(*, direct: bool, mentioned: bool, in_reply_to: str, asked: 
                              takes_part=True, asked=asked)
 
 
-__all__ = ["ASKED", "DIRECT", "HANDLES", "MENTION", "REASONS", "REPLY", "can_only_be_kept",
-           "role_names", "why_addressed", "why_it_is_addressed", "without_the_roles_address"]
+__all__ = ["ASKED", "DIRECT", "HANDLES", "MENTION", "REASONS", "REPLY", "RULE_MEANS",
+           "can_only_be_kept", "role_names", "why_addressed", "why_it_is_addressed",
+           "without_the_roles_address"]

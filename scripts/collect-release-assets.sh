@@ -41,6 +41,12 @@ cp docker-compose.yml "$dist/"
 # `default.env.compose.example` 200.
 cp .env.compose.example "$dist/env.compose.example"
 
+# THE RELEASE'S INTEGRATION CONTRACT. An integrator checks itself against the release it pins by
+# reading this file from the release's assets; it is generated, and the workflow's first job checks it
+# before this script runs, so the copy is the checked-in one. Re-running the release replaces this asset
+# by name, never adding a second.
+cp docs/reference/integration-contract.json "$dist/"
+
 # `install.md` joins from Phase 2; copied only when present so this is runnable before that lands.
 for optional in install.sh install.md; do
     if [ -f "$optional" ]; then cp "$optional" "$dist/"; fi

@@ -44,6 +44,32 @@ env:
   ORG: beeverforge
 
 jobs:
+  # ── the integration contract, before anything is published ──────────────────────────────────
+  #
+  # A RELEASE SHIPS THE INTEGRATION CONTRACT ONLY WHEN IT IS WHAT THE CODE GENERATES (#1009). The
+  # file is committed and the suite checks it, but a tag can be cut from a branch that did not run
+  # that test. It is the FIRST job, and the images, the wheel and the release all wait for it: an
+  # image under a released tag is never published again (docs/RELEASING.md), so a check that ran
+  # after them would fail the release and still have spent its number.
+  #
+  # ON A TAG ONLY, AND THE JOB STILL RUNS ON `main`: a job skipped by its own `if` would skip the
+  # images that need it, so the condition is on its steps and a push to `main` passes at once.
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+      - uses: actions/setup-python@v5
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: make install
+        if: startsWith(github.ref, 'refs/tags/v')
+      - name: the integration contract is the one the code generates
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: python -m beeverforge.api.contract --check
+
   # ── the layer the sandbox is built FROM, published because the release itself pulls it ───────
   #
   # THIS JOB EXISTS BECAUSE v0.1.0 FAILED WITHOUT IT (2026-08-31, run 33396474816). The sandbox
@@ -68,6 +94,7 @@ jobs:
   # the other three and the sandbox names it with its registry. It is genuinely a fourth artefact
   # now — ADR-0043's "what would reverse this" clause, fired by a measurement.
   base_image:
+    needs: contract
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -265,6 +292,8 @@ jobs:
   # the state invisible to anybody without admin.
   pypi:
     if: startsWith(github.ref, 'refs/tags/v') && vars.PYPI_TRUSTED_PUBLISHER == 'true'
+    # a published version can never be replaced, so the wheel waits for the check too
+    needs: contract
     runs-on: ubuntu-latest
     environment:
       # NAMED, because a PyPI trusted publisher may be scoped to one — and because a GitHub
@@ -423,6 +452,9 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
+          # A RE-RUN REPLACES EACH ASSET BY ITS NAME and never adds a second (#1009). It is the
+          # action's default, said here so that a change of the default is not ours.
+          overwrite_files: true
           # A RELEASE CANDIDATE IS A PRE-RELEASE, AND NEVER LATEST (docs/RELEASING.md). A tag with a
           # hyphen (`v0.5.0-rc.1`) is a candidate: published so it can be installed by name and
           # verified, and kept out of `releases/latest`, which is what `install.sh` resolves when
