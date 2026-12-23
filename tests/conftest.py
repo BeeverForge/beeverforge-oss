@@ -1491,3 +1491,18 @@ def _the_bench_is_not_the_case(monkeypatch) -> None:
     monkeypatch.setattr(_md, "entry_points", _filtered)
     from beeverforge import plugins as _plugins
     monkeypatch.setattr(_plugins, "_cache", None)
+
+
+#: THE STAND-IN FORGE STARTS EMPTY IN EVERY TEST: some thirty engine tests borrow the one of
+#: `test_the_merge_gate_is_heard_on_every_path`, whose lists live as long as the process. A merge
+#: one of them recorded made the next one's job end as merged, in whatever file shared the worker.
+@pytest.fixture(autouse=True)
+def _the_stand_in_forge_starts_empty() -> None:
+    import sys
+
+    name = "test_the_merge_gate_is_heard_on_every_path"
+    for loaded in (name, f"tests.{name}"):  # two modules when both spellings are imported
+        if bed := sys.modules.get(loaded):
+            for left in ("_REPAIRS", "_CLOSED", "_MERGED", "_HOLD_REPAIR", "_HOLD_READ",
+                         "_UPDATES", "_AT", "_FORCED"):
+                getattr(bed, left).clear()
