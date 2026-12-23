@@ -1725,6 +1725,9 @@ class NewProject(BaseModel):
     repo: str | None = None
     board_owner: str | None = None
     board_number: str | None = None
+    #: `axis.key=value` options for the axes at registration (#213): the same keys the option
+    #: verbs take, so a first registration is one request.
+    options: list[str] | None = None
 
 
 # NO `_AUTH` HERE, AND THAT IS MEASURED. Every read on this panel is gated by `_panel_gate`, which
@@ -1871,7 +1874,7 @@ async def add_project(body: NewProject, request: Request) -> dict:
     outcome = await actions.perform(
         "project_add", by=_actor(request), project=body.name, repo_path=body.repo_path,
         provider=body.provider or "", repo=body.repo or "", board_owner=body.board_owner or "",
-        board_number=body.board_number or "")
+        board_number=body.board_number or "", options=list(body.options or []))
     _forget_box(body.name)
     if not outcome.ok:
         raise HTTPException(status_code=422 if outcome.code == actions.INVALID

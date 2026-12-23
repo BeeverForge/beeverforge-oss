@@ -473,6 +473,15 @@ async def main() -> None:
     # …and an OpenFactory 0.7 `.env`'s names, read under the new ones (#264). `born` carried
     # the container's own environment before the log was set up; this carries the file's.
     former_names.warn(former_names.carry_over())
+    # A REFUSED GATE OVERLAY STOPS THE WORKER BEFORE ANY WORK (ADR-0058 D1). The CLI callback
+    # refuses `beeverforge worker`, but compose and `beeverforge up` start this module directly,
+    # so the same refusal must stop that door too instead of running without the deployment's floor.
+    from beeverforge.observability import logs
+    from beeverforge.policy import gate_overlay
+
+    overlay = gate_overlay.doctor_state()
+    if overlay.status == "refused":
+        raise logs.exiting(log, f"the worker cannot start: {overlay.message}")
     # A PREFIX NO JOB BRANCH CAN HAVE (#742) is said at boot and stops no boot: the jobs already
     # running carry theirs, and each door that starts one refuses with this same sentence
     try:

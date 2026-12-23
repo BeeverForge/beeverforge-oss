@@ -936,6 +936,31 @@ def test_the_door_reads_the_requirement_only_for_a_card_an_ending_recorded_one_f
     assert read == ["67"]
 
 
+def test_a_board_of_held_cards_brings_the_documents_up_once(monkeypatch, tmp_path):
+    from beeverforge.lifecycle import record
+
+    synced: list = []
+    monkeypatch.setenv("BEEVERFORGE_REPO_CACHE", str(tmp_path))
+    monkeypatch.setattr(RepoCache, "_sync",
+                        lambda self, project, *_: synced.append(project) or tmp_path)
+
+    def digest(project, ticket, *, cache=None):
+        (cache or RepoCache()).sync("acme-docs", "url")
+        return "the-text-as-it-ended"
+
+    monkeypatch.setattr(pm, "requirement_digest", digest)
+    histories = {ref: _history_with("the-text-as-it-ended") for ref in ("67", "68", "69")}
+    monkeypatch.setattr(record, "keyed_sink", lambda: object())
+    monkeypatch.setattr(record, "cards", lambda sink, name: histories)
+    project = SimpleNamespace(name="acme-req", language="en")
+    tracker = SimpleNamespace(comments=lambda ref: [])
+
+    found = endings.awaiting_in(project, {ref: card() for ref in histories}, tracker=tracker)
+
+    assert set(found) == set(histories)
+    assert synced == ["acme-docs"], "each card of the board brought the documents up again"
+
+
 def test_an_ending_is_stamped_with_the_requirement_as_the_next_run_would_read_it(monkeypatch):
     monkeypatch.setattr(endings, "requirement_now", lambda project, ticket: "the-text-as-it-ended")
     tracker = SimpleNamespace(get_ticket=lambda ref: card())
