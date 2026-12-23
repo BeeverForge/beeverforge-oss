@@ -82,7 +82,6 @@ The clock is a parameter, so nothing here reads the wall.
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import logging
@@ -97,6 +96,7 @@ from typing import Any
 from beeverforge.adapters.rate_limit import RateLimited, redact
 from beeverforge.contracts import JobState
 from beeverforge.contracts.refs import canonical_ref, split_repo_ref
+from beeverforge.locks import Waited, lock_for
 
 log = logging.getLogger("beeverforge.tracker")
 
@@ -104,6 +104,9 @@ log = logging.getLogger("beeverforge.tracker")
 #: most a minute with its retries; past this the runner is gone, and the entry is dropped rather
 #: than applied a second time.
 CLAIM_EXPIRES = 600.0
+
+#: How long a queue write waits for the file's sidecar lock before working on this copy.
+QUEUE_LOCK_SECONDS = 60.0
 
 #: The kinds of write the queue holds, and what each entry's payload must carry to be applied.
 _PAYLOAD = {"state": ("state",), "comment": ("body",), "assignees": ("logins",),
@@ -205,16 +208,21 @@ class DeferringTracker:
                 finally:
                     self._depth -= 1
                 return
+            lock, current = lock_for(self._path.with_suffix(".lock"),
+                                     key=f"deferred-tracker:{self._path}"), True
             try:
                 self._path.parent.mkdir(parents=True, exist_ok=True)
-                fd = os.open(self._path.with_suffix(".lock"), os.O_CREAT | os.O_RDWR, 0o600)
+                lock.acquire(timeout=QUEUE_LOCK_SECONDS)
             except OSError as exc:
-                log.error("the queue lock for %s could not be taken (%s) — working on this "
-                          "process's copy", self._path, exc)
-                fd = None
+                # HELD THE WHOLE TIME, the file is still read as it is now: this copy, saved over
+                # it unread, would drop what another process queued since
+                current = isinstance(exc, Waited)
+                log.error("the queue lock for %s could not be taken (%s) — working without it on "
+                          "%s", self._path, exc,
+                          "the file as it is now" if current else "this process's copy")
+                lock = None
             try:
-                if fd is not None:
-                    fcntl.flock(fd, fcntl.LOCK_EX)
+                if current:
                     self._reload()
                 self._depth += 1
                 try:
@@ -222,8 +230,8 @@ class DeferringTracker:
                 finally:
                     self._depth -= 1
             finally:
-                if fd is not None:
-                    os.close(fd)  # closing releases the lock
+                if lock is not None:
+                    lock.release()
 
     def _reload(self) -> None:
         loaded = self._load()

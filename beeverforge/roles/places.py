@@ -12,12 +12,12 @@ they ran in, and finds one again only from there.
 
 from __future__ import annotations
 
-import fcntl
 import json
 import logging
 import shutil
 from pathlib import Path
 
+from beeverforge.locks import lock_for
 from beeverforge.paths import journal_stem, product_state_dir
 
 log = logging.getLogger("beeverforge.roles.places")
@@ -27,12 +27,21 @@ log = logging.getLogger("beeverforge.roles.places")
 _KEPT_OF_A_PROPOSAL = ("proposal", "requirement", "agreed_by", "at", "turn")
 
 
+#: How long a writer waits for another's few milliseconds with what a product's conversations share.
+LOCK_SECONDS = 60.0
+
+
 def shelf(project) -> Path:
     """What every conversation of one product shares: the proposals waiting for a yes, whoever gives
     it."""
     from beeverforge.product.key import product_key
 
     return product_state_dir(product_key(project)) / "roles"
+
+
+def proposals_lock(where: Path):
+    """One writer at a time of the proposals kept in `where`, whichever process it is in."""
+    return lock_for(where / "proposals.lock").held(timeout=LOCK_SECONDS)
 
 
 def home(project, conversation: str) -> Path:
@@ -105,8 +114,7 @@ def _forget_proposals(project, conversation: str) -> int:
     if not path.is_file():
         return 0
     path.parent.mkdir(parents=True, exist_ok=True)
-    with (path.parent / "proposals.lock").open("w") as held:
-        fcntl.flock(held, fcntl.LOCK_EX)
+    with proposals_lock(path.parent):
         rows = []
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
             try:

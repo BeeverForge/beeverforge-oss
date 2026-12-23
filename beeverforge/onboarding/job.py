@@ -5,8 +5,9 @@ that started it. The journal keeps what happened; this keeps how it STANDS: one 
 run, rewritten whole as the run goes, so a reader asks one question and does not replay a history.
 
 A RUN THAT DIED SAYS SO TO WHOEVER READS IT. Its process cannot write that it was killed, so a run
-holds a lock for as long as it lives and the kernel lets it go when the process ends
-(`util/filelock.py`): a record that says `running` whose lock is free is of a run that stopped.
+holds a lock for as long as it lives, and a record that says `running` whose lock is free is of a
+run that stopped. The kernel lets the lock go when the process ends; where the deployment's locks
+are `shared` between hosts it goes with its lease, under a minute later (`adapters/lock/`).
 
 TELEMETRY, NEVER THE ONBOARDING'S FAILURE: a record that cannot be written is logged once.
 """
@@ -19,7 +20,8 @@ import logging
 from collections.abc import Iterator
 from pathlib import Path
 
-from beeverforge.util.filelock import FileLock, lock_beside, replace_atomically
+from beeverforge.adapters.lock.base import Lock
+from beeverforge.util.filelock import lock_beside, replace_atomically
 
 log = logging.getLogger("beeverforge.onboarding.job")
 
@@ -71,7 +73,7 @@ class Job:
         """The run's whole life. One that leaves this without an end of its own raised, and the
         record says what before the exception goes on: a defect is a failed run, and anything else
         (Ctrl-C, a process told to end) one that was stopped."""
-        lock: FileLock | None = lock_beside(self.path)
+        lock: Lock | None = lock_beside(self.path)
         try:
             lock.acquire(timeout=0)
         except OSError as exc:  # `Waited` too: nobody else has this run's own lock

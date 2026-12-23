@@ -9,12 +9,12 @@ they wrote."""
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import os
 import secrets
 import time
 
+from beeverforge.locks import lock_for
 from beeverforge.roles import places
 
 WAITS, DONE, DROPPED = "waits", "done", "dropped"
@@ -27,8 +27,7 @@ def _dir(project):
 @contextlib.contextmanager
 def _locked(project):
     _dir(project).mkdir(parents=True, exist_ok=True)
-    with (_dir(project) / ".lock").open("w") as held:
-        fcntl.flock(held, fcntl.LOCK_EX)
+    with lock_for(_dir(project) / ".lock").held(timeout=places.LOCK_SECONDS):
         yield
 
 

@@ -70,7 +70,7 @@ from pathlib import Path
 
 from beeverforge import gitcredential, gitowner, gitpin
 from beeverforge.adapters import gitworktrees
-from beeverforge.util.filelock import FileLock
+from beeverforge.locks import Lock, lock_for
 from beeverforge.util.joined import Joined
 
 #: WARNINGS, NOT `print`. These two lines are the cache degrading, and they used to go to
@@ -163,7 +163,7 @@ def _now() -> float:
 _LOCK_WAIT_SECONDS = 30 * 60
 
 
-def _key_lock(root: Path, key: str) -> FileLock:
+def _key_lock(root: Path, key: str) -> Lock:
     """The lock on one key of one cache root, held by every thread and every PROCESS changing it.
 
     IT WAS A `threading.Lock`, written for "one worker process owns the cache dir" (#656). On one
@@ -174,7 +174,21 @@ def _key_lock(root: Path, key: str) -> FileLock:
     processes, and across the containers that share the volume; the thread lock in front of it
     still queues one process's threads (`util/filelock.py`). Per key, so a product's sources still
     sync at once."""
-    return FileLock(Path(root) / _LOCKS_DIRNAME / f"{key}.lock")
+    path = Path(root) / _LOCKS_DIRNAME / f"{key}.lock"
+    return lock_for(path, key=f"repo-cache:{path}")
+
+
+@contextlib.contextmanager
+def _syncing(root: Path, key: str) -> Iterator[None]:
+    """One sync of one key, holding its lock — and the file the lock is named after made sure of,
+    before the served tree is: that file is how a box knows the checkout it adds a worktree to is
+    this cache's (`adapters/sandbox/worktree.py`), and only the `file` kind makes it by itself."""
+    lock = _key_lock(root, key)
+    with lock.held(timeout=_LOCK_WAIT_SECONDS):
+        known = Path(lock.path)
+        known.parent.mkdir(parents=True, exist_ok=True)
+        known.touch()
+        yield
 
 
 def served_places(root: Path, key: str) -> tuple[Path, Path]:
@@ -183,7 +197,7 @@ def served_places(root: Path, key: str) -> tuple[Path, Path]:
     return Path(root) / key, Path(root) / _BESIDE_DIRNAME / key
 
 
-def served_lock(served: Path) -> FileLock:
+def served_lock(served: Path) -> Lock:
     """The key's lock for a checkout at either of its places."""
     root = served.parent
     return _key_lock(root.parent if root.name == _BESIDE_DIRNAME else root, served.name)
@@ -511,7 +525,7 @@ class RepoCache:
 
     def _synced(self, project: str, clone_url: str, base_branch: str) -> Path | None:
         try:
-            with _key_lock(self.root, project).held(timeout=_LOCK_WAIT_SECONDS):
+            with _syncing(self.root, project):
                 try:
                     return self._sync(project, clone_url, base_branch)
                 finally:
@@ -1008,7 +1022,7 @@ class SparseRepoCache(RepoCache):
         self.failure, self.left_out, self.partial = "", [], False
         public, env = _credential_env(clone_url)
         try:
-            with _key_lock(self.root, project).held(timeout=_LOCK_WAIT_SECONDS):
+            with _syncing(self.root, project):
                 try:
                     served = self.root / project
                     if self._fresh(project, base_branch, served):

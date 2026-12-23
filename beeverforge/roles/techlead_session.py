@@ -16,7 +16,6 @@ OFF UNLESS `tech_lead.mode` IS `session`, where the loop of rules stands down.
 
 from __future__ import annotations
 
-import fcntl
 import json
 import logging
 import os
@@ -27,10 +26,18 @@ from pathlib import Path
 
 from beeverforge.adapters.agent.base import converses
 from beeverforge.contracts.tech_lead import SESSION, mode_of
+from beeverforge.locks import Waited
 from beeverforge.observability.limits import cut
 from beeverforge.roles import places, stop_waiting
 from beeverforge.roles.desk import Desk
-from beeverforge.roles.running import Kept, Role, ask, lay_the_ground, one_turn_at_a_time
+from beeverforge.roles.running import (
+    Kept,
+    Role,
+    ask,
+    lay_the_ground,
+    one_turn_at_a_time,
+    turn_lock,
+)
 from beeverforge.roles.tool import Tool
 from beeverforge.roles.wakes import (
     ANSWERED,
@@ -519,14 +526,16 @@ def _hand_over(project, at_home: Path, stop: Wake, row: Mapping) -> None:
 
 def _busy(at_home: Path) -> bool:
     """Whether a turn of this session is running, here or in another process."""
-    lock = at_home / "turn.lock"
-    if not lock.exists():
+    if not at_home.is_dir():
         return False
-    with lock.open("r") as held:
-        try:
-            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return True
+    turn = turn_lock(at_home)
+    if turn.held_here():    # this thread's own turn: taken again, it would read as free
+        return True
+    try:
+        turn.acquire(timeout=0)
+    except Waited:
+        return True
+    turn.release()
     return False
 
 

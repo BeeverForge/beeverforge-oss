@@ -104,6 +104,9 @@ AXES: tuple[str, ...] = (
     # default) and `mcp` (a resource server speaking MCP, beside the file source), each row in
     # `adapters/document_source/registry.py`.
     "document_source",
+    # ADR-0022: every lock in the core behind one kind → builder seam — `file` (flock, default)
+    # and `shared` (a lease in a directory every host sees), selected by BEEVERFORGE_LOCK.
+    "lock",
 )
 
 #: WHERE THE PLATFORM'S OWN ROWS SHIP, by entry-point name, so a refusal can say which package to

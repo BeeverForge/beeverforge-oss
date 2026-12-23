@@ -384,6 +384,9 @@ PROBES = {
     "document_source": lambda p: __import__("beeverforge.adapters.document_source.registry",
                                             fromlist=["x"]).build_document_source("acme",
                                                                                    project=p),
+    # the lock port: a stranger's lock kind — a store of its own, named `lock.<kind>`.
+    "lock": lambda p: __import__("beeverforge.adapters.lock.registry", fromlist=["x"])
+    .build_lock("probe.lock", key="probe", kind="acme"),
 }
 
 
