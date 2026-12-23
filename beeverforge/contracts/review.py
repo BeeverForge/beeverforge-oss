@@ -33,8 +33,9 @@ class AcceptanceCheck(BaseModel):
     proof: str | None = None
     #: WHO CAN SETTLE IT WHEN IT IS NOT MET, as the review read it: `pass`, one more pass on this
     #: change; `decision`, a person first (the card disagrees with itself or with a record, it would
-    #: widen what was asked, or it needs a protected path). None is a review that did not say,
-    #: and the criterion is then a person's (`review/settles.py`).
+    #: widen what was asked, or it needs a protected path). None is a review that did not say.
+    #: WHO SETTLES IT IS THE PLATFORM'S RULE (`review/settles.py`): this word counts only where what
+    #: the review found names nothing a pass could open.
     settled_by: Literal["pass", "decision"] | None = None
 
     @field_validator("settled_by", mode="before")
@@ -95,6 +96,14 @@ class ReviewResult(BaseModel):
     #: non-zero exit) and its text was not read as a verdict. A rejection that judged nothing, so
     #: every surface that heads or reports a review says so instead of "rejected".
     did_not_complete: bool = False
+    #: THE END OF AN ANSWER THAT COULD NOT BE READ (#818), of a reviewer that ended well: prose,
+    #: cut JSON or nothing, which the summary alone did not say. `""` is an empty answer, None any
+    #: verdict that was read. The job asks once more before it takes the reading as it is
+    #: (`JobRunner._review`), with credentials withheld from what is kept.
+    unreadable: str | None = None
+    #: THE REVIEWER WAS HANDED NO GATE RESULT (#818), so its score is its impression of a diff with
+    #: the evidence taken away. Set by the job (`JobRunner._review`), never by the reviewer.
+    read_without_gates: bool = False
 
     # WHAT THE REVIEW COST. Not decoration: review is ON by default, and it is a whole independent
     # agent pass over the entire diff — frequently the same order of magnitude as writing the code.
@@ -112,6 +121,11 @@ class ReviewResult(BaseModel):
     output_tokens: int | None = None
     model: str | None = None
     harness: str | None = None
+
+
+#: How much of an unreadable answer is kept (`ReviewResult.unreadable`): its end, where a cut JSON
+#: shows where it was cut.
+UNREADABLE_MAX_CHARS = 2000
 
 
 def not_a_verdict(review) -> bool:

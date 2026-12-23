@@ -53,7 +53,9 @@ import logging
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
+from beeverforge.adapters.abilities import BOARD, TRACKER
 from beeverforge.contracts import JobState
+from beeverforge.contracts.in_part import list_of, why_in_part
 
 log = logging.getLogger("beeverforge.board")
 
@@ -297,7 +299,9 @@ class BoardAdapter(Protocol):
 
         IN BOARD ORDER, which the provider decides — this does not re-sort. A caller that needs a
         different order uses `refs.ref_sort_key`; a caller that re-sorted these as plain strings
-        would put `CONT-10` before `CONT-2`."""
+        would put `CONT-10` before `CONT-2`.
+
+        Read to the column's end; one that was not is a `ListInPart` (`contracts/in_part.py`)."""
         ...
 
     def add_item(self, *, issue_url: str) -> None:
@@ -343,7 +347,7 @@ def stage_key(board, column: str) -> str:
     # NO BOARD IS NOT "NO ANSWER". A project can run on tickets alone and still have a caller
     # holding a column name (`ProductModule.correct_card` reads one off the card); the platform's
     # own vocabulary is the honest read there, and it is what that caller had before this seam.
-    if board is not None and callable(getattr(board, "stage_key", None)):
+    if board is not None and callable(BOARD.ask(board, "stage_key")):
         try:
             said = board.stage_key(name)
         except Exception as exc:  # noqa: BLE001 — a board that cannot say is not a traceback
@@ -415,7 +419,7 @@ def stage_column(board, key: str, *, existing: bool = False,
         return ""
     # 1. THE ROW'S MAP — the answer for a move; for a caller that draws, only if the board has it.
     mapped = ""
-    if board is not None and callable(getattr(board, "stage_column", None)):
+    if board is not None and callable(BOARD.ask(board, "stage_column")):
         try:
             said = board.stage_column(wanted)
         except Exception as exc:  # noqa: BLE001 — a board that cannot say is not a traceback
@@ -448,7 +452,7 @@ def stage_column(board, key: str, *, existing: bool = False,
 
 def _column_names(board, key: str) -> list[str] | None:
     """The board's `column_names()`, or None when it has no such verb or could not say."""
-    if board is None or not callable(getattr(board, "column_names", None)):
+    if board is None or not callable(BOARD.ask(board, "column_names")):
         return None
     try:
         return board.column_names()
@@ -465,7 +469,7 @@ def stage_option(board) -> str:
     the rows that take the platform's map and wrong for Jira, whose map is `status_map`. A
     non-empty string is the only thing accepted as a declaration — a mock's attribute is not one,
     and a refusal naming an option the deployment does not have is worse than one naming none."""
-    named = getattr(board, "stage_option", "")
+    named = BOARD.ask(board, "stage_option", "")
     return named.strip() if isinstance(named, str) else ""
 
 
@@ -567,10 +571,10 @@ def intake(tracker, board) -> Intake | None:
     A ROW THAT CANNOT SAY FROM WHAT WAS DECLARED raises `IntakeUnknown`, and the answer is an
     `Intake` with no column, the reason and the declaration that would answer it: held like an
     unread board, and a FAIL in the doctor rather than a pass it did not earn (#543)."""
-    lands = getattr(board, "intake_column", None)
+    lands = BOARD.ask(board, "intake_column")
     if board is None or not callable(lands):
         return None
-    said = getattr(tracker, "intake_state", None)
+    said = TRACKER.ask(tracker, "intake_state")
     try:
         state = said() if callable(said) else ""
         column = lands(state if isinstance(state, str) else "")
@@ -579,7 +583,7 @@ def intake(tracker, board) -> Intake | None:
                       remedy=unknown.remedy, unknown=unknown.reason)
     queue = str(board.pickup_column() or "")
     queued = bool(column) and column.strip().casefold() == queue.strip().casefold()
-    offer = getattr(board, "intake_remedy", None)
+    offer = BOARD.ask(board, "intake_remedy")
     remedy = offer(column) if queued and callable(offer) else ""
     return Intake(column=column, queue=queue, queued=queued,
                   remedy=remedy if isinstance(remedy, str) else "")
@@ -637,10 +641,12 @@ def items_with_labels(board, status: str) -> list[tuple[str, list[str]]]:
     A ROW THAT CANNOT SAY KEEPS TODAY'S QUEUE: its cards are answered with no labels, so a
     `pickup_priority` has nothing to order by and the queue stays in board order — said once per
     read in the log, because a priority that silently does nothing is a setting nobody can trust."""
-    if callable(getattr(board, "items_in_status_with_labels", None)):
-        return [(str(ref), [str(x) for x in (labels or ())])
-                for ref, labels in board.items_in_status_with_labels(status)]
+    if callable(BOARD.ask(board, "items_in_status_with_labels")):
+        found = board.items_in_status_with_labels(status)
+        return list_of([(str(ref), [str(x) for x in (labels or ())]) for ref, labels in found],
+                       why_in_part(found))
     log.info("BEEVERFORGE_BOARD_READS_NO_LABELS %s does not answer its column with labels — the "
              "queue is taken in board order, whatever the project's pickup_priority says",
              type(board).__name__)
-    return [(str(ref), []) for ref in board.items_in_status(status)]
+    found = board.items_in_status(status)
+    return list_of([(str(ref), []) for ref in found], why_in_part(found))

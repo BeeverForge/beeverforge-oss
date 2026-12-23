@@ -48,7 +48,7 @@ PR = "https://github.com/acme/shop/pull/7"
 
 def test_a_row_that_keeps_no_comments_is_answered_by_name_not_with_an_empty_list():
     said = review_comments_of(object(), PR)
-    assert isinstance(said, CommentsNotListed) and "keeps no review comments" in str(said)
+    assert isinstance(said, CommentsNotListed) and "cannot read the review comments" in str(said)
 
 
 def test_a_read_that_failed_is_not_an_empty_listing():
@@ -257,7 +257,7 @@ def _the_pass(monkeypatch, found):
     ran: list[str] = []
     monkeypatch.setattr(acts, "_forge_for", lambda project: forge)
     monkeypatch.setattr(acts, "ProjectRegistry", lambda: SimpleNamespace(get=lambda name: name))
-    monkeypatch.setattr(acts, "_run_ci_repair", lambda inp, run_id=None, ci_log=None: (
+    monkeypatch.setattr(acts, "_run_ci_repair", lambda inp, run_id=None, ci_log=None, given=(): (
         ran.append(ci_log), RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN))[1])
     got = acts._run_adjust(AdjustInput(project="shop", issue="7", pr_url=PR, attempt=2,
                                        source=REVIEW_THREAD, by="ana"))
@@ -290,7 +290,7 @@ def test_a_pass_a_working_tree_held_says_on_the_pull_request_that_it_did_not_run
 
     held = branch_held("beeverforge/7", "/home/rui/review", main=False, locked=False,
                        repo="/home/rui/shop", rebuilt=True)
-    monkeypatch.setattr(acts, "_run_ci_repair", lambda inp, run_id=None, ci_log=None: RunResult(
+    monkeypatch.setattr(acts, "_run_ci_repair", lambda inp, run_id=None, ci_log=None, given=(): RunResult(
         ticket_id=inp.issue, state=JobState.ON_HOLD, note=held, hold_cause="tree",
         merge_refused=True, code_changed=False))
 
@@ -316,7 +316,7 @@ def test_a_pass_held_for_another_reason_does_not_say_it_did_not_run(monkeypatch)
                                   line=9)])
     monkeypatch.setattr(acts, "_forge_for", lambda project: forge)
     monkeypatch.setattr(acts, "ProjectRegistry", lambda: SimpleNamespace(get=lambda name: name))
-    monkeypatch.setattr(acts, "_run_ci_repair", lambda inp, run_id=None, ci_log=None: RunResult(
+    monkeypatch.setattr(acts, "_run_ci_repair", lambda inp, run_id=None, ci_log=None, given=(): RunResult(
         ticket_id=inp.issue, state=JobState.ON_HOLD, note="the agent asked which cart",
         hold_cause="", merge_refused=True, code_changed=False))
 
@@ -341,12 +341,14 @@ def test_nothing_standing_launches_nothing_and_says_so_on_the_pull_request(monke
     assert "Adjust pass 2 did not run" in note and why in note
 
 
-def test_a_persons_own_words_still_take_the_old_road(monkeypatch):
+def test_a_persons_own_words_go_alone_when_no_thread_is_open(monkeypatch):
+    """The forge is read for the open threads since #1271, and with none the words are as typed."""
     from beeverforge.runtime.temporal import activities as acts
 
     ran: list[str] = []
-    monkeypatch.setattr(acts, "_forge_for", lambda project: pytest.fail("the forge was read"))
-    monkeypatch.setattr(acts, "_run_ci_repair", lambda inp, run_id=None, ci_log=None: (
+    monkeypatch.setattr(acts, "_forge_for", lambda project: _Forge([]))
+    monkeypatch.setattr(acts, "ProjectRegistry", lambda: SimpleNamespace(get=lambda name: name))
+    monkeypatch.setattr(acts, "_run_ci_repair", lambda inp, run_id=None, ci_log=None, **_kw: (
         ran.append(ci_log), RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN))[1])
     acts._run_adjust(AdjustInput(project="shop", issue="7", pr_url=PR, instruction=" blue "))
     assert ran == ["blue"]

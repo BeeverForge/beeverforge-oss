@@ -199,7 +199,8 @@ def _thread_reader(project, tracker) -> Callable[[str], object]:
 
 def read(project, *, tracker=None, only: str = "",
          diagnosed: bool = False) -> dict[str, Parked] | None:
-    """`project`'s parked cards by canonical ref — or `None` when the engine could not be read.
+    """`project`'s parked cards by canonical ref — or `None` when the engine could not be read, or
+    when a job among them did not answer (#145).
     `only` narrows it to one card. `diagnosed` reads each parked card's thread for the tech-lead's
     recommendation — ONLY for an engineer in a private conversation (ADR-0052 D10); without it no
     thread is read and every `recommendation` is `""`.
@@ -216,6 +217,7 @@ def read(project, *, tracker=None, only: str = "",
 
 def _read(project, *, tracker, only: str, diagnosed: bool) -> dict[str, Parked] | None:
     from beeverforge.contracts.refs import canonical_ref
+    from beeverforge.runtime.temporal.vocabulary import the_lead_has_it
 
     rows = _jobs()
     if rows is None:
@@ -223,7 +225,18 @@ def _read(project, *, tracker, only: str, diagnosed: bool) -> dict[str, Parked] 
     if only:
         wanted = canonical_ref(only)
         rows = [r for r in rows if canonical_ref(str(r.get("issue") or "")) == wanted]
+    else:
+        # A STOP THE TECH LEAD'S SESSION HAS waits on no person, so no list of theirs holds it; an
+        # act on that one card still finds it
+        rows = [r for r in rows if not the_lead_has_it(r.get("action"))]
     name = str(getattr(project, "name", "") or "")
+    silent = [str(r.get("issue")) for r in rows if r.get("unread") and r.get("project") == name]
+    if silent:
+        # NOT THE OTHERS ALONE: a list without it reads as whole, and every reader takes a card that
+        # is not in it for one that is not parked
+        log.warning("BEEVERFORGE_PARKED_UNREADABLE — %s of %s did not answer, so whether they are "
+                    "parked is not known", ", ".join(silent), name)
+        return None
     return parked_of(rows, name, _thread_reader(project, tracker) if diagnosed else None)
 
 

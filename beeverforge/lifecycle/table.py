@@ -310,6 +310,9 @@ STOPS_AT_A_FAILED_WRITE: frozenset[CardEvent] = frozenset({CardEvent.QUESTION_AS
 #: The fact a move to the backlog carries when a start door turned the card away unchanged
 #: (`runtime/endings.py`): the one move whose comment says why.
 TURNED_AWAY = "turned_away_unchanged"
+#: The fact a card's record carries when its job ended because nobody answered what it stopped on
+#: (ADR-0065, `runtime/unanswered.py`): `{at, why, branch}`. The card waits with the people.
+LEFT_UNANSWERED = "left_unanswered"
 #: …and the fact a move to the backlog carries when a door before the lane found that the factory
 #: cannot do the card yet — a capability the deployment lacks (ready-before-the-lane): the digest
 #: its one comment, to the requester, was written for.
@@ -453,12 +456,16 @@ WRITES_THE_CARD = (Column, Place, Close, Remove, Reopen, Comment)
 #: that the pass is ready to try; for a pull request a person decides, that the change is theirs
 #: to try (#401, `events.ready_to_try`).
 STOPPED_WORK, WILL_NOT_BE_BUILT, BACK_ON_THE_BOARD = "stopped_work", "will_not_be_built", "back"
+#: …and that the work stopped with its pull request left open for a person (#938).
+STOPPED_PR_OPEN = "stopped_pr_open"
 PASS_READY = "pass_ready"
 READY_FOR_YOU = "ready_for_you"
 #: The requester's loop past the pull request (#448 slice 6): the change went in (`merged`), it is
 #: theirs to try at a stage (`staged`), and — to the ROOM — they tried it and say it is right
 #: where their word does not release it (`accepted` at the last gate).
 MERGED_FOR_YOU, STAGED_FOR_YOU, TRIED = "merged_for_you", "staged_for_you", "tried"
+#: A stop nobody answered (ADR-0065): its job ends on a date, and it ended — the card where it was.
+ANSWER_BY, JOB_ENDED = "answer_by", "job_ended"
 
 _GONE = (Comment(), Loops("cancel"), Tell(WILL_NOT_BE_BUILT), Preview("stop"), Forget())
 
@@ -493,9 +500,18 @@ def consequences(event: CardEvent, facts: Mapping[str, object] | None = None) ->
 
 def _row(event: CardEvent, facts: Mapping[str, object]) -> tuple[Effect, ...]:
     """The row of `consequences` for a change made through the platform."""
+    if event is CardEvent.SKIPPED and facts.get("pr_left_open"):
+        # A SKIP WHOSE PULL REQUEST IS STILL OPEN LEAVES IT FOR A PERSON (#938): the card waits
+        # where a pull request a person decides does, instead of in the backlog, where the board
+        # no longer shows that one is open
+        return (Column("pr_open", needs_person=True), Comment(), Tell(STOPPED_PR_OPEN),
+                Preview("stop"), Forget())
     if event in _BACK_TO_THE_BACKLOG:
         # the promise stays open, and the requester is told the card is back in the backlog (D10)
-        return (Column("backlog"), Comment(), Tell(STOPPED_WORK), Preview("stop"), Forget())
+        # — UNLESS a tool's own tidy-up skipped it quietly (J, #1294): that telling is not news,
+        # the one message due right after it (the question `ask_person` sets the card aside for) is
+        told = () if facts.get("quiet") else (Tell(STOPPED_WORK),)
+        return (Column("backlog"), Comment(), *told, Preview("stop"), Forget())
     if event is CardEvent.CLOSED:
         if facts.get("delivered"):
             # FINISHED WORK, closed — by its job, by a person, or on the vendor's own screen: the
@@ -518,12 +534,25 @@ def _row(event: CardEvent, facts: Mapping[str, object]) -> tuple[Effect, ...]:
         # the park's own state (on hold, needs refinement…) is the column; the comment is the
         # caller's note when it has one — the box usually wrote its own as it parked
         said = (Comment(),) if facts.get("note") else ()
-        return (Column(str(facts.get("job_state") or "on_hold")), *said, Forget())
+        # …and a stop nobody answered is told to whoever asked for the card, when it is theirs
+        told = (Tell(str(facts["tell"])),) if facts.get("tell") in (ANSWER_BY, JOB_ENDED) else ()
+        if facts.get("until") and not facts.get("ended"):
+            # only said: the card waits where it already waits
+            return (*said, *told, Forget())
+        if facts.get("lead"):
+            # THE TECH LEAD'S SESSION HAS IT BEFORE ANY PERSON: said on the card, which goes to no
+            # person's column; it does when the session leaves it to one
+            return (*said, Forget())
+        return (Column(str(facts.get("job_state") or "on_hold")), *said, *told, Forget())
     if event is CardEvent.ADJUSTED:
         # EVERY PASS ENDS THE WAY THE FIRST DID (#448): the preview shows the new head, and the
         # person who asked hears that this pass is theirs to try — keyed by the pass, so a second
-        # pass is never folded into the first one's telling
-        return (Comment(), Preview("rebuild"), Tell(PASS_READY), Forget())
+        # pass is never folded into the first one's telling. A PASS THE FACTORY MADE BY ITSELF IS
+        # NOBODY'S TO TRY YET: an automatic review reads it, and the gate tells the person when the
+        # change becomes theirs (seen in rehearsal: "ready for you to try" on a correction a review
+        # was still reading)
+        theirs = () if facts.get("by_the_factory") else (Tell(PASS_READY),)
+        return (Comment(), Preview("rebuild"), *theirs, Forget())
     if event is CardEvent.DELIVERED:
         # the card closes as delivered (`Column("done")` is DONE, which every row now closes on),
         # and THEN the deliveries it completes are announced (#414) — after the close, because the
@@ -689,6 +718,8 @@ def after(event: CardEvent, facts: Mapping[str, object] | None = None) -> State 
     if event in MOVES_NOTHING:
         before = str(facts.get("before") or "")
         return State(before) if before else None
+    if event is CardEvent.SKIPPED and facts.get("pr_left_open"):
+        return State.WAITING_ON_A_PERSON
     if event in _BACK_TO_THE_BACKLOG or event is CardEvent.REOPENED:
         return State.BACKLOG
     if event is CardEvent.CLOSED and facts.get("delivered"):

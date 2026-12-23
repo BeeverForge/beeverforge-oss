@@ -301,6 +301,8 @@ def _moving(model: ProductModel) -> Iterator[_Line]:
                 marks.append("merged — its job is doing its last steps")
             if job.get("wedged"):
                 marks.append("stalled — nothing left can advance it")
+            if job.get("unread"):
+                marks.append("its job did not answer — whether it moves or waits is not known")
             refs.append(_ref(model, member, job.get("issue"))
                         + (f" ({'; '.join(marks)})" if marks else ""))
     if not read:

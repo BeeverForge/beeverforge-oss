@@ -72,7 +72,9 @@ def _held(project, ports) -> dict[str, State | None]:
     try:
         for card, history in record.cards(ports.sink(), ports.name).items():
             latest = history.latest_move
-            if latest is not None:
+            if latest is not None and len(latest.outcomes) < len(latest.effects):
+                held.pop(card, None)        # still being carried out: `converge` ends it
+            elif latest is not None:
                 try:
                     held[card] = State(latest.after) if latest.after else None
                 except ValueError:
@@ -119,6 +121,15 @@ def _change(card: str, was: State | None, ticket, *, can: frozenset[str], ports,
     return None
 
 
+def _still_so(card: str, event: CardEvent, ports) -> bool:
+    """Whether the card itself says so too. THE BOARD MAY HAVE BEEN READ BEFORE THE PLATFORM'S OWN
+    LAST MOVE: a card delivered in between looked opened again by hand, and whoever asked for it
+    was told that it was back."""
+    if event is not CardEvent.REOPENED:
+        return True
+    return str(getattr(ports.tracker.get_ticket(card), "state", "") or "open") == "open"
+
+
 def observe(project, *, ports=None, tickets=None) -> list[str]:
     """Hand the card's door every change the tracker shows that the platform does not hold —
     `by=OBSERVED`. Returns one line per change it handed; never raises (the next round looks
@@ -155,6 +166,8 @@ def observe(project, *, ports=None, tickets=None) -> list[str]:
             if change is None:
                 continue
             event, facts = change
+            if not _still_so(card, event, ports):
+                continue
             moved = transition(project, card, event, by=OBSERVED, ports=ports,
                                facts={**facts, "before": was.value if was else ""})
         except Exception:  # noqa: BLE001 — one card must not stop the round for the rest

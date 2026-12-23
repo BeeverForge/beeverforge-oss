@@ -41,7 +41,7 @@ A ROW THAT HAS NEVER HEARD OF THIS KEEPS WORKING. A forge add-on written against
 answers `{name, bucket, state}` rows and the aggregate. It does not declare `checks_are_typed`, so
 its aggregate is taken as its own statement about what blocks, the kind is `unknown`, and the same
 table applies: a repair needs the log, and without one a person is asked. Nothing is widened on
-the `ForgeAdapter` Protocol — the declaration is an attribute asked with `getattr`, the way #179's
+the `ForgeAdapter` Protocol — the declaration is an attribute asked through `FORGE`, the way #179's
 `item_space` is — and a test double is not a declaration: only a literal `True` counts.
 
 "NOTHING GATES THIS MERGE" WAS STILL TWO FACTS IN ONE WORD. `none` answered both a pull request
@@ -78,6 +78,10 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from beeverforge.adapters.abilities import FORGE
+from beeverforge.contracts.forge_capabilities import can, cannot
+from beeverforge.contracts.forge_capabilities import declared as says_what_it_can_do
+
 log = logging.getLogger("beeverforge.checks")
 
 #: What a check is ABOUT. `code` can be fixed by editing files; `process` is settled by a person on
@@ -101,6 +105,15 @@ NOTHING_RAN, ADVISORY = "none", "advisory"
 
 #: Why a person is asked.
 NO_EVIDENCE = "no-evidence"
+#: …a declared check's findings are of a head the pull request has left: the review of the head a
+#: repair just pushed is still to come, and the watch waits for it (#1206).
+STALE = "stale-findings"
+#: …a declared check ended with a verdict that has no findings ("Inconclusive", "Review
+#: unavailable"): it is re-run once, and then a person is asked (#1206).
+INCONCLUSIVE = "inconclusive"
+#: THE CLAUSE A FORGE SAYS WHEN THE COMMENT IT FOUND NAMES AN OLDER HEAD — written once, here,
+#: because the table tells that cause from every other by it (`_findings_of`).
+OLDER_HEAD = "names an older commit than the pull request's head"
 
 #: THE FIRST LINE OF THE EVIDENCE OF A CHECK THAT DECLARES WHERE ITS FINDINGS LIVE. The platform
 #: writes it, ahead of the findings, so the repair pass is told it is acting on a review's
@@ -134,9 +147,18 @@ class Check(BaseModel):
     url: str = ""
     #: For a check a person settles: what they do, in the vendor's words. "" when the row has none.
     remedy: str = ""
+    #: Which of its results expired when the base moved, with nothing running in its place
+    #: (`<head>..<what it ran on>`); "" for every other check.
+    expired: str = ""
     #: For a check that declared where its findings live and gave none: why, in a clause a person
     #: can act on ("no comment starts with its marker"). "" for every other check.
     cause: str = ""
+    #: The project declared where this check's findings live (#1205): the row says so.
+    declared: bool = False
+    #: A declared check whose status says it ended without a verdict (`checks.<name>.inconclusive`).
+    inconclusive: bool = False
+    #: A declared check whose findings are of an older head than the pull request's.
+    stale: bool = False
 
     @property
     def failing(self) -> bool:
@@ -166,7 +188,17 @@ def from_row(row: object) -> Check | None:
         evidence=str(row.get("evidence") or ""),
         url=str(row.get("url") or ""),
         remedy=str(row.get("remedy") or ""),
+        expired=row["expired"] if isinstance(row.get("expired"), str) else "",
+        declared=row.get("declared") is True,
+        inconclusive=row.get("inconclusive") is True,
     )
+
+
+def verifies(blocking: object, kind: object) -> bool:
+    """Whether a gate of the base verifies the change itself: it stops the merge, and it is not a
+    rule only a person settles. What a read-commit merge requires of a base: without one,
+    nothing on the forge would stand between a commit and its merge."""
+    return blocking is True and kind != PROCESS
 
 
 class CiDecision(BaseModel):
@@ -190,11 +222,26 @@ class CiDecision(BaseModel):
     #: whole answer, not a pull request nobody has looked at yet, and the merge watch does not
     #: wait on it. False on every other forge, and in every history recorded before it existed.
     nothing_expected: bool = False
+    #: The result of a blocking check that expired when the base moved, while nothing runs in its
+    #: place (`Check.expired`): pending for ever unless somebody asks for it again. "" otherwise,
+    #: and in every decision recorded before it.
+    expired: str = ""
+    #: Whether a check that verifies the change stands before this merge (`verifies`). Read by a
+    #: job whose project takes the commit that was read; False in every older decision.
+    verified_on_the_forge: bool = False
     #: The checks a repair is about, typed — name, link and failure log — so a park can say WHICH
     #: check, WHICH step and WHY (#1022). Bounded (`MOST_KEPT`, and each one's evidence to
     #: `MOST_EVIDENCE_CHARS`): `checks` still names every one.
     #: Empty on every decision recorded before it, which then parks with its first line alone.
     failing: list[Check] = Field(default_factory=list)
+    #: THE DECLARED CHECKS THIS DECISION IS ABOUT (#1206): the ones a repair reads its findings
+    #: from, or the ones a person is asked about. Their findings are in the comment the project
+    #: declared, so the tech lead's take on a park about them — the park of a CI repair budget
+    #: spent on those findings included — is never to skip them.
+    declared: list[str] = Field(default_factory=list)
+    #: The head the pull request had when `why` is `stale-findings`, so the watch can tell a head
+    #: that moved from one still waiting for its review. "" otherwise, and in every older history.
+    head: str = ""
     #: THE BLOCKING CHECKS FAILING BESIDE THEM THAT NO REPAIR IS ABOUT: one with no log (a status
     #: another app posted, red beside a failed build) or one a person settles. A park names EACH
     #: failing check, not only the ones a repair could read, so these travel too — their name, link
@@ -263,6 +310,17 @@ def for_the_history(decision: CiDecision) -> CiDecision:
     return decision.model_copy(update={"evidence": kept})
 
 
+def _kept(evidence: str) -> str:
+    """What the history and the park's note keep of one check's evidence: a log keeps the lines
+    that say why, and a review's findings keep their FIRST lines — a review is read from the top,
+    and the cut a log gets would keep only its closing lines (#1206)."""
+    if not carries_findings(evidence):
+        return bounded_evidence(evidence)
+    if len(evidence) <= MOST_EVIDENCE_CHARS:
+        return evidence
+    return evidence[:MOST_EVIDENCE_CHARS].rsplit("\n", 1)[0]
+
+
 def _names(checks: list[Check]) -> str:
     return ", ".join(f"'{c.name}'" for c in checks)
 
@@ -286,7 +344,10 @@ def decide(checks: list[Check]) -> CiDecision:
             verdict = "pending"
         else:
             verdict = "success"
-        return CiDecision(verdict=verdict, advisory=advisory)
+        stands = any(verifies(c.blocking, c.kind) for c in checks)
+        return CiDecision(verdict=verdict, advisory=advisory, verified_on_the_forge=stands,
+                          expired=next(
+            (c.expired for c in required if c.expired), ""))
 
     # WHAT THE FACTORY CAN DO COMES FIRST. With a build and a process check both red, the repair
     # costs the machine's time and the question costs a person's — so the person is asked once,
@@ -300,8 +361,9 @@ def decide(checks: list[Check]) -> CiDecision:
             unrepaired=unrepaired,
             evidence="\n\n".join(dict.fromkeys(c.evidence.strip() for c in fixable)),
             advisory=advisory,
-            failing=[c.model_copy(update={"evidence": bounded_evidence(c.evidence)})
-                     for c in fixable[:MOST_KEPT]])
+            failing=[c.model_copy(update={"evidence": _kept(c.evidence)})
+                     for c in fixable[:MOST_KEPT]],
+            declared=[c.name for c in fixable if c.declared])
 
     process = [c for c in failing if c.kind == PROCESS]
     blind = [c for c in failing if c.kind != PROCESS]
@@ -315,6 +377,11 @@ def decide(checks: list[Check]) -> CiDecision:
     explained = [c for c in blind if c.cause]
     blind = [c for c in blind if not c.cause]
     for c in explained:
+        if c.inconclusive:
+            said.append(f"'{c.name}' ended without a verdict ({c.cause}), so there are no "
+                        f"findings to repair. Read it on the forge"
+                        + (f" ({c.url})" if c.url else "") + " and run it again.")
+            continue
         said.append(f"'{c.name}' is failing and its findings are not readable: {c.cause}. "
                     f"Read it on the forge" + (f" ({c.url})" if c.url else "")
                     + " and fix or re-run what is behind it.")
@@ -326,9 +393,21 @@ def decide(checks: list[Check]) -> CiDecision:
             f"pass could act on — read {'it' if len(blind) == 1 else 'them'} on the forge"
             + (f" ({where})" if where else "") + " and fix or re-run what is behind "
             f"{'it' if len(blind) == 1 else 'them'}.")
+    # WHY, WHEN THE ONLY CHECKS LEFT ARE DECLARED ONES WITH ONE CAUSE (#1206): a verdict with no
+    # findings is re-run, and findings of a head that is gone are waited for. Anything else — a
+    # build with no log beside them, a missing comment — is the old ask.
+    why = NO_EVIDENCE
+    if process:
+        why = PROCESS
+    elif explained and not blind:
+        if all(c.inconclusive for c in explained):
+            why = INCONCLUSIVE
+        elif all(c.stale for c in explained):
+            why = STALE
     return CiDecision(
-        verdict="failure", action=ASK, checks=[c.name for c in failing],
-        why=PROCESS if process else NO_EVIDENCE, note=" ".join(said), advisory=advisory)
+        verdict="failure", action=ASK, checks=[c.name for c in failing], why=why,
+        note=" ".join(said), advisory=advisory,
+        declared=[c.name for c in failing if c.declared])
 
 
 def declares_no_checks(forge: object) -> bool:
@@ -336,14 +415,14 @@ def declares_no_checks(forge: object) -> bool:
     literal `True` and nothing else, as with `checks_are_typed`. The local forge is a directory on
     this machine: its `[]` is the whole answer, the way its `merge_gates` `[]` is "asked, and
     nothing gates a merge here", and not a pull request no check has reported on yet."""
-    return getattr(forge, "checks_never_run", False) is True
+    return FORGE.ask(forge, "checks_never_run", False) is True
 
 
 def declares_typed_checks(forge: object) -> bool:
     """Whether `forge`'s `pr_checks` rows say what each check is. A literal `True` on the row and
     nothing else: a `MagicMock` answers every attribute with a truthy mock, and a test double is
     not a declaration (#179's rule, for the same reason)."""
-    return getattr(forge, "checks_are_typed", False) is True
+    return FORGE.ask(forge, "checks_are_typed", False) is True
 
 
 def read(forge: object, pr: str) -> list[Check]:
@@ -372,9 +451,23 @@ def read(forge: object, pr: str) -> list[Check]:
              and (c.kind == CODE if typed else c.kind != PROCESS)]
     declared = declared_checks(forge)
     ordinary = [c for c in blind if c.name not in declared]
+    if typed and says_what_it_can_do(forge) is not None and not can(forge, "check_findings"):
+        # A STATUS ANOTHER APP POSTED, on a forge that cannot read what it found (#1299): the stop
+        # names what is missing, not only that there is no log
+        for c in checks:
+            if (c.blocking and c.failing and c.kind == UNKNOWN and not c.evidence.strip()
+                    and not c.cause):
+                c.cause = cannot(forge, "check_findings", instead=False)
     for c in blind:
         if c.name in declared:
+            c.declared = True
+            if c.inconclusive:
+                # A VERDICT WITH NO FINDINGS: its comment, if any, requested no change, so none is
+                # read and none is handed to an agent
+                c.cause = "its status says the review did not reach a verdict"
+                continue
             c.evidence, c.cause = _findings_of(forge, pr, c.name)
+            c.stale = OLDER_HEAD in c.cause
     if ordinary:
         logs = str(forge.failed_ci_logs(pr=pr) or "")
         for c in ordinary:
@@ -386,8 +479,15 @@ def declared_checks(forge: object) -> dict:
     """The checks the project declared a place for the findings of, `{name: CheckDecl}`. A dict
     and nothing else counts: a `MagicMock` answers every attribute, and a test double is not a
     declaration."""
-    got = getattr(forge, "declared_checks", None)
+    got = FORGE.ask(forge, "declared_checks")
     return got if isinstance(got, dict) else {}
+
+
+def reads_findings(forge: object) -> bool:
+    """Whether `forge` can read what a failing check reported. Its class is asked too, because a
+    `MagicMock` answers every attribute and a test double can read nothing."""
+    return (callable(getattr(type(forge), "check_findings_why", None))
+            and can(forge, "check_findings"))
 
 
 def tell_declared_checks(forge: Any, manifest: object) -> Any:
@@ -398,7 +498,7 @@ def tell_declared_checks(forge: Any, manifest: object) -> Any:
     ONLY A FORGE THAT CAN READ FINDINGS (`check_findings_why`) IS TOLD, and only when the manifest
     declares one: every other forge, and every project with no `checks:`, is handed back exactly
     as it came, so its decisions are what they were."""
-    if not callable(getattr(type(forge), "check_findings_why", None)):
+    if not reads_findings(forge):
         return forge
     declared = {name: d for name, d in (getattr(manifest, "checks", None) or {}).items()
                 if getattr(d, "findings", "") == "comment"}
@@ -413,7 +513,7 @@ def _findings_of(forge: object, pr: str, name: str) -> tuple[str, str]:
     A forge that cannot read them answers `""` with no cause (Azure DevOps, the local forge), and
     the decision stays an ask. A forge READ THAT FAILS is not "no findings": it is said as what
     it is, so the card names the cause."""
-    reader = getattr(forge, "check_findings_why", None)
+    reader = FORGE.ask(forge, "check_findings_why")
     if not callable(reader):
         return "", ""
     try:

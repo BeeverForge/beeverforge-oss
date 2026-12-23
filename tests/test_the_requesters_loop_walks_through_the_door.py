@@ -88,6 +88,7 @@ from beeverforge.runtime.temporal.io import (
     MergeCheckInput,
     TicketRef,
 )
+from tests.what_the_platform_asked import asked_here
 
 LANG, AGENT, ROOM = "en", "Nina", "acme"
 ASKER, ADMIN = "ana-asked-77", "po-admin-12"
@@ -445,10 +446,16 @@ def _tried(ref: str, pr: str, head: str) -> None:
             heads={pr: head}, pr_urls=(pr,), expires_at=int(time.time()) + 3600))
 
 
+STILL_BROKEN = "still broken: the date column is missing"
+
+
 def _module(project):
     from beeverforge.product.module import ProductModule
 
-    return ProductModule(project, via="panel")
+    pen = ProductModule(project, via="panel")
+    # a complaint that says what is wrong is read by the judge of "did it work?", a model's call
+    pen._judge_acceptance = lambda text, **_k: "did-not-work" if text == STILL_BROKEN else ""
+    return pen
 
 
 def _settled(project, text: str):
@@ -596,9 +603,11 @@ async def test_a_card_walks_the_requesters_whole_loop_through_its_door(
 
         # ── staging "not yet": in their conversation, then the pass it becomes ──
         said = len(told)
-        no = await asyncio.to_thread(_settled, project, "still broken: the date column is missing")
+        asked_here(project, f"release-{ref}", THEIRS)
+        no = await asyncio.to_thread(_settled, project, STILL_BROKEN)
         assert no.not_yet == ref, no
-        assert no.reply == f"{AGENT}: " + voice.engine_said("release_declined", language=LANG)
+        assert no.reply == f"{AGENT}: " + voice.engine_said("release_declined", language=LANG,
+                                                             card=f"#{ref}")
         assert _rows(project, ref)[-1] == ("stage_rejected", "staged", "staged")
         rejected = _history(project, ref).rows[-1]
         assert rejected.by == ASKER and "date column" in rejected.why, rejected
@@ -614,8 +623,15 @@ async def test_a_card_walks_the_requesters_whole_loop_through_its_door(
             criteria=["The export button is on the toolbar", "The file is named after the list",
                       "The export has a date column"])
         assert sent.ok and sent.merged, sent.detail
-        # the row the send-back writes: the run it resumes may already have written its next one
-        assert _rows(project, ref)[rows_before] == ("resumed", "staged", "running")
+        # THE ROWS ARE FOUND BY WHAT THEY ARE, NOT BY INDEX (#505): the send-back records
+        # `resumed` after its act has signalled the job, so the new change's `pr_opened` may land
+        # beside it; wait for the `resumed` row by its event, then assert its place before PR 10.
+        resumed = await _until(
+            lambda: _a(next((r for r in _history(project, ref).rows[rows_before:]
+                             if r.event == "resumed"), None)),
+            what="the resumed row the send-back recorded")
+        assert (resumed.event, resumed.before, resumed.after) == ("resumed", "staged", "running")
+        assert resumed.by == ASKER and resumed.facts.get("gate") == "last"
 
         # ── adjust: a new change of the card, PR 10, ready for them again ──
         await _until(lambda: _a(any(r.event == "pr_opened" and r.facts.get("pr_url") == PR10
@@ -623,8 +639,17 @@ async def test_a_card_walks_the_requesters_whole_loop_through_its_door(
                      what="the new change's pull request")
         await _at_the_merge_gate(h, pr=PR10, left=0)
         assert _BOX[-1] == ("run", 1), _BOX
-        assert _rows(project, ref)[-1] == ("pr_opened", "waiting_on_a_person",
-                                           "waiting_on_a_person")
+        rows = _history(project, ref).rows
+        new_pr = next(r for r in rows
+                      if r.event == "pr_opened" and r.facts.get("pr_url") == PR10)
+        assert new_pr.seq > resumed.seq, "the new change's pull request precedes its resumed row"
+        assert rows[-1] is new_pr, "a row followed the new change's pull request"
+        # THE STAGING PASS IS CHECKED AS THE ADJUST PASSES ARE: the send-back's `resumed` and the
+        # new run's `pr_opened` are the only rows, with nothing unexplained before, between or
+        # after them.
+        assert [r.event for r in rows[rows_before:]] == ["resumed", "pr_opened"], (
+            "an unaccounted row followed the send-back or the new change's pull request")
+        assert (new_pr.before, new_pr.after) == ("waiting_on_a_person", "waiting_on_a_person")
         assert _column(project, ref) == "needs_review"
         assert _new(told, said) == [(THEIRS, _ready(project, ref, title))]
         assert reading.step(_history(project, ref)).now == reading.PREVIEW_READY
@@ -657,7 +682,8 @@ async def test_a_card_walks_the_requesters_whole_loop_through_its_door(
         # ── production: their own "it worked" releases it (`release_by_requester`) ──
         said = len(told)
         worked = await asyncio.to_thread(_settled, project, "it worked")
-        assert worked.reply == f"{AGENT}: " + voice.engine_said("releasing", language=LANG)
+        assert worked.reply == f"{AGENT}: " + voice.engine_said("releasing", language=LANG,
+                                                                 card=f"#{ref}")
         result = await h.result()
 
     assert result.state is JobState.DONE
@@ -1031,7 +1057,7 @@ async def test_an_operators_approval_is_released_through_the_card_s_door(deploym
     from beeverforge.product import events
 
     ref, signals = _parked_at_the_last_gate(deployment, monkeypatch)
-    monkeypatch.setattr(catalog, "_prod_allowlist", lambda project: ["alice"])
+    monkeypatch.setattr(catalog, "_prod_allowlist", lambda project, card: ["alice"])
     monkeypatch.setattr("beeverforge.approvals.verify_approver", lambda *a, **kw: True)
 
     out = await actions.perform("approve_prod", by=actions.SYSTEM, project=ROOM, issue=ref,

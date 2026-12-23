@@ -284,9 +284,9 @@ def _repository(project, repo: str, *, default: bool) -> c.RepositoryReading:
             out.manifest = load_manifest(project)
         else:
             from beeverforge.factory import resolve_repo_path
-            from beeverforge.runtime.card_repo import _runner_view
+            from beeverforge.runtime.card_repo import repository_view
 
-            view, _ = _runner_view(project, f"{repo}#0")
+            view, _ = repository_view(project, repo)
             out.manifest = load_manifest(view, repo_root=resolve_repo_path(view, cache_key=key))
     except Exception as exc:  # noqa: BLE001 — an unread manifest is `unknown`, never a pass
         out.manifest_error = str(exc)

@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from beeverforge import plugins
+from beeverforge.adapters.abilities import TRACKER
 
 # No default. Removing the model default alone would not have removed the GitHub default:
 # these resolvers ended in `or DEFAULT_KIND`, so `kind: ""` still landed on GitHub AFTER the
@@ -88,9 +89,9 @@ def _jira(project, **kw):
     # measured: a Jira project with no `JIRA_API_TOKEN` still built a `JiraTracker` whose token
     # was the minted `ghs_…`, before AND after the sweep.
     #
-    # Jira's API token is static and named by `_VENDOR_DEFAULT_ENV`, so there is nothing a
-    # provider would buy even if it were this vendor's: nothing configured → None → the adapter
-    # fails saying which variable to set, which is an honest error rather than a mystery 401.
+    # Jira's API token is static, named by the project's `token_env` or `_VENDOR_DEFAULT_ENV`, so a
+    # provider would buy nothing even if it were this vendor's: nothing configured → None → the
+    # adapter fails saying which variable to set, an honest error rather than a mystery 401.
     # Jira answers the empty token as an anonymous request (404 on the card, measured
     # 2026-10-19), so the saying is `jira._not_one_account`'s "no API token reached this
     # tracker … Set JIRA_API_TOKEN, or the variable the project's tracker.options.token_env
@@ -99,13 +100,17 @@ def _jira(project, **kw):
     # when `JIRA_API_TOKEN` was unset, so a GitHub token reached Jira and read as "different
     # accounts" (measured on a Jira Cloud site, 2026-10-19); since #101 that resolution stops at
     # the vendor's own variable, so the token that reaches here is Jira's or None.
-    from beeverforge.credentials import axis_refusal, vendor_default
+    #
+    # A CALLER THAT PASSES NOTHING GETS THE SAME RESOLUTION (#843). This read `JIRA_API_TOKEN`
+    # alone, so every reader that builds the row bare (`runtime/card_state._where`,
+    # `runtime/endings.stamp_for`, `lifecycle/started`) read a project that names its own
+    # `token_env` anonymously. The Azure row's client has always read the named variable itself.
+    from beeverforge.credentials import axis_refusal, tracker_token_for
 
     # …AND NOT AFTER A REFUSAL (#822): `JIRA_API_TOKEN` is the step after the project's own
     # reference, and a refused reference ends the resolution, here as in `credentials`.
     refused = "" if kw.get("token") else axis_refusal(project, "tracker")
-    token = kw.get("token") or (None if refused
-                                else vendor_default(getattr(project, "tracker", None)))
+    token = kw.get("token") or (None if refused else tracker_token_for(project))
     return JiraTracker(
         # …and the sentence an anonymous answer gets says the refusal, not "Set JIRA_API_TOKEN",
         # which would send the operator to set a variable that is already set
@@ -161,6 +166,7 @@ def _jira(project, **kw):
 
 def _azure_devops(project, **kw):
     from beeverforge.adapters.azure_devops import coordinates
+    from beeverforge.adapters.forge.registry import repo_of
     from beeverforge.adapters.tracker.azure_devops import AzureBoardsTracker
 
     options = (getattr(project.tracker, "options", None) or {})
@@ -206,6 +212,8 @@ def _azure_devops(project, **kw):
         options=options,
         # for the one note the row writes in its own name — see `AzureBoardsTracker.language`
         language=getattr(project, "language", None),
+        # the repository a bare card belongs to, as the board says it (`board/factory.py`)
+        default_repo=(f"{ado_project}/{repo_of(project)}" if repo_of(project) else ""),
     )
 
 
@@ -238,6 +246,7 @@ def _local(project, **kw):
     names. `tracker.repo` is still written by the doors (four consumers need it non-empty) and is
     still the project's own name, so nothing downstream has to learn a new shape."""
     from beeverforge.adapters.tracker.local import LocalTracker
+    from beeverforge.runtime.card_repo import _is_default_repo
 
     options = (getattr(project.tracker, "options", None) or {})
     return LocalTracker(
@@ -245,7 +254,16 @@ def _local(project, **kw):
         db_path=options.get("board_db") or None,
         token=kw.get("token"),
         token_provider=kw.get("token_provider"),
+        home=(getattr(getattr(project, "forge", None), "repo", "")
+              or getattr(project.tracker, "repo", "") or ""),
+        is_home=lambda repo: _is_default_repo(project, repo),
+        language=getattr(project, "language", None),
     )
+
+
+#: THIS ROW KEEPS EACH CARD'S REPOSITORY (`tracker/base.py::HoldsTheRepository`), said on the
+#: builder so that nobody builds a hosted row to learn that it does not.
+_local.holds_the_repository = True  # type: ignore[attr-defined]
 
 
 #: WHAT AN ACTION MAY WRITE TO THIS ROW'S OPTIONS (#1010), each with its shape: `text`, a `url`
@@ -315,6 +333,13 @@ def settable_options(kind: str) -> dict[str, str]:
 def tracker_kind(project) -> str:
     tracker = getattr(project, "tracker", None)
     return (getattr(tracker, "kind", "") or "").strip().lower()
+
+
+def holds_the_repository(project) -> bool:
+    """Whether the project's tracker keeps the repository of each card beside it
+    (`tracker/base.py::HoldsTheRepository`) — its row's own declaration, read without building
+    it. False for a project with no tracker, and for a kind nobody implements."""
+    return TRACKER.ask(tracker_row(tracker_kind(project)), "holds_the_repository", False) is True
 
 
 def build_tracker(project, *, token=None, token_provider=None):

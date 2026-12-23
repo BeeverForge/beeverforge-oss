@@ -1,19 +1,20 @@
 """GitHubForge — branches, PRs, reviews, merges via the `gh` CLI (v1).
 
-Runs as the bot when a token is provided (GH_TOKEN in the subprocess env); falls
-back to ambient `gh` auth otherwise (dev only).
+Runs as the bot when a token is provided (in the subprocess env, under the name `gh`
+reads for the host: `github_host.gh_env`); falls back to ambient `gh` auth otherwise (dev only).
 """
 
 from __future__ import annotations
 
 import logging
-import os
 import re
 import subprocess
 import time
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from pathlib import Path
 
+from beeverforge.adapters import github_host
 from beeverforge.adapters.forge.base import (
     ADDED,
     CHANGED,
@@ -28,19 +29,23 @@ from beeverforge.adapters.forge.base import (
     ClaimFailed,
     ClaimUnanswered,
     CommentsNotListed,
+    CommitHand,
     ForgeAdapter,
     HeldBy,
     Holder,
+    Published,
     Release,
     ReleasePage,
     Reran,
     ReviewComment,
     ReviewEvent,
+    ThreadActFailed,
     card_of_key,
     claim_key,
     claim_ref,
     closed_work_item,
     error_anchored_excerpt,
+    findings_for_the_head,
     settled,
     stage_path,
 )
@@ -56,6 +61,8 @@ from beeverforge.adapters.github_cli import (
     refused,
 )
 from beeverforge.adapters.rate_limit import rate_limited, redact
+from beeverforge.observability.limits import ci_log_max
+from beeverforge.util.bounded import BoundedDict
 
 log = logging.getLogger("beeverforge.forge.github")
 
@@ -70,7 +77,8 @@ def discover_token() -> str | None:
     commit as them. The generator says so in its remaining-steps list rather than here, because
     this function's job is only to answer whether one exists."""
     try:
-        done = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=15)
+        done = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=15,
+                              env=github_host.gh_env(None))
     except (OSError, subprocess.SubprocessError):
         return None
     return (done.stdout or "").strip() or None if done.returncode == 0 else None
@@ -117,10 +125,11 @@ def _ci_status_from_checks(checks: list[dict], *, required: bool = False) -> str
     return "success"
 
 
-#: A workflow run as GitHub links a check it ran: `https://github.com/<owner>/<repo>/actions/runs/
-#: <run id>/job/<job id>` (recorded 2026-09-24). Another app's check run links to `/<repo>/runs/
-#: <id>`, and a commit status to wherever the app that posted it chose.
-_ACTIONS_RUN = re.compile(r"^https://github\.com/([^/]+/[^/]+)/actions/runs/(\d+)(?:/|$)")
+#: A workflow run as GitHub links a check it ran: `https://<host>/<owner>/<repo>/actions/runs/
+#: <run id>/job/<job id>` (recorded 2026-09-24), read after the host (`github_host.path_here`).
+#: Another app's check run links to `/<repo>/runs/<id>`, and a commit status to wherever the app
+#: that posted it chose.
+_ACTIONS_RUN = re.compile(r"([^/]+/[^/]+)/actions/runs/(\d+)(?:/|$)")
 
 #: GitHub not answering — a 5xx, as `gh api` says it (`HTTP 502: Bad Gateway`, `(HTTP 503)`). A
 #: claim that met one is read back or asked again, never refused (#749).
@@ -137,6 +146,11 @@ _RELEASE_A_CLAIM = (
 #: read is retried blind (measured 2026-10-20 with three red runs: logs of 1 and 2, re-run 1-3).
 _RUNS_READ = 2
 
+#: How a run that came to its end ended, for `runs_on`: one somebody cancelled, or that had nothing
+#: to do, is neither green nor red. Any other word is a failure.
+_HOW_IT_ENDED = {"success": "success", "neutral": "success", "cancelled": "cancelled",
+                 "skipped": "cancelled"}
+
 #: THE LARGEST ARTEFACT WHOSE NAMES ARE READ, in bytes: GitHub serves an artefact only as one zip,
 #: so listing what is in it is downloading it, into memory. A larger one is "could not tell".
 ARTEFACT_BYTES = 20 * 1024 * 1024
@@ -151,6 +165,12 @@ _redact = redact
 # documents spell it differently (`require_code_owner_review` / `require_code_owner_reviews`,
 # `required_review_thread_resolution` / `required_conversation_resolution.enabled`). Both are
 # mapped through these, so a gate set twice is one row — named once, by one name.
+
+def _not_a_gate(name: str, kind: str) -> dict:
+    """How the base takes a merge, not whether this one may land: a base that wants the branch up
+    to date or a queue is not asked to merge a named commit (`merge_policy`)."""
+    return {"name": name, "blocking": False, "kind": kind, "remedy": ""}
+
 
 def _process_gate(name: str, remedy: str) -> dict:
     return {"name": name, "blocking": True, "kind": "process", "remedy": remedy}
@@ -216,6 +236,11 @@ def _ruleset_gates(rules: list) -> list[dict]:
             rows.append(_signed_commits_gate())
         elif kind == "required_status_checks":
             rows += _status_check_gates(params.get("required_status_checks"))
+            if params.get("strict_required_status_checks_policy"):
+                rows.append(_not_a_gate("Branch up to date", "up-to-date"))
+        elif kind == "merge_queue":
+            # no gate: it says how a merge is made, and the merge of a named commit is not one
+            rows.append(_not_a_gate("Merge queue", "queue"))
     return rows
 
 
@@ -240,7 +265,10 @@ def _classic_gates(protection: dict) -> list[dict]:
         rows.append(_process_gate("Locked branch",
                                   "The branch is locked (read-only): a repository administrator "
                                   "must unlock it before anything can merge."))
-    return rows + _status_check_gates(protection.get("required_status_checks"))
+    checks = protection.get("required_status_checks")
+    if isinstance(checks, dict) and checks.get("strict"):
+        rows.append(_not_a_gate("Branch up to date", "up-to-date"))
+    return rows + _status_check_gates(checks)
 
 
 def _named_once(rows: list[dict]) -> list[dict]:
@@ -266,6 +294,46 @@ _RELEASES_QUERY = (
     " releases(first: $first, after: $after, orderBy: {field: CREATED_AT, direction: DESC}) {"
     " pageInfo { hasNextPage endCursor }"
     " nodes { tagName isDraft publishedAt createdAt } } } }")
+
+
+#: WHAT `gh pr checks` ASKS, WITHOUT THE WORKFLOW (#963). Its one query carries
+#: `checkSuite{workflowRun{workflow{name}}}` whatever `--json` names (cli/cli v2.83.2,
+#: `api/query_builder.go`), GitHub refuses that field to an App without Actions: Read, and `gh`
+#: then drops the whole answer. So the rows are asked for here, and only then.
+_CHECKS_QUERY = (
+    "query($owner: String!, $name: String!, $number: Int!, $after: String) {"
+    " repository(owner: $owner, name: $name) { pullRequest(number: $number) {"
+    " commits(last: 1) { nodes { commit { statusCheckRollup {"
+    " contexts(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes {"
+    " __typename"
+    " ... on CheckRun { name status conclusion startedAt detailsUrl checkSuite { id }"
+    " isRequired(pullRequestNumber: $number) }"
+    " ... on StatusContext { context state targetUrl description"
+    " isRequired(pullRequestNumber: $number) }"
+    " } } } } } } } } }")
+
+#: A check's state in `gh`'s five words (`pkg/cmd/pr/checks/aggregate.go`); any other is pending.
+_BUCKETS = {"SUCCESS": "pass", "SKIPPED": "skipping", "NEUTRAL": "skipping", "ERROR": "fail",
+            "FAILURE": "fail", "TIMED_OUT": "fail", "ACTION_REQUIRED": "fail",
+            "CANCELLED": "cancel"}
+
+#: What an App without the permission loses, for the worker's log and the doctor's line.
+_NO_ACTIONS_READ = (
+    "the GitHub App is not granted Actions: Read, so GitHub does not say which checks are this "
+    "repository's own workflows. Checks are still read as green or red, but a red Actions check "
+    "is not repaired from its log: a person is asked instead. Grant Actions in the App's "
+    "Repository permissions and accept it on the installation (docs/setup/github.md)")
+
+#: The pull requests this process already said it about: a poll every two minutes builds a new
+#: adapter each time.
+_SAID_NO_ACTIONS_READ: BoundedDict[str, bool] = BoundedDict(1000)
+
+
+def _say_no_actions_read(pr: str) -> None:
+    if pr in _SAID_NO_ACTIONS_READ:
+        return
+    _SAID_NO_ACTIONS_READ[pr] = True
+    log.warning("BEEVERFORGE_GH_NO_ACTIONS_READ %s: %s", pr, _NO_ACTIONS_READ)
 
 
 def _login_of(comment: dict) -> str:
@@ -296,6 +364,10 @@ class GitHubForge(ForgeAdapter):
     #: nothing: one writer per close.
     closing_keyword = "Closes"
 
+    #: `open_pr` TAKES THE CARD'S NUMBER (#515), for what the closing word above does not give the
+    #: pull request: the milestone of its issue, which GitHub does not copy (#901).
+    links_work_items = True
+
     #: `pr_checks`' ROWS SAY WHAT EACH CHECK IS (#184, `contracts/checks.py`): whether branch
     #: protection requires it, and whether it is one of this repository's own workflows (whose
     #: failing log `failed_ci_logs` can read) or a status some other app posted. The core reads
@@ -309,6 +381,16 @@ class GitHubForge(ForgeAdapter):
 
     #: What this forge is called in a sentence a person or an agent reads (`base.display_name`).
     display_name = "GitHub"
+
+    #: WHAT THIS FORGE CAN DO BEYOND THE PORT (`contracts/forge_capabilities.py`, #1299). The core
+    #: asks for nothing that is not here, and a contract test holds each name.
+    capabilities = frozenset({
+        "merge_gates", "named_check", "check_findings", "rerun_failed", "rerun_check",
+        "review_comments", "answer_threads", "pr_ended_by", "claims", "release_claims",
+        "changed_files", "file_link", "deploy_history", "run_contents", "test_run",
+        "pinned_merge", "change_requests", "releases", "create_repository", "branch_protection",
+        "credential_permissions", "published_releases",
+    })
 
     #: GRAPHQL POINTS ONE DELIVERY PAGE COSTS (#935). GitHub charges a query by the nodes it may
     #: return — each connection's `first` over 100, rounded up, summed — and `_MERGED_QUERY` and
@@ -324,6 +406,9 @@ class GitHubForge(ForgeAdapter):
         #: why the credential store refused the credential this forge was meant to use (#742) —
         #: then it runs nothing on the machine's own login (`github_cli.credential_of`)
         self.refused = refused
+        #: GitHub refused this adapter the workflow of a check (#963): `gh pr checks` is not asked
+        #: again, `_checks_without_the_workflow` is
+        self._no_actions_read = False
 
     @property
     def token(self) -> str | None:
@@ -333,10 +418,7 @@ class GitHubForge(ForgeAdapter):
         return credential_of(self)
 
     def _env(self) -> dict[str, str]:
-        env = dict(os.environ)
-        if self.token:
-            env["GH_TOKEN"] = self.token
-        return env
+        return github_host.gh_env(self.token)
 
     def _env_or_refusal(
             self, args: list[str]) -> dict[str, str] | subprocess.CompletedProcess[str]:
@@ -401,7 +483,7 @@ class GitHubForge(ForgeAdapter):
         # GitHub scheme: the token is the password for the x-access-token user.
         if not self.token:
             return None
-        return f"https://x-access-token:{self.token}@github.com/{self.repo}.git"
+        return f"https://x-access-token:{self.token}@{self._host()}/{self.repo}.git"
 
     def authenticated_url(self, url: str) -> str:
         """`url` with this adapter's token as the x-access-token password — if it is on THIS
@@ -423,10 +505,7 @@ class GitHubForge(ForgeAdapter):
 
     def _host(self) -> str:
         """Which GitHub this adapter is talking to — github.com, or an Enterprise deployment."""
-        import os
-
-        return (os.environ.get("GH_HOST") or os.environ.get("GITHUB_HOST")
-                or "github.com").strip().lower()
+        return github_host.host()
 
     def clone_url(self, repo: str, *, token: str | None) -> str:
         """`https://x-access-token:<token>@<host>/<owner>/<name>.git`, or the plain URL.
@@ -620,7 +699,45 @@ class GitHubForge(ForgeAdapter):
 
     # ---- pull requests -------------------------------------------------------------------------
 
-    def open_pr(self, *, head: str, base: str, title: str, body: str, repo: str = "") -> str:
+    def open_pr(self, *, head: str, base: str, title: str, body: str, repo: str = "",
+                work_items: Sequence[str] = ()) -> str:
+        pr = self._opened(head=head, base=base, title=title, body=body, repo=repo)
+        for item in work_items:
+            self._carry_the_milestone(pr, item, repo=self._repo_or_self(repo))
+        return pr
+
+    def _carry_the_milestone(self, pr: str, item: str, *, repo: str) -> None:
+        """The milestone of issue `item`, put on the pull request opened for it (#901).
+
+        THE PERSON'S CHOICE STANDS: a pull request that already has one keeps it, so a retry, or a
+        later attempt on the same branch, never moves it back. A card with none writes nothing.
+
+        NEVER RAISES, for `_bring_up_to_date`'s reason: the pull request is open. The REST route,
+        by number, because `gh pr edit --milestone` goes by title. Its answer is read back: GitHub
+        DROPS a milestone from a token without push access, and still answers 200."""
+        number = pr.rstrip("/").rsplit("/", 1)[-1]
+        said = ".milestone.number // empty"
+
+        def ask(*args: str) -> str:
+            p = self._gh(["api", *args, "--jq", said])
+            if p.returncode != 0:
+                raise RuntimeError(_redact(p.stderr or "").strip()[-200:] or "gh api failed")
+            return p.stdout.strip()
+
+        try:
+            wanted = ask(f"repos/{repo}/issues/{item}")
+            if not wanted or ask(f"repos/{repo}/issues/{number}"):
+                return
+            got = ask("--method", "PATCH", f"repos/{repo}/issues/{number}",
+                      "-F", f"milestone={wanted}")
+            if got != wanted:
+                raise RuntimeError("GitHub took the request and left the milestone out, as it "
+                                   "does for a token without push access")
+        except (RuntimeError, subprocess.SubprocessError, OSError) as exc:
+            log.warning("BEEVERFORGE_PR_MILESTONE_NOT_SET pr=%s — it does not carry the milestone "
+                        "of its issue %s (%s)", pr, item, str(exc)[:300])
+
+    def _opened(self, *, head: str, base: str, title: str, body: str, repo: str) -> str:
         target = self._repo_or_self(repo)
         # Idempotent (D-16): if an open PR already exists for this branch — a retry,
         # or a re-triggered job — return it instead of opening a second one. Scoped to `target`
@@ -699,16 +816,43 @@ class GitHubForge(ForgeAdapter):
             return
         self._gh(["pr", "edit", pr, "--repo", self.repo, "--add-reviewer", ",".join(reviewers)])
 
-    def merge_pr(self, *, pr: str, repo: str = "") -> None:
+    #: A NAMED HEAD IS NEVER ARMED: `gh pr merge --auto --match-head-commit` forwards
+    #: `expectedHeadOid` to `enablePullRequestAutoMerge`, which GitHub checks when the auto-merge is
+    #: enabled and not when it later fires — a push by somebody with write access leaves it on.
+    #: So GitHub does not claim to arm a named commit; the watch merges the checked head itself.
+    arms_a_named_head = False
+    #: A NAMED COMMIT CAN BE COMPLETED AT ONCE, though (`merge_pr` with `head`), and the watch
+    #: uses that after a clean read to land the exact commit it checked (`_auto_merge`).
+    pins_its_merge_at_once = True
+    #: Seconds waited, ask by ask, for a commit just pushed to show on its pull request.
+    push_shows_seconds = (2, 4)
+
+    def merge_pr(self, *, pr: str, repo: str = "", head: str = "") -> None:
         # --auto arms auto-merge (merges once required checks pass) — but it needs the
         # repo to have auto-merge + branch protection enabled. Where it doesn't, fall
         # back to an immediate squash merge so the autonomy chain isn't broken (A3).
+        # A HEAD THE CALLER CHECKED IS MERGED AT ONCE AND NEVER ARMED: GitHub checks
+        # `--match-head-commit` when a merge is asked, but an auto-merge armed for it stays
+        # armed after a push by somebody with write access and merges that commit instead. A
+        # push takes a moment to show on its pull request, so a refusal while it shows another
+        # commit is asked again, twice.
         target = self._repo_or_self(repo)
-        p = self._gh(["pr", "merge", pr, "--repo", target, "--squash", "--auto"])
-        if p.returncode != 0:
-            p = self._gh(["pr", "merge", pr, "--repo", target, "--squash"])
+        if not head:
+            p = self._gh(["pr", "merge", pr, "--repo", target, "--squash", "--auto"])
+            if p.returncode != 0:
+                p = self._gh(["pr", "merge", pr, "--repo", target, "--squash"])
             if p.returncode != 0:
                 raise self._failure(p, f"gh pr merge failed: {_redact(p.stderr)}")
+            return
+        pinned = ["--match-head-commit", head]
+        for wait in (*self.push_shows_seconds, None):
+            p = self._gh(["pr", "merge", pr, "--repo", target, "--squash", *pinned])
+            if p.returncode == 0:
+                return
+            if wait is None or self.pr_head_sha(pr=pr) == head:
+                break
+            time.sleep(wait)
+        raise self._failure(p, f"gh pr merge failed: {_redact(p.stderr)}")
 
     def force_merge(self, *, pr: str) -> None:
         """Merge NOW, bypassing the up-to-date / required-check gate — the executable option a
@@ -728,6 +872,20 @@ class GitHubForge(ForgeAdapter):
             raise self._failure(p, f"gh pr merge --admin --match-head-commit failed: "
                                    f"{_redact(p.stderr)}")
 
+    def complete_named(self, *, pr: str, head: str) -> None:
+        """Merge `pr` at the commit `head` and at no other (`base.complete_at`): `gh pr merge` with
+        `--match-head-commit`, NO `--auto` (nothing waits armed for a later push) and NO `--admin`.
+        NOT REHEARSED on a live repository. On a branch with a merge queue the same command puts
+        the pull request in the queue, so a base with one is left out (`merge_policy`)."""
+        from beeverforge.adapters.forge.base import TheHeadMoved
+
+        p = self._gh(["pr", "merge", pr, "--repo", self.repo, "--squash",
+                      "--match-head-commit", head])
+        if p.returncode != 0:
+            if "head branch was modified" in (p.stderr or "").lower():
+                raise TheHeadMoved(_redact(p.stderr))
+            raise self._failure(p, f"gh pr merge --match-head-commit failed: {_redact(p.stderr)}")
+
     def close_pr(self, *, pr: str, reason: str = "") -> None:
         """`gh pr close` — closes without merging and LEAVES THE BRANCH. Deliberately no
         `--delete-branch`: the work must survive a discard, so the answer is reversible."""
@@ -737,6 +895,13 @@ class GitHubForge(ForgeAdapter):
         p = self._gh(argv)
         if p.returncode != 0:
             raise self._failure(p, f"gh pr close failed: {_redact(p.stderr)}")
+
+    def repository_of_pr(self, pr: str) -> str:
+        """`owner/name` out of a pull request's address (`base.repository_of_change`)."""
+        import re
+
+        found = re.search(r"://[^/]+/([^/]+/[^/]+)/pull/\d+", str(pr or ""))
+        return found.group(1) if found else ""
 
     def pr_merged(self, *, pr: str) -> bool:
         """Whether the PR (URL or number) has actually been merged — the workflow's
@@ -750,6 +915,25 @@ class GitHubForge(ForgeAdapter):
             return bool(_json.loads(p.stdout or "{}").get("mergedAt"))
         except ValueError as exc:
             raise RuntimeError("gh pr view returned malformed JSON") from exc
+
+    def change_refs(self, *, pr: str):
+        """The branch the pull request is on, the one it goes into, and its head commit, read in
+        one answer (`base.change_refs_of`)."""
+        import json as _json
+
+        from beeverforge.adapters.forge.base import ChangeRefs
+
+        p = self._gh(["pr", "view", pr, "--repo", self._repo_or_self(""),
+                      "--json", "headRefName,baseRefName,headRefOid"])
+        if p.returncode != 0:
+            raise self._failure(p, f"gh pr view failed: {_redact(p.stderr)}")
+        try:
+            data = _json.loads(p.stdout or "{}")
+        except ValueError as exc:
+            raise RuntimeError("gh pr view returned malformed JSON") from exc
+        return ChangeRefs(branch=str(data.get("headRefName") or ""),
+                          base=str(data.get("baseRefName") or ""),
+                          head=str(data.get("headRefOid") or ""))
 
     def pr_status(self, *, pr: str, repo: str = "") -> str:
         """The PR's lifecycle state for the durable merge-watch: "merged" | "closed" | "open".
@@ -782,11 +966,12 @@ class GitHubForge(ForgeAdapter):
         """The login of whoever merged `pr` — or, closed without merging, whoever closed it — or
         `""`: still open, or not readable (#766).
 
-        NOT ON THE PORT, ASKED THROUGH `getattr` like `pr_events`: it only NAMES the person in the
-        note a job leaves when its pull request was merged or closed outside it, and a forge that
-        cannot say leaves the note without a name rather than failing the ending. A pull request
-        has no field for who closed it without merging (`mergedBy` is the merge's): the actor of
-        its last `closed` event is that person, read from the issue's events
+        NOT ON THE PORT, BUT DECLARED, AS `pr_ended_by` (`contracts/forge_capabilities.py`), and
+        asked through `asked`: it only NAMES the person in the note a job leaves when its pull
+        request was merged or closed outside it, and a forge that cannot say leaves the note
+        without a name rather than failing the ending. A pull request has no field for who closed
+        it without merging (`mergedBy` is the merge's): the actor of its last `closed` event is
+        that person, read from the issue's events
         (`repos/<repo>/issues/<n>/events`), the same record the forge's own page shows."""
         import json as _json
 
@@ -818,15 +1003,27 @@ class GitHubForge(ForgeAdapter):
         (required checks pending/failing or a review required), 'dirty' (conflicts — a human
         must resolve), 'unstable'/'has_hooks', or 'unknown'. Best-effort — 'unknown' on error so
         the loop degrades to plain polling rather than crashing."""
+        return self.mergeable_state_at(pr=pr).partition("@")[0]
+
+    def mergeable_state_at(self, *, pr: str) -> str:
+        """`mergeable_state` with the head commit it was read on: `clean@<sha>` or
+        `unstable@<sha>`, asked of GitHub in the same `gh pr view` so the state and the commit
+        the merge is pinned to cannot disagree about a pull request that just moved."""
         import json as _json
 
-        p = self._gh(["pr", "view", pr, "--repo", self.repo, "--json", "mergeStateStatus"])
+        p = self._gh(["pr", "view", pr, "--repo", self.repo,
+                      "--json", "mergeStateStatus,headRefOid"])
         if p.returncode != 0:
             return "unknown"
         try:
-            return (_json.loads(p.stdout or "{}").get("mergeStateStatus") or "unknown").lower()
+            data = _json.loads(p.stdout or "{}") or {}
+            state = (data.get("mergeStateStatus") or "unknown").lower()
+            head = str(data.get("headRefOid") or "")
         except ValueError:
             return "unknown"
+        if state in ("clean", "unstable") and re.fullmatch(r"[0-9a-fA-F]{7,64}", head):
+            return f"{state}@{head}"
+        return state
 
     def _api_read(self, path: str, what: str, expect: type) -> tuple[object, str]:
         """`gh api <path>` as `(document, "")`, or `(None, why)` — why in GitHub's own words
@@ -890,9 +1087,11 @@ class GitHubForge(ForgeAdapter):
         from beeverforge.adapters.forge.base import GatesNotListed
 
         where = f"{self.repo}@{base}"
-        rules, _ = self._api_read(f"repos/{self.repo}/rules/branches/{base}",
-                                  f"list the rules of {where}", list)
+        rules, said = self._api_read(f"repos/{self.repo}/rules/branches/{base}",
+                                     f"list the rules of {where}", list)
         if rules is None:
+            if re.search(r"\b(401|403)\b|bad credentials|not accessible", said, re.I):
+                raise GatesNotListed("the credential may not read the base's rules")
             return None
         rows = _ruleset_gates(rules)
 
@@ -1179,11 +1378,12 @@ class GitHubForge(ForgeAdapter):
     def _repo_of_pr(self, pr: str) -> str:
         """The repository a pull request lives in: the one its URL names, else the configured one
         (C-18). For the ops that are NOT `gh pr …` — which resolves a URL itself — and so would
-        otherwise act on a same-numbered pull request, or the runs, of the DEFAULT repository."""
-        if "github.com/" in pr:
-            tail = pr.split("github.com/", 1)[1].split("/pull", 1)[0]
-            return tail if "/" in tail else self.repo
-        return self.repo
+        otherwise act on a same-numbered pull request, or the runs, of the DEFAULT repository.
+
+        THE HOST IS NOT COMPARED (#163): reading github.com alone sent every pull request of a
+        GitHub Enterprise Server to the default repository, the mistake this method is here for."""
+        named = re.match(r"(?:https?://)?[^/\s]+/([^/]+/[^/]+)/pull/", pr)
+        return named.group(1) if named else self.repo
 
     def update_branch(self, *, pr: str) -> bool:
         """Bring a BEHIND PR branch up to date with its base so auto-merge can proceed (the
@@ -1206,6 +1406,49 @@ class GitHubForge(ForgeAdapter):
         NOT fire when CI next goes green. A no-op if auto-merge wasn't armed."""
         self._gh(["pr", "merge", pr, "--repo", self.repo, "--disable-auto"])
 
+    _ARMING_QUERY = (
+        "query($owner: String!, $name: String!, $number: Int!) { viewer { login }"
+        " repository(owner: $owner, name: $name) { pullRequest(number: $number) {"
+        " state autoMergeRequest { enabledBy { login } } } } }")
+
+    def auto_merge_armed(self, *, pr: str):
+        """Whether `--auto` is armed on `pr`, by whom, and whether it is still open
+        (`base.arming_of`). RAISES when it cannot be read: unread is never "not armed".
+
+        THE PULL REQUEST'S OWN STATE, NEVER AN EXIT CODE: `gh pr merge --disable-auto` exits
+        non-zero both for a pull request nothing armed and for one it could not disarm. Ours is
+        the account that armed it being this credential's own (`viewer`), compared without the
+        `[bot]` suffix one of the two spellings carries."""
+        import json as _json
+
+        from beeverforge.adapters.forge.base import Arming
+
+        owner, _, name = self._repo_of_pr(pr).partition("/")
+        number = pr.rstrip("/").rsplit("/", 1)[-1].lstrip("#")
+        if not (owner and name and number.isdigit()):
+            raise RuntimeError(f"`{pr}` does not name a pull request on GitHub")
+        got = self._gh_read(["api", "graphql", "-f", f"query={self._ARMING_QUERY}",
+                             "-f", f"owner={owner}", "-f", f"name={name}",
+                             "-F", f"number={number}"], "read whether a merge is armed")
+        if got is None or got.returncode != 0:
+            why = _redact((got.stderr if got is not None else "") or "").strip()[-160:]
+            raise RuntimeError(f"GitHub did not say whether a merge is armed on {pr}"
+                               + (f" ({why})" if why else ""))
+        try:
+            data = _json.loads(got.stdout or "")["data"]
+            node = data["repository"]["pullRequest"]
+            state, request = str(node["state"]), node["autoMergeRequest"]
+            me = str((data.get("viewer") or {}).get("login") or "")
+        except (ValueError, KeyError, TypeError) as exc:
+            raise RuntimeError(f"GitHub's answer about {pr} could not be read ({exc})") from exc
+        if not state:
+            raise RuntimeError(f"GitHub's answer about {pr} names no state")
+        by = str(((request or {}).get("enabledBy") or {}).get("login") or "")
+        return Arming(armed=bool(request),
+                      ours=bool(request) and bool(me)
+                      and by.removesuffix("[bot]") == me.removesuffix("[bot]"),
+                      by=by if request else "", is_open=state == "OPEN")
+
     def _checks_json(self, pr: str, fields: str, *, required: bool) -> list[dict]:
         """`gh pr checks --json <fields>` as rows — `[]` when nothing is there, RAISING when the
         answer could not be read. One reader for the aggregate and for the rows, so the two
@@ -1218,6 +1461,8 @@ class GitHubForge(ForgeAdapter):
         # `--required` scopes to the checks that actually GATE the merge, so the CI-repair
         # loop reacts to the same failures `--auto` blocks on — a flaky ADVISORY check (e.g.
         # a non-required e2e) never triggers a spurious repair (ADR-0004).
+        if self._no_actions_read:
+            return self._checks_without_the_workflow(pr, required=required)
         p = self._gh(["pr", "checks", pr, "--repo", self.repo,
                       *(["--required"] if required else []), "--json", fields])
         if not (p.stdout or "").strip():
@@ -1230,12 +1475,79 @@ class GitHubForge(ForgeAdapter):
             stderr = (p.stderr or "").lower()
             if "no checks" in stderr or "no required checks" in stderr:
                 return []
+            if "resource not accessible" in stderr and "workflowrun" in stderr:
+                self._no_actions_read = True
+                _say_no_actions_read(pr)
+                return self._checks_without_the_workflow(pr, required=required)
             raise self._failure(p, f"gh pr checks failed: {_redact(p.stderr)}")
         try:
             checks = _json.loads(p.stdout)
         except ValueError as exc:
             raise RuntimeError("gh pr checks returned malformed JSON") from exc
         return [c for c in checks if isinstance(c, dict)] if isinstance(checks, list) else []
+
+    def _checks_without_the_workflow(self, pr: str, *, required: bool) -> list[dict]:
+        """`_checks_json`'s rows for an App that may not read Actions (#963): every field but
+        `workflow`, which is what GitHub refuses.
+
+        A CHECK RUN AGAIN COUNTS ONCE, its newest run in the suite. `gh` keeps one per name,
+        workflow and event; the workflow is unknown here, so two suites of one name are two rows:
+        they may be two workflows, and a green one must not hide a red one."""
+        import json as _json
+
+        repo = self._repo_of_pr(pr)
+        owner, _, name = repo.partition("/")
+        number = pr.rstrip("/").rsplit("/", 1)[-1]
+        if not (owner and name and number.isdigit()):
+            raise RuntimeError(f"gh pr checks failed: `{pr}` does not name a pull request")
+        nodes: list[dict] = []
+        after = ""
+        while True:
+            p = self._gh(["api", "graphql", "-f", f"query={_CHECKS_QUERY}", "-f", f"owner={owner}",
+                          "-f", f"name={name}", "-F", f"number={number}",
+                          *(["-f", f"after={after}"] if after else [])])
+            if p.returncode != 0:
+                raise self._failure(p, f"the checks could not be read: {_redact(p.stderr)}")
+            try:
+                commits = _json.loads(p.stdout)["data"]["repository"]["pullRequest"]["commits"]
+                rollup = commits["nodes"][0]["commit"]["statusCheckRollup"]
+                if rollup is None:
+                    break  # nothing has reported on this commit
+                nodes += [n for n in rollup["contexts"]["nodes"] if isinstance(n, dict)]
+                page = rollup["contexts"]["pageInfo"]
+                after = str(page["endCursor"] or "") if page["hasNextPage"] else ""
+            except (ValueError, KeyError, TypeError, IndexError) as exc:
+                raise RuntimeError("GitHub answered something that is not the pull request's "
+                                   f"checks ({type(exc).__name__})") from None
+            if not after:
+                break
+        newest: dict[tuple[str, str], dict] = {}
+        for n in nodes:
+            key = (str(n.get("name") or n.get("context") or ""),
+                   str((n.get("checkSuite") or {}).get("id") or ""))
+            if key not in newest or str(n.get("startedAt") or "") > str(
+                    newest[key].get("startedAt") or ""):
+                newest[key] = n
+        rows = []
+        for (check, _suite), n in newest.items():
+            if required and n.get("isRequired") is not True:
+                continue
+            state = str(n.get("state") or (n.get("conclusion") if n.get("status") == "COMPLETED"
+                                           else n.get("status")) or "")
+            rows.append({"name": check, "state": state, "bucket": _BUCKETS.get(state, "pending"),
+                         "link": str(n.get("detailsUrl") or n.get("targetUrl") or ""),
+                         "description": str(n.get("description") or "")})
+        return rows
+
+    def unread_checks(self, checkout: Path) -> str:
+        """`forge/base.py::unread_checks_of`: what this App's missing Actions: Read costs a
+        repository with workflows, or "". A token's scopes do not name this permission, and
+        grants that could not be read are not a missing one."""
+        granted = self.credential_permissions() if any(
+            (checkout / ".github" / "workflows").glob("*.y*ml")) else None
+        if granted is None or not any(g.startswith("checks:") for g in granted):
+            return ""
+        return "" if any(g.startswith("actions:") for g in granted) else _NO_ACTIONS_READ
 
     def pr_ci_status(self, *, pr: str) -> str:
         """The port's word (`forge/base.py`): `failure` | `pending` | `success` over the REQUIRED
@@ -1263,11 +1575,13 @@ class GitHubForge(ForgeAdapter):
         `failed_ci_logs` can read why it is red. A status some other app posted (another CI, a
         CLA or DCO bot) carries none, and whether it is about the code is not something GitHub
         says — so it is `unknown`, and the core repairs it only when there is a log to act on.
+        An App without Actions: Read is not told any check's workflow, so every row is `unknown`
+        there (#963), and the log says once per pull request what that costs.
 
         RAISES WHEN THE ANSWER COULD NOT BE READ, where it used to answer `[]`: an unreadable gate
         is not "no checks" now that a decision is made from these rows. The panel's reader
         already degrades an exception to "no checks shown"."""
-        rows = self._checks_json(pr, "name,bucket,state,link,workflow", required=False)
+        rows = self._checks_json(pr, "name,bucket,state,link,workflow,description", required=False)
         if not rows:
             return []
         required = {r.get("name") for r in self._checks_json(pr, "name", required=True)}
@@ -1278,14 +1592,18 @@ class GitHubForge(ForgeAdapter):
              "url": str(r.get("link") or "")}
             for r in rows
         ]
+        said = {r.get("name"): str(r.get("description") or "").strip().lower() for r in rows}
         for row in out:
-            if row["name"] in self.declared_checks:
+            declared = self.declared_checks.get(row["name"])
+            if declared is not None:
                 # A DECLARED CHECK'S FINDINGS ARE A COMMENT: it is about the code, and its link is
                 # not a run to read a log from or to re-run (`_failing_runs`)
                 row["kind"], row["declared"] = "code", True
+                # …AND ITS STATUS SAYS WHEN THE REVIEW REACHED NO VERDICT (#1206): the project's
+                # own words for it, matched on the status's description
+                words = {str(w).strip().lower() for w in getattr(declared, "inconclusive", [])}
+                row["inconclusive"] = bool(said.get(row["name"])) and said[row["name"]] in words
         return out
-
-    _MARKED_COMMIT = re.compile(r"Commit:\s*`?([0-9a-f]{12,40})", re.IGNORECASE)
 
     def check_findings(self, *, pr: str, name: str) -> str:
         """The body of the newest PR comment that starts with `name`'s declared marker and names
@@ -1295,11 +1613,8 @@ class GitHubForge(ForgeAdapter):
     def check_findings_why(self, *, pr: str, name: str) -> tuple[str, str]:
         """`(findings, "")`, or `("", why there are none)` — for a check the project declared.
 
-        THE COMMENT COUNTS ONLY WHEN IT BELONGS TO THIS HEAD: its body starts with the marker and
-        its `Commit:` line names the pull request's current head, and the project's declared
-        `author` wrote it. A comment naming an older head is a review of code that is gone. The
-        newest such comment by its creation wins: `gh` gives a comment no `updatedAt` (gh 2.102.0),
-        and a review that edits its one comment in place names the head it reviewed last.
+        Which comment counts is `base.findings_for_the_head`'s. `gh` gives a comment no `updatedAt`
+        (gh 2.102.0), so the newest is the newest created.
 
         RAISES `RuntimeError` WHEN GITHUB COULD NOT BE READ: an unreadable forge is not "no
         findings", and the caller names it as what it is."""
@@ -1323,30 +1638,12 @@ class GitHubForge(ForgeAdapter):
         except (ValueError, KeyError, TypeError) as exc:
             raise RuntimeError(f"GitHub answered something that is not the pull request's "
                                f"comments ({type(exc).__name__})") from None
-        marked = [c for c in comments
-                  if isinstance(c, dict) and str(c.get("body") or "").lstrip().startswith(marker)]
-        if not marked:
-            return "", f"no comment on the pull request starts with '{marker}'"
-        # ONLY THE DECLARED AUTHOR'S: anybody can comment, and the findings are a work order
-        strangers = [c for c in marked if not _same_login(_login_of(c), author)]
-        marked = [c for c in marked if _same_login(_login_of(c), author)]
-        if not marked:
-            return "", (f"the comment that starts with '{marker}' was written by "
-                        f"'{_login_of(strangers[-1]) or 'an unknown author'}', not by '{author}', "
-                        f"the author the project declared for it")
-        named_any = False
-        for c in sorted(marked, key=lambda c: str(c.get("createdAt") or ""), reverse=True):
-            body = str(c.get("body") or "")
-            named = [m.lower() for m in self._MARKED_COMMIT.findall(body)]
-            named_any = named_any or bool(named)
-            if head and any(head.lower().startswith(n) for n in named):
-                return _redact(body.strip()), ""
-        if not named_any:
-            return "", (f"the comment that starts with '{marker}' names no commit (`Commit: "
-                        f"<sha>`), so it cannot be told to be about the pull request's head "
-                        f"({head[:12]})")
-        return "", (f"the comment that starts with '{marker}' names an older commit than the "
-                    f"pull request's head ({head[:12]})")
+        text, why = findings_for_the_head(
+            [Published(author=_login_of(c), body=str(c.get("body") or ""),
+                       at=str(c.get("createdAt") or "")) for c in comments if isinstance(c, dict)],
+            marker=marker, author=author, head=head,
+            theirs=lambda c: _same_login(c.author, author))
+        return _redact(text), why
 
     def pr_head_sha(self, *, pr: str) -> str:
         """The SHA of the pull request's HEAD commit (#1200, `forge/base.py::head_sha_of`), or ""
@@ -1418,8 +1715,9 @@ class GitHubForge(ForgeAdapter):
     _COMMENTS_QUERY = (
         "query($owner: String!, $name: String!, $number: Int!) {"
         " repository(owner: $owner, name: $name) { pullRequest(number: $number) {"
-        " reviewThreads(first: 100) { nodes { isResolved path line"
-        " comments(first: 50) { nodes { author { login } body url viewerDidAuthor } } } }"
+        " reviewThreads(first: 100) { nodes { id isResolved path line"
+        " comments(first: 50) { totalCount nodes { author { __typename login } body url"
+        " viewerDidAuthor } } } }"
         " reviews(last: 100) { nodes { author { login } body state url viewerDidAuthor } }"
         " } } }")
 
@@ -1459,13 +1757,18 @@ class GitHubForge(ForgeAdapter):
         for thread in threads:
             if thread.get("isResolved"):
                 continue
-            for c in (thread.get("comments") or {}).get("nodes") or []:
+            said = (thread.get("comments") or {}).get("nodes") or []
+            # a thread longer than what was read may hold a person's words further on (#1273)
+            whole = int((thread.get("comments") or {}).get("totalCount") or 0) <= len(said)
+            for c in said:
                 if c.get("viewerDidAuthor") or not str(c.get("body") or "").strip():
                     continue
                 out.append(ReviewComment(
                     author=str((c.get("author") or {}).get("login") or "someone"),
                     body=str(c["body"]), path=str(thread.get("path") or ""),
-                    line=int(thread.get("line") or 0), url=str(c.get("url") or "")))
+                    line=int(thread.get("line") or 0), url=str(c.get("url") or ""),
+                    thread=str(thread.get("id") or ""),
+                    bot=whole and (c.get("author") or {}).get("__typename") == "Bot"))
         standing: dict[str, dict] = {}
         for r in reviews:  # oldest first: a person's later review replaces their earlier one
             who = str((r.get("author") or {}).get("login") or "")
@@ -1477,6 +1780,76 @@ class GitHubForge(ForgeAdapter):
                 out.append(ReviewComment(author=who, body=str(r["body"]),
                                          url=str(r.get("url") or "")))
         return out
+
+    _THREAD_QUERY = (
+        "query($thread: ID!) { node(id: $thread) { ... on PullRequestReviewThread { isResolved"
+        " pullRequest { number repository { nameWithOwner } }"
+        " comments(last: 100) { nodes { body viewerDidAuthor } } } } }")
+    _REPLY = (
+        "mutation($thread: ID!, $body: String!) { addPullRequestReviewThreadReply("
+        "input: {pullRequestReviewThreadId: $thread, body: $body}) { comment { id } } }")
+    _RESOLVE = (
+        "mutation($thread: ID!) { resolveReviewThread(input: {threadId: $thread})"
+        " { thread { isResolved } } }")
+
+    def reply_to_thread(self, *, pr: str, thread: str, body: str) -> bool:
+        """`forge/base.py::reply_to_thread_of` (#1272). GitHub keeps every reply it is sent, so
+        the thread is read first, and one that already carries this text from this credential is
+        left as it is."""
+        body = marked(body).strip()
+        if not body:
+            raise ThreadActFailed("an empty reply was asked for")
+        found = self._thread(pr, thread)
+        if any(c.get("viewerDidAuthor") is True
+               and str(c.get("body") or "").replace("\r\n", "\n").strip() == body
+               for c in (found.get("comments") or {}).get("nodes") or [] if isinstance(c, dict)):
+            return True
+        said = self._thread_call(self._REPLY, "reply on", thread=thread, body=body)
+        if not ((said.get("addPullRequestReviewThreadReply") or {}).get("comment") or {}).get("id"):
+            raise ThreadActFailed("GitHub did not say the reply was written")
+        return True
+
+    def resolve_thread(self, *, pr: str, thread: str) -> bool:
+        """`forge/base.py::resolve_thread_of` (#1272), done only when GitHub says the thread is
+        resolved."""
+        if self._thread(pr, thread).get("isResolved") is True:
+            return True
+        said = self._thread_call(self._RESOLVE, "resolve", thread=thread)
+        now = (said.get("resolveReviewThread") or {}).get("thread") or {}
+        if now.get("isResolved") is not True:
+            raise ThreadActFailed("GitHub did not say the thread is resolved")
+        return True
+
+    def _thread(self, pr: str, thread: str) -> dict:
+        """The review thread, when it is one of `pr`'s. An id alone names a thread of any pull
+        request this credential reaches, and nothing but this read says whose it is."""
+        found = self._thread_call(self._THREAD_QUERY, "read", thread=thread).get("node")
+        of = (found.get("pullRequest") or {}) if isinstance(found, dict) else {}
+        repo = str((of.get("repository") or {}).get("nameWithOwner") or "")
+        number = pr.rstrip("/").rsplit("/", 1)[-1]
+        if (repo.lower(), str(of.get("number") or "")) != (self._repo_of_pr(pr).lower(), number):
+            raise ThreadActFailed(f"it is not a review thread of {pr}")
+        return found
+
+    def _thread_call(self, query: str, what: str, **fields: str) -> dict:
+        """The `data` of one GraphQL call about a thread, or `ThreadActFailed` with GitHub's
+        reason."""
+        import json as _json
+
+        got = self._gh_read(["api", "graphql", "-f", f"query={query}",
+                             *(a for k, v in fields.items() for a in ("-f", f"{k}={v}"))],
+                            f"{what} a review thread")
+        if got is None or got.returncode != 0:
+            why = _redact((got.stderr if got is not None else "") or "").strip()[-200:]
+            raise ThreadActFailed(f"GitHub did not {what} the thread"
+                                  + (f" ({why})" if why else ""))
+        try:
+            said = _json.loads(got.stdout or "")["data"]
+        except (ValueError, KeyError, TypeError):
+            said = None
+        if not isinstance(said, dict):
+            raise ThreadActFailed("GitHub answered something that is not a review thread")
+        return said
 
     def pr_diff(self, *, pr: str, repo: str = "", max_chars: int = 60000) -> str | None:
         """`gh pr diff` — the changes themselves, or None when the read failed.
@@ -1493,7 +1866,7 @@ class GitHubForge(ForgeAdapter):
             return None
         return _truncated(_redact(got.stdout or ""), max_chars)
 
-    def failed_ci_logs(self, *, pr: str, max_chars: int = 6000) -> str:
+    def failed_ci_logs(self, *, pr: str, max_chars: int = 0) -> str:
         """The failing log of the red REQUIRED checks that are workflow runs of the pull request's
         own repository — read from the run each of them links to, and from nothing else (#184).
 
@@ -1527,7 +1900,20 @@ class GitHubForge(ForgeAdapter):
             text, _why_not = self._failing_log(repo, rid)
             if text:
                 chunks.append(text)
-        return error_anchored_excerpt(_redact("\n".join(chunks)), max_chars)
+        return error_anchored_excerpt(_redact("\n".join(chunks)), max_chars or ci_log_max())
+
+    def failed_steps(self, *, pr: str) -> list[str]:
+        """The failed steps of the runs whose log `failed_ci_logs` reads, by name: the second column
+        of every line `gh run view --log-failed` prints (`job<TAB>step<TAB>text`)."""
+        repo = self._repo_of_pr(pr)
+        names: list[str] = []
+        for rid in self._failing_runs(repo, self.pr_checks(pr=pr))[0]:
+            text, why_not = self._failing_log(repo, rid)
+            if why_not:
+                raise RuntimeError(f"the failing log of run {rid} {why_not}")
+            names += [line.split("\t", 2)[1] for line in text.splitlines()
+                      if line.count("\t") >= 2]
+        return list(dict.fromkeys(names))
 
     def _failing_log(self, repo: str, rid: str) -> tuple[str, str]:
         """`(the failing log of run rid, "")` when it reads, else `("", why not)`: one definition
@@ -1564,7 +1950,7 @@ class GitHubForge(ForgeAdapter):
                 continue
             if row.get("declared"):
                 continue  # its findings are a comment, not this run's log
-            named = _ACTIONS_RUN.match(str(row.get("url") or ""))
+            named = _ACTIONS_RUN.match(github_host.path_here(str(row.get("url") or "")))
             if named and named.group(1).lower() == repo.lower():
                 runs.setdefault(named.group(2), []).append(str(row.get("name") or ""))
         ordered = list(runs.items())
@@ -1576,9 +1962,9 @@ class GitHubForge(ForgeAdapter):
         rerun <id> --failed --repo <the pull request's repository>`, once per run. Answers the
         names of the checks whose run was re-run, and in `left` the red checks whose run was past
         the `_RUNS_READ` whose logs were read, so neither read nor re-run; `[]` when no red
-        required check is a run of this repository (a status, another app's check, a GitHub
-        Enterprise run URL `_ACTIONS_RUN` does not match). A run left past the bound is not a
-        refusal: refusing would launch the agent at once on the logs that named no changed file.
+        required check is a run of this repository (a status, another app's check, a run on
+        another host). A run left past the bound is not a refusal: refusing would launch the agent
+        at once on the logs that named no changed file.
 
         A RUN WHOSE FAILING LOG DOES NOT READ IS NOT RE-RUN. `failed_ci_logs` skips a run whose
         `gh run view --log-failed` fails or comes back empty, so the decision to re-run instead of
@@ -1623,6 +2009,68 @@ class GitHubForge(ForgeAdapter):
                 [f"gh run rerun refused {'; '.join(refusals)}"] if refusals else [])
             raise RerunRefused(f"{'; '.join(said)}{done}")
         return Reran(rerun, left=left)
+
+    def rerun_check(self, *, pr: str, name: str) -> Reran:
+        """Run a declared check again (#1206): the workflow the project declared for it,
+        dispatched with the pull request's number — `gh workflow run <file> --repo <repo> -f
+        <input>=<n>` — or, when none is declared, the workflow run that published its status,
+        re-run whole (`_rerun_the_run_behind`).
+
+        NOT `rerun_failed` (review of #1334): it re-runs the failed jobs of the pull request's own
+        red builds, and `_failing_runs` skips a declared check by design, so it never re-ran the
+        review. Its own docstring said so, and the fallback re-ran nothing.
+
+        RAISES `RerunRefused` in the forge's words when `gh` refuses (an App without `Actions:
+        write`, a workflow without `workflow_dispatch`, a run still in progress)."""
+        from beeverforge.adapters.forge.base import RerunRefused
+
+        declared = self.declared_checks.get(name)
+        workflow = str(getattr(declared, "rerun_workflow", "") or "")
+        if not workflow:
+            return self._rerun_the_run_behind(pr, name)
+        field = str(getattr(declared, "rerun_input", "") or "pr")
+        number = pr.rstrip("/").rsplit("/", 1)[-1]
+        if not number.isdigit():
+            raise RerunRefused(f"{pr} names no pull request number to give '{workflow}'")
+        got = self._gh(["workflow", "run", workflow, "--repo", self._repo_of_pr(pr),
+                        "-f", f"{field}={number}"])
+        if got.returncode != 0:
+            said = _redact(got.stderr or "").strip().removeprefix("gh: ")[-200:]
+            raise RerunRefused(f"gh workflow run {workflow} refused: {said or 'no reason given'}")
+        return Reran([name])
+
+    def _rerun_the_run_behind(self, pr: str, name: str) -> Reran:
+        """Re-run the workflow run the status of `name` links to — `gh run rerun <id> --repo <the
+        pull request's repository>` — WHOLE, not `--failed`: a review that ended "Inconclusive"
+        is a run whose jobs passed and published a red status, so it has no failed job to re-run.
+
+        `[]` WHEN NOTHING CAN RE-RUN IT: the status links to no workflow run of the pull request's
+        repository (another repository's run, or wherever the app that posted it chose), or no row
+        of that name is there. The caller says so, and the person is asked at once.
+
+        A RE-RUN IS THE RUN AGAIN, NOT A PROMISE OF A VERDICT: a workflow that skips a head it
+        already gave a status publishes nothing new, and the watch asks a person when its wait is
+        over. Such a project declares `rerun_workflow`.
+
+        RAISES `RerunRefused` when the checks could not be read, or `gh` refused the re-run."""
+        from beeverforge.adapters.forge.base import RerunRefused
+
+        repo = self._repo_of_pr(pr)
+        try:
+            rows = self.pr_checks(pr=pr)
+        except RuntimeError as exc:
+            raise RerunRefused(f"the checks of this pull request could not be read "
+                               f"({str(exc)[:160]})") from exc
+        link = next((str(r.get("url") or "") for r in rows if r.get("name") == name), "")
+        named = _ACTIONS_RUN.match(github_host.path_here(link))
+        if not named or named.group(1).lower() != repo.lower():
+            return Reran()
+        rid = named.group(2)
+        got = self._gh(["run", "rerun", rid, "--repo", repo])
+        if got.returncode != 0:
+            said = _redact(got.stderr or "").strip().removeprefix("gh: ")[-200:]
+            raise RerunRefused(f"gh run rerun {rid} refused: {said or 'no reason given'}")
+        return Reran([name])
 
     def merge_commit_sha(self, *, pr: str) -> str | None:
         import json as _json
@@ -1692,6 +2140,35 @@ class GitHubForge(ForgeAdapter):
                         "at": r.get("createdAt") or ""})
         return out
 
+    def runs_on(self, *, branch: str, limit: int = 40) -> list[dict] | None:
+        """`RunsAgainForge.runs_on`: the branch's runs, whatever the workflow, without the ones a
+        timer started."""
+        import json as _json
+
+        p = self._gh([
+            "run", "list", "--repo", self.repo, "--branch", branch,
+            "--limit", str(max(1, min(int(limit), 100))), "--json",
+            "databaseId,headSha,status,conclusion,url,createdAt,workflowName,event",
+        ])
+        if p.returncode != 0:
+            raise self._failure(p, f"gh run list failed: {_redact(p.stderr)}")
+        try:
+            rows = _json.loads(p.stdout or "[]")
+        except ValueError as exc:
+            raise RuntimeError("gh run list returned malformed JSON") from exc
+        return [{"id": str(r.get("databaseId") or ""), "sha": r.get("headSha") or "",
+                 "status": ("pending" if (r.get("status") or "").lower() != "completed" else
+                            _HOW_IT_ENDED.get((r.get("conclusion") or "").lower(), "failure")),
+                 "url": r.get("url") or "", "at": r.get("createdAt") or "",
+                 "name": r.get("workflowName") or ""}
+                for r in rows if (r.get("event") or "").lower() != "schedule"]
+
+    def run_again(self, *, run: str) -> None:
+        """`RunsAgainForge.run_again`: `gh run rerun <id> --failed`."""
+        p = self._gh(["run", "rerun", str(run), "--failed", "--repo", self.repo])
+        if p.returncode != 0:
+            raise self._failure(p, f"gh run rerun refused: {_redact(p.stderr)}")
+
     def contains(self, *, sha: str, commit: str) -> bool | None:
         """`DeployHistoryForge.contains`, by the compare API: `sha...commit` reads `ahead` or
         `identical` when `sha` is `commit` or one of its ancestors, `behind` or `diverged` when it
@@ -1732,14 +2209,16 @@ class GitHubForge(ForgeAdapter):
 
     def changed_files(self, *, pr: str) -> list[ChangedFile] | None:
         """`ChangedFilesForge.changed_files`, from the pull request's own list of files, every page
-        of it. A rename is the file under its new name; its old name is not listed apart."""
+        of it. A rename is the file under its new name AND its old name as removed: a protected
+        file moved away (a pipeline into `docs/`) is a change to it, and Azure DevOps lists both."""
         import json as _json
 
         number = re.search(r"(\d+)/?$", str(pr or "").split("?", 1)[0].strip())
         if number is None:
             return None
         got = self._gh(["api", f"repos/{self._repo_of_pr(pr)}/pulls/{number.group(1)}/files",
-                        "--paginate", "--jq", ".[] | [.status, .filename] | @json"])
+                        "--paginate", "--jq",
+                        ".[] | [.status, .filename, .previous_filename] | @json"])
         if got.returncode != 0:
             log.warning("could not read the files of %s (%s)", pr,
                         _redact((got.stderr or "").strip())[:160])
@@ -1748,10 +2227,41 @@ class GitHubForge(ForgeAdapter):
         for line in (got.stdout or "").splitlines():
             if not line.strip():
                 continue
-            status, path = _json.loads(line)
+            status, path, *rest = _json.loads(line)
             out.append(ChangedFile(path=str(path), how={
                 "added": ADDED, "copied": ADDED, "renamed": ADDED, "removed": REMOVED,
             }.get(str(status), CHANGED)))
+            if rest and rest[0] and str(status) == "renamed":
+                out.append(ChangedFile(path=str(rest[0]), how=REMOVED))
+        return out
+
+    def commits(self, *, pr: str) -> list[CommitHand] | None:
+        """`base.commits_of` (#1303, F2): every commit on `pr`, oldest first, each as GitHub's own
+        `pulls/<n>/commits` names it — the MATCHED account for its author and its committer (""
+        when GitHub could not tie one to a verified email), beside the raw `commit.author`/
+        `commit.committer` text anybody with push access sets by hand."""
+        import json as _json
+
+        number = re.search(r"(\d+)/?$", str(pr or "").split("?", 1)[0].strip())
+        if number is None:
+            return None
+        got = self._gh(["api", f"repos/{self._repo_of_pr(pr)}/pulls/{number.group(1)}/commits",
+                        "--paginate", "--jq",
+                        ".[] | [.sha, (.author.login // \"\"), (.committer.login // \"\"), "
+                        ".commit.author.name, .commit.author.email, .commit.committer.name, "
+                        ".commit.committer.email] | @json"])
+        if got.returncode != 0:
+            log.warning("could not list the commits of %s (%s)", pr,
+                        _redact((got.stderr or "").strip())[:160])
+            return None
+        out: list[CommitHand] = []
+        for line in (got.stdout or "").splitlines():
+            if not line.strip():
+                continue
+            sha, al, cl, an, ae, cn, ce = _json.loads(line)
+            out.append(CommitHand(sha=str(sha), author_login=str(al), committer_login=str(cl),
+                                  author_name=str(an), author_email=str(ae),
+                                  committer_name=str(cn), committer_email=str(ce)))
         return out
 
     def file_link(self, *, path: str, commit: str, pr: str) -> str:
@@ -1759,7 +2269,7 @@ class GitHubForge(ForgeAdapter):
         request's own URL names."""
         from urllib.parse import quote
 
-        return (f"https://github.com/{self._repo_of_pr(pr)}/blob/{quote(commit)}/"
+        return (f"https://{self._host()}/{self._repo_of_pr(pr)}/blob/{quote(commit)}/"
                 f"{quote(path.lstrip('/'))}")
 
     def run_artefacts(self, *, run: str) -> list[dict]:
@@ -2203,6 +2713,16 @@ class GitHubForge(ForgeAdapter):
         self._raise_if_limited(p)
         name = p.stdout.strip()
         return name or None
+
+    def tags_at(self, *, sha: str) -> list[str]:
+        """The tags of the commit `sha` (`base.tags_at`), of the repository's first hundred."""
+        import json as _json
+
+        p = self._gh(["api", f"repos/{self.repo}/tags?per_page=100"])
+        if p.returncode != 0:
+            raise self._failure(p, f"the tags could not be listed: {_redact(p.stderr)}")
+        return [str(t.get("name") or "") for t in _json.loads(p.stdout or "[]")
+                if ((t.get("commit") or {}).get("sha") or "") == sha]
 
     def create_tag(self, *, tag: str, ref: str) -> None:
         # Idempotent (D-16): if the tag already exists, a retry is a no-op — never a

@@ -73,6 +73,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from beeverforge import gitpin
+from beeverforge.observability import limits
 from beeverforge.util.bounded import BoundedDict
 
 log = logging.getLogger("beeverforge.product_material")
@@ -735,11 +736,36 @@ def opened_in(material: ProductMaterial | None, run) -> str:
 
 # ── the documents a review is handed (2026-12-13) ─────────────────────────────────────────────
 
-#: The most characters of one document, and of all of them together, a review's prompt carries. Past
-#: the first a document is cut, and says by how much; past the second it is said as not shown, and
-#: no criterion that needs it is passed (`review/documents.py`).
-REVIEW_DOCUMENT_MAX = 12_000
-REVIEW_DOCUMENTS_MAX = 60_000
+#: The most characters of one document, and of all of them together, a review's prompt carries.
+#: DOCUMENTS THAT FIT TOGETHER ARE SHOWN WHOLE, however long one of them is. Only when they do not,
+#: the longest are cut until they do, never under the first bound, and say by how much; past the
+#: second bound one is said as not shown. No criterion that needs either is passed
+#: (`review/documents.py`).
+#: Both are read when a review is handed its documents, from `BEEVERFORGE_REVIEW_DOCUMENT_MAX` (set,
+#: it cuts every document there) and `BEEVERFORGE_REVIEW_DOCUMENTS_MAX`; a value that is not a
+#: positive whole number is the default.
+#: The defaults are what a card that delivers design records needs: a record is often 20,000
+#: characters, a card cites five or six, and a bound under their sum left a criterion that needs
+#: the last one `unknown` on every attempt.
+REVIEW_DOCUMENT_MAX = 40_000
+REVIEW_DOCUMENTS_MAX = 240_000
+
+
+_review_bound = limits.setting
+
+
+def _each_shown(lengths: list[int], room: int) -> int:
+    """How much of each document a review is shown: the most that lets documents of these `lengths`
+    share `room`, and never less than `REVIEW_DOCUMENT_MAX` — or what the operator set."""
+    declared = _review_bound("BEEVERFORGE_REVIEW_DOCUMENT_MAX", 0)
+    if declared:
+        return declared
+    for at, length in enumerate(waiting := sorted(lengths)):
+        share = room // (len(waiting) - at)
+        if length > share:
+            return max(REVIEW_DOCUMENT_MAX, share)
+        room -= length
+    return max([REVIEW_DOCUMENT_MAX, *lengths])
 
 
 def cited_documents(project, ticket, material: ProductMaterial | None, *,
@@ -781,7 +807,8 @@ def cited_documents(project, ticket, material: ProductMaterial | None, *,
                 cited.append(found.target)
     cited = [moved_to(p, held, folder) or p for p in cited if p]
     out: list = []
-    left = REVIEW_DOCUMENTS_MAX
+    read: list[tuple[str, str, str]] = []      # (path, text, why it could not be read)
+    left = _review_bound("BEEVERFORGE_REVIEW_DOCUMENTS_MAX", REVIEW_DOCUMENTS_MAX)
     declared = dict.fromkeys(p.strip().lstrip("/") for p in cited if p and p.strip())
     for path in dict.fromkeys([*declared, *_named_in_words(ticket, material, code_root)]):
         root = material.host_dir
@@ -791,25 +818,45 @@ def cited_documents(project, ticket, material: ProductMaterial | None, *,
                 (mine := _inside(Path(code_root), path)) is not None and mine.is_file()):
             continue
         if root is None:
-            out.append(ProductDocument(path=path, unread=material.unread or "nothing was lent",
-                                       declared=path in declared))
-            continue
-        if path == material.requirement_path and material.requirement_found:
+            text, why = "", material.unread or "nothing was lent"
+        elif path == material.requirement_path and material.requirement_found:
             text, why = _requirement_lent(material), ""
         elif not there or not lendable(path):
-            text, why = "", f"it is not in the product's documents at {material.commit[:12]}"
+            text, why = "", _why_it_is_not_there(material, path)
         else:
             text, why = _text_of_a_document(project, here, path)
-        if not why and min(len(text), REVIEW_DOCUMENT_MAX) > left:
+        read.append((path, text, why))
+    each = _each_shown([len(text) for _path, text, why in read if not why], left)
+    name = str(getattr(project, "name", "") or "")
+    for path, text, why in read:
+        if not why and min(len(text), each) > left:
             why = "it is past what one review is shown of the documents a card cites"
+            limits.reached("review.documents", name, shown=0, of=len(text))
         if why:
-            out.append(ProductDocument(path=path, unread=why, declared=path in declared))
+            out.append(ProductDocument(path=path, unread=why, left_out=len(text),
+                                       declared=path in declared))
             continue
-        shown = text[:REVIEW_DOCUMENT_MAX]
+        shown = text[:each]
         left -= len(shown)
+        if len(shown) < len(text):
+            limits.reached("review.document", name, shown=len(shown), of=len(text))
         out.append(ProductDocument(path=path, text=shown, left_out=len(text) - len(shown),
                                    declared=path in declared))
     return out
+
+
+def _why_it_is_not_there(material: ProductMaterial, path: str) -> str:
+    """Why a cited document is not among what was lent: one past what a run is lent is there, and
+    read as one nobody wrote."""
+    lent = (f"a run is lent files of at most {FILE_MAX_BYTES // (1024 * 1024)} MB, "
+            f"{TOTAL_MAX_BYTES // (1024 * 1024)} MB of them in all")
+    if path in material.left_out:
+        return f"it was not lent: {lent}"
+    missing = f"it is not in the product's documents at {material.commit[:12]}"
+    if material.left_out_count > len(material.left_out):
+        return (f"{missing}, or it is one of the {material.left_out_count} files that were not "
+                f"lent: {lent}")
+    return missing
 
 
 def _named_in_words(ticket, material: ProductMaterial, code_root: Path | None) -> list[str]:
@@ -1166,7 +1213,7 @@ def _size_at(served: Path, commit: str, path: str) -> int | None:
 _FILES: BoundedDict[tuple[str, str], list[str]] = BoundedDict(16)
 
 
-def files_for(project, ticket=None) -> list[str] | None:
+def files_for(project, ticket=None, *, cache=None) -> list[str] | None:
     """THE FILES OF THE PRODUCT'S DOCUMENTS A RUN OF `ticket` WOULD BE LENT, by path — the same
     tree `reach_for` asks (`_tree_to_lend`, the head), listed whole and bounded by `FILES_MAX`.
     What a card names WITHOUT A PATH is looked up here by its name (`contract.supplied`: "the
@@ -1179,7 +1226,7 @@ def files_for(project, ticket=None) -> list[str] | None:
     docs = docs_repo_of(project)
     if not docs:
         return None
-    served, why = _served(project, None)
+    served, why = _served(project, cache)
     if served is None:
         log.warning("BEEVERFORGE_PRODUCT_MATERIAL_UNREAD project=%s — %s; the material a card "
                     "names without a path is not looked for this time",

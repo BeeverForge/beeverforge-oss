@@ -18,8 +18,10 @@ puts in a result.
 
 from __future__ import annotations
 
+import re
+
 from beeverforge.adapters.forge.base import ERROR_TOKEN, error_anchored_excerpt
-from beeverforge.contracts.checks import CiDecision
+from beeverforge.contracts.checks import FINDINGS_HEADING, CiDecision, carries_findings
 
 #: How many failing checks the note shows whole; the rest are counted.
 MOST_CHECKS = 3
@@ -29,6 +31,10 @@ EXCERPT_LINES = 4
 ERROR_LINES = 12
 #: What the log is cut to before the lines are chosen (the helper's own budget).
 _LOG_CHARS = 6000
+#: HOW MANY OF A REVIEW'S FIRST LINES the note shows for a check whose findings the project declared
+#: (#1206), each cut: the review is read from its top, where its findings are numbered.
+FINDINGS_LINES = 6
+_FINDINGS_LINE_CHARS = 200
 #: The label that opens a check's block, which `short` and the screen find it by.
 LABEL = "Failing check:"
 
@@ -76,16 +82,43 @@ def _block(check, *, shared: bool = False) -> list[str]:
     """One failing check's block. `shared`: its log is the one an earlier block already shows —
     `checks.read` attaches the one failed-run log to every check it cannot read apart — so the
     step and the lines are not said again under a name the log does not place them in."""
-    step = "" if shared else failing_step(check.evidence)
+    review = carries_findings(check.evidence)
+    step = "" if shared or review else failing_step(check.evidence)
     head = f"{LABEL} '{check.name}'" + (f" — step '{step}'" if step else "")
     head += f" — {check.url}" if check.url else ""
     if shared:
         return [head, SAME_LOG]
+    if review:
+        # A REVIEW'S FINDINGS, FROM THEIR FIRST LINE: a log's excerpt keeps the lines around its
+        # errors or its last ones, which for a review is the part a person needs least
+        said = [line.strip()[:_FINDINGS_LINE_CHARS] for line in check.evidence.split("\n")
+                if line.strip() and not line.startswith(FINDINGS_HEADING)]
+        return [head] + [f"  {line}" for line in said[:FINDINGS_LINES]]
     return [head] + [f"  {line}" for line in excerpt(check.evidence)]
 
 
-def note(attempts: int, decision: CiDecision | None) -> str:
-    """The park's note: the old first line, then what failed and where to read it.
+#: What differs between two runs of one check on one commit: ids, commits, clocks, durations.
+_VARIES = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|\b[0-9a-f]{7,40}\b|\d+", re.I)
+
+
+def same_failure(then: CiDecision | None, now: CiDecision | None) -> bool:
+    """Whether the checks are red NOW for what they were red for THEN: the same checks, and the same
+    lines in their failing logs whatever their order, the numbers and ids of a run aside.
+
+    A FAILURE WITH NO LOG IS THE SAME AS NOTHING, and so is a decision from before they were typed:
+    "could not compare" never takes a repair away."""
+    def told(decision: CiDecision | None) -> tuple[set[str], set[str]]:
+        lines = decision.evidence.split("\n") if decision is not None else []
+        return (set(decision.checks) if decision is not None else set(),
+                {_VARIES.sub("0", line).strip() for line in lines if line.strip()})
+
+    (names, lines), again = told(then), told(now)
+    return bool(names and lines) and (names, lines) == again
+
+
+def note(attempts: int, decision: CiDecision | None, *, answer: str = "") -> str:
+    """The park's note: the old first line, then what failed and where to read it, then what the
+    last repair pass said when it changed nothing (`answer`): the reason a person now decides.
 
     EACH FAILING CHECK: the ones the repair was about first, with their step and lines, then the
     blocking ones beside them that no repair could act on (`CiDecision.unrepaired`), named with
@@ -107,6 +140,8 @@ def note(attempts: int, decision: CiDecision | None) -> str:
     if left and shown:
         said = ", ".join(f"'{n}'" for n in left[:MOST_CHECKS])
         out.append(f"and {len(left)} more failing check(s): {said} — read them on the forge")
+    if answer:
+        out.append(f"The last repair pass changed nothing, and said: {answer}")
     return "\n".join(out)
 
 

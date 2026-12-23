@@ -38,10 +38,12 @@ read fails it is told that in those words — `None` is "I could not look", neve
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import subprocess
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 
 from beeverforge import gitcredential, gitowner, gitpin
@@ -52,14 +54,24 @@ log = logging.getLogger("beeverforge.techlead")
 
 
 def diagnose(project, *, issue: str, state: str = "", note: str = "", tracker=None,
-             branch: str = "", ci_log: str = ""):
+             branch: str = "", ci_log: str = "", stop: dict | None = None,
+             declared_checks: Sequence[str] = (), asks: str = ""):
     """The tech-lead's `HandOff` for a parked job, or None when it could not produce a readable one.
 
     Publishes NOTHING. The caller decides who should see it — see the module docstring.
 
     `branch` IS THE CARD'S OWN (#1022): a card parked on a failing pipeline is broken on ITS
     branch, and the main line the clone used to be is green — the diagnosis read the wrong code.
-    `ci_log` is the failing log the forge holds for its pull request, "" when there is none."""
+    `ci_log` is the failing log the forge holds for its pull request, "" when there is none.
+    `stop` is the stop as data (`contracts.stop.told`), handed over beside the sentence.
+
+    `declared_checks` ARE THE REVIEW CHECKS A SPENT CI BUDGET IS ABOUT (#1206): their findings are
+    in the comment the project declared, not in a log, so the model is told where they are and a
+    `skip` it suggests anyway is dropped (`never_skip_findings`).
+
+    `asks` is the conflict's question this park puts to a person (#1303). The diagnosis recommends
+    one of its two answers: a bare `resume` is refused there, and a rebase is not asked of anybody
+    (`_answers_the_question`)."""
     from beeverforge.adapters.agent import build_techlead
     from beeverforge.adapters.sandbox.base import Workspace
     from beeverforge.adapters.sandbox.registry import judging_worktree
@@ -68,7 +80,7 @@ def diagnose(project, *, issue: str, state: str = "", note: str = "", tracker=No
     num = str(issue or "").lstrip("#")
     ref = f"#{num}"
     situation = _situation(project, issue=issue, state=state, note=note, tracker=tracker,
-                           ci_log=ci_log)
+                           ci_log=ci_log, stop=stop, asks=asks)
     tmp, cloned = _checkout(project, ref, branch=branch)
     # WHICH CODE IT READS, by the checkout's own word: the card's branch, or — when that could not
     # be cloned — the base that stood in, by its name, never a "main" assumed for it
@@ -89,7 +101,9 @@ def diagnose(project, *, issue: str, state: str = "", note: str = "", tracker=No
         "The repository is checked out at the workspace root — OPEN the relevant files and "
         "verify what actually happened before concluding.\n\n" if cloned else
         "(The repo could not be checked out — reason from the failure + ticket.)\n\n"
-    ) + "Produce your HandOff json."
+    ) + (declared_findings_brief(
+        declared_checks, then="Recommend how they get acted on: they already say what to change.")
+         if declared_checks else "") + "Produce your HandOff json."
     try:
         res = build_techlead(project).diagnose(
             sandbox=judging_worktree(project, root=tmp),
@@ -98,7 +112,8 @@ def diagnose(project, *, issue: str, state: str = "", note: str = "", tracker=No
             situation=situation)
         # `issue=num`: any suggested command must target THIS ticket, or it is dropped — an
         # operator is never instructed, in the factory's voice, to act on a hallucinated ref.
-        return parse_handoff(_final_text(res), issue=num)
+        ho = never_skip_findings(parse_handoff(_final_text(res), issue=num), declared_checks)
+        return _answers_the_question(ho, asks, getattr(project, "language", None))
     except Exception as exc:  # noqa: BLE001 — an unreadable handoff is no handoff
         log.warning("the tech-lead's diagnosis of %s could not be read (%s)", ref, str(exc)[:120])
         return None
@@ -108,6 +123,38 @@ def diagnose(project, *, issue: str, state: str = "", note: str = "", tracker=No
         # reason written at the twin of this line in `conversation.py`: the path arrives from a
         # seam, and this one deletes recursively.
         scratch.discard(tmp)
+
+
+def declared_findings_brief(names: Sequence[str], *, then: str) -> str:
+    """What the tech lead is told about a park for review checks whose findings the project
+    declared (#1206): where the findings are, that dropping the work is not the take, and `then`,
+    what the caller's answer should recommend instead. Platform words; the park's own text stays
+    data. One sentence for the diagnosis and the coordinator alike, so the two takes on the same
+    check cannot come to disagree about where its findings are."""
+    named = ", ".join(f"'{n}'" for n in names)
+    return (f"THE CHECK(S) {named} PUBLISH THEIR FINDINGS in the declared comment of the pull "
+            "request (the one the project declared for them in `checks:` of its manifest), not in "
+            "a build log: a person reads that comment, and the factory repairs from it. Never "
+            "recommend `skip` for this park: it would drop work whose review already says what to "
+            f"change. {then} Say where the findings are.\n\n")
+
+
+def never_skip_findings(ho, names: Sequence[str]):
+    """THE RULE IN CODE, NOT ONLY IN THE BRIEF (#1206): a `skip` the diagnosis suggests for a park
+    about declared review checks is dropped, and its recommendation says why first. A model's
+    reading of a brief is not a gate, and `suggested_command` is rendered as a one-word way out.
+    Every other answer — `None`, another command, a park about no declared check — is returned as
+    it came."""
+    from beeverforge.contracts.commands import parse_command
+
+    said = parse_command(ho.suggested_command) if ho is not None and names else None
+    if said is None or said[0] != "skip":
+        return ho
+    named = ", ".join(f"'{n}'" for n in names)
+    why = (f"`skip` would drop work: the findings of {named} are in the comment the project "
+           "declared for it, and they say what to change.")
+    return ho.model_copy(update={
+        "suggested_command": "", "recommendation": f"{why} {ho.recommendation}".strip()[:800]})
 
 
 #: How many of a ticket's comments the diagnosis reads. FOUR, which is what it read before the
@@ -152,17 +199,38 @@ def with_the_whole_cause(note: str, failure: str | None) -> str:
     return f"{note}\n\nThe whole text of the error, its end kept:\n{scrubbed(whole)}"
 
 
+def _answers_the_question(ho, asks: str, language: str | None):
+    """`ho` with no `resume` to reply with, where the park asks the conflict's question: the way to
+    answer it is said instead, after what the Tech Lead recommends."""
+    from beeverforge.techlead import conflict_question
+
+    if ho is None or not asks:
+        return ho
+    return ho.model_copy(update={
+        "suggested_command": "",
+        "recommendation": f"{ho.recommendation} {conflict_question.answers(language)}".strip()})
+
+
 def _situation(project, *, issue: str, state: str, note: str, tracker=None,
-               ci_log: str = "") -> str:
+               ci_log: str = "", stop: dict | None = None, asks: str = "") -> str:
     """Everything the tech-lead is told before it opens a file."""
     num = str(issue or "").lstrip("#")
     ref = f"#{num}"
     parts = [f"A job PARKED on an impediment (state={state}) on ticket {ref} and needs a human.\n\n"
              f"Raw failure / note:\n{note}\n\n"]
+    if stop:
+        parts.append("What the factory recorded of this stop, as data (who acts on it first, what "
+                     "it may try by itself, how the job goes on, the cause, and what was already "
+                     f"tried):\n{json.dumps(stop, ensure_ascii=False, default=str)}\n\n")
+    if asks:
+        parts.append(f"The person is asked this, and nothing else: {asks}\nTheir answers are "
+                     "`retry` (the factory puts the change and the base together again) and "
+                     "`skip`. Recommend one of the two and say why. Do not recommend `resume`, a "
+                     "rebase or any git command: whoever reads this may not be a developer.\n\n")
     if ci_log.strip():
         parts.append("The failing CI log of its pull request (the lines around each error; say "
                      "which step failed and why, and who has to act):\n"
-                     f"```\n{ci_log[-6000:]}\n```\n\n")
+                     f"```\n{ci_log}\n```\n\n")
     # ONE TRACKER FOR BOTH READS. The build resolves a credential and, on a GitHub App deployment,
     # mints an installation token; doing it twice in one diagnosis pays that twice for the same
     # answer. It moved up here out of `_ticket_text` when the second read arrived — a helper that
@@ -292,10 +360,18 @@ def _checkout(project, ref: str, *, branch: str = "") -> tuple[Path, bool]:
     misconfiguration."""
     from beeverforge.adapters.forge.registry import clone_url_for
     from beeverforge.credentials import deployment_forge_token, forge_token_for
+    from beeverforge.runtime.card_repo import _ref_repo
     from beeverforge.util.causes import scrubbed
 
     tmp = Path(tempfile.mkdtemp(prefix="beeverforge-techlead-"))
-    repo = repo_of(project)
+    try:
+        # THE CARD'S OWN REPOSITORY (C-18): its branch is in that one, and the project's own would
+        # be diagnosed in its place
+        repo = _ref_repo(project, ref)[0] or repo_of(project)
+    except Exception as exc:  # noqa: BLE001 — the project's own is a thinner read, and is said
+        log.warning("diagnosing %s on the project's own repository: which one the card's change "
+                    "is in could not be read (%s)", ref, str(exc)[:160])
+        repo = repo_of(project)
     if not repo:
         return tmp, False
     # PER PROJECT: one deployment hosts N projects and they no longer share a forge.
@@ -338,11 +414,11 @@ def _clone(url: str, tmp: Path, branch: str = "") -> None:
     repository, so the diagnosis ran without the code. A failed clone raises with git's own
     words, which a `CalledProcessError` never held, and a refusal as it is."""
     with gitowner.upload_pack(url) as served:
-        done = subprocess.run(gitpin.argv(["clone", "--no-local", "--depth", "1", *served,
-                                           *(["--branch", branch] if branch else []), "--",
-                                           url, str(tmp)]),
-                              capture_output=True, text=True, timeout=120, check=False,
-                              env=gitcredential.forge_env(url))
+        command, env = gitcredential.signed(gitpin.argv(
+            ["clone", "--no-local", "--depth", "1", *served,
+             *(["--branch", branch] if branch else []), "--", url, str(tmp)]))
+        done = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False,
+                              env=env)
     if done.returncode != 0:
         said = " ".join(f"{done.stdout or ''}{done.stderr or ''}".split())
         raise RuntimeError(f"git clone exited {done.returncode}: {said or 'it said nothing'}")

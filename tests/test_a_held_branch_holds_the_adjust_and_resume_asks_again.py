@@ -175,7 +175,8 @@ async def test_an_adjust_on_a_held_branch_parks_instead_of_reopening_the_gate(en
         await answer_merge_gate(h, "adjust", "the button on the right", "ana")
 
         parked = await _parked(h, env, calls=_ADJUSTS, n=1)
-        assert parked.get("kind") == "impediment", parked
+        # THE FACTORY TRIES IT ONCE MORE BY ITSELF FIRST (ADR-0065); a person may say "now"
+        assert parked.get("kind") == "self_healing" and parked["acting"]["who"] == "factory", parked
         assert REVIEW in (parked.get("note") or ""), parked
         assert await h.query(JobWorkflow.awaiting_merge) is None, (
             "the gate is still offered over a pass that never ran")

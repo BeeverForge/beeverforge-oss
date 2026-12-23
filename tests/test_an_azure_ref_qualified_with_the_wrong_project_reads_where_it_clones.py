@@ -15,6 +15,9 @@ for by spelling, so a pipeline of `API` was not this adapter's `api`. It compare
 Found in #414's review: `delete_branch` and `_pr` (behind `pr_status`, `merge_pr`, `pr_body`,
 `set_pr_body`, `pr_diff`) named the repository through `_repo_or_self` and then used the adapter's
 own client, so `Docs/web` was deleted from and read in `Desk`. They read through `_client_for` now.
+
+And #413: `disabled_ci_paths` compared a qualified ref whole, so `Desk/api` had no disabled pipeline
+whatever the project said. It reads the ref as the others do now.
 """
 
 from __future__ import annotations
@@ -141,6 +144,39 @@ def test_a_pipeline_of_the_own_repository_asked_for_in_another_case_is_its_own()
 
 def test_a_pipeline_of_another_repository_is_still_not_its_own():
     assert _disabled("api", "web") == []
+
+
+@pytest.mark.parametrize("ref", ["Desk/api", "Desk/API", "Owner/api", "/Desk/api/"])
+def test_a_pipeline_of_a_qualified_ref_is_found_by_the_repository_it_names(ref):
+    """#413: compared whole, the ref matched no pipeline, and the retired one's command was
+    proposed as the client's gate."""
+    assert _disabled("api", "api", asked_for=ref) == ["azure-pipelines.yml"]
+    assert _disabled("api", "web", asked_for=ref) == []
+
+
+@pytest.mark.parametrize("ref, project", [("Desk/api", "Desk"), ("Docs/web", "Docs"), ("", "Desk")])
+def test_the_pipelines_of_a_ref_are_listed_in_the_project_it_clones_from(monkeypatch, ref, project):
+    """`Docs/web` reduced to `web` is not `Desk`'s `web`: both calls go to the ref's project."""
+    asked: list[tuple[str, str]] = []
+
+    class _Client(_Pipelines):
+        def __init__(self, *, project, **_kw):
+            super().__init__("web" if ref == "Docs/web" else "api")
+            self.project = project
+
+        def values(self, path, **kw):
+            asked.append((self.project, path))
+            return super().values(path, **kw)
+
+        def call(self, method, path, **kw):
+            asked.append((self.project, path))
+            return super().call(method, path, **kw)
+
+    monkeypatch.setattr(mod, "AzureDevOpsClient", _Client)
+
+    assert _forge().disabled_ci_paths(ref) == ["azure-pipelines.yml"]
+    assert asked == [(project, "build/definitions"), (project, "build/definitions/7")]
+    assert f"/{project}/_git/" in _forge().clone_url(ref, token="pat")
 
 
 # ---- the delete and the pull-request reads go where the ref is cloned (#414's review) ----------

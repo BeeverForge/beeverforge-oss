@@ -31,7 +31,7 @@ AGENT_TIMEOUT = int(os.environ.get("BEEVERFORGE_AGENT_TIMEOUT", str(4 * 60 * 60)
 # THREE NESTED CLOCKS, and the order between them is a feature — so it is derived here rather than
 # written as a literal in three files that drift apart.
 #
-#     AGENT_TIMEOUT      inside the box: the agent process itself
+#     AGENT_TIMEOUT      inside the box: the agent process itself, per call
 #     LAUNCHER_TIMEOUT   the launcher waiting for that box to stop
 #     ACTIVITY_CEILING   Temporal waiting for the whole activity
 #
@@ -41,18 +41,41 @@ AGENT_TIMEOUT = int(os.environ.get("BEEVERFORGE_AGENT_TIMEOUT", str(4 * 60 * 60)
 # activity — on the fargate path retrying it, so the ticket restarts from scratch having explained
 # nothing. Whichever clock fires first decides whether a four-hour failure teaches anybody anything.
 #
-# So each outer clock must be STRICTLY greater than the one inside it, by enough to cover the work
-# that layer adds: the box still has to commit, push and open a PR after the agent stops, and the
-# activity still has to clone and set up before the box starts. Equal values are not "safe" — they
-# hand the race to the layer that stays silent.
+# So each outer clock must be STRICTLY greater than the work inside it: the pipeline the box runs
+# (below), then its commit, push and PR, then the activity's clone. Equal values are not "safe" —
+# they hand the race to the layer that stays silent.
 #
 # All three were wrong in different directions: the launcher and the agent were both exactly 4h, the
 # activity was 4h too, and `repair_ci` sat at 2h with a 4h agent inside it — a stuck CI repair could
 # only ever die the silent way.
 _BOX_OVERHEAD = 15 * 60  # commit + push + PR, after the agent stops
-_ORCHESTRATION_OVERHEAD = 15 * 60  # clone + setup, before the box starts
+_ORCHESTRATION_OVERHEAD = 15 * 60  # clone, before the box starts
 
-LAUNCHER_TIMEOUT = AGENT_TIMEOUT + _BOX_OVERHEAD
+# THE WHOLE PIPELINE, NOT THE AGENT'S FIRST PASS (#872). The outer two counted one agent call and
+# half an hour, and the same activity also runs `setup:`, every gate, and a repair pass and every
+# gate again for each repair. On a project whose test gate takes 45 minutes, two repairs were cut at
+# exactly 4 h 30 with the third gate running. The manifest's default is five repairs (#1124), so
+# the counted pipeline is 36.5 h at the defaults below.
+#
+# AT THE MANIFEST'S DEFAULTS, because the workflow that sets the ceiling may not read a manifest.
+# The tests hold these numbers to the defaults of the manifest's `timeouts:` and of its
+# `repair_max_attempts`. The passes not counted (a recovery, a review's repair, a
+# conflict's at the merge) fit in what the counted ones leave: a call that reaches its wall parks
+# the job, so the walls never add up in full. A project that does run past it loses nothing: its
+# work is kept on its branch (#259) and the job parks, resumable.
+_SETUP = 30 * 60
+_GATE = 30 * 60
+_GATES = 4  # what one validation runs: this repository's own manifest declares test, lint, type
+#             and security
+_REPAIRS = 5
+
+
+def pipeline_seconds(agent: int = AGENT_TIMEOUT) -> int:
+    """How long one run may work inside its box, with `agent` seconds for each agent call."""
+    return _SETUP + agent + (1 + _REPAIRS) * _GATES * _GATE + _REPAIRS * agent
+
+
+LAUNCHER_TIMEOUT = pipeline_seconds() + _BOX_OVERHEAD
 ACTIVITY_CEILING = LAUNCHER_TIMEOUT + _ORCHESTRATION_OVERHEAD
 
 # HOW LONG A RUNNING JOB'S WORKTREE MARKER HOLDS THE REPOSITORY CACHE (#94). It must outlast the

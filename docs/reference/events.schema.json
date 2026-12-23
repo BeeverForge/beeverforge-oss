@@ -677,7 +677,7 @@
     },
     "EngineJob": {
       "additionalProperties": true,
-      "description": "One job as the durable engine lists it (`runtime.temporal.view.list_jobs`).\n\n`need` is why the job needs a person, one of the vocabulary's `needs`, and `options` the choices\noffered about it, as `/api/v1/inbox` gives them: `[]` where the ask carries no list (a decision\nhas its own in `action.decision`, an approval is a form, a rate limit waits). Both are `None`\non a job nobody is asked about.",
+      "description": "One job as the durable engine lists it (`runtime.temporal.view.list_jobs`).\n\n`need` is why the job needs a person, one of the vocabulary's `needs`, and `options` the choices\noffered about it, as `/api/v1/inbox` gives them: `[]` where the ask carries no list (a decision\nhas its own in `action.decision`, an approval is a form, a rate limit waits). Both are `None`\non a job nobody is asked about.\n\n`unread` is true when the job did not answer, usually because its worker is gone: `state` is\nthen `running`, which is all the engine says of it, and whether it waits for a person is not\nknown.",
       "properties": {
         "workflow_id": {
           "anyOf": [
@@ -799,6 +799,18 @@
           ],
           "default": null,
           "title": "Wedged"
+        },
+        "unread": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unread"
         },
         "need": {
           "anyOf": [
@@ -938,6 +950,46 @@
         "cards"
       ],
       "title": "Filed",
+      "type": "object"
+    },
+    "Fold": {
+      "additionalProperties": true,
+      "description": "Where one proposal appended whole lies in a reply's text, in the units a page counts\n(UTF-16 code units): `text[start:end]` is the proposal's own words, and the counts say what is\ninside it without reading it.",
+      "properties": {
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "start": {
+          "title": "Start",
+          "type": "integer"
+        },
+        "end": {
+          "title": "End",
+          "type": "integer"
+        },
+        "terms": {
+          "title": "Terms",
+          "type": "integer"
+        },
+        "out": {
+          "title": "Out",
+          "type": "integer"
+        },
+        "decided": {
+          "title": "Decided",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "title",
+        "start",
+        "end",
+        "terms",
+        "out",
+        "decided"
+      ],
+      "title": "Fold",
       "type": "object"
     },
     "HelloData": {
@@ -2098,6 +2150,32 @@
           },
           "title": "Performed",
           "type": "array"
+        },
+        "folds": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Fold"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Folds"
+        },
+        "see_all": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SeeAll"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -2400,6 +2478,72 @@
         "data"
       ],
       "title": "SaidEvent",
+      "type": "object"
+    },
+    "SeeAll": {
+      "additionalProperties": true,
+      "description": "THE WHOLE BEHIND A SHORT TEXT, one click away: `label` is the quiet line the page draws\n(\"See everything · 12 rules\"), `parts` what it opens. `line_start`/`line_end` say where the\nplain line that names the same step lies in `text` (UTF-16 code units, `-1` when none): a page\nthat draws the control leaves that line out.",
+      "properties": {
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/$defs/SeeAllPart"
+          },
+          "title": "Parts",
+          "type": "array"
+        },
+        "line_start": {
+          "title": "Line Start",
+          "type": "integer"
+        },
+        "line_end": {
+          "title": "Line End",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "label",
+        "parts",
+        "line_start",
+        "line_end"
+      ],
+      "title": "SeeAll",
+      "type": "object"
+    },
+    "SeeAllPart": {
+      "additionalProperties": true,
+      "description": "One part of the whole a page opens under a short text: `kind` (`rules`, `out`, `decided`,\n`cards`, or `text` for a whole text said as it is), its heading in the person's language, its\nlines, and the words of a `text` part.",
+      "properties": {
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Items",
+          "type": "array"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "title",
+        "items",
+        "text"
+      ],
+      "title": "SeeAllPart",
       "type": "object"
     },
     "Staged": {
@@ -2884,6 +3028,32 @@
           ],
           "default": null,
           "title": "Performed"
+        },
+        "folds": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Fold"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Folds"
+        },
+        "see_all": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SeeAll"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [

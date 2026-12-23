@@ -50,6 +50,7 @@ from beeverforge.runtime.temporal.connection import (
     connect,
     connect_at_birth,
 )
+from beeverforge.runtime.temporal.deadlines import read_deadline
 from beeverforge.runtime.temporal.io import PollInput
 
 log = logging.getLogger("beeverforge.schedule")
@@ -67,7 +68,7 @@ PRODUCT_SCHEDULE_PREFIX = "beeverforge-product-sweep"
 #: NEW and summarises the rest as counts, which makes even this cadence quiet most weeks.
 PRODUCT_EVERY_HOURS = 24 * 7
 
-#: The tech-lead's rounds. HOURLY, not weekly: a park holding the single-line floor costs capacity
+#: The tech-lead's rounds. HOURLY, not weekly: a park costs what depends on it
 #: every hour it sits — #478 cost eighteen — while a rotting backlog costs over weeks. Two watchers,
 #: two cadences, because they watch things that decay at different speeds.
 WATCH_SCHEDULE_PREFIX = "beeverforge-techlead-watch"
@@ -125,6 +126,15 @@ WORK_HISTORY_EVERY_MINUTES = 15
 #: not wait for the minute (`read_the_comments_now`).
 COMMENTS_SCHEDULE_ID = "beeverforge-card-comments"
 COMMENTS_EVERY_MINUTES = 1
+
+#: What stopped, told to each project's tech lead where it is a session (`roles/wakes.py`). A
+#: schedule of its own and never a step of the poller's round: a board that does not answer would
+#: end the round before a card of any project started. THREE MINUTES, the poller's own pace: a stop
+#: it is not told of keeps the place of every card behind it. The round holds no limit; each
+#: project's look has its own (`techlead_session.LOOK_LIMIT`), and an idle project costs one
+#: listing of jobs and one read of the board, no model.
+TECH_LEAD_WAKE_SCHEDULE_ID = "beeverforge-techlead-wake"
+TECH_LEAD_WAKE_EVERY_MINUTES = 3
 
 #: OPENFACTORY 0.7'S SCHEDULES, RETIRED AT BOOT UNTIL 1.0 (#264). A 0.7 deployment upgraded in
 #: place against the same engine still has them, each firing onto 0.7's task queue — which the
@@ -272,6 +282,7 @@ async def ensure_all(former: FormerInstall | None = None) -> list[str]:
     out.append(await ensure_preview_reaper())
     out.append(await ensure_work_history())
     out.append(await ensure_card_comments())
+    out.append(await ensure_techlead_wake())
     out.append(await ensure_metrics_backup())
     out.append(await ensure_metrics_purge())
     # After every `ensure_*` above and never before: a boot that could not create BeeverForge's
@@ -398,7 +409,7 @@ async def decide_former() -> FormerInstall:
         _could_not_decide("list the engine's schedules", exc)
         return FormerInstall()
     try:
-        known = {p.name for p in ProjectRegistry().list()}
+        known = set(ProjectRegistry().names())   # one this version refuses is not gone
     except Exception as exc:  # an unreadable registry is never read as "no projects"
         _could_not_decide("read the project registry", exc)
         return FormerInstall()
@@ -510,7 +521,7 @@ async def retire_orphan_schedules() -> list[str]:
     from beeverforge.registry import ProjectRegistry
 
     try:
-        known = {p.name for p in ProjectRegistry().list()}
+        known = set(ProjectRegistry().names())   # one this version refuses is not gone
     except Exception as exc:  # noqa: BLE001 — an unreadable registry must not look like "no
         log.warning("could not read the registry; retiring no schedule (%s)", exc)  # projects"
         return []
@@ -604,6 +615,57 @@ async def retire_project_rounds(project_name: str, *, product: bool = False) -> 
             continue
         retired.append(sid)
     return retired
+
+
+def rounds_of(project_name: str) -> list[str]:
+    """Every schedule this codebase makes for one project, by id."""
+    return _round_ids(project_name, product=True)
+
+
+async def retire_removed_rounds(project_name: str) -> list[str]:
+    """Delete all the rounds of a project that is not registered any more, within the deadline
+    every read of the engine has (#695). Raises in words: an engine that took the connection and
+    answered nothing would hold the person removing the project for as long as it stays silent."""
+    bound = read_deadline()
+    try:
+        return await asyncio.wait_for(retire_project_rounds(project_name, product=True), bound)
+    except TimeoutError as exc:
+        raise TimeoutError(str(exc) or f"it did not answer within {bound:g}s") from exc
+
+
+async def retire_the_rounds_of_a_project_not_held(project_name: str) -> bool:
+    """Whether this deployment holds no such project — and then its rounds are deleted, by the
+    round that found out (#695).
+
+    A ROUND THAT FIRES FOR NOBODY ENDS ITSELF. A removal used to leave all four, and each logged an
+    error on every run for the life of the namespace. The boot retires them too
+    (`retire_orphan_schedules`), but only at the next deploy, and never on a deployment whose
+    registry lists nothing, which is what removing the only project leaves.
+
+    ONLY A REGISTRY THAT SAYS SO IS EVIDENCE (`ProjectRegistry.holds`): a worker whose volume was
+    not mounted would delete the rounds of every project it has. So a file that is missing, blank or
+    unreadable, or an entry that does not build, answers False: the round goes on and says it in its
+    own words, as it did."""
+    from beeverforge.registry import ProjectRegistry
+
+    try:
+        if ProjectRegistry().holds(project_name) is not False:
+            return False
+    except Exception as exc:  # unknown is never "gone": the round goes on and reads it again
+        # THE KIND AND NOT THE WORDS: YAML quotes the line it stopped at
+        log.warning("could not read whether project %r is still registered (%s) — its rounds are "
+                    "kept", project_name, type(exc).__name__)
+        return False
+    try:
+        retired = await retire_removed_rounds(project_name)
+    except Exception as exc:  # the engine keeps them, so the next run is the retry
+        log.warning("BEEVERFORGE_ORPHAN_SCHEDULE project %r is not registered here and its rounds "
+                    "could not be deleted (%s) — tried again at their next run", project_name, exc)
+        return True
+    if retired:
+        log.warning("BEEVERFORGE_ORPHAN_SCHEDULE project %r is not registered here — its rounds "
+                    "were deleted: %s", project_name, ", ".join(retired))
+    return True
 
 
 async def retire_disabled_rounds() -> list[str]:
@@ -943,6 +1005,34 @@ async def ensure_card_comments(every_minutes: int = COMMENTS_EVERY_MINUTES) -> s
         handle = client.get_schedule_handle(COMMENTS_SCHEDULE_ID)
         await handle.update(lambda _: ScheduleUpdate(schedule=schedule))
         return f"updated {COMMENTS_SCHEDULE_ID}"
+
+
+def _techlead_wake_schedule(every_minutes: int) -> Schedule:
+    return Schedule(
+        action=ScheduleActionStartWorkflow(
+            "TechLeadWakeWorkflow",
+            id=TECH_LEAD_WAKE_SCHEDULE_ID,
+            task_queue=TASK_QUEUE,
+            # NO ROUND LIMIT, on purpose: one activity per project, each under its own limit
+            # (`TechLeadWakeWorkflow`). The schedule skips a tick that would overlap it.
+        ),
+        spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=timedelta(minutes=every_minutes))]),
+        policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+    )
+
+
+async def ensure_techlead_wake(every_minutes: int = TECH_LEAD_WAKE_EVERY_MINUTES) -> str:
+    """The look that tells each tech lead what stopped, created or brought to this build's
+    definition. Idempotent."""
+    client = await connect()
+    schedule = _techlead_wake_schedule(every_minutes)
+    try:
+        await client.create_schedule(TECH_LEAD_WAKE_SCHEDULE_ID, schedule)
+        return f"created {TECH_LEAD_WAKE_SCHEDULE_ID}"
+    except ScheduleAlreadyRunningError:
+        handle = client.get_schedule_handle(TECH_LEAD_WAKE_SCHEDULE_ID)
+        await handle.update(lambda _: ScheduleUpdate(schedule=schedule))
+        return f"updated {TECH_LEAD_WAKE_SCHEDULE_ID}"
 
 
 async def read_the_comments_now() -> None:

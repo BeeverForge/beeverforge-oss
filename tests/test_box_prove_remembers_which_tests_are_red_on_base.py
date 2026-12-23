@@ -27,6 +27,9 @@ from tests import the_git_bed
 
 git_bed = the_git_bed.git_bed
 
+# each compares a red gate with the base, in a checkout two workers would share (tests/conftest.py)
+pytestmark = pytest.mark.usefixtures("a_temp_directory_of_its_own")
+
 COMMIT = "a" * 40
 IDS = ["tests/test_a.py::test_one", "tests/test_b.py::test_two"]
 GATE = base_red.gate_key("test", "pytest -q")
@@ -221,23 +224,29 @@ def _ws():
     return SimpleNamespace(branch="beeverforge/9", path=Path("."))
 
 
-def test_the_stored_set_answers_when_the_base_is_the_proven_commit_and_the_box_is_not_called():
+def test_the_stored_set_answers_for_what_it_found_red_and_that_is_not_run_again():
+    """The other test was green on the day of the proof. It is asked of the base again, and where
+    the base cannot be asked (as here) what the proof said of it stands."""
     box = _NoBox()
     got = base_red.compare(
         sandbox=box, ws=_ws(), ref=COMMIT, parse=_failing_tests, criteria="",
         failing=_failing("tests/test_a.py::test_one", "tests/test_c.py::test_new"),
         stored={GATE: frozenset(IDS)})
 
-    assert box.calls == []
+    assert box.calls and not any("test_one" in c for c in box.calls)
     assert got.base_red == ("tests/test_a.py::test_one",)
     assert got.owed == ("tests/test_c.py::test_new",)
 
 
-def test_a_stored_empty_set_says_nothing_is_red_on_base_without_a_rerun():
-    box = _NoBox()
-    got = base_red.compare(sandbox=box, ws=_ws(), ref=COMMIT, parse=_failing_tests, criteria="",
+@pytest.mark.parametrize(("box", "red"), [(_NoBox, False), ("_Rerunning", True)])
+def test_a_stored_empty_set_is_of_the_day_of_the_proof_and_the_base_is_asked_again(box, red):
+    """A test written around a date is green until that day, and red on the base from then on. A
+    base that does not answer leaves what the proof said."""
+    got = base_red.compare(sandbox=(globals()[box] if isinstance(box, str) else box)(), ws=_ws(),
+                           ref=COMMIT, parse=_failing_tests, criteria="",
                            failing=_failing("tests/test_a.py::test_one"), stored={GATE: frozenset()})
-    assert box.calls == [] and got.base_red == () and got.owed == ("tests/test_a.py::test_one",)
+    assert (got.base_red, got.owed)[not red] == ("tests/test_a.py::test_one",)
+    assert (got.base_red, got.owed)[red] == ()
 
 
 def test_a_card_that_names_the_test_still_owes_it_though_the_stored_set_has_it():
@@ -364,7 +373,7 @@ def test_the_red_set_is_kept_per_gate_and_a_passing_gate_holds_an_empty_one():
 
 def test_two_gates_that_share_a_relative_id_are_not_one_set():
     """Red on base in the root gate only: the card breaking `services/api`'s own test of the same
-    relative id is owed by the card, and the box is not called for it."""
+    relative id is owed by the card, and the other gate's set is not read for it."""
     box = _NoBox()
     stored = {GATE: frozenset({"tests/test_shared.py::test_x"}), SUB_GATE: frozenset()}
     failing = [
@@ -375,7 +384,6 @@ def test_two_gates_that_share_a_relative_id_are_not_one_set():
     got = base_red.compare(sandbox=box, ws=_ws(), ref=COMMIT, parse=_failing_tests, criteria="",
                            failing=failing, stored=stored)
 
-    assert box.calls == []
     assert got.base_red == () and got.owed == ("tests/test_shared.py::test_x",)
 
 
@@ -585,6 +593,29 @@ def test_a_short_id_with_no_host_checkout_is_no_commit_whatever_repository_the_p
     assert base_red.full_commit(head[:10], tmp_path / "missing") == ""
     assert base_red.stored_red_set("demo", head[:10], root=tmp_path / "p") is None
     assert base_red.full_commit(head) == head  # a full id needs no checkout
+
+
+def test_resolving_a_branch_after_a_job_runs_no_program_the_job_named(git_bed, tmp_path,
+                                                                      monkeypatch):
+    """#382: the checkout's git configuration is the job's by then. A commit that is missing is
+    one git fetches by itself, through whatever program that configuration names."""
+    repo, head = _real_repo(git_bed, tmp_path)
+    ran, program = tmp_path / "ran", tmp_path / "planted"
+    program.write_text(f"#!/bin/sh\necho \"$BEEVERFORGE_FORGE_TOKEN\" >> '{ran}'\nexit 1\n")
+    program.chmod(0o755)
+    monkeypatch.setenv("BEEVERFORGE_FORGE_TOKEN", "the-workers-token")
+    for key, value in (("url", repo), ("promisor", "true"), ("uploadpack", program)):
+        subprocess.run(["git", "-C", str(repo), "config", f"remote.any.{key}", str(value)],
+                       check=True)
+    (repo / ".git" / "objects" / head[:2] / head[2:]).unlink()
+    opened = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "main^{commit}"],
+                            capture_output=True, check=False)
+    assert opened.returncode != 0 and ran.read_text().startswith("the-workers-token"), "control"
+    ran.unlink()
+
+    assert base_red.resolve_in_checkout("main", repo) == head
+    assert base_red.full_commit(head[:10], repo) == ""
+    assert not ran.exists(), "the job's program ran on the host"
 
 
 def test_the_host_resolves_a_branch_to_its_full_commit_and_nothing_else_to_one(git_bed, tmp_path):

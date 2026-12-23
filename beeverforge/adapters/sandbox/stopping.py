@@ -38,6 +38,11 @@ with `pid == pgid == sid`, a session of its own, outside the harness's group. So
   process started with a cleared environment (`env -i`) drops the mark, and only a per-job cgroup
   would hold that one — which a worker without cgroup delegation cannot create.
 
+ONE COMMAND IS ENDED WITHOUT THE JOB (#455, `Started`). What an agent's pass leaves running has to
+be gone before the job's next step, and what `setup:` started (a database the gates need) has to
+stay, so each command also carries a mark of its own (`COMMAND_VAR`), and ending one kills its
+group and the processes that carry that mark, under the same two reaches and the same limits.
+
 THREAD-SAFE BY ONE LOCK, and the lock is what closes the race: a box that starts a command after
 the stop was requested is killed the moment it adopts it, so no command started between the stop
 and the runner's next check outlives it.
@@ -60,6 +65,9 @@ log = logging.getLogger("beeverforge.sandbox.stopping")
 
 #: The variable a job's box puts in each command's environment, valued with its stop's `mark`.
 MARK_VAR = "BEEVERFORGE_JOB_MARK"
+
+#: …and the one it puts beside it, valued with the mark of that command alone (`Started`).
+COMMAND_VAR = "BEEVERFORGE_COMMAND_MARK"
 
 #: How many sweeps of `/proc` a stop makes at most: one finds what runs, and the next ones find a
 #: child forked while the first was reading. Bounded, because a sweep that kept finding processes
@@ -266,6 +274,16 @@ class Stop:
         #: Whether the last kill finished clean (`_kill_marked`, `_groups_gone`): nothing the job
         #: started is still running. The keep reads it before it clears a lock a killed git left.
         self.kill_clean = False
+        #: WHAT ENDS THE JOB WHERE THIS HOST'S KILL DOES NOT REACH (#506): set by a box whose
+        #: commands run elsewhere (the container box), answers whether nothing of the job is left
+        #: there. Asked by `keeping`, on the runner's thread: it may wait on a daemon, and
+        #: `request` runs on the loop every heartbeat of the worker beats on.
+        self.inside: Callable[[], bool] | None = None
+
+    def groups(self) -> set[int]:
+        """The process groups this stop holds now: what was started under it and has not ended."""
+        with self._lock:
+            return set(self._groups)
 
     @property
     def requested(self) -> bool:
@@ -303,10 +321,28 @@ class Stop:
                 elif not keep:
                     self.keep = self._keeping = False  # a person's stop closes an open window too
                 groups = list(self._groups)
-            for pgid in groups:
-                _kill_group(pgid)
-            marked = _kill_marked(f"{MARK_VAR}={self.mark}".encode())
-            self.kill_clean = marked and _groups_gone(groups)
+            self.kill_clean = self._kill_all(groups)
+
+    def _kill_all(self, groups: list[int]) -> bool:
+        """Kill `groups` and every process carrying the job's mark; whether it finished clean."""
+        for pgid in groups:
+            _kill_group(pgid)
+        marked = _kill_marked(f"{MARK_VAR}={self.mark}".encode())
+        return marked and _groups_gone(groups)
+
+    def end_the_job(self) -> bool:
+        """End everything the job started, with no stop requested: for a job that parks because an
+        agent could not be ended (#455), before it commits what is on disk (#506). Whether nothing
+        of it is still running; what runs out of this kill's reach (`inside`) is asked outside
+        `_killing`, as `keeping` asks it."""
+        with self._killing:
+            with self._lock:
+                groups = list(self._groups)
+            self.kill_clean = self._kill_all(groups)
+        ended = self.inside is None or self.inside()
+        with self._killing:
+            self.kill_clean = self.kill_clean and ended
+            return self.kill_clean
 
     def adopt(self, proc: subprocess.Popen) -> None:
         """A command the box just started in its own group (`process_group=0`, so its pid is its
@@ -346,8 +382,13 @@ class Stop:
         and then the window does not open.
 
         NOT BEFORE THE KILL IS OVER (`_killing`): the keep's commands carry the job's mark, and a
-        sweep still running would kill them."""
+        sweep still running would kill them. Nor before what runs out of its reach was ended too
+        (`inside`, #506), whose answer is part of whether the kill finished clean."""
+        with self._killing:
+            inside = self.inside if self.keep else None
+        ended = inside is None or inside()
         with self._killing, self._lock:
+            self.kill_clean = self.kill_clean and ended
             self._keeping = self.keep
         try:
             yield self._keeping
@@ -366,6 +407,44 @@ class Stop:
     def _prune(self) -> None:
         """Let go of every group that has emptied since (under the lock)."""
         self._groups = {g for g in self._groups if not _group_is_empty(g)}
+
+    def end(self, proc: subprocess.Popen, needle: str) -> bool:
+        """Kill what `proc` started and the job has not let go of: its group, and every process
+        whose environment carries `needle`. Whether nothing of it is still running.
+
+        THE GROUP ONLY WHILE IT IS ADOPTED: one let go of was empty, and its id may since be
+        somebody else's. The leader is reaped here, because a killed one nobody waited for keeps
+        its group from reading as empty where there is no `/proc`."""
+        with self._lock:
+            held = proc.pid in self._groups
+            if held:
+                _kill_group(proc.pid)
+        marked = _kill_marked(needle.encode())
+        try:
+            proc.wait(timeout=_GONE_CHECKS * _GONE_PAUSE)
+        except subprocess.TimeoutExpired:
+            return False
+        gone = not held or _groups_gone([proc.pid])
+        with self._lock:
+            self._prune()
+        return marked and gone
+
+
+class Started:
+    """One command of a stoppable box, which can be ended without ending the job (#455)."""
+
+    def __init__(self, stop: Stop) -> None:
+        self._stop = stop
+        self.mark = uuid.uuid4().hex
+        self.proc: subprocess.Popen | None = None
+
+    def env(self) -> dict[str, str]:
+        """What the box adds to this command's environment: the job's mark and its own."""
+        return {**self._stop.env(), COMMAND_VAR: self.mark}
+
+    def end(self) -> bool:
+        """End everything the command started; whether nothing of it is still running."""
+        return self.proc is None or self._stop.end(self.proc, f"{COMMAND_VAR}={self.mark}")
 
 
 def own_group(stop: Stop | None) -> dict[str, int]:

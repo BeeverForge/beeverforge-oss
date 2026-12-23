@@ -30,13 +30,16 @@ import shlex
 from collections.abc import Sequence
 
 from beeverforge.contracts.criteria import is_a_test_path
+from beeverforge.contracts.review_threads import REVIEW_THREADS
 
 #: The key the block is written under: the one word that tells it from any other json in a message.
 PROVEN_BY = "proven_by"
 #: How many tests one criterion's proof may name, and how long a name may be: they ride in the
-#: job's history, and a criterion that needs more than these names the file that holds them.
+#: job's history, and a criterion that needs more than these names the file that holds them. A name
+#: is a path and the test in it: at 200 characters a real one was cut without a word and then "not
+#: in the repository"; no path a repository is checked out with is longer than this.
 NAMES_PER_CRITERION = 3
-NAME_MAX = 200
+NAME_MAX = 4096
 
 _BLOCK = re.compile(r"(?<![ \t])[ \t]*```(?:json)?\s*(\{.*?\})\s*```[ \t]*\n?", re.DOTALL)
 _CRITERION = re.compile(r"^\s*(?:criterion)?\s*#?(\d{1,3})\s*$", re.IGNORECASE)
@@ -76,10 +79,11 @@ def parse_proven_by(text: str) -> dict[int, list[str]] | None:
 
 
 def without_proven_by(text: str) -> str:
-    """`text` without the platform's own block: the pull request carries the builder's account of
-    its work, and each criterion's test is said where the plan is."""
-    return _BLOCK.sub(lambda m: "" if _load(m.group(1)) is not None else m.group(0),
-                      text or "").rstrip()
+    """`text` without the platform's own blocks: the pull request carries the builder's account of
+    its work, each criterion's test is said where the plan is, and what became of a review thread
+    on the thread itself (#1273)."""
+    return _BLOCK.sub(lambda m: "" if _load(m.group(1)) is not None
+                      or f'"{REVIEW_THREADS}"' in m.group(1) else m.group(0), text or "").rstrip()
 
 
 # ── is it there ─────────────────────────────────────────────────────────────────────────────────

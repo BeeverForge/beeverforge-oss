@@ -71,14 +71,33 @@ log = logging.getLogger("beeverforge.forge.local")
 #: a minute means something is wedged, not slow.
 _TIMEOUT = 60
 
+#: A diff read as the commits hold it. `diff.external` or a textconv named in the repository's
+#: configuration would otherwise write the text a pull request is judged by, and a job on the
+#: worktree box can write that configuration (#400).
+_AS_COMMITTED = ("--no-ext-diff", "--no-textconv")
+
 
 class LocalForge:
     """The person's repository, and the pull requests in `board.db`."""
 
+    #: ITS REPOSITORIES ARE DIRECTORIES, each where its project was registered: a card of another
+    #: one is cloned from the path this forge answers, never from the project's own path respelled.
+    addresses_by_path = True
+    #: WHAT THIS FORGE CAN DO BEYOND THE PORT (`contracts/forge_capabilities.py`, #1299). The core
+    #: asks for nothing that is not here, and a contract test holds each name.
+    capabilities = frozenset({
+        "merge_gates", "pr_history", "claims", "release_claims", "changed_files",
+        "deploy_history", "create_repository", "pinned_merge",
+    })
+
     def __init__(self, project: str, repo_path: str, *, base: str = "main",
-                 db_path=None, token: str | None = None, token_provider=None) -> None:
+                 db_path=None, token: str | None = None, token_provider=None,
+                 stands_in: str = "") -> None:
         self.project = (project or "").strip()
         self.repo_path = str(repo_path or "")
+        #: The repository `repo_path` is, when it is ANOTHER repository of the product than the
+        #: project's own (a card of it is being built, #1288); `""` otherwise.
+        self.stands_in = (stands_in or "").strip()
         self.base = (base or "main").strip() or "main"
         self._db = db_path
         #: Accepted and ignored, as on the tracker row: every call site hands the forge axis a
@@ -122,6 +141,10 @@ class LocalForge:
         A URL IS RETURNED UNTOUCHED, because a project on this row may still name a repository
         somewhere else — the knowledge bundle's, say — and rewriting somebody's URL into a local
         path is how a clone silently reads the wrong tree."""
+        if self.stands_in and (repo or "").strip() in (self.stands_in, self.project):
+            # STANDING IN ANOTHER REPOSITORY, that one's name is this path, and the project's is not
+            return (self.repo_path if (repo or "").strip() == self.stands_in
+                    else self._member_path(self.project))
         name = (repo or "").strip()
         if not name or name == self.project:
             return self.repo_path
@@ -197,6 +220,10 @@ class LocalForge:
 
     def latest_tag(self) -> str | None:
         return self._out("describe", "--tags", "--abbrev=0") or None
+
+    def tags_at(self, *, sha: str) -> list[str]:
+        """The tags of the commit `sha` (`base.tags_at`)."""
+        return self._out("tag", "--points-at", sha).splitlines()
 
     def create_tag(self, *, tag: str, ref: str) -> None:
         p = self._git("tag", tag, ref)
@@ -283,8 +310,12 @@ class LocalForge:
 
         DECIDED BY `clone_url`, so the two cannot disagree: `""`, the project's name and anything
         else that resolves to `repo_path` are one repository and one key, and a lookup asked with
-        either spelling finds the same pull request."""
+        either spelling finds the same pull request. A forge standing in another repository
+        (`stands_in`) records that one's name, so the project's own forge finds the pull request
+        where it is."""
         name = (repo or "").strip()
+        if self.stands_in and self.clone_url(name) == self.repo_path:
+            return self.stands_in
         return "" if self.clone_url(name) == self.repo_path else name
 
     def pr_url(self, number: int) -> str:
@@ -447,7 +478,7 @@ class LocalForge:
     def pr_events(self, *, pr: str) -> list[dict]:
         """The reviews recorded on this pull request, oldest first.
 
-        NOT ON THE PORT, AND ASKED THROUGH `getattr` (ADR-0049 D4/D6). Every hosted vendor keeps
+        NOT ON THE PORT, BUT DECLARED, AS `pr_history` (ADR-0049 D4/D6). Every hosted vendor keeps
         its review timeline behind its own API and its own shapes; this row keeps them because it
         wrote them, so the page can render what it has and no other row is made to claim it. A
         page that demanded this of the port would be a page only one row could serve."""
@@ -489,6 +520,12 @@ class LocalForge:
                 "WHERE project = ? AND number = ? AND state = 'open'",
                 (reason or "", now_iso(), self.project, number))
 
+    def repository_of_pr(self, pr: str) -> str:
+        """The repository the row was opened against, `""` for the project's own
+        (`base.repository_of_change`)."""
+        row = self._row(pr)
+        return str(row["repo"] or "") if row else ""
+
     def pr_merged(self, *, pr: str) -> bool:
         row = self._row(pr)
         return bool(row and row["state"] == "merged")
@@ -501,6 +538,17 @@ class LocalForge:
         if row is None:
             raise KeyError(f"no pull request {pr!r} on {self.project!r}")
         return str(row["state"])
+
+    def change_refs(self, *, pr: str):
+        """The branch the pull request is on, the one it goes into, and its head commit
+        (`base.change_refs_of`)."""
+        from beeverforge.adapters.forge.base import ChangeRefs
+
+        row = self._row(pr)
+        if row is None:
+            raise KeyError(f"no pull request {pr!r} on {self.project!r}")
+        return ChangeRefs(branch=str(row["head"]), base=str(row["base"]),
+                          head=self._out("rev-parse", str(row["head"]), cwd=self._where(row)))
 
     def merge_commit_sha(self, *, pr: str) -> str | None:
         row = self._row(pr)
@@ -516,7 +564,7 @@ class LocalForge:
         merge_base = self._out("merge-base", row["base"], row["head"], cwd=where)
         if not merge_base:
             return None
-        p = self._git("diff", f"{row['base']}...{row['head']}", cwd=where)
+        p = self._git("diff", *_AS_COMMITTED, f"{row['base']}...{row['head']}", cwd=where)
         if p.returncode != 0:
             return None
         text = p.stdout or ""
@@ -577,9 +625,6 @@ class LocalForge:
     def failed_ci_logs(self, *, pr: str) -> str:
         return ""
 
-    def check_findings(self, *, pr: str, name: str) -> str:
-        return ""
-
     def merge_gates(self, *, base: str) -> list[dict] | None:
         """`[]` — asked, and nothing gates a merge here (`forge/base.py::merge_gates_of`). `None`
         would say this row cannot tell, and it can: the forge is a directory on this machine."""
@@ -593,6 +638,10 @@ class LocalForge:
 
     def deploy_runs(self, *, workflow: str, branch: str, limit: int = 20) -> list[dict] | None:
         """`[]` — asked, and no run ever happens here: there is no CI on this machine."""
+        return []
+
+    def runs_on(self, *, branch: str, limit: int = 40) -> list[dict] | None:
+        """`[]` — asked, and nothing runs here."""
         return []
 
     def contains(self, *, sha: str, commit: str) -> bool | None:
@@ -623,7 +672,19 @@ class LocalForge:
         """A no-op: nothing was armed. There is no asynchronous completion here — a merge either
         happened or it raised."""
 
+    def auto_merge_armed(self, *, pr: str):
+        """Never armed (`base.arming_of`): a merge here is made or raises. Open is the row's own
+        state; a pull request this forge does not hold RAISES, as `pr_status` does."""
+        from beeverforge.adapters.forge.base import Arming
+
+        return Arming(armed=False, is_open=self.pr_status(pr=pr) == "open")
+
     # ---- merging, which is a fast-forward and nothing else ----------------------------------
+
+    def mergeable_state_at(self, *, pr: str) -> str:
+        """`mergeable_state`, with the head commit it was read on appended as `clean@<sha>` when
+        the branch is still at that commit after the read, else `unknown`."""
+        return self._mergeability(pr, with_head=True)
 
     def mergeable_state(self, *, pr: str) -> str:
         """`clean` | `behind` | `dirty` | `unknown` — and NEVER a raise.
@@ -631,12 +692,16 @@ class LocalForge:
         The activity that calls this has no `try` around it, and GitHub answers `unknown` on an
         error rather than failing, so a row that raised here would take down a watch that every
         other row survives."""
+        return self._mergeability(pr, with_head=False)
+
+    def _mergeability(self, pr: str, *, with_head: bool) -> str:
         try:
             row = self._row(pr)
             if row is None or row["state"] != "open":
                 return "unknown"
             base, head, where = row["base"], row["head"], self._where(row)
-            if not self._sha(head, where):
+            head_sha = self._sha(head, where)
+            if not head_sha:
                 return self._refuse(pr, self._why_no_head(
                     pr, where, f"the branch {head} is gone from this repository"))
             # THE ORDER IS THE ANSWER, and two of these were in the wrong place until a test
@@ -650,7 +715,11 @@ class LocalForge:
                 # `update_branch` is for — this is not a refusal.
                 return "behind"
             overlap = self._overlap(base, head, where)
-            return self._refuse(pr, overlap) if overlap else "clean"
+            if overlap:
+                return self._refuse(pr, overlap)
+            if with_head:
+                return f"clean@{head_sha}" if self._sha(head, where) == head_sha else "unknown"
+            return "clean"
         except Exception:  # noqa: BLE001 — see the docstring
             log.warning("could not judge %s's mergeability", pr, exc_info=True)
             return "unknown"
@@ -710,8 +779,13 @@ class LocalForge:
         offering a merge button that cannot work.
 
         A rename reports `R  old -> new`, and BOTH sides are dirty: the merge would write over the
-        destination and git will not lose the source either."""
-        p = self._git("status", "--porcelain", "--untracked-files=all", cwd=where)
+        destination and git will not lose the source either.
+
+        `core.fsmonitor` IS OFF (empty: before git 2.36 `false` is a program's name), as on the
+        cache's status: a program named there answers what changed, and one a job planted could
+        hide an edit the base's fast-forward would overwrite (#400)."""
+        p = self._git("-c", "core.fsmonitor=", "status", "--porcelain", "--untracked-files=all",
+                      cwd=where)
         if p.returncode != 0:
             return set()
         out: set[str] = set()
@@ -823,8 +897,12 @@ class LocalForge:
                           self.project, _pr_number(pr)))
         return True
 
-    def merge_pr(self, *, pr: str, repo: str = "") -> None:
-        """Fast-forward the base onto the head. RAISES with git's sentence when refused.
+    #: The merge is made while the caller waits, so a named commit is held to (`merge_pr`)
+    arms_a_named_head = True
+
+    def merge_pr(self, *, pr: str, repo: str = "", head: str = "") -> None:
+        """Fast-forward the base onto the head. RAISES with git's sentence when refused. A `head`
+        the caller checked is the commit that may go in: a branch that moved past it is refused.
 
         STRICTER THAN THE HOSTED *TRIGGER*, and deliberately so: `merge_pr_now` reads success as
         *no exception* and the workflow settles MERGED on it. A refused fast-forward that returned
@@ -838,7 +916,19 @@ class LocalForge:
             raise KeyError(f"no pull request {pr!r} on {self.project!r}")
         if row["state"] == "merged":
             return  # idempotent: a retried activity must not fail on work already done
+        checked = head
         base, head, where = row["base"], row["head"], self._where(row)
+        if checked and self._sha(head, where) != checked:  # whole: a short name matches others
+            raise RuntimeError(f"the branch {head} is not at {checked[:10]} any more: it moved "
+                               f"after the change was checked, and nothing was merged")
+        # A NAMED COMMIT IS MERGED OR NOTHING IS: when the base moved under it a rebase would make
+        # a new commit nobody checked, so it is refused instead of being rebased and fast-forwarded.
+        if (checked and self._sha(head, where) and self._sha(base, where)
+                and self._git("merge-base", "--is-ancestor", base, head, cwd=where).returncode):
+            say = (f"the base {base} moved under {head} since {checked[:10]} was checked — "
+                   f"merging it would need a new commit, and nothing was merged")
+            self._refuse(pr, say)
+            raise RuntimeError(say)
 
         # A PROPOSAL THE BASE MOVED UNDER, IN A BARE REPOSITORY, IS REBASED BEFORE ANYTHING IS READ
         # (#142): the fast-forward below is the only merge this row makes, and it refuses a head
@@ -865,8 +955,9 @@ class LocalForge:
             raise RuntimeError(blocked)
         if _same(self._worktree_of(base, where), where):
             # The base is THIS tree's own HEAD: the fast-forward writes their working files, and
-            # it is the one act they asked for.
-            p = self._git("merge", "--ff-only", head, cwd=where)
+            # it is the one act they asked for. `core.fsmonitor` is off (empty), as on the status
+            # that judged the tree: the overwrite check must see the edits, not a job's program.
+            p = self._git("-c", "core.fsmonitor=", "merge", "--ff-only", head, cwd=where)
         else:
             # Nobody has it out: move the ref without touching any tree. `fetch . <head>:<base>`
             # is the one command that fast-forwards a branch that is not checked out.
@@ -888,6 +979,17 @@ class LocalForge:
         that nothing asked for."""
         self.merge_pr(pr=pr)
 
+    def force_merge_pinned(self, *, pr: str, head: str) -> None:
+        """`force_merge` held to `head` — the same fast-forward, refused when the branch moved."""
+        self.merge_pr(pr=pr, head=head)
+
+    def pr_head_sha(self, *, pr: str) -> str:
+        """The commit the pull request's head branch is at, or "" when it cannot be read."""
+        row = self._row(pr)
+        if row is None:
+            return ""
+        return self._sha(row["head"], self._where(row))
+
     # ---- internals -------------------------------------------------------------------------
 
     # `where` IS A REQUIRED ARGUMENT ON EVERY HELPER BELOW THE PORT, and that is the guard rather
@@ -903,7 +1005,7 @@ class LocalForge:
         CHANGE, which survives a rebase where a sha does not."""
         if not self._out("merge-base", base, head, cwd=where):
             return ""
-        diff = self._git("diff", f"{base}...{head}", cwd=where)
+        diff = self._git("diff", *_AS_COMMITTED, f"{base}...{head}", cwd=where)
         if diff.returncode != 0 or not (diff.stdout or "").strip():
             return ""
         got = subprocess.run(["git", "patch-id", "--stable"], input=diff.stdout,
@@ -991,11 +1093,19 @@ class LocalForge:
 def _run_in(repository: str, args: tuple[str, ...]) -> subprocess.CompletedProcess:
     """Git in `repository`, as its owner when this process is root and another user owns it
     (`gitowner`). A repository that cannot be reached that way answers as git's own failure does,
-    so every caller keeps its contract."""
+    so every caller keeps its contract.
+
+    WITH NO CREDENTIAL OF THE WORKER'S (#400). On the worktree box the jobs work in this very
+    repository, so its hooks and the programs its configuration names are theirs to write as much as
+    the person's. They still run, the person's own among them, in the environment the jobs have:
+    nothing here reaches a remote."""
+    from beeverforge.adapters.sandbox.worktree import _scrubbed_env
+
     try:
         with gitowner.running_as_owner(repository) as (where, how):
             return subprocess.run(["git", "-C", where, *args], capture_output=True, text=True,
-                                  timeout=_TIMEOUT, check=False, **how)
+                                  timeout=_TIMEOUT, check=False,
+                                  **{"env": _scrubbed_env(), **how})
     except gitowner.Refused as exc:
         log.warning("git was not run in %s: %s", repository, exc)
         return subprocess.CompletedProcess(args, 128, "", str(exc))

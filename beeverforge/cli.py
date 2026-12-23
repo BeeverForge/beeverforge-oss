@@ -11,6 +11,7 @@ command takes a project handle. Adding a project is data, not code.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import sys
 import time
@@ -32,7 +33,7 @@ from beeverforge.factory import build_runner, resolve_box_image
 from beeverforge.listeners import PANEL as _PANEL
 from beeverforge.loader import load_manifest
 from beeverforge.policy import check
-from beeverforge.registry import ProjectRegistry
+from beeverforge.registry import ProjectRefused, ProjectRegistry
 
 log = logging.getLogger("beeverforge.cli")
 
@@ -145,6 +146,9 @@ def project_add(
         None, help="The tracker's kind when it is not the forge's, e.g. `jira` beside a GitHub "
                    "repository; --token-env is then the tracker's credential. Its options: "
                    "`beeverforge project set-tracker-options`"),
+    enabled: bool = typer.Option(
+        False, "--enabled", help="Pick cards up at once. Without it pickup is off until the box "
+                                 "is proved: `beeverforge act enable -p <name>`"),
 ) -> None:
     """Register a project. GitHub: `--repo owner/name` (inferred from a clone URL) and a board
     via --board-owner/--board-number — or let `beeverforge project init` create one. Azure
@@ -163,10 +167,10 @@ def project_add(
                        board_number=board_number or "", organization=organization or "",
                        ado_project=ado_project or "", repository=repository or "",
                        work_item_type=work_item_type or "", token_env=token_env or "",
-                       model=model or "", language=language or "", tracker=tracker or "")
+                       model=model or "", language=language or "", tracker=tracker or "",
+                       enabled="on" if enabled else "")
     if outcome.ok:
-        typer.echo(f"registered project {name!r}" if outcome.data["changed"]
-                   else f"· {outcome.message}")
+        typer.echo(outcome.message if outcome.data["changed"] else f"· {outcome.message}")
         return
     if outcome.data.get("foreign"):
         typer.echo(_foreign_refusal(str(outcome.data["foreign"]), provider))
@@ -332,6 +336,40 @@ def project_set_rounds(
     _says_the_row(_perform("project_set_rounds", project=name, rounds=rounds), name)
 
 
+#: `--why` of the verbs that set one of a project's modes: kept with who changed it.
+_WHY_OPTION = typer.Option("", "--why", help="why, in a sentence: kept with who changed it, and "
+                                             "read back by `beeverforge doctor`")
+
+
+@project_app.command("tech-lead")
+def project_tech_lead(
+    name: str,
+    mode: str = typer.Argument(None, help="`off`, `shadow`, `on` or `session`; omit it to see "
+                                          "which is in use"),
+    why: str = _WHY_OPTION,
+) -> None:
+    """How this project's stopped cards are handled: by a person (`off`; `shadow` also records what
+    the tech lead would do), by its tech lead's plays first (`on`), or by its tech lead as one
+    continuing session (`session`), which needs a harness that can hold one.
+
+    It takes effect within minutes, with no restart, and the answer says how to go back."""
+    # A MAPPING ONTO THE `project_tech_lead` ROW: the row refuses, writes and says what changes
+    _says_the_row(_perform("project_tech_lead", project=name, mode=mode, why=why), name)
+
+
+@project_app.command("start-check")
+def project_start_check(
+    name: str,
+    mode: str = typer.Argument(None, help="`shadow` or `gate`; omit it to see which is in use"),
+    why: str = _WHY_OPTION,
+) -> None:
+    """Whether this project's start check may hold a card: `gate` sends one that is not ready back
+    to the product role, with the reason, in place of starting it; `shadow` only counts what it
+    would have held."""
+    # A MAPPING ONTO THE `project_start_check` ROW
+    _says_the_row(_perform("project_start_check", project=name, mode=mode, why=why), name)
+
+
 @project_app.command("pickup-priority")
 def project_pickup_priority(
     name: str,
@@ -476,6 +514,9 @@ def project_show(name: str) -> None:
         typer.echo(f"✗ no project named {name!r} — `beeverforge project list` shows what this "
                    f"deployment drives (and remember the worker has its own registry)")
         raise typer.Exit(2) from None
+    except ProjectRefused as exc:
+        typer.echo(f"✗ {exc}")
+        raise typer.Exit(2) from None
     import json
 
     # JSON, not YAML: this READS the registry back and writes nothing, so it must not look like
@@ -490,6 +531,8 @@ def project_list() -> None:
         flag = "" if p.enabled else " (disabled)"
         axes = f"tracker:{p.tracker.kind} forge:{p.forge.kind} ci:{p.ci.kind}"
         typer.echo(f"{p.name}\t{p.repo_path}\t[{axes}]{flag}")
+    for name, why in ProjectRegistry().refused().items():
+        typer.echo(f"{name}\t✗ {why}")
 
 
 def _forget_the_plans(members) -> None:
@@ -1401,6 +1444,62 @@ box_app = typer.Typer(help="The ephemeral environment a job runs in.")
 app.add_typer(box_app, name="box")
 
 
+handoff_app = typer.Typer(help="Check a handoff a producer wrote for a deployment.")
+app.add_typer(handoff_app, name="handoff")
+
+
+class _HandoffCheck(typer.core.TyperCommand):
+    """A command of its own, so a command used wrongly exits 3 rather than the app's usual 2."""
+
+    def make_context(self, info_name, args, parent=None, **extra):
+        try:
+            return super().make_context(info_name, args, parent=parent, **extra)
+        except Exception as exc:  # noqa: BLE001 — click's usage errors are named below
+            if any(base.__name__ == "UsageError" for base in type(exc).__mro__):
+                exc.show()
+                raise typer.Exit(3) from None
+            raise
+
+
+@handoff_app.command("check", cls=_HandoffCheck)
+def handoff_check(
+    source: str = typer.Argument(..., help="a handoff folder or .zip to check"),
+    as_json: bool = typer.Option(False, "--json",
+                                 help="print the verdict and its findings as JSON"),
+) -> None:
+    """Check a handoff folder or .zip against the contract.
+
+    Exits 0 when the handoff is taken, 1 when it is refused, 2 when it cannot be read, 3 when
+    this command is used wrongly and 4 when the check itself fails."""
+    from beeverforge import handoff
+
+    try:
+        result = handoff.check(source)
+    except handoff.HandoffCheckError as exc:
+        said = " ".join(str(exc).split()) or type(exc).__name__
+        typer.echo(said[:300])
+        raise typer.Exit(4) from None
+    except Exception as exc:  # noqa: BLE001 — a failed check is exit 4, never a refusal
+        said = " ".join(str(exc).split()) or type(exc).__name__
+        typer.echo(f"the handoff check failed: {said[:300]}")
+        raise typer.Exit(4) from None
+    if as_json:
+        typer.echo(json.dumps(result.as_dict(), sort_keys=True))
+    else:
+        for note in result.notes:
+            typer.echo(note)
+        for finding in result.findings:
+            typer.echo(finding.sentence)
+        if result.verdict == handoff.TAKE:
+            typer.echo(f"{source}: take")
+    code = {"take": 0, "refuse": 1, "unreadable": 2}.get(result.verdict)
+    if code is None:
+        typer.echo(f"the handoff check failed: the check answered {result.verdict!r}, not a "
+                   f"verdict")
+        raise typer.Exit(4)
+    raise typer.Exit(code)
+
+
 @box_app.command("prove")
 def box_prove_cmd(
     name: str,
@@ -1426,6 +1525,7 @@ def box_prove_cmd(
     """
     from beeverforge.actions.base import CONFLICT, INVALID, NO_CODE_YET, NOT_FOUND
     from beeverforge.box_prove import (
+        FORGE_STEPS,
         PROOF_DIR,
         PROVEN,
         RUNNING,
@@ -1484,6 +1584,7 @@ def box_prove_cmd(
     proof_key = str(data.get("key") or name)
     findings = [Finding.from_dict(f) for f in (data.get("proof") or {}).get("findings", [])]
     proven = data.get("state") == PROVEN
+    behind = any(f.check == FORGE_STEPS and not f.ok for f in findings)
     for f in findings:
         typer.echo(f"  {f.mark:<4}  {f.check:<9} {f.message}")
         if not f.ok and f.remedy:
@@ -1515,6 +1616,11 @@ def box_prove_cmd(
         gates = next((f for f in findings if f.check == "validate"), None)
         if gates:
             typer.echo(f"  {gates.message}")
+        if behind:
+            # A WARNING, AND THE COMMAND ANSWERS AS THE PROOF DOES: a project that works today does
+            # not start failing a command because it was told something
+            typer.echo("  ! Your forge runs steps this box does not: the `forge steps` line above "
+                       "names them. Cards keep running, and meet those after the review.")
         return
     typer.echo("NOT PROVEN — fix the FAIL lines above, then re-run (nothing recorded as valid).")
     typer.echo("  Changing a declared command is a normal step, not a detour: edit "
@@ -1635,7 +1741,15 @@ def box_status_cmd(
     # `box_prove.status` judges freshness with `_freshness_reason`, THE SAME FUNCTION THE POLLER
     # ASKS — this command used to reproduce the rules inline, and would have said EXPIRED about a
     # proof the factory was happily picking cards up on (2026-08-15). One status, two renderings.
-    st = box_prove.status(project, repo=repo or "")
+    try:
+        st = box_prove.status(project, repo=repo or "")
+    except FileNotFoundError as exc:
+        # A MANIFEST NOT MERGED YET IS A STATE, not a crash: said as `box prove` says it
+        from beeverforge.runtime.card_repo import repository_view
+
+        view, key = repository_view(project, repo) if repo else (project, project.name)
+        typer.echo(f"✗ {box_prove._nothing_to_prove_yet(key, view, exc)}")
+        raise typer.Exit(1) from None
     if as_json:
         typer.echo(box_prove.status_json(st))
     else:
@@ -1995,20 +2109,25 @@ def knowledge_build(
 
     from beeverforge.factory import resolve_repo_path
     from beeverforge.knowledge import build_bundle, write_bundle
-    from beeverforge.runtime.card_repo import _runner_view
+    from beeverforge.knowledge.bundle import BundleOverCeiling
+    from beeverforge.runtime.card_repo import repository_view
 
     project = _get_project(name)
     view, cache_key = (project, name)
     if repo_flag:
         # the cache key comes from the view — box prove's rule, for the same bare-name reason
-        view, cache_key = _runner_view(project, f"{repo_flag}#0")
+        view, cache_key = repository_view(project, repo_flag)
     raw = str(view.repo_path)
     cloned_by_us = "://" in raw or raw.startswith("git@")
     repo = resolve_repo_path(view, cache_key=cache_key)
     commit = _git_head(repo)
     generated_at = datetime.now(UTC).isoformat()
     bundle = build_bundle(repo, commit=commit, generated_at=generated_at)
-    dest = write_bundle(bundle, repo)
+    try:
+        dest = write_bundle(bundle, repo)
+    except BundleOverCeiling as exc:
+        typer.echo(f"✗ {exc}")
+        raise typer.Exit(1) from None
     if dest is None:
         # Sources unchanged → the bundle on disk already describes reality. Writing anyway would
         # only churn the provenance stamps, and in the post-merge pipeline that churn is a commit
@@ -2272,7 +2391,39 @@ def _handover_lines(name: str, *, proposed: bool) -> list[str]:
             f"when a ticket can run."]
 
 
-@app.command("onboard")
+class _OnboardOrItsStatus(typer.core.TyperCommand):
+    """`onboard <project>` is the onboarding, and `onboard status <project>` reads how one stands:
+    a command of its own, `onboard-status`, so whatever walks the commands sees it. A project that
+    is itself named `status` is onboarded with an option first: `onboard --yes status`."""
+
+    def make_context(self, info_name, args, parent=None, **extra):
+        if args[:1] == ["status"]:
+            status = parent.command.get_command(parent, "onboard-status")
+            return status.make_context("onboard status", args[1:], parent=parent, **extra)
+        return super().make_context(info_name, args, parent=parent, **extra)
+
+
+@app.command("onboard-status", hidden=True)
+def onboard_status_cmd(
+    name: str = typer.Argument(..., help="the registered project"),
+    run: str = typer.Argument("", help="an onboarding's id (default: the latest)"),
+) -> None:
+    """How an onboarding stands, while it runs and after: `beeverforge onboard status <project>`.
+
+    Each repository with the step it is at, what is being done now, and what the agent passes cost
+    so far. It reads the record the run keeps and starts nothing."""
+    from beeverforge.onboarding import job
+
+    outcome = _perform("onboard_status", project=name, run=run)
+    if not outcome.ok:
+        typer.echo(f"✗ {outcome.message}")
+        raise typer.Exit(2)
+    said = outcome.data["onboarding"]
+    for line in job.lines(said) if said else [outcome.message]:
+        typer.echo(line)
+
+
+@app.command("onboard", cls=_OnboardOrItsStatus)
 @speaks_plainly("onboard that repository")
 def onboard_cmd(
     name: str,
@@ -2280,15 +2431,22 @@ def onboard_cmd(
                                      help="Another repository of this product, owner/name "
                                           "(repeatable). The registry's own repo is always "
                                           "included"),
-    sandbox: str = typer.Option("container", help="Which box proves each repository"),
+    sandbox: str = typer.Option(None, help="Which box proves each repository (default: the one "
+                                           "this deployment runs — BEEVERFORGE_SANDBOX, else the "
+                                           "container)"),
     skip_context: bool = typer.Option(False, "--skip-context",
                                       help="Only the source repositories — leave the context "
                                            "repository and the backfill for later (§9)"),
     with_preview: bool = typer.Option(False, "--with-preview",
                                       help="Also propose how each repository is previewed — its "
                                            "own pull request, after the manifest's"),
+    resume: bool = typer.Option(False, "--resume",
+                                help="Go on from an onboarding that stopped: skip, and name, what "
+                                     "already has its pull request open"),
     yes: bool = typer.Option(False, "--yes",
-                             help="Required: this opens pull requests on YOUR repositories"),
+                             help="Required: this opens pull requests on YOUR repositories, and "
+                                  "its agent passes cost money. Without it, both are said and "
+                                  "nothing starts"),
 ) -> None:
     """First-time setup, done where the factory lives — one command, every repository.
 
@@ -2300,7 +2458,10 @@ def onboard_cmd(
 
     A product that spans repositories (front + back) names them with --source; each gets its
     own manifest, its own proof and its own pull request, which is exactly how the runtime
-    treats them (a card runs against ITS repository's box)."""
+    treats them (a card runs against ITS repository's box).
+
+    `beeverforge onboard status <project>` says from any terminal how it stands, while it runs
+    and after."""
     from beeverforge.actions.base import INVALID, NOT_FOUND
     from beeverforge.onboarding import onboard
 
@@ -2311,7 +2472,16 @@ def onboard_cmd(
                    f"given — there is nothing to onboard")
         raise typer.Exit(2)
     if not yes:
-        typer.echo(f"This will open a pull request on: {', '.join(repos)} — re-run with --yes.")
+        asked = _perform("onboard", project=name, sources=list(source or []),
+                         skip_context=skip_context, resume=resume, estimate=True)
+        if not asked.ok:
+            typer.echo(f"✗ {asked.message}")
+            raise typer.Exit(2)
+        typer.echo(f"This will open a pull request on: {', '.join(repos)}"
+                   + (" — not where one is already open: `--resume` leaves those alone"
+                      if resume else ""))
+        typer.echo(f"The agent passes: {asked.data['expected']['said']}")
+        typer.echo("Nothing was started — re-run with --yes to approve both.")
         raise typer.Exit(2)
 
     def _stage(kind: str, text: str) -> None:
@@ -2326,8 +2496,9 @@ def onboard_cmd(
     # process, and tells this terminal each line as it goes; what stays here is the summary of the
     # document it answers, and the handover
     with onboard.in_this_shell(_stage):
-        outcome = _perform("onboard", project=name, sources=list(source or []), sandbox=sandbox,
-                           with_preview=with_preview, skip_context=skip_context)
+        outcome = _perform("onboard", project=name, sources=list(source or []),
+                           sandbox=_box_kind(sandbox), with_preview=with_preview,
+                           skip_context=skip_context, resume=resume)
     if not outcome.ok:
         typer.echo(f"✗ {outcome.message}")
         raise typer.Exit(2 if outcome.code in (INVALID, NOT_FOUND) else 1)
@@ -2349,6 +2520,12 @@ def onboard_cmd(
             line = f"  ✗ {o['repo']:<30} {o['detail']}"
             failed = True
         typer.echo(line)
+        # A PROOF THAT FAILED SAYS WHY on the screen, not only in the pull request's body
+        for why in (o.get("proof_failures") or [])[:3]:
+            first, *rest = str(why).splitlines() or [""]
+            typer.echo(f"        ✗ {first}")
+            for more in rest[:6]:
+                typer.echo(f"          {more}")
         for q in o["questions"][:4]:
             typer.echo(f"        ? {q}")
     if context_outcome is not None:
@@ -2360,6 +2537,10 @@ def onboard_cmd(
         else:
             typer.echo(f"  ✗ {docs_repo or 'context':<30} {context_outcome['detail']}")
             failed = True
+    if (outcome.data.get("spend") or {}).get("passes"):
+        from beeverforge.onboarding.spend import summed
+
+        typer.echo(f"  in total: {summed(outcome.data['spend'])}")
     for line in _handover_lines(name, proposed=bool(outcome.data.get("proposed"))):
         typer.echo(line)
     if failed:
@@ -2638,7 +2819,8 @@ def floor_cmd(
 def autonomy_cmd(
     project: str = typer.Argument(..., help="A registered project"),
     days: int | None = typer.Option(
-        None, "--days", min=1, help="only the cards merged, and the parks, of the last N days"),
+        None, "--days", min=1, help="only the cards merged, the parks, and the overlap "
+                                 "measurement, of the last N days"),
     as_json: bool = typer.Option(False, "--json",
                                  help="the `autonomy` block `/api/metrics` carries, for a script"),
 ) -> None:
@@ -2648,6 +2830,15 @@ def autonomy_cmd(
 
     Writes nothing and spends nothing. Beside the yield: the code-writing passes per card, how
     many repair passes each card took, and why cards parked, classified from the recorded note.
+    Beside them, `lane_history` reads the repository's history for what a second and a third lane
+    would have given (`observability/lane_history.py::reading`): how many neighbouring pairs of
+    changes share a file, how often a second lane would have waited and how often a third one
+    would have, with hot paths left out too. A short or unreadable history says so and is never an
+    error; no factory path reads it and a project with one lane runs as before. Beside them,
+    `lane_measure` reads the cards' records for what the overlap hold did, narrowed by `--days`
+    like the yield: the share of cards with a usable prediction, how often a card changed a path
+    nobody predicted and the share of measured time a lane with a card waiting was idle for an
+    overlap.
 
     THE SECOND TRANSPORT, like `floor`: this and the cost dashboard's `autonomy` block are one
     function's answer over the same rows (`observability/autonomy.py`), so `--json` is that block.
@@ -2657,11 +2848,13 @@ def autonomy_cmd(
     from datetime import UTC, datetime, timedelta
 
     from beeverforge.api.metrics_view import scan_all_or_raise
+    from beeverforge.observability import lane_history
     from beeverforge.observability.autonomy import autonomy, unread
     from beeverforge.observability.query import StoreUnreadable
 
     try:
-        language = getattr(ProjectRegistry().get(project), "language", None)
+        found = ProjectRegistry().get(project)
+        language = getattr(found, "language", None)
     except KeyError:
         typer.echo(f"✗ no project named {project!r} — `beeverforge project list` shows what this "
                    f"deployment drives (and remember the worker has its own registry)", err=True)
@@ -2678,7 +2871,8 @@ def autonomy_cmd(
         typer.echo(f"✗ {unread(project, exc, language=language)['said']['headline']}", err=True)
         raise typer.Exit(2) from None
     since = datetime.now(UTC) - timedelta(days=days) if days else None
-    block = autonomy(records, project, since=since, language=language)
+    block = autonomy(records, project, since=since, language=language,
+                     lane_history=lane_history.reading(found, language=language))
     if as_json:
         typer.echo(_json.dumps(block, indent=2, ensure_ascii=False))
         return
@@ -2694,6 +2888,23 @@ def autonomy_cmd(
     typer.echo(f"  {said['parks']}")
     for cause, n in block["park_reasons"].items():
         typer.echo(f"    {said['causes'].get(cause, cause):<44} {n}")
+    typer.echo(f"  {said['conflicts']}")
+    for ended, n in block["conflicts_ended"].items():
+        typer.echo(f"    {said['endings'].get(ended, ended):<44} {n}")
+    reading = block.get("lane_history")
+    if reading:
+        rs = reading["said"]
+        typer.echo(f"  {rs['title']}")
+        for line in (rs["headline"], rs["second"], rs["third"], rs["hot"], rs["without_hot"]):
+            if line:
+                typer.echo(f"    {line}")
+    measured = block.get("lane_measure")
+    if measured:
+        ms = measured["said"]
+        typer.echo(f"  {ms['title']}")
+        for line in (ms["headline"], ms["changed"], ms["idle"]):
+            if line:
+                typer.echo(f"    {line}")
 
 
 # #266: the upgrade in place of a 0.7 compose deployment (`onboarding/upgrade_from_openfactory.py`).
@@ -3674,23 +3885,30 @@ def people_invite(
                                                           "requirement-writer, refused the floor"),
     board: bool = typer.Option(False, "--board", help="scope them to the board — whoever runs it, "
                                                       "refused the product owner's area"),
-    by: str = typer.Option("", help="who vouches for them; your login on this host by default"),
+    by: str = typer.Option(None, "--by", hidden=True, help="gone: the login that runs it vouches"),
 ) -> None:
     """Issue a one-time registration link. Printed ONCE; the store keeps only its hash.
 
+    The login that runs the command is who vouches for the person, and it is recorded.
+
     A MAPPING ONTO THE `people_invite` ROW, like every other verb here (ADR-0039): the shell
-    decides who is asking — the login on this host, unless `--by` says otherwise — and the
-    action layer does the work, so the panel's button and this command cannot drift."""
-    import asyncio
-    import getpass
-
-    from beeverforge import actions as act_layer
-
-    voucher = by.strip() or getpass.getuser()
-    outcome = asyncio.run(act_layer.perform(
-        "people_invite", by=act_layer.Actor(id=voucher, display=voucher, via="cli", admin=True),
-        person=person, display=display, product="yes" if product else "",
-        board="yes" if board else ""))
+    decides who is asking and the action layer does the work, so the panel's button and this
+    command cannot drift."""
+    # `--by` VOUCHED AS WHATEVER NAME WAS TYPED, and the audit line then named that person as who
+    # acted (ADR-0057 D3). The option is still parsed, and hidden, so that a script that passes it
+    # reads what to do instead of "No such option"; nothing it carries is used.
+    if by is not None:
+        typer.echo("people invite: --by is gone, and nothing was issued — an invitation is vouched "
+                   "for by the login that runs the command. Run it without --by, as the person "
+                   "who vouches.", err=True)
+        raise typer.Exit(code=2)
+    if _shell_user() == _NO_LOGIN:
+        typer.echo("people invite: this shell runs as a user with no login name, so nobody would "
+                   "stand behind the invitation, and nothing was issued. Run it as a user this "
+                   "machine knows by name, or invite from the panel, signed in.", err=True)
+        raise typer.Exit(code=1)
+    outcome = _perform("people_invite", person=person, display=display,
+                       product="yes" if product else "", board="yes" if board else "")
     if not outcome.ok:
         typer.echo(f"people invite: {outcome.message}", err=True)
         raise typer.Exit(code=1)
@@ -4115,6 +4333,7 @@ def bot_token(
     import httpx
 
     from beeverforge.adapters.github_app import AppKeyDoesNotSign, mint_installation_token
+    from beeverforge.adapters.github_host import api_address
 
     # A FAILED MINT IS A SENTENCE (#217): a key that cannot sign, GitHub's refusal and an
     # unreachable API each ended in a traceback. Branched on TYPE only, never on an exception's
@@ -4144,7 +4363,7 @@ def bot_token(
     except httpx.TransportError as exc:
         typer.echo(f"✗ GitHub could not be reached to mint a token for installation "
                    f"{installation_id} of App {app_id} ({type(exc).__name__}) — {ids}, and that "
-                   "api.github.com is reachable from here", err=True)
+                   f"{api_address()} is reachable from here", err=True)
         raise typer.Exit(1) from None
     # THE TOKEN ON STDOUT, THE MEANING ON STDERR — so `$(beeverforge bot-token)` still captures
     # exactly the token while a human at a terminal is told what they are looking at. Without
@@ -4186,7 +4405,18 @@ def _box_kind(explicit: str | None) -> str:
     return (explicit or "").strip().lower() or default_sandbox()
 
 
-def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = True):
+def _apart(project, issue: str, key: str) -> dict[str, str]:
+    """What keeps a run of another repository's card apart from the project's own: its checkout's
+    key and its branch. Nothing for a card of the project's own repository."""
+    from beeverforge.runtime.card_repo import branch_id_of_a_job
+
+    named = branch_id_of_a_job(project, issue)
+    return {**({"repo_key": key} if key != project.name else {}),
+            **({"branch_id": named} if named else {})}
+
+
+def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = True,
+               repo_key: str = "", branch_id: str = ""):
     """One attended job — AND the record of what it spent.
 
     THE ATTENDED DRIVER IS A SPENDER TOO, and it was the one that recorded nothing. A ticket run
@@ -4209,24 +4439,54 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
     from beeverforge.lifecycle.handed_back import apply as the_outcomes_go_through_the_door
     from beeverforge.observability.job_record import (
         BY_THE_ATTENDED_DRIVER,
+        record_conflicts,
         record_ending,
         record_job,
         record_job_ending,
     )
 
     started = time.monotonic()
-    runner = build_runner(view, issue, sandbox=sandbox, image=image, review=review)
+    from beeverforge.adapters.sandbox.stopping import Stop
+    from beeverforge.namespace import BadJobBranchPrefix
+    from beeverforge.runtime import job_branch
+
+    stop = Stop()
+    # THIS DOOR STARTS A JOB TOO (#742): its branch's prefix is decided as the worker's doors do
+    try:
+        prefix = job_branch.for_a_new_job(view, issue)
+    except (BadJobBranchPrefix, job_branch.PullRequestUnread) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+    # …IN THE CARD'S OWN REPOSITORY: `repo_key` and `branch_id` keep two repositories of one product
+    # apart here as on the worker — their checkouts, their boxes and their branches.
+    # THE ATTENDED DRIVER HAS NO WORKFLOW TO LAND A MERGE IT HANDS OFF: on a forge that cannot
+    # arm a pinned merge (GitHub), the run merges the checked commit in hand (#1303).
+    runner = build_runner(view, issue, sandbox=sandbox, image=image, branch_prefix=prefix,
+                          review=review, stop=stop, merge_watch=False,
+                          **({"repo_key": repo_key} if repo_key else {}),
+                          **({"branch_id": branch_id} if branch_id else {}))
     # WHAT PEOPLE SAID ON THE CARD SINCE ITS LAST RUN is this run's instruction here too (K7): a
     # card that ended needing refinement, then was commented on and requeued, runs on the one
     # machine with the comment, as the worker hands it (`endings.instruction_for`, never raises)
     from beeverforge.runtime import endings
+    from beeverforge.runtime.host import _restore, _stop_on_signals
 
     said = endings.instruction_for(view, issue, tracker=getattr(runner, "tracker", None))
     # THE CARD'S START, ON ITS RECORD, as the worker writes it: never raises
     from beeverforge.lifecycle.started import record_start
 
     record_start(view, str(issue), tracker=getattr(runner, "tracker", None))
-    result = runner.run(issue, **({"said_since": said} if said else {}))
+    # A `kill` OR A CLOSED TERMINAL ENDS THE AGENT TOO (#455): its pass runs in a process group of
+    # its own, which neither signal reaches, so both are raised here as Ctrl-C is
+    previous = _stop_on_signals()
+    try:
+        result = runner.run(issue, **({"said_since": said} if said else {}))
+    except KeyboardInterrupt:
+        # between two passes no command is waited on, and what `setup:` left is in its own group
+        stop.request("the attended run was interrupted")
+        raise
+    finally:
+        _restore(previous)
     the_outcomes_go_through_the_door(view, issue, result)
     # WHAT THE RUN CHANGED IS COMPARED WITH THE PLAN ITS DOOR RECORDED, here as on the worker
     # (`ready.compared`, mechanical: no model). A measure never costs a finished run its result
@@ -4244,6 +4504,8 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
                wall_s=round(time.monotonic() - started, 1),
                total_cost_usd=result.total_cost_usd, pr_url=result.pr_url or "",
                knowledge=result.knowledge, agent_runs=result.agent_runs)
+    record_conflicts(project=view.name, issue=str(issue), conflicts=result.conflicts,
+                     event_id=datetime.now(UTC).isoformat())
     # AND ITS ENDING ROW IN THE METRICS (#609), the one the workflow's `record_outcome` writes too
     record_job_ending(project=view.name, issue=str(issue), state=state, pr_url=result.pr_url or "")
     # AND HOW IT ENDED, IN ITS JOURNAL (#551): the line `query.outcomes` reads a job's ending
@@ -4300,10 +4562,11 @@ def run(
     if why := start_scope_refusal(project, issue):
         typer.echo(why)
         raise typer.Exit(1)
-    view, _ = _runner_view(project, issue)
+    view, key = _runner_view(project, issue)
     box = _box_kind(sandbox)
     resolved = resolve_box_image(view, explicit=image, sandbox=box)
-    result = _drive_one(view, issue, sandbox=box, image=resolved, review=review)
+    result = _drive_one(view, issue, sandbox=box, image=resolved, review=review,
+                        **_apart(project, issue, key))
     typer.echo(result.model_dump_json(indent=2))
     if result.state not in _DONE_STATES:
         raise typer.Exit(1)
@@ -4422,25 +4685,40 @@ def poll(
     # proof: the gate standing open while looking closed, which is exactly what the unattended
     # path was taught not to do.
     from beeverforge.box_prove import gate_reason
-    from beeverforge.runtime.card_repo import _is_default_repo, _ref_repo
+    from beeverforge.runtime.card_repo import (
+        _is_default_repo,
+        _ref_repo,
+        _runner_view,
+        not_driven_here,
+    )
 
-    default_held = gate_reason(project, sandbox=box)
+    default_held = gate_reason(project, sandbox=box, may_recheck=True)
     held_by_repo: dict[str, str | None] = {}
     started = 0
     for num in queue:
+        # A CARD OF A REPOSITORY NO JOB OF THIS BOARD WORKS is not driven here either, as the
+        # pickup, the queue and a start by name say of it (`card_repo.not_run_here`)
+        if (why := not_driven_here(project, str(num))):
+            typer.echo(f"  #{num} held — {why}")
+            continue
         card_repo, _bare = _ref_repo(project, str(num))
         if _is_default_repo(project, card_repo):
             held = default_held
         else:
             if card_repo not in held_by_repo:
-                held_by_repo[card_repo] = gate_reason(project, sandbox=box, repo=card_repo)
+                held_by_repo[card_repo] = gate_reason(project, sandbox=box, repo=card_repo,
+                                                     may_recheck=True)
             held = held_by_repo[card_repo]
         if held:
             typer.echo(f"  #{num} held — {held}")
             continue
         started += 1
         typer.echo(f"→ #{num}")
-        result = _drive_one(project, str(num), sandbox=box, image=resolved)
+        # THE CARD'S OWN REPOSITORY, as `run` drives it (C-18): handed the registry entry, a card of
+        # another one was built in the project's
+        view, key = _runner_view(project, str(num))
+        result = _drive_one(view, str(num), sandbox=box, image=resolved,
+                            **_apart(project, str(num), key))
         typer.echo(f"  {result.state.value}")
         if result.state is JobState.PAUSED:
             typer.echo(f"  agent paused ({result.note}) — stopping the board.")
@@ -4483,6 +4761,9 @@ def _get_project(name: str):
         typer.echo(f"✗ project {name!r} is not registered — run "
                    f"`beeverforge project add {name} <path-or-clone-url> --repo <org>/<repo>` "
                    f"first. Registered here: {_registered_here(reg, refusing=name)}.")
+        raise typer.Exit(2) from None
+    except _registry_module.ProjectRefused as exc:
+        typer.echo(f"✗ {exc}")
         raise typer.Exit(2) from None
 
 
@@ -4639,6 +4920,10 @@ _NAME_COL = 26
 _WIDTH = 96
 
 
+#: What a shell with no login name is recorded as.
+_NO_LOGIN = "unknown"
+
+
 def _shell_user() -> str:
     """The login this shell runs as — the label every row this CLI performs is recorded under.
 
@@ -4651,7 +4936,7 @@ def _shell_user() -> str:
     try:
         return getpass.getuser()
     except (KeyError, OSError):
-        return "unknown"
+        return _NO_LOGIN
 
 
 def _perform(name: str, **params: object):
@@ -4818,11 +5103,10 @@ def env_read_cmd(
             _field_block(row, width=width)
 
     # WHAT THE SCHEMA CANNOT SAY ABOUT THIS REPOSITORY — the block that is client 2 in its
-    # entirety. `available_stacks()` is node/python/security-oss/terraform and a `Component`
-    # requires BOTH `path` and `stack`, so a .NET 8 + SPFx client cannot declare a component at
-    # all. Emitting one anyway produces YAML `conformance` refuses; staying quiet lets a client
-    # discover it three days later. It is neither a proposal nor a failure, so it gets its own
-    # heading.
+    # entirety. A `Component` requires BOTH `path` and `stack`, and `stack` is one a preset exists
+    # for, so an area of any other cannot be declared at all. Emitting one anyway produces YAML
+    # `conformance` refuses; staying quiet lets a client discover it three days later. It is
+    # neither a proposal nor a failure, so it gets its own heading.
     # …minus anything a field above already said in the same words. A question printed twice is
     # twenty seconds of a room re-reading something it has read, and the ten seconds this report
     # gets are the whole product.
@@ -5007,6 +5291,10 @@ def env_rehearse_cmd(
 @env_app.command("check")
 def env_check_cmd(
     name: str = typer.Argument(..., help="A registered project"),
+    restore: bool = typer.Option(False, "--restore",
+                                 help="Also run the project's `setup:` in the box now, and name "
+                                      "the package feed it could not read. Takes as long as the "
+                                      "install does, and records nothing"),
 ) -> None:
     """ONE verdict on whether this project can be picked up — and WHERE it was measured.
 
@@ -5015,7 +5303,9 @@ def env_check_cmd(
     pickup is genuinely unblocked — including when the verdict is one this CLI does not recognise,
     because an unrecognised verdict must never read as a green one.
     """
-    outcome = _perform("env_check", project=name)
+    if restore:
+        typer.echo("running the project's `setup:` in the box…")
+    outcome = _perform("env_check", project=name, **({"restore": True} if restore else {}))
     data = dict(outcome.data)
     if not outcome.ok:
         typer.echo(f"{outcome.code}: {outcome.message}")
@@ -5458,6 +5748,25 @@ def product_name(name: str,
     _get_project(name)
     outcome = (_perform("product_name", project=name) if agent_name is None
                else _perform("product_name", project=name, agent_name=agent_name))
+    if not outcome.ok:
+        typer.echo(f"✗ {outcome.message}")
+        raise typer.Exit(2)
+    typer.echo(f"✓ {outcome.message}" if outcome.data["changed"] else outcome.message)
+
+
+@product_app.command("conversation")
+def product_conversation(name: str,
+                         conversation: str = typer.Argument(
+                             None, help="`session` or `classic`; omit it to see which is in use"),
+                         why: str = _WHY_OPTION) -> None:
+    """Who answers a message to the product role: a fresh run each time, or one continuing session.
+
+    `classic` is the default; `session` is opt-in and needs a harness that can hold one. Nothing
+    is lost by changing it either way."""
+    # A MAPPING ONTO THE `product_who_answers` ROW, as `product name` is onto its own.
+    if name not in ProjectRegistry().names():   # one refused for a word is put right here
+        _get_project(name)
+    outcome = _perform("product_who_answers", project=name, conversation=conversation, why=why)
     if not outcome.ok:
         typer.echo(f"✗ {outcome.message}")
         raise typer.Exit(2)

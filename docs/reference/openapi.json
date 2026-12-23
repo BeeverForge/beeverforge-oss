@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "BeeverForge",
-    "version": "0.3.15.dev0"
+    "version": "0.3.16.dev0"
   },
   "paths": {
     "/api/v1/preview/{project}/{unit}": {
@@ -1813,7 +1813,7 @@
     "/api/v1/promote/{project}/{issue}": {
       "get": {
         "summary": "Promote Info",
-        "description": "Info for the prod-approval dialog: current version + suggested bumps + approvers.\n\nRead-only, and deliberately NOT an action (C-23): it does nothing, it only fetches what a\nform needs to populate itself with. `_forge_and_manifest` and `_env_prod_approvers` are\nimported from the action layer's catalog rather than duplicated here — they are the same\nlookups `approve_prod` and `promote` use to decide who may release, and a second copy is\nexactly the drift moving those two actions was meant to end.",
+        "description": "Info for the prod-approval dialog: current version + suggested bumps + approvers.\n\nRead-only, and deliberately NOT an action (C-23): it does nothing, it only fetches what a\nform needs to populate itself with. `_its_forge_and_manifest` and `_env_prod_approvers` are\nimported from the action layer's catalog rather than duplicated here — they are the same\nlookups `approve_prod` and `promote` use to decide who may release, and a second copy is\nexactly the drift moving those two actions was meant to end.",
         "operationId": "promote_info_api_v1_promote__project___issue__get",
         "parameters": [
           {
@@ -1872,7 +1872,7 @@
     "/api/promote/{project}/{issue}": {
       "get": {
         "summary": "Promote Info",
-        "description": "Info for the prod-approval dialog: current version + suggested bumps + approvers.\n\nRead-only, and deliberately NOT an action (C-23): it does nothing, it only fetches what a\nform needs to populate itself with. `_forge_and_manifest` and `_env_prod_approvers` are\nimported from the action layer's catalog rather than duplicated here — they are the same\nlookups `approve_prod` and `promote` use to decide who may release, and a second copy is\nexactly the drift moving those two actions was meant to end.",
+        "description": "Info for the prod-approval dialog: current version + suggested bumps + approvers.\n\nRead-only, and deliberately NOT an action (C-23): it does nothing, it only fetches what a\nform needs to populate itself with. `_its_forge_and_manifest` and `_env_prod_approvers` are\nimported from the action layer's catalog rather than duplicated here — they are the same\nlookups `approve_prod` and `promote` use to decide who may release, and a second copy is\nexactly the drift moving those two actions was meant to end.",
         "operationId": "promote_info_api_promote__project___issue__get",
         "deprecated": true,
         "parameters": [
@@ -2505,7 +2505,7 @@
     "/api/temporal/act/{project}/{issue}": {
       "post": {
         "summary": "Temporal Act",
-        "description": "Single-line strict (ADR-0010): the operator's (or a bot's — same API) decision on a\nPARKED job — 'resume' (re-run / retry a rate-limit now / proceed with a chosen option) or\n'skip' (free the floor). `choice` is the DecisionRequest option key when the park asked a\nquestion.\n\nA MAPPING NOW, not an implementation (C-23). It keeps its URL and its response shape because\n`panel.html` and ADR-0010 both name them, and it forwards to the same `resume`/`skip` rows the\nSlack bot and `beeverforge act` reach. That is the whole point: this route and the Slack verb used to\nbe two independent pieces of code for one decision, and the panel's `choice` — the key of the\noption the job actually offered — existed on this side only.",
+        "description": "Single-line strict (ADR-0010): the operator's (or a bot's — same API) decision on a\nPARKED job — 'resume' (re-run / retry a rate-limit now / proceed with a chosen option) or\n'skip' (set the card aside). `choice` is the DecisionRequest option key when the park asked a\nquestion.\n\nA MAPPING NOW, not an implementation (C-23). It keeps its URL and its response shape because\n`panel.html` and ADR-0010 both name them, and it forwards to the same `resume`/`skip` rows the\nSlack bot and `beeverforge act` reach. That is the whole point: this route and the Slack verb used to\nbe two independent pieces of code for one decision, and the panel's `choice` — the key of the\noption the job actually offered — existed on this side only.",
         "operationId": "temporal_act_api_temporal_act__project___issue__post",
         "parameters": [
           {
@@ -5406,7 +5406,7 @@
         "additionalProperties": true,
         "type": "object",
         "title": "BoardRead",
-        "description": "`/api/board/{project}` — `columns`/`cards` are `None` when the board could not be read.\n\n`column_keys` is the stage of each of `columns`, in the same order: `backlog`, `todo`,\n`in_progress`, `in_review`, `needs_review`, `needs_action`, `done`, or `\"\"` for a column the\nproject maps to no stage. `pickup_column` is the column work is picked up from, which a\nmisconfigured board may not have. `backlog_column` is the column of a card nobody queued, and\n`None` on a board that has none. All three are `None` wherever `columns` is. `why` is the\nsentence of a board that was read and has no columns (#689), where `columns` is `None`."
+        "description": "`/api/board/{project}` — `columns`/`cards` are `None` when the board could not be read.\n\n`column_keys` is the stage of each of `columns`, in the same order: `backlog`, `todo`,\n`in_progress`, `in_review`, `needs_review`, `needs_action`, `done`, or `\"\"` for a column the\nproject maps to no stage. `pickup_column` is the column work is picked up from, which a\nmisconfigured board may not have. `backlog_column` is the column of a card nobody queued, and\n`None` on a board that has none. All three are `None` wherever `columns` is. `why` is the\nsentence of a board that was read and has no columns (#689), where `columns` is `None`, or of\none that was read in part, where they are there."
       },
       "BoardStageWord": {
         "properties": {
@@ -6422,6 +6422,17 @@
             ],
             "title": "Wedged"
           },
+          "unread": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unread"
+          },
           "need": {
             "anyOf": [
               {
@@ -6451,7 +6462,7 @@
         "additionalProperties": true,
         "type": "object",
         "title": "EngineJob",
-        "description": "One job as the durable engine lists it (`runtime.temporal.view.list_jobs`).\n\n`need` is why the job needs a person, one of the vocabulary's `needs`, and `options` the choices\noffered about it, as `/api/v1/inbox` gives them: `[]` where the ask carries no list (a decision\nhas its own in `action.decision`, an approval is a form, a rate limit waits). Both are `None`\non a job nobody is asked about."
+        "description": "One job as the durable engine lists it (`runtime.temporal.view.list_jobs`).\n\n`need` is why the job needs a person, one of the vocabulary's `needs`, and `options` the choices\noffered about it, as `/api/v1/inbox` gives them: `[]` where the ask carries no list (a decision\nhas its own in `action.decision`, an approval is a form, a rate limit waits). Both are `None`\non a job nobody is asked about.\n\n`unread` is true when the job did not answer, usually because its worker is gone: `state` is\nthen `running`, which is all the engine says of it, and whether it waits for a person is not\nknown."
       },
       "EngineJobsRead": {
         "properties": {
@@ -7288,7 +7299,7 @@
         "additionalProperties": true,
         "type": "object",
         "title": "InboxItem",
-        "description": "One thing a person must answer, and exactly how to POST the answer."
+        "description": "One thing a person must answer, and exactly how to POST the answer.\n\nOf `kind` `unread`, a running job that did not answer, usually because its worker is gone:\nwhether it waits for a person is not known, and there is no `answer`."
       },
       "InboxRead": {
         "items": {

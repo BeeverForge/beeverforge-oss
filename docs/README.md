@@ -24,8 +24,11 @@ page — and a reader had to guess which one was current. There is now exactly o
 | [reference/cli.md](reference/cli.md) | every command, what it does, when you need it |
 | [reference/configuration.md](reference/configuration.md) | the manifest, the registry, the environment — who owns which setting |
 | [reference/health.md](reference/health.md) | `/api/v1/health` for a monitor: every check of the factory and of each project, its threshold, and what to do when it alarms |
+| [reference/stops.md](reference/stops.md) | what a stopped job stopped on: every code, who acts on it first, what the factory tries by itself, and how the job goes on |
+| [reference/limits.md](reference/limits.md) | every fixed bound that cuts a text or stops work: its value, what happens when it is reached, who is told, and the setting if there is one |
 | [reference/metrics.md](reference/metrics.md) | the `job` rows (attempt or ending) and the `card_transition` rows (transition or effect): what to count, and by which field |
 | [reference/product-role.md](reference/product-role.md) | switching on the product owner: context repo, per-person tokens, the release gate |
+| [reference/handoff.md](reference/handoff.md) | a producer hands a product to a deployment: the handoff folder, its manifest and answers, the limits, and `beeverforge handoff check` |
 | [reference/product-role-evaluation.md](reference/product-role-evaluation.md) | the product role's evaluation battery: writing its questions, running it, reading a score |
 | [reference/the-front-end-api.md](reference/the-front-end-api.md) | screens of your own: the credentials, the refusals, every route and the streams a front end may rely on, and the new panel ([BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel)), built on them alone |
 | [project.yaml.example](project.yaml.example) | the annotated manifest |
@@ -34,7 +37,7 @@ page — and a reader had to guess which one was current. There is now exactly o
 | [PRIORITIES.md](PRIORITIES.md) | which issue is worked first: the labels `p0` to `p5`, what each one means, the six questions that choose one, and why `p0` is every issue that blocks the BEP |
 | [agents.md](agents.md) | the agent roles the platform runs — what each one can do, what it cannot, and where to change it |
 | [developer-guide.md](developer-guide.md) | why an agent was given an instruction, answered by `beeverforge explain`; where a developer or an AI engineer may change what it is given. Every command on it is run by the suite |
-| [adr/](adr/) | why it is built this way — 61 decision records |
+| [adr/](adr/) | why it is built this way — 68 decision records |
 
 ## What is not in the core arrives as an add-on
 

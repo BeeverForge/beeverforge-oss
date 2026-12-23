@@ -307,7 +307,7 @@ def test_a_project_with_NO_product_role_is_told_nothing(tmp_path, ledger, monkey
 
 @pytest.mark.parametrize("language", ["pt-BR", "en"])
 @pytest.mark.parametrize("stance", ["approved", "flagged", "rejected", "unread",
-                                    "not_verified", ""])
+                                    "not_verified", "changed_since", ""])
 def test_the_sentence_is_in_the_clients_words_and_names_nobody(language, stance):
     for preview, live in ((True, ""), (False, ""), (False, "https://p.example")):
         text = voice.ready_for_you(ref="500", title="Relatório", card_url=CARD_URL,
@@ -331,8 +331,23 @@ def test_the_review_line_is_the_verdicts_own_word_never_re_read():
                      "acceptance": [{"criterion": "c", "status": "passed"}]})["stance"] == (
         "not_verified"), "approved over evidence nothing executed is not an approval (#447)"
     assert set(voice._READY_REVIEW) == {"approved", "flagged", "rejected", "unread",
-                                        "not_verified"}
+                                        "not_verified", events.CHANGED_SINCE}
     assert events._stance(None) == "", "an unknown verdict must say nothing, not 'no review'"
+
+
+@pytest.mark.parametrize("language, checks", [
+    ("en", "see that its checks have passed before you decide"),
+    ("pt-BR", "veja se as verificações dele passaram antes de decidir")])
+def test_a_change_written_after_its_review_is_not_called_unreviewed_nor_simply_ready(
+        language, checks):
+    """A repair pushes and the person who asked is told the same second: the checks have just
+    begun again, and it was reviewed, though not as it stands."""
+    stance = events._stance({"decision": "approved", "score": 92, "stale": "a repair rewrote it"})
+    said = voice.ready_for_you(ref="500", review=stance, language=language)
+
+    assert stance == events.CHANGED_SINCE and checks in said, said
+    unreviewed = voice._READY_REVIEW["unread"][language]
+    assert unreviewed not in said and events._stance({}) == "unread"
 
 
 def test_no_link_is_written_into_the_tables():

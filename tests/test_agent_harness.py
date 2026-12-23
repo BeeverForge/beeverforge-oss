@@ -642,8 +642,10 @@ def test_the_techlead_roles_carry_the_ROLE_FILES_not_adapter_prose():
 
 
 def test_the_sizer_sees_the_SPEC_only():
-    """It judges the REQUEST, so it must not be handed plans, knowledge maps or guidelines — those
-    would make a big ticket look small because the map made it look easy."""
+    """It judges the REQUEST, so it must not be handed plans or knowledge maps — those would make a
+    big ticket look small because the map made it look easy — nor text that is no document of the
+    project's. The project's own declared guidelines it IS handed (#1008):
+    `test_the_sizer_sees_the_projects_guidelines_on_every_harness.py`."""
     from beeverforge.adapters.agent.techlead import HarnessTechLead
 
     h = _RecordingHarness()
@@ -752,11 +754,15 @@ def test_every_phase_whose_output_a_HUMAN_reads_is_localised():
     import re
     from pathlib import Path
 
-    from beeverforge.adapters.agent.roles import HUMAN_PHASES
+    from beeverforge.adapters.agent.roles import HUMAN_PHASES, MACHINE_PHASES
 
     src = Path("beeverforge/product/module.py").read_text() + Path("beeverforge/product/role.py").read_text()
     used = set(re.findall(r'phase="(product_\w+)"', src))
     assert used, "no product phases found — the scan is looking in the wrong place"
+    # a document's passages are copied word for word and checked against it by code: in another
+    # language than the document's, every one of them would be one that is not there
+    used -= {"product_documents"}
+    assert "product_documents" in MACHINE_PHASES
     assert used <= HUMAN_PHASES, f"not localised: {sorted(used - HUMAN_PHASES)}"
 
 

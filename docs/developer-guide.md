@@ -129,7 +129,8 @@ The manifest is the annotated `docs/project.yaml.example`; the worked example's 
 `docs/examples/profiled-project/.beeverforge/project.yaml`, and its profile is
 `docs/examples/profiled-project/.beeverforge/profiles/house-style.yaml`.
 
-A path the manifest names is read from the checkout and from nowhere else: an entry that resolves
+A job reads these files from the commit it started from, so one that is not committed is not
+read; `explain` and `doctor` read the checkout as it is on disk. An entry that resolves
 outside the repository is **refused** — the job's log says so, `beeverforge doctor` fails the
 project, and `explain` prints the row as `refused`. A path that is not there prints as
 `missing`. Either way the agent runs without it, which is exactly what the row is for.
@@ -235,10 +236,12 @@ exactly what it did by `explain`.
 deployment. The `.md` files directly in it are inlined; the ones under
 `$BEEVERFORGE_GUIDELINES_DIR/reference/` are indexed and read on demand.
 
-**How a change is shown to work.** The house rule for any behaviour is a guard and a mutation
-plan that proves the guard bites: `tools/mutations/` holds one plan per claim, run by
-`tools/mutate.py`, and every row must turn its test red. This page has one,
-`tools/mutations/the_developer_guide_runs.py`. When you change a prompt or a guideline, run
+**How a change is shown to work.** By what the platform left on record, never by a comparison with
+a sentence or with its own source. `tests/journey/` plays a card's whole life with scripted models
+on a real engine, board and repository (`python -m tests.journey.run`, about a minute and a half):
+a power cut, a refused change, a conflict, a divided card, a red main line. What the platform DOES
+gets one step there, or a small test on a real bed when the journey cannot reach it; what a role
+SAYS is mended on its page. When you change a prompt or a guideline, run
 `beeverforge explain --full` on a project and read the text the agent will read.
 
 **The one behaviour that is not written in markdown yet: the product role's gestures.** What a

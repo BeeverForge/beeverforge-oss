@@ -139,6 +139,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from beeverforge import namespace
+from beeverforge.adapters.credential.package_feeds import handed_to
 from beeverforge.onboarding.readiness import LOCAL, WORKER
 
 log = logging.getLogger("beeverforge.onboarding.firstrun")
@@ -171,10 +172,6 @@ __all__ = [
 STAGES: tuple[str, ...] = (
     "box", "workspace", "setup", "isolation", "agent", "diff", "gates", "review", "teardown",
 )
-
-#: `machine._SETUP_TIMEOUT` — the same wall a real job gives the client's install commands. A
-#: rehearsal that timed out where a job would not have would report a failure that is ours.
-SETUP_TIMEOUT = 1800
 
 #: Stations that can spend money. Everything else is 0 tokens by construction.
 COSTED_STAGES: tuple[str, ...] = ("agent", "review")
@@ -295,6 +292,20 @@ class Consent:
     #: Who said so. A consent with no name is a consent nobody gave, and this line lands in the
     #: report a client reads.
     by: str = ""
+
+
+def runs_on_record(project: str) -> list[dict] | None:
+    """What this deployment recorded of a project's agent runs, or None when there is no memory to
+    read: "nothing recorded" and "nothing can be read" are opposite facts, and an empty list
+    downstream would be both."""
+    import os
+
+    from beeverforge.api.metrics_view import _configured_sink
+    from beeverforge.observability.query import records_of_kind
+
+    if _configured_sink() is None and not os.environ.get("BEEVERFORGE_METRICS_TABLE"):
+        return None
+    return records_of_kind(project, "agent_run", limit=200)
 
 
 def _numbers(rows: list[dict], role: str) -> list[float]:
@@ -1103,9 +1114,21 @@ class _Runner:
             self.finish(_ok("setup", "this project declares no setup command", on=self.on),
                         started)
             return True
+        from beeverforge.orchestrator import clean_environment
+
+        if clean_environment.asked(self.p.manifest()):
+            rc, out = clean_environment.enter(self.box, self.workspace)
+            if rc != 0:
+                self.finish(_fail(
+                    "setup", f"the clean environment could not be made (exit {rc})\n{_tail(out)}",
+                    clean_environment.REMEDY, on=self.on), started)
+                return False
         for command in commands:
-            rc, out = self.box.run(workspace=self.workspace, command=command,
-                                   timeout=SETUP_TIMEOUT)
+            # THE SAME WALL A REAL JOB GIVES IT: a rehearsal that timed out where a job would not
+            # have would report a failure that is ours
+            with handed_to(self.box):
+                rc, out = self.box.run(workspace=self.workspace, command=command,
+                                       timeout=self.p.manifest().timeouts.setup_minutes * 60)
             if rc != 0:
                 self.finish(_fail(
                     "setup", f"`{command}` exited {rc}\n{_tail(out)}",
@@ -1181,11 +1204,14 @@ class _Runner:
         self.ticket = rehearsal_ticket(repo=self.p.project_name,
                                        base_branch=manifest.base_branch)
         from beeverforge.orchestrator.context import PromptBudgetError
+        from beeverforge.orchestrator.session_tests import for_the_agent
 
         try:
             agent = self.p.executor()
             ctx = self.p.context(self.ticket, self.workspace)
-            result = agent.execute(sandbox=self.box, workspace=self.workspace, context=ctx)
+            # the box as a job hands it to its builder: the test runs it starts are bounded (#639)
+            result = agent.execute(sandbox=for_the_agent(self.box, manifest, self.p.repo_path()),
+                                   workspace=self.workspace, context=ctx)
         except PromptBudgetError as exc:
             # THE DEPLOYMENT'S SETTING, NOT THE HARNESS (#364): the context refuses a budget nobody
             # can read before any pass, and the remedy below would send the operator to the
@@ -1659,7 +1685,8 @@ def probes_for(project, *, image: str | None = None, turn_cap: int = DEFAULT_TUR
         from beeverforge.box_prove import _hash_commands
 
         m = _manifest()
-        return _hash_commands(list(m.setup), gate_commands(m.validation), component_gates(m))
+        return _hash_commands(list(m.setup), gate_commands(m.validation), component_gates(m),
+                              getattr(m, "setup_environment", "image"))
 
     def _gates_proven() -> bool:
         """Whether a VALID proof covers the very commands the gates stage would run.
@@ -1706,7 +1733,8 @@ def probes_for(project, *, image: str | None = None, turn_cap: int = DEFAULT_TUR
         from: that adds `box.env`, which this box holds back for the reason above, and the image's
         pull credential, which this list does not pass either. ADR-0037's addendum of 2026-11-16
         records what the rehearsal gets: the job's minted credential (none, for a local box), and
-        neither `box.env` nor the pull credential (#581)."""
+        neither `box.env` nor the pull credential (#581). Nor what `box.setup_identity_env` hands
+        the job's `setup:` (#570)."""
         knobs = {
             key: value
             for key in ("network", "cache_volume", "cpus", "memory")
@@ -1716,6 +1744,15 @@ def probes_for(project, *, image: str | None = None, turn_cap: int = DEFAULT_TUR
 
         if volume := (os.environ.get("BEEVERFORGE_TOOLBOX_VOLUME") or "").strip():
             knobs["toolbox"] = volume
+        # WHO READS THE PROJECT'S PACKAGE FEEDS, as a job's box has it: the credential is handed to
+        # the `setup:` of this round alone (`handed_to`), never to the agent's passes
+        if (named := getattr(getattr(project, "box", None), "feeds", None)) is not None:
+            from beeverforge.adapters.credential.package_feeds import (
+                PackageFeeds,
+                forge_identities,
+            )
+
+            knobs["feeds"] = PackageFeeds(named, forge_identities(project))
         box = build_sandbox(default_sandbox(), image=_image(),
                             project=f"{project.name}-rehearsal",
                             root=_repo().parent / ".beeverforge-worktrees",
@@ -1807,21 +1844,6 @@ def probes_for(project, *, image: str | None = None, turn_cap: int = DEFAULT_TUR
                              product=material.for_the_brief() if material is not None else None,
                              records=_records(ticket))
 
-    def _past_runs() -> list[dict] | None:
-        """This deployment's own recorded spend, or None when there is no memory to read.
-
-        `records_of_kind` answers `[]` for both "nothing recorded" and "the read failed", which are
-        opposite facts — so the absence of any sink is detected HERE, where it can still be told
-        apart, rather than downstream where both arrive as an empty list."""
-        import os
-
-        from beeverforge.api.metrics_view import _configured_sink
-        from beeverforge.observability.query import records_of_kind
-
-        if _configured_sink() is None and not os.environ.get("BEEVERFORGE_METRICS_TABLE"):
-            return None
-        return records_of_kind(project.name, "agent_run", limit=200)
-
     def _cap_enforced() -> bool:
         return hasattr(_agent(), "max_turns")
 
@@ -1841,7 +1863,7 @@ def probes_for(project, *, image: str | None = None, turn_cap: int = DEFAULT_TUR
         reviewer=lambda: (build_reviewer(project)
                           if getattr(_manifest(), "review_mode", "advisory") != "off" else None),
         context=_context,
-        past_runs=_past_runs,
+        past_runs=lambda: runs_on_record(project.name),
         bot=bot_identity,
         turn_cap_enforced=_cap_enforced,
         turn_cap=turn_cap,

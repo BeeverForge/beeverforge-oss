@@ -1,0 +1,19 @@
+# Stack preset: .NET. See python.yaml for the rationale (ADR-0001 D-2).
+#
+# No version is named here: `dotnet` picks the SDK the repository asks for (`global.json`, the
+# target frameworks), and `box prove` says which one is missing from the box.
+stack: dotnet
+validate:
+  # Advisory, as a scanner is and for the same reason: on a repository that never ran it, it
+  # reports the whole history's formatting. A project that is clean sets `advisory: false`.
+  lint:
+    command: "dotnet format --verify-no-changes"
+    advisory: true
+  type: "dotnet build --nologo"
+  # `-m:1`: one test project at a time. Two that write at once mix their lines, and then nobody
+  # can read which tests failed. Quieter than this, two of the three test frameworks print only
+  # how many failed.
+  test: "dotnet test --nologo -m:1"
+# The tests, one per line. The exit code is the test tool's own: a list cut short by a project that
+# does not build is no list.
+test_inventory: "tests=$(dotnet test --list-tests --nologo -m:1) && printf '%s\\n' \"$tests\" | sed -n 's/^    //p'"

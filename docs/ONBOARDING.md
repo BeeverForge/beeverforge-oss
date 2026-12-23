@@ -280,6 +280,30 @@ If the row is still empty: fill it now (subscription: `CLAUDE_CODE_OAUTH_TOKEN` 
 §0 — compose bakes the environment in at container creation, so editing the file alone changes
 nothing.
 
+### Which credential, for which door
+
+Both rows make a job run. They are not the same choice once other people depend on the deployment.
+This is what the project recommends:
+
+| how you run it | the credential we recommend | why |
+|---|---|---|
+| [one machine](setup/one-machine.md), on your own work | the login your agent already has on that machine | the agent runs as you, and there is no token to copy or to lose |
+| Docker, you alone, to try it | either row | nobody else depends on it yet; change it before somebody does |
+| Docker, several people on one panel, jobs that start with nobody at the keyboard | an API key your organisation owns: `ANTHROPIC_API_KEY` for Claude Code | whoever runs the deployment is billed for it, and it does not stop with one person's plan or the day that person leaves |
+| an organisation with a cloud account or a model gateway of its own | that route: Amazon Bedrock, Google Vertex AI, [Microsoft Foundry](setup/foundry.md) or the gateway | billing, access and network stay where the organisation already controls them; it is variables named in the project's `box.env`, not another build ([what Claude Code offers an organisation](https://code.claude.com/docs/en/third-party-integrations)) |
+
+**What a plan allows for automated or shared use is your provider's to say, not ours, and it
+changes.** Read your agent's row before you choose, for one machine too:
+
+| agent | signing in, and what each way is for | the terms |
+|---|---|---|
+| `claude_code` | [authentication and credential use](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) | [commercial](https://www.anthropic.com/legal/commercial-terms), [consumer](https://www.anthropic.com/legal/consumer-terms) |
+| `codex` | [authentication](https://learn.chatgpt.com/docs/auth) | [services agreement](https://openai.com/policies/services-agreement/), [terms of use](https://openai.com/policies/terms-of-use/) |
+| `kimi` | [Kimi Code community guidelines](https://www.kimi.com/code/docs/en/kimi-code/community-guidelines.html) | [Kimi Open Platform](https://platform.kimi.ai/docs/agreement/modeluse) |
+| `opencode` | [providers](https://opencode.ai/docs/providers/): it signs in to the provider your `model:` names, so that provider's terms apply too | [OpenCode](https://opencode.ai/legal/terms-of-service) |
+
+### What else there is to choose
+
 Four agents are supported behind one contract (`claude_code`, `codex`, `kimi`, `opencode`) and the
 choice is a value in your registry entry, not a code change — and so is **which model** each one
 runs (§11). If your security team requires model traffic to stay inside your own cloud account,
@@ -330,6 +354,10 @@ factory still works, you just name tickets directly. On **Azure DevOps**, regist
 `dev.azure.com` clone URL instead — it carries the organisation/project/repository, and Azure
 Boards ships with the project, so there is no board to create:
 [docs/setup/azure-devops.md](setup/azure-devops.md) §5 is that step.)
+
+A project added with `project add` is added with pickup **off**: it has no box image and no forge
+identity yet. Once its box is proved (`beeverforge box prove <name>`), `beeverforge act enable -p <name>`
+switches pickup on; `project add --enabled` does it at once.
 
 A repository that moved, a different board or a different CI is not a new registration:
 `project add` refuses a name that is registered differently, and removing then adding drops the
@@ -450,6 +478,13 @@ on the way, so a proof that failed for a reason you have since fixed (a missing 
 credential) clears without any other command. What re-running does not do is merge: that is
 the next step, and it is yours.
 
+**What you act on is at the top of the pull request.** The verdict, the questions and the
+instruction come first; what failed comes last, one line for each command, with its first failing
+line and how many lines repeat it. Where the forge limits a description (Azure DevOps accepts
+4,000 UTF-16 units) the explanations give way first, then the evidence, and the questions last, and
+each part that gave way says how much of it is shown. The whole of it is in the onboarding's
+journal, `/api/jobs/<project>/onboard/events`.
+
 ### Then YOUR step: review and merge
 
 **The factory never merges its own proposals, and that is the design, not a limitation.** The
@@ -466,6 +501,15 @@ reporting it until the merge lands. What to look at while reviewing:
   nothing is worse than none at all;
 - `setup:` — the proof in the PR body says whether it ran green in the box;
 - the questions in the body: they are the ones nothing in the repository could answer.
+
+**A pipeline that extends a template is read through it.** Where an Azure pipeline's steps are in a
+template, onboarding reads the template, with the parameters the pipeline passes. A template in
+another repository is read when the product declares that repository: one of the same run, the
+context repository, or one in the `sources:` of its declaration. What the product does not declare
+is never cloned. Each template that was not read is a question in the pull request, with the reason.
+Steps and templates under `${{ if … }}` or `${{ each … }}` are not read, and the pull request says
+so: what they run depends on a value only the pipeline has. The steps a pipeline hands to a template
+are read where the pipeline writes them.
 
 **A pipeline you switched off is not proposed as a gate.** On disk a retired workflow is
 byte-identical to a living one, so reading files alone cannot tell them apart — but `onboard` has
@@ -516,6 +560,44 @@ names none. A provider that refuses a repository, its preview or the context rep
 that the failed step, with the remedy, and the rest still run. Anything else stops the run, and
 the journal's last line says where. A run where a repository or a preview failed and nothing
 else changed says so, and never that everything was already there.
+An onboarding on the worker has six hours. One that passes them, or is cancelled, ends the proof
+or the agent pass it is in, starts nothing else, and its journal's last line says what it did not
+reach.
+
+**Going on from an onboarding that stopped.** Add `--resume` to the same command:
+
+```bash
+docker compose --env-file .env.compose exec worker \
+  beeverforge onboard myapp --source <owner>/web --source <owner>/api --resume --yes
+```
+
+A repository whose onboarding pull request is open is skipped and named: it is not cloned, and not
+proven again. When the context's pull request is open the backfill is skipped too, so its agent
+passes are not paid for twice. One whose pull request merged, or could not be asked about, is
+onboarded as usual. Without `--resume` a second run proves and backfills everything again, finds
+the pull requests open, and opens none twice.
+
+**What it costs, before it starts.** Writing the context takes agent passes, and they cost money.
+Without `--yes` the command names the repositories it would open a pull request on and what the
+passes may cost, and starts nothing. `--yes` approves both, so a script that gives it runs as it
+did: the same line is printed first, and it is kept in the run's record with who approved it. The
+range comes from the backfill passes this deployment recorded for the project, or for its other
+projects when it is this one's first. With none on record it says the cost is unknown, never zero.
+The number of passes is the most there can be: one for each repository's documents and five for
+its concepts. A repository whose manifest sets `okf_concept_budget` gets that number instead. The
+run's last word says what the passes cost in total.
+
+**How it stands, from anywhere.** An onboarding of many repositories runs for hours. From any
+terminal where the factory runs, and whoever started it:
+
+```bash
+docker compose --env-file .env.compose exec worker beeverforge onboard status myapp
+```
+
+It says how long it has run, what it is doing now, each repository with the step it is at, and
+what the agent passes cost so far. It starts nothing. After the run ends, or its process is
+killed, it says how it ended. The last 20 are kept: give an id to read an older one,
+`beeverforge onboard status myapp <id>`. A screen asks the same of the `onboard_status` row.
 
 ### The manual session — when the developers are in the room
 
@@ -769,6 +851,11 @@ then the first card dies on its first pass. A refused credential fails the proof
 harness's own words; a rate limit, a vendor or network failure, or no answer in time is a warning
 and leaves the proof standing.
 
+The passes that judge — the one that sizes a card first — run the **worker's own** copy of the
+harness, not the box's, and the two are updated apart. So the proof asks that copy the same word and
+names its path and version (`judging harness`). It is a warning when it does not answer, never a
+failure: your box is fine, and the cards would go unsized.
+
 **The command is the `box_prove` row**, so a screen of your own asks for the same proof with
 `POST /api/act/box_prove` and `{"params": {"project": "myapp"}}` (`repo`, `image` and `sandbox`
 are the command's flags). `beeverforge box prove` proves in place and answers the proof document:
@@ -778,6 +865,17 @@ gets the proof run on the worker, and the answer comes back at once with the run
 `handle`. A second ask while that proof runs gets the same handle back. `beeverforge doctor myapp`'s
 `box_proof` line says what the proof found once it ends. A `ref` is measured and never recorded, so
 it is `beeverforge box prove`'s only: anywhere else it is refused before anything starts.
+
+**It also says what only your forge runs.** The proof reads the pipelines a pull request runs and
+names each step that none of your gates runs, because a card meets those after its review, with the
+pull request already open. Add the ones a box can run to `validate:` (a dependency audit, a secret
+scan) and declare the others under `forge_only:` with their reason. Until each is one or the other
+the command and the certificate warn, and **your cards keep running**: the proof stands, and both
+answer as the proof does. A gate that only names what it runs (`make
+lint`, a package script, a script of yours) is read through, and one that cannot be is named as
+what may run the step. A step it could not read, a task or a template in another repository, is said
+as not read. It also lists the packages your image already carries when your `setup:` installs into
+its Python; `setup_environment: clean` starts `setup:` from none.
 
 **On the one-machine door there is no image**, so the proof pins what there is instead: your own
 `setup:` and `validate:` run in a worktree box, the harness's version is recorded the way a
@@ -865,6 +963,16 @@ measured**: a laptop is not the machine that runs your tickets, and a credential
 
 Exit code 0 only when pickup is genuinely unblocked.
 
+```bash
+beeverforge env check myapp --restore      # also runs your `setup:` in the box, now
+```
+
+The box proof says how your `setup:` went on the day it was taken, and a package feed can stop
+answering after that. With `--restore` the check runs it again, in the same box a job gets, and
+names a NuGet feed it could not read, or one that refused the box. It takes as long as your install
+does, records nothing, and hands the box nothing it does not already have. Without it, a failed
+proof's first reason is in the report.
+
 ---
 
 ## 7 · The rehearsal
@@ -894,8 +1002,9 @@ beeverforge env rehearse myapp --yes --no-gates
 
 Write an issue with an **objective** and **acceptance criteria** — a ticket with neither is
 refused by the spec gate before an agent is paid, and it says so on the card. Headings are
-matched by meaning, English or Portuguese (`## Objetivo`, `## Critérios de aceite` work), and a
-refusal names the headings it DID find:
+matched by meaning, English or Portuguese (`## Objetivo`, `## Critérios de aceite` work), at level
+2 only (Heading 2 in Jira's or Azure's editor), and a refusal names the headings it DID find, the
+ones at another level included:
 
 ```markdown
 ## Objective
@@ -1022,14 +1131,32 @@ components:
   infra: { path: terraform/, stack: terraform, risk: high }
 ```
 
+A component's `stack` brings the gates that ship for it: `python`, `node`, `terraform`, `dotnet`
+(and `security-oss`). They run at the repository's root, and a gate the component or the repository
+declares wins over the one that ships. **`dotnet`** restores, builds, runs the tests and checks the
+format (`dotnet format --verify-no-changes`). Its tests leave out the categories `Integration`,
+`E2E`, `EndToEnd` and `External`, which need what the box does not have, and an older target runs on
+the next newer runtime the box carries. Declare the gate yourself when:
+
+- the solution is not at the root. `onboard` proposes the gates with the path of each area's own
+  solution, or of the one that holds its projects, and asks when it cannot tell which. A `dotnet`
+  command your pipeline already runs for the area stays the gate; another stack's does not stand
+  for it;
+- a project targets the .NET Framework (`net48`), which does not run on Linux: pass `--framework`;
+- the tests run on Microsoft.Testing.Platform, whose filter is written another way.
+
 **Multi-repo, one product** — register ONCE (the "main" repository is the default) and put all
 the repos' cards on the same board. **The card carries its repository**: on GitHub Projects a
 card IS an issue in a repo, and the factory follows it — clone, box, branch, PR, CI watch, all
 against the card's repo (on Azure Boards the card's **Area Path** names the repo — leaf name by
-default, or the `areas:` map in the guide's §7). Each repository carries its own manifest, so
-each declares its own gates. Tickets named directly are qualified the same way:
-`owner/web#123`. The product's membership is declared once, in the context repo's
-`sources:` list (§9's `product init` infers it; add `--source` for the rest).
+default, or the `areas:` map in the guide's §7). On the platform's own board the card keeps its
+number and the board keeps its repository beside it; the repository has to be one the context
+repo's `sources:` list names, spelled as it is there, and the card's branch is
+`beeverforge/<project>--<number>` so that two boards never meet on one. Each repository carries
+its own manifest, so each declares its own gates. Tickets named directly are qualified the same
+way: `owner/web#123` (on the platform's own board, by the number). The product's membership is
+declared once, in the context repo's `sources:` list (§9's `product init` infers it; add
+`--source` for the rest).
 
 The whole first-time setup for this shape is the §3 command with the repositories named:
 
@@ -1138,6 +1265,46 @@ is a line of code in `orchestrator/merge_policy.py` rather than an intention:
 
 So the useful shape is usually not all-or-nothing: leave `merge_policy: auto` and mark the areas
 you want your eyes on — authentication, billing, migrations — as `risk: high` in `components:`.
+
+**With `merge_policy: auto`, a change the factory corrected after its review is read again, and goes in with nobody.** The factory repairs a red build, mends a conflict with the base, or settles a criterion the review found not met. Then a new automatic review reads exactly the commit the correction left. If it approves it, that commit goes in and nobody is asked; what is pushed after it does not. Nothing is armed: once the checks your base requires are green, the factory asks the forge to merge the commit that was read, and the forge refuses any other. There is no setting for this.
+
+A person is still asked for what is theirs: high risk, a protected file, a check or a test the correction loosened, a suppression it added, a criterion somebody verifies by hand, a push by somebody else, and any card they answered at its gate themselves. The card says which, once.
+
+**It stays as it was where it cannot be done:** a base that requires no build, a forge that cannot merge a commit it is told, a branch with a merge queue, a base that requires the branch to be up to date (the forge refuses a commit otherwise), a credential that may not read the base's rules, or a run nobody follows. There the merge is armed on the forge, which takes what the branch holds, and after a correction a person merges. `beeverforge doctor` says on its `merge_gates` line which of the two a project gets and what to change to get the first (for example, make the project's build required on the base). With `merge_policy: human` a person merges, as always.
+
+**A card that waited for a red main line is read again.** When the product's main line is red for something that is not the card's, the card waits, and a merge the factory had armed is withdrawn when the wait begins. When the line is green again the card takes it in, its tests are counted again against the line as it is then, and a new automatic review reads the commit the card held. If it approves it (with or without findings; a rejection never goes in), the factory asks the forge for exactly that commit, once its checks pass. A commit somebody else pushed meanwhile is a person's, even if a later review approves it. Where the commit that was read cannot be merged (above), a person merges, whatever the review said; who asked for the card and the operators are told once, with what the review said.
+
+A card whose repository cannot be named, or a project without a reviewer, is a person's merge too.
+
+**A correction that switches a test off is always a person's.** When a correction the factory made adds one of the lines below to a test file, the merge is left to a person and the card says which line, in the project's language. This list is a help, not the rule: the new review's own reading of the whole change is the rule, and it also reads what no row names.
+
+| Spelling added | What a person reads (en) | O que a pessoa lê (pt-BR) |
+|---|---|---|
+| `pytest.skip(` | a correction switched off the test: it skips it with `pytest.skip(` | a correção desligou o teste: mandou pular com `pytest.skip(` |
+| `@pytest.mark.skip` | a correction switched off the test: it marked it `@pytest.mark.skip` | a correção desligou o teste: marcou com `@pytest.mark.skip` |
+| `@pytest.mark.skipif` | a correction switched off the test: it marked it `@pytest.mark.skipif` | a correção desligou o teste: marcou com `@pytest.mark.skipif` |
+| `@pytest.mark.xfail` | a correction switched off the test: it made a failure of it expected (`xfail`) | a correção desligou o teste: tornou a falha dele esperada (`xfail`) |
+| `pytestmark = pytest.mark.skip…` | a correction switched off every test of the file with `pytestmark = pytest.mark.skip…` | a correção desligou todos os testes do arquivo com `pytestmark = pytest.mark.skip…` |
+| `pytest.importorskip(` | a correction switched off the test: `pytest.importorskip(` skips it when a module is missing | a correção desligou o teste: `pytest.importorskip(` pula quando falta um módulo |
+| `raise SkipTest` | a correction switched off the test: it raises `SkipTest` | a correção desligou o teste: levanta `SkipTest` |
+| `unittest.skip` | a correction switched off the test: it marked it `unittest.skip` | a correção desligou o teste: marcou com `unittest.skip` |
+| `self.skipTest(` | a correction switched off the test: it calls `self.skipTest(` | a correção desligou o teste: chama `self.skipTest(` |
+| `return` | a correction switched off the test: it added a bare `return`, so the test ends before it checks anything | a correção desligou o teste: acrescentou um `return` solto, e o teste termina antes de verificar qualquer coisa |
+| `[Ignore…]` | a correction switched off the test: it marked it `[Ignore…]` | a correção desligou o teste: marcou com `[Ignore…]` |
+| `[Fact(Skip = …)]` | a correction switched off the test: it gave `[Fact(Skip = …)]` | a correção desligou o teste: colocou `[Fact(Skip = …)]` |
+| `[Theory(Skip = …)]` | a correction switched off the test: it gave `[Theory(Skip = …)]` | a correção desligou o teste: colocou `[Theory(Skip = …)]` |
+| `Assert.Inconclusive(` | a correction switched off the test: `Assert.Inconclusive(` ends it without a verdict | a correção desligou o teste: `Assert.Inconclusive(` o encerra sem veredito |
+| `Assert.Ignore(` | a correction switched off the test: it calls `Assert.Ignore(` | a correção desligou o teste: chama `Assert.Ignore(` |
+| `Skip.If(` | a correction switched off the test: it calls `Skip.If(` | a correção desligou o teste: chama `Skip.If(` |
+| `it.skip(` | a correction switched off the test: it wrote `it.skip(` | a correção desligou o teste: escreveu `it.skip(` |
+| `test.skip(` | a correction switched off the test: it wrote `test.skip(` | a correção desligou o teste: escreveu `test.skip(` |
+| `describe.skip(` | a correction switched off a group of tests: it wrote `describe.skip(` | a correção desligou um grupo de testes: escreveu `describe.skip(` |
+| `xit(` | a correction switched off the test: it wrote `xit(` | a correção desligou o teste: escreveu `xit(` |
+| `xdescribe(` | a correction switched off a group of tests: it wrote `xdescribe(` | a correção desligou um grupo de testes: escreveu `xdescribe(` |
+| `test.todo(` | a correction switched off the test: it turned it into `test.todo(` | a correção desligou o teste: transformou em `test.todo(` |
+| assertion removed or commented out | a correction took an assertion out of the test, or turned it into a comment | a correção tirou uma verificação do teste, ou a transformou em comentário |
+
+A word inside a string or a comment is not a spelling, and a bare `return` is read only in a test file that was there before the correction.
 
 **And with `human`, saying so counts.** The panel's attention bar carries `Merge`, `Adjust…` and
 `Discard` for a job that is waiting, and the tech-lead chat reaches the SAME rows: typing
@@ -1464,12 +1631,14 @@ the panel shows it as needing action. Skipping that ask was the older behaviour 
 shape backwards: the shops with the shortest pipelines were the only ones never asked to look at
 anything (#122).
 
-**Only on a remote box, today.** The promotion runs the job's box program with a promotion phase,
-and only a remote box runs that program — `worktree` and `container` run a job and have no
-promotion. On a local box `beeverforge doctor` fails `post_merge` for a manifest that declares
-`environments:`, before the first card is taken; without that check the job would fail after its
-merge and the card would never reach Done. On a local box, use a) instead: the deploy watch reads
-your CI through the forge and needs no box at all.
+**On any box.** A remote box runs the promotion as a task of its own; every other box — `worktree`
+and `container` among them — runs it on the worker, which holds the forge credential and reads the
+manifest from the repository the card belongs to. The walk runs no command of the
+manifest and no agent: it reads each stage's deploy status and `health_url`, creates the production
+tag on an approval, and writes the card. Before #1438 only a remote box could, and
+`beeverforge doctor` failed `post_merge` for a manifest that declared `environments:` on a local
+box; it no longer does, and a job there reaches the production gate and is released from the panel
+as on any other box.
 
 ### c) Ask a person to try it — the product role
 

@@ -44,7 +44,7 @@ import logging
 import re
 import time
 import urllib.parse
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 
 from beeverforge.adapters.azure_devops import AzureDevOpsClient, AzureDevOpsError
@@ -63,9 +63,11 @@ from beeverforge.adapters.forge.base import (
     ClaimFailed,
     ClaimUnanswered,
     CommentsNotListed,
+    CommitHand,
     ForgeAdapter,
     HeldBy,
     Holder,
+    Published,
     Reran,
     RerunRefused,
     ReviewComment,
@@ -74,16 +76,24 @@ from beeverforge.adapters.forge.base import (
     claim_ref,
     closed_work_item,
     error_anchored_excerpt,
+    findings_for_the_head,
     settled,
     stage_path,
 )
 from beeverforge.adapters.forge.base import truncated as _truncated
+from beeverforge.observability.limits import ci_log_max
 
 log = logging.getLogger("beeverforge.forge.azure_devops")
 
 #: How many changes one read of a commit diff asks for (`changed_files`); a change past it is said
 #: as unread, never as the files of the first page.
 _FILES_READ = 2000
+
+#: How many commits one read of a pull request's own history asks for (`commits`, #1303 F2); a
+#: pull request with more is read as unread past that, never as "nothing more was pushed".
+_COMMITS_READ = 500
+#: How many of a pull request's commits one page asks for (`pullrequests/<id>/commits`).
+_PR_COMMITS_PAGE = 100
 
 #: The `policy/evaluations` route is preview-only at 7.1 and says so out loud — a plain
 #: `api-version=7.1` answers `400: The requested version "7.1" … is under preview`. Pinned here
@@ -102,6 +112,10 @@ VOTE_REJECT = -10
 #: Azure DevOps ignores a null there. Verified live: the PATCH is accepted on a PR that was never
 #: armed, which is what makes `disable_auto_merge` a safe no-op.
 _NO_IDENTITY = "00000000-0000-0000-0000-000000000000"
+
+#: The service's code for "the source branch has been modified since the last merge attempt": a
+#: completion that named a commit which is not the head. The code is the same in every language.
+_SOURCE_MOVED = "TF401192"
 
 _POLICY_BUCKET = {
     "approved": "pass",
@@ -187,6 +201,22 @@ def _policy_kind(policy: dict) -> str:
     return "process"
 
 
+def _expired(evaluation: dict) -> str:
+    """Which result of a build no longer stands because the base moved, as `<head>..<merge of that
+    head with the base it ran on>`, where no other build has started for it; "" for anything else.
+
+    THE SERVICE READS IT `queued`, AS IT READS A BUILD ABOUT TO START, and only `isExpired` tells
+    them apart. Measured on a live organisation, 2026-12-18 and 19: with nothing armed nobody runs
+    it again; with auto-complete set the service does so by itself once (`wasAutoRequeued`), and
+    when the base moves again under that second build it starts no third."""
+    of = evaluation.get("context") or {}
+    if (_policy_kind(evaluation) != "code" or evaluation.get("status") != "queued"
+            or of.get("isExpired") is not True):
+        return ""
+    return (f"{of.get('lastMergeSourceCommitId') or ''}.."
+            f"{of.get('lastMergeCommitId') or of.get('buildId') or ''}")
+
+
 def _policy_blocks(policy: dict) -> bool:
     """Whether this policy can stop the merge. `isBlocking: false` is what the portal calls an
     OPTIONAL policy: it is evaluated, it is shown, and completing the pull request ignores it. A
@@ -239,10 +269,40 @@ def _policy_applies(config: dict, repository_id: str, ref: str) -> bool:
 
 
 def _policy_name(policy: dict) -> str:
+    """What the pull request's page calls this policy. A status policy is named by the status it
+    waits for, never by its type: two of them were both called "Status" here."""
     config = policy.get("configuration") or policy
-    return ((config.get("settings") or {}).get("displayName")
+    settings = config.get("settings") or {}
+    return (settings.get("displayName") or settings.get("defaultDisplayName")
+            or _context_name(settings.get("statusGenre"), settings.get("statusName"))
             or (config.get("type") or {}).get("displayName")
             or "policy")
+
+
+def _context_name(genre: object, name: object) -> str:
+    """`genre/name`, how Azure DevOps writes a status that has a genre, or `name`."""
+    return "/".join(p for p in (str(genre or "").strip(), str(name or "").strip()) if p)
+
+
+def _account(identity: object) -> str:
+    """The account behind an identity, as a project declares it: its sign-in name, or its id for an
+    identity that has none (a service's own account). NEVER THE DISPLAY NAME, which Microsoft
+    documents as not unique: two people may be shown by one."""
+    if not isinstance(identity, dict):
+        return ""
+    return str(identity.get("uniqueName") or identity.get("id") or "").strip()
+
+
+#: What a posted status says, in the port's words. `notSet` is a status nobody gave a result yet;
+#: `notApplicable` says nothing about this commit, so it is left out (`pr_head_check`).
+_STATUS_STATE = {"succeeded": "success", "pending": "pending", "notSet": "pending"}
+
+
+def _the_word(states: Iterable[str]) -> str:
+    """One word for everything that was said of a check on one commit, the worst of it winning:
+    two reports under one name that disagree are not a pass. `absent` when nothing was said."""
+    said = set(states)
+    return next((w for w in ("failure", "pending", "success") if w in said), "absent")
 
 
 def _redact(text: str) -> str:
@@ -376,6 +436,80 @@ def _identity_named(identity) -> str:
 _BUILD_LOGS_READ = 2
 
 
+def _the_steps_that_failed(records: list[dict]) -> list[dict]:
+    """The records of a build whose logs say why it failed: its failed STEPS, and what holds them
+    (the job, the phase) only when no step failed with a log of its own — for EACH JOB.
+
+    A failed step fails everything around it, and the job's log is every step's, one after another,
+    the machine's preparation included. Read beside the step's it made the excerpt too long to be
+    whole, and a log that was not read whole cannot say "no changed file is named here": on a real
+    build 38 lines told it all, 557 were read, and an agent was paid for a test that had failed by
+    chance (#756). An agent lost or a job past its time fails with no failed step: there the job's
+    log is the one there is — and one such job beside another whose step failed must still be read,
+    not hidden by that step."""
+    def has_log(record: dict) -> bool:
+        return bool((record.get("log") or {}).get("id"))
+
+    def failed(record: dict) -> bool:
+        return str(record.get("result") or "").lower() == "failed" and has_log(record)
+
+    failed_records = [r for r in records if failed(r)]
+    if not failed_records:
+        return []
+    if not any(str(r.get("type") or "").lower() == "job" for r in records):
+        return failed_records
+    by_id = {str(r["id"]): r for r in records if r.get("id") not in (None, "")}
+    linked = any(str(r.get("parentId") or "") in by_id for r in records)
+
+    def job_of(record: dict):
+        cur, seen = record, set()
+        while isinstance(cur, dict):
+            if str(cur.get("type") or "").lower() == "job":
+                ident = cur.get("id")
+                return str(ident) if ident not in (None, "") else id(cur)
+            ident = cur.get("id")
+            if ident in seen:
+                break
+            seen.add(ident)
+            parent = str(cur.get("parentId") or "")
+            cur = by_id.get(parent)
+            if cur is None:
+                break
+        return None
+
+    groups: dict[object, list[dict]] = {}
+    if linked:
+        for record in records:
+            groups.setdefault(job_of(record) or "", []).append(record)
+    else:
+        # A timeline with no parent ids (some trimmed answers): each Job owns what follows it
+        # until the next Job. The records before the first Job belong to no job.
+        current = None
+        for record in records:
+            if str(record.get("type") or "").lower() == "job":
+                ident = record.get("id")
+                current = str(ident) if ident not in (None, "") else f"job-{id(record)}"
+            groups.setdefault(current or "", []).append(record)
+    chosen: list[dict] = []
+    for group in groups.values():
+        failed_in = [r for r in group if failed(r)]
+        if not failed_in:
+            continue
+        tasks = [r for r in failed_in if str(r.get("type") or "").lower() == "task"]
+        chosen.extend(tasks or failed_in)
+    if not chosen:
+        return failed_records
+    picked = {id(r) for r in chosen}
+    return [r for r in failed_records if id(r) in picked]
+
+
+def _source_commit(pr_data: object) -> str:
+    """The pull request's source commit id, or "" — the commit a completion or merge is pinned
+    to (`lastMergeSourceCommit`)."""
+    held = (pr_data or {}).get("lastMergeSourceCommit") if isinstance(pr_data, dict) else None
+    return str(held.get("commitId") or "") if isinstance(held, dict) else ""
+
+
 def _red_build_policies(evaluations: list[dict]) -> list[dict]:
     """The blocking build policies whose latest run failed, in the service's order."""
     return [ev for ev in evaluations
@@ -429,6 +563,25 @@ class AzureReposForge(ForgeAdapter):
 
     #: What this forge is called in a sentence a person or an agent reads (`base.display_name`).
     display_name = "Azure DevOps"
+
+    #: The checks the project declared a place for the findings of (manifest `checks:`,
+    #: `contracts/checks.py::tell_declared_checks`). Empty otherwise, and then nothing below reads
+    #: a comment or a status it did not read before.
+    declared_checks: dict = {}
+    #: WHAT THIS FORGE CAN DO BEYOND THE PORT (`contracts/forge_capabilities.py`, #1299). The core
+    #: asks for nothing that is not here, and a contract test holds each name.
+    #:
+    #: `credential_permissions` IS NOT HERE, and the reason is the vendor's. Azure DevOps answers a
+    #: personal access token's calls without saying what it was granted, the route that lists a
+    #: person's tokens takes an Entra ID token, and a machine identity has no scopes at all: what
+    #: it may do is its permissions on each repository. A pipeline here is a file in the
+    #: repository, so whether a credential may change it is `branch_protection`'s question.
+    capabilities = frozenset({
+        "merge_gates", "rerun_failed", "review_comments", "pr_ended_by", "claims",
+        "release_claims", "changed_files", "file_link", "deploy_history", "run_contents",
+        "test_run", "pinned_merge", "change_requests", "create_repository", "branch_protection",
+        "named_check", "check_findings",
+    })
 
     def __init__(self, repo: str, *, organization: str, project: str,
                  token: str | None = None, token_provider=None,
@@ -494,6 +647,11 @@ class AzureReposForge(ForgeAdapter):
         head, _, leaf = wanted.rpartition("/")
         name = leaf or wanted
         own = name.casefold() == self.repo.casefold()
+        # THE WHOLE COORDINATE, `organisation/project/repo`, is how a pasted address and a
+        # `sources:` entry write it: the organisation is this adapter's, and no part of a project
+        first, _, rest = head.strip().partition("/")
+        if rest and first.casefold() == self.organization.casefold():
+            head = rest
         return head.strip() if (head.strip() and not own) else self.project
 
     def _client_for(self, repo: str) -> AzureDevOpsClient:
@@ -1120,7 +1278,8 @@ class AzureReposForge(ForgeAdapter):
                 out.append(ReviewComment(
                     author=str(author.get("uniqueName") or author.get("displayName") or "someone"),
                     body=str(c["content"]), path=path, line=line,
-                    url=f"{page}?discussionId={thread.get('id')}"))
+                    url=f"{page}?discussionId={thread.get('id')}",
+                    thread=str(thread.get("id") or "")))
         return out
 
     def _me(self, client: AzureDevOpsClient) -> str:
@@ -1232,8 +1391,20 @@ class AzureReposForge(ForgeAdapter):
             opts["bypassReason"] = bypass
         return opts
 
-    def merge_pr(self, *, pr: str, repo: str = "") -> None:
+    #: A NAMED HEAD IS COMPLETED AT ONCE AND NEVER ARMED: auto-complete merges whatever the branch
+    #: holds when its policies pass, so a push after the check would go in unread. The job's own
+    #: merge therefore does not arm there either — the watch waits until this forge reads the
+    #: pull request clean and completes the checked commit pinned (`force_merge_pinned`).
+    arms_a_named_head = False
+    pins_its_merge_at_once = True
+
+    def merge_pr(self, *, pr: str, repo: str = "", head: str = "") -> None:
         """Trigger the merge, on the `auto` policy only.
+
+        A HEAD THE CALLER CHECKED IS COMPLETED DIRECTLY, never armed: auto-complete merges what
+        the branch holds when its policies pass, so a commit pushed after the check would go in
+        unread. The completion names `lastMergeSourceCommit` as the checked commit, and this
+        vendor refuses it when the source moved. The caller checked every policy green first.
 
         `repo` PICKS THE PROJECT AND THE PR'S OWN REPOSITORY STILL DECIDES — see `_pr`,
         which measured why: a project-wide id resolves the repository by itself here, and a
@@ -1257,6 +1428,11 @@ class AzureReposForge(ForgeAdapter):
         target = urllib.parse.quote(self._repo_of(pr_data))
         pr_id = int(pr_data["pullRequestId"])
         path = f"git/repositories/{target}/pullrequests/{pr_id}"
+        if head:
+            client.call("PATCH", path, body={
+                "status": "completed", "lastMergeSourceCommit": {"commitId": head},
+                "completionOptions": self._completion_options()})
+            return
         try:
             client.call("PATCH", path, body={"autoCompleteSetBy": {"id": self._me(client)},
                                              "completionOptions": self._completion_options()})
@@ -1268,6 +1444,42 @@ class AzureReposForge(ForgeAdapter):
                 "lastMergeSourceCommit": pr_data.get("lastMergeSourceCommit") or {},
                 "completionOptions": self._completion_options(),
             })
+
+    def complete_named(self, *, pr: str, head: str) -> None:
+        """Complete `pr` at the commit `head` and at no other (`base.complete_at`): `merge_pr`'s
+        completion of a checked head, with no auto-complete set and no policy bypassed.
+
+        MEASURED on a live organisation, 2026-12-18. A commit that is not the head is refused with
+        409 `TF401192`, also while a build is pending; a build that has not passed, with 403 and
+        its name; after either, the pull request is active and nothing is armed. In 20 races with
+        a push, no commit but the named one landed. AN ACCEPTED REQUEST IS NOT A MERGE: the answer
+        still reads `active`, the pull request reads `completed` 1.2 to 1.4 seconds later, and
+        once in the 20 a push arrived first and it never completed."""
+        from beeverforge.adapters.forge.base import TheHeadMoved
+
+        try:
+            self.merge_pr(pr=pr, head=head)
+        except AzureDevOpsError as exc:
+            if _SOURCE_MOVED in str(exc):
+                raise TheHeadMoved(str(exc)) from exc
+            raise
+    def force_merge_pinned(self, *, pr: str, head: str) -> None:
+        """Complete the pull request at `head` with the merge watch's own bypass reason — every
+        required check passed on this commit, not a person's instruction (#1303). Refused by the
+        service when the source moved past `head`."""
+        if not head:
+            raise RuntimeError(f"no head commit to pin the merge of {pr} to — not merged")
+        client = self._client()
+        pr_data = self._pr(pr)
+        repo = urllib.parse.quote(self._repo_of(pr_data))
+        pr_id = int(pr_data["pullRequestId"])
+        client.call("PATCH", f"git/repositories/{repo}/pullrequests/{pr_id}", body={
+            "status": "completed",
+            "lastMergeSourceCommit": {"commitId": head},
+            "completionOptions": self._completion_options(
+                bypass="merged by the delivery platform's merge watch: every required check "
+                       "passed on this commit"),
+        })
 
     def force_merge(self, *, pr: str) -> None:
         """Merge NOW, past the policies — the executable option a human picks on a PR that keeps
@@ -1392,6 +1604,13 @@ class AzureReposForge(ForgeAdapter):
         client.call("PATCH", f"git/repositories/{repo}/pullrequests/{pr_id}",
                     body={"status": "abandoned"})
 
+    def repository_of_pr(self, pr: str) -> str:
+        """`project/repository` out of a pull request's page (`base.repository_of_change`)."""
+        import re
+
+        found = re.search(r"/([^/]+)/_git/([^/]+)/pullrequest/\d+", str(pr or ""))
+        return "/".join(urllib.parse.unquote(g) for g in found.groups()) if found else ""
+
     def pr_merged(self, *, pr: str) -> bool:
         """Whether the PR has actually merged. `completed` is the only status that means it."""
         return str(self._pr(pr).get("status") or "").lower() == "completed"
@@ -1470,6 +1689,12 @@ class AzureReposForge(ForgeAdapter):
             return {}
         return got if isinstance(got, dict) else {}
 
+    def mergeable_state_at(self, *, pr: str) -> str:
+        """`mergeable_state`, with the source commit it was read on appended as `state@<sha>` —
+        the same `pr_data` read, so a moving source cannot give a clean state and another head."""
+        state, head = self._mergeability(pr)
+        return f"{state}@{head}" if state in ("clean", "unstable") and head else state
+
     def mergeable_state(self, *, pr: str) -> str:
         """The PR's mergeability in the sibling's vocabulary, so the merge-watch's self-heal reads
         the same words from either vendor.
@@ -1482,30 +1707,33 @@ class AzureReposForge(ForgeAdapter):
         for the policy instead of rebasing, which is what a developer would do here too.
 
         Best-effort: `unknown` on any read failure, so the loop degrades to plain polling."""
+        return self._mergeability(pr)[0]
+
+    def _mergeability(self, pr: str) -> tuple[str, str]:
         try:
             pr_data = self._pr(pr)
         except (AzureDevOpsError, ValueError) as exc:
             log.warning("could not read mergeability for PR %s (%s)", pr, str(exc)[:160])
-            return "unknown"
+            return "unknown", ""
         merge_status = str(pr_data.get("mergeStatus") or "").lower()
         if merge_status == "conflicts":
-            return "dirty"
+            return "dirty", ""
         if merge_status == "rejectedbypolicy":
-            return "blocked"
+            return "blocked", ""
         if merge_status in ("queued", "notset", ""):
-            return "unknown"  # Azure DevOps has not finished computing the preview merge
+            return "unknown", ""  # Azure DevOps has not finished computing the preview merge
         if merge_status == "failure":
             # Not a textual conflict — the server could not produce a merge for another reason.
             # Reported as `blocked` rather than `dirty` so the watch waits and asks a human at the
             # gate, instead of announcing a conflict that a person would open the PR and not find.
-            return "blocked"
+            return "blocked", ""
         try:
             # the SAME `pr_data` the merge status came from, not a second fetch: two reads of a
             # PR that is moving can disagree, and the disagreement would be invisible here
             ci = _ci_status_from_evaluations(self._evaluations(pr_data))
         except (AzureDevOpsError, ValueError) as exc:
             log.warning("could not read the policies for PR %s (%s)", pr, str(exc)[:160])
-            return "unknown"
+            return "unknown", ""
         # A RED BLOCKING POLICY IS `blocked`, NEVER `unstable` (#184). `unstable` is GitHub's word
         # for a pull request whose NON-required checks are red, which may merge — and it is one of
         # the two words the merge watch's self-heal merges on, here with `bypassPolicy` set. Since
@@ -1513,8 +1741,8 @@ class AzureReposForge(ForgeAdapter):
         # hold: said `unstable`, a read of the checks that raced a build turning red handed the
         # self-heal a policy to bypass.
         if ci in ("pending", "failure"):
-            return "blocked"
-        return "clean"
+            return "blocked", ""
+        return "clean", _source_commit(pr_data)
 
     def update_branch(self, *, pr: str) -> bool:
         """Azure DevOps has NO update-branch API — nothing corresponds to GitHub's
@@ -1539,6 +1767,32 @@ class AzureReposForge(ForgeAdapter):
         self._client().call(
             "PATCH", f"git/repositories/{repo}/pullrequests/{int(pr_data['pullRequestId'])}",
             body={"autoCompleteSetBy": {"id": _NO_IDENTITY}})
+
+    def auto_merge_armed(self, *, pr: str):
+        """Whether auto-complete is set on `pr`, by whom, and whether it is still active
+        (`base.arming_of`). RAISES when it cannot be read: unread is never "not armed".
+
+        READ ON THE ROUTE `disable_auto_merge` WRITES TO, the pull request in its own repository,
+        so the read that confirms a withdrawal is of the record the withdrawal changed. Armed is
+        an `autoCompleteSetBy` that names an identity other than the empty one a withdrawal
+        writes; ours is that identity being this credential's own (`_me`)."""
+        from beeverforge.adapters.forge.base import Arming
+
+        pr_data = self._pr(pr)
+        repo = urllib.parse.quote(self._repo_of(pr_data))
+        client = self._client()
+        data = client.call(
+            "GET", f"git/repositories/{repo}/pullrequests/{int(pr_data['pullRequestId'])}")
+        if not isinstance(data, dict) or not str(data.get("status") or "").strip():
+            raise AzureDevOpsError(f"PR {pr} read back with no status, so whether a merge is "
+                                   f"armed on it is not known")
+        who = data.get("autoCompleteSetBy")
+        who = who if isinstance(who, dict) else {}
+        set_by = str(who.get("id") or "").strip()
+        armed = bool(set_by) and set_by != _NO_IDENTITY
+        return Arming(armed=armed, ours=armed and set_by == self._me(client),
+                      by=_identity_named(who) if armed else "",
+                      is_open=str(data.get("status") or "").lower() == "active")
 
     def merge_commit_sha(self, *, pr: str) -> str | None:
         """The commit the PR landed on the base as — the exact commit the post-merge deploy runs
@@ -1573,8 +1827,11 @@ class AzureReposForge(ForgeAdapter):
                 "let an unread gate look like an absent one"
             )
         artifact = f"vstfs:///CodeReview/CodeReviewId/{project_id}/{pr_data['pullRequestId']}"
-        return self._client().values("policy/evaluations", params={"artifactId": artifact},
-                                     api_version=POLICY_API_VERSION)
+        # THE POLICIES THAT DO NOT APPLY come only when asked for: a change a required build's path
+        # filter leaves out must read "does not apply", not "no required build"
+        return self._client().values(
+            "policy/evaluations", params={"artifactId": artifact, "includeNotApplicable": "true"},
+            api_version=POLICY_API_VERSION)
 
     def pr_ci_status(self, *, pr: str) -> str:
         """"failure" | "advisory" | "none" | "pending" | "success" for the PR's gates (the port's
@@ -1626,6 +1883,12 @@ class AzureReposForge(ForgeAdapter):
             }
             if kind == "process":
                 row["remedy"] = _POLICY_REMEDY.get(_policy_type(ev)[0], _POLICY_REMEDY_GENERAL)
+            if row["name"] in self.declared_checks:
+                # A DECLARED CHECK'S FINDINGS ARE A COMMENT: it is about the code, whether a status
+                # or a build reports it, and its build is no log to read or run (`_red_builds`)
+                row["kind"], row["declared"] = "code", True
+            if expired := _expired(ev):
+                row["expired"] = expired
             build_id = (ev.get("context") or {}).get("buildId")
             if build_id:
                 row["url"] = self._build_page(pr_data, build_id)
@@ -1645,6 +1908,9 @@ class AzureReposForge(ForgeAdapter):
             repository_id = self._repository_id()
         except (AzureDevOpsError, ValueError) as exc:
             log.info("could not list the branch policies of %s (%s)", self.repo, str(exc)[:160])
+            if getattr(exc, "status", None) in (401, 403):
+                from beeverforge.adapters.forge.base import GatesNotListed
+                raise GatesNotListed("the credential may not read the base's policies") from exc
             return None
         ref = _branch_ref(base)
         rows: list[dict] = []
@@ -1661,6 +1927,38 @@ class AzureReposForge(ForgeAdapter):
                                                    _POLICY_REMEDY_GENERAL)
             rows.append(row)
         return rows
+
+    def required_pipelines(self, *, base: str) -> list[str] | None:
+        """The YAML files of the builds a merge into `base` requires (`required_pipelines_of`): the
+        blocking build policies of the same `policy/configurations` read as `merge_gates`, each
+        definition's `process.yamlFilename`. One call per required build.
+
+        A DEFINITION WITH NO YAML FILE (the portal's classic editor), and one whose file is in
+        ANOTHER repository, are named and are no path of this one. None when anything could not be
+        read: a list known to be partial is not an answer."""
+        try:
+            client, repository_id = self._client(), self._repository_id()
+            wanted = [str((c.get("settings") or {}).get("buildDefinitionId") or "")
+                      for c in client.values("policy/configurations")
+                      if isinstance(c, dict) and c.get("isEnabled") and not c.get("isDeleted")
+                      and _policy_blocks(c) and _policy_kind(c) == "code"
+                      and _policy_applies(c, repository_id, _branch_ref(base))]
+            files: list[str] = []
+            for one in dict.fromkeys(wanted):
+                found = client.call("GET", f"build/definitions/{urllib.parse.quote(one)}")
+                name = str((found.get("process") or {}).get("yamlFilename") or "").lstrip("/")
+                theirs = str((found.get("repository") or {}).get("id") or repository_id)
+                if not name:
+                    files.append(f"build definition {one}, which has no YAML file")
+                elif theirs.lower() != repository_id.lower():
+                    files.append(f"{name} in another repository")
+                else:
+                    files.append(name)
+        except (AzureDevOpsError, ValueError) as exc:
+            log.info("could not read which pipelines a merge into %s requires (%s)", base,
+                     _redact(str(exc))[:160])
+            return None
+        return files
 
     # ---- what a certificate reads (#356, `forge/base.py`'s optional capabilities) -------------
 
@@ -1716,20 +2014,6 @@ class AzureReposForge(ForgeAdapter):
         return BranchProtection(pr_required=pr_required, linear_history=linear,
                                 force_push_blocked=True if pr_required else None,
                                 auto_merge_enabled=None)
-
-    def credential_permissions(self) -> frozenset[str] | None:
-        """None, always — and the reason is the vendor's, not a read that failed.
-
-        A PERSONAL ACCESS TOKEN CANNOT READ ITS OWN SCOPES. Azure DevOps answers a PAT's calls
-        without saying what it was granted (there is no `X-OAuth-Scopes` here), and the route
-        that lists a person's tokens (`_apis/tokens/pats`) takes an Entra ID token, not a PAT. A
-        machine identity has no scopes at all: what it may do is its permissions on each
-        repository. And a pipeline here is a file in the repository, so a credential that can
-        push can change it — a question for the branch's policies, which `branch_protection`
-        reads, rather than for a scope. Saying `None` is what lets a certificate say `unknown`."""
-        log.info("Azure DevOps does not publish a credential's scopes to the credential, so what "
-                 "the credential of %s is granted is not read", self.repo)
-        return None
 
     def _build_page(self, pr_data: dict, build_id: object) -> str:
         """The portal page of one build, for a person. Composed, not read: the evaluation names
@@ -1857,6 +2141,24 @@ class AzureReposForge(ForgeAdapter):
                  "status": self._build_state(b), "url": self._build_url(b) or "",
                  "at": str(b.get("queueTime") or "")} for b in builds]
 
+    def runs_on(self, *, branch: str, limit: int = 40) -> list[dict] | None:
+        """`RunsAgainForge.runs_on`: the branch's builds, whatever the pipeline, without the ones a
+        timer started."""
+        builds = self._builds(branchName=_branch_ref(branch),
+                              **{"$top": str(max(1, min(int(limit), 100)))})
+        return [{"id": str(b.get("id") or ""), "sha": str(b.get("sourceVersion") or ""),
+                 "status": ("cancelled" if str(b.get("result") or "").lower() == "canceled"
+                            else self._build_state(b)),
+                 "url": self._build_url(b) or "", "at": str(b.get("queueTime") or ""),
+                 "name": str((b.get("definition") or {}).get("name") or "")}
+                for b in builds if not str(b.get("reason") or "").lower().startswith("schedule")]
+
+    def run_again(self, *, run: str) -> None:
+        """`RunsAgainForge.run_again`: the build's failed jobs, in the same build (`retry` on the
+        build itself), so whoever watches that build on that commit sees it run."""
+        self._client().call("PATCH", f"build/builds/{urllib.parse.quote(str(run))}",
+                            params={"retry": "true"}, body={})
+
     def contains(self, *, sha: str, commit: str) -> bool | None:
         """`DeployHistoryForge.contains`, by the commit diff: `sha` is `commit` or one of its
         ancestors exactly when nothing of `sha`'s history is missing from `commit` (`behindCount`
@@ -1896,6 +2198,36 @@ class AzureReposForge(ForgeAdapter):
         return {"stage": stage, "url": str((task.get("log") or {}).get("url") or ""),
                 "excerpt": excerpt}
 
+    def change_refs(self, *, pr: str):
+        """The branch the pull request is on, the one it goes into, and its head commit, read in
+        one answer (`base.change_refs_of`)."""
+        from beeverforge.adapters.forge.base import ChangeRefs
+
+        data = self._pr(pr)
+        branch = str(data.get("sourceRefName") or "").removeprefix("refs/heads/")
+        return ChangeRefs(
+            branch=branch,
+            base=str(data.get("targetRefName") or "").removeprefix("refs/heads/"),
+            head=self._branch_tip(data, branch) or self._head_of(data))
+
+    def _branch_tip(self, pr_data: dict, branch: str) -> str:
+        """The commit the pull request's own branch is at, or "" when it cannot be read. The pull
+        request's `lastMergeSourceCommit` is the source of the last COMPUTED merge and stays on the
+        old commit for a while after a push, so a push would not show in it."""
+        if not branch or str(pr_data.get("status") or "").lower() != "active":
+            return ""
+        try:
+            refs = self._client().values(
+                f"git/repositories/{urllib.parse.quote(self._repo_of(pr_data))}/refs",
+                params={"filter": f"heads/{branch}"})
+        except (AzureDevOpsError, ValueError, KeyError) as exc:
+            log.info("could not read the tip of %s (%s)", branch, str(exc)[:160])
+            return ""
+        for ref in refs if isinstance(refs, list) else []:
+            if isinstance(ref, dict) and ref.get("name") == f"refs/heads/{branch}":
+                return str(ref.get("objectId") or "")
+        return ""
+
     def changed_files(self, *, pr: str) -> list[ChangedFile] | None:
         """`ChangedFilesForge.changed_files`, by the commit diff between what the pull request
         merged into and what it merged. A rename is the file under its new name (`edit, rename`)
@@ -1923,6 +2255,78 @@ class AzureReposForge(ForgeAdapter):
             out.append(ChangedFile(path=path, how=REMOVED if "delete" in kinds else
                                    ADDED if "add" in kinds else CHANGED))
         return out
+
+    def commits(self, *, pr: str) -> list[CommitHand] | None:
+        """`base.commits_of` (#1303, F2; #1303 sixth reading, G2): every commit on `pr`, oldest
+        first, each as the PUSH that put it there names its pusher.
+
+        THE PUSH LIST CARRIES NO COMMITS (READ LIVE, Microsoft's 7.1 docs): `Pushes - List`
+        answers `pushedBy` and nothing else per push; only `Pushes - Get` (`includeCommits`) or a
+        commit's own read carries them. This reads the PULL REQUEST'S OWN COMMITS first
+        (`pullrequests/<id>/commits`, paged — a push-by-push walk of the branch could carry a
+        commit the PR no longer has, after a rebase), and then asks EACH ONE who pushed it
+        (`commits/<sha>`, whose `push.pushedBy` is the one record of that): neither call needs
+        the branch name, and AZURE REPOS KEEPS NO MATCHED ACCOUNT FOR AN INDIVIDUAL COMMIT'S
+        AUTHOR OR COMMITTER THE WAY GITHUB DOES, so `author_login` stays "": there is one
+        identity per commit here, not two.
+
+        PAST THE CAP THIS GIVES UP RATHER THAN READ HALF A PULL REQUEST: a list cut short would
+        be read as "the rest is clean", exactly the mistake `all_the_factorys` exists to refuse."""
+        try:
+            client = self._client()
+            pr_data = self._pr(pr)
+            repo = urllib.parse.quote(self._repo_of(pr_data))
+            pr_id = int(pr_data["pullRequestId"])
+            shas: list[str] = []
+            skip = 0
+            while True:
+                page = client.values(
+                    f"git/repositories/{repo}/pullrequests/{pr_id}/commits",
+                    params={"$top": str(_PR_COMMITS_PAGE), "$skip": str(skip)})
+                shas.extend(str((c or {}).get("commitId") or "") for c in page if c)
+                skip += len(page)
+                if len(shas) > _COMMITS_READ:
+                    log.info("%s has more commits than this can read, so it cannot say who "
+                             "pushed them", pr)
+                    return None
+                if len(page) < _PR_COMMITS_PAGE:
+                    break
+            rows: list[tuple[str, CommitHand]] = []
+            for sha in shas:
+                if not sha:
+                    continue
+                commit_data = client.call("GET", f"git/repositories/{repo}/commits/{sha}")
+                pushed_key = "push"  # NOT a literal call argument (#1303 delta): a bare
+                # `.get("push")` reads as a git push argv to the remote-transport and
+                # context-repository-semaphore guards, which scan literal Call arguments — this
+                # is a REST response's own field, nothing that reaches a remote itself.
+                push = commit_data[pushed_key] if pushed_key in commit_data else {}
+                by = push.get("pushedBy") or {}
+                if not (push.get("date") and by.get("id")):
+                    # A COMMIT WHOSE PUSHER, OR WHEN IT WAS PUSHED, CANNOT BE READ: sorted by a
+                    # date it does not have it would stand before the one first read and never be
+                    # compared, so the whole list answers for nothing (#1303, delta reading H1)
+                    log.info("%s: who pushed %s, or when, cannot be read", pr, sha[:10])
+                    return None
+                rows.append((str(push.get("date") or ""), CommitHand(
+                    sha=sha, committer_login=str(by.get("id") or ""),
+                    committer_name=str(by.get("displayName") or ""),
+                    committer_email=str(by.get("uniqueName") or ""))))
+        except (AzureDevOpsError, KeyError, ValueError, TypeError) as exc:
+            log.info("could not list the commits of %s (%s)", pr, str(exc)[:160])
+            return None
+        return [c for _date, c in sorted(rows, key=lambda r: r[0])]
+
+    def whoami(self) -> str | None:
+        """`base.whoami_of` (#1303, F2): the identity id this credential pushes as — the one
+        Azure Repos' pushes attribute a commit to (`commits`, `pushedBy.id`) — read once (`_me`),
+        never a name written in config. None when it could not be read."""
+        try:
+            return self._me(self._client())
+        except AzureDevOpsError as exc:
+            log.info("could not read which identity this credential pushes as (%s)",
+                     str(exc)[:160])
+            return None
 
     def file_link(self, *, path: str, commit: str, pr: str) -> str:
         """`ChangedFilesForge.file_link`: the file's page at the commit, rendered as a person reads
@@ -2099,11 +2503,117 @@ class AzureReposForge(ForgeAdapter):
                 "each file are a separate read this does NOT make)\n" + "\n".join(rows))
         return _truncated(body, max_chars)
 
-    def check_findings(self, *, pr: str, name: str) -> str:
-        """`""` — a policy's findings are not read here; a declared check stays an ask."""
-        return ""
+    def check_findings_why(self, *, pr: str, name: str) -> tuple[str, str]:
+        """`(findings, "")`, or `("", why there are none)`, for a check the project declared: the
+        comment of the pull request that `base.findings_for_the_head` chooses, as on GitHub.
 
-    def failed_ci_logs(self, *, pr: str, max_chars: int = 6000) -> str:
+        Every comment of every thread is read, whatever the thread's status: a reviewer that closes
+        its own thread, or that answers in one it opened before, has still published its findings.
+        Not a deleted comment, and not the service's own notes. The author is compared by account
+        (`_account`), by its name or its id.
+
+        RAISES when the comments could not be read: that is not "no findings"."""
+        declared = self.declared_checks.get(name)
+        marker = str(getattr(declared, "marker", "") or "")
+        author = str(getattr(declared, "author", "") or "").strip()
+        if not marker or not author:
+            return "", f"no place is declared for the findings of '{name}'"
+        try:
+            data = self._pr(pr)
+            threads = self._client().values(
+                f"git/repositories/{urllib.parse.quote(self._repo_of(data))}/pullrequests/"
+                f"{int(data['pullRequestId'])}/threads")
+        except (AzureDevOpsError, KeyError, ValueError) as exc:
+            raise RuntimeError(f"Azure DevOps did not list the comments on {pr} "
+                               f"({_redact(str(exc))[:160]})") from None
+        ids: dict[str, str] = {}
+        comments: list[Published] = []
+        for thread in threads:
+            for c in (thread.get("comments") or []) if not thread.get("isDeleted") else []:
+                if c.get("isDeleted") or c.get("commentType") == "system":
+                    continue
+                by = _account(c.get("author"))
+                ids[by] = str((c.get("author") or {}).get("id") or "")
+                comments.append(Published(author=by, body=str(c.get("content") or ""),
+                                          at=str(c.get("publishedDate") or "")))
+        wanted = author.casefold()
+        text, why = findings_for_the_head(
+            comments, marker=marker, author=author, head=self._head_of(data),
+            theirs=lambda c: wanted in (c.author.casefold(), ids[c.author].casefold()))
+        return _redact(text), why
+
+    @staticmethod
+    def _head_of(pr_data: dict) -> str:
+        return str((pr_data.get("lastMergeSourceCommit") or {}).get("commitId") or "")
+
+    def pr_head_sha(self, *, pr: str) -> str:
+        """The pull request's head commit (`base.head_sha_of`): the one a completion is checked
+        against, so the commit a check is read on is the commit a merge names."""
+        return self._head_of(self._pr(pr))
+
+    def pr_head_check(self, *, pr: str, check: str, head: str = "") -> str:
+        """How the check named `check` stands on the head commit of `pr`, or on `head`
+        (`base.head_check_of`): success | failure | pending | absent | unreadable.
+
+        THREE PLACES SAY IT HERE, and each counts only for the commit it is about:
+          · a required or optional BUILD of the branch, by the policy's name, when the commit it ran
+            on is this one and its result has not expired;
+          · a STATUS posted on the commit;
+          · a status posted on the PULL REQUEST, when it names the update (`iterationId`) whose
+            commit is this one. One that names no update says nothing about a commit.
+        A status is named as the pull request's page names it, `genre/name`, or by the name the
+        branch's policy gives it, and where that policy names the one account whose word counts
+        (`authorId`), nobody else's does. Two reports under one name must both pass (`_the_word`).
+
+        RAISES when any of the reads failed, which the door says as `unreadable`."""
+        data = self._pr(pr)
+        sha = (head or self._head_of(data)).lower()
+        if not sha:
+            return "unreadable"
+        said: list[str] = []
+        names = {check}   # what it is called, and what the status behind it is
+        only: set[str] = set()
+        for ev in self._evaluations(data):
+            if _policy_name(ev) != check:
+                continue
+            settings = (ev.get("configuration") or {}).get("settings") or {}
+            names.add(_context_name(settings.get("statusGenre"), settings.get("statusName")))
+            only |= {str(settings["authorId"])} if settings.get("authorId") else set()
+            of = ev.get("context") or {}
+            if (_policy_kind(ev) == "code" and of.get("isExpired") is not True
+                    and str(of.get("lastMergeSourceCommitId") or "").lower() == sha):
+                bucket = _POLICY_BUCKET.get(str(ev.get("status") or ""), "pending")
+                said += {"pass": ["success"], "fail": ["failure"], "skip": []}.get(
+                    bucket, ["pending"])
+        client = self._client()
+        repo = f"git/repositories/{urllib.parse.quote(self._repo_of(data))}"
+        one = f"{repo}/pullrequests/{int(data['pullRequestId'])}"
+        posted = client.values(f"{repo}/commits/{sha}/statuses", params={"latestOnly": "true"})
+        on_the_pr = [s for s in client.values(f"{one}/statuses") if s.get("iterationId")]
+        if on_the_pr:
+            here = {i.get("id") for i in client.values(f"{one}/iterations")
+                    if str((i.get("sourceRefCommit") or {}).get("commitId") or "").lower() == sha}
+            on_the_pr = [s for s in on_the_pr if s["iterationId"] in here]
+        for statuses in (posted, on_the_pr):
+            last: dict[tuple, dict] = {}
+            for s in sorted(statuses, key=lambda s: int(s.get("id") or 0)):
+                if only and str((s.get("createdBy") or {}).get("id") or "") not in only:
+                    continue
+                context = s.get("context") or {}
+                last[context.get("genre"), context.get("name")] = s
+            said += [_STATUS_STATE.get(str(s.get("state")), "failure")
+                     for context, s in last.items()
+                     if _context_name(*context) in names - {""}
+                     and s.get("state") != "notApplicable"]
+        return _the_word(said)
+
+    def _red_builds(self, evaluations: list[dict]) -> list[dict]:
+        """The red required builds a log is read from and that are run again: not one whose findings
+        the project declared, which are a comment and not a log."""
+        return [ev for ev in _red_build_policies(evaluations)
+                if _policy_name(ev) not in self.declared_checks]
+
+    def failed_ci_logs(self, *, pr: str, max_chars: int = 0) -> str:
         """The tail of the FAILING build logs for this PR's source branch, as the repair input.
 
         Walks the build's timeline for the records that actually failed and fetches only their
@@ -2129,7 +2639,7 @@ class AzureReposForge(ForgeAdapter):
         `refs/pull/<id>/merge`, which the old read — source branch only — never looked at."""
         try:
             pr_data = self._pr(pr)
-            red = _red_build_policies(self._evaluations(pr_data))
+            red = self._red_builds(self._evaluations(pr_data))
         except (AzureDevOpsError, ValueError) as exc:
             # Every read below derives from this one, so an unreadable PR would otherwise come out
             # as "CI is fine" — the shape of failure this codebase names as the expensive one.
@@ -2156,12 +2666,8 @@ class AzureReposForge(ForgeAdapter):
                 log.warning("could not read the timeline of build %s (%s)",
                             build_id, str(exc)[:160])
                 continue
-            for record in timeline.get("records") or []:
-                if str(record.get("result") or "").lower() != "failed":
-                    continue
+            for record in _the_steps_that_failed(timeline.get("records") or []):
                 log_id = (record.get("log") or {}).get("id")
-                if not log_id:
-                    continue
                 try:
                     lines = client.values(f"build/builds/{build_id}/logs/{log_id}")
                 except AzureDevOpsError as exc:
@@ -2170,8 +2676,19 @@ class AzureReposForge(ForgeAdapter):
                     continue
                 chunks.append(f"### {record.get('name') or 'step'}\n" + "\n".join(
                     str(line) for line in lines))
-        return error_anchored_excerpt(_redact("\n".join(chunks)), max_chars,
+        return error_anchored_excerpt(_redact("\n".join(chunks)), max_chars or ci_log_max(),
                                       heading=lambda line: line.startswith("### "))
+
+    def failed_steps(self, *, pr: str) -> list[str]:
+        """The failed steps of the red blocking builds whose log `failed_ci_logs` reads, by their
+        display name: the same policies, the same timeline, the same records."""
+        read, _unread = _split_by_log_read(self._red_builds(self._evaluations(self._pr(pr))))
+        names: list[str] = []
+        for build in dict.fromkeys(b for b in map(_build_of, read) if b):
+            timeline = self._client().call("GET", f"build/builds/{build}/timeline")
+            names += [str(r.get("name") or "step")
+                      for r in _the_steps_that_failed(timeline.get("records") or [])]
+        return names
 
     def rerun_failed(self, *, pr: str) -> Reran:
         """Run the failed blocking builds of this pull request again, by re-queueing their policy
@@ -2225,7 +2742,7 @@ class AzureReposForge(ForgeAdapter):
                                f"({str(exc)[:160]})") from exc
         client = self._client()
         rerun: list[str] = []
-        read, unread = _split_by_log_read(_red_build_policies(evaluations))
+        read, unread = _split_by_log_read(self._red_builds(evaluations))
         left: list[str] = [_policy_name(ev) for ev in unread]
         refusals: list[str] = []
         for ev in read:
@@ -2253,6 +2770,17 @@ class AzureReposForge(ForgeAdapter):
             done = f"; re-queued {', '.join(rerun)}" if rerun else ""
             raise RerunRefused(f"could not re-queue {'; '.join(refusals)}{done}")
         return Reran(rerun, left=left)
+
+    def run_expired_again(self, *, pr: str) -> None:
+        """Queue again the required builds of `pr` whose result expired when the base moved
+        (`_expired`), by the call `rerun_failed` makes. The evaluations are READ AGAIN HERE: one
+        that started since is left alone, because asked again while it runs the service cancels it.
+        RAISES the service's own refusal."""
+        for ev in self._evaluations(self._pr(pr)):
+            if _policy_blocks(ev) and _expired(ev):
+                evaluation_id = urllib.parse.quote(str(ev.get("evaluationId") or ""))
+                self._client().call("PATCH", f"policy/evaluations/{evaluation_id}",
+                                    api_version=POLICY_API_VERSION)
 
     # ---- what the project delivered (#935) ------------------------------------------------------
     #
@@ -2462,6 +2990,14 @@ class AzureReposForge(ForgeAdapter):
         return self._client().values(f"git/repositories/{urllib.parse.quote(self.repo)}/refs",
                                      params={"filter": "tags/"})
 
+    def tags_at(self, *, sha: str) -> list[str]:
+        """The tags of the commit `sha` (`base.tags_at`). An annotated tag names an object of its
+        own, and the commit under it is what `peelTags` answers."""
+        rows = self._client().values(f"git/repositories/{urllib.parse.quote(self.repo)}/refs",
+                                     params={"filter": "tags/", "peelTags": "true"})
+        return [str(r.get("name") or "").removeprefix("refs/tags/") for r in rows
+                if sha in (r.get("peeledObjectId"), r.get("objectId"))]
+
     #: `queueStatus` values that mean the definition will not run. `enabled` is the live one.
     #: Listed rather than inverted, for the reason the GitHub sibling states: a value Microsoft
     #: adds later must not silently demote a working gate into a question.
@@ -2478,11 +3014,15 @@ class AzureReposForge(ForgeAdapter):
 
         AND ONLY THIS REPOSITORY'S. An Azure DevOps project holds every repository's pipelines
         together, so a definition pointing at a sibling repo would otherwise disable a path that,
-        read relative to the checkout in hand, names a completely different file (C-18 again)."""
-        target = repo or self.repo
+        read relative to the checkout in hand, names a completely different file (C-18 again).
+
+        THE REF IS READ AS EVERY OTHER METHOD READS IT (#413): its last segment names the
+        repository and its qualifier the project whose pipelines are listed. Compared whole,
+        `Desk/api` was no pipeline's repository, and "none are disabled" was the answer."""
+        target = self._repo_or_self(repo)
         try:
-            found = self._client().values("build/definitions",
-                                          params={"queryOrder": "nameAscending"})
+            client = self._client_for(repo)
+            found = client.values("build/definitions", params={"queryOrder": "nameAscending"})
         except Exception as exc:  # noqa: BLE001 — an unreadable list is not an empty one
             log.info("could not list the pipelines of %s (%s) — the onboarding will not know "
                      "which are switched off", target, str(exc)[:160])
@@ -2500,7 +3040,7 @@ class AzureReposForge(ForgeAdapter):
                              "not know — treating it as live", target, row.get("name"), status)
                 continue
             try:
-                full = self._client().call("GET", f"build/definitions/{int(row['id'])}")
+                full = client.call("GET", f"build/definitions/{int(row['id'])}")
             except Exception as exc:  # noqa: BLE001 — one unreadable definition is not all of them
                 log.info("could not read pipeline %s of %s (%s)", row.get("id"), target,
                          str(exc)[:120])

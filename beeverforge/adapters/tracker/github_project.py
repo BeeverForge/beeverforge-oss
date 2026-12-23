@@ -10,21 +10,34 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import os
 import subprocess
 import threading
 import time
 from collections.abc import Callable
 from datetime import datetime
 
+from beeverforge.adapters import github_host
 from beeverforge.adapters.board.columns import CANONICAL_COLUMNS, legacy_spellings
 from beeverforge.adapters.github_cli import LoginRefused, credential_of, nothing_named, refused
 from beeverforge.adapters.rate_limit import RateLimited, rate_limited
 from beeverforge.adapters.tracker.base import Budget, BudgetUnreadable
 from beeverforge.contracts import JobState
+from beeverforge.contracts.in_part import (
+    WHOLE_BOARD_MAX,
+    ListInPart,
+    list_of,
+    map_of,
+    stopped_at,
+    why_in_part,
+)
 from beeverforge.contracts.refs import qualify_ref, ref_number, split_repo_ref
 
 log = logging.getLogger("beeverforge.tracker.github_project")
+
+#: How many cards the CLI's own listing is asked for. Not a setting, and not higher: it spends one
+#: request of the credential's hourly 5,000 per card, for every read, on the credential every job
+#: shares. Reached only by a board neither GraphQL root answers, and past it the read is in part.
+_CLI_MAX = 800
 
 #: The DEFAULT column names — what a board created by the platform's own template uses. A client
 #: whose board says "A Fazer" / "Fazendo" overrides them per key in the registry's tracker
@@ -79,13 +92,6 @@ STATUS_MAP: dict[JobState, str] = {
     # A human took it off the floor. Open work nobody is working on — not shipped, not waiting.
     JobState.SKIPPED: "Backlog",
 }
-
-
-def _env(token: str | None) -> dict[str, str]:
-    env = dict(os.environ)
-    if token:
-        env["GH_TOKEN"] = token
-    return env
 
 
 #: What `gh` says when it cannot decide whether a `--owner` login is a user or an organisation.
@@ -247,7 +253,7 @@ def _run_gh(args: list[str], token: str | None):
         return held
     try:
         p = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=60,
-                           env=_env(token))
+                           env=github_host.gh_env(token))
     except FileNotFoundError:
         raise RuntimeError(
             "the `gh` CLI is not installed — the GitHub board speaks through it. Install it "
@@ -260,7 +266,7 @@ def _run_gh(args: list[str], token: str | None):
                      "account's board needs no organisation scope)")
             try:
                 second = subprocess.run(["gh", *retry], capture_output=True, text=True,
-                                        timeout=60, env=_env(token))
+                                        timeout=60, env=github_host.gh_env(token))
             except FileNotFoundError:  # pragma: no cover — the first call would have raised
                 return p
             if second.returncode == 0:
@@ -377,13 +383,6 @@ def github_rate(token: str | None = None) -> Budget:
 _OWNER_KIND: dict[str, str] = {}
 
 
-def _gh_host() -> str:
-    """github.com, or an Enterprise deployment's own host — the same question `clone_url` asks."""
-    import os
-
-    return (os.environ.get("GH_HOST") or os.environ.get("GITHUB_HOST") or "github.com").strip()
-
-
 def _owner_kind(owner: str, credential: Callable[[], str | None] = lambda: None) -> str:
     """`"orgs"` or `"users"` for a GitHub login — asked, never assumed.
 
@@ -403,7 +402,7 @@ def _owner_kind(owner: str, credential: Callable[[], str | None] = lambda: None)
 
         out = subprocess.run(["gh", "api", f"users/{owner}", "--jq", ".type"],
                              capture_output=True, text=True, timeout=15, check=False,
-                             env=_env(token))
+                             env=github_host.gh_env(token))
         if out.returncode == 0 and (out.stdout or "").strip().lower() == "organization":
             kind = "orgs"
     except Exception as exc:  # noqa: BLE001 — a link is never worth failing a page over
@@ -566,9 +565,10 @@ class GitHubProjectBoard:
         not exist yet."""
         import re as _re
 
-        m = _re.search(r"github\.com/([^/]+)/([^/]+)/issues/(\d+)", issue_url or "")
+        m = _re.match(r"([^/]+)/([^/]+)/issues/(\d+)", github_host.path_here(issue_url))
         if not m:
-            raise RuntimeError(f"{issue_url!r} is not a GitHub issue URL")
+            raise RuntimeError(f"{issue_url!r} is not an issue URL on {github_host.host()}, the "
+                               f"GitHub this deployment talks to")
         owner, repo, number = m.groups()
         data = _gh_json(["api", "graphql", "-f", "query=" + """
             query($owner:String!, $repo:String!, $number:Int!) {
@@ -674,7 +674,7 @@ class GitHubProjectBoard:
         }}"""
         out: list[dict] = []
         cursor: str | None = None
-        for _ in range(20):  # 2000 cards; a bound, never a silent truncation (logged below)
+        while len(out) < WHOLE_BOARD_MAX:
             # `-f` (raw string) for owner and cursor, `-F` (typed) ONLY for number: `-F` infers
             # types, and a purely numeric org login — legal on GitHub — would be coerced to Int
             # against `$owner:String!` and fail a read the old CLI path handled fine.
@@ -727,23 +727,31 @@ class GitHubProjectBoard:
             page = items.get("pageInfo") or {}
             if not page.get("hasNextPage"):
                 return out
-            cursor = page.get("endCursor")
-        log.warning("board %s/%s has more than 2000 cards — this read stopped there, so the "
-                    "queue may be missing items", self.owner, self.number)
-        return out
+            if not page.get("endCursor") or page["endCursor"] == cursor:
+                break              # more, and no way to ask for it: a part, said below
+            cursor = page["endCursor"]
+        log.warning("board %s/%s has more than %d cards — this read stopped there, so the "
+                    "queue may be missing items", self.owner, self.number, len(out))
+        return ListInPart(out, why=stopped_at(len(out)))
 
     def _board_items_via_cli(self) -> list[dict]:
         """The old path, kept only for boards the GraphQL query cannot address (a user-owned
-        project). Costs one request PER CARD — see `_board_items`."""
-        items = _gh_json(
+        project). Costs one request PER CARD — see `_board_items` — which is why it stops at
+        `_CLI_MAX` cards and answers a part past them."""
+        answer = _gh_json(
             ["project", "item-list", self.number, "--owner", self.owner,
-             "--format", "json", "--limit", "800"],
+             "--format", "json", "--limit", str(_CLI_MAX)],
             self.token,
-        ).get("items", [])
-        return [{"id": it.get("id"), "number": (it.get("content") or {}).get("number"),
-                 "repo": (it.get("content") or {}).get("repository") or "",
-                 "status": it.get("status") or "",
-                 "labels": [str(x) for x in (it.get("labels") or []) if x]} for it in items]
+        )
+        items = answer.get("items", [])
+        total = answer.get("totalCount")
+        more = total > len(items) if isinstance(total, int) else len(items) >= _CLI_MAX
+        return list_of(
+            [{"id": it.get("id"), "number": (it.get("content") or {}).get("number"),
+              "repo": (it.get("content") or {}).get("repository") or "",
+              "status": it.get("status") or "",
+              "labels": [str(x) for x in (it.get("labels") or []) if x]} for it in items],
+            stopped_at(len(items)) if more else "")
 
     def _item_id(self, issue_number: int, issue_url: str, repo: str = "") -> str | None:
         """The project item id for (number, repo). The repo is part of the identity (C-18): on a
@@ -785,9 +793,10 @@ class GitHubProjectBoard:
         `owner/name#n`, so two same-numbered issues from different repos never collapse into one
         key — a board that thinks two tickets are one moves the wrong card, silently."""
         try:
-            return {qualify_ref(it.get("repo") or "", it["number"], self._default_repo):
-                    (it.get("status") or "")
-                    for it in self._board_items() if it.get("number")}
+            found = self._board_items()
+            return map_of({qualify_ref(it.get("repo") or "", it["number"], self._default_repo):
+                           (it.get("status") or "") for it in found if it.get("number")},
+                          why_in_part(found))
         except Exception as exc:  # noqa: BLE001
             log.warning("could not read the columns of %s/%s (%s) — the caller must treat this "
                         "as UNREADABLE, never as an empty board", self.owner, self.number, exc)
@@ -819,21 +828,23 @@ class GitHubProjectBoard:
         Qualified when the card's repo is not the default (C-18) — the pickup queue is where the
         repository starts travelling WITH the ticket, so everything downstream (the clone, the
         tracker call, the board move) acts on the card's own repo."""
-        return [qualify_ref(it.get("repo") or "", it["number"], self._default_repo)
-                for it in self._board_items()
-                if it.get("status") == status and it.get("number")]
+        found = self._board_items()
+        return list_of([qualify_ref(it.get("repo") or "", it["number"], self._default_repo)
+                        for it in found if it.get("status") == status and it.get("number")],
+                       why_in_part(found))
 
     def items_in_status_with_labels(self, status: str) -> list[tuple[str, list[str]]]:
         """`items_in_status`, each card with its issue's labels — read in the same GraphQL pages
         that list the column, so the read costs what the plain one costs (`Labelled`, #728)."""
-        return [(qualify_ref(it.get("repo") or "", it["number"], self._default_repo),
-                 list(it.get("labels") or []))
-                for it in self._board_items(labels=True)
-                if it.get("status") == status and it.get("number")]
+        found = self._board_items(labels=True)
+        return list_of([(qualify_ref(it.get("repo") or "", it["number"], self._default_repo),
+                         list(it.get("labels") or []))
+                        for it in found if it.get("status") == status and it.get("number")],
+                       why_in_part(found))
 
 
     def url(self) -> str:
-        """`https://github.com/{orgs|users}/{owner}/projects/{n}` — see `BoardAdapter.url`.
+        """`https://<host>/{orgs|users}/{owner}/projects/{n}` — see `BoardAdapter.url`.
 
         `/orgs/` OR `/users/`, ASKED. A user-owned board lives at `/users/<login>/projects/<n>`
         and the `/orgs/` URL 404s: an operator clicked the panel's Board button and landed on a
@@ -850,7 +861,7 @@ class GitHubProjectBoard:
             log.info("the board's credential is refused (%s) — linking %r as a user", exc,
                      self.owner)
             kind = "users"
-        return f"https://{_gh_host()}/{kind}/{self.owner}/projects/{self.number}"
+        return f"https://{github_host.host()}/{kind}/{self.owner}/projects/{self.number}"
 
     #: The client's own names arrive in `columns` on this axis (C-14) — see
     #: `board/base.py::Staged` for why the row names the option rather than generic code assuming

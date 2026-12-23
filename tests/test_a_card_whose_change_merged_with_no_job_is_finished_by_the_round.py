@@ -275,26 +275,26 @@ def test_a_project_whose_manifest_cannot_be_read_is_left_alone_and_says_so(world
 
 
 def test_the_rounds_own_step_finishes_the_card_and_says_which_in_the_log(world, caplog):
-    from beeverforge.runtime.temporal.activities import _the_rounds_merged_cards
+    from beeverforge.runtime.temporal.activities import _the_rounds_strandings
 
     world.state.deploy = None
     with caplog.at_level(logging.INFO):
-        asyncio.run(_the_rounds_merged_cards(SimpleNamespace(name=ROOM)))
+        asyncio.run(_the_rounds_strandings(SimpleNamespace(name=ROOM)))
     assert _where(world.ref)[0] == "closed"
     assert f"BEEVERFORGE_MERGED_CARDS_FINISHED {ROOM}: #{world.ref}" in caplog.text
 
 
 def test_the_rounds_step_never_raises_and_says_so_when_the_act_does(world, monkeypatch, caplog):
     from beeverforge import actions
-    from beeverforge.runtime.temporal.activities import _the_rounds_merged_cards
+    from beeverforge.runtime.temporal.activities import _the_rounds_strandings
 
     async def broken(*_a, **_k):
         raise RuntimeError("the act fell over")
 
     monkeypatch.setattr(actions, "perform", broken)
     with caplog.at_level(logging.INFO):
-        asyncio.run(_the_rounds_merged_cards(SimpleNamespace(name=ROOM)))
-    assert "BEEVERFORGE_MERGED_CARDS_FAILED" in caplog.text
+        asyncio.run(_the_rounds_strandings(SimpleNamespace(name=ROOM)))
+    assert "BEEVERFORGE_SETTLE_STRANDED_FAILED" in caplog.text
 
 
 def test_an_operators_check_does_not_start_a_second_watch_beside_a_running_one(world):
@@ -393,7 +393,7 @@ def test_a_watch_that_died_is_started_again_once_and_the_card_its_park_took_out_
 def test_the_round_leaves_a_stranded_needs_action_card_where_it_is_and_the_action_alone_moves_it(
         world, monkeypatch):
     from beeverforge import actions
-    from beeverforge.runtime.temporal.activities import _the_rounds_merged_cards
+    from beeverforge.runtime.temporal.activities import _the_rounds_strandings
 
     other = world.tracker.create_ticket(title="Stranded", body="x").lstrip("#")
     merged_one = card_state.pull_request_of
@@ -402,7 +402,7 @@ def test_the_round_leaves_a_stranded_needs_action_card_where_it_is_and_the_actio
     world.board.set_column(issue=other, issue_url="", name="Needs Tech Intervention")
     said_before = list(_said_on(world.tracker, other))
 
-    asyncio.run(_the_rounds_merged_cards(SimpleNamespace(name=ROOM)))
+    asyncio.run(_the_rounds_strandings(SimpleNamespace(name=ROOM)))
 
     assert _where(other)[2] == "needs_action", "the round moved a card it was not asked to touch"
     assert _said_on(world.tracker, other) == said_before
@@ -442,18 +442,6 @@ def test_a_card_whose_state_could_not_be_told_is_left_with_a_line_and_a_row(worl
     assert [c["ref"] for c in out.data["stays"]] == [world.ref]
     assert "could not be told" in out.message
     assert f"BEEVERFORGE_MERGED_CARD_LEFT {ROOM}#{world.ref}" in caplog.text
-
-
-def test_a_card_whose_state_could_not_be_told_is_said_only_when_the_round_finishes(world,
-                                                                               monkeypatch):
-    from beeverforge import actions
-    from beeverforge.adapters.forge import registry
-
-    monkeypatch.setattr(card_state, "pull_request_of", card_state._forge_pull_request)
-    monkeypatch.setattr(registry, "build_forge", lambda *a, **k: (_ for _ in ()).throw(OSError()))
-    by = actions.Actor(id="techlead", display="t", via="techlead", admin=True, scopes=None)
-    out = asyncio.run(actions.perform("settle_stranded", project=ROOM, apply=True, by=by))
-    assert out.data["stays"] == []
 
 
 def test_a_job_list_that_cannot_be_read_is_unavailable_for_the_check_and_for_the_delivery(

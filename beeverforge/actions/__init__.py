@@ -498,10 +498,12 @@ _SAFE = frozenset({
     "board_number", "board_owner", "card", "choice", "ci", "column", "cpus",
     "docs_repo", "durable", "enabled", "force", "head", "hours", "image", "in_favour_of", "issue",
     "labels", "language", "limit", "memory", "message_id", "model", "network", "number", "numbers",
-    "organization", "path", "people", "pickup", "pr", "product", "project", "promote",
+    "organization", "override", "path", "people", "pickup", "pr", "product", "project", "promote",
     "provider", "ref", "replace", "repo", "repo_path", "repository", "required", "role", "room",
     "sandbox", "session", "severity", "source", "target", "thread", "token_env", "unit", "version",
     "wait", "work_item_type", "write", "yes",
+    # what a project runs, one word of a closed list (`ops/modes.py`); its `why` is digested
+    "conversation", "mode",
 })
 
 
@@ -541,6 +543,12 @@ def _says(value: object) -> bool:
 
 def _loggable(key: str, params: dict[str, object],
               outcome: Outcome | None = None) -> dict[str, object]:
+    """What `perform` writes of a call's parameters, on the line of what ran and on every refusal's.
+
+    WHAT IS PRINTED AS GIVEN IS STILL SCRUBBED (#206): `target`, `repo_path`, `docs_repo` and
+    `source` take an address, and one written with its credential was logged with it."""
+    from beeverforge.runtime.failure_evidence import as_typed
+
     out = {k: ("***" if k in _SECRET else v if k in _SAFE or not _says(v) else _words(v))
            for k, v in params.items()}
     if key == "product_people_set" and "people" in out:
@@ -568,7 +576,7 @@ def _loggable(key: str, params: dict[str, object],
         for carried in ("counts", "present"):
             if carried in outcome.data:
                 out[carried] = outcome.data[carried]
-    return out
+    return {name: as_typed(value) for name, value in out.items()}
 
 
 def _check_params(found: ActionSpec, params: dict[str, object]) -> str:
@@ -650,14 +658,18 @@ _QUALIFIED_RE = re.compile(rf"^{_REPO_PATTERN}#[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*
 #: A repository named without a ticket (`box_prove --repo`). Built from the same part as the
 #: qualified form rather than cut out of its compiled text, so the two cannot drift apart.
 _REPO_RE = re.compile(rf"^{_REPO_PATTERN}$")
+#: …and the other spellings a product's `sources:` takes for one: the bare name a local forge and
+#: Azure Repos use, and Azure's whole coordinate (`organisation/project/name`). Read only against
+#: what the product declares: a bare word nobody declared is a slip, not a repository.
+_REPO_SEGMENT = r"[A-Za-z0-9][A-Za-z0-9._-]*"
+_DECLARED_REPO_RE = re.compile(rf"^{_REPO_SEGMENT}(?:/{_REPO_SEGMENT}){{0,2}}$")
 _ISSUE_MAX = 64
 #: The qualified form needs room for `owner/name#` on top of the ref itself. A SEPARATE bound, so
 #: widening it here cannot quietly widen what a bare ref may be — the bound is what keeps a ref
 #: from becoming an unreasonable workflow id or filename, and each shape deserves its own.
 _QUALIFIED_MAX = 160
-#: A bare repository is handed on as `owner/name#0`, a qualified ref, so it is bounded by what
-#: that form leaves once the shortest `#ref` is on it: a repository accepted here is never one
-#: the qualified bound then refuses.
+#: A repository named alone is bounded by what a qualified ref leaves once the shortest `#ref` is
+#: on it: one accepted here is never one the qualified bound then refuses on its cards.
 _REPO_MAX = _QUALIFIED_MAX - len("#0")
 
 

@@ -275,12 +275,25 @@ A go that does not pass (a release manager refuses it, nobody answers before its
 or the run is cancelled while it waits) is written in the tracking issue by the job `refused`,
 which then closes the issue: nothing was tagged.
 
-**"Re-run failed jobs" inherits the first run's go.** `plan` and `go` are not run again and their
-outputs are reused, so `tag` pushes the tag without asking anybody. It only finishes a release that
-already had its go, on the commit that already merged, and only once the rehearsal has passed on it.
-A run whose go did not pass has no go to inherit: start the release again, or re-run its failed
-jobs, which asks for the go again, and reopens the tracking issue once it is given. That is for the
-same night only: a re-run of a version another run released since stops at `still`.
+**What a re-run asks** (#969). A go is good for the attempt of the run it was given in. GitHub
+re-runs the failed jobs, or the ones a person picks, with the jobs after them, and reuses what the
+others answered, so `plan` and `go` may not ask anybody again. Each job that writes as the release
+App (`version`, `tag`, `after`) therefore asks `scripts/nightly_release.py rerun` before its first
+token:
+- **An admin's re-run of failed jobs goes on**, because an admin's start is a go. It only finishes a
+  release that already had its go, on the commit that already merged, and only once the rehearsal
+  has passed on it.
+- **Anybody else's stops there**, a release manager's included, as the workflow's token cannot read
+  who is in the team. Nothing is written as the App, and the tracking issue says why.
+- **Re-run all jobs** runs `plan` again, which reads who started the attempt, and `go` waits for a
+  release manager when it has to. Once the version pull request merged, `plan` stops instead, and
+  the release is finished by hand, as below.
+- An attempt that is missing from what `plan` answered is no go.
+
+A run whose go did not pass has no go to inherit: start the release again, or re-run all its jobs.
+An admin can re-run its failed jobs alone, which asks for the go again, and reopens the tracking
+issue once it is given. That is for the same night only: a re-run of a version another run released
+since stops at `still`.
 
 What a run does, each step being the one [Making a release](#making-a-release) describes:
 
@@ -309,8 +322,14 @@ What a run does, each step being the one [Making a release](#making-a-release) d
    "inconclusive" because CI had not finished on the head, and on 2026-12-15 the model could not
    be reached. The development version's pull request (step 5) is checked the same way. It
    merges when every check of its head passed and the review passed, and never otherwise:
-   - a check that fails is started again once, and a second failure stops the release;
-   - the review refusing it stops the release;
+   - a check that fails is started again once, because one test of the suite is known to fail now
+     and then, and a second failure stops the release. Once that rerun has turned every check
+     green, the review is asked again, by hand as a person would (`workflow_dispatch` with the
+     pull request's number), and the release waits for that answer (#1142). The rerun's green end
+     starts a review by itself too, unless the commit has its verdict (#1423). It is asked again
+     once;
+   - the review refusing it stops the release, except that one answer given before the rerun's
+     checks were green. A refusal is read once every check has finished;
    - `main` moving while it is checked stops the merge. The branch is built again from `main`,
      once, so the notes carry what merged meanwhile.
 3. **The commit to be tagged**: no fragment left in `changes/`, then the upgrade rehearsal, with
@@ -379,8 +398,7 @@ candidate, and for a night or a hotfix the workflow could not finish.
   `tests/test_what_a_release_removes_is_registered.py` fails once the version reaches that release:
   remove the old path and its entry first. Each version's "Upgrade notes" list every entry's `said`
   and the release that stops reading it. An entry's `paths` are the only shipped files besides the
-  compatibility layer allowed an `openfactory` name
-  (`tests/test_new_code_says_no_openfactory_name.py`).
+  compatibility layer allowed an `openfactory` name.
 
 ### 2. The version pull request
 
@@ -752,6 +770,18 @@ release manager decides so.
 - **A ruleset on `release/*`** (`release branches`): no deletion, no force-push, and changes only
   through a pull request, merged by squash. As on `main`, the pull request needs no approval, and
   its required check, `opus/semantic-review`, is the review.
+  - **When it starts, and what it calls (#1423).** The review follows the END of `ci` (the workflow
+    run's `completed` event, at any attempt), not its start; the start only makes
+    `opus/semantic-review` `pending`, so it says that it waits. A `ci` that passed starts the review,
+    once for each head: a commit that has its verdict (Passed, Changes requested or Inconclusive,
+    in its status and in the pull request's comment) is not reviewed again after a re-run. A `ci`
+    that failed, was cancelled or was skipped calls no model: `opus/semantic-review` is
+    `pending`, "Waiting for ci to pass on <sha>", and a `ci` run again that ends green starts the
+    review. A commit that has its verdict and whose `ci` is run again to red goes back to
+    `pending`, and gets its verdict back, with no model asked, when `ci` is green. A review asked for by hand (`gh workflow run opus-semantic-review.yml -f pr=<n>`)
+    still starts at once. The call that names the files the review reads runs on `SELECTION_MODEL`
+    (`sonnet`) and the review on Opus; each answer is refused unless the model that was asked gave
+    it.
   - **No "Require linear history" rule.** GitHub checks it over the whole history of a branch being
     created. `main`'s history holds one merge commit, `dd8072e` (#1, from before `main` had the
     rule), so that rule refused the cut of `release/0.5` and would refuse every later one.
@@ -772,7 +802,7 @@ release manager decides so.
   `release.yml` would run.
   - A GitHub App of the organisation, private, installed on this repository only. Its
     permissions: `contents: write`, `pull requests: write`, `actions: write` (to start a failed
-    check again), and `checks` and `commit statuses` read.
+    check again, and the review after it), and `checks` and `commit statuses` read.
   - Its id is the variable `RELEASE_APP_ID` and its private key the secret
     `RELEASE_APP_PRIVATE_KEY`, both of the **environment `release`**. That environment is deployed
     from `main` only, so a workflow on another branch cannot read the key.

@@ -21,6 +21,7 @@ need is read in one place, so it cannot be read two different ways.
 
 from __future__ import annotations
 
+import json
 import pathlib
 import re
 from collections.abc import Mapping
@@ -208,3 +209,29 @@ def apt_installs(commands: list[list[str]]) -> set[str]:
             packages.update(re.split(r"[=:]", w, maxsplit=1)[0] for w in after
                             if not w.startswith("-"))
     return packages
+
+
+def instruction_pairs(text: str) -> list[tuple[str, str]]:
+    """`(INSTRUCTION, arguments)` per instruction, comment lines dropped and `\\`-continuations
+    joined — the way the Docker parser reads the file, rather than line by line."""
+    body = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+    out = []
+    for chunk in body.replace("\\\n", " ").splitlines():
+        m = re.match(r"\s*([A-Za-z]+)\s+(.+)", chunk)
+        if m:
+            out.append((m.group(1).upper(), m.group(2)))
+    return out
+
+
+def copy_sources(args: str) -> list[str]:
+    """A `COPY`/`ADD`'s SOURCES, in both of Docker's forms: never its flags nor its destination. An
+    exec form that will not parse is returned whole rather than dropped."""
+    words = [w for w in args.split() if not w.startswith("--")]
+    rest = " ".join(words).strip()
+    if rest.startswith("["):
+        try:
+            items = [str(item) for item in json.loads(rest)]
+        except ValueError:
+            return [rest]
+        return items[:-1]
+    return words[:-1]

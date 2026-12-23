@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from beeverforge.floor.words import GATE_ANSWERS
-from beeverforge.runtime.temporal.vocabulary import ATTENTION_STATES
+from beeverforge.runtime.temporal.vocabulary import ATTENTION_STATES, ITS_TURN
 
 #: The six words, their short form for a badge, and the treatment a surface should give them.
 #: `level` is deliberately not a severity number: `clock` is not "less bad" than `warn`, it is a
@@ -67,8 +67,9 @@ OVERDUE_S = 600.0
 
 #: The waits the ENGINE resumes without anybody. They may carry no deadline and still not be a
 #: person's problem: a rate-limit park sleeps on a timer, an armed auto-merge clears when CI
-#: passes. Everything else that names no wake-up is holding until a human answers.
-SELF_CLEARING = frozenset({"rate_limit", "merge_wait"})
+#: passes, and a job a person answered goes on at the next place free (ADR-0065). Everything else
+#: that names no wake-up is holding until a human answers.
+SELF_CLEARING = frozenset({"rate_limit", "merge_wait", ITS_TURN})
 
 #: Demoted causes shown under the headline. Capped, because a list nobody finishes reading is a
 #: list nobody reads — but a Stopped or Needs-you row is pinned and never dropped by the cap.
@@ -276,6 +277,12 @@ def waits_on_a_person(job: dict) -> bool:
     return job.get("attention") is True or job.get("wedged") is True
 
 
+#: The inbox's word for a running job that did not answer (#145). Not one of `need_kind`'s, which
+#: say why a person IS waited for: whether this one waits is what is not known. The floor owns it,
+#: as it owns the others, so the inbox spells none of its own.
+UNREAD = "unread"
+
+
 def need_kind(job: dict) -> str:
     """WHY this job needs a person, from the row itself (#148).
 
@@ -331,7 +338,7 @@ def answers_offered(job: dict) -> list[dict]:
                                 "branch and any commits are untouched"}]
     if state in ATTENTION_STATES:
         return [{"key": "resume", "label": "Retry from the top"},
-                {"key": "skip", "label": "Skip — free the floor"}]
+                {"key": "skip", "label": "Skip — set the card aside"}]
     return []
 
 
@@ -346,7 +353,7 @@ def _merge_gate_answers(act: dict) -> list[dict]:
                         "branch protection says so, and the job will say why"),
         answer("adjust", "one more agent pass on the SAME branch and PR, "
                          "against your own words", needs_text=True),
-        answer("discard", "closes the PR without merging and frees the floor; "
+        answer("discard", "closes the PR without merging and sets the card aside; "
                           "the branch and its commits are untouched"),
     ]
     # NO PASS LEFT, NO "ADJUST" (#448): the budget is the project's and the job says how
@@ -568,7 +575,8 @@ def causes(inputs: FloorInputs, project: str = "") -> list[Cause]:
     # rendered as a clean floor. A failed read shown as "nothing needs you" is the most dangerous
     # sentence this module could produce.
     if inputs.inbox is not None:
-        needs = [i for i in inputs.inbox if not project or i.get("project") == project]
+        needs = [i for i in inputs.inbox if (not project or i.get("project") == project)
+                 and i.get("kind") != UNREAD]  # rung 8's, from the job's own row
     else:
         # A MACHINE-OWNED WAIT THAT IS NOT OVER IS NOT A PERSON'S PROBLEM (#164), and this line
         # answered that question without asking `wait_is_over` — the one definition written for
@@ -621,13 +629,21 @@ def causes(inputs: FloorInputs, project: str = "") -> list[Cause]:
     for j in jobs:
         act = j.get("action") or {}
         who = f"{j.get('project')} #{j.get('issue')}"
-        if act.get("kind") == "rate_limit" and not is_overdue(j, now):
+        if act.get("kind") == ITS_TURN or j.get("state") == ITS_TURN:
+            out.append(Cause(6, "its_turn", f"{who} was answered and goes on at the next place "
+                             f"free in its project's lane", kind="clock",
+                             project=str(j.get("project") or "")))
+        elif act.get("kind") == "rate_limit" and not is_overdue(j, now):
             when = _at(act.get("wakes_at"))
             out.append(Cause(6, "rate_park",
                              f"{who} is parked on a usage limit"
                              + (f" — it retries by itself at {when}" if when
                                 else " — it retries by itself"),
                              kind="clock", project=str(j.get("project") or "")))
+        elif act.get("waits_for_main"):
+            out.append(Cause(6, "main_red", f"{who} waits for its project's main line, which is "
+                             f"red, and goes on by itself once it is green", kind="clock",
+                             project=str(j.get("project") or "")))
         elif act.get("kind") == "merge_wait" and act.get("auto"):
             out.append(Cause(6, "merge_auto", f"{who} is merging itself — waiting on CI",
                              kind="clock", project=str(j.get("project") or "")))
@@ -639,8 +655,11 @@ def causes(inputs: FloorInputs, project: str = "") -> list[Cause]:
     # nobody is being asked anything. Excluded from Working, it matched no other rung either — so
     # the floor answered "Armed — nothing is running" over a job at full throttle, which is the
     # same lie as the one this card is fixing, pointing the other way.
+    #
+    # NOR IS A JOB THAT DID NOT ANSWER KNOWN TO WORK (#145): it may be parked. Rung 8 says it.
+    silent = [f"{j.get('project')} #{j.get('issue')}" for j in jobs if j.get("unread")]
     running = [j for j in jobs
-               if j.get("status") == "running" and not j.get("wedged")
+               if j.get("status") == "running" and not j.get("wedged") and not j.get("unread")
                and not _is_asked_of_somebody(j.get("action") or {})]
     if running:
         if len(running) > 1:
@@ -694,6 +713,10 @@ def causes(inputs: FloorInputs, project: str = "") -> list[Cause]:
         unread.append("what needs a human — neither the inbox nor the job list could be read")
     elif jobs_unread:
         unread.append("the job list")
+    if silent:
+        more = f" and {len(silent) - 2} more" if len(silent) > 2 else ""
+        unread.insert(0, f"whether a person is waited for by {', '.join(silent[:2])}{more}, which "
+                         f"did not answer")
     for p in rows:
         name = str(p.get("name") or "")
         if p.get("enabled") is None:
@@ -702,8 +725,9 @@ def causes(inputs: FloorInputs, project: str = "") -> list[Cause]:
             unread.append(f"whether {name}'s box would be refused")
     # A POLLER THAT HAS NOT FIRED YET still answers "nothing is running" below — from the list,
     # which is why it cannot stand in for this rung when the list is the thing that was not read.
-    if unread and (ev["verdict"] != "starting" or jobs_unread):
-        lead = "it cannot say whether anything is running" if jobs_unread else "nothing is running"
+    if unread and (ev["verdict"] != "starting" or jobs_unread or silent):
+        lead = ("it cannot say whether anything is running" if jobs_unread else
+                "it cannot say what every job is doing" if silent else "nothing is running")
         out.append(Cause(8, "unread", f"{lead}, and it could not read {unread[0]}",
                          kind="unknown", detail=" · ".join(unread)))
 
@@ -730,14 +754,18 @@ def causes(inputs: FloorInputs, project: str = "") -> list[Cause]:
     # "Nothing is running" is read off the job list, so a floor whose list was not read is never
     # Armed (#298) — rung 8 above has already said what it could not see.
     #
-    # AND NEVER WHILE EVERY SLOT IS HELD (#660). The poller counts every running job of the
-    # deployment against one number of slots, and a parked job is a running one: it holds its slot
-    # until somebody answers it or its deadline sets it aside. This rung read only THIS project's
-    # jobs, so in journey 0 a park on `reservas-web` held the deployment's only slot for hours
-    # while `reservas-core`'s floor said "Armed — the next card will be picked up", and the product
-    # role, told so, could not say why To Do did not move. The other job is never named: it may be
-    # another product's, and this scope is not where its people read.
-    held = [j for j in (inputs.jobs or []) if j.get("status") == "running"]
+    # AND NEVER WHILE EVERY SLOT IS HELD (#660). The poller counts the jobs of the whole deployment
+    # against one number of slots, and this rung read only THIS project's, so a floor said "Armed —
+    # the next card will be picked up" while another project's job held the only slot. The other
+    # job is never named: it may be another product's, and this scope is not where its people read.
+    #
+    # COUNTED AS THE POLLER COUNTS (ADR-0065): a job that waits for a person holds no slot, and one
+    # that was answered takes the next.
+    from beeverforge.runtime.lanes import place_of
+    from beeverforge.runtime.temporal.vocabulary import WAITING
+
+    held = [j for j in (inputs.jobs or []) if j.get("status") == "running"
+            and place_of(j) != WAITING]
     full = inputs.slots is not None and len(held) >= inputs.slots
     # A line's stop that may not lead (see "the factory is not its first line by name") does not
     # stand in the way of the rest of the floor saying what it is.
@@ -745,7 +773,7 @@ def causes(inputs: FloorInputs, project: str = "") -> list[Cause]:
     if not blocked and not jobs_unread and full:
         out.append(Cause(9, "slots_held", _slots_held(held, inputs.slots, project),
                          kind="clock" if inputs.slots else "stopped"))
-    elif not blocked and not jobs_unread:
+    elif not blocked and not jobs_unread and not silent:
         if ev["verdict"] == "starting":
             out.append(Cause(9, "armed",
                              "nothing is running — the poller has just been created and its first "
@@ -787,12 +815,8 @@ def _slots_held(held: list[dict], slots: int, project: str) -> str:
     if not slots:
         return (f"this deployment runs no job at once (BEEVERFORGE_MAX_CONCURRENT_JOBS=0) — no "
                 f"card{where} will be picked up")
-    said = (f"every job slot of this deployment is held ({len(held)} of {slots}) — the next "
-            f"card{where} starts when one is free")
-    if any(waits_on_a_person(j) for j in held):
-        said += (", and a job parked for a person's answer holds one: it frees it when somebody "
-                 "answers it, or when its deadline sets it aside")
-    return said
+    return (f"every job slot of this deployment is held by work ({min(len(held), slots)} of "
+            f"{slots}) — the next card{where} starts when one is free")
 
 
 #: A cause that is a CONSEQUENCE of the winner is not a second problem. Without this a blind engine
@@ -887,6 +911,13 @@ def _walk(inputs: FloorInputs) -> tuple[dict, dict]:
             said = p["start_check"]
             per[name]["start_check"] = {"escaped": int(said.get("escaped", 0)),
                                         "rows": list(said.get("rows") or [])[:10]}
+        # …AND WHAT THE FORGE FOUND RED AFTER THE BOX WAS GREEN, by the class of the step
+        if isinstance(p.get("forge_red"), dict):
+            said = p["forge_red"]
+            per[name]["forge_red"] = {"red": int(said.get("red", 0)),
+                                      "classes": dict(said.get("classes") or {}),
+                                      "passed_again": int(said.get("passed_again", 0)),
+                                      "rows": list(said.get("rows") or [])[:10]}
         bucket = {"ok": "armed" if one.cause == "armed" else "working", "clock": "clock",
                   "warn": "needs", "err": "stopped", "unknown": "unknown"}[one.level]
         census[bucket] += 1

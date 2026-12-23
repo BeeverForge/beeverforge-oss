@@ -77,6 +77,7 @@ from tests.test_the_requester_asks_for_another_pass import (
     _waiting_card,
 )
 from tests.the_tree_read_once import parsed
+from tests.what_the_platform_asked import asked_here
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 AGENT = "Nina"
@@ -231,7 +232,10 @@ def engine(monkeypatch) -> _Engine:
 def _module(project, *drafts):
     from beeverforge.product.module import ProductModule
 
-    return ProductModule(project, agent=_Drafter(*drafts), via="panel")
+    pen = ProductModule(project, agent=_Drafter(*drafts), via="panel")
+    # a "not yet" that says what is wrong is read by the judge of "did it work?", a model's call
+    pen._judge_acceptance = lambda text, **_k: "did-not-work" if text == NOT_YET else ""
+    return pen
 
 
 def _at_the_last_gate(deployment, tracker, board, engine, job: _Parked | None = None):
@@ -248,6 +252,8 @@ def _at_the_last_gate(deployment, tracker, board, engine, job: _Parked | None = 
         followup.release_of(card, channel=room, ts=T0, where=URL, run="run-1"),
         followup.release_of(card, channel=room, ts=T0, where=URL, conversation=KEY,
                             requester=sealed(ASKER), run="run-1")])
+    for where in (room, KEY):
+        asked_here(deployment, f"release-{card}", where)
     return card, parked
 
 
@@ -360,6 +366,7 @@ def test_somebody_who_did_not_ask_for_the_card_hears_it_is_not_theirs(deployment
     card, job = _at_the_last_gate(deployment, tracker, board, engine)
     module = _module(deployment, GOOD)
 
+    asked_here(deployment, f"release-{card}", f"person:{STRANGER}")
     said = _say(deployment, module, NOT_YET, who=STRANGER, where=f"person:{STRANGER}")
 
     reason = adjust_said("not_yours", ref=card, language="en", approvers=[ADMIN])
@@ -649,6 +656,42 @@ async def test_a_sealed_not_yet_continues_the_job_as_a_new_change_from_the_base(
     assert tl_voice.say(tl_voice.NARRATION, "prod.another-change", "", issue="10", n=1,
                         of=2) in _SAID
     assert result.state == JobState.DONE
+
+
+@pytest.mark.owns_its_engine
+async def test_every_new_change_starts_with_the_passes_the_card_already_spent(env):
+    """The count of the card's passes is carried whole into each run the job continues as: the
+    pass number a later pass is told and the pull request's description read it."""
+    from gate_answers import approve_prod
+    from temporalio.worker import Worker
+
+    from beeverforge.runtime.temporal.vocabulary import release_passes_spent_note
+
+    async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow],
+                      activities=_activities()):
+        h = await _start(env, _params(adjust_passes=2))
+        await _at_the_gate(h, runs=1)
+        await _not_yet(h, INSTRUCTION, ASKER)
+        await _at_the_gate(h, runs=2)
+        spent = [await _spent_by_the_run(h)]
+        await _not_yet(h, INSTRUCTION, ASKER)
+        last = await _at_the_gate(h, runs=3)
+        spent.append(await _spent_by_the_run(h))
+        await approve_prod(h, "1.0.0", "ana", "")
+        await h.result()
+
+    assert spent == [1, 2], spent
+    # the budget spent, the last gate says what happens next
+    assert last["adjusts_left"] == 0 and last["note"] == release_passes_spent_note(2, 0), last
+
+
+async def _spent_by_the_run(handle) -> int:
+    """`passes_spent` of the input the job's latest run started with."""
+    import json
+
+    history = await handle.fetch_history()
+    started = history.events[0].workflow_execution_started_event_attributes
+    return json.loads(started.input.payloads[0].data)["passes_spent"]
 
 
 @pytest.mark.owns_its_engine

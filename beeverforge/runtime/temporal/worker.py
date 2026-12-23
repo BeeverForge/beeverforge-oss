@@ -32,11 +32,12 @@ except ModuleNotFoundError as _exc:
     raise SystemExit(f"✗ the worker cannot start: {CLIENT_MISSING}") from None
 
 from beeverforge import former_names
-from beeverforge.namespace import operator_path
+from beeverforge.namespace import BadJobBranchPrefix, job_branch_prefix, operator_path
 from beeverforge.runtime.temporal import FORMER_TASK_QUEUE, TASK_QUEUE
 from beeverforge.runtime.temporal.activities import (
     adjust_pr,
     announce_rate_pause,
+    answer_review_threads,
     available_slots,
     back_up_product_state,
     card_adjusted,
@@ -47,6 +48,7 @@ from beeverforge.runtime.temporal.activities import (
     check_pr_status,
     claim_card,
     close_pr,
+    complete_the_commit,
     conversation_fast,
     conversation_overheard,
     conversation_report,
@@ -60,16 +62,22 @@ from beeverforge.runtime.temporal.activities import (
     file_documents,
     force_merge_pr,
     gather_context,
+    go_on_after_main,
     ingest_documents,
+    keep_what_a_skip_leaves,
+    look_at_the_main_line,
     mark_needs_action,
+    merge_cannot_be_pinned,
     merge_pr_now,
     merge_pr_saying_why,
     notify_coordinator,
     notify_coordinator_say,
     notify_deploy,
     onboard_product,
+    only_the_factorys,
     open_review_loop,
     pr_ended_by,
+    pr_head_sha,
     pr_mergeable_state,
     preflight_check,
     preview_down,
@@ -104,28 +112,42 @@ from beeverforge.runtime.temporal.activities import (
     release_prod,
     remember_conversations,
     repair_ci,
+    rerun_declared_check,
     review_pr,
     run_contents,
+    run_its_checks_on_todays_main,
     run_job,
+    run_the_expired_build_again,
     say_the_re_review,
     say_who_acts,
     scan_projects,
     scan_todo,
+    settle_conflict,
     settle_ticket,
     split_ticket,
     start_jobs,
     stop_job,
+    take_a_place,
+    tech_lead_projects,
     techlead_ask,
+    techlead_cards_did_not_finish,
+    techlead_session_turn,
     techlead_watch,
+    techlead_writes_cards,
+    tell_a_stop_ends,
     tell_the_operators_the_map_is_behind,
     tell_the_operators_the_memory_is_behind,
     tell_the_requester,
     tell_the_requester_it_merged,
     the_claim_id,
+    the_commit_it_is_at,
     the_pr_ending,
     tracker_budgets,
     update_pr_branch,
     verify_gate_seal,
+    wake_tech_lead,
+    what_holds_the_merge,
+    withdraw_the_arming,
     work_history_projects,
 )
 from beeverforge.runtime.temporal.card_comments import (
@@ -143,7 +165,12 @@ from beeverforge.runtime.temporal.connection import (
 )
 from beeverforge.runtime.temporal.conversation import ConversationWorkflow
 from beeverforge.runtime.temporal.interceptors import AboutItsProject
+from beeverforge.runtime.temporal.merge_turn import MERGE_TURN_ACTIVITIES, MergeTurnWorkflow
 from beeverforge.runtime.temporal.poller import PollWorkflow
+from beeverforge.runtime.temporal.techlead_session import (
+    TechLeadSessionWorkflow,
+    TechLeadWakeWorkflow,
+)
 from beeverforge.runtime.temporal.vocabulary import WORKER_ROLE
 from beeverforge.runtime.temporal.workflow import (
     AskWorkflow,
@@ -171,6 +198,7 @@ from beeverforge.runtime.temporal.workflow import (
     ProductQueueWorkflow,
     ProductSayWorkflow,
     ProductSweepWorkflow,
+    TechLeadCardsWorkflow,
     TechLeadWatchWorkflow,
     WorkHistoryWorkflow,
 )
@@ -188,11 +216,15 @@ log = logging.getLogger("beeverforge.worker")
 # registration guard holds it: the workflows' referenced activities must all be here.
 WORKER_ACTIVITIES = [
     run_job, stop_job, check_pr_merged, check_pr_status, check_ci_status, read_ci_checks,
+    rerun_declared_check,
     pr_ended_by,  # #766: who merged a pull request outside the job, for its note
     the_pr_ending,  # …and whether it ended, asked on its own for as long as the job waits
     repair_ci, check_deploy_status, deploy_failure_detail, notify_deploy, fetch_ticket_title,
     run_contents,  # what a green run published, for the criteria that name it
     promote_staging, release_prod, scan_projects, scan_todo, start_jobs,
+    take_a_place,  # ADR-0065: the place a job a person answered goes back to work in
+    tell_a_stop_ends,  # …and a stop nobody answered, said before its job ends and when it has
+    keep_what_a_skip_leaves,  # …and the documents of a card a person set aside
     # The check a human gate's answer must pass before a release or a merge acts on it. A gate
     # that cannot run it drops every answer, so an unregistered one is a factory nobody can
     # approve anything on.
@@ -207,13 +239,22 @@ WORKER_ACTIVITIES = [
     # the poller's own pause, said out loud — an activity the workflow calls on a
     # tick nobody is watching, which is exactly the shape that must be registered
     announce_rate_pause,
-    pr_mergeable_state, update_pr_branch, force_merge_pr,
+    pr_mergeable_state, pr_head_sha, update_pr_branch, run_the_expired_build_again, force_merge_pr,
+    merge_cannot_be_pinned,
+    # a card held by a red main line: the look at the line, its own work run on it, its checks
+    look_at_the_main_line, go_on_after_main, run_its_checks_on_todays_main, withdraw_the_arming,
     # #68 — the three answers to a human-gated merge. REGISTERED, not just defined:
     # an activity the worker does not know about fails at the moment a human finally
     # answers the gate, hours later, with an unknown-activity-type error.
     # …and #181's fourth: re-review. Same rule — a person presses it hours later, and an
     # unregistered activity fails at exactly that moment.
-    merge_pr_now, merge_pr_saying_why, close_pr, adjust_pr, review_pr,
+    merge_pr_now, merge_pr_saying_why, complete_the_commit, the_commit_it_is_at,
+    what_holds_the_merge,
+    # #1303, F2: whether a pass a restart cut may be taken for a correction — a person waiting on
+    # a card a worker just restarted would otherwise wait on an activity nobody runs
+    only_the_factorys,
+    close_pr, adjust_pr, review_pr, settle_conflict,
+    answer_review_threads,  # …and #1273's: the threads a pass answered, replied to and resolved
     # K8: what a re-review came to, said on the card — the same rule as the line above
     say_the_re_review,
     refresh_pr_description,
@@ -259,6 +300,9 @@ WORKER_ACTIVITIES = [
     # one that did not finish to the conversation that started it (review of #616).
     product_role_break_down,
     product_breakdown_did_not_finish,
+    # …and what the product role hands to the Tech Lead to write as cards (`TechLeadCardsWorkflow`)
+    techlead_writes_cards,
+    techlead_cards_did_not_finish,
     product_role_queue,
     product_role_card,
     product_role_baseline,
@@ -268,6 +312,9 @@ WORKER_ACTIVITIES = [
     # …and every conversation's turn, its read-only answers and the late answer sent back through
     # the door — the conversation's own activities (#266 slice 3, ADR-0051 D3–D6)
     conversation_turn, conversation_fast, conversation_report,
+    # …and a stop told to a project's tech lead, where the tech lead is a session: the round that
+    # sees it, and the turn that works on it (#1294, ADR-0061)
+    tech_lead_projects, wake_tech_lead, techlead_session_turn,
     # …and keeping what a group said that was not addressed to the role: recorded, never a turn
     # (#266 slice 6, ADR-0051 D14)
     conversation_overheard,
@@ -295,6 +342,8 @@ WORKER_ACTIVITIES = [
     *CARD_COMMENT_ACTIVITIES,
     # …and the project's pipeline run for a card's tests, after a person's yes.
     *CARD_TEST_ACTIVITIES,
+    # …and the line of jobs ready to merge into one repository (#1324).
+    *MERGE_TURN_ACTIVITIES,
 ]
 
 
@@ -424,6 +473,12 @@ async def main() -> None:
     # …and an OpenFactory 0.7 `.env`'s names, read under the new ones (#264). `born` carried
     # the container's own environment before the log was set up; this carries the file's.
     former_names.warn(former_names.carry_over())
+    # A PREFIX NO JOB BRANCH CAN HAVE (#742) is said at boot and stops no boot: the jobs already
+    # running carry theirs, and each door that starts one refuses with this same sentence
+    try:
+        job_branch_prefix()
+    except BadJobBranchPrefix as exc:
+        log.error("BEEVERFORGE_JOB_BRANCH_PREFIX_REFUSED no job starts here: %s", exc)
     # NO KEY IS WRITTEN TO DISK AT BOOT (#742). An App key handed over as content used to be copied
     # into a temp file here; the minter takes the content (`credentials.app_private_key` reads it
     # first, through the credential store), so the copy was read by nothing.
@@ -538,7 +593,7 @@ async def main() -> None:
         workflows=[JobWorkflow, PollWorkflow, DeployWatchWorkflow, CoordinatorWorkflow,
                    ProductSweepWorkflow, TechLeadWatchWorkflow, AskWorkflow,
                    CardQuestionSweepWorkflow,
-                   ProductAskWorkflow, ProductBreakdownWorkflow,
+                   ProductAskWorkflow, ProductBreakdownWorkflow, TechLeadCardsWorkflow,
                    ProductQueueWorkflow, ProductCardWorkflow,
                    ProductSayWorkflow, ProductNeedsActionWorkflow,
                    ProductBaselineWorkflow, ProductAnswerWorkflow,
@@ -550,6 +605,8 @@ async def main() -> None:
                    CardCommentsWorkflow, CardCommentWorkflow,
                    # the project's pipeline, run for the evidence of a card's tests
                    CardTestsWorkflow,
+                   # one repository's merges, one at a time (#1324)
+                   MergeTurnWorkflow,
                    KnowledgeRefreshWorkflow,
                    # an asked refresh of a product's knowledge, one flight per product (#1004)
                    ProductKnowledgeRefreshWorkflow,
@@ -559,6 +616,10 @@ async def main() -> None:
                    OnboardWorkflow,
                    # one per conversation with the product role (#266 slice 3)
                    ConversationWorkflow,
+                   # one per project whose tech lead is a session, per stop (#1294)
+                   TechLeadSessionWorkflow,
+                   # …and the look that finds the stops, on a schedule of its own
+                   TechLeadWakeWorkflow,
                    # `beeverforge doctor`'s question: does this worker accept the key there?
                    GateKeyProbeWorkflow,
                    # `beeverforge doctor`'s other question: which id does this worker claim as?

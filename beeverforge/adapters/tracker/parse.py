@@ -3,7 +3,9 @@
 Convention (shared across projects — strong convention on the human/agent interface,
 ADR-0001): optional YAML front-matter (depends_on, base_branch, relevant_docs)
 followed by markdown sections: `## Objective`, `## Context`, `## Acceptance criteria`
-(a bullet list), `## In scope`, `## Out of scope`. One more is written by the platform itself: a
+(a bullet list), `## In scope`, `## Out of scope`. The LEVEL is part of the convention: only `## `
+opens a section, and `headings_at_another_level` is how a refusal names one that did not (#98).
+One more is written by the platform itself: a
 card the pre-flight sizer split from a parent carries `## From the parent card (#N)`, the parent's
 other sections as its author wrote them, demoted to `### ` (#624; `carried_sections` reads them
 off the parent, `Ticket.from_parent` holds them on the child).
@@ -29,21 +31,30 @@ with the machine.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import re
 import unicodedata
 from dataclasses import dataclass
+from functools import lru_cache
 
 import yaml
 
 from beeverforge.contracts import AcceptanceCriterion, Ticket
 from beeverforge.contracts.criteria import is_a_heading
 from beeverforge.contracts.refs import card_named, project_keys
-from beeverforge.contracts.ticket import WAITS_UNREAD
+from beeverforge.contracts.ticket import EARLIER_TEXT, WAITS_UNREAD
 from beeverforge.contracts.waiting import title_in
 from beeverforge.util import yaml_io
+from beeverforge.util.bounded import BoundedDict
 
 log = logging.getLogger("beeverforge.tracker.parse")
+
+#: THE FENCES THAT DO NOT READ, so that one is parsed once and said once for each card that carries
+#: it: a board is read every few seconds, by every reader. `("", mark)` holds why the text does not
+#: read; `(card, mark)` that the log has named it for that card.
+_UNREAD: BoundedDict[tuple[str, str], str] = BoundedDict(4096)
 
 #: canonical section -> the spellings that mean it, already normalised (see `_normalise`).
 #:
@@ -96,7 +107,35 @@ def _normalise(heading: str) -> str:
     return " ".join(stripped.lower().split())
 
 
-def _split_front_matter(body: str) -> tuple[dict, str]:
+def _keys_of(fence: str) -> tuple[dict | None, str, str]:
+    """`(the keys, "", "")` of a fence's text, or `(None, why it does not read, its mark)`, with
+    nothing said: `_split_front_matter` says it."""
+    mark = hashlib.sha256(fence.encode("utf-8", "surrogatepass")).hexdigest()
+    why = _UNREAD.get(("", mark))
+    if why is None:
+        try:
+            fm = yaml_io.load(fence) or {}
+        except yaml.YAMLError as exc:
+            why = str(exc).splitlines()[0][:160]
+        else:
+            return (fm if isinstance(fm, dict) else {}), "", ""
+    return None, why, mark
+
+
+def _say_unread(fence: str, why: str, mark: str, card: str) -> None:
+    """The log's line for a fence that does not read: once for a card and the text of its fence, and
+    once for a text read with no card in hand."""
+    if (card, mark) in _UNREAD:
+        return
+    _UNREAD["", mark] = why
+    _UNREAD[card, mark] = why
+    first = next((ln for ln in fence.splitlines() if ln.strip()), "")
+    log.warning("the front matter of %s does not parse as YAML (first line %r): reading the whole "
+                "body as markdown, with none of the fence's keys set — %s", card or "a ticket",
+                first[:120], why)
+
+
+def _split_front_matter(body: str, card: str = "") -> tuple[dict, str]:
     """The YAML fence a body may open with, and the markdown after it.
 
     A FENCE THAT DOES NOT PARSE IS BODY TEXT, NOT A DEAD TRACKER. `yaml.safe_load` raises on
@@ -107,20 +146,16 @@ def _split_front_matter(body: str) -> tuple[dict, str]:
     optional (`depends_on`, `base_branch`, `relevant_docs`), so the honest reading of a fence that
     cannot be read is: none of them were set, and the whole body is markdown. The warning names the
     fence's FIRST LINE and nothing more — the body is the client's, and a log is not the place to
-    copy it."""
+    copy it. `card` names the card in it, for a caller that has one."""
     body = body.replace("\r\n", "\n").replace("\r", "\n")     # a CRLF body keeps its front matter
     if body.startswith("---"):
         parts = body.split("---", 2)
         if len(parts) == 3:
-            try:
-                fm = yaml_io.load(parts[1]) or {}
-            except yaml.YAMLError as exc:
-                first = next((ln for ln in parts[1].splitlines() if ln.strip()), "")
-                log.warning("the front matter of a ticket does not parse as YAML (first line "
-                            "%r): reading the whole body as markdown, with none of the fence's "
-                            "keys set — %s", first[:120], str(exc).splitlines()[0][:160])
+            fm, why, mark = _keys_of(parts[1])
+            if fm is None:
+                _say_unread(parts[1], why, mark, card)
                 return {}, body
-            return (fm if isinstance(fm, dict) else {}), parts[2]
+            return fm, parts[2]
     return {}, body
 
 
@@ -185,6 +220,51 @@ def front_matter_of(body: str) -> dict:
     return fm
 
 
+#: The key a card names its repository with.
+_HOME_KEY = "belongs_to"
+
+
+@lru_cache(maxsize=2048)
+def _repository_in(fence: str) -> str | None:
+    """The repository a fence names, `""` for none; None for a fence that does not read."""
+    fm = _keys_of(fence)[0]
+    return None if fm is None else str(fm.get(_HOME_KEY) or "").strip()
+
+
+def repository_named(body: str, card: str = "") -> str:
+    """The repository a card's own front matter says its change belongs to, or `""`.
+
+    A WHOLE BOARD IS ASKED THIS AT EVERY READ, so a fence that does not hold the word is not
+    parsed, and one that does is parsed once for its text."""
+    if not body.startswith("---"):
+        return ""
+    parts = body.split("---", 2)
+    if len(parts) != 3 or _HOME_KEY not in parts[1]:
+        return ""
+    named = _repository_in(parts[1])
+    if named is None:
+        _split_front_matter(body, card)          # says it, once for the card
+    return named or ""
+
+
+def with_repository(body: str, repo: str) -> str:
+    """`body` with its front matter naming `repo`, and every other byte of it as it was. A body with
+    no front matter, or with one that does not read, gains one above it: what a person wrote
+    stays whole."""
+    line = f"{_HOME_KEY}: {json.dumps(repo, ensure_ascii=False)}"
+    nl = "\r\n" if "\r\n" in body else "\n"
+    parts = body.split("---", 2) if body.startswith("---") else []
+    had = _keys_of(parts[1])[0] if len(parts) == 3 else None
+    if had:
+        fence = f"{nl}{line}{parts[1]}"
+        if _keys_of(fence)[0] != {**had, _HOME_KEY: repo}:
+            # the key is there with nothing in it, or the keys are not one to a line
+            fence = "\n" + yaml_io.dump({**had, _HOME_KEY: repo}, default_flow_style=False,
+                                        sort_keys=False, allow_unicode=True)
+        return f"---{fence}---{parts[2]}"
+    return f"---{nl}{line}{nl}---" + (body if body.startswith(("\n", "\r\n")) else nl + body)
+
+
 def section_names(body: str) -> list[str]:
     """The headings a ticket actually carries, AS WRITTEN, in order.
 
@@ -193,6 +273,69 @@ def section_names(body: str) -> list[str]:
     `Critérios de Aceite` would send them looking for a line that is not there."""
     _fm, md = _split_front_matter(body)
     return [written for written, _norm, _text in _sections(md)]
+
+
+def heading_read_as(body: str, section: str) -> str:
+    """The heading, as written, of the section `parse_ticket_body` reads as `section` (a canonical
+    name of `_ALIASES`) — the FIRST of its names on the card, as `_split_sections` takes it; `""`
+    when the card has none. For a writer that must rewrite what the builder reads and no other."""
+    _fm, md = _split_front_matter(body or "")
+    return next((written for written, norm, _text in _sections(md)
+                 if _CANONICAL.get(norm, norm) == section), "")
+
+
+def sections_read_as(body: str) -> list[tuple[str, str, str]]:
+    """`(canonical name, heading as written, text)` of every section of `body` under a name this
+    parser knows, in the card's order. The first of a name fills the field; the brief carries the
+    others as they are (`unnamed_text`)."""
+    _fm, md = _split_front_matter(body or "")
+    return [(_CANONICAL[norm], written, text.strip()) for written, norm, text in _sections(md)
+            if norm in _CANONICAL]
+#: A heading at any level but the one that opens a section (`_sections`).
+_OTHER_LEVEL = re.compile(r"(?:#|#{3,6})[ \t]+\S")
+#: A code fence's marker and what follows it on its line, at any indent (a fence under a bullet is
+#: indented).
+_FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)$")
+
+
+def code_lines(lines: list[str]) -> list[bool]:
+    """For each line, whether it belongs to a code fence, the two marker lines included.
+
+    As CommonMark closes one: on a line of the opener's character, at least as long, with nothing
+    after it; a fence never closed runs to the end. A line that opens and closes backticks on
+    itself is a code span, not a fence."""
+    out: list[bool] = []
+    opener = ""
+    for line in lines:
+        inside = bool(opener)
+        found = _FENCE.match(line)
+        if found:
+            marker, rest = found.groups()
+            if not opener:
+                if marker[0] == "~" or "`" not in rest:
+                    opener, inside = marker, True
+            elif marker[0] == opener[0] and len(marker) >= len(opener) and not rest.strip():
+                opener = ""
+        out.append(inside)
+    return out
+
+
+def headings_at_another_level(body: str) -> list[str]:
+    """The headings of `body` that open no section because they are not `## ` (#98) — as written,
+    with their marks, in order.
+
+    THE LEVEL STAYS STRICT, AND THE REFUSAL NAMES WHAT IT SKIPPED. Reading any level as a section
+    would open the sections a split child carries from its parent, which are demoted to `### ` for
+    exactly that reason (`FROM_THE_PARENT`). But an author who picked Heading 3 in Jira's editor
+    was told the card had "no sections at all"."""
+    lines = _split_front_matter(body or "")[1].splitlines()
+    return [line.strip() for line, code in zip(lines, code_lines(lines), strict=True)
+            if not code and _OTHER_LEVEL.match(line)]
+
+
+def names_the_criteria(heading: str) -> bool:
+    """Whether a heading, at whatever level it was written, means the acceptance criteria."""
+    return _CANONICAL.get(_normalise(heading)) == "acceptance criteria"
 
 
 def _split_sections(md: str) -> dict[str, str]:
@@ -355,6 +498,24 @@ def written_criteria(section: str) -> list[WrittenCriterion]:
         box = _BOX.match(bare)
         out.append(WrittenCriterion(text=text, box=box.group().strip() if box else "",
                                     lines="\n".join(lines[ns[0]:ns[-1] + 1])))
+    return out
+
+
+def notes_among_criteria(section: str) -> list[str]:
+    """What a criteria section says that is no criterion, BY WHERE IT STANDS: before the first
+    criterion, before each of the others, and after the last. Whoever writes the list again puts
+    each back; written without them, what a person had noted there was gone and nobody was told."""
+    lines = (section or "").splitlines()
+    _read, at, unread = _read_criteria_at(section or "")
+    if lines and lines[0].startswith("## "):
+        lines[0] = ""                   # the section's own heading
+    starts = [ns[0] for ns in at] + [len(lines)]
+    out, begin = [], 0
+    for n, start in enumerate(starts):
+        block = lines[begin:start]
+        out.append("\n".join(block).strip() if any(line.strip() in unread for line in block
+                                                   if line.strip()) else "")
+        begin = at[n][-1] + 1 if n < len(at) else start
     return out
 
 
@@ -745,8 +906,13 @@ def _delivers(fm: dict) -> str | None:
     return said if said in DELIVERIES else None
 
 
+def card_label(id: str, repo: str = "") -> str:
+    """How the log names a card: its ref, and whose it is when that is known."""
+    return f"{id} of {repo}" if id and repo else id
+
+
 def parse_ticket_body(*, id: str, title: str, body: str, repo: str) -> Ticket:
-    fm, md = _split_front_matter(body)
+    fm, md = _split_front_matter(body, card_label(id, repo))
     from beeverforge.areas import record_in
 
     areas, areas_source = record_in(fm)
@@ -772,6 +938,7 @@ def parse_ticket_body(*, id: str, title: str, body: str, repo: str) -> Ticket:
         manual_verify=fm.get("manual_verify") is True,
         manual_verify_accepted_by=str(fm.get("manual_verify_accepted_by") or "").strip() or None,
         manual_verify_accepted_at=str(fm.get("manual_verify_accepted_at") or "").strip() or None,
+        earlier_text=str(fm.get(EARLIER_TEXT) or "").strip() or None,
         areas=areas,
         areas_source=areas_source,
         repo=repo,

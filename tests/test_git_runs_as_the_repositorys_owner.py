@@ -35,6 +35,7 @@ from typing import NamedTuple
 import pytest
 
 from tests import the_git_bed
+from tests.a_box_without_a_daemon import BOX_NAME, a_docker_that_runs_here
 
 git_bed = the_git_bed.git_bed
 
@@ -679,9 +680,11 @@ def _the_rebase_before_a_merge(s: Scene) -> None:
     s.the_job_commits()
     _commit(s.repo, "moved.py", "MOVED = True\n")
     box = ContainerSandbox(image="unused")
-    box._host_clone, box._repo_path = s.ws, s.repo
+    box._container, box._host_clone, box._repo_path = BOX_NAME, s.ws, s.repo
     ws = Workspace(path=Path("/workspace"), host_path=s.ws, branch=JOB, base_branch="main")
-    assert box.rebase_onto_base(workspace=ws, base="main", remote_url=str(s.repo)) == "rebased"
+    with a_docker_that_runs_here(s.root / "roots", s.ws):
+        assert box.rebase_onto_base(workspace=ws, base="main",
+                                    remote_url=str(s.repo)) == "rebased"
 
 
 def _push(s: Scene, target: str, **how) -> str:
@@ -934,7 +937,10 @@ def _remote_calls(s: Scene, call) -> list[list[str]]:
                                                     _FETCH_JOB]],
         _the_forges_base: [["git", *pin, "clone", "--no-local", "--", str(s.cache), ws],
                            ["git", *pin, "-C", ws, "fetch", "--", repo, "refs/heads/main"]],
-        _the_rebase_before_a_merge: [["git", *pin, "-C", ws, "fetch", "--", repo, "main"]],
+        # from the host's own repository, as the push is (#382)
+        _the_rebase_before_a_merge: [["git", *pin, *off, "-c", "core.alternateRefsCommand=true",
+                                      "-C", "<the push's own>", "fetch", "-q", "--no-tags", "--",
+                                      repo, "+refs/heads/main:refs/beeverforge/base"]],
         _the_jobs_push: [[*own, "push", "--force", "--no-verify", "--", repo, f"{ref}:{ref}"]],
         _the_keep: [["git", *pin, *off, "-c", "core.alternateRefsCommand=true", "-C",
                      "<the push's own>", "fetch", "-q", "--no-tags", "--", repo,
@@ -954,6 +960,7 @@ def _remote_calls(s: Scene, call) -> list[list[str]]:
 
 def _what_it_was(scene, call) -> None:
     from beeverforge import gitpin
+    from beeverforge.adapters.sandbox.worktree import _scrubbed_env
 
     expected = _remote_calls(scene, call)
     scene.calls.clear()
@@ -971,20 +978,29 @@ def _what_it_was(scene, call) -> None:
     if call in FORGE:
         for done in mine:
             assert done.how.pop("input", "") is not None
+            # what runs in the person's repository holds no credential of the worker's (#400)
+            if done.argv[1] == "-C":
+                assert done.how.pop("env") == _scrubbed_env(), done
             assert done.how == {"capture_output": True, "text": True, "timeout": 60,
                                 "check": False}, done
             assert done.argv[1] == "-C" or done.argv == ["git", "patch-id", "--stable"], done
         repo = scene.bare if call is _the_bare_rebase else scene.repo
         at = {c.argv[2] for c in mine if c.argv[1] == "-C"}
         assert str(repo) in at and all(w == str(repo) or "beeverforge-rebase-" in w for w in at)
-    if call in BOX:
+    if call in BOX and call is not _the_rebase_before_a_merge:
         timeouts = {c.how["timeout"] for c in mine}
         assert timeouts == {120} and {c.how["env"] for c in mine} == {None}
-    if call in PUSHES:
+    if call in PUSHES or call is _the_rebase_before_a_merge:
+        # the rebase commits as the factory's bot, and writes into the job's objects (#382); PATH
+        # is the stand-in docker's
+        its_own = ({"PATH", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME",
+                    "GIT_COMMITTER_EMAIL", "GIT_OBJECT_DIRECTORY",
+                    "GIT_ALTERNATE_OBJECT_DIRECTORIES"}
+                   if call is _the_rebase_before_a_merge else set())
         for done in mine:
             changed = {n for n, v in done.how["env"].items() if os.environ.get(n) != v}
             assert changed <= {"GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "HOME",
-                               "XDG_CONFIG_HOME", "GIT_SSH_COMMAND"}, changed
+                               "XDG_CONFIG_HOME", "GIT_SSH_COMMAND", *its_own}, changed
             assert done.how["env"]["WORKER_SECRET"] == "planted"
     if call in CACHE:
         for done in mine:
@@ -1303,7 +1319,13 @@ def test_an_unswitched_failure_reads_as_it_did(scene, monkeypatch):
     from beeverforge.adapters.sandbox import container
 
     said = "Cloning into 'x'...\nfatal: " + "no " * 200
-    monkeypatch.setattr(container, "_host", lambda *a, **k: (128, said))
+    real = container._host
+
+    def host(cmd, *a, **k):
+        # the calls that reach the repository fail; the host's own repository is still made (#382)
+        return (128, said) if {"clone", "fetch"} & set(cmd) else real(cmd, *a, **k)
+
+    monkeypatch.setattr(container, "_host", host)
 
     for call, message in (
             (_the_boxs_clone, f"cloning {scene.repo} into the box's workspace failed (128): "
@@ -1344,15 +1366,16 @@ def test_a_push_git_refuses_keeps_its_own_environment_and_reads_as_it_did(scene,
 
 
 def test_a_hosted_push_is_what_it_was_under_root(scene, monkeypatch):
-    from beeverforge import gitpin
+    from beeverforge import gitcredential, gitpin
     from beeverforge.adapters.sandbox import container, host_push
 
     scene.the_job_commits()
     _root_and_the_owner(scene, monkeypatch, setpriv=False)
-    ran = []
+    ran, words = [], []
 
     def run(argv, timeout=120, env=None):
         ran.append(argv)
+        words.append((env or {}).get(gitcredential.WORD_VARIABLE, ""))
         return (0, "") if "push" in argv else container._host(argv, timeout=timeout, env=env)
 
     url = "https://user:secret@example.invalid/a.git"
@@ -1362,7 +1385,9 @@ def test_a_hosted_push_is_what_it_was_under_root(scene, monkeypatch):
     ref = f"refs/heads/{JOB}"
     own = ran[-1][ran[-1].index("-C") + 1]
     assert ran[-1] == gitpin.argv(["-c", "core.hooksPath=/dev/null", "-C", own, "push", "--force",
-                                   "--no-verify", "--", url, f"{ref}:{ref}"])
+                                   "--no-verify", "--", "https://example.invalid/a.git",
+                                   f"{ref}:{ref}"])
+    assert words[-1] == "secret" and not any(words[:-1]), "handed to the push alone"
 
 
 def test_a_refused_refresh_keeps_the_caches_master_and_is_logged_whole(scene, monkeypatch, caplog):

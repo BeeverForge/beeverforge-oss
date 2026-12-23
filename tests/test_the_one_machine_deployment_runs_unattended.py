@@ -74,9 +74,11 @@ def test_the_gate_is_asked_of_the_CARDS_OWN_repository(queued, monkeypatch):
     each with its own manifest, its own toolchain and its own proof — so asking once for the
     project would admit a `web` card on the `api` proof: the gate standing open while looking
     closed, which is the defect the unattended path was taught out of."""
+    from beeverforge.contracts import JobState, RunResult
+
     asked: list[str] = []
     monkeypatch.setattr("beeverforge.box_prove.gate_reason",
-                        lambda project, *, sandbox, repo="": (asked.append(repo), None)[1])
+                        lambda project, *, sandbox, repo="", may_recheck=False: (asked.append(repo), None)[1])
     # THE CARD BELONGS SOMEWHERE ELSE. Which repository a card names is `_ref_repo`'s reading and
     # has its own guards; what this one is about is whether `poll` carries that answer into the
     # gate — so the reading is pinned and the branch under it is exercised for real.
@@ -85,8 +87,16 @@ def test_the_gate_is_asked_of_the_CARDS_OWN_repository(queued, monkeypatch):
     monkeypatch.setattr("beeverforge.runtime.card_repo._is_default_repo",
                         lambda project, repo: False)
 
+    driven: list[str | None] = []
+    # …AND THE RUN IS PINNED TOO, since no repository of that name is here: which checkout it would
+    # have been built in is what this asks of it
+    monkeypatch.setattr("beeverforge.cli._drive_one", lambda view, issue, **kw: (
+        driven.append(kw.get("repo_key")), RunResult(ticket_id=issue, state=JobState.MERGED))[1])
+
     om.cli("poll", "myapp")
 
+    assert driven == ["myapp--them--web"], (
+        f"it was driven in the checkout of the project's own repository: {driven}")
     assert "" in asked, "the default repository's own verdict was never asked"
     assert "them/web" in asked, (
         f"a card from another repository was judged on the default repo's proof: {asked}")

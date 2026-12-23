@@ -9,6 +9,7 @@ versioned inside the project repo.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Literal
 
 from pydantic import (
@@ -20,6 +21,7 @@ from pydantic import (
     model_validator,
 )
 
+from beeverforge.contracts.review_threads import ResolveReviewThreads
 from beeverforge.contracts.state import RiskLevel
 
 # A typo in `.beeverforge/project.yaml` must FAIL LOUD, not silently apply a default — a dropped
@@ -191,6 +193,18 @@ class PreflightConfig(BaseModel):
     #: `false` by default because a default that changes behaviour for a manifest that does not
     #: mention it is a schema bump (the compatibility rule below), and this one is not worth one.
     gather: bool = False
+    #: Criteria that ask for something no pass can produce (a live lane, a manual run, a result
+    #: recorded in the PR/card, a person's check) are stopped before the card is sized or split,
+    #: with a sentence saying to write a test CI runs. `off` skips that check and nothing else.
+    unmeetable_criteria: Literal["on", "off"] = "on"
+
+    @field_validator("unmeetable_criteria", mode="before")
+    @classmethod
+    def _unmeetable_criteria_in_yaml_spelling(cls, value):
+        # YAML 1.1 reads bare `on`/`off` as booleans; both spellings mean what they say.
+        if isinstance(value, bool):
+            return "on" if value else "off"
+        return value.strip().lower() if isinstance(value, str) else value
 
 
 class PreviewConfig(BaseModel):
@@ -313,6 +327,31 @@ class Gate(BaseModel):
     timeout_minutes: int | None = None
 
 
+class Timeouts(BaseModel):
+    """How long each step of a run is waited for, in minutes, where a project needs other than the
+    defaults: a restore of a large solution, a suite of an hour, a deploy that is always slow. The
+    stop of a step that reached its time names the key that gives it more (`named`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: each command of `setup:`
+    setup_minutes: int = Field(30, ge=1, le=120)
+    #: a gate of `validate:` that declares no `timeout_minutes` of its own
+    gate_minutes: int = Field(30, ge=1, le=120)
+    #: the command that lists the project's tests
+    inventory_minutes: int = Field(5, ge=1, le=60)
+    #: the run of `e2e_workflow` a card asks for
+    e2e_minutes: int = Field(25, ge=1, le=120)
+    #: the deploys still running along the promotion chain, all its stages together: past the first
+    #: look the engine waits and looks again, so no box stands for them
+    promotion_minutes: int = Field(120, ge=1, le=1440)
+
+    def named(self, key: str) -> str:
+        """The words a stop says its limit with: how long it was, and the key that sets it."""
+        return (f"{getattr(self, key)} minutes (`timeouts.{key}` in `.beeverforge/project.yaml` "
+                f"gives it more)")
+
+
 #: The validation-context key that carries what the MANIFEST CANNOT KNOW about its own project:
 #: that the CI watching it reads no deploy at all, and that CI's kind (#518). Which CI watches a
 #: project is the REGISTRY's (`forge.options.ci`, or the forge's kind — `local` maps to `none`),
@@ -344,6 +383,25 @@ class CheckDecl(BaseModel):
     #: The login whose comment counts, as the forge names it (how a forge spells a bot's login is
     #: the forge row's to read: `adapters/forge/github.py::_same_login`).
     author: str = ""
+    #: THE WORDS A VERDICT WITH NO FINDINGS IS PUBLISHED AS, in the status's own description
+    #: ("Inconclusive", "Review unavailable"): the review ended without saying what to change, so
+    #: the merge watch re-runs it once instead of sending an agent after findings that do not
+    #: exist. Empty: every verdict that is not a pass is read for its findings (#1205).
+    inconclusive: list[str] = Field(default_factory=list)
+    #: THE WORKFLOW FILE THAT RUNS THE CHECK AGAIN, dispatched with `rerun_input` set to the pull
+    #: request's number (`gh workflow run <file> -f <input>=<n>`). A file name, never a path or an
+    #: option: it ends up in an argument list. Empty: the forge's own re-run of failed jobs.
+    rerun_workflow: str = ""
+    rerun_input: str = "pr"
+
+    @field_validator("rerun_workflow", "rerun_input")
+    @classmethod
+    def _a_name_not_a_path_or_an_option(cls, v: str, info: ValidationInfo) -> str:
+        if v and not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", v):
+            raise ValueError(
+                f"`checks.<name>.{info.field_name}` is {v!r}: a workflow file name or an input "
+                f"name is letters, digits, `_`, `.` and `-`, and does not start with `-`.")
+        return v
 
     @field_validator("findings", mode="before")
     @classmethod
@@ -369,6 +427,26 @@ class CheckDecl(BaseModel):
         return self
 
 
+class ForgeOnlyStep(BaseModel):
+    """A step of the project's pull-request pipeline that the box cannot run, and why.
+
+    THE REASONS ARE A CLOSED LIST because "we do not run it" is not one: each names something a box
+    has not got, so a step that fits none of them is a check the box can run — a dependency audit, a
+    secret scan — and belongs under `validate:`."""
+
+    model_config = _STRICT
+
+    #: The step as the pipeline names it (`displayName`, `name`), or its command when it has none.
+    step: str = Field(min_length=1)
+    reason: Literal[
+        "needs-a-secret",       # a service connection, a key vault, an authenticated feed
+        "needs-containers",     # it builds, starts or serves a container image
+        "deploys",              # it changes something that runs
+        "reports",              # it publishes or records a result and decides nothing
+        "reads-the-pull-request",  # it is about the pull request, not the code
+    ]
+
+
 class Manifest(BaseModel):
     model_config = _STRICT_BY_NAME
 
@@ -387,7 +465,26 @@ class Manifest(BaseModel):
                 "this build already understands, so it is refused rather than guessed at."
             )
         return v
+
+    @field_validator("derived_files")
+    @classmethod
+    def _a_derived_file_is_named_and_has_its_command(cls, v: dict[str, str]) -> dict[str, str]:
+        for pattern, command in v.items():
+            if not pattern.strip(" */?."):
+                raise ValueError(
+                    f"`derived_files` names {pattern!r}, which is every file: a conflict in one "
+                    "written by hand would be settled by dropping the change. Name the files the "
+                    "command writes.")
+            if not command.strip():
+                raise ValueError(f"`derived_files.{pattern}` needs the command that writes it")
+        return v
+
     setup: list[str] = Field(default_factory=list)  # how to install deps
+    # WHAT `setup:` STARTS FROM (`orchestrator/clean_environment.py`). `image`, the default: the
+    # Python the box image carries, packages included, as always. `clean`: a Python environment that
+    # holds no package, entered by every command of the box, so an unpinned requirement installs the
+    # version the project's own pipeline installs.
+    setup_environment: Literal["image", "clean"] = "image"
     base_branch: str = "main"
 
     # Repo-wide validation (e.g. a repo-wide `make test` run across the whole repo).
@@ -395,6 +492,11 @@ class Manifest(BaseModel):
     # to the touched components. YAML key `validate:`; attribute `validation` to
     # avoid shadowing BaseModel.validate.
     validation: dict[str, str | Gate] = Field(default_factory=dict, alias="validate")
+
+    # THE STEPS OF THE PROJECT'S OWN REQUIRED BUILD THAT THE BOX CANNOT RUN, each with its reason
+    # (`onboarding/forge_steps.py`). `box prove` names every other step no gate runs. Absent, a
+    # project is told, and nothing of it changes.
+    forge_only: list[ForgeOnlyStep] = Field(default_factory=list)
 
     docs: DocRoles = Field(default_factory=DocRoles)
     components: dict[str, Component] = Field(default_factory=dict)
@@ -420,6 +522,13 @@ class Manifest(BaseModel):
     # may tighten it; `floor.yaml` states the reason about its own gates and it holds here word for
     # word — an off switch for the floor is the first thing that gets set.
     protected_paths: list[str] = Field(default_factory=list)
+
+    # THE FILES A COMMAND WRITES, and the command that writes each (#1303): a generated API
+    # description, a lock file, a snapshot. Keyed by path or glob, read as a component's `path` is.
+    # A conflict with the base that is only in these is settled by running their commands on the
+    # base and the card together, in the box the gates run in, with no model
+    # (`orchestrator/derived_files.py`). Absent → such a conflict gets a builder pass, as any other.
+    derived_files: dict[str, str] = Field(default_factory=dict)
 
     # WHERE A REQUIRED CHECK'S FINDINGS LIVE, by the check's name (`CheckDecl`). Absent → no check
     # is read for findings, and every decision on the checks is what it was.
@@ -555,19 +664,22 @@ class Manifest(BaseModel):
     planner_stage: bool = False
 
     # ADR-0014: review posture. "advisory" (default) — the review still runs and its findings are
-    # POSTED to the PR as a comment, but it NEVER triggers the repair loop, NEVER requests changes,
-    # and NEVER blocks auto-merge. The real quality floor is deterministic (tests · lint · type ·
-    # security · CI) plus the executor's own TDD; an LLM reviewing LLM output is a fuzzy, expensive
-    # layer, so it informs a human instead of gating autonomously. "blocking" — the old behaviour
-    # (bounded review-repair + request-changes + gates auto-merge), for teams that want it or a
-    # weaker model. "off" — skip the review entirely.
+    # POSTED to the PR as a comment. Findings that are not criteria NEVER trigger the repair loop,
+    # NEVER request changes, and NEVER block auto-merge. A criterion the review reads as not met
+    # does earn one builder pass with its finding (#1300), because the acceptance gate holds the
+    # merge for it anyway. The real quality floor is deterministic (tests · lint · type · security
+    # · CI) plus the executor's own TDD; an LLM reviewing LLM output is a fuzzy, expensive layer,
+    # so it informs a human instead of gating autonomously. "blocking" — the old behaviour (bounded
+    # review-repair + request-changes + gates auto-merge), for teams that want it or a weaker
+    # model. "off" — skip the review entirely.
     review_mode: Literal["advisory", "blocking", "off"] = "advisory"
 
-    # Bounded review-repair (ADR-0006): under review_mode="blocking", on a REJECTED review with
-    # actionable findings, feed them back to the executor for this many autonomous fix attempts (+
-    # an independent re-review) before handing the PR to a human. Default 1 — the review is
-    # subjective, so more rounds risk executor<->reviewer ping-pong. 0 disables. Ignored unless
-    # review_mode="blocking".
+    # Bounded review-repair (ADR-0006): a criterion the review reads as not met earns this many
+    # builder passes (+ an independent re-review) in either review mode; under
+    # review_mode="blocking", a REJECTED review with actionable findings also gets them. The
+    # findings go back to the executor before handing the PR to a human or the Tech Lead's pass.
+    # Default 1 — the review is subjective, so more rounds risk executor<->reviewer ping-pong.
+    # 0 disables.
     review_repair_max_attempts: int = Field(1, ge=0, le=10)
 
     # Suppression-repair (ADR-0011): when a diff ADDS a gate-suppression (# pragma: no cover /
@@ -672,11 +784,20 @@ class Manifest(BaseModel):
     # NOT VERIFIED goes to a person. It settles nothing else — a rejected blocking review, a hard
     # suppression, a protected path and a high-risk component still go to a person.
     merge_verified_by: str | None = Field(default=None, min_length=1, max_length=200)
+    # WHOSE REVIEW THREADS THE FACTORY RESOLVES once a pass it ran has answered them (#1273):
+    # `bots` (on) or `people` (off; and then only a thread the pass fixed). A thread still open is
+    # never resolved.
+    resolve_review_threads: ResolveReviewThreads = Field(default_factory=ResolveReviewThreads)
     reviewers: list[str] = Field(default_factory=list)  # requested on the human path
 
     # Bounded repair loop (ADR-0001 D-12): on failed validation the agent gets up to
-    # this many fix attempts before the job fails. 0 disables repair.
-    repair_max_attempts: int = Field(2, ge=0, le=10)
+    # this many fix attempts before the job fails. 0 disables repair. Five since #1124: a repair
+    # is checked on the tests it can have changed, not on the whole suite. The cost ceiling and
+    # the effort budget end the loop earlier.
+    repair_max_attempts: int = Field(5, ge=0, le=10)
+
+    #: How long each step of a run is waited for on this project (`Timeouts`).
+    timeouts: Timeouts = Field(default_factory=Timeouts)
 
     # Post-merge deploy WATCH (ADR-0005). When the project deploys itself via its own CI
     # (e.g. a GitHub Actions `deploy` workflow on push to main), the platform OBSERVES that

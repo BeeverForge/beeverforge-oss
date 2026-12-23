@@ -356,7 +356,7 @@ def test_what_the_words_name_never_takes_the_room_of_what_the_card_declares(cont
 
     many = [f"guides/long-{n}.md" for n in range(8)]
     for path in many:
-        _write(context, path, "x" * 20_000)
+        _write(context, path, "x" * 35_000)
     card = _in_words("From " + ", ".join(many) + ".", docs=[NOTE])
 
     read = _cited(tmp_path, card)
@@ -533,15 +533,16 @@ def test_a_document_of_the_code_repository_is_not_called_unread(context, tmp_pat
     assert result.review.acceptance[0].status == "passed"
 
 
-def test_a_long_document_is_cut_and_says_where_the_rest_is(context, tmp_path, git_bed):
-    _write(context, NOTE, FACT + "\n" + "x" * 60_000)
+def test_a_document_longer_than_a_review_is_cut_and_says_where_the_rest_is(context, tmp_path,
+                                                                           git_bed):
+    _write(context, NOTE, FACT + "\n" + "x" * 2 * pm.REVIEW_DOCUMENTS_MAX)
     repo = a_code_repository(git_bed, tmp_path / "repo")
     reviewer = _Approves()
 
     _runner(tmp_path, repo, reviewer).run("#31")
 
     [shown] = [d for d in reviewer.shown[0].documents if d.path == NOTE]
-    assert len(shown.text) < 20_000 and shown.left_out > 0
+    assert len(shown.text) <= pm.REVIEW_DOCUMENTS_MAX and shown.left_out > 0
     assert "characters are not shown" in reviewer.prompts[0] and FACT in reviewer.prompts[0]
 
 
@@ -549,14 +550,14 @@ def test_the_documents_of_one_review_are_bounded_together(context, tmp_path, git
     """Past the bound a document is said as not shown, so what needs it is not passed."""
     paths = [f"from-chat/{n}.md" for n in range(9)]
     for path in paths:
-        _write(context, path, f"document {path} " + "y" * 11_000)
+        _write(context, path, f"document {path} " + "y" * (pm.REVIEW_DOCUMENTS_MAX // 8))
     repo = a_code_repository(git_bed, tmp_path / "repo")
     reviewer = _Approves()
 
     result = _runner(tmp_path, repo, reviewer, card=_card(*paths)).run("#31")
 
     documents = reviewer.shown[0].documents
-    assert sum(len(d.text) for d in documents) <= 60_000
+    assert sum(len(d.text) for d in documents) <= pm.REVIEW_DOCUMENTS_MAX
     assert [d.path for d in documents] == paths and documents[-1].unread
     assert result.review.acceptance[0].status == "unknown"
 

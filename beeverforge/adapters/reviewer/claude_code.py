@@ -21,10 +21,19 @@ from beeverforge.adapters.agent.base import (
     result_event,
     stage_prompt,
 )
-from beeverforge.adapters.agent.claude_code import NO_MCP_SERVERS, _detect_pause, _pause_from
+from beeverforge.adapters.agent.claude_code import (
+    _MUTATING_TOOLS,
+    _READONLY_TOOLS,
+    NO_MCP_SERVERS,
+    _approved_only_in,
+    _detect_pause,
+    _ground_of,
+    _pause_from,
+)
 from beeverforge.adapters.reviewer.base import (
     ACCEPTANCE_SHAPE,
     EVIDENCE_RULE,
+    REVIEW_TIMEOUT_VARIABLE,
     WRITTEN_ANSWER_RULE,
     ReviewerAdapter,
     ReviewInput,
@@ -34,10 +43,28 @@ from beeverforge.adapters.reviewer.base import (
     document_sections,
     guideline_sections,
 )
-from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
+from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace, run_the_pass
+from beeverforge.adapters.sandbox.timeouts import AGENT_TIMEOUT, TIMEOUT_EXIT
 from beeverforge.contracts import ReviewResult
+from beeverforge.contracts.review import UNREADABLE_MAX_CHARS
+from beeverforge.observability import limits
 
+#: How many seconds one review may run before it is stopped: a large change, or one that cites
+#: long documents, needs more than the default. Never longer than the pass's own wall
+#: (`AGENT_TIMEOUT`), which every clock outside the box is derived from. Set by
+#: `REVIEW_TIMEOUT_VARIABLE`.
 _TIMEOUT = 1200
+
+
+def review_timeout() -> int:
+    return min(limits.setting(REVIEW_TIMEOUT_VARIABLE, _TIMEOUT), AGENT_TIMEOUT)
+
+
+def _stopped_by_the_clock(seconds: int) -> str:
+    return (f"the review did not complete: it was stopped after {seconds // 60} minutes, the "
+            f"longest one review may take on this factory (`{REVIEW_TIMEOUT_VARIABLE}`, in "
+            f"seconds), so this diff has NOT been reviewed. Nothing here is a judgement about the "
+            f"code: ask for the review again, with more time when the change is a large one.")
 
 _SCHEMA = """\
 Return ONLY a JSON object (no prose, no code fences) with this shape:
@@ -84,7 +111,8 @@ class ClaudeCodeReviewer(ReviewerAdapter):
                                        phase="review", project=review_input.ticket.repo)
         except PromptTooLarge as exc:
             return ReviewResult(decision="rejected", score=0, summary=str(exc))
-        rc, out = sandbox.run(
+        rc, out = run_the_pass(
+            sandbox,
             workspace=workspace,
             # THROUGH THE BOX'S SEAM, like the executor. `harness_path` (ADR-0037 D2a) exists
             # because PATH cannot be relied on inside a CLIENT's image — and this reviewer had
@@ -96,9 +124,11 @@ class ClaudeCodeReviewer(ReviewerAdapter):
             # REVIEW — one of this platform's three product claims — silently does not run on
             # any client image, and reports itself as a rejection rather than as absent.
             command=self._cli(self._prompt(review_input),
-                              harness=sandbox.harness_path("claude"), prompt_path=prompt_path),
-            timeout=_TIMEOUT,
+                              harness=sandbox.harness_path("claude"), prompt_path=prompt_path,
+                              ground=_ground_of(sandbox, None)),
+            timeout=(allowed := review_timeout()),
         )
+        envelope = None
         try:
             # THE STREAM'S LAST RESULT EVENT, then the single envelope. The review streams so a
             # wrapper in front of `claude` (account rotation, quota benching, auditing) sees its
@@ -117,7 +147,7 @@ class ClaudeCodeReviewer(ReviewerAdapter):
             # failed run. Measured on openfactory-core: an approving `result` on an error envelope
             # answered approved / 88. Checked before the text is parsed, so it never is.
             if envelope.get("is_error") is True or rc != 0:
-                return self._did_not_complete(rc, envelope)
+                return self._did_not_complete(rc, envelope, allowed)
             review = ReviewResult(**json.loads(_extract_json(str(envelope.get("result", "")))))
             # WHAT IT COST. The CLI reports it in the object this already parses — the stream's
             # result event carries the same keys as the `--output-format json` envelope
@@ -152,7 +182,7 @@ class ClaudeCodeReviewer(ReviewerAdapter):
             # `prose_only` documents. A CLI missing from the box prints `sh: 1: claude: not found`
             # on a line of its own, which `prose_only` keeps.
             never_ran = rc == 127 or "not found" in prose_only(out).lower()
-            summary = (
+            summary = _stopped_by_the_clock(allowed) if rc == TIMEOUT_EXIT else (
                 f"the reviewer never ran: its harness exited {rc} inside the box, so this diff "
                 "has NOT been reviewed. Nothing here is a judgement about the code — check the "
                 "box's toolbox mount (`beeverforge box prove <project>`)."
@@ -162,10 +192,14 @@ class ClaudeCodeReviewer(ReviewerAdapter):
             # A RUN THAT EXITED NON-ZERO DID NOT COMPLETE (#131), result event or not: a timeout
             # (124) or a kill dies before it prints one, and this answer used to be told from a
             # rejection only by its sentence. At exit 0 the output is unreadable, not unfinished.
+            answer = envelope if isinstance(envelope, dict) else {}
+            unreadable = (None if rc != 0 or never_ran else
+                          str(answer.get("result") or prose_only(out))[-UNREADABLE_MAX_CHARS:])
             return ReviewResult(decision="rejected", score=0, summary=summary,
-                                did_not_complete=rc != 0)
+                                did_not_complete=rc != 0, unreadable=unreadable,
+                                **self._spent(answer))
 
-    def _did_not_complete(self, rc: int, event: dict) -> ReviewResult:
+    def _did_not_complete(self, rc: int, event: dict, allowed: int) -> ReviewResult:
         """A failed run's answer: a pause when the executor's `_detect_pause` reads one in the
         result event (the same text `_parse_stream` reads), otherwise a rejection saying the
         review did not complete. Either way still charged what the run reported."""
@@ -175,15 +209,20 @@ class ClaudeCodeReviewer(ReviewerAdapter):
         else:
             review = ReviewResult(
                 decision="rejected", score=0, did_not_complete=True,
-                summary=(f"the review did not complete: the reviewer's run ended in error "
+                summary=_stopped_by_the_clock(allowed) if rc == TIMEOUT_EXIT else (
+                         f"the review did not complete: the reviewer's run ended in error "
                          f"(rc={rc}), so this diff has NOT been reviewed. Nothing here is a "
                          "judgement about the code."))
+        return review.model_copy(update=self._spent(event))
+
+    def _spent(self, event: dict) -> dict:
+        """What a run whose answer is no verdict cost, as its result event says it."""
         spent = event.get("usage") if isinstance(event.get("usage"), dict) else {}
-        return review.model_copy(update={
+        return {
             "cost_usd": event.get("total_cost_usd"), "num_turns": event.get("num_turns"),
             "input_tokens": spent.get("input_tokens"), "output_tokens": spent.get("output_tokens"),
             "model": self.model, "harness": self.name,
-        })
+        }
 
     def _paused(self, reason: str, retry_at: str | None) -> ReviewResult:
         """A review the account's limit or credential stopped, worded as `HarnessReviewer` words
@@ -228,21 +267,31 @@ class ClaudeCodeReviewer(ReviewerAdapter):
         parts.append("\n" + _SCHEMA)
         return "\n".join(parts)
 
-    def _cli(self, prompt: str, harness: str = "claude", prompt_path: str | None = None) -> str:
+    def _cli(self, prompt: str, harness: str = "claude", prompt_path: str | None = None,
+             ground: list[str] | None = None) -> str:
         # `claude -p` reads its prompt from stdin when given no argument, so
         # `cat <path> | claude -p …` keeps the command line bounded whatever the diff's size (#5).
         # `prompt_path` is None only when the box offers no staging channel and the prompt is
         # small enough for an argument.
+        # ON THE HOST (`ground` is not None) the review reads its own ground and nothing else: the
+        # tools are given and not pre-approved (`claude_code._approved_only_in`), where plan mode
+        # opens every file the worker's user can read (measured on 2.1.352, 2026-12-18)
+        if ground is not None:
+            harness = f"CLAUDE_CODE_DISABLE_ATTACHMENTS=1 {harness}"
         head = ([f"cat {shlex.quote(prompt_path)} |", harness, "-p"] if prompt_path
                 else [harness, "-p", shlex.quote(prompt)])
         # `--verbose` is not optional: 2.1.219 refuses `stream-json` under `-p` without it
         # (`... requires --verbose`, exit 1), which would turn every review into "could not be
         # parsed". The prompt stays on stdin or right after `-p`: `--mcp-config` is variadic and
         # would take a word after it as a config path.
-        cmd = [*head, "--output-format", "stream-json", "--verbose", "--permission-mode", "plan",
+        cmd = [*head, "--output-format", "stream-json", "--verbose",
+               "--permission-mode", "plan" if ground is None else "default",
                # NO MCP SERVER OF THE ACCOUNT: the reviewer builds its own command, and was the one
                # Claude role still started with every server the account running the CLI reaches.
                *(shlex.quote(a) for a in NO_MCP_SERVERS)]
+        if ground is not None:
+            cmd += ["--tools", ",".join(_READONLY_TOOLS),
+                    "--disallowedTools", ",".join(_MUTATING_TOOLS), *_approved_only_in(ground)]
         if self.model:
             cmd += [shlex.quote(f"--model={self.model}")]  # flag and value as one token
         return " ".join(cmd)

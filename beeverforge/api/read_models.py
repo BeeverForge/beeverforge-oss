@@ -205,7 +205,11 @@ class EngineJob(ReadModel):
     `need` is why the job needs a person, one of the vocabulary's `needs`, and `options` the choices
     offered about it, as `/api/v1/inbox` gives them: `[]` where the ask carries no list (a decision
     has its own in `action.decision`, an approval is a form, a rate limit waits). Both are `None`
-    on a job nobody is asked about."""
+    on a job nobody is asked about.
+
+    `unread` is true when the job did not answer, usually because its worker is gone: `state` is
+    then `running`, which is all the engine says of it, and whether it waits for a person is not
+    known."""
 
     workflow_id: str | None = None
     run_id: str | None = None
@@ -217,6 +221,7 @@ class EngineJob(ReadModel):
     action: dict[str, Any] | None = None
     attention: bool | None = None
     wedged: bool | None = None
+    unread: bool | None = None
     need: str | None = None
     options: list[Option] | None = None
 
@@ -329,7 +334,8 @@ class BoardRead(ReadModel):
     project maps to no stage. `pickup_column` is the column work is picked up from, which a
     misconfigured board may not have. `backlog_column` is the column of a card nobody queued, and
     `None` on a board that has none. All three are `None` wherever `columns` is. `why` is the
-    sentence of a board that was read and has no columns (#689), where `columns` is `None`."""
+    sentence of a board that was read and has no columns (#689), where `columns` is `None`, or of
+    one that was read in part, where they are there."""
 
     project: str | None = None
     columns: list[str] | None = None
@@ -355,7 +361,10 @@ class HowToAnswer(ReadModel):
 
 
 class InboxItem(ReadModel):
-    """One thing a person must answer, and exactly how to POST the answer."""
+    """One thing a person must answer, and exactly how to POST the answer.
+
+    Of `kind` `unread`, a running job that did not answer, usually because its worker is gone:
+    whether it waits for a person is not known, and there is no `answer`."""
 
     project: str | None = None
     issue: str | None = None

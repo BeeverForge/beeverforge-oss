@@ -783,6 +783,10 @@ body.ps{overflow:hidden}
 .pv-md h3,.pv-md h4{margin:14px 0 6px;font-size:var(--t-lg)}
 .pv-md blockquote{margin:6px 0;padding:4px 12px;border-left:3px solid var(--line2);color:var(--muted)}
 .pv-note{font-size:var(--t-xs);color:var(--dim);margin-top:6px}
+.pv-hot{border:1px solid var(--line2);border-radius:12px;padding:10px 12px;background:var(--card);margin-top:10px}
+.pv-hot .k{font-size:var(--t-xs);color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px}
+.pv-hot .said{font-size:var(--t-xs);color:var(--muted);line-height:1.6}
+.pv-hot code{font-family:var(--mono);background:var(--card2);border:1px solid var(--line);padding:1px 5px;border-radius:5px}
 .pv-note.err{color:var(--err)}
 .pv-card{margin-top:12px;border:1px solid color-mix(in srgb,var(--amber) 40%,var(--line));background:var(--amber-wash);
   border-radius:12px;padding:12px 14px}
@@ -945,7 +949,8 @@ const NOW={sizing:"Pre-flight — sizing the ticket (INVEST: one small, testable
   on_hold:"On hold — needs a human",
   paused:"Paused — rate-limited, will resume on its own",
   awaiting_your_merge:`PR ready — ${VOCAB.merge_wait.human}`,
-  merging:`Auto-merge armed — ${VOCAB.merge_wait.auto}`,
+  merging:`The factory merges it once its checks pass — ${VOCAB.merge_wait.auto}`,
+  waiting_its_turn:"Answered — it goes on at the next place free in the lane",
   awaiting_prod_approval:"Awaiting your production approval"};
 // clear, short label per event kind
 const KLABEL={state:"STAGE",agent_action:"AGENT",validation:"GATE",review:"REVIEW",
@@ -1859,7 +1864,7 @@ function inboxQuestion(it){
   return it.note||it.state||"needs your attention";
 }
 // the kicker tag — WHAT KIND of ask this is, at a glance, before the question is even read.
-const _INBOX_KICKER={decision:"Decision",merge:"Pull request",approval:"Approval",rate_limit:"Paused"};
+const _INBOX_KICKER={decision:"Decision",merge:"Pull request",approval:"Approval",rate_limit:"Paused",unread:"Did not answer"};
 function inboxKicker(it){return _INBOX_KICKER[it.kind]||"Needs you"}
 // executable buttons per kind — EVERY route here already exists in the action layer (decide /
 // mergeGate / actJob / openPromote); this zone adds no capability of its own, only a first place
@@ -2076,7 +2081,7 @@ let _prod={project:"",status:null,reqs:null,reqMessage:"",reqFindings:[],busy:fa
 //: server keeps.
 let _pv={sessions:null,roomLast:null,sessMsg:"",side:true,tab:"reqs",menu:null,editing:null,
          files:[],limits:null,thumbs:{},here:[],docQ:"",
-         board:undefined,boardMsg:"",card:null,ask:null,said:null,adjusting:null,
+         board:undefined,boardMsg:"",lane:null,card:null,ask:null,said:null,adjusting:null,
          system:undefined,systemMsg:""};
 
 //: The floor's own chrome — its status, its costs, its board pill — off a page that reads none of
@@ -2467,6 +2472,7 @@ async function pvBoardLoad(){
   if(!_prod.project)return;
   const out=await act("product_board",{project:_prod.project}).catch(()=>null);
   _pv.board=(out&&out.ok&&out.data)?out.data.cards:null;
+  _pv.lane=(out&&out.ok&&out.data)?out.data.lane:null;
   _pv.boardMsg=(out&&out.message)||"I could not read the board just now.";
   paintPvBoard();
 }
@@ -2565,7 +2571,7 @@ async function pvCardOpen(ref){
 async function pvCardRead(ref){
   const out=await act("product_board",{project:_prod.project,card:String(ref||"")}).catch(()=>null);
   _pv.card=(out&&out.ok&&out.data&&out.data.card)||{ref:String(ref||""),readable:false};
-  if(out&&out.ok&&out.data)_pv.board=out.data.cards;
+  if(out&&out.ok&&out.data){_pv.board=out.data.cards;_pv.lane=out.data.lane||_pv.lane;}
   paintPvBoard();
 }
 function pvCardBack(){_pv.card=null;_pv.ask=null;_pv.said=null;_pv.adjusting=null;_pv.resuming=null;paintPvBoard()}
@@ -2718,6 +2724,18 @@ async function pvCardClose(){
 }
 function paintPvBoard(){
   const el=$("#pvBoard");if(!el)return;
+  // THE HOT PATHS THE HOLD LEARNED (#1304): the lane reading carries each path and how many cards
+  // waited behind it. Drawn only with a lane above one and at least one path; every text through
+  // `esc`, and nothing with the hold off (the server sends none then).
+  const lane=_pv.lane||{};
+  const hs=Array.isArray(lane.hot_paths)?lane.hot_paths:[];
+  const waited=n=>n===1?"1 card waited":n>0?`${n} cards waited`:"no card waited";
+  let hot="";
+  if(Number(lane.lane)>1&&hs.length){
+    hot=`<div class="pv-hot chartbox" data-hot-paths><div class="k">${esc("Hot paths")}</div>`+
+      hs.map(x=>`<div class="said"><code>${esc(x&&x.path!=null?x.path:"")}</code> · ${esc(waited(Math.max(0,Number(x&&x.waited)||0)))}</div>`).join("")+
+      `</div>`;
+  }
   const said=_pv.said?`<div class="pv-note${_pv.said.ok?"":" err"}" role="status">${esc(_pv.said.message)}</div>`:"";
   const back=`<button class="btn sm ghost" data-act="pvCardBack">← all cards</button>`;
   const c=_pv.card;
@@ -2740,10 +2758,10 @@ function paintPvBoard(){
   if(cards===undefined){el.innerHTML="";return}
   // THE THREE ANSWERS, AS THREE THINGS: unreadable, empty, and the list.
   if(cards===null){el.innerHTML=`<div class="pv-note err">${esc(_pv.boardMsg||"")}</div>`;return}
-  if(!cards.length){el.innerHTML=`${said}<div class="pv-note">No open cards.</div>`;return}
+  if(!cards.length){el.innerHTML=`${said}<div class="pv-note">No open cards.</div>${hot}`;return}
   el.innerHTML=said+cards.map(k=>`<div class="pv-conv" role="button" tabindex="0" data-act="pvCardOpen" data-r="${esc(k.ref)}">
       <span class="mono">#${esc(k.ref)}</span> ${esc(k.title||"")}
-      <span class="pv-note" style="display:inline">${esc(k.column||"")}</span></div>`).join("");
+      <span class="pv-note" style="display:inline">${esc(k.column||"")}</span></div>`).join("")+hot;
 }
 function pvDocSearch(box){_pv.docQ=String(box.value||"").trim().toLowerCase();paintDocuments()}
 function paintDocuments(){
@@ -3065,7 +3083,13 @@ function pvActs(){
 }
 function pvSigns(m){
   return(_pc.staged&&m.options&&m.options.token===_pc.staged.token)
-    ?`<div class="pv-card"><div class="k">Waiting for your answer</div>${pvActs()}</div>`:"";
+    ?`<div class="pv-card"><div class="k">Waiting for your answer</div>${pvReplaces(m)}${pvActs()}</div>`:"";
+}
+//: WHAT THE YES PUTS OUT OF FORCE, above the button that does it: a proposal that replaces a
+//: requirement carried the number as data, and nothing on the page said it.
+function pvReplaces(m){
+  const gone=(((m.proposal||(_pc.staged||{}).proposal||{}).relations)||{}).supersedes||[];
+  return gone.length?`<div class="sub">Your yes puts out of force: ${esc(gone.map(n=>"REQ-"+String(n).padStart(4,"0")).join(", "))}</div>`:"";
 }
 //: THE ROLE AT WORK, where the answer will appear — never a spinner somewhere else on the page.
 function pvTyping(){
@@ -3588,7 +3612,8 @@ function pchatFrame(m){
   else if(m.kind==="reply"){
     const o=m.options&&m.options.token?m.options:null;
     if(o)_pc.staged={token:o.token,approve:o.approve||"approve",reject:o.reject||"reject"};
-    _pc.items.push({who:"agent",text:m.text||"",type:m.type||"answer",options:o});
+    _pc.items.push({who:"agent",text:m.text||"",type:m.type||"answer",options:o,
+                    proposal:m.proposal||null});
     pchatAgendaMoved();
     pchatSessionsMoved();
   }
@@ -3667,7 +3692,8 @@ function pchatNote(m){
 //: What waits for this person's answer, AS THE SERVER NAMES IT (#443): replaced, never merged —
 //: a token the server did not name is not kept, whoever set it.
 function pchatStaged(s){
-  _pc.staged=(s&&s.token)?{token:s.token,approve:s.approve||"approve",reject:s.reject||"reject"}:null;
+  _pc.staged=(s&&s.token)?{token:s.token,approve:s.approve||"approve",reject:s.reject||"reject",
+                           proposal:s.proposal||null}:null;
 }
 function pchatButtons(){
   const s=_pc.staged;if(!s)return"";
@@ -3676,13 +3702,13 @@ function pchatButtons(){
     <button class="btn sm ghost" onclick="answerStaged('reject')">${esc(s.reject)}</button></div>`;
 }
 function pchatSigns(m){
-  return(_pc.staged&&m.options&&m.options.token===_pc.staged.token)?pchatButtons():"";
+  return(_pc.staged&&m.options&&m.options.token===_pc.staged.token)?pvReplaces(m)+pchatButtons():"";
 }
 function pchatStagedAlone(){
   const s=_pc.staged;
   if(!s||_pc.items.some(i=>i.options&&i.options.token===s.token))return"";
   return`<div class="pv-m agent"><div class="av">${esc(pvInitial(pvAgent()))}</div><div class="body">
-    <div class="pv-card"><div class="k">Waiting for your answer</div>${pvActs()}</div></div></div>`;
+    <div class="pv-card"><div class="k">Waiting for your answer</div>${pvReplaces({})}${pvActs()}</div></div></div>`;
 }
 function pchatPresenceText(){
   if(_pc.ended)return"this session ended — sign in again to go on";
@@ -4294,7 +4320,7 @@ function refreshProject(){
   if(mw&&mnow){mnow.innerHTML=mw.action.working
     ?"✏️ a repair pass is rewriting this pull request — it will ask again when the pass ends"
     :mw.action.auto
-    ?`⏳ auto-merge armed — ${VOCAB.merge_wait.auto}`
+    ?`⏳ the factory merges it once its checks pass — ${VOCAB.merge_wait.auto}`
     :`PR ready — waiting for <b>your</b> review &amp; merge (<a href="${esc(safeUrl(mw.action.pr_url||"#"))}" target="_blank">open PR ↗</a>)`;}
   // AN APPROVAL THE WORKER REFUSED (`gate_seal`). The dialog said "approved"; the gate is still
   // waiting, and this is the only place a person looking at the card learns why.
@@ -4313,7 +4339,7 @@ function refreshProject(){
   }
   if(fc){
     if(parked && parked.action.kind=="merge_wait"){
-      // The PR exists and the job holds the floor until it lands. Human path (auto=false)
+      // The PR exists and the job lives until it lands. Human path (auto=false)
       // NEEDS the operator: review + merge — this was invisible for 7.5h once; never again.
       // TRANSPARENCY: show WHAT the wait is on (CI re-running / behind base, rebasing) so a wait
       // never looks like nothing is happening — and link to the EXISTING PR (not "open" it).
@@ -4347,7 +4373,7 @@ function refreshProject(){
           (a.adjusts_left===0?"":` <button class="btn sm ghost" data-act="mergeGate" data-p="${esc(name)}" data-i="${esc(parked.issue)}" data-k="adjust" title="one more agent pass on the SAME branch and PR, against your own words">✏️ Adjust…</button>`)+
           // THE PULL REQUEST'S OWN COMMENTS (#330), where the forge keeps them — the server says.
           (a.can_address&&a.adjusts_left!==0?` <button class="btn sm ghost" data-act="mergeGate" data-p="${esc(name)}" data-i="${esc(parked.issue)}" data-k="address" title="one more agent pass on the SAME branch and PR, against the review comments people left on it that still stand">Address comments</button>`:"")+
-          ` <button class="btn sm ghost" data-act="mergeGate" data-p="${esc(name)}" data-i="${esc(parked.issue)}" data-k="discard" title="close the PR without merging and free the floor — the branch and its commits stay">Discard</button>`+
+          ` <button class="btn sm ghost" data-act="mergeGate" data-p="${esc(name)}" data-i="${esc(parked.issue)}" data-k="discard" title="close the PR without merging and set the card aside — the branch and its commits stay">Discard</button>`+
           gatePreviewLine(name, parked.issue));
     } else if(parked){
       const a=parked.action||{}, rl=a.kind=="rate_limit", dec=a.decision;
@@ -4359,14 +4385,14 @@ function refreshProject(){
           `<button class="btn sm${o.recommended?"":" ghost"}" title="${esc(o.consequence||"")}${o.recommended?" (recommended)":""}" data-act="actJobChoice" data-p="${esc(name)}" data-i="${esc(parked.issue)}" data-k="${esc(o.key)}">${esc(o.key)} · ${esc(o.label)}</button>`
         ).join(" ");
         fc.innerHTML=`<span class="badge b-err" style="margin-right:8px;max-width:52vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block;vertical-align:middle" title="${esc(dec.context||"")}">#${esc(parked.issue)} decision needed: ${esc(dec.question||"choose")}</span>`+
-          btns+` <button class="btn sm ghost" data-act="actJob" data-p="${esc(name)}" data-i="${esc(parked.issue)}" data-k="skip" title="give up on this ticket — free the floor">⏭ Skip</button>`;
+          btns+` <button class="btn sm ghost" data-act="actJob" data-p="${esc(name)}" data-i="${esc(parked.issue)}" data-k="skip" title="give up on this ticket — set the card aside">⏭ Skip</button>`;
       } else {
         const whyFull=a.note||a.state||"needs attention";
         // keep the banner one line — a long note is truncated here, full text on hover.
         const why=esc(whyFull.length>110?whyFull.slice(0,110)+"…":whyFull);
         fc.innerHTML=`<span class="badge ${rl?"b-run":"b-err"}" style="margin-right:8px;max-width:60vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block;vertical-align:middle" title="${esc(whyFull)}">⏸ #${esc(parked.issue)} ${rl?"paused (usage limit)":"needs you"}: ${why}</span>`+
           `<button class="btn sm" data-act="actJob" data-p="${esc(name)}" data-i="${esc(parked.issue)}" data-k="resume" title="${rl?"retry now instead of waiting for the backoff":"you fixed the ticket — re-run it from the top"}">▶ ${rl?"Retry now":"Resume"}</button> `+
-          `<button class="btn sm ghost" data-act="actJob" data-p="${esc(name)}" data-i="${esc(parked.issue)}" data-k="skip" title="give up on this ticket — free the floor and move the queue on">⏭ Skip</button>`;
+          `<button class="btn sm ghost" data-act="actJob" data-p="${esc(name)}" data-i="${esc(parked.issue)}" data-k="skip" title="give up on this ticket — set the card aside">⏭ Skip</button>`;
         // THE EVIDENCE A PARK CARRIES (#1022): a failing pipeline's note has the failing check,
         // its step, its link and the log lines under its first line. The banner above keeps one
         // line; the rest is shown whole, as text (the link is read, never followed blindly).
@@ -4930,8 +4956,33 @@ function _renderAutonomy(a){
   const box=$("#dAuto"); if(!box)return;
   if(!a||!a.said){ box.innerHTML=""; return; }
   const s=a.said, L=s.labels||{};
+  const h=a.lane_history, hs=(h&&h.said)||{}, hl=hs.labels||{};
+  const lane=!h?"":(h.readable===false||h.enough===false
+    ?`<div class="chartbox"><div class="k">${esc(hl.title||"")}</div><div class="said" style="margin:0">${esc(hs.headline||"")}</div></div>`
+    :`<div class="chartbox"><div class="k">${esc(hl.title||"")}</div>
+      <div class="tiles">
+        <div class="tile"><div class="k">${esc(hl.second||"")}</div><div class="v">${esc(String(h.second_lane))}%</div></div>
+        <div class="tile"><div class="k">${esc(hl.third||"")}</div><div class="v">${esc(String(h.third_lane))}%</div></div>
+        <div class="tile"><div class="k">${esc(hl.hot||"")}</div><div class="v">${esc(String(h.hot||0))}</div></div>
+        <div class="tile"><div class="k">${esc(hl.changes||"")}</div><div class="v">${esc(String(h.changes||0))}</div></div>
+      </div>
+      <div class="said">${[hs.headline,hs.second,hs.third,hs.hot,hs.without_hot].filter(Boolean).map(t=>esc(t)+"<br>").join("")}</div>
+    </div>`);
+  const m=a.lane_measure, ms=(m&&m.said)||{}, ml=ms.labels||{};
+  const pctOf=v=>v==null?"—":esc(String(v))+"%";
+  const measure=!m?"":(m.enough===false
+    ?`<div class="chartbox"><div class="k">${esc(ml.title||"")}</div><div class="said" style="margin:0">${esc(ms.headline||"")}</div></div>`
+    :`<div class="chartbox"><div class="k">${esc(ml.title||"")}</div>
+      <div class="tiles">
+        <div class="tile"><div class="k">${esc(ml.usable||"")}</div><div class="v">${pctOf(m.usable_pct)}</div></div>
+        <div class="tile"><div class="k">${esc(ml.changed||"")}</div><div class="v">${pctOf(m.missed_pct)}</div></div>
+        <div class="tile"><div class="k">${esc(ml.idle||"")}</div><div class="v">${pctOf(m.idle_pct)}</div></div>
+        <div class="tile"><div class="k">${esc(ml.cards||"")}</div><div class="v">${esc(String(m.cards||0))}</div></div>
+      </div>
+      <div class="said">${[ms.headline,ms.changed,ms.idle].filter(Boolean).map(t=>esc(t)+"<br>").join("")}</div>
+    </div>`);
   if(a.readable===false){
-    box.innerHTML=`<div class="chartbox"><div class="k">${esc(L.title||"")}</div><div class="said" style="margin:0">${esc(s.headline||"")}</div></div>`;
+    box.innerHTML=`<div class="chartbox"><div class="k">${esc(L.title||"")}</div><div class="said" style="margin:0">${esc(s.headline||"")}</div></div>${lane}${measure}`;
     return;
   }
   const pct=a.yield==null?"—":Math.round(a.yield*100)+"%";
@@ -4942,6 +4993,9 @@ function _renderAutonomy(a){
   const causes=s.causes||{};
   const parks=Object.entries(a.park_reasons||{}).map(([c,n])=>
     `<tr><td>${esc(causes[c]||c)}</td><td class="num">${esc(String(n))}</td></tr>`).join("");
+  const endings=s.endings||{};
+  const met=Object.entries(a.conflicts_ended||{}).map(([e,n])=>
+    `<tr><td>${esc(endings[e]||e)}</td><td class="num">${esc(String(n))}</td></tr>`).join("");
   box.innerHTML=`
     <div class="tiles">
       <div class="tile"><div class="k">${esc(L.yield||"")}</div><div class="v">${esc(pct)}</div></div>
@@ -4957,7 +5011,10 @@ function _renderAutonomy(a){
       <div class="chartbox"><div class="k">${esc(L.parks||"")}</div>
         <table><thead><tr><th>${esc(L.cause||"")}</th><th class="num">${esc(L.count||"")}</th></tr></thead>
         <tbody>${parks||`<tr><td colspan="2" class="sub" style="padding:12px">${esc(s.parks||"")}</td></tr>`}</tbody></table></div>
-    </div>`;
+      <div class="chartbox"><div class="k">${esc(L.conflicts||"")}</div>
+        <table><thead><tr><th>${esc(L.ended||"")}</th><th class="num">${esc(String(a.conflicts||0))}</th></tr></thead>
+        <tbody>${met||`<tr><td colspan="2" class="sub" style="padding:12px">${esc(s.conflicts||"")}</td></tr>`}</tbody></table></div>
+    </div>${lane}${measure}`;
 }
 function _dashReset(){ ["fModel","fHarness","fRole","fKnow","fFrom","fTo"].forEach(id=>{$("#"+id).value=""}); _dashApply(); }
 function _mkChart(id,type,labels,data,color){
@@ -5225,8 +5282,8 @@ async function openJobDetail(project,issue){
       <button class="btn ghost" onclick="closeModal()" style="flex:1">Close</button></div>`);
 }
 
-// WHETHER "Scan TO-DO now" IS OFFERED AT ALL. Not while a job holds the floor (running or
-// parked: the floor takes one at a time, so a scan could start nothing) — and not to a session
+// WHETHER "Scan TO-DO now" IS OFFERED AT ALL. Not while a job holds a place (one that waits for a
+// person holds none, so a scan can start the next card beside it: ADR-0065) — and not to a session
 // the server has just declined (#181). The button sat under "Armed — the next card in TO-DO will
 // be picked up" in a tab whose every floor call was a 403: `scan` is a floor route like the
 // rest, so pressing it could only be refused, and offering it said otherwise.
@@ -5237,7 +5294,8 @@ async function openJobDetail(project,issue){
 // anything. An unknown floor is not an idle one, the same way a declined session is not.
 function scanOffered(parked){
   const known=!!engine.jobs_read_at&&!engine.jobs_unread;
-  return known&&!(engine.jobs.some(j=>j.status=="running")||parked||_floorRefused)}
+  const holds=j=>j.place!="waiting";
+  return known&&!(engine.jobs.some(j=>j.status=="running"&&holds(j))||(parked&&holds(parked))||_floorRefused)}
 // scan the board's TO-DO right now — no issue numbers, no waiting for the poll tick.
 // The engine (poller) already handles which issues exist, one-at-a-time, and dedup.
 async function scanNow(project){
@@ -5251,8 +5309,8 @@ async function scanNow(project){
   if(btn){btn.disabled=false;btn.innerHTML="▶ Scan TO-DO now"}
   setTimeout(loadEngine,600);
 }
-// Single-line strict (ADR-0010): act on a PARKED job holding the floor — 'resume' (re-run the
-// fixed ticket / retry a rate-limit now) or 'skip' (free the floor, move the queue on).
+// Act on a PARKED job (ADR-0010) — 'resume' (re-run the
+// fixed ticket / retry a rate-limit now) or 'skip' (set the card aside).
 // #68 — the human's answer to a PR waiting on them. Goes through the generic action route, so
 // the panel adds NO capability of its own: merge/adjust/discard are rows in the action layer and
 // this is a mapping onto them, exactly like actJob below.
@@ -5328,7 +5386,7 @@ async function dismissJob(project,issue){
   setTimeout(loadEngine,800);setTimeout(loadInbox,800);
 }
 async function actJob(project,issue,action,choice){
-  if(action=="skip" && !confirm(`Skip #${issue}? This frees the floor and leaves the ticket for its owner (Backlog).`))return;
+  if(action=="skip" && !confirm(`Skip #${issue}? This sets the ticket aside, back in the Backlog.`))return;
   const fc=$("#floorCtl");if(fc)fc.innerHTML='<span class="pill b-run"><span class="spin"></span> '+esc(choice?("choice "+choice):action)+'…</span>';
   try{
     const r=await mfetch(`/api/temporal/act/${encodeURIComponent(project)}/${encodeURIComponent(issue)}`,
@@ -5645,7 +5703,8 @@ function paintBoard(){
   (d.cards||[]).forEach(c=>{ (placed[c.column] = placed[c.column] || []).push(c); });
 
   const where = _bplace();
-  el.innerHTML = head + `<div class="cols">` + (d.columns||[]).map(name=>{
+  const part = d.why ? `<div class="none">${esc(d.why)}</div>` : "";
+  el.innerHTML = head + part + `<div class="cols">` + (d.columns||[]).map(name=>{
     const meta = _bmeta(name, d), cards = placed[name] || [];
     return `<section class="col${meta.pickup?" pickup":""}" data-col="${esc(name)}">
         <div class="colhead" title="${esc(meta.note)}">

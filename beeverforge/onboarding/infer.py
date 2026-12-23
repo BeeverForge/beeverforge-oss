@@ -110,7 +110,8 @@ from beeverforge.contracts import Manifest
 # second list here would drift, and the first symptom of the drift would be a proposal that
 # reports a stack found inside a vendored dependency.
 from beeverforge.knowledge.generator import _walk_files
-from beeverforge.policy.presets import available_stacks
+from beeverforge.onboarding import dotnet_sdk, pipeline_templates
+from beeverforge.policy.presets import available_stacks, load_preset
 from beeverforge.util import yaml_io
 
 # --- tiers -------------------------------------------------------------------------------
@@ -201,6 +202,10 @@ class ManifestProposal(BaseModel):
     cannot_express: list[str] = Field(default_factory=list)
     #: what only the client can answer, one line each, ready to be read out loud
     questions: list[str] = Field(default_factory=list)
+    #: the templates a pipeline takes its steps from that this read could NOT open, as the
+    #: pipeline names them (`file@alias`): the commands proposed beside them may not be the ones
+    #: the pipeline runs, so nothing proposed without them is proven by a green run
+    templates_not_read: list[str] = Field(default_factory=list)
     #: EVERY COMMAND READ OUT OF A PIPELINE, verbatim, with where it was read (#176).
     #:
     #: NOT `fields`, AND THAT DISTINCTION IS THE WHOLE REASON THIS EXISTS. A field carries the one
@@ -528,6 +533,9 @@ class _Cmd(BaseModel):
     #: CI jobs are independent, so an install step in the LINT job says nothing about what the
     #: test job needs.
     job: str
+    #: The file that job is written in, when it is not the one the command is: the steps of a
+    #: template run in the job of the file that named it.
+    job_in: str = ""
     rank: int
     source: str
     #: WHAT THE ENTRY POINT ACTUALLY RUNS, when the entry point hides it. A `make` target is
@@ -542,6 +550,11 @@ class _Cmd(BaseModel):
     #: happened to type first: a `package.json` listing `test:watch` above `test` proposed
     #: `npm run test:watch`. The script whose NAME is the role gets 0; a variant we chose gets 1.
     precedence: int = 0
+
+    @property
+    def job_key(self) -> tuple[str, str]:
+        """Which job of which file runs it: CI jobs are independent processes."""
+        return self.job_in or self.evidence.path, self.job
 
     def sort_key(self) -> tuple[int, int, str, int, str]:
         return (
@@ -691,69 +704,127 @@ def _ado_steps(node: Any) -> list[tuple[str, Any, str]]:
     return found
 
 
-def _read_azure(path: Path, rel: str, repo: Path, depth: int = 0) -> tuple[list[_Cmd], list[str]]:
-    """Commands, plus the repo-relative paths of any `- template:` files this pipeline delegates
-    to that we could NOT read. A real Azure repo puts its steps in templates; a reader that stops
-    at the entry file finds an empty pipeline and reports it as an empty pipeline."""
+#: The source of a command PUT TOGETHER FROM A `task:`'S FIELDS, which is no line anybody wrote: it
+#: is proposed as inferred, and is not among what the pipelines are quoted as running.
+_A_TASK = "azure_task"
+#: The task that runs `dotnet`, and the verbs of it that prepare or check a change.
+_DOTNET_TASK = re.compile(r"^DotNetCoreCLI@\d+$", re.IGNORECASE)
+_DOTNET_VERBS = frozenset({"restore", "build", "test"})
+
+
+def _dotnet_tasks(node: Any, target: str) -> list[tuple[str, str, Any]]:
+    """`(job, command, the task's own scalar)` for each `DotNetCoreCLI` step that restores, builds
+    or tests: the command its fields say. Where they name the projects by a pattern, which the
+    task expands and `dotnet` does not, the command takes `target`, the repository's solution."""
+    found: list[tuple[str, str, Any]] = []
+
+    def walk(obj: Any, job: str) -> None:
+        if isinstance(obj, list):
+            for item in obj:
+                walk(item, job)
+            return
+        if not isinstance(obj, dict):
+            return
+        name = str(obj.get("job") or obj.get("deployment") or obj.get("stage") or job)
+        fields = obj.get("inputs")
+        if isinstance(task := obj.get("task"), str) and _DOTNET_TASK.match(task):
+            fields = fields if isinstance(fields, dict) else {}
+            verb = str(fields.get("command") or "build").strip().lower()
+            named = " ".join(str(fields.get("projects") or "").split())
+            if verb in _DOTNET_VERBS:
+                at = target if not named or re.search(r"[*?\s]", named) else named
+                extra = " ".join(str(fields.get("arguments") or "").split())
+                found.append((name, " ".join(w for w in ("dotnet", verb, at, extra) if w), task))
+            return
+        for value in obj.values():
+            walk(value, name)
+
+    walk(node, "")
+    return found
+
+
+def _like(new: str, old: Any) -> _LocatedStr:
+    """`new`, standing on the line `old` was read from."""
+    located = _LocatedStr(new)
+    located.line, located.block = getattr(old, "line", 0), getattr(old, "block", False)
+    return located
+
+
+def _azure_file(opened: pipeline_templates.Opened, rank: int, target: str,
+                called_from: tuple[str, str] = ("", "")) -> list[_Cmd]:
+    """The commands of one file a pipeline reaches. `called_from` is the job (its file, its name)
+    that named it, which is where a step with no job of its own runs."""
+    lines = (_read(opened.root / opened.rel) or "").splitlines()
+    out: list[_Cmd] = []
+    for job, script, step_name in _ado_steps(opened.doc):
+        out += _cmds_from_script(
+            script, path=opened.said, job=job, rank=rank, source="azure_pipelines", lines=lines,
+            named=step_name)
+    for job, command, at in _dotnet_tasks(opened.doc, target):
+        line = _line_of(at)
+        excerpt = lines[line - 1].strip() if line and line <= len(lines) else str(at)
+        out.append(_Cmd(
+            command=command, role=classify(command), job=job, rank=rank, source=_A_TASK,
+            evidence=Evidence(path=opened.said, line=line, excerpt=excerpt)))
+    for cmd in out:
+        if not cmd.job and called_from[0]:
+            cmd.job_in, cmd.job = called_from
+    return out
+
+
+def _read_azure(path: Path, rel: str, repo: Path, *, target: str = "",
+                elsewhere: pipeline_templates.Elsewhere | None = None,
+                ) -> tuple[list[_Cmd], list[tuple[str, str, int]]]:
+    """Commands, plus `(reference, why, 0)` for every file this pipeline takes steps from that we
+    could NOT read, and `(reference, "", how many)` for one with commands left out. A real Azure
+    repo puts its steps in templates; a reader that stops at the entry file finds an empty pipeline
+    and reports it as an empty pipeline."""
     doc = _load_yaml(path)
     if not isinstance(doc, dict):
         return [], []
-    lines = (_read(path) or "").splitlines()
     # `pr:` is the pull-request trigger. Present (and not `none`) → this is the gate the team
     # already lives with, which is exactly what rank 0 means.
     pr = doc.get("pr")
     rank = 0 if pr not in (None, "none", "None") else (1 if doc.get("trigger") else 2)
-    out: list[_Cmd] = []
-    for job, script, step_name in _ado_steps(doc):
-        out += _cmds_from_script(
-            script, path=rel, job=job, rank=rank, source="azure_pipelines", lines=lines,
-            named=step_name,
-        )
+    entry = pipeline_templates.Opened(doc, rel, repo,
+                                      aliases=pipeline_templates.aliases_of(doc))
+    out = _azure_file(entry, rank, target)
+    unread: list[tuple[str, str, int]] = []
+    reached: set[tuple[str, str]] = set()
 
-    unread: list[str] = []
-    if depth < 2:
-        for ref in _template_refs(doc):
-            target = (repo / ref).resolve()
-            try:
-                target_rel = target.relative_to(repo.resolve()).as_posix()
-            except ValueError:
-                unread.append(ref)
+    def follow(inside: pipeline_templates.Opened, depth: int, runs_in: tuple[str, str]) -> None:
+        for ref, passed, job in pipeline_templates.calls_in(inside.doc):
+            here = (inside.said, job) if job or not runs_in[0] else runs_in
+            if depth >= _DEEPEST_TEMPLATE:
+                unread.append((ref, f"it is more than {_DEEPEST_TEMPLATE} files deep", 0))
                 continue
-            if not target.is_file():
-                unread.append(ref)
+            opened, why = pipeline_templates.open_template(
+                ref, passed, inside=inside, entry=entry, elsewhere=elsewhere, load=_load_yaml,
+                like=_like)
+            # A TEMPLATE THAT EXISTS AND DOES NOT PARSE IS STILL A TEMPLATE WE DID NOT READ: its
+            # steps would otherwise vanish, and the report say the pipeline has none
+            if opened is None:
+                unread.append((ref, why, 0))
                 continue
-            # A TEMPLATE THAT EXISTS AND DOES NOT PARSE IS STILL A TEMPLATE WE DID NOT READ.
-            # `_read_azure` returns `([], [])` for a document it cannot load, which is
-            # indistinguishable from a template that genuinely defines no commands — so without
-            # this the steps in it vanish and the report says the pipeline has none.
-            if not isinstance(_load_yaml(target), dict):
-                unread.append(ref)
+            if (opened.repository, opened.rel) in reached:
                 continue
-            nested, nested_unread = _read_azure(target, target_rel, repo, depth + 1)
-            out += nested
-            unread += nested_unread
+            reached.add((opened.repository, opened.rel))
+            found = _azure_file(opened, rank, target, here)
+            # ONE OF THIS REPOSITORY'S OWN IS QUOTED AS IT STANDS, as its pipelines are; what comes
+            # from another is only a proposal, and half a command is no proposal
+            whole = [c for c in found if not opened.repository
+                     or pipeline_templates.is_filled(c.command)]
+            if left := len({c.command for c in found} - {c.command for c in whole}):
+                unread.append((ref, "", left))
+            out.extend(whole)
+            follow(opened, depth + 1, here)
+
+    follow(entry, 0, ("", ""))
     return out, unread
 
 
-def _template_refs(node: Any) -> list[str]:
-    """Every `template:` path in an Azure document, in document order, de-duplicated."""
-    refs: list[str] = []
-
-    def walk(obj: Any) -> None:
-        if isinstance(obj, list):
-            for item in obj:
-                walk(item)
-        elif isinstance(obj, dict):
-            ref = obj.get("template")
-            # `template: file.yml@resourceRepo` points at ANOTHER repository — unreadable here by
-            # construction (we never fetch), and saying so is the honest answer.
-            if isinstance(ref, str) and ref not in refs:
-                refs.append(str(ref))
-            for value in obj.values():
-                walk(value)
-
-    walk(node)
-    return refs
+#: How many templates a pipeline is followed through, one inside the other.
+_DEEPEST_TEMPLATE = 5
 
 
 def _read_gitlab(path: Path, rel: str) -> list[_Cmd]:
@@ -1502,8 +1573,9 @@ _PROJECT_REFERENCE = re.compile(r"""<ProjectReference\s[^>]*?Include\s*=\s*["'](
                                 re.IGNORECASE)
 
 
-def _dotnet_conventions(repo: Path, tree: _Tree) -> tuple[list[_Cmd], str]:
-    """.NET, which is the interesting case and the client-2 stack.
+def _dotnet_target(repo: Path, tree: _Tree, under: str = "") -> tuple[str, Evidence | None, str]:
+    """The one solution or project `dotnet` is pointed at, in the directory `under` when one is
+    given: `(target, evidence, note)`, with a note in place of a target nobody can name.
 
     `dotnet restore` with no target does not guess: with several projects and no solution file it
     fails. `fx-dotnet`'s hand-written manifest says so in a comment — *"a raiz não tem solution
@@ -1515,18 +1587,17 @@ def _dotnet_conventions(repo: Path, tree: _Tree) -> tuple[list[_Cmd], str]:
     the project nothing else points at — is the single target. One root → propose it. Several
     roots and no solution → propose nothing and say which projects to choose between, because
     picking one at random is how a client's first `setup:` fails on a project we never read.
-
-    Returns (commands, unresolvable-note).
     """
-    solutions = sorted(tree.suffixed(".sln", ".slnx"), key=lambda p: (p.count("/"), p))
-    projects = sorted(tree.suffixed(".csproj", ".fsproj", ".vbproj"))
+    inside = f"{under}/" if under else ""
+    solutions = sorted((f for f in tree.suffixed(".sln", ".slnx") if f.startswith(inside)),
+                       key=lambda p: (p.count("/"), p))
+    projects = sorted(f for f in tree.suffixed(".csproj", ".fsproj", ".vbproj")
+                      if f.startswith(inside))
     if not projects and not solutions:
-        return [], ""
+        return "", None, ""
 
-    conv_rank = 6
     target = ""
     evidence: Evidence | None = None
-    note = ""
 
     if solutions:
         target = solutions[0]
@@ -1535,15 +1606,7 @@ def _dotnet_conventions(repo: Path, tree: _Tree) -> tuple[list[_Cmd], str]:
         target = projects[0]
         evidence = Evidence(path=target, excerpt=Path(target).name)
     else:
-        referenced: set[str] = set()
-        for rel in projects:
-            text = _read(repo / rel) or ""
-            for raw in _PROJECT_REFERENCE.findall(text):
-                # `Include="..\..\src\Functions\Functions.csproj"` — MSBuild writes Windows
-                # separators even in repositories that only ever build on Linux agents, so the
-                # path has to be normalised before it can be compared with a walked path.
-                relative = os.path.join(os.path.dirname(rel), raw.replace("\\", "/"))
-                referenced.add(Path(os.path.normpath(relative)).as_posix())
+        referenced = _referenced(repo, projects)
         roots = [p for p in projects if p not in referenced]
         if len(roots) == 1:
             target = roots[0]
@@ -1557,9 +1620,53 @@ def _dotnet_conventions(repo: Path, tree: _Tree) -> tuple[list[_Cmd], str]:
                 "`dotnet test` need a target and this repository does not name one. Which project "
                 "(or solution) is the entry point?"
             )
-            return [], note
+            return "", None, note
+    return target, evidence, ""
 
-    assert evidence is not None
+
+def _referenced(repo: Path, projects: list[str]) -> set[str]:
+    """The projects another one references."""
+    return {_beside(rel, raw) for rel in projects
+            for raw in _PROJECT_REFERENCE.findall(_read(repo / rel) or "")}
+
+
+def _beside(rel: str, named: str) -> str:
+    """`named` as the file `rel` writes it, from the repository's root. MSBuild writes Windows
+    separators even in repositories that only ever build on Linux agents, so the path has to be
+    normalised before it can be compared with a walked path."""
+    return Path(os.path.normpath(
+        os.path.join(os.path.dirname(rel), named.replace("\\", "/")))).as_posix()
+
+
+#: What a Linux box cannot make of a solution of .NET Framework projects: it ends with 0 and
+#: compiles nothing.
+_A_DOTNET_CHECK = re.compile(
+    r"^\s*(?:dotnet\s+(?:restore|build|test|format|vstest)\b|vstest\.console)")
+
+
+def _windows_only_note(repo: Path) -> str:
+    """What to tell when every .NET project of `repo` targets .NET Framework alone — no gate is
+    proposed for it, because on Linux every command of it ends with 0 having compiled nothing —
+    or "" for any other (`dotnet_sdk.windows_only`)."""
+    answer = dotnet_sdk.windows_only(dotnet_sdk.wants(repo))
+    return "" if answer is None else (
+        f"{answer.message.split(', which only')[0]}, and this repository needs a Windows build: "
+        "no test gate is proposed for it, because on this box `dotnet test` ends with 0 having "
+        "compiled nothing. Which Windows build of the forge checks it?")
+
+
+def _at_target(command: str, target: str) -> str:
+    """A command of the .NET preset pointed at `target`: after the verb, where `dotnet` reads it."""
+    return re.sub(r"\bdotnet (restore|build|test|format)\b", rf"dotnet \1 {target}", command)
+
+
+def _dotnet_conventions(repo: Path, tree: _Tree) -> tuple[list[_Cmd], str]:
+    """The restore and the test of a .NET repository, at the one target it names, or the note that
+    says which to choose between. The test is the preset's, which names the tests that fail."""
+    target, evidence, note = _dotnet_target(repo, tree)
+    if evidence is None:
+        return [], note
+    conv_rank = 6
     return (
         [
             _Cmd(
@@ -1571,7 +1678,7 @@ def _dotnet_conventions(repo: Path, tree: _Tree) -> tuple[list[_Cmd], str]:
                 source="convention",
             ),
             _Cmd(
-                command=f"dotnet test {target} --nologo -v quiet",
+                command=_at_target(load_preset("dotnet")["validate"]["test"], target),
                 role="test",
                 evidence=evidence,
                 job="convention:dotnet",
@@ -1636,7 +1743,10 @@ _CI_SEEN_ONLY = {
 }
 
 
-_Collected = tuple[list[_Cmd], list[str], list[str], list[str]]
+#: `(pipeline, the template it names, why that was not read, how many of its commands were left
+#: out)`.
+_Unread = tuple[str, str, str, int]
+_Collected = tuple[list[_Cmd], list[str], list[str], list[str], list[_Unread]]
 
 #: The kinds whose reader needs a PARSED document. Everything else is read as raw text.
 _YAML_CI_KINDS = frozenset({"github", "azure", "gitlab", "circleci", "travis", "buildspec"})
@@ -1707,11 +1817,14 @@ def _ci_kind(rel: str) -> str:
     return ""
 
 
-def _collect_commands(repo: Path, tree: _Tree) -> _Collected:
+def _collect_commands(repo: Path, tree: _Tree,
+                      elsewhere: pipeline_templates.Elsewhere | None = None) -> _Collected:
     """Every classified command the repository's own tooling contains.
 
-    Returns (commands, ci files read, ci files seen-but-unread, notes).
+    Returns (commands, ci files read, ci files seen-but-unread, notes, templates not read).
     """
+    target = _dotnet_target(repo, tree)[0]
+    unread: list[_Unread] = []
     commands: list[_Cmd] = []
     read: list[str] = []
     seen: list[str] = []
@@ -1750,14 +1863,9 @@ def _collect_commands(repo: Path, tree: _Tree) -> _Collected:
         if kind == "github":
             commands += _read_github(path, rel)
         elif kind == "azure":
-            found, unread = _read_azure(path, rel, repo)
+            found, not_read = _read_azure(path, rel, repo, target=target, elsewhere=elsewhere)
             commands += found
-            for missing in unread:
-                notes.append(
-                    f"`{rel}` delegates to the template `{missing}`, which is not a readable file "
-                    "in this repository (an `@repo` resource lives in another repository, and this "
-                    "pass never fetches) — commands defined there were NOT read"
-                )
+            unread += [(rel, *one) for one in not_read]
         elif kind == "gitlab":
             commands += _read_gitlab(path, rel)
         elif kind == "circleci":
@@ -1785,7 +1893,7 @@ def _collect_commands(repo: Path, tree: _Tree) -> _Collected:
                 break
         commands += _read_package_json(repo / rel, rel, manager)
 
-    return commands, sorted(read), sorted(seen), notes
+    return commands, sorted(read), sorted(seen), notes, unread
 
 
 # --- assembling the proposal --------------------------------------------------------------
@@ -1793,6 +1901,7 @@ def _collect_commands(repo: Path, tree: _Tree) -> _Collected:
 _RANK_WHY = {
     "github_actions": "GitHub Actions",
     "azure_pipelines": "Azure Pipelines",
+    "azure_task": "the fields of a task in your pipeline",
     "gitlab_ci": "GitLab CI",
     "circleci": "CircleCI",
     "travis": "Travis CI",
@@ -1822,7 +1931,7 @@ def _tier(cmd: _Cmd) -> str:
     """`observed` only when the command is a line the client wrote, or the canonical invocation of
     a named entry point they wrote (`make test`, `npm test`). A convention we derived is
     `inferred`, always — even a very good one."""
-    return INFERRED if cmd.source == "convention" else OBSERVED
+    return INFERRED if cmd.source in ("convention", _A_TASK) else OBSERVED
 
 
 def _to_candidate(cmd: _Cmd) -> Candidate:
@@ -2065,13 +2174,12 @@ def _setup_proposal(
     """
     installs = sorted([c for c in commands if c.role == "setup"], key=lambda c: c.sort_key())
     if test_cmd is not None:
-        same_job = [
-            c
-            for c in installs
-            if c.evidence.path == test_cmd.evidence.path and c.job == test_cmd.job
-        ]
+        same_job = [c for c in commands if c.role == "setup" and c.job_key == test_cmd.job_key]
         if same_job:
-            ordered = sorted(same_job, key=lambda c: (c.evidence.line or 0, c.command))
+            # in file order, and in the order the files are reached when the job is in several
+            files = list(dict.fromkeys(c.evidence.path for c in same_job))
+            ordered = sorted(same_job, key=lambda c: (files.index(c.evidence.path),
+                                                      c.evidence.line or 0, c.command))
             # THE NOTE HAS TO NAME THE SOURCE IT ACTUALLY USED. An earlier build printed "taken
             # from the same CI job as the test command" over a `dotnet restore` derived from a
             # `<ProjectReference>` graph, in a repository with no CI file at all — a citation that
@@ -2167,16 +2275,99 @@ def _setup_proposal(
     ), []
 
 
-def _components_proposal(stacks: list[StackSighting]) -> tuple[Proposal, list[str]]:
+#: The gates of the .NET preset that take a target, by the role each has there.
+_DOTNET_GATES = ("lint", "type", "test")
+
+
+#: A project as a solution names it, in `.sln` and in `.slnx`.
+_SOLUTION_PROJECT = re.compile(r"""["']([^"']+\.(?:cs|fs|vb)proj)["']""", re.IGNORECASE)
+
+
+def _dotnet_targets(repo: Path, tree: _Tree, areas: list[str]) -> dict[str, str]:
+    """The solution or project each .NET area's gates name: the area's own solution, or the first
+    one that holds a project of the area. Where the repository has no solution it is the project
+    that references the others (`_dotnet_target`).
+
+    An area none of these reaches has its own one project, and "" when that is not the answer
+    either: it has several, or ANOTHER AREA'S PROJECT REFERENCES IT, which may be its tests.
+    `dotnet test` on a project with no tests passes, so naming it would be a gate that is green
+    and ran nothing."""
+    solutions = sorted(tree.suffixed(".sln", ".slnx"), key=lambda p: (p.count("/"), p))
+    if not solutions and (whole := _dotnet_target(repo, tree)[0]):
+        return dict.fromkeys(areas, whole)
+    holds = {s: [_beside(s, named) for named in _SOLUTION_PROJECT.findall(_read(repo / s) or "")]
+             for s in solutions}
+    projects = tree.suffixed(".csproj", ".fsproj", ".vbproj")
+    referenced = _referenced(repo, projects)
+    found: dict[str, str] = {}
+    for area in areas:
+        inside = f"{area}/"
+        own = [p for p in projects if p.startswith(inside)]
+        alone = own[0] if len(own) == 1 and own[0] not in referenced else ""
+        found[area] = next(
+            (s for s in solutions if s.startswith(inside)),
+            next((s for s in solutions if any(p.startswith(inside) for p in holds[s])), alone))
+    return found
+
+
+def _runs_for(command: str, area: str, target: str) -> bool:
+    """Whether a command of the whole repository is this .NET area's too: it runs `dotnet`, and it
+    names the area's target or the area. A command that names neither is not this area's: it may
+    name a solution or a project in no area (a `build/Api.slnf`), or be a pipeline step that ran in
+    a subdirectory (`cd api && dotnet test`, `workingDirectory: api`), whose directory this pass
+    drops. A bare `dotnet test` at the root reaches no area whose target is elsewhere."""
+    if not re.search(r"\bdotnet (?:restore|build|test|format)\b", command):
+        return False
+    paths = command.replace("\\", "/")
+    return any(re.search(rf"(?<![\w./-])(?:\./)?{re.escape(path)}(?![\w.-])", paths)
+               for path in (target, area) if path)
+
+
+def _dotnet_gates(area: str, target: str, team: dict[str, str]) -> dict[str, Any]:
+    """The .NET preset's gates pointed at the area's target, which is not at the repository's root,
+    where a gate runs and `dotnet` alone finds nothing.
+
+    WITHOUT the roles `team`, the commands the repository's own pipeline runs, already runs for
+    this area: a component's gate wins over the repository's, and the team's command is the better
+    answer. ONE OF ANOTHER STACK IS NO ANSWER: the repository's `pytest` wins over a preset, so a
+    role left out for it would run `pytest` on a .NET change and never its tests."""
+    gates: dict[str, Any] = {}
+    for role in _DOTNET_GATES:
+        if _runs_for(team.get(role, ""), area, target):
+            continue
+        gate = load_preset("dotnet")["validate"][role]
+        gates[role] = ({**gate, "command": _at_target(gate["command"], target)}
+                       if isinstance(gate, dict) else _at_target(gate, target))
+    return gates
+
+
+def _inventory_proposal(repo: Path, tree: _Tree) -> Proposal | None:
+    """The list of the suite's tests, for a repository whose .NET target can be named: what lets
+    the platform see a change that makes tests stop being collected. None for any other: there is no
+    command that lists a suite in every language, and none is guessed."""
+    target, evidence, _ = _dotnet_target(repo, tree)
+    if evidence is None or _windows_only_note(repo):
+        return None
+    return Proposal(field="test_inventory", confidence=INFERRED, evidence=[evidence],
+                    value=_at_target(load_preset("dotnet")["test_inventory"], target),
+                    note="the .NET preset's list of the tests, one per line: a drop after a "
+                         "change is shown to a person before it merges")
+
+
+def _components_proposal(stacks: list[StackSighting], *,
+                         dotnet_targets: dict[str, str] | None = None,
+                         team: dict[str, str] | None = None) -> tuple[Proposal, list[str]]:
     """Components only when the repository is genuinely polyglot — and only when EVERY area can
     be expressed.
 
     A partial component map is worse than none: `Component` is how a diff is mapped back to the
     gates and the risk level that apply to it, so an area with no component silently inherits
     repo-wide treatment while `max_touched_components` counts a repository that is larger than the
-    map says. `available_stacks()` ships four presets (`node`, `python`, `security-oss`,
-    `terraform`) and `Component` requires BOTH `path` and `stack`, so a .NET or SPFx area cannot be
-    declared at all — which is client 2, entirely.
+    map says. `Component` requires BOTH `path` and `stack`, and `stack` is one `available_stacks()`
+    ships, so an area of any other cannot be declared at all.
+
+    `dotnet_targets` is the solution or project each .NET area's gates need, and `team` the gates
+    the repository's own pipeline runs, by role (`_dotnet_gates`).
     """
     cannot: list[str] = []
     real = [s for s in stacks if s.stack != "security-oss"]
@@ -2239,7 +2430,7 @@ def _components_proposal(stacks: list[StackSighting]) -> tuple[Proposal, list[st
             cannot,
         )
 
-    components: dict[str, dict[str, str]] = {}
+    components: dict[str, dict[str, Any]] = {}
     evidence: list[Evidence] = []
     for sighting in sorted(real, key=lambda s: s.stack):
         for root in sighting.roots:
@@ -2265,6 +2456,10 @@ def _components_proposal(stacks: list[StackSighting]) -> tuple[Proposal, list[st
         for directory in top:
             key = re.sub(r"[^a-z0-9_]+", "_", directory.lower()).strip("_") or sighting.stack
             components[key] = {"path": f"{directory}/**", "stack": sighting.stack}
+            target = (dotnet_targets or {}).get(directory, "")
+            if sighting.stack == "dotnet" and "/" in target and (
+                    gates := _dotnet_gates(directory, target, team or {})):
+                components[key]["validate"] = gates
             evidence += [e for e in sighting.evidence if e.path.startswith(directory + "/")][:1]
     return (
         Proposal(
@@ -2313,8 +2508,47 @@ def _preview_reading(root: Path, tree: _Tree, setup: Proposal) -> dict[str, Any]
     }
 
 
-def infer(repo: str | Path, *, max_files: int = 20_000) -> ManifestProposal:
+def _builds_what_it_tests(command: str) -> tuple[str, str]:
+    """`(the command, the note)` for a .NET test taken from a pipeline whose earlier step built: the
+    box runs the gate by itself, where `--no-build` finds nothing to run."""
+    if not re.match(r"dotnet\s+test\b", command):
+        return command, ""
+    alone = re.sub(r"\s--no-(?:build|restore)\b", "", command)
+    return alone, "" if alone == command else (
+        "your pipeline builds in a step before this one; the box runs this command by itself, so "
+        "`--no-build` and `--no-restore` were left out")
+
+
+def _said_unread(unread: list[_Unread], fields: dict[str, Proposal]) -> list[str]:
+    """One sentence for each template that was not read, or not whole, and what was proposed without
+    it."""
+    without = [f"`{f.field}`" for f in fields.values()
+               if f.known and f.confidence == INFERRED and f.value]
+    instead = (f" Without it, {', '.join(without)} come from what the stack implies and not from "
+               f"your pipeline: check them." if without else "")
+    # WHAT TO DO, said once: a pipeline's template may run fewer tests than the stack's convention
+    todo = (" Say what it runs, here or in the manifest; if its repository is part of this "
+            "product, the product's `sources:` names it and the next onboarding reads it.")
+    for field in fields.values():
+        if field.known and field.confidence == INFERRED and field.value:
+            names = ", ".join(f"`{ref}`" for _rel, ref, why, _left in unread if why)
+            if names:
+                field.note = (f"{field.note} " if field.note else "") + (
+                    f"the template {names} of the pipeline was not read, so this may not be what "
+                    f"it runs: check it.")
+    return [f"`{rel}` takes its steps from the template `{ref}`, and "
+            + (f"the commands defined there were NOT read: {why}.{instead}{todo}" if why else
+               f"{left} of the commands defined there use a value no file gives: they are left "
+               f"out of this proposal. What do they run?")
+            for rel, ref, why, left in unread]
+
+
+def infer(repo: str | Path, *, max_files: int = 20_000,
+          elsewhere: pipeline_templates.Elsewhere | None = None) -> ManifestProposal:
     """Read `repo` and propose a manifest. Reads files; runs nothing; writes nothing.
+
+    `elsewhere` opens another repository of the product, for a pipeline that takes its steps from
+    one; without it such a pipeline is said as not read. This function still fetches nothing.
 
     Deterministic: same repository state, same object.
 
@@ -2332,17 +2566,22 @@ def infer(repo: str | Path, *, max_files: int = 20_000) -> ManifestProposal:
         )
     tree = _tree(root, max_files)
     stacks = _detect_stacks(root, tree)
-    commands, ci_read, ci_seen, notes = _collect_commands(root, tree)
+    commands, ci_read, ci_seen, notes, unread = _collect_commands(root, tree, elsewhere)
 
     detected = {s.stack for s in stacks}
     dotnet_note = ""
+    dotnet_cmds: list[_Cmd] = []
     if "python" in detected:
         commands += _python_conventions(root, tree)
     if "node" in detected:
         commands += _node_conventions(root, tree)
     if "dotnet" in detected:
-        dotnet_cmds, dotnet_note = _dotnet_conventions(root, tree)
-        commands += dotnet_cmds
+        if dotnet_note := _windows_only_note(root):
+            # what a pipeline runs there is the forge's, on Windows: not a command of this box
+            commands = [c for c in commands if not _A_DOTNET_CHECK.match(c.command)]
+        else:
+            dotnet_cmds, dotnet_note = _dotnet_conventions(root, tree)
+            commands += dotnet_cmds
 
     fields: dict[str, Proposal] = {}
     fields["base_branch"] = _base_branch(root)
@@ -2360,6 +2599,20 @@ def infer(repo: str | Path, *, max_files: int = 20_000) -> ManifestProposal:
     )
     if dotnet_note and not test_proposal.known:
         test_proposal.note = dotnet_note
+    if test_proposal.known:
+        test_proposal.value, alone = _builds_what_it_tests(test_proposal.value)
+        test_proposal.note = f"{test_proposal.note} {alone}".strip()
+    # AN UNFILTERED `dotnet test` IS THE STACK'S CONVENTION, never a line the pipeline runs. Where
+    # the pipeline's steps are in a template nobody read, the pipeline may well leave tests out (the
+    # ones that need an environment of their own), and the convention would run them all
+    not_read = [ref for _rel, ref, why, _left in unread if why]
+    if (not_read and test_proposal.known and test_cmd is not None
+            and test_cmd.source == "convention" and _A_DOTNET_CHECK.match(test_cmd.command)):
+        test_proposal = Proposal(
+            field="validate.test", value=None, confidence=UNKNOWN,
+            note=(f"the pipeline takes its steps from {', '.join(f'`{r}`' for r in not_read)}, "
+                  f"which was not read, and it may leave tests out: `{test_cmd.command}` would run "
+                  f"all of them. What command runs your tests there, and with which filter?"))
     fields["validate.test"] = test_proposal
 
     lint_proposal, _ = _command_proposal(
@@ -2428,8 +2681,27 @@ def infer(repo: str | Path, *, max_files: int = 20_000) -> ManifestProposal:
         commands, test_cmd, ci_read, ci_seen, tree)
     notes += setup_questions
 
-    components_proposal, cannot = _components_proposal(stacks)
+    areas = sorted({r.split("/")[0] for s in stacks if s.stack == "dotnet" for r in s.roots})
+    dotnet_targets = _dotnet_targets(root, tree, areas)
+    # the command a convention made is this module's guess, not the team's
+    guessed = {cmd.command for cmd in dotnet_cmds}
+    components_proposal, cannot = _components_proposal(
+        stacks, dotnet_targets=dotnet_targets,
+        team={name.removeprefix("validate."): field.value for name, field in fields.items()
+              if name.startswith("validate.") and field.known and field.value not in guessed})
+    if areas and components_proposal.value and (windows := _windows_only_note(root)):
+        components_proposal = Proposal(field="components", value=None, confidence=UNKNOWN,
+                                       note=windows)
     fields["components"] = components_proposal
+    unsaid = [f"`{area}/`" for area in areas if not dotnet_targets[area]]
+    if components_proposal.value and unsaid and not dotnet_note:
+        notes.append("which .NET solution or project are the gates of "
+                     f"{', '.join(unsaid)} to name? No solution holds it, and its own projects do "
+                     "not say which one runs its tests, so the preset's commands look for one at "
+                     "the root")
+    if (inventory := _inventory_proposal(root, tree)) is not None:
+        fields[inventory.field] = inventory
+    notes += _said_unread(unread, fields)
 
     # THE FIFTH FIELD, read from the same walk and with the same contract — files only, nothing
     # run. Its install step is the `setup:` just proposed, when the manifest declares none.
@@ -2448,7 +2720,7 @@ def infer(repo: str | Path, *, max_files: int = 20_000) -> ManifestProposal:
         )
 
     known_fields = set(Manifest.model_fields)
-    not_attempted = sorted(known_fields - set(_ATTEMPTED))
+    not_attempted = sorted(known_fields - set(_ATTEMPTED) - set(fields))
 
     # WHAT THE PIPELINES ACTUALLY RUN, verbatim and deduplicated, newest evidence first (#176).
     # `convention`, `makefile` and `package_json` are excluded on purpose: a target this repo
@@ -2495,6 +2767,7 @@ def infer(repo: str | Path, *, max_files: int = 20_000) -> ManifestProposal:
         files_considered=len(tree.files),
         truncated=tree.truncated,
         unreadable_dirs=tree.unreadable,
+        templates_not_read=not_read,
     )
 
 
@@ -2526,6 +2799,10 @@ def to_manifest_dict(proposal: ManifestProposal) -> dict[str, Any]:
             validation[role] = field.value
     if validation:
         out["validate"] = validation
+
+    inventory = proposal.fields.get("test_inventory")
+    if inventory and inventory.known:
+        out["test_inventory"] = inventory.value
 
     components = proposal.fields.get("components")
     if components and components.known and components.value:
@@ -2580,7 +2857,7 @@ def propose(repo_path: str | Path) -> dict[str, dict[str, Any]]:
             "note": field.note,
         }
 
-    for key in ("base_branch", "setup", "validate.test", "validate.lint"):
+    for key in ("base_branch", "setup", "validate.test", "validate.lint", "test_inventory"):
         field = proposal.fields.get(key)
         if field is not None:
             emit(key, field)
@@ -2591,6 +2868,8 @@ def propose(repo_path: str | Path) -> dict[str, dict[str, Any]]:
             for name, body in sorted(components.value.items()):
                 for attribute in ("path", "stack"):
                     emit(f"components.{name}.{attribute}", components, body[attribute])
+                for role, gate in sorted((body.get("validate") or {}).items()):
+                    emit(f"components.{name}.validate.{role}", components, gate)
         else:
             # `{}` and `None` both arrive here and they are NOT the same statement — `{}` is
             # "we read it: one stack, repo-wide gates are right" (and it is `observed`), `None` is
@@ -2659,6 +2938,7 @@ def render_yaml(proposal: ManifestProposal) -> str:
             for chunk in _wrap(field.note):
                 lines.append(f"#   {chunk}")
 
+    emit("test_inventory", "test_inventory", lambda v: [f"test_inventory: {json.dumps(v)}"])
     emit("components", "components", _render_components)
 
     if proposal.cannot_express:
@@ -2670,14 +2950,20 @@ def render_yaml(proposal: ManifestProposal) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _render_components(value: dict[str, dict[str, str]]) -> list[str]:
+def _render_components(value: dict[str, dict[str, Any]]) -> list[str]:
     if not value:
         return ["components: {}"]
     out = ["components:"]
     for name in sorted(value):
         out.append(f"  {name}:")
         for key in sorted(value[name]):
-            out.append(f"    {key}: {value[name][key]}")
+            held = value[name][key]
+            if not isinstance(held, dict):
+                out.append(f"    {key}: {held}")
+                continue
+            out.append(f"    {key}:")
+            # JSON IS YAML: a command's quotes and colons need no rule of their own
+            out += [f"      {role}: {json.dumps(gate)}" for role, gate in sorted(held.items())]
     return out
 
 
@@ -2756,6 +3042,16 @@ def render_report(proposal: ManifestProposal) -> str:
         for chunk in _wrap(field.note, 88):
             out.append(f"      {chunk}")
     out.append("")
+
+    # WHAT THE PROPOSAL ASKS, once: a field's own note is above already
+    shown = {field.note for field in unknowns}
+    asked = [q for q in dict.fromkeys(proposal.questions) if q and q not in shown]
+    if asked:
+        out.append("QUESTIONS the proposal asks")
+        for question in asked:
+            for n, chunk in enumerate(_wrap(question, 88)):
+                out.append(f"  {'-' if n == 0 else ' '} {chunk}")
+        out.append("")
 
     out.append("I CANNOT EXPRESS THIS")
     if not proposal.cannot_express:

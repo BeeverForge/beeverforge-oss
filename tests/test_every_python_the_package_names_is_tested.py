@@ -13,7 +13,6 @@ was checked, so it runs the whole suite on each too: a failure there turns it re
 
 from __future__ import annotations
 
-import ast
 import json
 import re
 import tomllib
@@ -22,14 +21,12 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tests.the_tree_read_once import parsed
-
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = ROOT / ".github" / "workflows"
 
-#: The whole suite, as CI cuts it: `tests/test_ci_runs_every_test_exactly_once.py` proves that the
-#: three runs hold every test once.
-SUITE = ("make test-unit", "make test-integration", "make test-alone")
+#: The whole suite, as CI cuts it: `make test-ran-once`, in the job `test`, proves that the two runs
+#: hold every test once.
+SUITE = ("make test-unit", "make test-integration")
 
 #: The one expression a matrix's list of versions may be: one list for a push and a release's
 #: `version/` pull request, one for the rest.
@@ -109,12 +106,6 @@ def test_a_version_pull_request_runs_the_whole_suite_on_every_version():
     break a listed Python, and must turn this pull request red before anything is tagged."""
     versions = _listed((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert _untested(versions, _jobs(), "pull_request", "version/0.3.1") == []
-
-
-def test_the_resolve_helper_no_longer_claims_ci_runs_3_12_only():
-    """The file that found the 3.13 difference said CI ran 3.12 only; now every listed Python runs."""
-    doc = ast.get_docstring(parsed(ROOT / "tests" / "resolve_on_every_python.py")) or ""
-    assert doc and "CI runs 3.12 only" not in doc
 
 
 @pytest.mark.parametrize("name", ["unit", "integration"])

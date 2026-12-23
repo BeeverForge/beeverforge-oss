@@ -34,10 +34,12 @@ reason it lives in the repository at all.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -68,7 +70,8 @@ class Proposal:
     checkout: Path | None = None
 
 
-def _git(args: list[str], cwd: Path | None = None) -> tuple[int, str]:
+def _git(args: list[str], cwd: Path | None = None,
+         env: dict[str, str] | None = None) -> tuple[int, str]:
     """One git call, authored as the bot — the identity carried, never assumed. One that reaches a
     URL carrying the platform's credential (a clone, a probe, a push) asks no credential helper
     (#744).
@@ -86,15 +89,60 @@ def _git(args: list[str], cwd: Path | None = None) -> tuple[int, str]:
     try:
         # A REPOSITORY A PERSON OWNS IS SERVED BY ITS OWNER (#893), a push as a clone
         with gitowner.serving(args) as served:
-            p = subprocess.run(["git", *ident, *served], cwd=cwd, capture_output=True, text=True,
-                               timeout=_GIT_TIMEOUT, check=False,
-                               env=gitcredential.forge_env(gitcredential.reached(args)))
+            command, env = gitcredential.signed(["git", *ident, *served], env)
+            p = subprocess.run(command, cwd=cwd, capture_output=True, text=True,
+                               timeout=_GIT_TIMEOUT, check=False, env=env)
     except gitowner.Refused as exc:
         return 128, _Refused(scrub(str(exc)))
     except subprocess.TimeoutExpired:
-        return 124, (f"git {gitpin.subcommand(args) or '?'} timed out after {_GIT_TIMEOUT}s — the "
-                     f"repository may be large or the network slow; nothing was changed")
+        return _timed_out(args)
     return p.returncode, (p.stdout or "") + (p.stderr or "")
+
+
+def _timed_out(args: list[str]) -> tuple[int, str]:
+    return 124, (f"git {gitpin.subcommand(args) or '?'} timed out after {_GIT_TIMEOUT}s — the "
+                 f"repository may be large or the network slow; nothing was changed")
+
+
+def _in_the_checkout(args: list[str], checkout: Path) -> tuple[int, str]:
+    """A git call in a checkout the box may have written in (#400). The proof before a proposal runs
+    the repository's own commands; on the worktree box they run in a linked worktree of this
+    checkout, whose git configuration and hooks are then theirs. So: no hooks, and the environment
+    those commands had."""
+    from beeverforge.adapters.sandbox.worktree import _scrubbed_env
+
+    return _git([*gitpin.HOOKLESS, *args], cwd=checkout, env=_scrubbed_env())
+
+
+def _push(checkout: Path, branch: str, clone_url: str) -> tuple[int, str]:
+    """`branch` of `checkout`, forced onto `clone_url`, FROM A REPOSITORY OF THE HOST'S OWN, as a
+    job's push is (`host_push`, #386): run in the checkout, the push read whatever configuration
+    the proof's commands had left there, with the credential in hand (#400)."""
+    from beeverforge.adapters.sandbox.host_push import push_from_the_hosts_own_repository
+    from beeverforge.adapters.sandbox.worktree import _scrubbed_env
+
+    git_dir = checkout / ".git"
+    if git_dir.is_symlink() or not git_dir.is_dir():
+        return 1, f"{git_dir} is no longer the directory the clone made, so nothing was pushed"
+
+    def run(argv: list[str], *, timeout: float = _GIT_TIMEOUT,
+            env: Mapping[str, str] | None = None) -> tuple[int, str]:
+        try:
+            p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False,
+                               env={**(env or os.environ), "GIT_TERMINAL_PROMPT": "0"})
+        except subprocess.TimeoutExpired:
+            return _timed_out(argv)
+        return p.returncode, (p.stdout or "") + (p.stderr or "")
+
+    try:
+        push_from_the_hosts_own_repository(
+            git_dir=git_dir, branch=branch, target=clone_url, run=run, redact=scrub,
+            ambient_env=None if gitcredential.carries_credential(clone_url) else _scrubbed_env())
+    except RuntimeError as exc:
+        if isinstance(exc.__cause__, gitowner.Refused):
+            return 128, _Refused(scrub(str(exc.__cause__)))
+        return 1, scrub(str(exc))
+    return 0, ""
 
 
 def scrub(text: str) -> str:
@@ -336,6 +384,61 @@ def open_review_request(forge, *, repo: str, head: str, base: str, title: str, b
         return ""
 
 
+SAME, OLDER, A_PERSONS = "same", "older", "a person's"
+#: What a branch beside a person's is named after: it says why it is not the platform's usual one.
+BESIDE_A_PERSONS = "-beside-a-hand-edit"
+
+
+def _the_file_there(checkout: Path, path: str) -> tuple[bool, dict[str, str]]:
+    """`(read, {file: text})` of `path` on the fetched branch: the one file, or a folder's files."""
+    rc, listed = _git(["ls-tree", "-r", "--name-only", "FETCH_HEAD", "--", path], cwd=checkout)
+    if rc != 0:
+        return False, {}
+    found: dict[str, str] = {}
+    for name in [n for n in listed.splitlines() if n.strip()]:
+        rc, text = _git(["show", f"FETCH_HEAD:{name}"], cwd=checkout)
+        if rc != 0:
+            return False, {}
+        found[name] = text
+    return True, found
+
+
+def _what_a_left_over_branch_holds(checkout: Path, clone_url: str, branch: str,
+                                   paths: tuple[str, ...]) -> str:
+    """`SAME` when the left-over `branch` carries the very files this run just wrote (a folder, as
+    its files), `A_PERSONS` when a commit beyond the base is not the platform's own (a person
+    corrected it, and a forced push would lose that), else `OLDER`: an earlier reading, written
+    anew. What cannot be told (the branch cannot be fetched or read) is `SAME`, so the earlier
+    promise holds: a branch pushed and never opened is finished, not pushed again."""
+    from beeverforge.credentials import bot_identity
+
+    rc, _ = _git(gitpin.pinned(["fetch", "--quiet", "--", clone_url,
+                                f"refs/heads/{branch}"]), cwd=checkout)
+    if rc != 0:
+        return SAME
+    bot = bot_identity()
+    rc, who = _git(["log", "--format=%an|%ae|%cn|%ce", "HEAD..FETCH_HEAD"], cwd=checkout)
+    if rc == 0 and any(set(line.split("|")) - {bot.name, bot.email}
+                       for line in who.splitlines() if line.strip()):
+        return A_PERSONS
+    for path in paths:
+        read, there = _the_file_there(checkout, path)
+        mine_at = checkout / path
+        if mine_at.is_dir():
+            mine = {p.relative_to(checkout).as_posix(): p.read_text(errors="replace")
+                    for p in mine_at.rglob("*") if p.is_file() and ".git" not in p.parts}
+        else:
+            try:
+                mine = {path: mine_at.read_text()}
+            except OSError:
+                return SAME
+        if not read:
+            return SAME
+        if set(mine) != set(there) or any(mine[k].strip() != there[k].strip() for k in mine):
+            return OLDER
+    return SAME
+
+
 def propose(*, checkout: Path, manifest_path: str, repo: str, clone_url: str, base: str,
             forge, project_name: str, summary: str = "", branch: str = BRANCH,
             extra_paths: list[str] | None = None,
@@ -376,7 +479,15 @@ def propose(*, checkout: Path, manifest_path: str, repo: str, clone_url: str, ba
     except Exception:  # noqa: BLE001 — an unreadable branch list is not a reason to write twice
         log.info("could not list %s's branches before proposing a manifest", repo, exc_info=True)
         branches = set()
-    if branch in branches:
+    held = (_what_a_left_over_branch_holds(checkout, clone_url, branch,
+                                           (manifest_path, *(extra_paths or ())))
+            if branch in branches else "")
+    beside = ""
+    if held == A_PERSONS:
+        # A PERSON'S CORRECTION IS NEVER OVERWRITTEN: the new proposal goes to a branch of its own
+        beside, branch = branch, branch + BESIDE_A_PERSONS
+    if held == SAME:
+        # A BRANCH THAT HOLDS AN OLDER PROPOSAL IS NOT FINISHED, it is written anew below.
         # THE WEDGE ARM. The branch exists with no OPEN pull request on it. Two very different
         # histories put it there: an attempt that pushed and then died (finish it — open the
         # review request on what it pushed), or a proposal that was MERGED and left its ref
@@ -397,22 +508,22 @@ def propose(*, checkout: Path, manifest_path: str, repo: str, clone_url: str, ba
         log.info("%s exists on %s but a review request would not open on it (likely a merged "
                  "proposal's leftover ref) — proposing fresh over it", branch, repo)
 
-    rc, out = _git(["checkout", "-b", branch], cwd=checkout)
+    rc, out = _in_the_checkout(["checkout", "-b", branch], checkout)
     if rc != 0:
         return Proposal(ok=False, ref=branch, detail=f"could not create {branch}: "
                                                      f"{scrub(out)[-200:]}")
     for path in (manifest_path, *(extra_paths or ())):
-        rc, out = _git(["add", "--", path], cwd=checkout)
+        rc, out = _in_the_checkout(["add", "--", path], checkout)
         if rc != 0:
             # a gitignored path silently staging nothing would surface two steps later as
             # "nothing to commit" — a misleading refusal about a file that exists
             return Proposal(ok=False, ref=branch,
                             detail=f"could not stage {path}: {scrub(out)[-200:]}")
-    rc, out = _git(["commit", "-m",
-                    message or
-                    f"chore: declare how BeeverForge builds and validates {project_name}\n\n"
-                    f"{summary or 'Proposed from the repository, for a human to correct.'}"],
-                   cwd=checkout)
+    rc, out = _in_the_checkout(
+        ["commit", "-m",
+         message or
+         f"chore: declare how BeeverForge builds and validates {project_name}\n\n"
+         f"{summary or 'Proposed from the repository, for a human to correct.'}"], checkout)
     if rc != 0:
         return Proposal(ok=False, ref=branch,
                         detail=f"nothing to commit: {scrub(out)[-200:]}")
@@ -421,7 +532,7 @@ def propose(*, checkout: Path, manifest_path: str, repo: str, clone_url: str, ba
     # is then rejected as non-fast-forward — which would wedge the verb permanently on exactly
     # the repositories where it had already worked once. Same rule, same reason, as
     # `product init`'s onboarding branch.
-    rc, out = _git(gitpin.pinned(["push", "--force", "-u", "--", clone_url, branch]), cwd=checkout)
+    rc, out = _push(checkout, branch, clone_url)
     if rc != 0:
         return Proposal(ok=False, ref=branch,
                         detail=f"could not push {branch}: {tail(out)}")
@@ -447,4 +558,5 @@ def propose(*, checkout: Path, manifest_path: str, repo: str, clone_url: str, ba
                         detail=f"the manifest is committed and pushed on {branch}, but the pull "
                                f"request did not open — open it by hand against {base}")
     return Proposal(ok=True, url=url, ref=branch,
-                    detail=f"proposed as a pull request on {branch}")
+                    detail=f"proposed as a pull request on {branch}" + (
+                        f"; {beside} was corrected by hand and is left as it is" if beside else ""))

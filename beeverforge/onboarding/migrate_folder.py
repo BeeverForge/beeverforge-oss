@@ -289,7 +289,7 @@ def migrate(project, *, sources: list[str] | None = None) -> list[Said]:
     from beeverforge.credentials import deployment_forge_token, forge_token_for
     from beeverforge.onboarding.propose_manifest import scrub
     from beeverforge.product.onboard import context_clone_url, context_forge
-    from beeverforge.runtime.card_repo import _runner_view
+    from beeverforge.runtime.card_repo import repository_view
 
     docs = (getattr(getattr(project, "product", None), "docs_repo", "") or "").strip()
     said = []
@@ -298,7 +298,7 @@ def migrate(project, *, sources: list[str] | None = None) -> list[Said]:
             if repo == docs:
                 forge, url = context_forge(project), context_clone_url(project, repo)
             else:
-                view, _ = _runner_view(project, f"{repo}#0")
+                view, _ = repository_view(project, repo)
                 token = forge_token_for(view) or deployment_forge_token(view)
                 forge, url = build_forge(view, token=token), clone_url_for(view, repo,
                                                                             token=token)

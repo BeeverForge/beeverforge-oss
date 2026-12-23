@@ -3,7 +3,7 @@
 The board must move: when a project is registered with a GitHub Projects board
 (owner + number), each state transition moves the card's Status column. Without a
 board configured, the state falls back to a single transitioning `beeverforge:<state>`
-label. Runs as the bot when a token is provided (GH_TOKEN), else ambient auth.
+label. Runs as the bot when a token is provided (`github_host.gh_env`), else ambient auth.
 """
 
 from __future__ import annotations
@@ -11,11 +11,11 @@ from __future__ import annotations
 import json
 import logging
 import math
-import os
 import subprocess
 import time
 from collections.abc import Callable
 
+from beeverforge.adapters import github_host
 from beeverforge.adapters.github_cli import (
     BODY_LIMIT,
     argv_too_long,
@@ -42,6 +42,7 @@ from beeverforge.adapters.tracker.github_project import (
 )
 from beeverforge.adapters.tracker.parse import parse_ticket_body
 from beeverforge.contracts import JobState, Ticket
+from beeverforge.contracts.in_part import WHOLE_BOARD_MAX, list_of, stopped_at
 from beeverforge.contracts.refs import canonical_ref, split_repo_ref
 
 log = logging.getLogger("beeverforge.tracker.github")
@@ -56,11 +57,18 @@ _STATE_LABEL_PREFIX = "beeverforge:"
 #: one path and is missing on the other, which reads downstream as a card that changed.
 _LIST_FIELDS = "number,title,body,state,stateReason,labels,assignees,updatedAt"
 
-#: What `limit=0` ("everything") costs at most. `gh issue list` defaults to 30 and has no "all", so
-#: some number has to go on the wire; this one is high enough that no board this platform runs comes
-#: near it and low enough to bound a single read. Reaching it is LOGGED, because a silently
-#: truncated board is a board that reads as smaller than it is.
-_LIST_CEILING = 1000
+#: How far the first call of a whole read goes. `gh issue list` defaults to 30 and has no "all", so
+#: some number has to go on the wire, and `gh` follows GitHub's pages up to it. One past it is
+#: asked, so a board that has more is KNOWN to: it is then read to its end in a second call, whose
+#: time is that of a long read and not of every read (`_LONG_READ_S`).
+_FIRST_READ = 1000
+
+#: What the read of a board past `_FIRST_READ` may take, in seconds: `WHOLE_BOARD_MAX` issues are
+#: two hundred of GitHub's pages, at a second or two each.
+_LONG_READ_S = 600
+
+#: GitHub's SEARCH answers at most this many results, whatever is asked of it.
+_SEARCH_MAX = 1000
 
 
 def _summary(row: dict, *, ref: str) -> TicketSummary:
@@ -167,10 +175,7 @@ class GitHubIssuesTracker(TrackerAdapter):
         return credential_of(self)
 
     def _env(self) -> dict[str, str]:
-        env = dict(os.environ)
-        if self.token:
-            env["GH_TOKEN"] = self.token
-        return env
+        return github_host.gh_env(self.token)
 
     _RATE_MARKERS = ("rate limit", "abuse detection", "submitted too quickly", "retry your request")
 
@@ -482,20 +487,48 @@ class GitHubIssuesTracker(TrackerAdapter):
         # `gh --state` happens to spell these exactly as the port does, so the shared validator IS
         # the translation here. It still goes through it: the next provider's does not.
         wanted = list_state(state)
-        ceiling = limit if limit > 0 else _LIST_CEILING
-        args = ["issue", "list", "--repo", self.repo, "--state", wanted,
-                "--limit", str(ceiling), "--json", _LIST_FIELDS]
         terms = []
         if updated_since:
             terms.append(f"updated:>={updated_since}")
         if terms or limit > 0:
             terms.append("sort:updated-desc")
+        everything = limit <= 0
+        first = limit if limit > 0 else _SEARCH_MAX if terms else _FIRST_READ + 1
+        # 120s rather than the 60 every other call here uses: a read this long is up to a thousand
+        # issues WITH their bodies, which is pages of GraphQL, not one request.
+        rows = self._listed(wanted, first, terms, timeout=120)
+        if rows is None:
+            return None
+        why = ""
+        if everything and terms and len(rows) >= _SEARCH_MAX:
+            why = stopped_at(len(rows), "issues")
+        elif everything and not terms and len(rows) > _FIRST_READ:
+            try:
+                more = self._listed(wanted, WHOLE_BOARD_MAX + 1, terms, timeout=_LONG_READ_S)
+            except subprocess.TimeoutExpired:
+                more = None
+            # THE FIRST THOUSAND, SAID AS A PART, when the rest did not come: what a person asks of
+            # one card still has an answer, and what needs the whole board is told it has none
+            rows = rows if more is None else more
+            if more is None or len(rows) > WHOLE_BOARD_MAX:
+                why = stopped_at(len(rows), "issues")
+        if why:
+            log.warning("%s: %s — the caller is told it holds a part of the board", self.repo, why)
+
+        # `canonical_ref`, so `142` and `#142` are one ticket and not two. `get_ticket` renders
+        # `#142` for a human; a key does not get to be decorated.
+        found = [_summary(row, ref=canonical_ref(row.get("number"))) for row in rows]
+        found.sort(key=lambda t: t.updated_at, reverse=True)
+        return list_of(found, why)
+
+    def _listed(self, state: str, at_most: int, terms: list[str], *,
+                timeout: float) -> list[dict] | None:
+        """One `gh issue list` of at most `at_most` rows — None when it could not be read."""
+        args = ["issue", "list", "--repo", self.repo, "--state", state,
+                "--limit", str(at_most), "--json", _LIST_FIELDS]
         if terms:
             args += ["--search", " ".join(terms)]
-
-        # 120s rather than the 60 every other call here uses: a full sweep is up to `_LIST_CEILING`
-        # issues WITH their bodies, which is pages of GraphQL, not one request.
-        p = self._gh(args, timeout=120)
+        p = self._gh(args, timeout=timeout)
         if p.returncode != 0:
             log.warning("could not list the tickets of %s (%s) — the caller is being told "
                         "UNREADABLE, not empty", self.repo, (p.stderr or "")[-200:])
@@ -505,21 +538,7 @@ class GitHubIssuesTracker(TrackerAdapter):
         except ValueError:
             log.warning("gh answered unparseable JSON listing the tickets of %s", self.repo)
             return None
-        if not isinstance(rows, list):
-            return None
-        # ONLY WHEN THE CEILING WAS OURS. A caller that asked for three and got three learned
-        # nothing; a caller that asked for EVERYTHING and got exactly `_LIST_CEILING` is holding a
-        # partial board and has no way to know it, because the ceiling is this module's own number.
-        if limit <= 0 and len(rows) >= ceiling:
-            log.warning("%s answered with %d tickets, which is this adapter's own ceiling — the "
-                        "board is larger than what the caller is about to judge",
-                        self.repo, ceiling)
-
-        # `canonical_ref`, so `142` and `#142` are one ticket and not two. `get_ticket` renders
-        # `#142` for a human; a key does not get to be decorated.
-        found = [_summary(row, ref=canonical_ref(row.get("number"))) for row in rows]
-        found.sort(key=lambda t: t.updated_at, reverse=True)
-        return found
+        return rows if isinstance(rows, list) else None
 
     #: GraphQL points one history page costs (#934). GitHub prices a query before running it by
     #: the requests its connections may need: the `issues` page is one, and each of its issues'
@@ -697,11 +716,8 @@ class GitHubIssuesTracker(TrackerAdapter):
 
         `GH_HOST` because a GitHub Enterprise deployment is not on github.com, and a link there is
         not merely dead: a same-named repository on the public site may belong to somebody else."""
-        import os
-
         repo, num = self._locate(ref)
-        host = (os.environ.get("GH_HOST") or os.environ.get("GITHUB_HOST") or "github.com").strip()
-        return f"https://{host}/{repo}/issues/{num}"
+        return f"https://{github_host.host()}/{repo}/issues/{num}"
 
     def item_space(self, ticket: Ticket) -> tuple[str, str] | None:
         """Where this card's `#N` is unique: the CARD's repository on this host (#167).
@@ -712,10 +728,8 @@ class GitHubIssuesTracker(TrackerAdapter):
         agree exactly when a pull request's `#12` would name this card. Lower-cased because GitHub
         names are case-insensitive and a spelling difference must not read as another repository.
         See `contracts/item_space.py`."""
-        from beeverforge.adapters.tracker.github_project import _gh_host
-
         repo = (str(getattr(ticket, "repo", "") or "") or self.repo or "").strip().strip("/")
-        return ("github", f"{_gh_host()}/{repo}".lower()) if repo else None
+        return ("github", f"{github_host.host()}/{repo}".lower()) if repo else None
 
     def budget(self) -> Budget:
         """The rate limit of the credential this tracker holds — the worst of graphql/core.
@@ -830,7 +844,9 @@ class GitHubIssuesTracker(TrackerAdapter):
         """Ref of an OPEN issue with exactly this title (splitter idempotency)."""
         p = self._gh(["issue", "list", "--repo", self.repo, "--state", "open",
                       "--search", f'in:title "{title}"', "--json", "number,title",
-                      "--limit", "20"])
+                      # one page of GitHub's, whatever is asked: at 20 the exact title could sit
+                      # behind twenty that contain it, and the caller would file it again
+                      "--limit", "100"])
         if p.returncode != 0:
             # "I could not ask" is not "there is none" — and this is the gate in front of a create,
             # so conflating them files the duplicate it exists to prevent. GitHub's search carries

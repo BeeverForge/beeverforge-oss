@@ -145,15 +145,43 @@ lasts for weeks.
    | rule | where it lives | what happens when the model tries to get round it |
    |---|---|---|
    | who is speaking | fixed by the platform before the run | there is no argument to name another person |
-   | the yes is the person's | the tool that acts on it | refused: the words must be in a message they wrote, as recorded on arrival |
-   | the yes comes after the terms | the tools that record and that start work | refused: the proposal has not been shown to them |
+   | the yes is the person's | the door every act in a person's name goes through (`roles/door.py`) | the tool `confirm` performs only the entry that was shown to that person, as they read it, only in a turn begun by a message of theirs after it was shown, and once |
+   | the yes comes after the terms | the same door | a yes is to the last thing that person was shown, and to nothing shown before it |
    | only who may agree agrees | the product's own rule (`may_act`; ADR-0057 proposes its next form) | refused, and the request waits for the one who may |
    | a card can be built and proved | the deterministic floor (ADR-0054), run on every card | nothing is filed until every card passes |
 
-   **The tool checks where the words are and when they were written, not what they mean.** What
-   counts as a yes is the role's reading, as it was a model's before, and ADR-0028's bias stands in
-   its instructions: a no, a doubt, a condition and a "not yet" are never a yes. What was done on
-   the person's words is in the reply, act by act, so a wrong reading is seen at once.
+   **A yes is code (amended 2026-12-19, #1276).** This said that a tool checks where the person's
+   words are and that what counts as a yes is the role's reading. In use a question agreed to a
+   requirement, a yes to another question queued work, and people were asked twice and three times
+   for one act. What an act will do is now an entry of the classic role's own staging record, with
+   its exact parameters; what the person reads is made from that entry; the role
+   understands that the person said yes, however they wrote it, and calls `confirm` (amended 2026-12-20):
+   code performs that entry through the classic executors, with nothing to fill in. Who
+   understands that a person gave an order is the role, however they wrote it, and never a list of
+   phrases: it calls the tool (amended 2026-12-20). When a person
+   who may ask gives an order, the role calls the tool and it is done, with its receipt under the reply
+   (ADR-0066): it does not speak of cost and does not ask for a second yes. The role asks in two cases
+   only: when it did not understand, and when the terms are its own and the person has not heard them
+   yet. Whether to ask is the role's, by its instructions, and not the code's. Who may ask is code, by
+   the product's list, as it was (ADR-0057). The
+   only executors that are not the classic ones are `roles/door_acts.py`'s, over the same verbs.
+
+   **The Tech Lead writes the cards (amended 2026-12-20).** The product role speaks business language
+   and writes the requirement; a card is technical, so it is the Tech Lead's, as it already is for
+   the classic form (`cards.author: techlead`, the default). On a project whose role is a session:
+
+   | rule | where it lives | what happens when the model tries to get round it |
+   |---|---|---|
+   | a proposal has no cards | `propose_requirement` has no `cards`; it has `for_the_tech_lead`, kept with the proposal and never laid in the chat | a call with `cards` is refused, and nothing is kept |
+   | the work is started after the yes, never inside the person's turn | `door_acts._the_work_is_prepared`: the one workflow every breakdown starts, under its one id | a start that cannot be made is said and kept owed; `prepare_the_work` starts it again |
+   | the Tech Lead writes the cards | `roles/breakdown.py` as its turn: its page, its harness and model, its own place and cost name; it does not need `tech_lead.mode: session` | the product role has no tool that takes a card's text |
+   | the yes said whether it is built | `prepared.queue`: only the cards this work wrote new, by the code that queues a card, on the yes already given | a card nobody was shown is never queued; a round run again finds the cards it wrote in the shelf's ledger and queues each once |
+   | a fault, a small change, a correction | `hand_to_the_tech_lead`: their words, what the role found, what it is about; the bound of the role's own work and what needs a yes are what they were; having it built is always asked | a card being built is never changed under the builder: one new card is written |
+   | what the person reads | one sentence after the yes; one message of the role when it is ready (at most three lines, no card text); who has it when it fails | nothing is promised that the code does not do |
+   | what a person decides about a card | the role's: its place in the queue, stopping, withdrawing, what it waits for | no technical word |
+
+   `cards.author: product` keeps exactly what the role did before: its proposal carries its cards, it
+   writes a fault's cards, and a breakdown asked for on a page is its turn too.
 
 4. **The server is the platform's process, on the platform's side.** A harness starts its tool
    server as its own child, so whatever that child holds is within reach of a role that has a
@@ -191,10 +219,53 @@ lasts for weeks.
 
 9. **The way out is written now, and one part of it is not decided here.** When every product in
    use has run on sessions for a week without switching back, the code that imitates a conversation
-   is deleted (#1295). Until then the classic path is frozen: only what unblocks a person today goes
-   into it. **Deleting it takes the conversation roles away from any harness that has not passed
+   is deleted (#1295). The staging record, the executors of a yes and their sentences
+   (`product/staging.py`, `confirm.py`, the confirmations of `voice.py`) are not that code: the
+   session's door stands on them, and they stay. Until then the classic path is frozen: only what
+   unblocks a person today goes into it. **Deleting it takes the conversation roles away from any harness that has not passed
    the session contract.** That is a decision for the day of deletion, with that day's
    measurement, and this record does not take it.
+
+   **What the role does outside a conversation is the session's role too (amended 2026-12-19,
+   #1277).** Three ways led to the classic role on a project that had chosen the session: a question
+   the factory asks by itself (what is this file for, what does the record say), a message that only
+   asks to be shown something, which a list of words answered at the door, and a breakdown asked for
+   on the page or the command line. The first and the third are now a turn of the session's role in a
+   place of its own (`roles/factory_turn.py`): the same page, memory and tools, opened for that one
+   thing and erased after it, in nobody's conversation. A question is handed the reading tools and no
+   other; a breakdown is handed them and two of its own act, for that requirement alone, on the yes
+   of whoever asked for it, and its doors, its progress and what people are told are the ones there
+   were. The second is a message like any other. Every way a session project can still reach the
+   classic conversation is a list in a test, each with its reason
+   (`tests/test_nothing_but_a_classic_project_reaches_the_classic_conversation.py`), and the deletion
+   stands on it.
+
+### Amended 2026-12-19 (#1294, #1296): the tech lead's session hears of a stop before any person
+
+The session was woken every few minutes by a look at the floor, after the job had already written
+"needs you" on the card, asked for a diagnosis meant for people and spoken on the channel. A person
+was called for what the session mended three minutes later. So, where a project's tech lead is a
+session:
+
+- **A stop is told to it first, at once, and to nobody else.** The job that stops says on the card
+  who has it, and wakes the session. The same for a deploy that did not go green after the merge, a
+  main line that is red, a card in a work column with no job, and a technical notice.
+- **The people's own rule stays theirs.** A merge held by the project's merge policy, by a criterion
+  a person verifies, by risk, by a protected file or by a look before the merge is told to them at
+  once, and the session is not woken for it.
+- **There is one way out, and it is always taken.** A person is told when the session asks them,
+  when it says that only somebody else can act, when it was told of the stop as often as it is told
+  of one, and when an hour passes with no word of it. Once, by the road that stop always had, with
+  what the session found and tried. The job counts that hour by its own clock, so a session that is
+  dead costs an hour and never more.
+- **Its cost is bounded by rule, not by the model.** How often each stop is told, how far apart, that
+  a telling it did nothing about counts for two, and how often a deploy is run again in a day live
+  in `roles/wakes.py` and `roles/limits.py`.
+- **The hourly round keeps house there** and neither resumes a job nor speaks: a project has one tech
+  lead.
+
+What was rejected: telling both at once, which is what was measured to teach people not to look; and
+a clock kept by the session's own side alone, which stops with it.
 
 ## What this does not say
 
@@ -227,6 +298,15 @@ for the length of one turn. Nothing listens on a port.
   can still steer what the role reads and says. So a session is given nothing it may not repeat: no
   tool returns the words of another person's private conversation, which is what ADR-0060 keeps from
   a reply, kept here from the one who writes it.
+- **What people said is handed over, not left to be looked for** (`roles/said_on_this.py`). A
+  session that has a tool to search the conversations uses it when the question sounds like one
+  about the past. Asked in words that sound like "how does the product work", it answered from the
+  code and the documents, and of 20 facts a person had told it, 10 were never looked for. So at each
+  message the platform looks, and hands over what people said that bears on it, what was said later
+  on the same, and what was distilled of it, with the rule of who may read what that every other
+  look has (ADR-0060). Of the 33 facts of that rehearsal, asked from a new conversation, 32 are in
+  what is handed over. It costs the block and never the reply: a record that cannot be read, or not
+  in time, is said to the session as that.
 - **The copy of the code can be behind the main line** (#1233: the role once read a branch other
   than the one the factory builds on). It is made again at each message, and the role is told when.
 - **Two paths live side by side for a while.** The switch is per project and the records are the

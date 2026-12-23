@@ -65,6 +65,13 @@ class attributes, as `AzureReposForge` declares its 4,000. The core then fits th
 body to it, giving up its own least important rows first (`forge.base.description_ceiling`); keep
 your own cut as the backstop. A forge that declares neither is treated as having no limit.
 
+**What an adapter may do beside its port is one table**, `beeverforge/adapters/abilities.py`: each
+name, what people lose without it and what the platform does instead. Give your adapter the ones
+your vendor can answer, with the signature the port's `base.py` gives them; nothing is registered.
+`beeverforge doctor` reads what yours lacks off the adapter itself and says it on its `abilities`
+line. `beeverforge/conformance/contract.py` holds the rules every shipped forge and tracker is put
+to, each over a scene you can set for your own vendor (`testing/vendors.py` shows how).
+
 **And say what your vendor needs SAID.** A remedy is a vendor's own words — its variable, its
 login, its console — and the core spells none: `beeverforge doctor`, `product declare` and
 `project init` ask the row (`beeverforge/plugins.py::sentence`), by the name of the moment the
@@ -192,6 +199,13 @@ never runs, the notification is lost, and the only trace is a single WARNING lin
 The registries are built to degrade rather than take a scheduled round down. **That protects the
 platform, not your afternoon** — so read the warning, and see §5 for the check that would have
 caught it in one command.
+
+**A harness runs its CLI through `run_the_pass`, not `sandbox.run`.** It takes the same arguments,
+the sandbox first, and ends whatever the CLI left running before it answers, so nothing of yours
+writes to the checkout while the job validates and pushes it
+(`beeverforge/adapters/sandbox/base.py`). A row that calls `sandbox.run` for its pass keeps working
+and leaves such a process alive until the job ends. Short commands around the pass, such as reading
+a file back, stay on `sandbox.run`.
 
 **A harness's `repair` says nothing of its own about the words it is handed.** Six kinds of
 words reach `repair(failure_log=…)` — a gate's output, a forge check's failing log, a person's
@@ -429,6 +443,14 @@ None of these is a crash, and each names the fix:
 | an entry point not spelled `<axis>.<kind>` | logged and skipped, with the shape it needed |
 | your builder raises | the axis degrades (a fallback, a refusal) and the error is reported as what the row lacked |
 | your builder returns the wrong type | refused by name, listing the methods it lacks — it is never called |
+
+## 7b. A forge says what it can do
+
+A forge add-on declares what it offers beyond the port as `capabilities`, a `frozenset` of names from
+`beeverforge/contracts/forge_capabilities.py`, on its class. The core calls nothing that is not in it, the
+doctor prints what is missing, and each entry of the table names the methods that stand behind it. An
+add-on that declares nothing is read by the methods it has, as before. One that extends an adapter of the
+core inherits its set, so it declares that set with the names it adds.
 
 ## 8. When the answer is not an add-on
 

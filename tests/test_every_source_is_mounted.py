@@ -831,6 +831,17 @@ def test_the_module_maps_are_named_only_after_they_were_checked(bed):
     assert f"`harbourline-tracking`: {mount.NO_MAP}" in prompt
 
 
+def test_the_prompt_that_is_not_lean_names_the_checked_maps_too(bed, monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_PRODUCT_LEAN", "off")
+    harness = _Recording()
+    bed.module(agent=harness).answer("which module computes the chargeable weight?")
+    prompt = harness.prompts[0]
+
+    assert "# The map: where to look in each repository" in prompt
+    assert ("`harbourline-pricing`: `docs/.okf/repos/harbourline-pricing/modules.yaml` — checked, "
+            "it matches `src/harbourline-pricing/`") in prompt
+
+
 @pytest.fixture()
 def a_later_release(monkeypatch):
     import beeverforge
@@ -916,21 +927,22 @@ def test_the_cone_leaves_out_only_directories_of_weight(paths, cone, left_out):
 
 
 def test_the_credential_rides_in_the_environment_and_the_public_url_is_what_git_keeps(monkeypatch):
-    """What git may write down is the public URL; the credentialed one is a rewrite held in the
-    environment of the git processes alone — and a deployment's own `GIT_CONFIG_*` entries stay."""
+    """What git may write down is the public URL; it is handed its sign-in by its environment, and
+    a deployment's own `GIT_CONFIG_*` entries stay."""
     from beeverforge.runtime.repo_cache import _credential_env
 
     monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "beeverforge.probe")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "kept")
     url = f"https://x-access-token:{SECRET}@github.com/acme/web.git"
     public, env = _credential_env(url)
 
     assert public == "https://github.com/acme/web.git"
-    # and after it, the cleared credential helper (#744)
-    assert env["GIT_CONFIG_COUNT"] == "3" and "GIT_CONFIG_KEY_0" not in env
-    assert env["GIT_CONFIG_KEY_1"] == f"url.{url}.insteadOf"
-    assert env["GIT_CONFIG_VALUE_1"] == public and env["GIT_TERMINAL_PROMPT"] == "0"
-    assert (env["GIT_CONFIG_KEY_2"], env["GIT_CONFIG_VALUE_2"]) == ("credential.helper", "")
-    assert _credential_env("https://github.com/acme/web.git")[1] == {"GIT_TERMINAL_PROMPT": "0"}
+    assert (env["GIT_CONFIG_KEY_0"], env["GIT_CONFIG_VALUE_0"]) == ("beeverforge.probe", "kept")
+    assert (env["GIT_CONFIG_KEY_1"], env["GIT_CONFIG_VALUE_1"]) == ("credential.helper", "")
+    assert env["GIT_TERMINAL_PROMPT"] == "0"
+    assert _credential_env("https://github.com/acme/web.git")[1] == {
+        **os.environ, "GIT_TERMINAL_PROMPT": "0"}
 
 
 def test_what_git_said_is_kept_without_the_credential_and_logged_without_it(tmp_path, caplog):

@@ -59,8 +59,10 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from beeverforge.adapters.abilities import FORGE
 from beeverforge.contracts.refs import canonical_ref
 from beeverforge.product.conversation import PRIVATE_PREFIXES
+from beeverforge.runtime.temporal.vocabulary import the_lead_has_it
 from beeverforge.util.bounded import BoundedDict
 
 log = logging.getLogger("beeverforge.product")
@@ -323,21 +325,36 @@ def scrub_spend(text: str) -> str:
 #: A credential by its shape — the forges', the chat vendors', the clouds' and the model vendors'
 #: own prefixes — and a URL carrying userinfo, which is how a clone URL holds a token. Read by a
 #: facts file, a briefing, a refused source, and the pull request body's quote of the agent (#885).
+#: A TOKEN GLUED TO THE WORD BEFORE IT (`tokenghp_…`, `GH_ghp_…`) is read by each prefix no word
+#: ends in (#444). `highs_…` and `weighs_…` hold `gh[pousr]_`, so glued it needs the 36 characters
+#: GitHub writes: `highs_20261219T101500Z` stays. THE COST, ACCEPTED: `sk-` and `AKIA` are read
+#: only where a word starts, because `task-…` and `risk-…` hold one; glued, they are quoted. And a
+#: word that ends in `gh` and a letter of `pousr` and holds 36 letters and digits right after its
+#: `_` (`weighs_` and a 36-character id) is withheld, though it is no token.
 _CREDENTIAL_SHAPES = re.compile(
-    r"\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}"
-    r"|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{16,})")
+    r"\b(?:gh[pousr]_[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{16,})"
+    r"|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}"
+    r"|xox[abprs]-[A-Za-z0-9-]{10,}")
 #: A PRIVATE KEY, WHOLE OR CUT. Its lines are base64 with no name and no prefix, so none of the
 #: shapes below knows them: the block from its BEGIN line to its END line (or to the end of the text
 #: when the END was cut away); the base64 lines before an END line whose BEGIN was cut away; and any
 #: run of three or more consecutive lines of 60 to 76 base64 characters, which is how a key whose
 #: BEGIN and END are both gone still looks. A hash, a commit id, a diff and a stack trace are
-#: shorter, or one line, or not made of base64 alone.
+#: shorter, or one line, or not made of base64 alone. `_PEM_TAIL` takes every run of base64 lines
+#: WHOLE, whether an END line follows it or not (`_key_tail_withheld` keeps the ones where none
+#: does), so no line is read twice. Searched for from every character, 16 KB of words beside one
+#: `PRIVATE KEY-----` took 2.6 s, and four times the text sixteen times as long (#446).
 _PEM_BLOCK = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*"
                         r"PRIVATE KEY-----|\Z)", re.S)
-_PEM_TAIL = re.compile(r"(?:[A-Za-z0-9+/=]+[ \t]*\n)*[A-Za-z0-9+/=]*[ \t]*"
-                       r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
+_PEM_TAIL = re.compile(r"(?:[A-Za-z0-9+/=]++[ \t]*+\n)*+[A-Za-z0-9+/=]*+[ \t]*+"
+                       r"(-----END [A-Z0-9 ]*PRIVATE KEY-----)?")
 _BASE64_LINES = re.compile(r"(?:^[A-Za-z0-9+/]{60,76}={0,2}[ \t]*(?:\r?\n|\Z)){3,}", re.M)
-_USERINFO = re.compile(r"(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^\s/@]+@")
+#: A URL's scheme is read ONCE, from where its run of scheme characters starts, whatever its length.
+#: Read from every word start, 200 KB of hyphenated words took 12 s on the machine that measured
+#: #446 and 5 s on the one that fixed it: each word ran to the end of the line looking for its
+#: `://`. So a scheme written against a `_` or a digit is read too (`url_https://…`).
+_USERINFO = re.compile(
+    r"(?<![a-zA-Z0-9+.-])([0-9+.-]*[a-zA-Z][a-zA-Z0-9+.-]*://)[^\s/@]+@")
 #: The value of an `Authorization` header after a one-token scheme named by HTTP or a forge
 #: (`Bearer`, `Basic`, `token`, `Bot`, `Negotiate`, `NTLM`), as a header, a `curl -H` or a JSON key
 #: writes it, in any case — and a bare `Bearer <value>` when the value looks like one: 16 characters
@@ -408,11 +425,16 @@ _SCHEMELESS_AUTHORIZATION = re.compile(
 #: token that is not a pair — on prose, the word after the scheme. Measured on this commit with
 #: `.venv/bin/python`, on a 400 KB line of prose with `Digest ` every 80 characters: 0.01 s read
 #: as pairs, 0.055 s with the 1,000-character bound (three runs each), and a 1,500-character
-#: `uri=` (a comma inside its quotes) before the response is withheld. THE COST, ACCEPTED: a
-#: header written without commas between its parameters, or with a parameter that is not
-#: `name=value`, is not read past that point, and its secret is quoted as written.
+#: `uri=` (a comma inside its quotes) before the response is withheld.
+#:
+#: A LIST WRITTEN WITHOUT COMMAS is read too (#444): a pair is then `name=value`, a value in it and
+#: no blank around its `=`, and blanks end it. So every list is read in ONE way, and a value that
+#: ends in a scheme's own word ends the list: `a=Digest ` repeated is not read again from each
+#: `Digest`. THE COST, ACCEPTED: past a parameter that is not `name=value`, or one left empty in a
+#: list with no commas, nothing is read, and the secret after it is quoted as written.
 _PARAMETER_PAIRS = (
-    r"(?:[\w-]+[ \t]*=[ \t]*(?:\"[^\"\n]*\"|[^\s,\"]*)[ \t]*,[ \t]*)*?"
+    r"(?:[\w-]+[ \t]*=[ \t]*+(?:\"[^\"\n]*\"|[^\s,\"]*)[ \t]*,[ \t]*"
+    r"|[\w-]+=(?![^\s,\"]*\b(?:Digest|AWS4-HMAC-SHA256)[ \t])(?:\"[^\"\n]*\"|[^\s,\"]+)[ \t]+)*?"
 )
 _SIGNED_PARAMETER = re.compile(
     r"(\bDigest[ \t]+" + _PARAMETER_PAIRS + r"\bresponse[ \t]*=[ \t]*\"?)[0-9a-f]{32,}"
@@ -435,9 +457,11 @@ _SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSW|API_?KEY|PRIVATE|CREDENTIAL|KEY_C
 #: Measured before this shape on this file's synthetic values (#198): each of those forms came
 #: back unchanged, since no vendor prefix was in it. A name that is `Credential` or ends in
 #: `Amz-Credential` is quoted as written: SigV4's credential is an access-key id and a scope
-#: (`AKIDEXAMPLE/20261021/…`), no secret, and its digits would carry the mark. The name is BOUNDED
-#: at 64 characters on each side of the secret word and must start where a name can, so a long
-#: hyphenated line is read once, not once per character.
+#: (`AKIDEXAMPLE/20261021/…`), no secret, and its digits would carry the mark. The name is read
+#: WHOLE, whatever its length, and only from where a name can start: the secret word is looked for
+#: once, then the run is taken to its end and never given back (`++`), so a long hyphenated line is
+#: read once, not once per character. Bounded at 64 characters on each side of the secret word, a
+#: longer name was not read, and its value was quoted (#444).
 #:
 #: The value is read TO ITS NATURAL END (`_WHOLE_VALUE`), not through a header value's alphabet: a
 #: password is written with punctuation. Measured at d32308a, read through `_MARKED_VALUE`'s
@@ -482,17 +506,16 @@ _SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSW|API_?KEY|PRIVATE|CREDENTIAL|KEY_C
 #: at 400 KB; `password=`` repeated 0.039 → 0.015 s; `password="\\` repeated 0.022 → 0.030 s;
 #: `password="\"` repeated 0.045 → 0.019 s; one name and a 400 KB unclosed value of `\\` runs
 #: 0.055 → 0.061 s, of text after a backtick 0.004 → 0.061 s; each doubled from 200 KB.
-#: THE COST, ACCEPTED: a quoted value ending in a backslash (`'C:\dir\'`) reads its closing quote as
-#: escaped, so it closes only at a later quote on its line or is read as an unquoted value; a
+#: THE COST, ACCEPTED: a quoted value ending in a backslash (`'C:\dir\'`) reads its closing quote
+#: as escaped, so it closes only at a later quote on its line or is read as an unquoted value; a
 #: backticked NAME (`` `API_KEY`: … ``) is not read, only a backticked value; a secret-named value
 #: with no mark in its first 64 characters is quoted as written; a value with one is withheld even
 #: when it is no secret (an 8-digit count under `max_tokens:`, quoted prose with a digit in it such
 #: as `password: "at least 8 characters"`, a Windows path); an unquoted value is withheld up to its
 #: natural end, so text written against it with no space (`secret:Abc12345.Next`,
 #: `password=Secret12&next` with no `=` after the `&`'s word) is withheld with it, and so is a
-#: sentence's full stop or `)` after it; a name longer than the bound is not read; a value that
-#: starts with `$` or a URL scheme is not read; an unquoted value with a space in it is read to its
-#: first space only.
+#: sentence's full stop or `)` after it; a value that starts with `$` or a URL scheme is not read;
+#: an unquoted value with a space in it is read to its first space only.
 _VALUE_CHAR = r"(?:[^\s,;\"'`&]|&(?![\w-]{1,64}=))"
 _DOUBLE_QUOTED_CHAR = r"(?:[^\"\\\n]|\\.)"
 _SINGLE_QUOTED_CHAR = r"(?:[^'\\\n]|\\.)"
@@ -507,7 +530,7 @@ _WHOLE_VALUE = (
     + r")))" + _VALUE_CHAR + r"{8,})"
 )
 _SECRET_NAMED_VALUE = re.compile(
-    r"(?<![\w-])([\w-]{0,64}?(?:" + _SECRET_NAME.pattern + r"|API-KEY)[\w-]{0,64})"
+    r"(?<![\w-])(?=[\w-]*?(?:" + _SECRET_NAME.pattern + r"|API-KEY))([\w-]++)"
     r"([\"']?[ \t]*[:=][ \t]*[\"'`]?)" + _WHOLE_VALUE, re.IGNORECASE)
 WITHHELD_CREDENTIAL = "[credential withheld]"
 
@@ -530,7 +553,7 @@ def scrub_credentials(text: str, *, userinfo: str = "") -> str:
     # would depend on what the caller's marker happens to contain.
     if "PRIVATE KEY-----" in text:                  # the block shapes need their own marker
         text = _PEM_BLOCK.sub(WITHHELD_CREDENTIAL, text)
-        text = _PEM_TAIL.sub(WITHHELD_CREDENTIAL, text)
+        text = _PEM_TAIL.sub(_key_tail_withheld, text)
     text = _BASE64_LINES.sub(WITHHELD_CREDENTIAL + "\n", text)
     text = _USERINFO.sub(lambda m: m.group(0) if userinfo and m.group(0)[len(m.group(1)):] == "git@"
                          else m.group(1) + userinfo, text)
@@ -544,6 +567,11 @@ def scrub_credentials(text: str, *, userinfo: str = "") -> str:
         if secret in text:
             text = text.replace(secret, WITHHELD_CREDENTIAL)
     return text
+
+
+def _key_tail_withheld(m: re.Match) -> str:
+    """A run of base64 lines, withheld when a private key's END line closes it."""
+    return WITHHELD_CREDENTIAL if m.group(1) else m.group(0)
 
 
 def _secret_named_value_withheld(m: re.Match) -> str:
@@ -1225,9 +1253,9 @@ def pull_request(forge, ref: str) -> dict:
     return {"ref": ref, "state": state or "", "readable": bool(state),
             "body": _ask(lambda: forge.pr_body(pr=ref)),
             "diff": _ask(lambda: forge.pr_diff(pr=ref)),
-            "events": _ask(lambda: getattr(forge, "pr_events", lambda **_: [])(pr=ref),
+            "events": _ask(lambda: FORGE.ask(forge, "pr_events", lambda **_: [])(pr=ref),
                            default=[]),
-            "refused": _ask(lambda: getattr(forge, "pr_refusal", lambda **_: "")(pr=ref),
+            "refused": _ask(lambda: FORGE.ask(forge, "pr_refusal", lambda **_: "")(pr=ref),
                             default="")}
 
 
@@ -1473,6 +1501,9 @@ def _inline(value) -> str:
 
 # ── now ──
 
+#: …and of a stop that is the Tech Lead's session's, whatever state the job says.
+WITH_THE_TECH_LEAD = ("the Tech Lead, who has this stop and is working on it: no person is asked "
+                      "anything yet, and one is told if it cannot settle it")
 #: What a live job is waiting on, by its domain state — who has to move for it to move. The
 #: briefing (#267 slice 2) says a stopped card in these words to everyone but an engineer in
 #: private, so they are the translation, not a paraphrase of the diagnosis.
@@ -1484,11 +1515,13 @@ WAITS_ON = {
     "paused": "a clock — it resumes by itself",
     "merging": "its checks — it merges by itself when they pass",
     "repairing": "the agent — a pass is repairing it right now",
+    "waiting_its_turn": "its turn — it was answered, and goes on by itself at the next place free "
+                        "in the lane, before any new card",
     "running": "the agent — it is being built",
     "merged": "nobody — its change is merged and its job is doing its last steps",
 }
 #: The states of `WAITS_ON` in which nobody is waited for.
-WAITS_ON_NOBODY = frozenset({"running", "repairing", "merged"})
+WAITS_ON_NOBODY = frozenset({"running", "repairing", "merged", "waiting_its_turn"})
 
 
 def _render_now(model: ProductModel, names: Names) -> str:
@@ -1561,7 +1594,11 @@ def _render_job(member: str, job: dict, *, live: bool, lane: dict | None = None)
     title = str(job.get("title") or detail.get("title") or "").strip()
     lines = ["", f"#### {member}#{job.get('issue')}" + (f" — {title}" if title else "")
              + (f" ({state})" if state else "")]
-    if live and state in WAITS_ON:
+    if live and (job.get("action") or {}).get("waits_for_main"):
+        lines.append("- waits on: the project's main line, which is red and not for this card — "
+                     "nobody does anything on the card, and it goes on by itself once the line is "
+                     "green")
+    elif live and state in WAITS_ON:
         lines.append(f"- waits on: {WAITS_ON[state]}")
     if live and job.get("status") == "running":
         lines += _holds_the_lane(job, lane)
@@ -1594,22 +1631,19 @@ def _lane_lines(lane: dict, *, card=None) -> list[str]:
 def _holds_the_lane(job: dict, lane: dict | None) -> list[str]:
     """What a live job costs the rest of its PROJECT, and what its deadline does (#660, #1031).
 
-    A PARKED JOB STILL HOLDS ITS PLACE IN ITS PROJECT'S LANE, until somebody answers it. The role
-    was told only the deployment's floor ("one of this deployment's N job slots"), and asked why
-    nothing moved it said "the other two slots are free" about a project whose ONE lane the parked
-    card held, five cards behind it. So it is told the lane — how many cards the project builds at
-    a time, how many run, which card holds it and since when, what waits behind it, what frees it
-    — and the floor only as the deployment's ceiling (`lanes.told_lines`). And a park's
-    `wakes_at` reached it as a bare date it read as "the card wakes up by itself", when an
-    impediment's deadline SETS THE CARD ASIDE (`skip`) and frees its place."""
+    A CARD THAT WAITS FOR A PERSON HOLDS NO PLACE (ADR-0065), and the role is told so, beside the
+    lane: how many cards the project builds at a time, which work now and since when, which take
+    the next places, what waits behind them — and the floor only as the deployment's ceiling
+    (`lanes.told_lines`). And what the park's date does, or the role reads a bare `wakes_at` as
+    "the card wakes up by itself"."""
     lines = (_lane_lines(lane, card=job.get("issue")) if lane is not None else
              ["- its project's lane could not be read — say so; never count the floor's slots as "
               "room for this project's cards"])
     act = job.get("action") or {}
-    if act.get("wakes_at") and act.get("at_deadline") == "skip":
-        lines.append(f"- if nobody answers it by {act['wakes_at']}, the platform sets the card "
-                     "aside then (`skip`) and frees its place in the lane — it does not wake up "
-                     "and carry on by itself")
+    if act.get("ends_at"):
+        lines.append(f"- if nobody answers it by {act['ends_at']}, its job ends then and the card "
+                     "stays with the people who can answer, its work kept: an answer starts it "
+                     "again — it does not wake up and carry on by itself")
     elif act.get("wakes_at") and act.get("at_deadline") == "resume":
         lines.append(f"- it resumes by itself at {act['wakes_at']} if nobody answers it first")
     return lines
@@ -1623,7 +1657,8 @@ def _waits(member: str, now: dict, names: Names) -> list[str]:
     for job in now.get("jobs") or []:
         state = str((job.get("detail") or {}).get("state") or job.get("state") or "")
         if state in WAITS_ON and state not in WAITS_ON_NOBODY:
-            lines.append(f"- {member}#{job.get('issue')} waits on {WAITS_ON[state]}")
+            on = WITH_THE_TECH_LEAD if the_lead_has_it(job.get("action")) else WAITS_ON[state]
+            lines.append(f"- {member}#{job.get('issue')} waits on {on}")
     loops = now.get("loops")
     if loops is None:
         lines.append("- the open-loop ledger could not be read — what waits on whom is unknown")
@@ -1802,8 +1837,7 @@ def _queue_lines(board: dict) -> list[str]:
             lines.append(f"- #{card['ref']}{title}: could not be read for this message — its "
                          "place in the queue is not known; it IS queued")
         elif card.get("turned_away"):
-            lines.append(f"- #{card['ref']}{title}: will not start as it is, so it has no "
-                         f"number — {card['turned_away']}")
+            lines.append(f"- #{card['ref']}{title}: it has no number — {card['turned_away']}")
         elif card.get("held_by"):
             waits = ", ".join(f"#{str(w).lstrip('#')}" for w in card["held_by"])
             lines.append(f"- #{card['ref']}{title}: waits for {waits} (no number until then)")
@@ -1835,7 +1869,7 @@ def _standing_lines(board: dict) -> list[str]:
         lines.append(f"- {len(queue)} card{' is' if one else 's are'} authorised: in the queue, "
                      f"above — {starts} in line to start, {len(queue) - starts - turned} waiting "
                      f"for another card or a label"
-                     + (f", {turned} that will not start as it is" if turned else "")
+                     + (f", {turned} with no number for the reason beside it" if turned else "")
                      + ". A card that waits is authorised too, and needs no other yes")
     if standing is None:
         return [*lines, ""] if queue is not None else []

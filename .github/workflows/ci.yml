@@ -98,6 +98,18 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
       - run: make install
+      # THE BUILT IMAGES, ON EVERY PULL REQUEST (#905): the opt-in checks of the worker and sandbox
+      # images run where these two variables name them; without them they skip, and the tar one
+      # has to unpack archives with the replaced copies in the images that actually ship. They
+      # are built here rather than in a job of their own because the integration run records the
+      # node ids of every test it selects, and a second job running the same tests would double
+      # them in `make test-ran-once`. `EMBED_MODEL=none` skips the half-gigabyte model download:
+      # no opt-in test asks for it. The base is a local tag here, not a registry reference.
+      - name: build the worker, sandbox and base images the opt-in tests run in
+        run: |
+          docker build -t beeverforge-ci-base:local -f docker/base-python.Dockerfile .
+          docker build -t beeverforge-ci-worker:local --build-arg EMBED_MODEL=none -f docker/worker.Dockerfile .
+          docker build -t beeverforge-ci-sandbox:local --build-arg BEEVERFORGE_BASE_IMAGE=beeverforge-ci-base:local -f docker/sandbox.Dockerfile .
       - run: make test-integration
         env:
           TEST_IDS: ${{ runner.temp }}/beeverforge-test-ids/ran-integration.txt
@@ -106,10 +118,8 @@ jobs:
           # So does the Codex tables guard: it builds the worker image's toolbox stage and reads
           # that codex's own help; in the unit shards it had no codex and skipped every run (#805)
           TEST_REQUIRE_DOCKER: "1"
-      # after the parallel run, in a process of its own: these assert their own CPU time
-      - run: make test-alone
-        env:
-          TEST_IDS: ${{ runner.temp }}/beeverforge-test-ids/ran-alone.txt
+          TEST_WORKER_IMAGE: beeverforge-ci-worker:local
+          TEST_SANDBOX_IMAGE: beeverforge-ci-sandbox:local
       - uses: actions/upload-artifact@v4
         if: always() && matrix.python == '3.12'
         with:

@@ -287,10 +287,10 @@ def _the_heads(remote: str, branch: str) -> subprocess.CompletedProcess | None:
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     try:
         with gitowner.upload_pack(remote) as served:
-            return subprocess.run(gitpin.argv(["ls-remote", "--heads", *served, "--", remote,
-                                               f"refs/heads/{branch}"]),
-                                  capture_output=True, text=True, timeout=20, check=False,
-                                  env=gitcredential.cleared_for(remote, env))
+            command, env = gitcredential.signed(gitpin.argv(
+                ["ls-remote", "--heads", *served, "--", remote, f"refs/heads/{branch}"]), env)
+            return subprocess.run(command, capture_output=True, text=True, timeout=20,
+                                  check=False, env=env)
     except gitowner.Refused as exc:
         # WHOLE, cause and remedy; still None, which no caller reads as "no pull request"
         log.warning("could not read the head of %s: %s", branch, redact(str(exc)))
@@ -299,27 +299,30 @@ def _the_heads(remote: str, branch: str) -> subprocess.CompletedProcess | None:
     return None
 
 
-def branches_of(token: str, was: preview.Preview | None, forge) -> tuple[dict[str, str], str]:
+def branches_of(token: str, was: preview.Preview | None, forge, *,
+                project=None) -> tuple[dict[str, str], str]:
     """Every pull request the unit is known to have, with its branch — `(url → branch, why)`.
 
     From the record when the job offered it; for a CARD nobody offered (a job older than this
     build, a card whose job ended before its gate) from the branch every job for that card works
     on, asked of the forge. A requirement's cards are known here only from their offers — what a
     card can say about itself at read time; a START finds every sibling on the board
-    (`preview/siblings.py`)."""
+    (`preview/siblings.py`). `project` finds a pull request opened under another prefix than the
+    product's (#742, `job_branch.pull_request_of`)."""
     found = dict(was.branches) if was else {}
     for url in (was.pr_urls if was else ()):
         found.setdefault(url, "")
     if token.startswith("req"):
         return found, ("" if found else f"no card of REQ-{token[3:]} has reached its pull request "
                                         f"yet — a preview shows a change, and there is none yet.")
-    branch = namespace.job_branch(token)
     for url, known in list(found.items()):
         if not known:
-            found[url] = branch
+            found[url] = namespace.job_branch(token)
     if found:
         return found, ""
-    url = forge.pr_for_head(branch)
+    from beeverforge.runtime.job_branch import pull_request_of
+
+    url, branch = pull_request_of(project, token, forge)
     if url is None:
         return {}, f"the forge could not say whether `{branch}` has a pull request."
     if not url:
@@ -378,7 +381,7 @@ def forge_state(project, token: str, was: preview.Preview | None, *,
 def _forge_state(project, token, was, *, forge_of, heads_of) -> ForgeState:
     try:
         forge = (forge_of or _forge_of)(project)
-        found, _why = branches_of(token, was, forge)
+        found, _why = branches_of(token, was, forge, project=project)
         live, _why = open_changes(found, forge)
     except Exception as exc:  # noqa: BLE001 — a card that cannot ask the forge still renders
         log.info("could not ask the forge about %s %s (%s)", project.name, token,

@@ -21,7 +21,7 @@ WHY NOT A METHOD ON THE PORTS. `ForgeAdapter` is a `runtime_checkable` Protocol,
 tracker's: a new method there makes every add-on and every test double claim an answer it may not
 have (CONTRIBUTING, "widening a port"), and the honest answer for most rows — the local board, the
 local forge, Jira, an add-on — is "I share numbers with nobody". An ABSENT declaration says exactly
-that, which is why the question is asked with `getattr` and an absence is `None`, the way
+that, which is why the question is asked through the table and an absence is `None`, the way
 `RepositoryCreatingForge` is asked and the credential row's optional fields are read.
 
 `None` NEVER MATCHES, NOT EVEN `None`. Two rows that declare nothing have not declared that they
@@ -48,12 +48,15 @@ pull request to the card and takes `work_items=` on `open_pr`. The job hands it 
 only when the forge declares it AND owns the card, so a local board's `#12` is never attached to
 somebody else's work item, and a row that declares nothing is never handed the argument — an
 out-of-tree `open_pr` that takes none keeps working. Linking attaches and moves nothing: it is not
-closing, and the card's state stays its tracker row's.
+closing, and the card's state stays its tracker row's. GitHub links the two by the closing keyword,
+and its row declares this too for what the keyword leaves out: the issue's milestone (#901).
 """
 
 from __future__ import annotations
 
 import logging
+
+from beeverforge.adapters.abilities import FORGE, ask_either
 
 log = logging.getLogger("beeverforge.item_space")
 
@@ -65,7 +68,7 @@ def declared_space(row: object, *args: object) -> ItemSpace | None:
     """What `row` declares about where its item numbers live, or `None` when it declares nothing
     a comparison can use. Never raises: a declaration that fails is a row that did not declare, and
     the neutral side is the one that cannot write somebody else's item into a forge."""
-    ask = getattr(row, "item_space", None)
+    ask = ask_either(row, "item_space")
     if not callable(ask):
         return None
     try:
@@ -84,7 +87,7 @@ def closing_keyword(forge: object) -> str:
     """The word `forge` closes one of its own items with at the merge (`Closes`), or "" when it
     declares none. A single word or nothing: a mock, a phrase or a non-string is no declaration, and
     "" is the side that cannot ask a forge to close something."""
-    word = getattr(forge, "closing_keyword", "")
+    word = FORGE.ask(forge, "closing_keyword", "")
     if isinstance(word, str) and word.strip().isalpha():
         return word.strip()
     return ""
@@ -95,7 +98,7 @@ def links_work_items(forge: object) -> bool:
     the card's work item and its `open_pr` takes `work_items=` (#515). Exactly `True`: a mock, a
     truthy string or a missing attribute is no declaration, and False is the side that never hands
     an argument to a row that may not take it."""
-    return getattr(forge, "links_work_items", False) is True
+    return FORGE.ask(forge, "links_work_items", False) is True
 
 
 def forge_owns_the_card(tracker: object, forge: object, ticket: object) -> bool:

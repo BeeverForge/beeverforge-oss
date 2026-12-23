@@ -352,7 +352,7 @@ def may_be_run(manifest, runs) -> str:
 def of_card(project, card: str) -> Evidence:
     """Everything that can be read now of the runs of a card's tests. NEVER RAISES."""
     from beeverforge.contracts.refs import canonical_ref
-    from beeverforge.namespace import job_branch
+    from beeverforge.runtime.job_branch import pull_request_of
     from beeverforge.techlead.conversation import tracker_for
 
     ref, name = canonical_ref(card), str(getattr(project, "name", "") or "")
@@ -380,8 +380,8 @@ def of_card(project, card: str) -> Evidence:
     runs: list[Pipeline] = []
     checked: list[Pipeline] = []
     try:
-        forge, manifest = _the_forge(project)
-        pr = pr or str(forge.pr_for_head(job_branch(ref)) or "")
+        forge, manifest = _the_forge(project, ref)
+        pr = pr or str(pull_request_of(project, ref, forge)[0] or "")
         merge = str(forge.merge_commit_sha(pr=pr) or "") if pr else ""
     except Exception as exc:  # noqa: BLE001 — said; the job's own run is still told
         could_not("forge", exc)
@@ -412,14 +412,16 @@ def of_card(project, card: str) -> Evidence:
                     branch=str(getattr(manifest, "base_branch", "") or "main"))
 
 
-def _the_forge(project):
-    """`(forge, manifest)` with the project's own credential."""
+def _the_forge(project, card: str):
+    """`(forge, manifest)` of the repository `card`'s change is in, with the project's own
+    credential."""
     from beeverforge.adapters.forge.registry import build_forge
     from beeverforge.credentials import deployment_forge_token, forge_token_for
-    from beeverforge.loader import load_manifest
+    from beeverforge.runtime.card_repo import _runner_view, manifest_of
 
     token = forge_token_for(project) or deployment_forge_token(project)
-    return build_forge(project, token=token), load_manifest(project)
+    view, _key = _runner_view(project, card)
+    return build_forge(view, token=token), manifest_of(project, card)
 
 
 # ── what is said ───────────────────────────────────────────────────────────────────────────────
@@ -708,7 +710,7 @@ def of_one_run(project, card: str, run: str, *, tracker, language: str | None = 
     raw = read("engine", lambda: _on_the_engine(project, canonical_ref(card))) or {}
     named = tests_of(ticket, raw.get("named_tests") or ())
     try:
-        got = read_run(_the_forge(project)[0], run, named)
+        got = read_run(_the_forge(project, canonical_ref(card))[0], run, named)
     except Exception as exc:  # noqa: BLE001 — said
         log.warning("BEEVERFORGE_TEST_EVIDENCE_UNREAD project=%s card=%s run %s (%s)",
                     getattr(project, "name", "?"), card, run, str(exc)[:160])

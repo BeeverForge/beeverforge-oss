@@ -77,31 +77,39 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from beeverforge.contracts.refs import REF_AS_WRITTEN, canonical_ref, ref_label
 from beeverforge.language.assent import asks_to_see_all
+from beeverforge.observability import limits
 from beeverforge.product import progress as _progress
 from beeverforge.product.addressing import without_the_roles_address
+from beeverforge.product.authoring import text_digest
 from beeverforge.product.confirm import _is_requester, receipt
 from beeverforge.product.confirm import confirm as confirm_staged
 from beeverforge.product.language import held_in, recorded
 from beeverforge.product.staging import (
+    PROPOSAL_TTL_SECONDS,
     _expired_recently,
     _proposal_summary,
+    a_yes_and_more,
     asked_under,
     asking,
     brings_back,
     consume,
     find_waiting,
+    goes_on,
     is_no,
     is_yes,
     key_for,
+    lapsed_said_since,
     mention_lapsed,
     peek_lapsed,
     pending_for,
     proposal_token,
     remember,
+    requester_of,
     set_aside,
     take_lapsed,
+    title_of,
 )
-from beeverforge.product.voice import admins_must_confirm, engine_said
+from beeverforge.product.voice import admins_must_confirm, engine_said, only_who_may
 
 log = logging.getLogger("beeverforge.product.engine")
 
@@ -161,10 +169,46 @@ class Proposal(BaseModel):
     #: what the draft replaces (by number) and the areas it says it affects, verbatim
     supersedes: list[int] = []
     affects: list[str] = []
+    #: WHAT THE CHAT DOES NOT CARRY, for a page to draw closed under the short text: what is left
+    #: out, what the role decided, each card as it reads, and the short text itself
+    out: list[str] = []
+    decided: list[str] = []
+    cards: list[str] = []
+    in_short: str = ""
+    #: the criteria as the record has them, when `criteria` are in the reader's other language
+    recorded: list[str] = []
 
     def framed(self) -> dict:
         """This proposal as the panel's frames carry it (`events.Proposal`)."""
         return proposal_frame(self.model_dump(mode="json")) or {}
+
+
+class SeeAllPart(BaseModel):
+    """One part of what a page opens under a short text: `kind` says what it is (`rules`, `out`,
+    `decided`, `cards`, or `text` for a whole text said as it is), `title` is its heading in the
+    person's language, `items` its lines (numbered by the page when they are rules), `text` the
+    whole words of a `text` part."""
+
+    model_config = ConfigDict(frozen=True)
+
+    kind: str
+    title: str = ""
+    items: list[str] = []
+    text: str = ""
+
+
+class SeeAll(BaseModel):
+    """THE WHOLE BEHIND A SHORT TEXT, as a page draws it: one quiet line (`label`, in the person's
+    language, the number from the data) that opens `parts`. `line_start`/`line_end` say where the
+    plain line that names the same step lies in `Reply.text` (code points; `-1` when none), so a
+    page that draws the control leaves that line out and every other transport keeps it as text."""
+
+    model_config = ConfigDict(frozen=True)
+
+    label: str
+    parts: list[SeeAllPart]
+    line_start: int = -1
+    line_end: int = -1
 
 
 def proposal_frame(dumped: dict | None) -> dict | None:
@@ -233,6 +277,22 @@ class FiledDoc(BaseModel):
     cards: list[str] = []
 
 
+class Fold(BaseModel):
+    """WHERE A PROPOSAL APPENDED WHOLE BEGINS in the reply's text, as data: the characters
+    `[start, end)` of `text` (code points) are one proposal's terms, and a page may draw them
+    closed. The words stay in the text for every transport that has no fold; the counts let the
+    closed card say what is inside without reading it."""
+
+    model_config = ConfigDict(frozen=True)
+
+    title: str = ""
+    start: int
+    end: int
+    terms: int = 0
+    out: int = 0
+    decided: int = 0
+
+
 class Reply(BaseModel):
     """One thing the role says back (ADR-0051 D13).
 
@@ -251,8 +311,13 @@ class Reply(BaseModel):
     options: Confirmation | None = None
     #: THE WHOLE REQUIREMENT behind a short proposal (`Proposal`); None for every other reply
     proposal: Proposal | None = None
+    #: WHERE THE PROPOSALS APPENDED WHOLE ARE in `text` (`Fold`); empty for every other reply
+    folds: list[Fold] = []
     #: EVERY DECISION OF A BATCH behind its one question (`Batch`); None for every other reply
     batch: Batch | None = None
+    #: THE WHOLE BEHIND THE SHORT TEXT a page opens in one click (`SeeAll`); None for a reply that
+    #: has none, and for every reply of a Core older than this
+    see_all: SeeAll | None = None
     addressed_to: str = ""
     in_reply_to: str = ""
     conversation: str = ""
@@ -379,6 +444,8 @@ class Exchange:
         #: displace one another
         self.key = key_for(message.conversation, message.speaker)
         self.module = module or ProductModule(project, via=message.via)
+        #: whether an earlier attempt at this message did not finish (`turn(again=…)`)
+        self.again = False
         #: the receipts said so far, in order; the answer is appended by `turn`
         self.replies: list[Reply] = []
         #: THIS CONVERSATION AS THE ROLE READ IT, and the typed intake beside it — kept for the
@@ -561,6 +628,7 @@ def turn(project, message: Message, *, module=None, again: bool = False,
     project, module = held_in(project, message, module)
     try:
         ex = Exchange(project, message, module)
+        ex.again = again
         # WHAT THE TURN WRITES IS COUNTED ON ITS STOP (`stop.wrote`, by the doors writes go
         # through), and the module it answers with is handed the stop, so `_wrote_so_far` reads both
         _the_turn_of(ex.module, halt)
@@ -583,6 +651,7 @@ def turn(project, message: Message, *, module=None, again: bool = False,
         # platform's line
         reply = None
         halted = stopped_replies(project, message, shown=ended.shown, again=again,
+                                 late=ended.late, done=halt.done if halt is not None else (),
                                  received=arrival_ts or message.at,
                                  wrote=_wrote_so_far(ex.module if ex is not None else module))
     except stop.TurnCancelled as given_up:
@@ -672,11 +741,15 @@ def _wrote_so_far(module) -> bool:
 
 
 def stopped_replies(project, message: Message, *, shown: str = "", again: bool = False,
-                    arrived: bool = True, received: str = "", wrote: bool = False) -> list[Reply]:
+                    arrived: bool = True, received: str = "", wrote: bool = False,
+                    late: bool = False, done=()) -> list[Reply]:
     """What a stopped turn says and keeps (#1016): the words the person had been shown, recorded
     as the role's line and marked `stopped`, and the platform's own line in the person's language —
     the two replies, and the two rows the transcript keeps. `wrote`: something was written before
     the stop was heard, and the line says it stays instead of saying nothing was recorded.
+
+    `late`: nobody pressed Stop, the turn reached its time (`TurnStop.out_of_time`); the line says
+    so, names what was written before it (`done`) and says what to do.
 
     THE ONLY THINGS A STOPPED TURN WRITES. `arrived` is False for a turn stopped before the engine
     began (it waited for a slot), whose arrival line was never written: it is written here, under
@@ -691,7 +764,12 @@ def stopped_replies(project, message: Message, *, shown: str = "", again: bool =
     received = received or message.at
     if not arrived:
         project, _ = held_in(project, message, None)    # `turn` has done this for one that began
-    line = voice.stopped(language=getattr(project, "language", None), wrote=wrote)
+    lang = getattr(project, "language", None)
+    line = voice.stopped(language=lang, wrote=wrote)
+    if late:
+        line = voice.took_too_long(language=lang, wrote=wrote, done=done)
+        limits.reached("conversation.turn", str(getattr(project, "name", "") or ""), shown=0,
+                       said="the turn was ended at its time")
     text = str(shown or "").strip()
     lines = ([text] if text else []) + [line]
     took: list[float | None] = []
@@ -797,7 +875,9 @@ def _answered(project, message: Message, reply: Reply | str, *, again: bool,
     transcript.record(project, thread=message.conversation, role="agent",
                       text=_text_of(reply), channel=message.room, in_reply_to=message.id,
                       kind=_reply_kind(reply), at=moment.isoformat(), received=received,
-                      asks=asks, filed=filed, performed=performed)
+                      asks=asks, filed=filed, performed=performed,
+                      folds=getattr(reply, "folds", None),
+                      see_all=getattr(reply, "see_all", None))
     return transcript.seconds_between(received, moment) if received else None
 
 
@@ -877,7 +957,20 @@ def release(module) -> None:
 
 def _answer(ex: Exchange, *, arrival_ts: str = "") -> Reply | str | None:
     """The stages (`_stages`), and after what they say the one line about a proposal that lapsed,
-    when this message is the one that owes it (#1012). Nothing said means nothing added."""
+    when this message is the one that owes it (#1012). Nothing said means nothing added.
+
+    OR THE CONVERSATION'S OWN SESSION, when the project chose one (ADR-0061). Who answers is all
+    that changes: what `turn` does before and after this is the same for both."""
+    from beeverforge.roles import session
+
+    if session.chosen(ex.project):
+        # A CONVERSATION A QUESTION OPENED TOO (#1276): the session is told the question with each
+        # message and answers it by its id, and a turn that leaves it open says so
+        # (`roles/open_questions.py`)
+        from beeverforge.product import carried_over
+
+        carried_over.take(ex)
+        return session.answer(ex, arrival_ts=arrival_ts, again=ex.again)
     ex.lapsed_note = ""
     ex.lapsed_key = ""
     said = _stages(ex, arrival_ts=arrival_ts)
@@ -889,11 +982,11 @@ def _answer(ex: Exchange, *, arrival_ts: str = "") -> Reply | str | None:
     if not note or not said:
         return said
     if ex.lapsed_key:
-        mention_lapsed(ex.lapsed_key)
-    # THE LINE ASKS ABOUT THE LAPSED DRAFT (K2): a bare yes right after it brings it back
-    from beeverforge.product import last_asked
+        mention_lapsed(ex.lapsed_key, project=ex.project)
+        # THE LINE ASKS ABOUT THE LAPSED DRAFT (K2): a bare yes right after it brings it back
+        from beeverforge.product import last_asked
 
-    ex.asks = ex.asks or last_asked.mark(last_asked.STAGED, "lapsed")
+        ex.asks = ex.asks or last_asked.mark(last_asked.STAGED, "lapsed")
     if isinstance(said, Reply):
         return said.model_copy(update={"text": f"{said.text}\n\n{note}"})
     return f"{said}\n\n{note}"
@@ -1036,7 +1129,8 @@ def _held_against_the_record(ex: Exchange, answer) -> list:
     from beeverforge.product import known
 
     return known.against_the_record(ex.module, answer, asked=ex.text,
-                                    conversation=ex.conversation, language=ex.lang)
+                                    conversation=ex.conversation, where=ex.thread,
+                                    language=ex.lang)
 
 
 def _from_the_record(ex: Exchange, answer, against: list) -> Reply | str | None:
@@ -1225,6 +1319,8 @@ def _without_the_claim(ex: Exchange, answer) -> Reply | str | None:
     if not _announced(again) and (again is answer or _claims_unwritten(ex, again)):
         again.text = "\n\n".join((str(again.text or "").strip(),
                                    claim_not_written("alone", language=ex.lang)))
+    for held in _held_against_the_record(ex, again):
+        again.text = held.out_of(again.text)
     return _acted(ex, again, asked_again=True)
 
 
@@ -1650,8 +1746,9 @@ def settle(project, *, text: str, user: str, thread: str, module, channel: str =
     conversation before the message. A bare yes or no settles only that: the staged act whose
     buttons it carried, the acceptance it asked, the draft whose lapse it said. When it was the
     role's own words the message goes on to the role, with the act still staged and the acceptance
-    still open; an acceptance the person NAMES ("funcionou", its requirement) is settled whatever
-    was asked last. No `asked` — a caller that names no conversation — keeps the order above.
+    still open; a message that NAMES a delivery and says only how it went
+    ("o requisito 8 funcionou") settles that one whatever was asked last. No `asked` — a caller
+    that names no conversation — keeps the order above.
     """
     from beeverforge.product import last_asked
     from beeverforge.product.followup import names_an_acceptance, reads_as_a_reply
@@ -1672,8 +1769,12 @@ def settle(project, *, text: str, user: str, thread: str, module, channel: str =
     # set aside is printed above the proposal that displaced it, which IS waiting: read as a plain
     # yes, "record it" filed THAT one. The draft's own words bring it back over the displacer
     # (`remember` sets the displacer aside in its turn); a plain yes is the displacer's.
-    if waiting and brings_back(text):
-        held = take_lapsed(thread, channel, person=user)
+    # …BUT ONLY WHEN ITS LINE WAS SAID WITH, OR AFTER, WHAT WAITS NOW: the word is otherwise about
+    # what waits, which is what the person was shown last
+    if waiting and brings_back(text) and lapsed_said_since(
+            thread, channel, person=user, project=project,
+            since=float(waiting.get("staged_at") or 0)):
+        held = take_lapsed(thread, channel, person=user, project=project)
         if held is not None:
             key, entry, why = held
             _expired_recently(thread, channel, project=project)   # spent: not told twice
@@ -1724,7 +1825,8 @@ def settle(project, *, text: str, user: str, thread: str, module, channel: str =
     # Record the following decision on card #11 under my name…", the decision restated, was read
     # by the judge as a change and the same proposal was made again. Read before the judge, by
     # what it is made of (`restated.restates`); anything it does not settle is judged as before
-    from beeverforge.product.restated import restates
+    from beeverforge.product.consent import plain_no
+    from beeverforge.product.restated import names_it, restates
 
     if (staged_last and not is_yes(text, project=project) and not is_no(text, project=project)
             and restates(without_the_roles_address(text, project), waiting)):
@@ -1751,6 +1853,33 @@ def settle(project, *, text: str, user: str, thread: str, module, channel: str =
         # message in the exchange. Both are true, and only one of them used to survive.
         judged_yes = verdict == "approve"
         judged_no = verdict == "reject"
+        # THE WORDS OF A YES THAT IS NO PLAIN ONE ("sim, depois", "ok 20", "yeah right"): when the
+        # judge reads a yes there, the two disagree, so nothing is done and it is asked once more
+        if judged_yes and a_yes_and_more(text, project=project):
+            from beeverforge.product.voice import was_it_a_yes
+
+            return Settled(offer(project, waiting_key, was_it_a_yes(language=lang)), waiting)
+
+    # IN A ROOM A BARE YES IS TO WHAT WAS JUST SHOWN (`last_asked.came_between`): after anything
+    # somebody else wrote there, or was told, nothing is done on it, and what waits is put in front
+    # of them again. A yes that says what it is to is to that (`restated.names_it`), and a click is
+    # to the buttons it is on. A bare no drops nothing then: it goes on to the role
+    agreed = is_yes(text, project=project) or judged_yes
+    if staged_last and not fingerprint and (agreed or plain_no(text, project=project)):
+        between = asked.came_between(last_asked.staged_ref(proposal_token(waiting_key, waiting)),
+                                     asked_by=requester_of(waiting))
+        if between and not (agreed and names_it(without_the_roles_address(text, project), waiting,
+                                                between=between)):
+            from beeverforge.product.confirm import _may_say_yes, not_theirs
+            from beeverforge.product.voice import still_waits
+
+            if not agreed:
+                staged_last = False
+            elif not (_may_say_yes(project, waiting, user, via=via, module=module)
+                      or not_theirs(project, waiting, user)):
+                return Settled(offer(project, waiting_key, still_waits(
+                    waiting, language=lang, takes=lambda said: (
+                        restates(said, waiting) and names_it(said, waiting, between=[])))), waiting)
 
     # THE CONFIRMATION IS ONE CALL NOW (#105). Ten branches lived here — eight typed kinds, a
     # generic yes on a draft, and the rejection below — and the eight opened with an IDENTICAL
@@ -1761,7 +1890,7 @@ def settle(project, *, text: str, user: str, thread: str, module, channel: str =
     # The receipt goes with it. A confirmed write is always the slow path — every branch reaches a
     # checkout, the client's board or an agent — and `confirm` fires `on_it` before the
     # authorisation, so nobody approves something irreversible and then waits in silence.
-    if staged_last and (is_yes(text, project=project) or judged_yes):
+    if staged_last and agreed:
         # A YES THAT POINTS AT THE PERSON'S OWN MESSAGE writes that message, read from the
         # conversation (the live defect of 2026-12-12); one that is not there writes nothing
         restated = ""
@@ -1790,15 +1919,17 @@ def settle(project, *, text: str, user: str, thread: str, module, channel: str =
         # request this is, saying "não, não é isso" to CORRECT their own wording, and a third party
         # who would simply be destroying a proposal an admin was about to approve. The first is the
         # point of the draft loop; the second is vandalism. So: an admin, or the requester.
+        # …and the line that refuses it is about the act still, like the one that refuses a yes
+        still_asks = last_asked.staged(proposal_token(waiting_key, waiting))
         if not may_act(project, user, via=via) and not _is_requester(waiting, user):
-            return Settled(unauthorized_message(project), waiting)
+            return Settled(unauthorized_message(project), waiting, asks=still_asks)
         # THE QUESTION ABOUT A CARD A PERSON VERIFIES IS ITS REQUESTER'S ALONE (#1085): an admin's
         # no dropped it, and nothing asked again
         from beeverforge.product.confirm import not_theirs_to_refuse
 
         said_no_to_anothers = not_theirs_to_refuse(project, waiting, user)
         if said_no_to_anothers:
-            return Settled(said_no_to_anothers, waiting)
+            return Settled(said_no_to_anothers, waiting, asks=still_asks)
         # the same compare-and-swap the approvals use, and the return is deliberately unread: a
         # refusal that lost its race destroyed nothing, which is the outcome we wanted anyway. What
         # replaced it announced itself when it was staged (`remember` returns that notice).
@@ -1822,14 +1953,19 @@ def settle(project, *, text: str, user: str, thread: str, module, channel: str =
     # BEFORE intents and conversation, because "sim, resolveu" would otherwise be swallowed by the
     # conversational model — a polite reply, and a delivery still recorded as unconfirmed.
     # ONLY WHEN THE ACCEPTANCE WAS WHAT WAS LAST ASKED, OR THE PERSON NAMES IT (K2): a bare "yes"
-    # to the role's own question is the role's to read, never a verdict on a delivery
+    # to the role's own question is the role's to read, never a verdict on a delivery. A verdict
+    # word only opens the door here: which delivery the message names, and whether the whole of it
+    # is about that, is `settle_acceptance`'s to read (`followup.says_only_how_it_went`)
     if not staged_last and (asked.answers(last_asked.ACCEPTANCE) or names_an_acceptance(text)):
         # WHERE IT IS WRITTEN (#267 slice 3): a delivery announced in somebody's own conversation
         # is answered there, and a "funcionou" in the room neither closes it nor learns of it
+        # …AND NOTHING ASKED OF THEM HERE is no question a "sim" answers (`Reader.nothing_asked`):
+        # only a message that names a delivery and says how it went settles one then
+        last = (last_asked.Asked(kind=last_asked.SAID) if asked.nothing_asked else asked.asked)
         answered = module.settle_acceptance(
             text, **({"conversation": thread}
                      if _accepts(module.settle_acceptance, "conversation") else {}),
-            **({"asked": asked.asked} if _accepts(module.settle_acceptance, "asked") else {}))
+            **({"asked": last} if _accepts(module.settle_acceptance, "asked") else {}))
         if answered:
             from beeverforge.product.followup import accepted_text, rejected_text
 
@@ -1857,12 +1993,11 @@ def settle(project, *, text: str, user: str, thread: str, module, channel: str =
                 if staged is not None:
                     return Settled(staged, waiting)
             say = accepted_text if verdict == "worked" else rejected_text
-            # `ambiguous` NAMES what was settled when more than one delivery was waiting. The
-            # comment here used to promise exactly that and the code never did it — a silent
-            # choice quietly marked the wrong delivery accepted.
+            # THE REPLY NAMES WHAT WAS SETTLED, always (`followup._which`): a silent choice quietly
+            # marked the wrong delivery accepted, with one waiting as much as with two.
             # …AS IT WAS FILED when its requirement is gone (#490): its number may be another's
-            return Settled(say(loop, agent_name=agent, ambiguous=ambiguous, language=lang,
-                               corpus=_named_against(module, ambiguous)), waiting)
+            return Settled(say(loop, agent_name=agent, language=lang, corpus=_the_corpus(module)),
+                           waiting)
 
     # A DRAFT THAT WENT AWAY WITHOUT A YES IS SAID, AND OFFERED AGAIN (#1012). Expired after two
     # hours, or set aside by another act, it left in silence: the person believed it was waiting.
@@ -1872,14 +2007,14 @@ def settle(project, *, text: str, user: str, thread: str, module, channel: str =
     # staged proposal) or "record it" was the person trying to say yes to it: it is offered again.
     # Anything else is answered as it always was, with ONE line after the answer — said once.
     if not waiting:
-        held = peek_lapsed(thread, channel, person=user)
+        held = peek_lapsed(thread, channel, person=user, project=project)
         if held is not None:
             key, entry, why, mentioned = held
             # a bare yes brings it back only right after a line about it (K2); "record it"
             # names it, whatever was asked since
             if ((is_yes(text, project=project) and asked.answers(last_asked.STAGED))
                     or brings_back(text)):
-                take_lapsed(thread, channel, person=user)
+                take_lapsed(thread, channel, person=user, project=project)
                 _expired_recently(thread, channel, project=project)   # spent: not told twice
                 return Settled(_offer_again(project, key, entry, why, user=user, lang=lang),
                                None)
@@ -1888,8 +2023,8 @@ def settle(project, *, text: str, user: str, thread: str, module, channel: str =
 
                 # marked said by `_answer`, once the line is on a reply the person reads
                 return Settled(None, waiting, rejected=rejected, lapsed_key=key,
-                               note=proposal_lapsed_line(title=entry["answer"].draft.title,
-                                                         why=why, language=lang))
+                               note=proposal_lapsed_line(title=title_of(entry), why=why,
+                                                         language=lang))
 
     # A LATE CONFIRMATION OF AN EXPIRED PROPOSAL HEARS SO. Without this, the "sim" of somebody who
     # stepped away past the TTL found nothing staged and fell through to the conversational model —
@@ -1898,7 +2033,9 @@ def settle(project, *, text: str, user: str, thread: str, module, channel: str =
     # it work?", and the ledger read first.
     # THE NOTICE IS READ FROM THE STORE TOO (#452): the expiry may have been found before a restart,
     # or by another worker, and a late yes reaching this process is owed it all the same
-    if (not waiting and (is_yes(text, project=project) or is_no(text, project=project))
+    # A "NO" THAT ASKS FOR SOMETHING IS A REQUEST, NOT THE REFUSAL OF WHAT EXPIRED: it goes to the
+    # role. Only a bare no is answered here
+    if (not waiting and (is_yes(text, project=project) or plain_no(text, project=project))
             and asked.answers(last_asked.STAGED)
             and _expired_recently(thread, channel, project=project)):
         from beeverforge.product.voice import proposal_expired
@@ -1949,7 +2086,8 @@ def _the_whole_proposal(project, entry: dict) -> str:
 
     lang = getattr(project, "language", None)
     draft = entry["answer"].draft
-    return (confirmation_request(
+    touches = str(entry.get("touches") or "")
+    return (f"{touches}\n\n" if touches else "") + (confirmation_request(
         title=draft.title, must_be_true=draft.must_be_true,
         conflicts=[(c.kind, _conflict_line(c, lang)) for c in draft.conflicts], language=lang)
         + still_open(questions=list(draft.questions or []), language=lang))
@@ -1964,16 +2102,17 @@ def _offer_again(project, key: str, entry: dict, why: str, *, user: str, lang,
     `over`, the draft waiting under the same key, is set aside and said, never overwritten."""
     from beeverforge.product.voice import proposal_lapsed, proposal_lapsed_line
 
-    draft = entry["answer"].draft
     again = {k: v for k, v in entry.items() if k != "staged_at"}
     aside = ""
-    if over is not None and set_aside(key, over):
-        aside = proposal_lapsed_line(title=over["answer"].draft.title, why="set_aside",
+    if over is not None and set_aside(key, over, project=project):
+        aside = proposal_lapsed_line(title=title_of(over), why="set_aside",
                                      language=lang) + "\n\n"
     replaced = remember(key, again, lang=lang, project=project, person=user)
-    return offer(project, key, aside + replaced + proposal_lapsed(title=draft.title, why=why,
+    draft = getattr(entry.get("answer"), "draft", None)
+    return offer(project, key, aside + replaced + proposal_lapsed(title=title_of(entry), why=why,
                                                           language=lang) + "\n\n"
-                 + _the_short_proposal(project, draft))
+                 + (shown_of(project, entry) if draft is not None
+                    else f"**{title_of(entry)}**\n\n{entry['card']}"))
 
 
 def _a_defect_for_what_did_not_work(project, loop, *, text: str, user: str, thread: str,
@@ -2051,12 +2190,6 @@ def _filed_from_a_removed_requirement(loop, module) -> bool:
     return corpus is not None and gone_from(loop, corpus)
 
 
-def _named_against(module, ambiguous: bool):
-    """The corpus a settled delivery is named against — only when it is named at all (`ambiguous`,
-    `followup._which`): one delivery waiting is not named, and its reply reads no corpus."""
-    return _the_corpus(module) if ambiguous else None
-
-
 def _the_corpus(module):
     """The module's corpus, or None when it cannot be read — what a delivery's requirement is
     resolved against (#490). Never raises: a reply is said whatever the corpus says, as before."""
@@ -2067,7 +2200,7 @@ def _the_corpus(module):
         return None
     if ctx is None or not getattr(ctx, "available", False):
         return None
-    return ctx.corpus
+    return getattr(ctx, "corpus", None)
 
 
 # ── stage 2: intents — an explicit ASK for one of the things this role does on its own ──────────
@@ -2124,10 +2257,16 @@ def fast(project, message: Message, *, module=None, again: bool = False) -> list
 
     Handed a message that is not read-only, it answers that something broke rather than taking a
     turn out of order: the door and the worker decide `reads_only` with the same word list, so the
-    only way here is a door and a worker that disagree about it."""
+    only way here is a door and a worker that disagree about it.
+
+    NEVER FOR A PROJECT WHOSE ROLE IS A SESSION (ADR-0061): the door marks none of its messages, and
+    one marked before the project changed is the session's to answer, as any other."""
     from beeverforge.memory import transcript
     from beeverforge.product.voice import broke
+    from beeverforge.roles import session
 
+    if session.chosen(project):
+        return turn(project, message, module=module, again=again)
     name = getattr(project, "name", "?")
     if message.project != name:
         raise ValueError(f"a message for {message.project!r} was handed the project {name!r}")
@@ -2576,7 +2715,9 @@ def _with_elsewhere(project, conversation: str, message: str, *, own: str,
                       partition=transcript.partition(project))
         # NOBODY IS NAMED ACROSS CONVERSATIONS (ADR-0051 D9): the block informs the answer, and the
         # model is never handed a name from another conversation that it could repeat here.
-        elsewhere = render_recall(hits, agent_name=agent_name, name_people=False)
+        # WHAT THIS PERSON SAID THEMSELVES, in another private conversation of theirs, is marked
+        # as theirs: a confidence of theirs was withheld from them
+        elsewhere = render_recall(hits, agent_name=agent_name, name_people=False, own=own)
     except Exception:  # noqa: BLE001 — the project's memory is a bonus on top of the thread's
         log.warning("[%s] could not read the project memory", getattr(project, "name", "?"),
                     exc_info=True)
@@ -2694,7 +2835,7 @@ def _checked(ex: Exchange, ask, elsewhere: str, memory):
     asked again ONCE with the rule named, then asked again WITHOUT the confidence block, and when
     that fails too the platform says it would rather not - never the failing text, which is logged
     nowhere. A reply that is not an answer passes untouched."""
-    from beeverforge.product import confidence
+    from beeverforge.product import classic_check as confidence
     from beeverforge.product.role import ProductAnswer
 
     answer = ask(_with_memory(elsewhere, memory))
@@ -2704,7 +2845,8 @@ def _checked(ex: Exchange, ask, elsewhere: str, memory):
     if verdict.ok:
         return answer
     confidence.breach(ex.project, verdict.rule, step="reply")
-    noted = _with_memory(elsewhere, memory) + "\n\n" + confidence.reask_note(verdict.rule)
+    noted = _with_memory(elsewhere, memory) + "\n\n" + confidence.reask_note(
+        verdict.rule, alone=memory.alone)
     again = ask(noted)
     if getattr(again, "ok", False):
         verdict = confidence.check(again.text or "", memory, asker=ex.user)
@@ -3007,13 +3149,18 @@ def _queue_these(ex: Exchange, answer, *, told: str = ""):
     told += "".join(f"{line}\n\n" for line in said)
     if not moves:
         return preamble + told.strip()
+    if not may_act(ex.project, ex.user) and not _admin_mentions(ex.project):
+        # NO YES COULD COUNT: nothing is staged and nobody is asked, they are told who may at once
+        from beeverforge.product.module import unauthorized_message
+
+        return undone(preamble, unauthorized_message(ex.project),
+                      name=getattr(getattr(ex.project, "product", None), "agent_name", "") or "")
     entry = queueing.staged(moves, channel=ex.channel, limit=BATCH_LIMIT)
     replaced = remember(ex.key, entry, lang=ex.lang, project=ex.project, person=ex.user)
     ask = queueing.ask_to_queue_text(entry, ex.module, ex.lang)
     if not may_act(ex.project, ex.user):
-        admins = _admin_mentions(ex.project)
-        if admins:
-            ask += admins_must_confirm(admins, "order", language=ex.lang)
+        # TOLD BEFORE THE QUESTION, not after their yes: who may, and that it is kept for them
+        ask = only_who_may(_admin_mentions(ex.project), language=ex.lang) + "\n\n" + ask
     later = _later(ex, answer, also=("order",) if getattr(answer, "is_reorder", False) else ())
     return offer(ex.project, ex.key, replaced + preamble + later + told + ask)
 
@@ -3038,14 +3185,19 @@ def _tell_the_operators(ex: Exchange, answer) -> list[str]:
     it saw, the card or this conversation, and the person's words — and the line that says it was
     reported, and how the person hears back, ends the reply. It needs no yes: it changes nothing in
     the product. The role, without it, told a business person to find the platform team. Returns
-    the lines it added, for a reply that is written again (`_the_reply`)."""
+    the lines it added, for a reply that is written again (`_the_reply`).
+
+    WHAT THEY SAY OF A MATTER ALREADY RAISED GOES UNDER ITS NOTICE: the one the marker names, the
+    one the person named, or today's about the same card (`notice.notify`). WHAT DID NOT REACH THE
+    OPERATORS IS SAID AS THAT, and the role's own sentence that it did is not said over it."""
     notices = list(getattr(answer, "notices", None) or [])
     if not notices:
         return []
     from beeverforge.ops import notice
+    from beeverforge.product.known import without_what_is_with_the_operators
     from beeverforge.product.voice import operators_not_told
 
-    lines = []
+    lines, not_there = [], False
     for said in notices:
         # THE CARD IS READ AGAIN BEFORE ANYBODY IS TOLD: one merged since the role read it is not
         # reported as waiting for its merge
@@ -3058,15 +3210,46 @@ def _tell_the_operators(ex: Exchange, answer) -> list[str]:
             log.warning("BEEVERFORGE_OPERATOR_NOTICE_OVERTAKEN project=%s card=%s — not sent: %s",
                         getattr(ex.project, "name", "?"), card, past)
             lines.append(operators_not_told(state=past, language=ex.lang))
+            not_there = True
             continue
-        made = notice.notify(ex.project, seen=said.get("seen", ""), words=ex.text,
-                             card=card, conversation=ex.thread,
-                             by=notice.PRODUCT, language=ex.lang, state=now,
-                             rests_on=_what_it_rests_on(ex, card, said))
+        made = _under_the_notice_named(ex, said, card) or notice.notify(
+            ex.project, seen=notice.without_its_name(said.get("seen", "")), words=ex.text,
+            card=card, conversation=ex.thread, by=notice.PRODUCT, language=ex.lang, state=now,
+            rests_on=_what_it_rests_on(ex, card, said), who=ex.user)
+        not_there = not_there or made.added is False
         if made.said and made.said not in lines:
             lines.append(made.said)
+    if not_there:
+        answer.text = without_what_is_with_the_operators(answer.text or "")
     answer.text = "\n\n".join(x for x in (str(answer.text or "").strip(), *lines) if x)
     return lines
+
+
+def _under_the_notice_named(ex: Exchange, said: dict, card: str):
+    """What the reply tells the operators, put under the notice it names by its id — or under the
+    one the PERSON named, when the marker is about that notice's card or about none ("add it to
+    N-…, open no other"). None when neither names one that was raised: it is then raised as any
+    other."""
+    from beeverforge.ops import notice
+
+    theirs = notice.named(ex.text)
+    wanted = notice.named(f"{said.get('seen', '')} {said.get('card', '')}")
+    try:
+        for one in notice.raised(ex.project, *(wanted or theirs)) if wanted or theirs else ():
+            # ONE THEY HAVE ANSWERED, and that only the person mentions, takes nothing more: what is
+            # told now is raised as any other, or it would reach nobody
+            if not wanted and not one["open"]:
+                continue
+            about = canonical_ref(one.get("card") or "")
+            if wanted or (len(theirs) == 1 and (not card or not about
+                                                or canonical_ref(card) == about)):
+                return notice.under(
+                    ex.project, one["id"], words=notice.without_its_name(said.get("seen", "")),
+                    theirs=ex.text, who=ex.user, conversation=ex.thread, language=ex.lang)
+    except Exception as exc:  # noqa: BLE001 — it is raised as any other, and the log says why
+        log.warning("BEEVERFORGE_OPERATOR_NOTICE_UNREAD project=%s (%s) — the notice named could "
+                    "not be looked up", getattr(ex.project, "name", "?"), str(exc)[:160])
+    return None
 
 
 def _write_what_is_outside(ex: Exchange, answer) -> list[str]:
@@ -3327,6 +3510,20 @@ def _offer_the_answer(ex: Exchange, answer) -> Reply | str | None:
         if composed is None:
             return None
     except Exception:  # noqa: BLE001 — the person's own words are the answer, and it is said
+        waits = pending_for(ex.key, project=ex.project)
+        if waits is not None and waits.get("kind") == "tl_answer" and (
+                waits.get("thread") == ex.thread):
+            # AN ANSWER THAT WAITS FOR THEIR YES IS NEVER REPLACED BY A MESSAGE NOBODY COULD READ: a
+            # "thank you", while the model was away, became the answer the next yes sent. What
+            # waits is put in front of them again, as it is
+            log.warning("BEEVERFORGE_NEEDS_ACTION_ANSWER_KEPT project=%s thread=%s — the latest "
+                        "message could not be read; the answer that waits is offered again",
+                        getattr(ex.project, "name", "?"), ex.thread, exc_info=True)
+            before = (answer.text + "\n\n") if getattr(answer, "text", "") else ""
+            return offer(ex.project, ex.key, before + tl_answer_confirmation(
+                ref=ref, text=str(waits.get("shown") or waits.get("text") or ""),
+                files=[str(f.get("name") or "") for f in waits.get("attachments") or ()],
+                language=ex.lang))
         log.warning("[%s] could not compose the answer for the Tech Lead — the person's own "
                     "words are offered", getattr(ex.project, "name", "?"), exc_info=True)
         # NAMING NO QUESTION IS NOT "SETTLES NONE": with no `settles` the yes reads the
@@ -3690,10 +3887,11 @@ def resume_card(ex: Exchange, *, arrival_ts: str = "") -> Reply | str | None:
         # ASKED SINCE (K2): the role or the platform asked something else after the card's
         # question, and this message answers that — the card's question stays held
         return None
-    if held is None or is_no(ex.text, project=ex.project):
-        if held is not None:
-            # DECLINED ("não", "esquece"): closed as an answer closes it
-            cards.close_question(ex.key, project=ex.project)
+    if held is None:
+        return _a_question_that_ended(ex, arrival_ts=arrival_ts)
+    if is_no(ex.text, project=ex.project):
+        # DECLINED ("não", "esquece"): closed as an answer closes it
+        cards.close_question(ex.key, project=ex.project)
         return None
     compose = getattr(ex.module, "compose_card", None)
     if not callable(compose):
@@ -3713,6 +3911,71 @@ def resume_card(ex: Exchange, *, arrival_ts: str = "") -> Reply | str | None:
     cards.close_question(ex.key, project=ex.project)
     return _offer_card(ex, composed, request=held.request, kind=held.kind,
                        extra=dict(held.extra))
+
+
+def _what_agreeing_replaces(corpus, req, lang) -> str:
+    """The sentence naming the agreed requirements the text of `req` was to replace and could not,
+    when its writer might not take them out of force."""
+    from beeverforge.product.authoring import would_replace
+    from beeverforge.product.voice import accept_replaces
+
+    out = ""
+    for n in would_replace(getattr(req, "body", "")):
+        old = corpus.by_number(n) if corpus is not None else None
+        if old is not None and old.is_live and old.is_promise:
+            out += accept_replaces(old=n, title=old.title or old.slug, language=lang)
+    return out
+
+
+def _names_the_card(text: str) -> bool:
+    """Whether the words go on with the card or its question by name: the ones the platform teaches
+    ("retomar o cartão"), which always work. A bare "continua" is about it only right after."""
+    return bool(re.search(r"\b(cart\wo|pergunta|card|question)\b", text or "", re.I))
+
+
+def _talked_of_since(ex: Exchange, since: float, arrival_ts: str) -> bool:
+    """Whether the person said something in this conversation after `since` and before the message
+    being read. A conversation that cannot be read is one nothing was said in."""
+    from beeverforge.memory import transcript
+
+    try:
+        rows = transcript.rows_of(ex.project, ex.thread)
+    except Exception:  # noqa: BLE001 — the question is asked again, as it always was
+        log.info("could not read the conversation to see what was said since", exc_info=True)
+        return False
+    return any(str(r.get("role", "")) == "person" and since < (at := _epoch(str(r.get("ts", ""))))
+               and (not arrival_ts or at < _epoch(arrival_ts)) for r in rows)
+
+
+def _epoch(stamp: str) -> float:
+    from beeverforge.memory.transcript import _said_at
+
+    when = _said_at(stamp)
+    return when.timestamp() if when is not None else 0.0
+
+
+def _a_question_that_ended(ex: Exchange, *, arrival_ts: str = "") -> str | None:
+    """A card's question that waited its time with no answer: said once, after the answer to
+    whatever the person wrote, with the words that go on with it; and asked again, its draft as it
+    was, when they say them. The answer that came late used to start the card over, from nothing."""
+    from beeverforge.product import cards, last_asked
+    from beeverforge.product.voice import card_needs, card_question_ended
+
+    found = cards.ended_question(ex.key, project=ex.project)
+    if found is None:
+        return None
+    held, told = found
+    # A BARE "CONTINUE" IS ABOUT THE QUESTION ONLY WHEN NOTHING ELSE WAS TALKED OF SINCE IT ENDED;
+    # after other talk it is a word of that talk
+    if goes_on(ex.text) and (_names_the_card(ex.text) or not _talked_of_since(
+            ex, held.at + PROPOSAL_TTL_SECONDS, arrival_ts)):
+        cards.hold_again(ex.key, held, project=ex.project, conversation=ex.thread)
+        ex.asks = last_asked.CARD
+        return card_needs(ask=held.ask, language=ex.lang)
+    if not told and not ex.lapsed_note:
+        ex.lapsed_note = card_question_ended(title=held.draft.title, language=ex.lang)
+        cards.tell_ended(ex.key, project=ex.project)
+    return None
 
 
 def _judged(composed) -> dict:
@@ -3878,6 +4141,14 @@ def _told_briefly(draft) -> list[str]:
     return [str(c) for c in list(getattr(draft, "must_be_true", None) or [])[:2]]
 
 
+def _replaced_by(entry: dict, draft) -> list[int]:
+    """The requirements a yes to a staged draft puts out of force, as its question said them."""
+    read = entry.get("as_read")
+    if isinstance(read, dict):
+        return [] if read["revises"] else [int(number) for number, *_ in read["texts"]]
+    return [int(n) for n in getattr(draft, "supersedes", None) or []]
+
+
 def proposal_of(entry: dict, project=None) -> Proposal | None:
     """The requirement `entry` stages, whole — None when it stages no requirement draft."""
     draft = getattr(entry.get("answer"), "draft", None)
@@ -3888,7 +4159,7 @@ def proposal_of(entry: dict, project=None) -> Proposal | None:
                     questions=[str(q) for q in getattr(draft, "questions", None) or []],
                     record_language=recorded(project) if project is not None else "",
                     summary=_told_briefly(draft),
-                    supersedes=[int(n) for n in getattr(draft, "supersedes", None) or []],
+                    supersedes=_replaced_by(entry, draft),
                     affects=[str(a) for a in getattr(draft, "affects", None) or []],
                     relations=[Relation(number=c.requirement, kind=c.kind, text=c.explanation)
                                for c in getattr(draft, "conflicts", None) or []])
@@ -3940,6 +4211,11 @@ def offer_draft(project, *, request: str, user: str, thread: str, module,
         return None  # nothing to confirm; the conversation continues
 
     draft = answer.draft
+    # A DOCUMENT IT WAS NOT WRITTEN FROM WHOLE is said before what was written, by its name
+    from beeverforge.product.voice import documents_left_out
+
+    unused = documents_left_out(getattr(answer, "documents_left_out", None), language=lang)
+    unused = f"{unused}\n\n" if unused else ""
     # NOTHING IS PROPOSED WHILE ITS TEXT WAITS ON AN ANSWER (#670). Read off the drafter's field,
     # never off the role's prose: a draft that names what it cannot write without
     # (`RequirementDraft.ask_first`) stages nothing — what was on the table stays there — and the
@@ -3962,21 +4238,47 @@ def offer_draft(project, *, request: str, user: str, thread: str, module,
         # line counts only what it has not asked.
         unasked = _not_yet_asked(spoken, preamble)
         shown = unasked[:1] if len(unasked) == len(spoken) else []
-        return preamble + asked_first(
+        return preamble + unused + asked_first(
             questions=shown, more=len(unasked) - len(shown), language=lang)
     asking(thread, None)
+    touched = what_it_touches(module, draft, asked_by=asked_by or user, lang=lang)
     replaced = remember(thread, {"answer": answer, "asked_by": asked_by or user, "date": "",
                                  "source": source, "kind": "draft", "channel": channel,
-                                 "seq": seen,
-                                 "number": _next_number(module), **linked}, lang=lang,
+                                 "seq": seen, **touched, **linked}, lang=lang,
                         project=project, person=user)
+    replaced = unused + replaced
     # THE REASONING GOES ABOVE THE BUTTONS, IN THE SAME MESSAGE. Returned separately it was posted
     # separately — and after the block it justifies, so the person read "confirm this?" before the
     # argument for it. Worse, concatenating an already-posted proposal into an f-string produced a
     # plain `str`, the boundary could no longer tell it had been posted, and the whole proposal
     # went out TWICE. A sentinel that survives only until somebody interpolates it is not a
     # sentinel — which is why the preamble is an argument here and never glued on outside.
-    return offer(project, thread, preamble + replaced + _the_short_proposal(project, draft))
+    return offer(project, thread, preamble + replaced + shown_of(
+        project, {"answer": answer, **touched}))
+
+
+def what_it_touches(module, draft, *, asked_by: str, lang=None) -> dict:
+    """WHAT A YES TO `draft` DOES TO WHAT IS THERE, as the entry that stages it keeps it: said
+    before the yes (`touches`), and carried by it (`as_read`, `new_text.Does`), so that the write
+    does that or nothing. The requirement written anew under its own number, or the ones put out of
+    force, whose they are, and the cards written from the text of before. A module that does not
+    say (a double, an add-on's) is asked nothing."""
+    does = getattr(module, "what_a_yes_does", None)
+    if does is None:
+        return {"number": _next_number(module)}
+    from beeverforge.product import new_text
+
+    found = does(draft, asked_by=asked_by)
+    return {"as_read": found.read, "revises": found.number,
+            "touches": new_text.said(found, language=lang),
+            "number": found.number or _next_number(module)}
+
+
+def shown_of(project, entry: dict) -> str:
+    """What a person is shown of a staged draft: what its yes touches, then the draft in short."""
+    touches = str(entry.get("touches") or "")
+    return (f"{touches}\n\n" if touches else "") + _the_short_proposal(
+        project, entry["answer"].draft)
 
 
 def _the_short_proposal(project, draft) -> str:
@@ -4031,13 +4333,19 @@ def consult(project, question: str, *, context: str = "", module=None):
     The job's gather asks the role what an undescribed file does before work starts (ADR-0048).
     Nobody said it, so nothing is recorded in a conversation, nothing is settled and nothing is
     staged: this is the model's answer and only that. It lives here because `ProductModule.answer`
-    has one caller — this module — and a guard holds it to that (ADR-0051 D12)."""
+    has one caller — this module — and a guard holds it to that (ADR-0051 D12).
+
+    WHERE THE ROLE IS A SESSION, THE SESSION'S ROLE ANSWERS IT (ADR-0061), in a place of its own and
+    with nothing but what reads (`roles/asked_by_the_factory.py`)."""
     from beeverforge.product import streaming
     from beeverforge.product.module import ProductModule
+    from beeverforge.roles import asked_by_the_factory, session
 
     # THE FACTORY'S OWN QUESTION IS NOT A PERSON'S ANSWER: nothing of it is streamed or kept as
     # what somebody was shown, though a Stop still ends it
     with streaming.unheard():
+        if session.chosen(project):
+            return asked_by_the_factory.answer(project, question, context=context, module=module)
         return (module or ProductModule(project, via="api")).answer(question, context=context)
 
 
@@ -4353,9 +4661,11 @@ def _run_intent(project, intent: str, captures: dict, *, module, lang: str | Non
             return said(held)
 
         body = remember(thread, {"kind": "accept", "number": number, "channel": channel,
+                                 "as_read": text_digest(getattr(req, "body", "")),
                                  "asked_by": user or ""},
                         lang=lang, project=project, person=user)
         ask = accept_confirmation(number=number, title=req.title or req.slug, language=lang)
+        ask += _what_agreeing_replaces(_corpus, req, lang)
         # NAMED UNDER IT, as under every other act (#667): the one act that said nothing of whose
         # yes it waits for, where an admin's counts for the person who asked
         if not may_act(project, user):
@@ -4374,8 +4684,21 @@ def _run_intent(project, intent: str, captures: dict, *, module, lang: str | Non
             # already off the table — saying "confirm and I'll drop it" would stage a write that
             # changes nothing, and the person would believe they had decided something
             return said(engine_said("already_dropped", language=lang, number=number))
-        from beeverforge.product.voice import drop_confirmation
+        from beeverforge.product.voice import drop_confirmation, supersede_confirmation
 
+        if captures.get("in_favour_of"):
+            # ANOTHER THAT EXISTS TOOK ITS PLACE (#1308): marked so, never given up
+            entry, refused = module.prepare_supersede(number, int(captures["in_favour_of"]),
+                                                      language=lang)
+            if entry is None:
+                return undone(preamble, refused)
+            body = remember(thread, {"kind": "supersede", **entry, "channel": channel,
+                                     "asked_by": user or ""},
+                            lang=lang, project=project, person=user)
+            ask = supersede_confirmation(entry, language=lang)
+            if not may_act(project, user):
+                ask += admins_must_confirm(_admin_mentions(project), "decision", language=lang)
+            return offer(project, thread, body + asking + ask)
         was_a_promise = req.is_promise
         reason = (captures.get("reason") or "").strip()
         if len(reason) > DICTATED_LIMIT:
@@ -4383,6 +4706,7 @@ def _run_intent(project, intent: str, captures: dict, *, module, lang: str | Non
                                     limit=DICTATED_LIMIT))
         body = remember(thread, {"kind": "drop", "number": number, "channel": channel,
                                  "reason": reason,
+                                 "as_read": text_digest(getattr(req, "body", "")),
                                  "was_a_promise": was_a_promise,
                                  "asked_by": user or ""},
                         lang=lang, project=project, person=user)
@@ -5025,6 +5349,7 @@ def _queue_reply(project, module, name: str, thread: str, *, channel: str = "",
     the cards they named, and a named card that is waiting and not in the proposal is said, with
     how to put it there — a proposal without the one card somebody asked for was read and approved
     as if it held it."""
+    from beeverforge.product.module import may_act
     from beeverforge.product.voice import queue_proposal
 
     lang = getattr(project, "language", None)
@@ -5057,6 +5382,8 @@ def _queue_reply(project, module, name: str, thread: str, *, channel: str = "",
         replaced = remember(thread, {"kind": "queue", "channel": channel, "numbers": numbers},
                             lang=lang, project=project, person=user)
         preamble = _preamble_beside(preamble, numbers, project=project)
+        if not may_act(project, user):
+            text = only_who_may(_admin_mentions(project), language=lang) + "\n\n" + text
         # THE PREAMBLE GOES INSIDE, never around the return: an offered proposal interpolated
         # into an f-string turned into a plain `str`, and it went out twice. Same reason
         # `offer_draft` takes its preamble as an argument.
@@ -5196,7 +5523,7 @@ def _maybe_release(project, module, loop, verdict: str, user: str, agent: str, l
 
         _at_the_last_gate(project, loop, CardEvent.STAGE_REJECTED, user=user,
                           why=" ".join(str(said or "").split())[:280])
-        return head + engine_said("release_declined", language=lang)
+        return head + engine_said("release_declined", language=lang, card=ref_label(issue))
     if ambiguous:
         # NOTHING was released AND nothing was closed (module.settle_acceptance hands every release
         # back open — #24 item 2, #273): the question below is still pending, so the reply that
@@ -5247,7 +5574,7 @@ def _maybe_release(project, module, loop, verdict: str, user: str, agent: str, l
         return f"{head}{moved.answer}"
     if moved.refused:
         return f"{head}{moved.refused}"
-    return head + engine_said("releasing", language=lang)
+    return head + engine_said("releasing", language=lang, card=ref_label(issue))
 
 
 def _asked_for(module, issue: str, user: str) -> bool:

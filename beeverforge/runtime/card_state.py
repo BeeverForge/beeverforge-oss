@@ -56,8 +56,11 @@ CLOSED, UNKNOWN = "closed", "unknown"
 #: A CARD HELD FOR A PERSON'S ACCEPTANCE OF VERIFYING IT BY HAND (`readiness.MANUAL_UNACCEPTED`):
 #: not started, not refined, not ended — it waits for its requester or a product admin to accept.
 AWAITING_ACCEPTANCE = "awaiting_acceptance"
+#: A CARD WHOSE JOB ENDED BECAUSE NOBODY ANSWERED (ADR-0065, `runtime/unanswered.py`): it waits with
+#: the people, its work kept. Never stranded: only a person's act moves it.
+LEFT = "left_unanswered"
 KINDS = (RUNNING, PARKED, MERGED, AWAITING_REFINEMENT, ENDED, ASKED, NOT_STARTED, UNREADABLE,
-         CLOSED, UNKNOWN, AWAITING_ACCEPTANCE)
+         CLOSED, UNKNOWN, AWAITING_ACCEPTANCE, LEFT)
 
 #: The log line of a state that could not be read.
 UNREAD = "BEEVERFORGE_CARD_STATE_UNREAD"
@@ -103,11 +106,20 @@ class CardState:
 
     @property
     def stranded(self) -> bool:
-        """A card a needs-action column holds with nothing behind it — no job, no question waiting,
-        no delivery to come: it belongs in the backlog."""
-        from beeverforge.adapters.board.columns import WAITING_ON_A_PERSON_KEYS
+        """A card a needs-action column, or a column a job works in, holds with nothing behind it —
+        no job, no question waiting, no delivery to come: it belongs in the backlog.
 
-        return (self.stage in WAITING_ON_A_PERSON_KEYS
+        A WORK COLUMN IS STRANDED ON THE ENGINE'S WORD ONLY (seen on a deployment: a job was
+        stopped, its card stayed In progress, and every door refused it for a different false
+        reason while only a drag freed the lane). `kind` is NOT_STARTED, ENDED or
+        AWAITING_REFINEMENT only after `of` asked the engine and found no job on the card — a job
+        running or parked is RUNNING or PARKED, an engine that could not be asked is UNREADABLE, a
+        merged change whose delivery is to come is MERGED and an open pull request with no job is
+        UNKNOWN: none of them is stranded, so a card being built is never taken from under its
+        job."""
+        from beeverforge.adapters.board.columns import WAITING_ON_A_PERSON_KEYS, WORK_KEYS
+
+        return (self.stage in (*WAITING_ON_A_PERSON_KEYS, *WORK_KEYS)
                 and self.kind in (NOT_STARTED, ENDED, AWAITING_REFINEMENT))
 
     def facts(self) -> dict:
@@ -146,17 +158,17 @@ running_jobs: Callable[[], list[dict] | None] = _engine_rows
 
 
 def _forge_pull_request(project, ref: str) -> tuple[str, str] | None:
-    """`(status, url)` of the pull request the card's own branch opened — `status` "merged",
-    "open" or "closed", `("", "")` when none was ever opened — or None when the forge could not be
-    asked. NEVER RAISES."""
+    """`(status, url)` of the pull request the card's own branch opened, in the repository its
+    change is in — `status` "merged", "open" or "closed", `("", "")` when none was ever opened — or
+    None when the forge could not be asked. NEVER RAISES."""
     from beeverforge.adapters.forge.registry import build_forge
     from beeverforge.credentials import deployment_forge_token, forge_token_for
-    from beeverforge.namespace import job_branch
+    from beeverforge.runtime.job_branch import pull_request_of
 
     try:
         forge = build_forge(project, token=forge_token_for(project)
                             or deployment_forge_token(project))
-        url = forge.pr_for_head(job_branch(ref))
+        url, _ = pull_request_of(project, ref, forge)
         if url is None:
             return None
         if not url:
@@ -313,13 +325,18 @@ _WAITS = {"decision": ("a decision", "resume with one of its options"),
           "approval": ("a production approval", "approve or reject"),
           "rate_limit": ("the provider's rate limit", "resume"),
           "wedged": ("nothing that can advance it", "stop"),
+          "tech_lead": ("the Tech Lead, who is working on it", "nobody: a person is told if the "
+                        "Tech Lead cannot settle it"),
           "person": ("a person", "resume or skip")}
 
 
 def _waiting_on(row: dict) -> tuple[str, str]:
     """What a parked job waits on and the verb that answers it (`ladder.need_kind`)."""
     from beeverforge.floor.ladder import need_kind
+    from beeverforge.runtime.temporal.vocabulary import the_lead_has_it
 
+    if the_lead_has_it(row.get("action")):
+        return _WAITS["tech_lead"]
     return _WAITS.get(need_kind(row), _WAITS["person"])
 
 
@@ -330,7 +347,8 @@ _WAITS_SAID = {
     "pt-BR": {"decision": "uma decisão", "merge": "um merge",
               "approval": "uma aprovação para produção",
               "rate_limit": "o limite de uso do provedor",
-              "wedged": "nada que o faça avançar", "person": "uma pessoa"},
+              "wedged": "nada que o faça avançar",
+              "tech_lead": "o Tech Lead, que está cuidando disso", "person": "uma pessoa"},
 }
 
 
@@ -352,7 +370,7 @@ def _from_the_record(project, ref: str, *, tracker=None,
     to the card as it reads now and to what people said on it since (`endings.awaiting_of`, the
     one reading the start door and the board ask), never the record's marker alone."""
     from beeverforge.lifecycle import reading
-    from beeverforge.runtime import endings
+    from beeverforge.runtime import endings, unanswered
 
     history = endings.history_of(project, ref)
     if history is None:
@@ -364,6 +382,8 @@ def _from_the_record(project, ref: str, *, tracker=None,
     if (move is not None and str(move.after or "") in _DELIVERY_TO_COME) \
             or reading.merged_and_not_delivered(history):
         return MERGED, None, why
+    if left := unanswered.left(history):
+        return LEFT, None, str(left.get("why") or "") or why
     found = endings.awaiting_of(project, ref, history, thread=thread, tracker=tracker)
     if found is not None:
         return AWAITING_REFINEMENT, found, found.reason or why
@@ -460,6 +480,11 @@ def of(project, ref: str, *, board=None, rows: list[dict] | None = None,
         [job] = read_now(project, [job])
         if job.get("state") == "merged":
             return _merged_and_finishing(card, where, stage)
+        if job.get("unread"):
+            log.warning("%s %s#%s — its job did not answer, so whether it works or waits for a "
+                        "person is not known", UNREAD, name, card)
+            return CardState(ref=card, kind=UNREADABLE, column=where, stage=stage,
+                             why="its job did not answer")
         if _parked(job):
             from beeverforge.product.briefing import held_at
 
@@ -498,6 +523,37 @@ def of(project, ref: str, *, board=None, rows: list[dict] | None = None,
     return CardState(ref=card, kind=kind, column=where, stage=stage, ending=ending, why=why)
 
 
+def stranded_among(project, cards: list[tuple[str, str, str]], *, tracker=None) -> set[str]:
+    """The refs among `cards` — `(ref, column, stage key)` — that a work column holds with no job
+    behind them (`CardState.stranded`), canonical. ONE READ OF THE ENGINE for them all, and only
+    for cards in a work column. An engine that could not be asked, or a card that could not be read,
+    is never "stranded": the set is then smaller, never a guess. NEVER RAISES."""
+    from beeverforge.adapters.board.columns import WORK_KEYS
+    from beeverforge.contracts.refs import canonical_ref
+
+    work = [(ref, column, key) for ref, column, key in cards if key in WORK_KEYS]
+    if not work:
+        return set()
+    try:
+        rows = running_jobs()
+    except Exception as exc:  # noqa: BLE001 — said by name; nothing is stranded on a guess
+        log.warning("%s the engine could not be asked which work cards have no job (%s)", UNREAD,
+                    str(exc)[:160])
+        return set()
+    if rows is None:
+        log.warning("%s the engine could not be asked which work cards have no job", UNREAD)
+        return set()
+    found: set[str] = set()
+    for ref, column, key in work:
+        try:
+            if of(project, ref, rows=rows, column=(column, key), tracker=tracker).stranded:
+                found.add(canonical_ref(ref))
+        except Exception as exc:  # noqa: BLE001 — one card that could not be read is not stranded
+            log.warning("%s %s#%s could not be read for a missing job (%s)", UNREAD,
+                        getattr(project, "name", "?"), ref, str(exc)[:160])
+    return found
+
+
 def _waits_for_acceptance(project, ref: str, tracker=None) -> bool:
     """Whether the card is held for a person's acceptance of verifying it by hand — read from the
     card as it stands (`readiness.awaits_acceptance`), so an answer written on it, or a record that
@@ -532,6 +588,8 @@ _SAID = {
                               "the product owner"),
         ENDED: "{card} has no job: it is not started (its last run ended without delivering)",
         ASKED: "{card} has no job: it waits for the answer to the question asked on it",
+        LEFT: ("{card} has no job: its last one ended because nobody answered what it stopped on; "
+               "its work is kept, and an answer starts it again"),
         AWAITING_ACCEPTANCE: ("{card} has no job: it is not started, and it waits for a person to "
                               "accept verifying it by hand"),
         NOT_STARTED: "{card} has no job: it is not started",
@@ -549,6 +607,8 @@ _SAID = {
                 "sem entregar)"),
         ASKED: ("o {card} não tem trabalho em andamento: espera a resposta à pergunta feita "
                 "nele"),
+        LEFT: ("o {card} não tem trabalho em andamento: o último terminou porque ninguém respondeu "
+               "ao que o parou; o que foi feito está guardado, e uma resposta o retoma"),
         AWAITING_ACCEPTANCE: ("o {card} não tem trabalho em andamento: não começou, e espera uma "
                               "pessoa aceitar verificá-lo à mão"),
         NOT_STARTED: "o {card} não tem trabalho em andamento: não começou",
@@ -580,6 +640,13 @@ _SETTLED = {
     "pt-BR": ("Nenhum trabalho estava por trás deste cartão em {column}: ele não começou, então "
               "voltou para o Backlog{refine}. {why}"),
 }
+#: …and of one whose job ended with no answer, moved because a person acts on it now
+_SETTLED_LEFT = {
+    "en": ("The job on this card had ended with no answer. Somebody acts on it now, so it is in "
+           "the Backlog; what was done is kept for its next job. {why}"),
+    "pt-BR": ("O trabalho neste cartão tinha terminado sem resposta. Alguém mexe nele agora, então "
+              "ele está no Backlog; o que foi feito está guardado para o próximo trabalho. {why}"),
+}
 _SETTLED_REFINE = {"en": ", awaiting refinement with the product owner",
                    "pt-BR": ", aguardando refinamento com o product owner"}
 #: What the column is called when the board did not say: the platform's words for the stage.
@@ -593,6 +660,9 @@ def settled_note(state: CardState, *, language: str | None = None) -> str:
     from beeverforge.product.voice import _pick
 
     why = " ".join(str(state.why or "").split())[:300]
+    if state.kind == LEFT:
+        return " ".join(_pick(_SETTLED_LEFT, language).format(
+            why=_pick(_SETTLED_WHY, language).format(why=why) if why else "").split())
     return " ".join(_pick(_SETTLED, language).format(
         column=state.column or _pick(_A_PARK, language),
         refine=_pick(_SETTLED_REFINE, language) if state.kind == AWAITING_REFINEMENT else "",
@@ -602,11 +672,12 @@ def settled_note(state: CardState, *, language: str | None = None) -> str:
 def settle(project, state: CardState, *, by: str = "the platform", tracker=None,
            board=None) -> str:
     """Move a STRANDED card — a needs-action column holding it with nothing behind it — to its real
-    state, the backlog, through its door (`reordered`), with ONE comment that says why. Returns the
+    state, the backlog, through its door (`reordered`), with ONE comment that says why; and a card
+    whose job ended with no answer (`LEFT`), which only a person's act brings here. Returns the
     column it is in now, or `""` when nothing moved: it was not stranded, or the door refused or
     failed, which is said in the log by name. IDEMPOTENT: a settled card is in the backlog, and is
     not stranded any more."""
-    if not state.stranded:
+    if not (state.stranded or state.kind == LEFT):
         return ""
     from beeverforge.lifecycle import CardEvent, transition
 

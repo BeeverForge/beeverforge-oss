@@ -23,7 +23,8 @@ log = logging.getLogger("beeverforge.factory")
 #: its credential scrub, and both are real. `guidelines`: the container mounts that directory
 #: read-only and the worktree already has it — the box is the host — so neither ignores it, and a
 #: warning naming it would send an operator to fix what works (#318, review of #328).
-_EVERY_BOX_HONOURS = frozenset({"extra_env", "guidelines"})
+#: `setup_credential`: each box hands it to `setup:` and looks for it afterwards (#570).
+_EVERY_BOX_HONOURS = frozenset({"extra_env", "guidelines", "setup_credential"})
 
 
 def _warn_if_a_pause_will_cost_a_second_pass(project, sandbox: str) -> None:
@@ -174,6 +175,11 @@ def resolve_repo_path(project, *, token: str | None = None, cache_key: str | Non
     # branch's checkout with it, which is the same hole from the other side.
     checkout = RepoCache().sync(cache_key or project.name, _authenticated(project, raw, token),
                                 ref or load_manifest_base_branch(project, default=""))
+    if (checkout is None and not ref and cache_key not in (None, "", project.name)
+            and load_manifest_base_branch(project, default="")):
+        # THE BASE THE REGISTRY NAMES IS THE PROJECT'S OWN REPOSITORY'S (C-18): another one of the
+        # product may have no branch of that name, and is then read where it points
+        checkout = RepoCache().sync(cache_key, _authenticated(project, raw, token), "")
     if checkout is None:
         raise RuntimeError(
             f"project {project.name!r} is registered as {raw!r} and it could not be fetched. "
@@ -416,7 +422,8 @@ def resolve_box_image(project=None, *, explicit: str | None = None,
 
     NEVER CALL THIS FROM A WORKFLOW BODY. It reads the environment, so it would replay differently
     on a worker started with different configuration — the rule `adapters/sandbox/registry.py`
-    states. Resolve at launch, stamp the answer into the job input.
+    states. Resolve at launch, stamp the answer into the job input, and ask again in the activity
+    of a pass that starts after the job waited (#694, `activities._image_of_the_pass`).
     """
     import os
 
@@ -543,6 +550,18 @@ def box_knobs(project) -> dict:
 
     if (pull := pull_credential_of(declared)) is not None:
         knobs["pull_credential"] = pull
+    # WHO READS THE PROJECT'S PACKAGE FEEDS: an identity named in the registry, minted by the worker
+    # and handed as a value to the commands the framework runs (`credential/package_feeds.py`).
+    if (named := getattr(declared, "feeds", None)) is not None:
+        from beeverforge.adapters.credential.package_feeds import PackageFeeds, forge_identities
+
+        knobs["feeds"] = PackageFeeds(named, forge_identities(project))
+    # WHAT `setup:` ALONE IS HANDED (#570): the variable and who mints it, refused by name here
+    # when this deployment's forge does not run as the machine's identity.
+    from beeverforge.credentials import setup_credential_of
+
+    if (lent := setup_credential_of(project)) is not None:
+        knobs["setup_credential"] = lent
     # The harness toolbox (ADR-0037 D2) is a DEPLOYMENT fact, not a project one: it is the same
     # volume for every project on this worker, and a client has no business naming it. Absent →
     # the box mounts nothing and the harness has to be in the image, which is the pre-D2 world and
@@ -709,7 +728,8 @@ def drain_queued_effects(project, *, tracker_for, clock=None) -> int:
 
 
 def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool, events=None,
-                 repo_key: str | None = None, change: int = 0):
+                 repo_key: str | None = None, change: int = 0, branch_id: str = "",
+                 branch_prefix: str = "", stop=None, merge_watch: bool = True):
     """Assemble a JobRunner for one ticket: tracker + forge + agent + sandbox +
     reviewer + manifest + bot identity, credentials from env. `events` overrides the
     default journal (e.g. a Tee that also streams to stdout in a Fargate task).
@@ -720,10 +740,21 @@ def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool,
     single-repo project has always used, so nothing moves for them.
 
     `change` is which change of the card the runner builds (#448 slice 4, `JobRunner.change`) —
-    the branch's name follows it, so every runner of one job must be handed the same number."""
+    the branch's name follows it, so every runner of one job must be handed the same number.
+
+    `branch_id` is what names the branch when the card's ref alone does not
+    (`card_repo.branch_id_of_a_job`, asked of the PROJECT: `project` here is the card's view, whose
+    own repository is the card's). The same rule: every runner of one job is handed the same.
+
+    `branch_prefix` is the other half of that name (#742, `JobParams.branch_prefix`), for the same
+    reason the job's own and not read from the environment here; "" is the product's.
+
+    `stop` is the job's `Stop`, which the runner and its box are told of (`JobRunner.hears`): the
+    box then ends what each pass leaves running (#455). A driver that hands one ends the work when
+    it is itself ended, because a stoppable box's commands leave the driver's process group."""
     from beeverforge.adapters.agent import build_executor, build_reviewer
     from beeverforge.adapters.forge.registry import build_forge
-    from beeverforge.adapters.sandbox.registry import build_sandbox
+    from beeverforge.adapters.sandbox.registry import build_sandbox, installed_box_traits
     from beeverforge.adapters.tracker.registry import build_tracker
     from beeverforge.credentials import (
         axis_answer_for,
@@ -774,9 +805,13 @@ def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool,
     # 2026-08-24). Each axis now asks the credential registry for ITS vendor's provider, which
     # is the App minter for the reference vendor and None for a vendor that declares none.
     # THE JOB'S WRITES SURVIVE THE FORGE'S RATE LIMIT (#699): queued and applied after its reset
-    return JobRunner(
+    runner = JobRunner(
         project=project,  # ADR-0027: the gate needs to know whose board this is
         change=change,  # #448 slice 4: which change of the card — it names the branch
+        branch_id=branch_id,
+        branch_prefix=branch_prefix,  # #742: the prefix this job was started under
+        # what the journal says the pass runs in: nothing, for a box that runs no image (#694)
+        box_image=image if installed_box_traits(sandbox).honours_image else "",
         # the REGISTRY decides which provider — the factory composes a runner, it does not pick
         # a vendor (a client on Jira changes one registry value and nothing here)
         tracker=deferring_tracker(
@@ -814,11 +849,20 @@ def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool,
         # to a NullNotifier and was dropped, silently, unless a global Telegram happened to be set.
         # The instruction was written down and not followed, in the file that wrote it.
         notifier=notifier_for_project(project),
+        merge_watch=merge_watch,
     )
+    if stop is not None:
+        runner.hears(stop)
+    return runner
 
 
-def build_promotion_runner(project, issue: str):
-    """Assemble a PromotionRunner (post-merge: staging observe → prod release)."""
+def build_promotion_runner(project, issue: str, *, repo_key: str | None = None):
+    """Assemble a PromotionRunner (post-merge: staging observe → prod release).
+
+    `repo_key` NAMES WHICH OF THE PROJECT'S REPOSITORIES the promotion reads the manifest of (C-18),
+    as `build_runner`'s does. Inside a remote box the repository is the box's own clone and the key
+    is never needed; on THIS worker (#1438) a card of a foreign repository would otherwise be
+    fetched under the project's own key, replacing the default repository's checkout."""
     from beeverforge.adapters.environment.registry import build_observer
     from beeverforge.adapters.forge.registry import build_forge
     from beeverforge.adapters.tracker.registry import build_tracker
@@ -846,7 +890,7 @@ def build_promotion_runner(project, issue: str):
     forge_found = axis_answer_for(project, "forge")
     tracker_found = axis_answer_for(project, "tracker")
     forge_tok, tracker_tok = forge_found.value, tracker_found.value
-    repo_path = resolve_repo_path(project, token=forge_tok or app_tok)
+    repo_path = resolve_repo_path(project, token=forge_tok or app_tok, cache_key=repo_key)
     forge_provider = (stored_token_provider(project, "forge", forge_found)
                       if forge_tok
                       else deployment_forge_provider(project))

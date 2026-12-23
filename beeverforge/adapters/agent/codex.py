@@ -66,6 +66,7 @@ from beeverforge.adapters.agent.base import (
     REPAIR_INSTRUCTION,
     AgentContext,
     PromptTooLarge,
+    failures_shown,
     prompt_too_large_result,
     prose_only,
     stage_prompt,
@@ -73,7 +74,7 @@ from beeverforge.adapters.agent.base import (
     wall_result,
 )
 from beeverforge.adapters.agent.roles import role_prompt
-from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
+from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace, run_the_pass
 from beeverforge.adapters.sandbox.timeouts import AGENT_TIMEOUT, timed_out
 from beeverforge.contracts import AgentRunResult
 
@@ -175,7 +176,7 @@ class CodexAdapter:
         `_executor_prompt` — the role identity leads when available, then the repair instruction
         (always present — it says what THIS pass is, which the role prompt does not), then the
         failures and the ticket."""
-        role = role_prompt("executor")
+        role = role_prompt(context.pass_role)
         lead = f"{role}\n\n" if role else ""
         # WHAT THIS PASS IS, IN THE CALLER'S WORDS (`instruction`): the orchestrator knows
         # whether it holds a gate's output or a person's comment, and this row does not —
@@ -186,7 +187,7 @@ class CodexAdapter:
         # says how to read a stranger's text (review of #108).
         prompt = (
             lead + f"{instruction or REPAIR_INSTRUCTION}\n\n"
-            + ticket_brief(context, failures=failure_log[:12000])
+            + ticket_brief(context, failures=failures_shown(failure_log))
         )
         return self._run(sandbox, workspace, prompt, "repair", model=self.model,
                          project=context.ticket.repo)
@@ -292,7 +293,7 @@ class CodexAdapter:
         command = self._cli(prompt, harness=sandbox.harness_path("codex"),
                             model=model, sandbox_mode=sandbox_mode,
                             resume_session=resume_session, prompt_path=prompt_path)
-        code, out = sandbox.run(workspace=workspace, command=command, timeout=_TIMEOUT)
+        code, out = run_the_pass(sandbox, workspace=workspace, command=command, timeout=_TIMEOUT)
         if timed_out(code, out):
             # Codex has NO turn cap, so this wall is its only effort bound — see the module
             # docstring. Reported as an impediment with the cause named, never a bare failure.
