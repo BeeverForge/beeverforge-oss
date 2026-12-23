@@ -10,6 +10,7 @@ row and the REAL local board and card record. Only the box and the forge are fak
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -204,10 +205,11 @@ async def test_a_skip_given_once_the_pull_request_was_seen_closed_leaves_none_op
     monkeypatch.setattr(job, "_settle", settle)
     monkeypatch.setattr(wf.workflow, "patched", lambda _id: True)
     monkeypatch.setattr(wf.workflow, "info", lambda: SimpleNamespace(run_id="run-1"))
+    monkeypatch.setattr(wf.workflow, "now", lambda: datetime(2026, 1, 1, tzinfo=UTC))
     park = RunResult(ticket_id="1", state=JobState.ON_HOLD, pr_url=PR)
 
-    await job._skip(JobParams(project=ROOM, issue="1", promote=False), park, HELD,
-                    by_a_person=True)
+    job._params = JobParams(project=ROOM, issue="1", promote=False)
+    await job._skip(job._params, park, HELD, by_a_person=True)
 
     [said] = settled
     assert said["state"] == JobState.SKIPPED and said["open_pr"] == "", said

@@ -20,7 +20,6 @@ from beeverforge.actions import Actor
 from beeverforge.contracts.product import ProductConfig
 from beeverforge.contracts.project import Project, ProviderRef
 from beeverforge.registry import ProjectRegistry
-from tests.product_shapes import product_shape as product_shape  # noqa: F401 — the fixture
 
 ROOM = "acme"
 ANA = "ana-requester-77"
@@ -57,6 +56,20 @@ def _act(name: str, by: Actor | None = None, **params):
 def _ana(**changes) -> Actor:
     base = {"id": ANA, "display": "Ana", "via": "panel", "admin": True, "conversation": ANAS}
     return Actor(**{**base, **changes})
+
+
+def _pen(project, tmp_path):
+    """The product role's real pen, over the project's own tracker and board."""
+    from beeverforge.product.config import ProductLink
+    from beeverforge.product.corpus import Corpus
+    from beeverforge.product.loader import ProductContext
+    from beeverforge.product.module import ProductModule
+
+    ctx = ProductContext(link=ProductLink(active=True, docs_repo="acme/acme-docs", kind="ok",
+                                          reason="fine"),
+                         corpus=Corpus(), docs_path=str(tmp_path), docs_commit="abc123",
+                         requirements_dir="requirements")
+    return ProductModule(project, context=ctx, agent=object())
 
 
 def _record(project, ref: str):
@@ -97,8 +110,6 @@ def test_opening_a_card_as_a_person_records_who_asked_where_and_when(project):
 
 
 def test_a_card_the_product_role_opens_for_a_person_records_its_request(project, tmp_path):
-    from tests.test_a_plain_card_reaches_the_person_who_asked import _pen
-
     result = _pen(project, tmp_path).file_ticket(
         title="Export the monthly report", described="the monthly report", reported_by=ANA,
         conversation=ANAS, requester=ANA)
@@ -110,8 +121,6 @@ def test_a_card_the_product_role_opens_for_a_person_records_its_request(project,
 
 
 def test_a_defect_the_product_role_files_for_a_person_records_its_request(project, tmp_path):
-    from tests.test_a_plain_card_reaches_the_person_who_asked import _pen
-
     result = _pen(project, tmp_path).file_defect(
         restated="the export writes an empty file", reported_by=ANA, violates=None,
         conversation=ANAS, requester=ANA)
@@ -122,19 +131,17 @@ def test_a_defect_the_product_role_files_for_a_person_records_its_request(projec
     assert out.data["conversation"] == ANAS
 
 
-def test_a_card_of_a_requirements_breakdown_records_who_asked(product_shape, monkeypatch):
+def test_a_card_of_a_requirements_breakdown_records_who_asked(project, tmp_path):
     from beeverforge.product.corpus import Requirement
     from beeverforge.product.module import _Filing
     from beeverforge.product.role import IssueDraft
-    from tests.test_a_front_runs_only_in_its_repository import _OnePlace, _owner_module
 
-    tracker = _OnePlace()
-    mod = _owner_module(product_shape, tracker, monkeypatch)
+    mod = _pen(project, tmp_path)
     requirement = Requirement(number=4, slug="filtro", path="0004-filtro.md", title="Filtro",
                               status="accepted", asked_by=ANA)
     draft = IssueDraft(title="the filter", objective="filter the list", cites=4)
 
-    result = mod._file_one(draft, requirement, tracker, None,
+    result = mod._file_one(draft, requirement, mod._tracker(), mod._board(),
                            filing=_Filing(by=ANA, requester=ANA, conversation=ANAS))
 
     assert result is not None and result.ok, result
@@ -151,19 +158,17 @@ def test_a_card_of_a_requirements_breakdown_records_who_asked(product_shape, mon
     ("", "", "carla-actor", "carla-actor"),
 ])
 def test_a_breakdown_card_prefers_the_requirements_requester_then_the_staged_one_then_the_actor(
-        product_shape, monkeypatch, asked_by, staged, actor, expected):
+        project, tmp_path, asked_by, staged, actor, expected):
     from beeverforge.product.corpus import Requirement
     from beeverforge.product.module import _Filing
     from beeverforge.product.role import IssueDraft
-    from tests.test_a_front_runs_only_in_its_repository import _OnePlace, _owner_module
 
-    tracker = _OnePlace()
-    mod = _owner_module(product_shape, tracker, monkeypatch)
+    mod = _pen(project, tmp_path)
     requirement = Requirement(number=4, slug="filtro", path="0004-filtro.md", title="Filtro",
                               status="accepted", asked_by=asked_by)
     draft = IssueDraft(title="the filter", objective="filter the list", cites=4)
 
-    result = mod._file_one(draft, requirement, tracker, None,
+    result = mod._file_one(draft, requirement, mod._tracker(), mod._board(),
                            filing=_Filing(by=actor, requester=staged, conversation=ANAS))
 
     assert result is not None and result.ok, result
@@ -177,8 +182,6 @@ def test_a_breakdown_card_prefers_the_requirements_requester_then_the_staged_one
 
 def test_editing_the_cards_front_matter_and_body_leaves_the_record_as_it_was(project, tmp_path):
     from beeverforge.adapters.tracker.registry import build_tracker
-    from tests.test_a_plain_card_reaches_the_person_who_asked import _pen
-
     opened = _pen(project, tmp_path).file_ticket(
         title="Export the monthly report", described="the monthly report", reported_by=ANA,
         conversation=ANAS, requester=ANA)
@@ -274,3 +277,47 @@ def test_the_typed_route_says_when_a_card_has_no_record(project, monkeypatch):
     body = got.json()
     assert body["recorded"] is False and body["requester"] is None
     assert "detail" not in body or not body["detail"]
+
+
+def test_the_parts_of_a_split_card_keep_who_asked_for_it(project, monkeypatch):
+    from beeverforge import requester_record
+    from beeverforge.adapters.tracker.registry import build_tracker
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.io import SplitInput
+
+    ref = str(build_tracker(project).create_ticket(title="the list", body=BODY)).lstrip("#")
+    assert requester_record.record_opened(project, ref, requester=ANA, conversation=ANAS)
+    monkeypatch.setattr(acts, "_pf_emit", lambda *a, **kw: None)
+    children = [{"title": f"part {n}", "objective": "o", "acceptance_criteria": ["c"]}
+                for n in (1, 2)]
+
+    acts._do_split(SplitInput(project=project.name, issue=ref, children=children,
+                              reasons="too large"))
+
+    refs = [str(int(ref) + 1), str(int(ref) + 2)]
+    found = [requester_record.read(project, r) for r in refs]
+    assert [f and (f.requester, f.conversation) for f in found] == [(ANA, ANAS)] * 2, found
+
+
+def test_a_card_the_tech_lead_writes_for_a_person_records_the_person(project, tmp_path):
+    from beeverforge.product.role import IssueDraft
+    from beeverforge.roles import product_tools
+    module = _pen(project, tmp_path)
+    draft = IssueDraft(title="Export the monthly report", objective="the monthly report",
+                       acceptance_criteria=["it exports"])
+
+    filed = product_tools.file_cards(project, module, [(draft, "")],
+                                     product_tools._NoRequirement(), by="techlead",
+                                     requester=ANA, conversation=ANAS)
+
+    [card] = filed.cards
+    assert card.ok, card
+    assert _record(project, card.on).data["requester"] == ANA
+
+
+def test_the_typed_route_declares_the_statuses_it_refuses_with():
+    from beeverforge.api.app import app
+
+    route = app.openapi()["paths"]["/api/v1/card/{project}/{issue}/requester"]["get"]
+
+    assert {"404", "503"} <= set(route["responses"])

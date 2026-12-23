@@ -26,9 +26,6 @@ from dataclasses import dataclass
 
 log = logging.getLogger("beeverforge.product.from_chat")
 
-#: How much of one document's text travels with the breakdown; the whole file is in the product.
-TEXT_CHARS = 12000
-
 #: How long the document reader may take on a file filed just now, in seconds.
 INGEST_SECONDS = 90
 
@@ -43,12 +40,16 @@ class FiledDocument:
     name: str
     #: the path in the context repository (`from-chat/…`); "" when it could not be filed
     path: str
-    #: what the file says, bounded (`TEXT_CHARS`); "" when it could not be read
+    #: what the file says, whole; "" when it could not be read
     text: str = ""
     #: why it was not filed, in one plain sentence — "" when it was
     why: str = ""
     #: it was already the product's before this
     already: bool = False
+    #: why its text could not be read — "" when it was
+    unread: str = ""
+    #: how many characters of it whoever read it never got
+    left_out: int = 0
 
 
 @dataclass(frozen=True)
@@ -67,25 +68,26 @@ class Filing:
 _MARKS = "\"'`\u201c\u201d\u2018\u2019"
 
 
+def _names(text: str, name: str) -> bool:
+    """Whether `text` names the file `name`: by the whole file name, as a word of its own, or by its
+    stem when the text MARKS it as a name ("notes", `notes`): a bare word of the sentence ("no notes
+    yet") is a word, and a file was attached to a requirement on it. Whatever the case."""
+    stem = name.rsplit(".", 1)[0]
+    whole = rf"(?<![\w.-]){re.escape(name)}(?![\w-])"
+    marked = rf"[{_MARKS}]{re.escape(stem)}[{_MARKS}]"
+    return bool(re.search(whole, text, re.IGNORECASE) or (
+        len(stem) >= 4 and stem != name and re.search(marked, text, re.IGNORECASE)))
+
+
 def cited(key: str, conversation: str, text: str) -> list[dict]:
-    """The files sent in `conversation` that `text` names — `{id, name, type, size, filed}` rows of
-    `attachments.listed_in`, newest first. Named by the whole file name, as a word of its own, or by
-    its stem when the draft MARKS it as a name ("notes", `notes`): a bare word of the sentence ("no
-    notes yet") is a word, and a file was attached to a requirement on it. Whatever the case."""
+    """The files sent in `conversation` that `text` names (`_names`) — `{id, name, type, size,
+    filed}` rows of `attachments.listed_in`, newest first."""
     from beeverforge.product import attachments
 
     if not (text or "").strip():
         return []
-    found = []
-    for item in attachments.listed_in(key, conversation):
-        name = str(item["name"])
-        stem = name.rsplit(".", 1)[0]
-        whole = rf"(?<![\w.-]){re.escape(name)}(?![\w-])"
-        marked = rf"[{_MARKS}]{re.escape(stem)}[{_MARKS}]"
-        if re.search(whole, text, re.IGNORECASE) or (
-                len(stem) >= 4 and stem != name and re.search(marked, text, re.IGNORECASE)):
-            found.append(item)
-    return found
+    return [item for item in attachments.listed_in(key, conversation)
+            if _names(text, str(item["name"]))]
 
 
 def file_attachment(module, project, *, key: str, conversation: str, found, data: bytes,
@@ -130,26 +132,28 @@ def file_attachment(module, project, *, key: str, conversation: str, found, data
     return Filing(ok=True, path=written.ref, read=read)
 
 
-def text_of(project, found, data: bytes) -> str:
-    """What the attachment says, bounded — "" when it cannot be read, and said in the log (a
-    document the breakdown is handed without its text is a card that cannot quote it)."""
+def text_of(project, found, data: bytes) -> tuple[str, str]:
+    """`(what the attachment says, "")`, the whole of it — or `("", why it could not be read)`,
+    which the log says too: a breakdown handed no text of a document writes cards that cannot quote
+    it. HOW MUCH OF IT ONE CALL IS HANDED is decided where it is read (`documents/given.py`)."""
     from pathlib import PurePosixPath
 
     suffix = PurePosixPath(found.name).suffix.lower()
+    why = "the platform could not open it"
     try:
         if suffix in _PLAIN:
-            return data.decode("utf-8", errors="replace").strip()[:TEXT_CHARS]
+            return data.decode("utf-8", errors="replace").strip(), ""
         from beeverforge.product import attachments
 
         extraction = attachments.read(project, found, data)
         if getattr(extraction, "readable", False):
-            return str(extraction.text or "").strip()[:TEXT_CHARS]
-        log.warning("BEEVERFORGE_FROM_CHAT_UNREADABLE file=%s — %s", found.name,
-                    getattr(extraction, "reason", ""))
+            return str(extraction.text or "").strip(), ""
+        why = str(getattr(extraction, "reason", "") or "") or why
+        log.warning("BEEVERFORGE_FROM_CHAT_UNREADABLE file=%s — %s", found.name, why)
     except Exception:  # noqa: BLE001 — the file is filed; the breakdown is handed no text for it
         log.warning("BEEVERFORGE_FROM_CHAT_UNREADABLE file=%s — its text could not be read",
                     found.name, exc_info=True)
-    return ""
+    return "", why
 
 
 def file_cited(module, project, text: str, *, conversation: str, by: str) -> list[FiledDocument]:
@@ -172,6 +176,43 @@ def file_cited(module, project, text: str, *, conversation: str, by: str) -> lis
         if not filing.ok:
             out.append(FiledDocument(name=found.name, path="", why=filing.why))
             continue
-        out.append(FiledDocument(name=found.name, path=filing.path,
-                                 text=text_of(project, found, data), already=filing.already))
+        text, unread = text_of(project, found, data)
+        out.append(FiledDocument(name=found.name, path=filing.path, text=text, unread=unread,
+                                 already=filing.already))
+    return out
+
+
+def kept_for(project, requirement, docs_path: str) -> list[FiledDocument]:
+    """The documents people gave that `requirement` names, read from the product's own copy
+    (`docs_path`, the context repository): what a breakdown asked for AFTER the first yes is handed,
+    which had none of them. Each by the path it is kept at, or by the name it was sent with."""
+    from pathlib import Path
+
+    from beeverforge.adapters.extract.registry import document_type
+    from beeverforge.product.attachments import Attachment
+    from beeverforge.product.authoring import FILED_FOLDER
+    from beeverforge.product.documents import provenance
+    from beeverforge.product.key import product_key
+
+    folder = Path(docs_path) / FILED_FOLDER if docs_path else None
+    if folder is None or not folder.is_dir():
+        return []
+    said = f"{requirement.title}\n{requirement.body}"
+    try:
+        sent_as = provenance.read(product_key(project))
+    except (OSError, ValueError) as exc:
+        log.warning("BEEVERFORGE_DOCUMENT_PROVENANCE_UNREAD (%s) — a document is known by the name "
+                    "it is kept with alone", str(exc)[:120])
+        sent_as = {}
+    out = []
+    for file in sorted(f for f in folder.iterdir() if f.is_file()):
+        path = f"{FILED_FOLDER}/{file.name}"
+        name = str((sent_as.get(path) or {}).get("name") or "") or re.sub(
+            r"^\d{4}-\d{2}-\d{2}-", "", file.name)
+        if not (_names(said, file.name) or _names(said, name)):
+            continue
+        data = file.read_bytes()
+        text, unread = text_of(project, Attachment(
+            id="", name=file.name, type=document_type(file.name), size=len(data)), data)
+        out.append(FiledDocument(name=name, path=path, text=text, unread=unread, already=True))
     return out

@@ -1,0 +1,82 @@
+{
+ "defect text": {
+  "title": "Export: the total",
+  "body": "---\nrequester: \"ana\"\nrequester_forge: \"ana\"\n---\n**Type:** defect — the product is not working as it should\n**Reported by:** ana\n\n## What is happening\n\nThe total leaves the VAT out.\n\n## No written requirement\n\nNo written requirement covers this behaviour: what is broken is the product's expected behaviour, described above. The acceptance criteria of this card are the contract of the fix — there is no need to find a requirement before fixing it. If the fix needs a product decision (changing how the screen was designed, not only repairing it), hand that question back to the product instead of deciding it alone.",
+  "notes": [
+   "**Nina (product):** I corrected the description of the problem of this card at the request of ana.\n\nIt said before:\n> The total is wrong."
+  ],
+  "ok": true,
+  "existed": false,
+  "detail": ""
+ },
+ "refined, then its criteria": {
+  "title": "Export: add VAT",
+  "body": "---\nrequester: \"ana\"\nrequester_forge: \"ana\"\n---\n**Type:** requested task — opened as described, with no requirement behind it\n**Requested by:** ana\n\n## What was asked\n\nFinance needs VAT.\n\n## Before starting\n\nThis card came from a direct request, not from an accepted requirement. Whoever picks it up should confirm what done means with the person who asked — the requirements record lives in `acme/docs`.\n\n## Acceptance criteria\n\n- two\n- three\n",
+  "notes": [
+   "**Nina (product):** I corrected the acceptance criteria of this card at the request of ana.\n\nIt had no acceptance criteria before.",
+   "**Nina (product):** I corrected the acceptance criteria of this card at the request of ana.\n\nThe acceptance criteria said before:\n- one\n- two"
+  ],
+  "ok": true,
+  "existed": false,
+  "detail": ""
+ },
+ "refined, then its text": {
+  "title": "Export: add VAT",
+  "body": "---\nrequester: \"ana\"\nrequester_forge: \"ana\"\n---\n**Type:** requested task — opened as described, with no requirement behind it\n**Requested by:** ana\n\n## What was asked\n\nAnother text.\n\n## Before starting\n\nThis card came from a direct request, not from an accepted requirement. Whoever picks it up should confirm what done means with the person who asked — the requirements record lives in `acme/docs`.\n",
+  "notes": [
+   "**Nina (product):** I corrected the acceptance criteria of this card at the request of ana.\n\nIt had no acceptance criteria before.",
+   "**Nina (product):** I corrected the request of this card at the request of ana.\n\nIt said before:\n> Finance needs VAT.\n\nThe acceptance criteria written from the previous text were removed."
+  ],
+  "ok": true,
+  "existed": false,
+  "detail": "2 criteria"
+ },
+ "request both, pt": {
+  "title": "Exportação: a taxa",
+  "body": "---\nrequester: \"ana\"\nrequester_forge: \"ana\"\n---\n**Tipo:** tarefa pedida — aberta como foi descrita, sem requisito por trás\n**Pedido por:** ana\n\n## O que foi pedido\n\nA exportação leva a taxa.\n\n## Antes de começar\n\nEste cartão nasceu de um pedido direto, não de um requisito aceito. Quem pegar isto deve confirmar o critério de pronto com quem pediu — o registro de requisitos vive em `acme/docs`.\n",
+  "notes": [
+   "**Nina (produto):** Corrigi o título e o pedido deste cartão a pedido de ana.\n\nTítulo anterior: “Export: add VAT”\n\nAntes dizia:\n> Finance needs VAT."
+  ],
+  "ok": true,
+  "existed": false,
+  "detail": ""
+ },
+ "request criteria": {
+  "title": "Export: add VAT",
+  "body": "---\nrequester: \"ana\"\nrequester_forge: \"ana\"\n---\n**Type:** requested task — opened as described, with no requirement behind it\n**Requested by:** ana\n\n## What was asked\n\nFinance needs VAT.\n\n## Before starting\n\nThis card came from a direct request, not from an accepted requirement. Whoever picks it up should confirm what done means with the person who asked — the requirements record lives in `acme/docs`.\n\n## Acceptance criteria\n\n- the export has the rate\n- a total row\n",
+  "notes": [
+   "**Nina (product):** I corrected the acceptance criteria of this card at the request of ana.\n\nIt had no acceptance criteria before."
+  ],
+  "ok": true,
+  "existed": false,
+  "detail": ""
+ },
+ "request text": {
+  "title": "Export: add VAT",
+  "body": "---\nrequester: \"ana\"\nrequester_forge: \"ana\"\n---\n**Type:** requested task — opened as described, with no requirement behind it\n**Requested by:** ana\n\n## What was asked\n\nFinance needs the VAT rate in the export.\n\n## Before starting\n\nThis card came from a direct request, not from an accepted requirement. Whoever picks it up should confirm what done means with the person who asked — the requirements record lives in `acme/docs`.\n",
+  "notes": [
+   "**Nina (product):** I corrected the request of this card at the request of ana.\n\nIt said before:\n> Finance needs VAT."
+  ],
+  "ok": true,
+  "existed": false,
+  "detail": ""
+ },
+ "request title": {
+  "title": "Export: the VAT rate",
+  "body": "---\nrequester: \"ana\"\nrequester_forge: \"ana\"\n---\n**Type:** requested task — opened as described, with no requirement behind it\n**Requested by:** ana\n\n## What was asked\n\nFinance needs VAT.\n\n## Before starting\n\nThis card came from a direct request, not from an accepted requirement. Whoever picks it up should confirm what done means with the person who asked — the requirements record lives in `acme/docs`.\n",
+  "notes": [
+   "**Nina (product):** I corrected the title of this card at the request of ana.\n\nPrevious title: “Export: add VAT”"
+  ],
+  "ok": true,
+  "existed": false,
+  "detail": ""
+ },
+ "the same again": {
+  "title": "Export: add VAT",
+  "body": "---\nrequester: \"ana\"\nrequester_forge: \"ana\"\n---\n**Type:** requested task — opened as described, with no requirement behind it\n**Requested by:** ana\n\n## What was asked\n\nFinance needs VAT.\n\n## Before starting\n\nThis card came from a direct request, not from an accepted requirement. Whoever picks it up should confirm what done means with the person who asked — the requirements record lives in `acme/docs`.\n",
+  "notes": [],
+  "ok": true,
+  "existed": true,
+  "detail": ""
+ }
+}

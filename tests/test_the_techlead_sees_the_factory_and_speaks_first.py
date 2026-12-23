@@ -73,13 +73,24 @@ def test_a_long_held_queue_names_its_first_cards_and_counts_the_rest():
 
 
 def test_the_round_hands_the_oldest_stop_the_cards_it_holds():
-    parked = [Parked(ticket="55", hours=1, note="x"), Parked(ticket="56", hours=9, note="y")]
+    """…when it keeps its place: the factory tries it again by itself."""
+    parked = [Parked(ticket="55", hours=1, note="x", kind="self_healing"),
+              Parked(ticket="56", hours=9, note="y", kind="rate_limit")]
     what_the_oldest_stop_holds(parked, ["57", "58", "59"])
     assert (parked[1].holds, parked[1].behind) == (3, ["57", "58", "59"])
     assert (parked[0].holds, parked[0].behind) == (0, []), "only the oldest stop holds the queue"
     nothing = [Parked(ticket="56", hours=9, note="y")]
     what_the_oldest_stop_holds(nothing, [])
     assert (nothing[0].holds, nothing[0].behind) == (0, [])
+
+
+def test_behind_a_stop_that_waits_for_a_person_wait_only_the_cards_that_depend_on_it():
+    """ADR-0065: it holds no place in the lane, so the rest of the queue starts."""
+    parked = [Parked(ticket="56", hours=9, note="y"), Parked(ticket="60", hours=2, note="z")]
+    what_the_oldest_stop_holds(parked, ["57", "58", "59"],
+                               {"58": ["#56"], "59": ["56", "60"], "61": ["4"]})
+    assert (parked[0].holds, parked[0].behind) == (2, ["58", "59"])
+    assert (parked[1].holds, parked[1].behind) == (1, ["59"])
 
 
 def test_a_park_holding_two_cards_is_not_news():
@@ -108,7 +119,7 @@ def test_the_held_queue_is_said_in_the_projects_language():
     state = FloorState(parked=[Parked(ticket="56", hours=1, note=NEEDS_A_PERSON, holds=5)])
     text = report([f for f in watch(state, language="pt-BR") if f.kind == HELD_QUEUE],
                   agent_name="Tech lead", language="pt-BR")
-    assert "5" in text and "fila" in text and "skip #56" in text
+    assert "5 cartões esperam atrás dele" in text and "skip #56" in text
 
 
 # -- a queued card that will stop -----------------------------------------------------------------
@@ -209,9 +220,9 @@ def test_the_queue_file_lists_each_card_with_its_verdict_and_what_it_waits_for()
 
 
 def test_what_a_park_holds_behind_it_is_a_file():
-    text = sight.render_holds([{"issue": "56", "title": "Export", "waiting": "a decision"}],
-                              ["57", "58"])
-    assert "#56" in text and "#57" in text and "#58" in text and "2" in text
+    text = sight.render_holds([{"issue": "56", "title": "Export", "waiting": "a decision"}])
+    assert "#56" in text and "waiting on a decision" in text
+    assert "holds no place in the project's lane" in text and "depends on it" in text
 
 
 def test_an_unreadable_queue_is_a_named_gap_and_never_an_empty_queue():

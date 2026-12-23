@@ -47,9 +47,9 @@ from pydantic import BaseModel, ConfigDict
 from starlette.routing import compile_path
 
 from beeverforge import __version__, actions, doors, former_names
+from beeverforge.adapters.abilities import FORGE
 from beeverforge.api import read_models
 from beeverforge.api.project_route import AboutItsProject
-from beeverforge.contracts.forge_capabilities import asked
 from beeverforge.contracts.project import Project
 from beeverforge.floor import reading as _floor_reading
 from beeverforge.floor.reading import INTAKE_TTL_S as _INTAKE_TTL_S
@@ -1736,7 +1736,11 @@ class NewProject(BaseModel):
 # the middleware answers first — which is how the extra dependency turned out to be decoration
 # that only cost something.
 @app.get("/api/v1/card/{project}/{issue}/requester",
-         **_reads(read_models.RequesterRecordRead))
+         **_reads(read_models.RequesterRecordRead),
+         responses={404: {"model": read_models.Refusal,
+                          "description": "No project of that name is registered."},
+                    503: {"model": read_models.Refusal,
+                          "description": "The requester record could not be read."}})
 async def card_requester_read(project: str, issue: str, request: Request) -> dict:
     """Who asked for one card, from the record the core kept when it opened it — never from the
     card's text, which anybody who can edit the card can change. A card with no record answers
@@ -2335,8 +2339,8 @@ async def inbox() -> list[dict]:
             # in the panel, and invisible to Slack, to `/api/inbox` and to every other channel, on
             # the one surface whose whole job is "does anything need me?".
             #
-            # It holds the floor slot while it sits there, so nothing else starts either: the
-            # quietest possible way for a factory to stop.
+            # It holds its place in the lane while it sits there (it waits for no person,
+            # ADR-0065), so nothing else starts either: the quietest way for a factory to stop.
             out.append({**base, "kind": kind,
                         "note": act.get("note") or ("it has been running for hours with no gate "
                                                     "and no park — nothing left can advance it"),
@@ -2345,7 +2349,7 @@ async def inbox() -> list[dict]:
                                    "body": {"params": {"project": j.get("project"),
                                                        "issue": j.get("issue"),
                                                        "reason": "<why>"}}}})
-        elif state in tv.ATTENTION_STATES:  # a generic impediment — resume (retry) or skip (free the floor)
+        elif state in tv.ATTENTION_STATES:  # a generic impediment — resume (retry) or skip (set the card aside)
             out.append({**base, "kind": kind,
                         "options": offered,
                         "answer": {"method": "POST", "url": act_url,
@@ -2474,6 +2478,10 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
     # and a page that drew it drew nothing to say why. It answers as a board that could not be
     # read does — `columns`/`cards` `None` — with the sentence that says what makes the columns.
     columnless = names == []
+    # A BOARD READ IN PART IS DRAWN AND SAYS IT IS ONE (`contracts/in_part.py`)
+    from beeverforge.contracts.in_part import why_in_part
+
+    part = why_in_part(summaries) or why_in_part(placed)
     cards = None
     windows = None
     if placed is not None and summaries is not None and not columnless:
@@ -2531,7 +2539,8 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
         "card": detail,
         "pr": proposal,
         **({"why": f"{proj.name}'s board has no columns, so no card can be placed on it — "
-                   f"`beeverforge project init {proj.name}` creates them"} if columnless else {}),
+                   f"`beeverforge project init {proj.name}` creates them"} if columnless
+           else {"why": f"this is a part of {proj.name}'s board: {part}"} if part else {}),
     }
 
 
@@ -2573,10 +2582,8 @@ def _pr_detail(project, ref: str) -> dict:
         # A READ THAT RAISED IS `None`, NOT `[]` (#298). `[]` is drawn as "no review recorded on
         # this pull request" — a claim about the pull request, made out of a read that never
         # landed, on a page the board's own tick re-reads every few seconds.
-        "events": _ask(lambda: (asked(forge, "pr_events") or (lambda **_: []))(pr=ref),
-                       default=None),
-        "refused": _ask(lambda: (asked(forge, "pr_refusal") or (lambda **_: ""))(pr=ref),
-                        default=""),
+        "events": _ask(lambda: FORGE.ask(forge, "pr_events", lambda **_: [])(pr=ref), default=None),
+        "refused": _ask(lambda: FORGE.ask(forge, "pr_refusal", lambda **_: "")(pr=ref), default=""),
         # WHETHER THIS PAGE MAY LAND IT ITSELF (ADR-0049 D9). The Merge on a card answers the
         # DURABLE gate — the job is parked inside its merge watch and the engine is holding it —
         # and a pull request that no job is waiting on has no gate to answer: one `beeverforge
@@ -3421,11 +3428,11 @@ def promote_info(project: str, issue: str) -> dict:
     """Info for the prod-approval dialog: current version + suggested bumps + approvers.
 
     Read-only, and deliberately NOT an action (C-23): it does nothing, it only fetches what a
-    form needs to populate itself with. `_forge_and_manifest` and `_env_prod_approvers` are
+    form needs to populate itself with. `_its_forge_and_manifest` and `_env_prod_approvers` are
     imported from the action layer's catalog rather than duplicated here — they are the same
     lookups `approve_prod` and `promote` use to decide who may release, and a second copy is
     exactly the drift moving those two actions was meant to end."""
-    from beeverforge.actions.catalog import _env_prod_approvers, _forge_and_manifest
+    from beeverforge.actions.catalog import _env_prod_approvers, _its_forge_and_manifest
     from beeverforge.semver import suggest
 
     # ASKED FIRST, AND BY THE ONE HELPER (#204): this `try` catches the deployed panel's missing
@@ -3434,7 +3441,7 @@ def promote_info(project: str, issue: str) -> dict:
     # panel's own API answered 500" about a release a person is trying to approve.
     p = _project_or_404(project)
     try:
-        _, manifest, forge = _forge_and_manifest(project)
+        _, manifest, forge = _its_forge_and_manifest(project, issue)
         approvers, tag_prefix = manifest.prod_approvers, manifest.prod_tag_prefix
     except FileNotFoundError:
         # deployed panel: the registry's repo_path is a placeholder, no checkout exists —
@@ -3447,7 +3454,11 @@ def promote_info(project: str, issue: str) -> dict:
         # THE FORGE AXIS ASKS ITS OWN CREDENTIAL. `github_app.token_from_env()` stood here —
         # one vendor's mint handed to `build_forge` for ANY forge kind, and it overrode a
         # project's own `token_env` because an explicit `token=` wins over what a row resolves.
-        forge = build_forge(p, token=forge_token_for(p) or deployment_forge_token(p))
+        # THE CARD'S OWN REPOSITORY (#1288): the version suggested is the next one of what is released
+        from beeverforge.runtime.card_repo import _runner_view
+
+        forge = build_forge(_runner_view(p, issue)[0],
+                            token=forge_token_for(p) or deployment_forge_token(p))
         approvers, tag_prefix = _env_prod_approvers() or list_approvers(), "v"
     latest = forge.latest_tag()
     return {
@@ -3996,7 +4007,7 @@ class TemporalActRefusal(BaseModel):
 async def temporal_act(project: str, issue: str, body: ActBody, request: Request) -> dict:
     """Single-line strict (ADR-0010): the operator's (or a bot's — same API) decision on a
     PARKED job — 'resume' (re-run / retry a rate-limit now / proceed with a chosen option) or
-    'skip' (free the floor). `choice` is the DecisionRequest option key when the park asked a
+    'skip' (set the card aside). `choice` is the DecisionRequest option key when the park asked a
     question.
 
     A MAPPING NOW, not an implementation (C-23). It keeps its URL and its response shape because

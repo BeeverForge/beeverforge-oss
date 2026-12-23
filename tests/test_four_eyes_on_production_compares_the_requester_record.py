@@ -75,7 +75,12 @@ def releases(signals, monkeypatch):
     manifest = Manifest(prod_approvers=[ANA, BRUNO])
     monkeypatch.setattr(catalog, "_forge_and_manifest",
                         lambda name: (project, manifest, object()))
+    monkeypatch.setattr(catalog, "_its_forge_and_manifest",
+                        lambda name, card: (project, manifest, object()))
     monkeypatch.setattr("beeverforge.orchestrator.promotion.PromotionRunner", _Runner)
+    # the release is faked whole: there is no board to ask which repository the card is in
+    monkeypatch.setattr("beeverforge.runtime.card_repo._runner_view",
+                        lambda p, card: (p, ""))
     monkeypatch.setattr("beeverforge.adapters.tracker.registry.build_tracker",
                         lambda *a, **k: object())
     monkeypatch.setattr("beeverforge.adapters.environment.registry.build_observer",
@@ -263,3 +268,16 @@ async def test_promote_refuses_the_requester_too(signals, releases, monkeypatch)
     assert ANA in refused.message and "#7" in refused.message, refused.message
     assert allowed.ok and releases[-1]["approver"] == BRUNO, allowed
     assert [r.get("approver") for r in releases if "ref" in r] == [BRUNO]
+
+
+async def test_the_no_record_refusal_names_only_a_remedy_that_works(signals, monkeypatch):
+    _project, sent = signals
+    _on(monkeypatch)
+
+    ana = await _approve(_person(ANA))
+    bruno = await _approve(_person(BRUNO))
+
+    assert ana.data["reason"] == bruno.data["reason"] == "requester_unknown", (ana, bruno)
+    assert "another person must approve" not in bruno.message, bruno.message
+    assert f"{FOUR_EYES_ENV} off" in bruno.message, bruno.message
+    assert sent == []

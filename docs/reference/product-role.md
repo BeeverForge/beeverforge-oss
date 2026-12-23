@@ -454,10 +454,16 @@ retired text keeps `(was accepted)` on its status line, and the head says that a
 promise count, never in it: "0 counting as a promise; 1 agreement waiting to be confirmed again on
 its revision". Asking the role "como estamos?" in the conversation gives the same sentence, and the
 status read carries the same two numbers (`accepted`, `carried`). The revision is not a promise
-until somebody accepts it. A requirement superseded before this mark existed carries none, and a
-text already superseded is not stamped again: the head does not say its agreement until that status
-line is marked `(was accepted)` by hand, or until somebody accepts the revision, which then counts
-as a promise.
+until somebody accepts it. The new text of a requirement that is still `proposed` replaces nothing:
+it is written in that requirement's own file, under its own number, with who asked for it and its
+decisions as they were, and the commit says what changed. Of two that both exist, one is marked as
+replaced by the other when a person asks the role for it: "requirement 7 was replaced by 12". The
+role says what that does, the open cards of the old one included, and marks it on an admin's yes; it
+refuses when the newer one was dropped or replaced, when the old one was replaced before, and when a
+third says that it is the replacement. A requirement superseded before the `(was accepted)` mark
+existed carries none, and a text already superseded is not stamped again: the head does not say its
+agreement until that status line is marked `(was accepted)` by hand, or until somebody accepts the
+revision, which then counts as a promise.
 
 The panel identifies people by token. Two shapes, and the difference is the whole point:
 

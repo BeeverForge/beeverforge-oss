@@ -1,4 +1,4 @@
-"""A new head at a person's merge gate is read, and the merge decided again (the stop of 2026-12-12).
+"""A new head at a person's merge gate is read, and the merge stays theirs (the stop of 2026-12-12).
 
 WHAT HAPPENED. A card's pull request waited at its merge gate for a person: its review read one
 criterion only. The requester asked for one more pass on the same pull request; the pass ran, pushed
@@ -8,17 +8,18 @@ read it, and nothing re-ran the reviewer". It held the project's only lane for f
 an operator merged it by hand.
 
 THE CAUSE. The gate's decision belonged to a head that no longer existed: after a pass that changed
-the head at the gate, nothing read the new head and nothing asked the merge policy again.
+the head at the gate, nothing read the new head.
 
 THE RULE PINNED HERE, on the real `JobWorkflow` in a time-skipping engine with the merge gate's own
 harness: a pass that changed the pull request's head while a person holds its merge — the
 requester's or an operator's adjust, the pass on its review comments, a repair of a red check — is
 followed by ONE path (`JobWorkflow._a_new_head_is_read`): the new head is read
 (`review_pr`, handed what the decision reads, with the pass's own gates in place of the old ones),
-the verdict replaces the out-of-date one and is said on the card, and the same `should_auto_merge`
-the first decision asked decides: merge through the gate's own arm, or hold. A pass that pushed
-nothing reads nothing; a job the machine merges by itself is not a person's gate. Behind
-`workflow.patched`, keyed by the read: a history recorded before it replays.
+and the verdict replaces the out-of-date one and is said on the card. WHOSE MERGE IT IS DOES NOT
+DEPEND ON WHAT THE READING ANSWERS: the policy used to merge the new head when it allowed it, until
+2026-12-18; after a pass the merge is a person's, whoever's it was before
+(`test_after_a_pass_the_merge_is_a_persons_and_they_are_told_once`). A pass that pushed nothing
+reads nothing. Behind `workflow.patched`, keyed by the read: a history recorded before it replays.
 """
 
 from __future__ import annotations
@@ -205,17 +206,21 @@ async def test_a_pass_that_pushed_at_the_gate_is_read_and_the_verdict_is_said(en
         await _discard(h)
 
 
-async def test_a_new_head_the_policy_now_merges_is_merged_without_a_person(env):
+async def test_a_new_head_the_policy_would_merge_is_merged_by_the_person(env):
+    """It was merged with nobody pressing anything: the reading after a pass looks at less than the
+    first decision did, so its yes is said to the person and the merge is theirs."""
     _MERGES[0] = True
     async with Worker(env.client, task_queue=gate.TQ, workflows=[JobWorkflow], activities=MOCKS):
         h = await gate._start(env.client)
         await _at_the_gate(h)
         await _one_more_pass(h)
+        await _at_the_gate(h, after=1, of=_READS)
+        assert gate._MERGED == [] and [s.merges for s in _SAID] == [False]
 
+        await answer_merge_gate(h, "merge", "", "ana")
         done = await _merged(h)
 
     assert done.state is JobState.MERGED and gate._MERGED == ["https://x/pr/1"]
-    assert [s.merges for s in _SAID] == [True]
 
 
 async def test_a_pass_that_pushed_nothing_reads_nothing(env):
@@ -251,7 +256,9 @@ async def test_a_repair_that_pushed_on_a_persons_pull_request_is_read(env):
         await _discard(h)
 
 
-async def test_a_job_the_machine_merges_by_itself_is_not_read_after_a_repair(env):
+async def test_a_job_the_machine_was_merging_is_read_after_a_repair_and_becomes_a_persons(env):
+    """It was not read, and the armed merge took the repair unread. The card is told once whose
+    merge it is from here, and then what the reading found."""
     gate._CI[0] = gate.RED
     _AUTO[0] = True
     async with Worker(env.client, task_queue=gate.TQ, workflows=[JobWorkflow], activities=MOCKS):
@@ -263,7 +270,12 @@ async def test_a_job_the_machine_merges_by_itself_is_not_read_after_a_repair(env
         for _ in range(20):
             await env.sleep(timedelta(seconds=30))
 
-        assert len(_REPAIRS) >= 1 and _READS == [] and _SAID == []
+        assert len(_REPAIRS) == 1 and len(_READS) == 1
+        told, read = _SAID
+        assert told.after_a_pass and told.review is None
+        assert read.review is not None and read.merges is False
+        assert gate._MERGED == [] and gate._FORCED == []
+        assert (await h.query(JobWorkflow.awaiting_merge))["auto"] is False
         await h.terminate("done")
 
 
@@ -325,7 +337,7 @@ _FILINGS: list = []
 async def test_a_card_of_code_and_a_record_adjusted_at_the_gate_is_read_merged_and_filed(env):
     """The other side's documents (T7) and this side's new head (the stop of 2026-12-12), in one
     job: a card that changes code and delivers a design record waits at a person's gate; the
-    requester's one more pass pushes; the new head is read and the policy merges it; the record the
+    requester's one more pass pushes; the new head is read and the person merges it; the record the
     run carried is filed into the context repository once the pull request merged."""
     record = DeliveredDocument(path=RECORD, text="# ADR-0004: the history is kept a week\n")
 
@@ -351,6 +363,8 @@ async def test_a_card_of_code_and_a_record_adjusted_at_the_gate_is_read_merged_a
         h = await gate._start(env.client)
         await _at_the_gate(h)
         await _one_more_pass(h)
+        await _at_the_gate(h, after=1, of=_READS)
+        await answer_merge_gate(h, "merge", "", "ana")
 
         done = await _merged(h)
     history = await h.fetch_history()

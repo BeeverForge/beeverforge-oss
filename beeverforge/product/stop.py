@@ -28,6 +28,13 @@ stopped. A Python thread cannot be cancelled, so the turn carries ONE object eve
 them swallowed would carry on to the draft or the staged proposal it exists to prevent. Only
 `engine.turn` catches it, and turns it into the stopped answer.
 
+THE CLOCK STOPS A TURN TOO, AND SAYS SO (#1270). A turn has a time (`ends_within`), and one past it
+was ended by the engine from outside: run again whole, beside the thread of the first, and then
+answered "something broke on my side". The platform's own loop ends it now (`out_of_time`): the
+same kill and the same checkpoints as a person's Stop, with `late` set, so the line says that it
+took too long, what was already written and what to do. `left` is what the long work of a turn asks
+before it starts another piece (a breakdown, its next card).
+
 ONLY A PERSON'S STOP SAYS "STOPPED". The same object ends a turn nobody stopped: its activity was
 cancelled (the turn's ceiling, a worker going down), and the harness must not run on for nobody.
 That is `cancel`, not `request`: the kill is the same, and the turn then raises `TurnCancelled`,
@@ -43,18 +50,25 @@ from __future__ import annotations
 
 import contextlib
 import threading
+import time
 from collections.abc import Iterator
 from contextvars import ContextVar
 
 from beeverforge.adapters.sandbox.stopping import Stop
+
+#: How long one turn of a conversation may take, in seconds. NOT A SETTING: nobody waits longer for
+#: one answer, and what takes longer (a breakdown) goes on in a workflow of its own.
+TURN_SECONDS = 15 * 60
 
 
 class TurnStopped(BaseException):
     """The turn was stopped by a person, and this step was not taken. See the module's note on why
     it is not an `Exception`."""
 
-    def __init__(self, shown: str = "") -> None:
+    def __init__(self, shown: str = "", late: bool = False) -> None:
         self.shown = shown
+        #: nobody pressed Stop: the turn reached its time
+        self.late = late
         super().__init__("the turn was stopped")
 
 
@@ -77,7 +91,10 @@ class TurnStop:
         self._lock = threading.Lock()
         self.by = ""
         self.why = ""
+        self.late = False
         self._writes = 0
+        self._done: list[str] = []
+        self._ends: float | None = None
         #: the box's stop: what the adapter lends to the box that runs the harness. Requested with
         #: this one — a command the box starts after the request is killed as it is adopted. LENT,
         #: so each command it is lent to gets a temporary directory of this turn's own.
@@ -105,6 +122,20 @@ class TurnStop:
         and it changes nothing of a turn already cancelled."""
         self._end(self._event, "stopped by a person", by=by)
 
+    def out_of_time(self) -> None:
+        """The turn reached its time and has not ended: the same end as a person's Stop, said as
+        what it is. Idempotent, and it changes nothing of a turn that is over."""
+        self.late = not self.is_set()
+        self.request("the clock")
+
+    def ends_within(self, seconds: float) -> None:
+        """The turn has this long from now."""
+        self._ends = time.monotonic() + seconds
+
+    def left(self) -> float | None:
+        """Seconds the turn still has, or None for one with no time of its own."""
+        return None if self._ends is None else self._ends - time.monotonic()
+
     def cancel(self, why: str = "") -> None:
         """The turn was given up and NOBODY PRESSED STOP: the same kill, and a turn that will not
         say it was stopped. Idempotent, and it changes nothing of a turn a person already ended."""
@@ -119,10 +150,19 @@ class TurnStop:
         # outside the lock: the kill sweeps `/proc` and takes the box's own
         self.box.request(reason if first else "")
 
-    def wrote(self) -> None:
-        """One write of this turn's, or one it cannot rule out."""
+    def wrote(self, what: str = "") -> None:
+        """One write of this turn's, or one it cannot rule out; `what` names it for the person (a
+        card's number, a requirement's), when whoever wrote it knows."""
         with self._lock:
             self._writes += 1
+            if what and what not in self._done:
+                self._done.append(what)
+
+    @property
+    def done(self) -> list[str]:
+        """What this turn wrote that has a name, in the order it was written."""
+        with self._lock:
+            return list(self._done)
 
     @property
     def writes(self) -> int:
@@ -158,12 +198,18 @@ def current() -> TurnStop | None:
     return _CURRENT.get()
 
 
-def wrote() -> None:
+def left() -> float | None:
+    """Seconds the running turn still has (`TurnStop.left`); None outside one."""
+    turn = _CURRENT.get()
+    return turn.left() if turn is not None else None
+
+
+def wrote(what: str = "") -> None:
     """A WRITE OF THE RUNNING TURN'S SUCCEEDED (#1016): counted on its stop, so the line a stopped
     turn says knows. Called where a write succeeds, whoever asked for it; nothing outside a turn."""
     turn = _CURRENT.get()
     if turn is not None:
-        turn.wrote()
+        turn.wrote(what)
 
 
 def checkpoint() -> None:
@@ -173,6 +219,6 @@ def checkpoint() -> None:
     if turn is None:
         return
     if turn.requested:
-        raise TurnStopped(turn.shown)
+        raise TurnStopped(turn.shown, turn.late)
     if turn.cancelled:
         raise TurnCancelled(turn.why)

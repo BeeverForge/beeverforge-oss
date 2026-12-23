@@ -510,7 +510,7 @@ def test_a_test_id_longer_than_the_gate_tail_line_still_lists_the_parked_card(
         before_the_change.setattr(JobRunner, "_compare_with_base", lambda self, *a, **k: None)
         assert _card(repo, tmp_path, project, "700", repairs=True).state is JobState.ON_HOLD
 
-    assert _card(repo, tmp_path, project, "701").state is JobState.PR_OPEN
+    assert _card(repo, tmp_path, project, "702").state is JobState.PR_OPEN
 
     hold = base_red_hold.load(PROJECT)
     assert hold.tests == (f"tests/test_a.py::{long_name}",) and hold.earlier == ("#700",)

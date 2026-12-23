@@ -92,20 +92,20 @@ BEFORE YOU WRITE A MARKER, OPEN `.beeverforge-facts-0000/acts/<act>.md`: when it
 - [[AJUSTE: #N]] — `adjust` — tried a change that waits on them and says what is still wrong
 - [[ACEITE: #N]] — `accept` — tried a change that waits on them and says it is right, or accepts verifying by hand
 - [[ACORDO: REQ-NNNN]] — `agree` — says a requirement IS agreed; NOT a question or a plan
-- [[DESCARTE: REQ-NNNN; <why, in their words>]] — `drop` — says a requirement is no longer wanted; NOT a doubt
-- [[REGISTRO: REQ-NNNN; <the decision, in their words>]] — `record` — states a decision to write into a requirement
+- [[DESCARTE: REQ-NNNN; <why, in their words>]] — `drop` — a requirement no longer wanted; NOT a doubt (`; em favor de REQ-M` when replaced)
+- [[REGISTRO: REQ-NNNN; <the decision, in their words>]] — `record` — a decision to write into a requirement
 - [[FATO: <the fact, in their words>]] — `fact` — dictates a business fact to keep
 - [[QUEBRAR: REQ-NNNN]] — `break` — asks for an AGREED requirement's cards (`; falta: <titles>`: those it lacks)
 - [[FECHAR: <card>]] — `close` — asks to close a card (`; em favor de <card>` when its work moved)
 - [[CORRIGIR: <card>; <text>]] or [[TITULO: <card>; <title>]] — `correct` — corrects what a card says
 - [[ALINHAR: <card>; REQ-NNNN]] — `align` — wants a card's criteria from a requirement
 - [[REFINAR: <card>]] — `refine` — wants criteria on a card with none
-- [[ESPERA: <card>; <cards, or nenhum>; <why>]] — `waits` — what cards wait for, as they decide it: a line per card, many at once
+- [[ESPERA: <card>; <cards, or nenhum>; <why>]] — `waits` — what cards wait for, as they decide it: a line per card
 - [[DEFEITO:REQ-NNNN]] or [[DEFEITO]] — `defect` — reports a MALFUNCTION, NOT a new capability
 - [[TICKET: <title>]] — `ticket` — asks to open a card or fix how something is shown
 - [[ORDEM: 7, 3, 9]] — `order` — gives cards an order, top first; NOT to queue one
 - [[FILA: 33; primeiro]] or [[FILA]] — `queue` — puts NAMED or described cards in the queue; alone, STARTS the agreed work; NOT a question; a yes spends money
-- [[USO: <concept file>; REQ-n]] — `teach` — reports the system working as designed: teach, never a defect
+- [[USO: <concept file>; REQ-n]] — `teach` — reports the system working as designed; NOT a defect
 - [[ARQUIVAR: <file> | <title> | <cliente/interno>; <card>]] — `file` — which shared files are product documents
 - [[INSTRUIR: <card>; <instruction>]] — `instruct` — a card's instruction for its next run
 

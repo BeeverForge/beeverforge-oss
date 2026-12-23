@@ -77,7 +77,8 @@ class _Job:
             acceptance_criteria=[AcceptanceCriterion(text="the feature exists")]))
         self.make = lambda: spine._runner(
             repo, self.tracker,
-            Manifest(validate={"test": f"echo ran >> {self.gates}; {GATE}", "security": "true"},
+            Manifest(validate={"test": spine.of_the_card(f"echo ran >> {self.gates}; {GATE}"),
+                               "security": "true"},
                      merge_policy=self.merge_policy, review_mode="advisory",
                      repair_max_attempts=repair_max_attempts, max_cost_usd=self.max_cost_usd),
             tmp_path, agent=self.agent, reviewer=self.reviewer, forge=self.forge)

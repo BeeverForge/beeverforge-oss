@@ -29,8 +29,10 @@ CITATION = re.compile(r"\bgate:\s*`?([A-Za-z0-9_.\-]+)`?", re.IGNORECASE)
 
 
 def cited(evidence: str | None) -> list[str]:
-    """The gate names `evidence` cites, in order, lower-cased."""
-    return [m.group(1).lower() for m in CITATION.finditer(evidence or "")]
+    """The gate names `evidence` cites, in order, lower-cased. THE FULL STOP OF THE SENTENCE IS NOT
+    OF THE NAME: "executed by gate:test." was read as a gate called `test.`, which never ran, so a
+    criterion its tests had executed held the merge for a person (seen on a real stop)."""
+    return [m.group(1).rstrip(".-").lower() for m in CITATION.finditer(evidence or "")]
 
 
 def settle(review: ReviewResult, validations: list[ValidationResult], *,

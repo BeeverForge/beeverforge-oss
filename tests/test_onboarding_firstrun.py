@@ -1247,3 +1247,37 @@ def test_a_prompt_budget_nobody_can_read_is_named_not_blamed_on_the_harness():
     assert not stage.ok
     assert "BEEVERFORGE_PROMPT_BUDGET" in stage.message
     assert "harness" not in f"{stage.message} {stage.remedy}", stage
+
+
+# ── the setup of the round is handed the project's package feeds, as a job's is ─────────────────
+
+def test_the_setup_of_the_round_is_handed_the_feeds_credential_and_nothing_else_is():
+    """A `setup:` that restores from the private feed ran here with no credential, and its failure
+    blamed the round's withholding for what a job's setup would not have suffered."""
+    box = FakeBox()
+    box.feeds, box.hands_feeds = object(), False
+    seen: list[tuple[str, bool]] = []
+    real = box.run
+
+    def run(**kw):
+        seen.append((kw["command"], box.hands_feeds))
+        return real(**kw)
+
+    box.run = run
+    p, _ = _probes(box=box, reviewer=FakeReviewer())
+
+    fr.rehearse(p, consent=APPROVED)
+
+    handed = dict(seen)
+    assert handed["pip install -e ."] is True
+    assert not any(on for cmd, on in seen if cmd.startswith("git ")), seen
+
+
+def test_the_rehearsal_box_is_built_for_the_feeds_the_registry_names(monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_SANDBOX", "container")
+    monkeypatch.delenv("BEEVERFORGE_TOOLBOX_VOLUME", raising=False)
+    project = _project_with_secrets()
+
+    assert getattr(fr.probes_for(project).build_box(), "feeds", None) is None
+    project.box.feeds = {"identity": "workload"}
+    assert getattr(fr.probes_for(project).build_box(), "feeds", None) is not None

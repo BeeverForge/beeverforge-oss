@@ -271,4 +271,4 @@ def release(project, issue: str, *, approver: str, comment: str = "") -> tuple[b
         log.error("BEEVERFORGE_RELEASE_SIGNAL_FAILED project=%s issue=%s approver=%s (%s) — the "
                   "client "
                   "approved and the job was not told", name, issue, approver, str(exc)[:200])
-        return False, release_said("failed", language=lang)
+        return False, release_said("failed", ref=issue, language=lang)

@@ -48,16 +48,26 @@ from __future__ import annotations
 import logging
 import urllib.parse
 
-from beeverforge.adapters.azure_devops import AzureDevOpsClient, epic_subtree, within_epic
+from beeverforge.adapters.azure_devops import (
+    AzureDevOpsClient,
+    epic_subtree,
+    repo_for_area,
+    within_epic,
+)
 from beeverforge.adapters.board.columns import legacy_spellings
 from beeverforge.contracts import JobState
+from beeverforge.contracts.in_part import list_of, map_of, stopped_at, why_in_part
 from beeverforge.contracts.refs import canonical_ref, qualify_ref, ref_number, split_repo_ref
 
 log = logging.getLogger("beeverforge.board.azure_devops")
 
-#: One page per column bounds a runaway read. Longer than this is REPORTED, never silently cut —
-#: the same rule the Jira board follows at 200 and the GitHub one at 2000.
-_MAX_ITEMS = 200
+#: How many cards of one column are read: the service answers a query with 20,000 ids at most, and
+#: one more than this is asked so that a longer column is KNOWN to be longer. Ids cost one request
+#: whatever their number. Past it the column is answered IN PART, and so is the board.
+_MAX_ITEMS = 19_999
+
+#: `GET wit/workitems?ids=…` takes 200 ids a call: the fields of a longer column are read in pieces.
+_FIELDS_PAGE = 200
 
 _COLUMN_FIELD = "System.BoardColumn"
 _STATE_FIELD = "System.State"
@@ -587,9 +597,9 @@ class AzureBoardsBoard:
         as before, because a single-repo project has nothing to disambiguate and paying a batch
         read per tick to learn that would be a cost with no answer.
 
-        ONE EXTRA CALL, NOT ONE PER CARD. A flat WIQL response carries `{id, url}` and nothing
-        else — no fields, whatever the SELECT says — so the area has to be read separately; the
-        batch route takes 200 ids at a time, which is this board's own page size.
+        ONE EXTRA CALL PER 200 CARDS, NOT ONE PER CARD. A flat WIQL response carries `{id, url}`
+        and nothing else — no fields, whatever the SELECT says — so the area has to be read
+        separately (`_fields_of`).
 
         UNREADABLE AREAS DEGRADE TO BARE REFS, LOUDLY. Returning nothing would turn a metadata
         hiccup into an empty pickup queue, which is the failure this whole adapter is written
@@ -599,10 +609,8 @@ class AzureBoardsBoard:
             return ids
         try:
             # `rows` when a caller already read them, area paths and all, in its own batch
-            rows = rows if rows is not None else self._client().values(
-                "wit/workitems",
-                params={"ids": ",".join(ids[:_MAX_ITEMS]), "fields": "System.Id,System.AreaPath",
-                        "$expand": "none"})
+            rows = rows if rows is not None else self._fields_of(
+                ids, "System.Id,System.AreaPath")
         except Exception as exc:  # noqa: BLE001 — a metadata read must never empty the queue
             log.warning("could not read the area paths of %s/%s (%s) — the pickup queue keeps its "
                         "bare refs, so every card routes to %r. On a product spanning several "
@@ -611,8 +619,15 @@ class AzureBoardsBoard:
             return ids
         by_id = {str(r.get("id")): str((r.get("fields") or {}).get("System.AreaPath") or "")
                  for r in rows}
-        return [qualify_ref(self._repo_for_area(by_id.get(i, "")), i, self._default_repo)
-                for i in ids]
+        return list_of([qualify_ref(self._repo_for_area(by_id.get(i, "")), i, self._default_repo)
+                        for i in ids], why_in_part(ids))
+
+    def _fields_of(self, ids: list[str], fields: str) -> list[dict]:
+        """`fields` of every one of `ids`, in as many calls as the service needs. Raises."""
+        return [row for at in range(0, len(ids), _FIELDS_PAGE)
+                for row in self._client().values("wit/workitems", params={
+                    "ids": ",".join(ids[at:at + _FIELDS_PAGE]), "fields": fields,
+                    "$expand": "none"})]
 
     def _repo_for_area(self, area: str) -> str:
         """Which repository an area path names. `""` when it names none — meaning the default.
@@ -622,18 +637,9 @@ class AzureBoardsBoard:
         distinguish. An explicit `areas:` entry wins over the convention, matched case-insensitively
         because a client typing `portal` in the registry for an area named `Portal` has not made a
         mistake worth a silent misroute."""
-        leaf = (area or "").replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].strip()
-        if not leaf or leaf.lower() == self.project.lower():
-            return ""  # the project root: this card is not partitioned, so it is the default's
-        repo = self._areas.get(leaf.lower(), leaf)
-        # PROJECT-QUALIFIED, and that is not decoration. `split_repo_ref` only splits a ref whose
-        # repo segment contains a `/` (`refs.py:86`), so a bare `fx-dsk-ui#3` travels downstream
-        # LOOKING qualified and resolves to the default repository anyway — the silent misroute
-        # this whole mechanism exists to prevent, reintroduced by the mechanism itself. Measured:
-        # `split_repo_ref("fx-dsk-ui#3", "fx-ado")` → `("fx-ado", "fx-dsk-ui#3")`, while
-        # `split_repo_ref("{project}/fx-dsk-ui#3", …)` → `("{project}/fx-dsk-ui", "3")`.
-        # `AzureReposForge` takes the last segment, so the extra one costs nothing there.
-        return f"{self.project}/{repo}"
+        # PROJECT-QUALIFIED, and that is not decoration: see `repo_for_area`, shared with the
+        # tracker so the two name one card alike
+        return repo_for_area(area, project=self.project, areas=self._areas)
 
     def _run(self, where: str, *, order_by: str = "") -> list[str] | None:
         query = (f"SELECT [System.Id] FROM WorkItems WHERE {where} "
@@ -673,7 +679,7 @@ class AzureBoardsBoard:
             log.warning("%s/%s has more cards matching %r than this read returned (stopped at %s) "
                         "— the queue may be missing items",
                         self.organization, self.project, where, _MAX_ITEMS)
-            ids = ids[:_MAX_ITEMS]
+            return list_of(ids[:_MAX_ITEMS], stopped_at(_MAX_ITEMS))
         return ids
 
     # ---- the port ----------------------------------------------------------------------------
@@ -697,6 +703,7 @@ class AzureBoardsBoard:
         if names is None:
             return None
         out: dict[str, str] = {}
+        cut = []
         for name in names:
             ids = self._ids(f"[{_COLUMN_FIELD}] = '{_wiql_literal(name)}'")
             if ids is None:
@@ -709,7 +716,9 @@ class AzureBoardsBoard:
             # board moves the wrong card and says it moved the right one.
             for ref in self._qualify(ids):
                 out[ref] = name
-        return out
+            if why := why_in_part(ids):
+                cut.append(f"{why} in column {name!r}")
+        return map_of(out, "; ".join(cut))
 
     def column_names(self) -> list[str] | None:
         """The board's columns, in board order — which columns EXIST, cards or no cards.
@@ -771,10 +780,10 @@ class AzureBoardsBoard:
         """`items_in_status`, each work item with its tags (`System.Tags`, one `; `-separated
         string) — `Labelled`.
 
-        ONE BATCH READ FOR THE WHOLE COLUMN, NEVER ONE PER CARD. A flat WIQL answer carries ids
-        and nothing else, whatever the SELECT says (see `_qualify`), so the tags are read in one
-        `wit/workitems` call per 200 ids — this board's own page — and the area paths
-        `_qualify` needs ride in the same call when the deployment asks for them.
+        ONE BATCH READ PER 200 CARDS, NEVER ONE PER CARD. A flat WIQL answer carries ids and
+        nothing else, whatever the SELECT says (see `_qualify`), so the tags are read with
+        `_fields_of`, and the area paths `_qualify` needs ride in the same calls when the
+        deployment asks for them.
 
         UNREADABLE TAGS KEEP THE QUEUE: the cards are answered with no labels, in board order, and
         the warning says the priority did not apply this time — an empty queue would be a factory
@@ -784,20 +793,18 @@ class AzureBoardsBoard:
             return []
         fields = "System.Id,System.Tags" + (",System.AreaPath" if self._default_repo else "")
         try:
-            rows = self._client().values(
-                "wit/workitems",
-                params={"ids": ",".join(ids[:_MAX_ITEMS]), "fields": fields, "$expand": "none"})
+            rows = self._fields_of(ids, fields)
         except Exception as exc:  # noqa: BLE001 — a label read must never empty the queue
             log.warning("could not read the tags of %s/%s's %r column (%s) — the queue is taken "
                         "in board order this time, whatever the project's pickup_priority says",
                         self.organization, self.project, status, str(exc)[:160])
-            return [(ref, []) for ref in self._qualify(ids)]
+            return list_of([(ref, []) for ref in self._qualify(ids)], why_in_part(ids))
         from beeverforge.adapters.tracker.azure_devops import split_tags
 
         fields_of = {str(r.get("id")): (r.get("fields") or {}) for r in rows}
         refs = self._qualify(ids, rows=rows)
-        return [(ref, split_tags(fields_of.get(i, {}).get("System.Tags")))
-                for ref, i in zip(refs, ids, strict=True)]
+        return list_of([(ref, split_tags(fields_of.get(i, {}).get("System.Tags")))
+                        for ref, i in zip(refs, ids, strict=True)], why_in_part(ids))
 
     def add_item(self, *, issue_url: str) -> None:
         """An Azure DevOps work item is ON its team's board by existing — there is nothing to add.

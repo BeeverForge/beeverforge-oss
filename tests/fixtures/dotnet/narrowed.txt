@@ -1,0 +1,50 @@
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+  Ledger -> /work/src/Ledger/bin/Debug/net10.0/Ledger.dll
+  Ledger.MTests -> /work/tests/Ledger.MTests/bin/Debug/net10.0/Ledger.MTests.dll
+Test run for /work/tests/Ledger.MTests/bin/Debug/net10.0/Ledger.MTests.dll (.NETCoreApp,Version=v10.0)
+A total of 1 test files matched the specified pattern.
+No test matches the given testcase filter `FullyQualifiedName=Ledger.Tests.AccountTests.Adds_rows|FullyQualifiedName=Ledger.NTests.AccountTests.Adds_rows` in /work/tests/Ledger.MTests/bin/Debug/net10.0/Ledger.MTests.dll
+
+  Ledger.NTests -> /work/tests/Ledger.NTests/bin/Debug/net10.0/Ledger.NTests.dll
+Test run for /work/tests/Ledger.NTests/bin/Debug/net10.0/Ledger.NTests.dll (.NETCoreApp,Version=v10.0)
+A total of 1 test files matched the specified pattern.
+  Failed Adds_rows(1,2,4) [32 ms]
+  Error Message:
+     Assert.That(Account.Add(a, b), Is.EqualTo(sum))
+  Expected: 4
+  But was:  3
+
+  Stack Trace:
+     at Ledger.NTests.AccountTests.Adds_rows(Int32 a, Int32 b, Int32 sum) in /work/tests/Ledger.NTests/AccountTests.cs:line 9
+
+1)    at Ledger.NTests.AccountTests.Adds_rows(Int32 a, Int32 b, Int32 sum) in /work/tests/Ledger.NTests/AccountTests.cs:line 9
+
+
+
+Failed!  - Failed:     1, Passed:     0, Skipped:     0, Total:     1, Duration: 32 ms - Ledger.NTests.dll (net10.0)
+  Ledger.Tests -> /work/tests/Ledger.Tests/bin/Debug/net10.0/Ledger.Tests.dll
+Test run for /work/tests/Ledger.Tests/bin/Debug/net10.0/Ledger.Tests.dll (.NETCoreApp,Version=v10.0)
+A total of 1 test files matched the specified pattern.
+[xUnit.net 00:00:00.27]     Ledger.Tests.AccountTests.Adds_rows(a: 5, b: 5, sum: 11) [FAIL]
+[xUnit.net 00:00:00.29]     Ledger.Tests.AccountTests.Adds_rows(a: 1, b: 2, sum: 4) [FAIL]
+  Failed Ledger.Tests.AccountTests.Adds_rows(a: 5, b: 5, sum: 11) [5 ms]
+  Error Message:
+   Assert.Equal() Failure: Values differ
+Expected: 11
+Actual:   10
+  Stack Trace:
+     at Ledger.Tests.AccountTests.Adds_rows(Int32 a, Int32 b, Int32 sum) in /work/tests/Ledger.Tests/AccountTests.cs:line 15
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeDirectByRefWithFewArgs(Object obj, Span`1 copyOfArgs, BindingFlags invokeAttr)
+  Failed Ledger.Tests.AccountTests.Adds_rows(a: 1, b: 2, sum: 4) [< 1 ms]
+  Error Message:
+   Assert.Equal() Failure: Values differ
+Expected: 4
+Actual:   3
+  Stack Trace:
+     at Ledger.Tests.AccountTests.Adds_rows(Int32 a, Int32 b, Int32 sum) in /work/tests/Ledger.Tests/AccountTests.cs:line 15
+   at InvokeStub_AccountTests.Adds_rows(Object, Span`1)
+   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+
+Failed!  - Failed:     2, Passed:     1, Skipped:     0, Total:     3, Duration: 56 ms - Ledger.Tests.dll (net10.0)

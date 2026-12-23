@@ -249,8 +249,10 @@ CODING_PHASES: frozenset[str] = frozenset({
 #: `product_same` joined them with the semaphore on what becomes work (#266 slice 3): `none` or an
 #: item's number, read by `ProductModule._same_as` and by no person — a translated `nenhum` would
 #: read as no verdict, and the closest item would be taken for a match nobody judged.
+#: `product_documents` copies passages of a document word for word, checked against it by code: a
+#: passage in another language than the document's is one that is not there.
 MACHINE_PHASES: frozenset[str] = frozenset({"product_confirm", "product_accept", "product_same",
-                                            "prove"})
+                                            "product_documents", "prove"})
 
 #: THE CATALOGUE of phases whose output a HUMAN reads: the tech-lead's answers and diagnoses, the
 #: sizer's verdict, and everything else the product role says. Documentation of what exists today,
