@@ -361,7 +361,7 @@ def test_a_change_asked_for_at_the_merge_gate_stops_with_the_reason_too(
         validate={"test": "true"}, repair_max_attempts=0), tmp_path, agent=_Agent())
     held: list[str] = []
     monkeypatch.setattr(runner, "_validate", lambda ws, ticket: (
-        [], [_gate(unread=dotnet_tests.QUIET)]))
+        [], [_gate(unread=dotnet_tests.QUIET, command=f"{tmp_path}/no-sdk-here/dotnet test")]))
     monkeypatch.setattr(runner, "_hold", lambda ticket, owner, why, *a, **k: held.append(why))
 
     runner._the_adjusted_change_passes_its_gates(

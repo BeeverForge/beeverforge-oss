@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -120,10 +121,13 @@ def remote(tmp_path, git_bed):
 def test_the_tip_time_is_the_commit_time_of_the_cards_branch(remote):
     bare, work = remote
 
-    assert ready.tip_time_of(str(bare), "sdlc/67") == "2026-12-08T09:00:00+00:00"
+    def tip() -> datetime:     # one git writes UTC as `Z`, another as `+00:00`
+        return datetime.fromisoformat(ready.tip_time_of(str(bare), "sdlc/67"))
+
+    assert tip() == datetime(2026, 12, 8, 9, tzinfo=UTC)
     _git("commit", "-q", "--allow-empty", "-m", "mend", cwd=work, date="2026-12-09T08:00:00+00:00")
     _git("push", "-q", str(bare), "sdlc/67", cwd=work)
-    assert ready.tip_time_of(str(bare), "sdlc/67") == "2026-12-09T08:00:00+00:00"
+    assert tip() == datetime(2026, 12, 9, 8, tzinfo=UTC)
 
 
 def test_a_card_with_no_branch_has_no_tip_and_an_unreadable_remote_is_unknown(remote, tmp_path):
