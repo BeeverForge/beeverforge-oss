@@ -248,7 +248,6 @@ or the card has none: then who asked cannot be told, which is not the same as no
 no request per card for them. They are the card's own text, and anybody who can write the card can
 change them: hold them no higher than you hold the card's body.
 
-
 **Who asked for a card, from the core's record.** `GET /api/v1/card/{project}/{issue}/requester`
 — and the `card_requester` action — answers the record the core kept when it opened the card:
 `project`, `issue` and `card` (the card's reference), `recorded`, `requester` (the identity as
@@ -259,6 +258,15 @@ answers `recorded: false` with `requester`, `conversation` and `at` null; the ac
 says the core did not open it, or opened it before the record existed. That is not the same as
 nobody having asked. The read is the floor's, needs no admin, and a record that cannot be read
 answers 503 instead of looking like an empty one.
+
+**The requirement each card carries out.** Each card of `GET /api/v1/board/{project}`, the cards
+in Done that were closed as delivered included, and of the board published through the sink
+carries `requirement`: the number of the requirement its own `## Source` section cites (or, for a
+defect, the heading over the promise it breaks). `null` means the card cites none, which is not the
+same as a card whose text could not be parsed: that is also `null`, and the read logs a warning and
+still answers. It is read from the card's own text by the same reader the product role uses
+(`_cited_requirement`), with no request per card: anybody who can write the card can change it, so
+hold it no higher than the card's body.
 
 **The words the server owns.** Read `GET /api/v1/vocabulary` instead of keeping a list of your
 own: `brand`; the `stations` of the line in order, `two_stage_only` for the one a single-agent
