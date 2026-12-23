@@ -425,8 +425,9 @@ async def test_a_job_parked_before_this_replays_and_takes_the_new_way_at_its_nex
 
     real = tw.patched
     with monkeypatch.context() as m:
+        later = (wf._A_SERVICE_IS_TRIED_AGAIN, wf._A_STOP_IS_RUN_ONCE_MORE)
         m.setattr(tw, "patched", lambda name: False
-                  if name.startswith(wf._A_SERVICE_IS_TRIED_AGAIN) else real(name))
+                  if name.startswith(later) else real(name))
         async with _worker(env, max_cached_workflows=0):
             h = await _start(env)
             await _parked(h, "impediment")

@@ -46,6 +46,17 @@ PERSON = "person:"
 VISITOR = "visitor:"
 PRIVATE_PREFIXES = (PERSON, VISITOR)
 
+#: Names the platform keeps for its own sessions (the tech lead's, and the turns of the product
+#: role nobody spoke in, `roles/factory_turn.py`): no person's thread may carry one, so a room can
+#: never be the key of a role's session.
+RESERVED_PREFIXES = ("techlead:", "factory:")
+
+
+def is_reserved(key: str) -> bool:
+    """Whether a name begins as one the platform keeps for itself (case folded: a harness that
+    reads names case-blind must not be handed one by a spelling)."""
+    return str(key or "").strip().lower().startswith(RESERVED_PREFIXES)
+
 #: What separates a person's key from one of their sessions' (#335): `person:ana~k3f9a2`.
 SESSION_SEP = "~"
 #: A session id: short, lower-case letters and digits — minted by the page, never a name.
@@ -88,6 +99,8 @@ def key_for(*, named: str, own: str) -> str | None:
     own = str(own or "").strip()
     if not named:
         return own
+    if is_reserved(named):
+        return None
     if is_private(named) and (not own or owner_of(named) != own):
         return None
     return named

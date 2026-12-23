@@ -1971,7 +1971,7 @@
     "/api/v1/promote/{project}/{issue}": {
       "get": {
         "summary": "Promote Info",
-        "description": "Info for the prod-approval dialog: current version + suggested bumps + approvers.\n\nRead-only, and deliberately NOT an action (C-23): it does nothing, it only fetches what a\nform needs to populate itself with. `_forge_and_manifest` and `_env_prod_approvers` are\nimported from the action layer's catalog rather than duplicated here — they are the same\nlookups `approve_prod` and `promote` use to decide who may release, and a second copy is\nexactly the drift moving those two actions was meant to end.",
+        "description": "Info for the prod-approval dialog: current version + suggested bumps + approvers.\n\nRead-only, and deliberately NOT an action (C-23): it does nothing, it only fetches what a\nform needs to populate itself with. `_its_forge_and_manifest` and `_env_prod_approvers` are\nimported from the action layer's catalog rather than duplicated here — they are the same\nlookups `approve_prod` and `promote` use to decide who may release, and a second copy is\nexactly the drift moving those two actions was meant to end.",
         "operationId": "promote_info_api_v1_promote__project___issue__get",
         "parameters": [
           {
@@ -2030,7 +2030,7 @@
     "/api/promote/{project}/{issue}": {
       "get": {
         "summary": "Promote Info",
-        "description": "Info for the prod-approval dialog: current version + suggested bumps + approvers.\n\nRead-only, and deliberately NOT an action (C-23): it does nothing, it only fetches what a\nform needs to populate itself with. `_forge_and_manifest` and `_env_prod_approvers` are\nimported from the action layer's catalog rather than duplicated here — they are the same\nlookups `approve_prod` and `promote` use to decide who may release, and a second copy is\nexactly the drift moving those two actions was meant to end.",
+        "description": "Info for the prod-approval dialog: current version + suggested bumps + approvers.\n\nRead-only, and deliberately NOT an action (C-23): it does nothing, it only fetches what a\nform needs to populate itself with. `_its_forge_and_manifest` and `_env_prod_approvers` are\nimported from the action layer's catalog rather than duplicated here — they are the same\nlookups `approve_prod` and `promote` use to decide who may release, and a second copy is\nexactly the drift moving those two actions was meant to end.",
         "operationId": "promote_info_api_promote__project___issue__get",
         "deprecated": true,
         "parameters": [
@@ -2365,7 +2365,7 @@
     "/api/v1/events": {
       "get": {
         "summary": "Events Stream",
-        "description": "Every event the four streams push today, on one typed, resumable stream.\n\nEach frame is the envelope of `docs/reference/events.schema.json` (`kind`, `id`, `at`,\n`project`, `product`, `data`), sent as an unnamed server-sent event with `id: <n>`; a client\nthat reconnects with `Last-Event-ID: <n>` (or `?cursor=<n>`) gets every event after it, in\norder, none lost and none repeated. Without an id it starts at the next event. `?product=<key>`\nnarrows to one product's events and `?card=<project>/<ref>` to one card's run. The existing\nfour streams keep working.",
+        "description": "What the four streams push, on one typed, resumable stream.\n\nEach frame is the envelope of `docs/reference/events.schema.json` (`kind`, `id`, `at`,\n`project`, `product`, `data`), sent as an unnamed server-sent event with `id: <n>`; a client\nthat reconnects with `Last-Event-ID: <n>` (or `?cursor=<n>`) gets every event after it, in\norder, none lost and none repeated. Without an id it starts at the next event. `?product=<key>`\nnarrows to one product's events and `?card=<project>/<ref>` to one card's run. The existing\nfour streams keep working.",
         "operationId": "events_stream_api_v1_events_get",
         "parameters": [
           {
@@ -2722,7 +2722,7 @@
     "/api/temporal/act/{project}/{issue}": {
       "post": {
         "summary": "Temporal Act",
-        "description": "Single-line strict (ADR-0010): the operator's (or a bot's — same API) decision on a\nPARKED job — 'resume' (re-run / retry a rate-limit now / proceed with a chosen option) or\n'skip' (free the floor). `choice` is the DecisionRequest option key when the park asked a\nquestion.\n\nA MAPPING NOW, not an implementation (C-23). It keeps its URL and its response shape because\n`panel.html` and ADR-0010 both name them, and it forwards to the same `resume`/`skip` rows the\nSlack bot and `beeverforge act` reach. That is the whole point: this route and the Slack verb used to\nbe two independent pieces of code for one decision, and the panel's `choice` — the key of the\noption the job actually offered — existed on this side only.",
+        "description": "Single-line strict (ADR-0010): the operator's (or a bot's — same API) decision on a\nPARKED job — 'resume' (re-run / retry a rate-limit now / proceed with a chosen option) or\n'skip' (set the card aside). `choice` is the DecisionRequest option key when the park asked a\nquestion.\n\nA MAPPING NOW, not an implementation (C-23). It keeps its URL and its response shape because\n`panel.html` and ADR-0010 both name them, and it forwards to the same `resume`/`skip` rows the\nSlack bot and `beeverforge act` reach. That is the whole point: this route and the Slack verb used to\nbe two independent pieces of code for one decision, and the panel's `choice` — the key of the\noption the job actually offered — existed on this side only.",
         "operationId": "temporal_act_api_temporal_act__project___issue__post",
         "parameters": [
           {
@@ -5623,7 +5623,7 @@
         "additionalProperties": true,
         "type": "object",
         "title": "BoardRead",
-        "description": "`/api/board/{project}` — `columns`/`cards` are `None` when the board could not be read.\n\n`column_keys` is the stage of each of `columns`, in the same order: `backlog`, `todo`,\n`in_progress`, `in_review`, `needs_review`, `needs_action`, `done`, or `\"\"` for a column the\nproject maps to no stage. `pickup_column` is the column work is picked up from, which a\nmisconfigured board may not have. `backlog_column` is the column of a card nobody queued, and\n`None` on a board that has none. All three are `None` wherever `columns` is. `why` is the\nsentence of a board that was read and has no columns (#689), where `columns` is `None`."
+        "description": "`/api/board/{project}` — `columns`/`cards` are `None` when the board could not be read.\n\n`column_keys` is the stage of each of `columns`, in the same order: `backlog`, `todo`,\n`in_progress`, `in_review`, `needs_review`, `needs_action`, `done`, or `\"\"` for a column the\nproject maps to no stage. `pickup_column` is the column work is picked up from, which a\nmisconfigured board may not have. `backlog_column` is the column of a card nobody queued, and\n`None` on a board that has none. All three are `None` wherever `columns` is. `why` is the\nsentence of a board that was read and has no columns (#689), where `columns` is `None`, or of\none that was read in part, where they are there."
       },
       "BoardStageWord": {
         "properties": {

@@ -378,6 +378,15 @@ STAGED_BY_THE_FACTORY = {"manual_verify", "tl_answer", "tests"}
 #: — and what cards wait for beside the cards that go in the queue (`engine._stage_together`)
 STAGED_AS_A_BATCH = {"batch", "together"}
 
+#: THE KIND NO MARKER STAGES BECAUSE NO REPLY OF THE CLASSIC ROLE DOES: what only a session puts in
+#: front of a person (#1276, `roles/door_acts.py`), by a tool. What each of its acts is, and that
+#: it is done, is `tests/test_a_session_can_do_everything_the_classic_role_does.py`'s to prove.
+STAGED_BY_A_SESSION = {"session"}
+
+#: THE KIND A MARKER STAGES BESIDE ITS OWN (#1308): `[[DESCARTE: REQ-N; em favor de REQ-M]]` marks
+#: the first replaced by the second, where the same marker without it gives the first up.
+STAGED_BY_WHAT_A_MARKER_SAYS = {"supersede"}
+
 
 def test_every_staging_marker_says_what_it_stages():
     assert set(STAGED_BY) == set(STAGING_MARKERS) - {REQUEST_MARKER}
@@ -386,7 +395,8 @@ def test_every_staging_marker_says_what_it_stages():
 def test_every_act_the_role_has_is_one_it_can_propose_or_is_still_listed():
     """THE NEXT ACT CANNOT BE ADDED THE OLD WAY. A kind the confirmation executes is staged by a
     marker the model can write, or is on the shrinking list of kinds a sentence still reaches."""
-    proposed = set(STAGED_BY.values()) | STAGED_BY_THE_FACTORY | STAGED_AS_A_BATCH
+    proposed = (set(STAGED_BY.values()) | STAGED_BY_THE_FACTORY | STAGED_AS_A_BATCH
+                | STAGED_BY_A_SESSION | STAGED_BY_WHAT_A_MARKER_SAYS)
 
     assert set(_EXECUTORS) - proposed == set(STILL_BY_A_SENTENCE), (
         set(_EXECUTORS) - proposed, set(STILL_BY_A_SENTENCE))

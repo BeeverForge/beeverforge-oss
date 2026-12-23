@@ -294,7 +294,7 @@ def test_a_wait_only_the_panel_button_recorded_is_lifted_when_its_card_leaves(
     assert board.set_column(issue=refs["Y"], issue_url="", name="Backlog") is True
     monkeypatch.setenv("BEEVERFORGE_SANDBOX", "worktree")
     lanes.record("shop", {})                 # a previous pass left nothing on the board
-    assert _scan() == [refs["Z"]]
+    assert _scan() == []                     # Z has the place the button gave it
 
     rows = list(record.read(record.keyed_sink(), "shop", refs["Y"]).rows)
     assert [r.event for r in rows] == ["held_behind", "hold_lifted"]

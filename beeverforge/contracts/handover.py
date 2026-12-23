@@ -35,9 +35,11 @@ from beeverforge.contracts.review_threads import REVIEW_THREADS
 #: The key the block is written under: the one word that tells it from any other json in a message.
 PROVEN_BY = "proven_by"
 #: How many tests one criterion's proof may name, and how long a name may be: they ride in the
-#: job's history, and a criterion that needs more than these names the file that holds them.
+#: job's history, and a criterion that needs more than these names the file that holds them. A name
+#: is a path and the test in it: at 200 characters a real one was cut without a word and then "not
+#: in the repository"; no path a repository is checked out with is longer than this.
 NAMES_PER_CRITERION = 3
-NAME_MAX = 200
+NAME_MAX = 4096
 
 _BLOCK = re.compile(r"(?<![ \t])[ \t]*```(?:json)?\s*(\{.*?\})\s*```[ \t]*\n?", re.DOTALL)
 _CRITERION = re.compile(r"^\s*(?:criterion)?\s*#?(\d{1,3})\s*$", re.IGNORECASE)

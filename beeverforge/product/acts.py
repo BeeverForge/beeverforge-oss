@@ -124,7 +124,10 @@ def _drop() -> str:
             "REQ-NNNN; <why, in their words>]] on its own line, nothing after the `;` when they "
             f"gave no reason. {STAGED_AFTER_YOUR_REPLY} It takes the requirement off the table "
             "with nothing in its place, and the reason is written on the record and read back "
-            "months later, so it is theirs, never yours. NOT for a question or a doubt (\"drop 2? "
+            "months later, so it is theirs, never yours. WHEN ANOTHER REQUIREMENT THAT IS WRITTEN "
+            "ALREADY TOOK ITS PLACE, and they ask for it to be marked so, write [[DESCARTE: "
+            "REQ-NNNN; em favor de REQ-MMMM]], MMMM the one that stays: it is marked as replaced, "
+            "not given up. NOT for a question or a doubt (\"drop 2? "
             "does it still make sense?\"), nor for a requirement they want written differently — "
             "that is a new request.\n\n"
     ).removesuffix("\n\n")
@@ -428,7 +431,11 @@ def _report() -> str:
             "nada>]] on its own line. It needs NO YES: it changes nothing in the product. The "
             "platform tells the operators at once — what you saw, the card or this conversation "
             "and the person's words — and says in one line under your reply that it was reported "
-            "and how the person hears back, so do not say that yourself. NEVER tell the person to "
+            "and how the person hears back, so do not say that yourself. WHAT THE PERSON ADDS TO A "
+            "NOTICE ALREADY RAISED — an approval, a question for the operators — goes the same "
+            "way, with the notice's id first: [[AVISO_OPERADORES: N-…: <all they asked to pass "
+            "on>; <the card, or nada>]]. Without the marker nothing is added, so never write that "
+            "something is with the operators on your own word. NEVER tell the person to "
             "report it, nor to tell or find somebody — the platform team, an operator, the "
             "factory's owner, whoever has access: telling them is yours, through this act. NOT "
             "for something the person decides (that is a proposal), nor for the product's own "
@@ -578,10 +585,10 @@ _GRAMMAR = (
     ("[[ACEITE: #N]]", "accept", "tried a change that waits on them and says it is right, or "
      "accepts verifying by hand"),
     ("[[ACORDO: REQ-NNNN]]", "agree", "says a requirement IS agreed; NOT a question or a plan"),
-    ("[[DESCARTE: REQ-NNNN; <why, in their words>]]", "drop", "says a requirement is no longer "
-     "wanted; NOT a doubt"),
-    ("[[REGISTRO: REQ-NNNN; <the decision, in their words>]]", "record", "states a decision to "
-     "write into a requirement"),
+    ("[[DESCARTE: REQ-NNNN; <why, in their words>]]", "drop", "a requirement no longer wanted; "
+     "NOT a doubt (`; em favor de REQ-M` when replaced)"),
+    ("[[REGISTRO: REQ-NNNN; <the decision, in their words>]]", "record", "a decision to write into "
+     "a requirement"),
     ("[[FATO: <the fact, in their words>]]", "fact", "dictates a business fact to keep"),
     ("[[QUEBRAR: REQ-NNNN]]", "break", "asks for an AGREED requirement's cards (`; falta: "
      "<titles>`: those it lacks)"),
@@ -593,15 +600,15 @@ _GRAMMAR = (
      "requirement"),
     ("[[REFINAR: <card>]]", "refine", "wants criteria on a card with none"),
     ("[[ESPERA: <card>; <cards, or nenhum>; <why>]]", "waits", "what cards wait for, as they "
-     "decide it: a line per card, many at once"),
+     "decide it: a line per card"),
     ("[[DEFEITO:REQ-NNNN]] or [[DEFEITO]]", "defect", "reports a MALFUNCTION, NOT a new "
      "capability"),
     ("[[TICKET: <title>]]", "ticket", "asks to open a card or fix how something is shown"),
     ("[[ORDEM: 7, 3, 9]]", "order", "gives cards an order, top first; NOT to queue one"),
     ("[[FILA: 33; primeiro]] or [[FILA]]", "queue", "puts NAMED or described cards in the queue; "
      "alone, STARTS the agreed work; NOT a question; a yes spends money"),
-    ("[[USO: <concept file>; REQ-n]]", "teach", "reports the system working as designed: "
-     "teach, never a defect"),
+    ("[[USO: <concept file>; REQ-n]]", "teach", "reports the system working as designed; NOT a "
+     "defect"),
     ("[[ARQUIVAR: <file> | <title> | <cliente/interno>; <card>]]", "file", "which shared "
      "files are product documents"),
     ("[[INSTRUIR: <card>; <instruction>]]", "instruct", "a card's instruction for its next run"),

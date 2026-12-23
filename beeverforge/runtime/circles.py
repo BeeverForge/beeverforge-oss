@@ -122,13 +122,40 @@ def of_the_board(tickets, *, default_repo: str = "") -> dict[str, list[str]]:
     return graph
 
 
+def with_the_splits(graph: Mapping[str, Iterable[str]], tickets, *,
+                    default_repo: str = "") -> dict[str, list[str]]:
+    """`graph` (`of_the_board`) and, in it, every card that was split and closed waiting for its
+    open parts. A WAIT ON A CARD THAT WAS SPLIT IS A WAIT ON ITS PARTS (`predecessors`): the factory
+    holds the waiter until every part is delivered, so a part that waits for the waiter closes a
+    circle. A card still open keeps its own waits.
+
+    FOR THE DOOR WHERE A PERSON CHANGES WHAT ONE CARD WAITS FOR (`module._a_wait_that_cannot_be`),
+    and for the path of ONE card told whole to a session (`roles/product_tools._the_path`), AND FOR
+    NO READER OF THE BOARD. These nodes were first put into `of_the_board` itself, and every reader
+    of the board changed with it, on every project: the closed card was listed among the cards that
+    wait behind each of its parts, and the page, the queue and the start reading said circles
+    through a card they never show. A closed card is a node only where a wait is about to be
+    written, which is where the circle can still be refused."""
+    from beeverforge.contracts.refs import split_parent_of
+
+    graph = {card: list(waits) for card, waits in graph.items()}
+    carried: dict[str, list[str]] = {}
+    for t in tickets or ():
+        parent = split_parent_of(t.title or "")
+        if parent and t.state != "closed":
+            carried.setdefault(key(parent, default_repo), []).append(key(t.number, default_repo))
+    for parent, parts in carried.items():
+        graph.setdefault(parent, parts)
+    return graph
+
+
 def keys_of(project) -> Callable[[object], str]:
     """`key` for the cards of `project`: its own repository's by their number, spelled as the
     pickup compares them."""
-    from beeverforge.runtime.card_repo import _is_default_repo, _ref_repo
+    from beeverforge.runtime.card_repo import _is_default_repo, as_spelled
 
     def key_of(ref: object) -> str:
-        repo, bare = _ref_repo(project, ref)
+        repo, bare = as_spelled(project, ref)
         return (bare if _is_default_repo(project, repo) else f"{repo}#{bare}").upper()
 
     return key_of

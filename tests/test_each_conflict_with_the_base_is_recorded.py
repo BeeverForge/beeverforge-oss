@@ -14,6 +14,7 @@ import pytest
 
 from beeverforge.adapters.sandbox.base import AgentStillRunning
 from beeverforge.contracts import AgentRunResult
+from tests import test_walking_skeleton as skeleton
 from tests.test_a_conflict_gets_a_builder_pass_before_anybody_is_called import (  # noqa: F401
     THE_BASES,
     Builder,
@@ -32,7 +33,8 @@ from tests.test_a_conflict_in_derived_files_is_settled_by_their_commands import 
     AddsAPart,
 )
 
-POISON = {"base_files": {"poison.txt": "BAD\n"}, "validate": {"test": "! test -f poison.txt"}}
+POISON = {"base_files": {"poison.txt": "BAD\n"},
+          "validate": {"test": skeleton.of_the_card("! test -f poison.txt")}}
 
 
 class Limited(Builder):

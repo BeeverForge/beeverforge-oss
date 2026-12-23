@@ -11,7 +11,9 @@ this module is the journal that makes one stream of them:
     number of this process's journal and keeps it for resume;
   · `EventFeed.after(cursor)` answers every event after `cursor`, in order; an id the kept
     history does not cover — older than it, or from before this process restarted — is `expired`,
-    and the stream sends the schema's `resync` event rather than pretending nothing was lost;
+    and the stream sends the schema's `resync` event rather than pretending nothing was lost.
+    A process numbers from the microsecond it started, so an id of an earlier process is below
+    every id of this one;
   · the history is bounded (`HISTORY` events): a process that never restarts must not grow with
     everything it ever pushed;
   · a journal line published by the log stream and read again by a card filter is one event,
@@ -28,6 +30,7 @@ import hashlib
 import json
 import logging
 import threading
+import time
 from collections import deque
 from datetime import UTC, datetime
 from typing import get_args
@@ -53,6 +56,15 @@ LOG_SEEN = 8192
 #: schema, so a stream not narrowed to one names every product with this key.
 ALL_PRODUCTS = "*"
 
+#: How many of a run's journal lines a `?card=` filter brings into the shared journal the first
+#: time this process reads that card: a long run must not push every other event out of it.
+BACKFILL = HISTORY // 4
+
+#: The frames of a conversation that say the same thing to everybody who reads it. Every socket
+#: open on the conversation is handed its own copy; the journal keeps one. Every other frame of
+#: the chat answers or describes one socket's person.
+CONVERSATION_KINDS = frozenset({"said", "reply", "status", "reply_partial"})
+
 #: The kinds one journal row may carry as its own `kind`, the schema's `LogData.kind`.
 EVENT_KINDS = frozenset(get_args(EventKind))
 
@@ -62,22 +74,35 @@ class EventFeed:
 
     def __init__(self, history: int = HISTORY) -> None:
         self._lock = threading.Lock()
-        self._seq = 0
+        self._seq = self._origin = time.time_ns() // 1000
         self._history: deque[dict] = deque(maxlen=max(1, int(history)))
         self._last_temporal = ""
         self._last_floor: BoundedDict[str, str] = BoundedDict(256)
         self._log_positions: BoundedDict[tuple[str, str], int] = BoundedDict(LOG_POSITIONS)
         self._log_seen: BoundedDict[tuple, bool] = BoundedDict(LOG_SEEN)
+        self._told: BoundedDict[str, bool] = BoundedDict(LOG_SEEN)
 
-    def reset(self) -> None:
-        """Forget everything this process kept — for a test's own bench, never a production call."""
+    def reset(self, origin: int = 0) -> None:
+        """Forget everything this process kept and number from `origin` — for a test's own bench,
+        never a production call."""
         with self._lock:
-            self._seq = 0
+            self._seq = self._origin = int(origin)
             self._history.clear()
             self._last_temporal = ""
             self._last_floor.clear()
             self._log_positions.clear()
             self._log_seen.clear()
+            self._told.clear()
+
+    def said_once(self, frame: dict, *, conversation: str, product: str) -> bool:
+        """Whether this is the first time the journal is handed `frame` of `conversation`."""
+        said = {k: frame.get(k) for k in ("kind", "seq", "id", "turn", "n", "text")}
+        key = json.dumps([product, conversation, said], sort_keys=True, default=str)
+        with self._lock:
+            if key in self._told:
+                return False
+            self._told[key] = True
+            return True
 
     def latest(self) -> int:
         with self._lock:
@@ -89,7 +114,7 @@ class EventFeed:
 
     def publish(self, stream: str, frame: dict, *, event: str | None = None,
                 project: str | None = None, product: str | None = None,
-                only_person: str = "") -> dict | None:
+                only_person: str = "", only_reader: object = None) -> dict | None:
         """Map one frame of `stream` onto the envelope, validate it, number it and keep it."""
         if not isinstance(frame, dict):
             return None
@@ -111,7 +136,7 @@ class EventFeed:
                 return None
             self._seq = seq
             record = {"seq": seq, "id": str(seq), "at": at, "envelope": envelope,
-                      "source": stream, "only_person": only_person,
+                      "source": stream, "only_person": only_person, "only_reader": only_reader,
                       "project": envelope.get("project") or project or ""}
             self._history.append(record)
             return record
@@ -129,13 +154,16 @@ class EventFeed:
             self._last_floor[project] = payload
         return self.publish("/api/stream", frame, project=project or None)
 
-    def publish_temporal(self, frame: dict, *, force: bool = False) -> dict | None:
-        """One durable-engine snapshot, when it changed; `force` sends the opening frame."""
+    def publish_temporal(self, frame: dict, *, opening_for: object = None) -> dict | None:
+        """One durable-engine snapshot, when it changed. A stream that has just opened is told the
+        snapshot as it stands (`opening_for`), and nobody else is told it again."""
         if not isinstance(frame, dict):
             return None
         payload = json.dumps(frame, sort_keys=True, default=str)
-        if not force and payload == self._last_temporal:
-            return None
+        if payload == self._last_temporal:
+            if opening_for is None:
+                return None
+            return self.publish("/api/temporal/stream", frame, only_reader=opening_for)
         self._last_temporal = payload
         return self.publish("/api/temporal/stream", frame)
 
@@ -188,7 +216,7 @@ class EventFeed:
     def publish_log_lines(self, project: str, ref: str, lines: list[object]) -> list[dict]:
         """The lines of a run's journal this process has not published yet, in order."""
         key = (project, ref)
-        start = int(self._log_positions.get(key, 0))
+        start = int(self._log_positions.get(key, max(0, len(lines) - BACKFILL)))
         if len(lines) <= start:
             if len(lines) < start:  # the journal was rotated or replaced: read it from its start
                 self._log_positions[key] = 0
@@ -209,9 +237,9 @@ class EventFeed:
         missed events and is expired."""
         with self._lock:
             if not self._history:
-                return [], cursor > self._seq
+                return [], cursor != self._seq
             oldest = self._history[0]["seq"]
-            expired = cursor < oldest - 1 or cursor > self._seq
+            expired = cursor < max(oldest - 1, self._origin) or cursor > self._seq
             return [r for r in self._history if r["seq"] > cursor], expired
 
     def resync_frame(self, product: str = "") -> dict:

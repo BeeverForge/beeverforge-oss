@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.test_a_stream_ends_when_its_credential_does import Stream
+from tests.the_stream_driver import Stream
 
 ROOT = Path(__file__).resolve().parents[1]
 EVENTS = "/api/v1/events"
@@ -148,7 +148,7 @@ async def test_every_source_arrives_as_an_envelope_its_schema_accepts(open_panel
                      project="acme", product="project:acme")
         feed.publish_temporal({"connected": True, "address": "a", "ui_base": "",
                                "ui_hint": "", "jobs": [], "intake": {"known": True},
-                               "build": {}}, force=True)
+                               "build": {}})
         feed.publish_log("acme", "7", {"kind": "note", "message": "the run began"})
 
         got = await _until(stream, count=4)
@@ -278,6 +278,7 @@ def test_an_evicted_cursor_gets_a_schema_valid_resync():
     from beeverforge.api import event_feed, events
 
     feed = event_feed.EventFeed(history=2)
+    feed.reset()
     for name in ("one", "two", "three"):
         feed.publish_floor({"kind": "update", "project": "acme",
                             "projects": [{"name": name}]})
@@ -422,3 +423,114 @@ def test_the_stream_is_in_the_openapi_description_and_the_contract():
     said = " ".join(text.split())
     for word in ("Last-Event-ID", "cursor", "product", "card", "events.schema.json"):
         assert word in said, f"the contract does not describe {word}"
+
+
+def _said(seq, text, speaker):
+    return {"kind": "said", "seq": seq, "id": f"m{seq}", "text": text, "speaker": speaker,
+            "mine": False, "overheard": False}
+
+
+def _sub(person, conversation, *, restricted=False):
+    import asyncio
+
+    from beeverforge.api.product_chat import Subscriber
+
+    return Subscriber(person=person, own=f"person:{person}", product="project:acme",
+                      project="acme", conversation=conversation, may_read_room=True,
+                      frames=asyncio.Queue(), restricted=restricted)
+
+
+async def test_events_after_a_restart_are_not_lost_to_an_older_processes_cursor(open_panel):
+    """The new process has already published more events than the old cursor counted."""
+    from beeverforge.api import event_feed
+    from beeverforge.api.app import app
+
+    before = event_feed.EventFeed()
+    for name in ("one", "two", "three"):
+        before.publish_floor({"kind": "update", "project": "acme",
+                              "projects": [{"name": name}]})
+    feed = open_panel
+    after = event_feed.EventFeed()
+    feed.reset(origin=after.latest())
+    for name in ("four", "five", "six", "seven", "eight"):
+        feed.publish_floor({"kind": "update", "project": "acme",
+                            "projects": [{"name": name}]})
+
+    stream = Stream(app, EVENTS)
+    stream.scope["headers"].append((b"last-event-id", str(before.latest()).encode()))
+    async with stream:
+        got = await _until(stream, count=1)
+
+    assert got[0][1]["kind"] == "resync", got
+
+
+async def test_two_sockets_of_one_room_journal_what_was_said_once_and_mine_is_the_readers(
+        open_panel, monkeypatch):
+    from beeverforge.api import product_chat
+    from beeverforge.api.app import app
+
+    monkeypatch.setenv("BEEVERFORGE_PANEL_TOKENS", "tok-ana:ana:Ana,tok-bruno:bruno:Bruno")
+
+    async with Stream(app, EVENTS, cookie="tok-ana") as ana, \
+            Stream(app, EVENTS, cookie="tok-bruno") as bruno:
+        await ana.read(1)
+        await bruno.read(1)
+        for person in ("ana", "bruno"):
+            product_chat.publish(_sub(person, "acme"), _said(1, "room words", "ana"))
+        product_chat.publish(_sub("ana", "acme"), {"kind": "ack", "id": "m1", "ahead": 0, "ok": True, "text": "",
+                                                   "product": "project:acme"})
+        product_chat.publish(_sub("bruno", "acme"), _said(2, "after", "bruno"))
+        ana_got = await _until(ana, count=3)
+        bruno_got = await _until(bruno, count=2)
+
+    assert [f["kind"] for _id, f in ana_got] == ["said", "ack", "said"]
+    assert [f["data"]["mine"] for _id, f in ana_got if f["kind"] == "said"] == [True, False]
+    assert [(f["kind"], f["data"]["mine"]) for _id, f in bruno_got] == [
+        ("said", False), ("said", True)]
+
+
+def test_words_of_a_conversation_not_everybody_opens_stay_with_who_opened_it(open_panel):
+    from beeverforge.api import product_chat
+
+    product_chat.publish(_sub("ana", "room:action", restricted=True), _said(1, "action", "ana"))
+
+    [record] = open_panel.after(0)[0]
+    assert record["only_person"] == "person:ana"
+
+
+async def test_the_opening_jobs_snapshot_is_told_to_the_stream_that_opened_only(open_panel):
+    frame = {"connected": True, "address": "a", "ui_base": "", "error": "", "jobs": [],
+             "build": {}}
+    first = open_panel.publish_temporal(frame, opening_for="first")
+    second = open_panel.publish_temporal(frame, opening_for="second")
+
+    assert first["only_reader"] is None, "a change is everybody's"
+    assert second["only_reader"] == "second"
+    assert open_panel.publish_temporal(frame) is None
+
+
+def test_a_card_followed_for_the_first_time_brings_a_bounded_part_of_its_journal(open_panel):
+    from beeverforge.api import event_feed
+
+    lines = [{"kind": "note", "message": str(n)} for n in range(event_feed.BACKFILL + 50)]
+
+    made = open_panel.publish_log_lines("acme", "7", lines)
+
+    assert len(made) == event_feed.BACKFILL
+    assert made[-1]["envelope"]["data"]["message"] == str(len(lines) - 1)
+
+
+async def test_the_stream_ends_when_the_token_that_opened_it_is_rotated(open_panel, monkeypatch):
+    from beeverforge.api import app as api
+
+    monkeypatch.setenv("BEEVERFORGE_PANEL_TOKEN", "the-old-token")
+    clock = [1000.0]
+    monkeypatch.setattr(api, "_stream_clock", lambda: clock[0])
+    async with Stream(api.app, EVENTS, query="token=the-old-token") as stream:
+        await stream.read(2)
+        monkeypatch.setenv("BEEVERFORGE_PANEL_TOKEN", "the-new-token")
+        clock[0] += api._STREAM_RECHECK_S + 1
+        rest = await stream.read(12)
+
+    assert any(isinstance(c, str) and c.startswith("event: ended") for c in rest), rest
+    assert rest[-1] is Stream.END

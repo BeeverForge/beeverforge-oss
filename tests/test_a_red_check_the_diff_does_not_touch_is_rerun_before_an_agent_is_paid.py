@@ -50,7 +50,7 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
 from beeverforge.adapters.forge import base
-from beeverforge.contracts import JobState, RunResult
+from beeverforge.contracts import JobState, Manifest, RunResult
 from beeverforge.contracts.checks import Check, decide
 from beeverforge.runtime import repairable
 from beeverforge.runtime.temporal import activities as acts
@@ -142,6 +142,8 @@ def on_the_worker(monkeypatch):
                               forge=None)
     monkeypatch.setattr(acts, "ProjectRegistry", lambda: SimpleNamespace(get=lambda _n: project))
     monkeypatch.setattr(acts, "_ref_repo", lambda _p, _i: ("acme/x", ""))
+    # the pull request's own repository, whose manifest declares no place for a check's findings
+    monkeypatch.setattr(acts, "_worker_checkout", lambda _p, _r: (None, Manifest(), "", ""))
     monkeypatch.setattr(acts, "_runner_view", lambda _p, _i: (project, ""))
     monkeypatch.setattr(acts, "_resolved_image", lambda _p, sandbox: "")
     monkeypatch.setattr(acts, "box_options", lambda _p, _axis, **_k: {})
@@ -156,7 +158,7 @@ def on_the_worker(monkeypatch):
                             lambda _s: SimpleNamespace(remote=door == "remote"))
 
         def runner(*a, **kw):
-            def repair_ci(issue, ci_log, pr_url="", human=False):
+            def repair_ci(issue, ci_log, pr_url="", human=False, may_be_old=False):
                 agents.append(ci_log)
                 return RunResult(ticket_id=issue, state=state, pr_url=pr_url,
                                  code_changed=changed)

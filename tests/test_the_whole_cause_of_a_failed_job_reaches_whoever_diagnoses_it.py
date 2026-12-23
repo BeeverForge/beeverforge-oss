@@ -172,6 +172,8 @@ async def test_the_park_a_real_workflow_publishes_carries_the_whole_cause():
         async with worker:
             h = await _start(env.client, JobParams(project="p", issue="21", promote=False))
             await _wait_parked(h)
+            await env.sleep(timedelta(minutes=12))      # run once more by the factory first
+            await _wait_parked(h)
             parked = await h.query(JobWorkflow.awaiting_action)
             await h.signal(JobWorkflow.act_on_impediment, args=["skip"])
             await h.result()
@@ -230,7 +232,7 @@ def _the_round_reads(monkeypatch, tmp_path, payload: dict):
                   "_close_unfiled_of_retired", "_settle_waits_by_the_platform"):
         monkeypatch.setattr(acts, quiet, lambda *a, **k: None)
     monkeypatch.setattr(acts, "_the_rounds_deliveries", _nothing)
-    monkeypatch.setattr(acts, "_the_rounds_merged_cards", _nothing)
+    monkeypatch.setattr(acts, "_the_rounds_strandings", _nothing)
     monkeypatch.setattr(acts, "_offer_the_release_to_the_client", _nothing)
     monkeypatch.setattr(acts, "_queued_tickets", lambda project: [])
     monkeypatch.setattr(acts, "_recent_causes", lambda name: {})

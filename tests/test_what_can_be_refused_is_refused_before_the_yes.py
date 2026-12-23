@@ -268,6 +268,7 @@ def test_a_board_that_cannot_be_read_refuses_nothing_before_the_yes(deployment, 
 ASKED_ELSEWHERE = {
     "accept": "the requirement is read in its branch: agreed already, dropped, not there",
     "drop": "the requirement is read in its branch: off the table already, not there",
+    "supersede": "the two requirements are read in its branch (`prepare_supersede`)",
     "decision": "the requirement is read in its branch: dropped, not there",
     "breakdown": "the requirement is read in its branch: not a promise, not there",
     "correct": "`correction_blocked`, in its branch",
@@ -284,6 +285,8 @@ ASKED_ELSEWHERE = {
     "tl_answer": "the Tech Lead asked it, of the person whose answer it is",
     "tests": "the runs are read, and who may run one asked, before it is offered "
              "(`_the_test_evidence`)",
+    "session": "each act's own refusal, asked by `confirm._may_say_yes` before it is shown and "
+               "again before its first write (`roles/door_acts.refused`)",
 }
 
 
