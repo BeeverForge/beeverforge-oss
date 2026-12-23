@@ -5430,6 +5430,17 @@
             ],
             "title": "Requester Read"
           },
+          "requirement": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requirement"
+          },
           "areas": {
             "anyOf": [
               {
@@ -5470,7 +5481,7 @@
         "additionalProperties": true,
         "type": "object",
         "title": "BoardCard",
-        "description": "One card of a board read.\n\n`requester` is who asked for the card, as the platform names people, and `requester_forge` the\nsame person as the tracker names them. Both are read from the card's text: its front matter,\nelse the labelled line an older card carries. `null` means the text names nobody, never an\nempty string. `requester_read` is `false` when there was no text to read them from, so who asked\ncannot be told, which is not the same as nobody.\n\nTHESE ARE THE CARD'S OWN TEXT: anybody who can write the card can change them. A rule about who\nmay do what holds them no higher than the card's body."
+        "description": "One card of a board read.\n\n`requester` is who asked for the card, as the platform names people, and `requester_forge` the\nsame person as the tracker names them. Both are read from the card's text: its front matter,\nelse the labelled line an older card carries. `null` means the text names nobody, never an\nempty string. `requester_read` is `false` when there was no text to read them from, so who asked\ncannot be told, which is not the same as nobody.\n\n`requirement` is the number of the requirement the card says it carries out, read by\n`_cited_requirement` from the card's own `## Source` section (or, for a defect, its heading).\n`null` when the card cites none, or when its text cannot be parsed (which is logged and never\nfails the read).\n\nTHESE ARE THE CARD'S OWN TEXT: anybody who can write the card can change them. A rule about who\nmay do what holds them no higher than the card's body."
       },
       "BoardRead": {
         "properties": {
@@ -8368,6 +8379,20 @@
               }
             ],
             "title": "Board Number"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
           }
         },
         "type": "object",

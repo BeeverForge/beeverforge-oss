@@ -144,6 +144,12 @@ class ProductConfig(BaseModel):
     #: kept configured but switched off, without deleting the section (an incident switch)
     enabled: bool = True
 
+    #: True when `product_first_source` created the product's code repository through its
+    #: `create` path (#260): the breakdown then waits until onboarding has proven its box on this
+    #: deployment. Omitted from a registry entry that never used that path, so such an entry is
+    #: byte for byte what it was.
+    awaiting_box_proof: bool = False
+
     #: WHERE THE CLIENT GOES TO TRY IT before it goes live (board #6). Named for them, not for the
     #: pipeline: the manifest already declares a staging environment for the platform to VERIFY,
     #: and that entry is a deploy ref and a health URL — machine coordinates, in the client's
@@ -176,6 +182,8 @@ class ProductConfig(BaseModel):
         written = handler(self)
         if isinstance(written, dict) and written.get("knowledge", "") is None:
             written.pop("knowledge")
+        if isinstance(written, dict) and not written.get("awaiting_box_proof"):
+            written.pop("awaiting_box_proof", None)
         return written
 
 
