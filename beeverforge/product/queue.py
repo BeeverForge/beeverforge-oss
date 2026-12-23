@@ -37,6 +37,10 @@ class Readiness(BaseModel):
     """The board's arithmetic: what is queued, what could be, and what is in the way."""
 
     in_progress: int = 0
+    #: cards a work column holds with NO JOB behind them (`card_state.stranded_among`): they are not
+    #: the factory working, so they are not in `in_progress` — counted there, an idle floor read as
+    #: busy for as long as a stopped job's card sat in In progress
+    stranded: list[str] = Field(default_factory=list)
     #: WHICH cards are queued — never in what order they start (T6). The board read lists the
     #: most recently updated card first, and that listing was read as the queue's order: the board
     #: numbered a confirmed queue upside down and an ask to reorder judged and wrote by it. Sorted
@@ -73,7 +77,8 @@ class Readiness(BaseModel):
 
 
 
-    @field_validator("todo", "ready", "needs_refinement", "parked", "waiting", mode="before")
+    @field_validator("todo", "ready", "needs_refinement", "parked", "waiting", "stranded",
+                     mode="before")
     @classmethod
     def _ref_lists_are_strings(cls, v):
         """Same rule as the scalar refs above, for the collections of them."""
@@ -84,7 +89,8 @@ class Readiness(BaseModel):
 def readiness(tickets: list[Ticket], *, todo_key: str = "todo",
               active_keys: tuple[str, ...] = ("in_progress",),
               backlog_key: str = "backlog",
-              stages: dict[str, str] | None = None) -> Readiness:
+              stages: dict[str, str] | None = None,
+              stranded: frozenset[str] | set[str] = frozenset()) -> Readiness:
     """Read the board's state. Pure, so the claim "the factory is idle and could be working" is
     arithmetic a human can check rather than something a model asserted.
 
@@ -95,7 +101,12 @@ def readiness(tickets: list[Ticket], *, todo_key: str = "todo",
     from a backlog it could not see — while the product role itself had just filed the cards into
     the board's own `Pendências` (#496). `stages` is that board's answer for each of its columns
     (`triage.stage_of`); a caller with no board to ask passes none and is read by the platform's
-    own seven names, as before."""
+    own seven names, as before.
+
+    `stranded` ARE THE REFS THE ENGINE FOUND WITH NO JOB (`card_state.stranded_among`), handed in so
+    this stays arithmetic: a card in an active column that is one is not being worked on."""
+    from beeverforge.product.new_text import is_held
+
     out = Readiness()
     for t in tickets:
         if t.state != "open":
@@ -106,6 +117,8 @@ def readiness(tickets: list[Ticket], *, todo_key: str = "todo",
             # idle floor behind a spike somebody parked there months ago
             if t.human_owned or t.is_container:
                 out.parked.append(t.number)
+            elif canonical_ref(t.number) in stranded:
+                out.stranded.append(t.number)
             else:
                 out.in_progress += 1
         elif stage == todo_key:
@@ -113,7 +126,7 @@ def readiness(tickets: list[Ticket], *, todo_key: str = "todo",
         elif stage == backlog_key:
             if t.human_owned or t.is_container:
                 out.parked.append(t.number)
-            elif has_criteria(t):
+            elif has_criteria(t) and not is_held(t.body or ""):
                 out.ready.append(t.number)
             else:
                 out.needs_refinement.append(t.number)

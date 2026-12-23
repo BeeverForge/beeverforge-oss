@@ -204,13 +204,17 @@ async def _hours_at_the_gate(env, h, hours: int = 3) -> None:
 # ── the stop, as it was seen ────────────────────────────────────────────────────────────────────
 
 async def test_a_merge_ordered_after_a_late_pass_is_seen_soon_after_it_completes(env):
-    """Push, approval, the policy's order, a build of four and a half minutes: the job learns of
-    the merge at its next quick look, not a quarter of an hour after the order."""
+    """Push, approval, the order, a build of four and a half minutes: the job learns of the merge at
+    its next quick look, not a quarter of an hour after the order. The order is the person's: the
+    policy's own went with the rule that a pass leaves the merge to one."""
     N.policy_merges = N.completes = True
     async with _worker(env):
         h = await _start(env)
         await _hours_at_the_gate(env, h)
         await answer_merge_gate(h, "adjust", "add the other document", "ana")
+        await _until(lambda: bool(N.moved), "the pass")
+        await _at_the_gate(h)
+        await answer_merge_gate(h, "merge", "", "ana")
         result = await h.result()
     assert result.state == JobState.MERGED
     pushed, ordered = N.moved

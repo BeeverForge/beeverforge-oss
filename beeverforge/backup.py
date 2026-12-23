@@ -48,8 +48,13 @@ _NAME = re.compile(rf"^{re.escape(PREFIX)}(\d{{4}}-\d{{2}}-\d{{2}}){re.escape(SU
 
 #: What is derived, and so never archived: the product index, the search record, the recall index
 #: and the publications the schedules rebuild. By name, in whatever directory they are met.
+#: The tech lead's bench and the changes it filed are copies of the code, rebuilt from the forge;
+#: the harness's own folder in a role's home (`.claude`) holds a second copy of the conversation's
+#: words, which a deletion has to reach and the platform's own record makes good;
+#: a conversation's ground is a view of the checkouts and sits beside them, not under a state
+#: directory, so no archive reaches it.
 DERIVED = frozenset({"index", "searches.jsonl", "recall-index.json", "board.json",
-                     "work-history.json", "delivery"})
+                     "work-history.json", "delivery", "bench", "techlead-changes", ".claude"})
 
 
 class NotConfigured(RuntimeError):
@@ -110,7 +115,8 @@ def run(*, now: datetime | None = None, projects=None) -> Report:
     if projects is None:
         from beeverforge.registry import ProjectRegistry
 
-        projects = list(ProjectRegistry().list())
+        # one this version refuses for a word keeps its state all the same: it is copied too
+        projects = ProjectRegistry().all_registered()
     target.mkdir(parents=True, exist_ok=True, mode=0o700)
     final = target / f"{PREFIX}{moment.date().isoformat()}{SUFFIX}"
     report = Report(path=final, size=0, keep_days=days)

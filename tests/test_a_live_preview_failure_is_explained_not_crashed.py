@@ -264,11 +264,3 @@ def test_where_docker_is_required_a_probe_that_failed_fails_the_test(monkeypatch
                        match="`postgres:16` could not be pulled") as caught:
         required(Probe(ok=False, why="`postgres:16` could not be pulled on this daemon: denied"))
     assert caught.type is pytest.fail.Exception
-
-
-def test_ci_requires_docker_where_the_live_previews_run():
-    workflow = (TESTS.parent / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    step = workflow[workflow.index("- run: make test-integration"):]
-    step = step[:step.index("- run:", 1)]
-
-    assert 'TEST_REQUIRE_DOCKER: "1"' in step

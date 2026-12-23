@@ -27,6 +27,7 @@ from beeverforge.adapters.agent.base import (
     is_project_guideline,
     numbered_criterion,
     product_section,
+    published_section,
     said_since_section,
     say_what_was_left_out,
     unread_waits_section,
@@ -161,6 +162,8 @@ def _rendered(context: AgentContext, kept: list[InlinedDocument],
     # …AND WHAT PEOPLE SAID ON THE CARD SINCE ITS LAST RUN ENDED — the instruction the builder's
     # brief carries: the rehearsal reads what the builder will, or it calls it missing
     parts += said_since_section(context.said_since, _brief_nonce(context, ""))
+    # …AND WHICH VERSION IT IS TO USE of what another repository published for it
+    parts += published_section(context.published, _brief_nonce(context, ""))
     # …AND WHERE A CARD THAT DELIVERS DOCUMENTS WRITES THEM, as the builder's brief says it
     parts += delivery_section(context.delivery)
     # …AND THE PROJECT'S OWN GUIDELINES, as the brief carries them: the same words, the same notice

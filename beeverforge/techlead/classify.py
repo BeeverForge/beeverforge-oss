@@ -25,15 +25,19 @@ decides who acts.
 
 UNKNOWN NEVER DEGRADES TOWARD RETRY. Retrying a failure nobody understood is how a token pool burns
 on something structurally broken and a loop looks like progress. The bias is always toward
-escalation — the same asymmetry as `observed` never becoming `accepted`.
+escalation — the same asymmetry as `observed` never becoming `accepted`. ONE TRY IS NOT A LOOP
+(ADR-0065): a stop a second run may well not meet is run again once, and then it is a person's, told
+what was tried (`one_try`).
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 from dataclasses import dataclass, field
 
 from beeverforge import namespace
+from beeverforge.contracts import stop as stops
 from beeverforge.techlead import voice
 
 TRANSIENT, CREDENTIAL, ENVIRONMENT, REQUIREMENT, CODE, UNKNOWN = (
@@ -118,6 +122,16 @@ _BRANCH_HELD = re.compile(
     r"is already (?:checked out at|used by worktree at)|"
     r"is (?:checked out|being rebased|being bisected) in (?:another working tree|your repository)",
     re.I)
+
+#: A conflict with the base that was not finished in the box (`JobRunner._a_conflict_gets_a_builder_
+#: pass`'s hold). A `code` stop, and read by `remedy_for` too, as the pattern above is: nothing is
+#: wrong with the change, and its sentence must not say there is.
+_CONFLICT = re.compile(r"conflicts with .* cannot be auto-rebased", re.I)
+
+#: A merge somebody else set on the forge, which keeps a pass from pushing
+#: (`forge.base.withdraw_before_a_push`). Read by `remedy_for` alone.
+_SOMEBODY_ELSES_MERGE = re.compile(r"set .+ to merge by itself once its checks pass, so nothing "
+                                   r"was pushed", re.I)
 
 
 def _throttled(status_429: str) -> re.Pattern[str]:
@@ -207,8 +221,8 @@ _RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
 
     # ---- code: the change is wrong -------------------------------------------------------------
     (CODE, re.compile(
-        r"gate-suppression|suite is RED|validations then failed|conflicts with .* cannot be "
-        r"auto-rebased|validations? failed after \d+ repair", re.I), "the-change"),
+        r"gate-suppression|suite is RED|validations then failed|" + _CONFLICT.pattern
+        + r"|validations? failed after \d+ repair", re.I), "the-change"),
 
     # ---- the shapes a real park actually takes (C-27, measured 2026-08-05) ----------------------
     # Ten notes from this platform's own incident log were run through this classifier and SIX
@@ -325,6 +339,10 @@ class Verdict:
     #: states in prose and no counter carries — kept on the verdict rather than passed separately
     #: so the two can never be given different strings.
     detail_source: str = ""
+    #: the stop's own code, when it carries one (`contracts/stop.py`): then nothing here was read
+    #: out of a sentence, and `spent` says whether anything is left to try
+    code: str = ""
+    spent: bool = False
 
     @property
     def costly(self) -> bool:
@@ -362,6 +380,9 @@ class Remedy:
     notes: list[str] = field(default_factory=list)
 
 
+#: The states a job stops in to ask somebody: they say more of a stop than words no rule knows.
+_ASKED_OF_PEOPLE = ("needs_refinement", "blocked")
+
 _STAGE_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (AGENT, re.compile(r"agent stopped|agent errored|ci-repair agent|no result event", re.I)),
     (SETUP, re.compile(r"box failed|could not clone|clone:|checkout|setup", re.I)),
@@ -386,9 +407,44 @@ _RETRY_AFTER = re.compile(r"retry[- ]after[:= ]+(\d+)", re.I)
 _ENGINE_RE = re.compile(r"activity task timed out|heartbeat timed? ?out", re.I)
 
 
+def _by_its_code(stop: object, note: str, state: str) -> Verdict | None:
+    """What the registry says of a stop that carries a code (`contracts/stop.py`), None for one that
+    carries none, or one this process does not know: those are read by their words."""
+    entry = stops.heard(stop)
+    kind = stops.kind_of(entry)
+    if entry is None or kind is None:
+        return None
+    cause = entry.cause if kind.cause == stops.AS_SAID else kind.cause
+    if cause not in _DECLARED:
+        return None
+    if cause == UNKNOWN and (state or "").lower() in _ASKED_OF_PEOPLE:
+        cause = REQUIREMENT         # as a sentence nobody knows is read in such a state
+    return Verdict(cause=cause, stage=kind.stage or entry.stage or UNPLACED,
+                   detail=kind.detail or entry.detail or _DECLARED[cause],
+                   retry_after=entry.retry_after, detail_source=note, code=kind.code,
+                   spent=entry.spent or kind.may_try == stops.NOTHING)
+
+
+def typed(stop: stops.Stop | None, note: str, *, cause: str = "") -> stops.Stop | None:
+    """`stop` with the class of what the tool that failed said, for a kind whose cause is that
+    (`stops.AS_SAID`): read here, where the stop is made, and by nobody after. `cause` is what the
+    place that stops declares of it. Any other stop is as it was."""
+    kind = stops.kind_of(stop)
+    if stop is None or kind is None or kind.cause != stops.AS_SAID or stop.cause:
+        return stop
+    said = classify(note, cause=cause)
+    return stop.model_copy(update={
+        "cause": said.cause, "detail": said.detail,
+        "stage": "" if said.stage == UNPLACED else said.stage,
+        "retry_after": said.retry_after, "spent": bool(_EXHAUSTED_LEGACY.search(note or ""))})
+
+
 def classify(note: str, *, state: str = "", engine: bool = True, cause: str = "",
-             anchored_429: bool = True, services: bool = True) -> Verdict:
+             anchored_429: bool = True, services: bool = True, stop: object = None) -> Verdict:
     """What this failure is. Pure, and never raises: it reads a string.
+
+    THE STOP'S OWN CODE FIRST (`stop`: the entry, or what a park publishes of it), and then no word
+    of the sentence is read. The rest is for a stop made before stops had one.
 
     `cause` IS THE PARK'S OWN DECLARATION, AND IT WINS. A hold a machine made knows what it is —
     the merge watch parks on a check it has already typed — and having the classifier re-derive
@@ -411,6 +467,8 @@ def classify(note: str, *, state: str = "", engine: bool = True, cause: str = ""
     404 was read `transient` (nap and re-run), and now reads `unknown` (escalate). False keeps the
     bare `429` and the rule order before it. `services` gates `_NO_ANSWER_RE`, the same way: a job
     parked on "could not be reached" was read `unknown`, and asked a person."""
+    if (coded := _by_its_code(stop, note or "", state)) is not None:
+        return coded
     text = note or ""
     stage = _stage_of(text)
     after = _RETRY_AFTER.search(text)
@@ -435,7 +493,7 @@ def classify(note: str, *, state: str = "", engine: bool = True, cause: str = ""
                        detail_source=text)
 
     # A state the pipeline itself chose tells us more than an unmatched string.
-    if (state or "").lower() in ("needs_refinement", "blocked"):
+    if (state or "").lower() in _ASKED_OF_PEOPLE:
         return Verdict(cause=REQUIREMENT, stage=stage, detail="the-ticket",
                        detail_source=text)
     return Verdict(cause=UNKNOWN, stage=stage, detail="", retry_after=retry_after,
@@ -456,14 +514,21 @@ THEN_EVERY_SECONDS = 30 * 60
 TRY_FOR_SECONDS = 6 * 3600
 
 
-def unanswered(note: str, *, cause: str = "", spent: int = 0) -> Verdict | None:
+def _its_tries_are_spent(verdict: Verdict) -> bool:
+    """Whether nothing is left to try: by the stop's code, or in the words of one without."""
+    return verdict.spent if verdict.code else bool(
+        _EXHAUSTED_LEGACY.search(verdict.detail_source or ""))
+
+
+def unanswered(note: str, *, cause: str = "", spent: int = 0,
+               stop: object = None) -> Verdict | None:
     """The verdict on a stop made because A SERVICE DID NOT ANSWER, or None for any other stop.
 
     None also for one whose tries are already spent, by number or in its own words: passing the
     six hours twice is a loop, not patience. Pure, like `classify`."""
-    if spent > 0 or _EXHAUSTED_LEGACY.search(note or ""):
+    verdict = classify(note, cause=cause, stop=stop)
+    if spent > 0 or _its_tries_are_spent(verdict):
         return None
-    verdict = classify(note, cause=cause)
     return verdict if verdict.cause == TRANSIENT and verdict.detail in _A_SERVICE else None
 
 
@@ -477,6 +542,33 @@ def next_try(made: int, waited: float) -> int | None:
                left)
 
 
+#: THE STOPS A SECOND RUN MAY WELL NOT MEET, tried once by the factory before a person is asked: the
+#: card's branch out in another tree, the machine's own state, a cause nobody could tell (a review
+#: that did not finish is one), and a change whose gates stayed red, gone on from where it stopped.
+#: NOT HERE, because no second run settles them: a ticket to rewrite, a rule of the organisation,
+#: the project's own commands, a check only a person settles. A service, a credential and the engine
+#: have tries of their own.
+_ONE_TRY = frozenset({TREE, ENVIRONMENT, UNKNOWN, CODE})
+ONE_TRY_SECONDS = 10 * 60
+
+
+def one_try(verdict: Verdict, *, state: str, tried: Collection[str] = (),
+            carries_on: bool = False) -> int:
+    """Seconds until a stop is run once more by the factory, or 0 when it is a person's now.
+    `tried` is the causes this job already ran again for, and `carries_on` whether a run would go on
+    from what this one wrote: a change whose gates are red is not built a second time from nothing.
+    THE ONE ANSWER the job acts on and the box stays quiet by (`JobRunner._the_job_tries_again`)."""
+    cause = verdict.cause
+    if cause in tried or (state or "").lower() not in ("on_hold", "failed"):
+        return 0
+    kind = stops.kind_of(verdict.code)
+    if kind is not None and kind.may_try != stops.BY_ITS_CAUSE:
+        again = kind.may_try == stops.ONCE or (
+            kind.may_try == stops.ONCE_FROM_THE_WORK and carries_on)
+        return ONE_TRY_SECONDS if again else 0
+    return ONE_TRY_SECONDS if cause in _ONE_TRY and (cause != CODE or carries_on) else 0
+
+
 def given_up(verdict: Verdict, *, tries: int, language: str | None = None) -> Remedy:
     """The tries of a service that did not answer are over: the operators', with what was tried."""
     said = voice.say(voice.REMEDY, "service.over", language, tries=tries,
@@ -484,6 +576,12 @@ def given_up(verdict: Verdict, *, tries: int, language: str | None = None) -> Re
                      hours=TRY_FOR_SECONDS // 3600)
     return Remedy(action="escalate", reason=said, teaches_the_verbs=True,
                   say=f"{said} {voice.pick(voice.WAYS_OUT, language)}")
+
+
+def _its_own_reason(verdict: Verdict) -> str:
+    """The reason a kind of stop has of its own (`contracts/stop.py`), "" for its class's."""
+    kind = stops.kind_of(verdict.code)
+    return kind.why if kind is not None else ""
 
 
 def remedy_for(verdict: Verdict, *, already_tried: int = 0, already_spent: int = 0,
@@ -555,7 +653,9 @@ def remedy_for(verdict: Verdict, *, already_tried: int = 0, already_spent: int =
         # tree and the command that frees it. Replay: only the sentence changes, and both arms
         # escalate with the same verbs, so the workflow issues the same commands — the class
         # itself was `unknown` for this note before, which escalates too.
-        why = "why.tree-held" if _BRANCH_HELD.search(verdict.detail_source or "") else "why.tree"
+        why = _its_own_reason(verdict) or (
+            "why.tree-held" if not verdict.code and _BRANCH_HELD.search(verdict.detail_source or "")
+            else "why.tree")
         return Remedy(
             action="escalate",
             reason=voice.say(voice.REMEDY, why, language),
@@ -569,7 +669,16 @@ def remedy_for(verdict: Verdict, *, already_tried: int = 0, already_spent: int =
     # above and to the forge. A retry is never offered, at any budget: no number of passes settles
     # a required review.
     if cause in (CODE, ENVIRONMENT, UNKNOWN, GATE):
-        why = voice.say(voice.REMEDY, f"why.{cause}", language)
+        # A CONFLICT IS NOT A WRONG CHANGE: the operators read "the change itself is wrong" about
+        # one that only could not be finished. Only the sentence changes, so a replay issues the
+        # same commands.
+        words = "" if verdict.code else verdict.detail_source or ""
+        conflict = cause == CODE and _CONFLICT.search(words)
+        # NOR IS A MERGE SOMEBODY ELSE SET A MYSTERY: "I could not identify the cause" was read
+        # beside the sentence that named who had set it. The sentence only, for the same reason
+        held = cause == UNKNOWN and _SOMEBODY_ELSES_MERGE.search(words)
+        why = voice.say(voice.REMEDY, _its_own_reason(verdict) or (
+            "why.conflict" if conflict else "why.gate" if held else f"why.{cause}"), language)
         # EVERY ESCALATION CARRIES A WAY OUT. Measured on this platform's own incident log
         # (C-27, 2026-08-05): these three classes covered six of ten real park notes and their
         # sentence was "Preciso de vocês: <why>." — true, and a dead end. Somebody who does not
@@ -586,7 +695,7 @@ def remedy_for(verdict: Verdict, *, already_tried: int = 0, already_spent: int =
     # after 3 auto-resumes" is the pause ladder giving up, and it matched the throttling rule and
     # came back `retry` — the platform proposing the very thing whose failure the sentence
     # describes. Measured on the real incident log (C-27, 2026-08-05).
-    if already_spent > 0 or _EXHAUSTED_LEGACY.search(verdict.detail_source or ""):
+    if already_spent > 0 or _its_tries_are_spent(verdict):
         return Remedy(
             action="escalate", attempts_left=0,
             reason=voice.say(voice.REMEDY, "exhausted.reason", language),

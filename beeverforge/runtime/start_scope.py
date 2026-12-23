@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 from typing import cast
 
+from beeverforge.adapters.abilities import BOARD
+
 log = logging.getLogger("beeverforge.start_scope")
 
 
@@ -16,12 +18,11 @@ def refusal(project, ref: str) -> str:
     from beeverforge.credentials import axis_refusal, tracker_token_for
     from beeverforge.factory import bot_token_provider_for
     from beeverforge.product.voice import (
-        card_belongs_elsewhere,
         card_outside_the_slice,
         card_start_credential_refused,
         card_start_unreadable,
     )
-    from beeverforge.runtime.card_repo import runs_elsewhere
+    from beeverforge.runtime import card_repo
 
     try:
         if why := axis_refusal(project, "tracker"):
@@ -30,14 +31,14 @@ def refusal(project, ref: str) -> str:
         token = tracker_token_for(project)
         provider = None if token else bot_token_provider_for(project, "tracker")
         board = build_board(project, token=token, token_provider=provider)
-        if callable(getattr(board, "start_holds", None)):
+        if callable(BOARD.ask(board, "start_holds")):
             inside = cast(StartScoped, board).start_holds(ref)
-        elif callable(getattr(board, "holds", None)):
+        elif callable(BOARD.ask(board, "holds")):
             inside = cast(Scoped, board).holds(ref)
         else:
             inside = True
         if inside is False:
-            named = getattr(board, "scope_named", None)
+            named = BOARD.ask(board, "scope_named")
             return card_outside_the_slice(ref=ref, project=project.name,
                                           within=named() if callable(named) else "",
                                           language=getattr(project, "language", None))
@@ -45,12 +46,9 @@ def refusal(project, ref: str) -> str:
             raise RuntimeError("the board could not determine the card's scope")
         tracker = build_tracker(project, token=token, token_provider=provider)
         ticket = tracker.get_ticket(ref)
-        home = runs_elsewhere(project, getattr(ticket, "belongs_to", None))
-        if home:
-            here = ((project.forge.repo if project.forge else None)
-                    or project.tracker.repo or project.name)
-            return card_belongs_elsewhere("start", ref=ref, home=home, here=here,
-                                          language=getattr(project, "language", None))
+        held = card_repo.not_run_here(project, getattr(ticket, "belongs_to", None))
+        if held is not None:
+            return card_repo.said(project, held, ref=ref, door="start")
     except Exception as exc:  # noqa: BLE001 — unreadable is never permission to start
         log.warning("cannot check whether %s belongs to %s: %s", ref, project.name, exc)
         return card_start_unreadable(ref=ref, project=project.name,

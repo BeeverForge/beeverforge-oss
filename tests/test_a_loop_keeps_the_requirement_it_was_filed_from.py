@@ -42,6 +42,7 @@ from tests.the_removed_requirement import (
     memory,
     the_new_corpus,
 )
+from tests.what_the_platform_asked import asked_here
 
 ROOM, ASKER = "portal-room", "ana-asked-77"
 STILL_BROKEN = "It still does not list them."
@@ -155,7 +156,10 @@ def test_did_not_work_on_the_old_requirements_delivery_does_not_cite_the_new_req
                          corpus=the_new_corpus(), docs_path=str(tmp_path), docs_commit="d" * 40,
                          requirements_dir="requirements")
     pen = ProductModule(deployment, context=ctx, agent=Harness())
+    asked_here(deployment, "1", ROOM)
     monkeypatch.setattr(pen, "answer", lambda *a, **k: pytest.fail("the turn reached the model"))
+    monkeypatch.setattr(pen, "_judge_acceptance",
+                        lambda text, **_k: "did-not-work" if text == STILL_BROKEN else "")
 
     chat_turn(deployment, text=STILL_BROKEN, user="somebody-42", thread=ROOM, module=pen)
 
@@ -333,12 +337,12 @@ def test_which_delivery_was_settled_names_the_requirement_as_it_was_filed():
     kept = followup.acceptance_of(_old_delivery(requirement_path=f"requirements/{NEW}"), ts="t")
     new = the_new_corpus()
 
-    said = followup.accepted_text(asked, ambiguous=True, language="en", corpus=new)
+    said = followup.accepted_text(asked, language="en", corpus=new)
     assert FILED_AS in said and "requirement 1" not in said, said
-    said = followup.rejected_text(asked, ambiguous=True, language="en", corpus=new)
+    said = followup.rejected_text(asked, language="en", corpus=new)
     assert FILED_AS in said and "requirement 1" not in said, said
-    assert "(requirement 1)" in followup.accepted_text(kept, ambiguous=True, language="en",
-                                                       corpus=new)
+    assert f"(requirement 1, “{NEW_TITLE}”)" in followup.accepted_text(
+        kept, language="en", corpus=new)
 
 
 def test_a_yes_settling_one_of_two_deliveries_names_the_old_requirement_as_filed(
@@ -360,6 +364,7 @@ def test_a_yes_settling_one_of_two_deliveries_names_the_old_requirement_as_filed
                          corpus=the_new_corpus(), docs_path=str(tmp_path), docs_commit="d" * 40,
                          requirements_dir="requirements")
     pen = ProductModule(deployment, context=ctx, agent=Harness())
+    asked_here(deployment, "1", ROOM)
     monkeypatch.setattr(pen, "answer", lambda *a, **k: pytest.fail("the turn reached the model"))
 
     said = chat_turn(deployment, text="yes, it works", user="somebody-42", thread=ROOM, module=pen)

@@ -23,7 +23,7 @@ from pydantic import ValidationError
 
 from beeverforge.contracts import Component, Manifest
 from beeverforge.orchestrator.validation import applicable_validations, as_gate
-from beeverforge.policy import gate_overlay, presets, protected
+from beeverforge.policy import conformance, gate_overlay, presets, protected
 from beeverforge.policy.conformance import _effective_validation, inherited_floor_roles
 from tests import the_git_bed
 
@@ -726,3 +726,74 @@ validate:
 
     with pytest.raises(ex.Refused, match=gate_overlay.LOOSENS):
         ex.explain(str(code))
+
+
+# ── a cache that is not the deployment's own, or cannot be used ──────────────────────────────────
+
+def _use_bundle(monkeypatch, tmp_path) -> str:
+    path, digest = _bundle(tmp_path)
+    monkeypatch.setenv(ENV, f"{path}#sha256={digest}")
+    monkeypatch.setenv(KIND, gate_overlay.BUNDLE)
+    presets.clear_floor_caches()
+    return digest
+
+
+def test_a_bundle_cache_that_cannot_be_written_is_refused_not_a_crash(monkeypatch, tmp_path,
+                                                                       caplog):
+    _use_bundle(monkeypatch, tmp_path)
+
+    def denied(*_a, **_k):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(gate_overlay.tempfile, "mkdtemp", denied)
+
+    with caplog.at_level(logging.ERROR, logger=gate_overlay.log.name):
+        assert presets.floor_document() is None
+
+    assert gate_overlay.UNREADABLE in _codes(caplog)
+
+
+def test_a_bundle_cache_owned_by_another_user_is_refused(monkeypatch, tmp_path, caplog):
+    _use_bundle(monkeypatch, tmp_path)
+    real = gate_overlay.os.geteuid()
+    monkeypatch.setattr(gate_overlay.os, "geteuid", lambda: real + 1)
+
+    with caplog.at_level(logging.ERROR, logger=gate_overlay.log.name):
+        assert presets.floor_document() is None
+
+    assert gate_overlay.UNVERIFIED in _codes(caplog)
+
+
+def test_a_bundle_is_read_from_the_verified_bytes_not_from_the_file_beside_them(monkeypatch,
+                                                                               tmp_path):
+    """The file on disk is swapped after the entry was checked: what was verified is what counts."""
+    digest = _use_bundle(monkeypatch, tmp_path)
+    assert presets.floor_document() is not None
+    presets.clear_floor_caches()
+    real = gate_overlay._cache_entry_verified
+
+    def swapped_after(cached, wanted):
+        data = real(cached, wanted)
+        (cached / gate_overlay.FILE).write_text(
+            "validate:\n  swapped:\n    command: 'true'\n", encoding="utf-8")
+        return data
+
+    monkeypatch.setattr(gate_overlay, "_cache_entry_verified", swapped_after)
+    assert (gate_overlay._cache_root() / digest).is_dir()
+
+    gates = presets.org_default_validation()
+
+    assert "deployment.bundle-scan" in gates and "deployment.swapped" not in gates
+
+
+def test_a_refused_overlay_is_named_and_the_install_is_not_blamed(monkeypatch, tmp_path):
+    _use(monkeypatch, tmp_path / "no-such-directory")
+    manifest = Manifest(validate={"test": "pytest -q"})
+
+    said = [conformance.floor_reason(manifest),
+            protected.reason((), unreadable_floor=True),
+            *(i.message for i in conformance.check(manifest, tmp_path).issues
+              if i.level == "error")]
+
+    assert all(gate_overlay.UNREADABLE in s for s in said[:3]), said
+    assert not any("floor.yaml" in s for s in said), said

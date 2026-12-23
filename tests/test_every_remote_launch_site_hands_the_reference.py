@@ -31,13 +31,16 @@ from beeverforge import credentials
 from beeverforge.adapters.credential_store import registry as store_registry
 from beeverforge.contracts import RunResult
 from beeverforge.runtime.temporal import activities as acts
-from beeverforge.runtime.temporal.io import CiRepairInput, ReviewPassInput
+from beeverforge.runtime.temporal.io import AfterMainInput, CiRepairInput, ReviewPassInput
 
 SITES = {
     "promotion": lambda kind: acts._run_promotion("deskline", "7", "staging", {}, "run-903",
                                                   sandbox=kind),
     "review": lambda kind: acts._run_review_pass(
         ReviewPassInput(project="deskline", issue="7", pr_url="https://x/pull/1", sandbox=kind),
+        "run-903"),
+    "after main": lambda kind: acts._run_after_main(
+        AfterMainInput(project="deskline", issue="7", pr_url="https://x/pull/1", sandbox=kind),
         "run-903"),
     "adjust": lambda kind: acts._run_ci_repair(
         CiRepairInput(project="deskline", issue="7", pr_url="https://x/pull/1", sandbox=kind),

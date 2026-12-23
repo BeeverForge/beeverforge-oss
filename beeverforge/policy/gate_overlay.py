@@ -207,6 +207,20 @@ def _load_dir(reference: str) -> _Source:
     return _Source(document=document, stamp=stamp)
 
 
+def _others_entry(path: Path) -> bool:
+    """Whether somebody else owns `path`: its owner can write inside it whatever its mode says."""
+    geteuid = getattr(os, "geteuid", None)
+    return geteuid is not None and path.lstat().st_uid != geteuid()
+
+
+def _refuse_others(path: Path) -> None:
+    if _others_entry(path):
+        raise _Refused(
+            UNVERIFIED,
+            f"{path} is owned by another user: the gate overlay bundle cache must be the "
+            f"deployment's own", f"remove {path}, or unset {ENV_VAR}")
+
+
 def _cache_root() -> Path:
     root = Path(tempfile.gettempdir()) / "beeverforge-gate-overlay"
     if root.is_symlink() or (root.exists() and not root.is_dir()):
@@ -217,6 +231,7 @@ def _cache_root() -> Path:
     try:
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         mode = root.stat().st_mode
+        _refuse_others(root)
     except OSError as exc:
         raise _Refused(
             UNREADABLE,
@@ -353,25 +368,27 @@ def _cache_file_matches(data: bytes, path: Path, name: str) -> bool:
     return path.is_file() and path.read_bytes() == expected
 
 
-def _cache_entry_verified(cached: Path, digest: str) -> bool:
+def _cache_entry_verified(cached: Path, digest: str) -> bytes | None:
+    """The bundle's bytes when the cache entry is what was pinned, else None. The caller reads the
+    overlay from THESE bytes, never again from disk."""
     parts = _cache_entry_parts(cached)
     if parts is None:
-        return False
+        return None
     gates, marker, bundle = parts
     try:
         if marker.read_text(encoding="utf-8").strip() != digest:
-            return False
+            return None
         data = bundle.read_bytes()
         if not hmac.compare_digest(hashlib.sha256(data).hexdigest(), digest):
-            return False
+            return None
         if not _cache_file_matches(data, gates, FILE):
-            return False
+            return None
         version = cached / "version"
-        if version.is_symlink():
-            return False
-        return _cache_file_matches(data, version, "version")
+        if version.is_symlink() or not _cache_file_matches(data, version, "version"):
+            return None
     except OSError:
-        return False
+        return None
+    return data
 
 
 def _cache_entry_tampered(cached: Path, digest: str) -> bool:
@@ -384,14 +401,18 @@ def _cache_entry_tampered(cached: Path, digest: str) -> bool:
             return False
     except OSError:
         return False
-    return not _cache_entry_verified(cached, digest)
+    return _cache_entry_verified(cached, digest) is None
 
 
-def _unpacked_at(reference: str, digest: str) -> Path:
+def _unpacked_at(reference: str, digest: str) -> bytes:
+    """The verified bytes of the pinned bundle, from the cache or fetched into it."""
     cache_root = _cache_root()
     cached = cache_root / digest
-    if _cache_entry_verified(cached, digest):
-        return cached
+    if cached.exists() or cached.is_symlink():
+        _refuse_others(cached)
+    held = _cache_entry_verified(cached, digest)
+    if held is not None:
+        return held
     if _cache_entry_tampered(cached, digest):
         raise _Refused(
             UNVERIFIED,
@@ -431,7 +452,7 @@ def _unpacked_at(reference: str, digest: str) -> Path:
         try:
             os.replace(staging, cached)
         except OSError as exc:
-            if not _cache_entry_verified(cached, digest):
+            if _cache_entry_verified(cached, digest) is None:
                 raise _Refused(
                     UNREADABLE,
                     f"the gate overlay bundle cache entry {cached} could not be written "
@@ -439,31 +460,28 @@ def _unpacked_at(reference: str, digest: str) -> Path:
     finally:
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)
-    return cached
+    return data
 
 
 def _load_bundle(reference: str) -> _Source:
     _source, digest = _reference_parts(reference)
-    bundle = _unpacked_at(reference, digest)
-    gates_path = bundle / FILE
     try:
-        data = gates_path.read_bytes()
+        bundle = _unpacked_at(reference, digest)
     except OSError as exc:
-        raise _Refused(UNREADABLE, f"{gates_path} could not be read ({exc})") from exc
+        raise _Refused(
+            UNREADABLE,
+            f"the gate overlay bundle cache could not be used ({exc})") from exc
+    data = _bundle_member(bundle, FILE)
+    if data is None:
+        raise _Refused(UNREADABLE, f"{FILE} could not be read from the gate overlay bundle")
     try:
         document = _parse_document(data)
     except (YAMLError, ValueError) as exc:
-        raise _Refused(UNREADABLE, f"{gates_path} is not valid YAML: {exc}") from exc
-    version_file = bundle / "version"
-    version = ""
-    try:
-        if version_file.is_file() and not version_file.is_symlink():
-            lines = version_file.read_text(encoding="utf-8", errors="ignore").strip().splitlines()
-            version = lines[0] if lines else ""
-    except OSError:
-        version = ""
+        raise _Refused(UNREADABLE, f"the bundle's {FILE} is not valid YAML: {exc}") from exc
+    said = _bundle_member(bundle, "version") or b""
+    lines = said.decode("utf-8", errors="ignore").strip().splitlines()
     stamp = Stamp(kind=BUNDLE, reference=_redact_reference(reference), sha256=digest,
-                  version=version)
+                  version=lines[0] if lines else "")
     return _Source(document=document, stamp=stamp)
 
 
@@ -628,6 +646,12 @@ def current() -> LoadedOverlay | None:
 def doctor_state() -> OverlayState:
     """What the doctor prints for this deployment, resolved the way the job resolves it."""
     return state()
+
+
+def refusal() -> str:
+    """Why this deployment's overlay is refused, or "" when it is not."""
+    resolved = state()
+    return resolved.message if resolved.status == "refused" else ""
 
 
 def merge_into(base: dict) -> dict | None:

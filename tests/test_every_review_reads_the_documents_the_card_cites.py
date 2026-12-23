@@ -533,15 +533,16 @@ def test_a_document_of_the_code_repository_is_not_called_unread(context, tmp_pat
     assert result.review.acceptance[0].status == "passed"
 
 
-def test_a_long_document_is_cut_and_says_where_the_rest_is(context, tmp_path, git_bed):
-    _write(context, NOTE, FACT + "\n" + "x" * 3 * pm.REVIEW_DOCUMENT_MAX)
+def test_a_document_longer_than_a_review_is_cut_and_says_where_the_rest_is(context, tmp_path,
+                                                                           git_bed):
+    _write(context, NOTE, FACT + "\n" + "x" * 2 * pm.REVIEW_DOCUMENTS_MAX)
     repo = a_code_repository(git_bed, tmp_path / "repo")
     reviewer = _Approves()
 
     _runner(tmp_path, repo, reviewer).run("#31")
 
     [shown] = [d for d in reviewer.shown[0].documents if d.path == NOTE]
-    assert len(shown.text) <= pm.REVIEW_DOCUMENT_MAX and shown.left_out > 0
+    assert len(shown.text) <= pm.REVIEW_DOCUMENTS_MAX and shown.left_out > 0
     assert "characters are not shown" in reviewer.prompts[0] and FACT in reviewer.prompts[0]
 
 

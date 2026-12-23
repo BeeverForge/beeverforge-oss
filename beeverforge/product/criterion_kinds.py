@@ -15,8 +15,11 @@ nothing discovers them at the end.
 from __future__ import annotations
 
 import logging
+import re
 
 from beeverforge.contracts.ticket import TECH_LEAD
+from beeverforge.product import card_text
+from beeverforge.util.bounded import BoundedDict
 
 log = logging.getLogger("beeverforge.product.criterion_kinds")
 
@@ -66,14 +69,21 @@ def proofs_said(proofs: list[str]) -> str:
     return " · ".join(f"{i} {p}" for i, p in enumerate(proofs, 1))
 
 
+#: Why the last plan of a card could not be written, for the door that says so.
+WHY_NOT: BoundedDict[tuple[str, str], str] = BoundedDict(256)
+#: …and the cards that were TOLD they are held for it: only those are told it is over.
+HELD: BoundedDict[tuple[str, str], bool] = BoundedDict(256)
+
+
 def written_on_the_card(project, card: str, *, tracker, folders=None,
-                        manifest=None) -> list[str]:
+                        manifest=None) -> list[str] | None:
     """Decide the proofs `card`'s criteria do not name and write them on it through its door, the
     door's one comment carrying each proof and how the card will end — on any card. Returns what
-    was written (`proves_with`, in order), or `[]` when there was nothing to write (every
-    criterion named its proof; a proof is undecided, and such a card does not start) or it could
-    not be written — said in the log by name (`BEEVERFORGE_CRITERION_KINDS_NOT_WRITTEN`): the card
-    then runs as it is, and the run decides its proofs again by the same rule. NEVER RAISES."""
+    was written (`proves_with`, in order); `[]` when there was NOTHING TO WRITE (every criterion
+    already named its proof — a card that does not start either way); `None` — said in the log by
+    name (`BEEVERFORGE_CRITERION_KINDS_NOT_WRITTEN`) — when there was something to write and it
+    could NOT be (H, #1294): the two must not read alike, or a card starts with no plan at all.
+    NEVER RAISES."""
     from beeverforge.contracts.refs import canonical_ref
     from beeverforge.lifecycle import CardEvent, transition
     from beeverforge.product import readiness
@@ -91,12 +101,13 @@ def written_on_the_card(project, card: str, *, tracker, folders=None,
     except Exception as exc:  # noqa: BLE001 — see the docstring
         log.warning("BEEVERFORGE_CRITERION_KINDS_NOT_WRITTEN card=%s (%s) — it runs as it is",
                     ref, str(exc)[:160])
-        return []
+        WHY_NOT[(getattr(project, "name", ""), ref)] = str(exc)[:200]
+        return None
     lost: list[str] = []
 
     def act():
         try:
-            tracker.update_body(ref, body)
+            card_text.write(tracker, ref, getattr(ticket, "raw", "") or "", body)
         except Exception as exc:  # noqa: BLE001 — the door answers it, nothing is recorded
             lost.append(str(exc)[:160])
             return "not written"
@@ -116,6 +127,21 @@ def written_on_the_card(project, card: str, *, tracker, folders=None,
     if lost or moved is None or moved.refused or getattr(moved, "answer", None) is not None:
         log.warning("BEEVERFORGE_CRITERION_KINDS_NOT_WRITTEN card=%s (%s) — it runs as it is", ref,
                     (lost[0] if lost else getattr(moved, "refused", "") or "refused"))
-        return []
+        WHY_NOT[(getattr(project, "name", ""), ref)] = (
+            lost[0] if lost else getattr(moved, "refused", "") or "refused")
+        return None
     log.info("BEEVERFORGE_CRITERION_KINDS_WRITTEN card=%s proofs=%s", ref, ",".join(proofs))
     return proofs
+
+
+#: THE ANSWER'S OWN STATUS AND WORDS, never a number or a word of the card: a work item 403, a key
+#: `SHOP-401` or a field named "Permission granted" is the card's, and its people mend it
+_ACCOUNT = re.compile(r"(?:→|failed:|HTTP)\s*40[13]\b|\b(?:forbidden|unauthori[sz]ed|"
+                      r"not authori[sz]ed|access denied|tf237111|tf400813|"
+                      r"do(?:es)? not have permissions?)\b", re.IGNORECASE)
+
+
+def refused_for_the_factorys_account(why: str) -> bool:
+    """Whether the tracker refused the write for who is writing — the factory's own account may
+    not edit the card — which is the operators' to mend, and none of the card's people's."""
+    return bool(_ACCOUNT.search(str(why or "")))
