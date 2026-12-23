@@ -4582,6 +4582,34 @@ _RELEASE_SAID = {
                   "subiu** — o time já foi avisado e eu volto a você assim que resolver."),
         "en": ("I could not get your release of {ref} through just now. **Nothing was released** — "
                "the team has been told, and I'll come back to you as soon as it is sorted.")},
+    # FOUR EYES ON PRODUCTION (`four_eyes.Refusal.why`): nothing went out, and who can change that
+    "the_requester": {
+        "pt-BR": ("quem pediu o {ref} foi você, e aqui quem pede não libera: outra pessoa que "
+                  "aprova precisa liberar. **Nada subiu**, e a pergunta continua aberta para ela."),
+        "en": ("you asked for {ref}, and here whoever asks does not release it: another approver "
+               "has to. **Nothing was released**, and the question stays open for them.")},
+    "nobody_recorded": {
+        "pt-BR": ("não tenho registro de quem pediu o {ref}, e aqui quem pede não libera: sem "
+                  "saber quem pediu, não posso liberar pela palavra de ninguém. **Nada subiu.** "
+                  "Quem cuida da plataforma é quem pode destravar."),
+        "en": ("I have no record of who asked for {ref}, and here whoever asks does not release "
+               "it: not knowing who asked, I cannot release it on anybody's word. **Nothing was "
+               "released.** Whoever runs the platform can clear this.")},
+    "nobody_signed_in": {
+        "pt-BR": ("não sei quem é você para comparar com quem pediu o {ref}. **Nada subiu.** Entre "
+                  "com o seu acesso e libere de novo."),
+        "en": ("I do not know who you are, to compare with who asked for {ref}. **Nothing was "
+               "released.** Sign in with your own access and release it again.")},
+    "record_unreadable": {
+        "pt-BR": ("não consegui ler agora quem pediu o {ref}, então não liberei. **Nada subiu.** "
+                  "Tente de novo daqui a pouco."),
+        "en": ("I could not read who asked for {ref} just now, so I did not release it. **Nothing "
+               "was released.** Try again in a moment.")},
+    "setting_unreadable": {
+        "pt-BR": ("uma configuração da plataforma sobre quem pode liberar está errada, então não "
+                  "liberei o {ref}. **Nada subiu.** Quem cuida da plataforma precisa corrigir."),
+        "en": ("a setting of the platform about who may release is wrong, so I did not release "
+               "{ref}. **Nothing was released.** Whoever runs the platform has to correct it.")},
 }
 
 

@@ -1727,6 +1727,24 @@ class NewProject(BaseModel):
     board_number: str | None = None
 
 
+@app.get("/api/v1/card/{project}/{issue}/requester",
+         **_reads(read_models.RequesterRecordRead),
+         responses={status: {"model": read_models.Refusal, "description": when} for status, when in (
+             (400, "What was asked for is not a card."),
+             (404, "There is no project by that name."),
+             (503, "The record exists and could not be read."))})
+async def card_requester_read(project: str, issue: str, request: Request) -> dict:
+    """Who asked for one card, from the record the core kept when it opened it — never from the
+    card's text, which anybody who can edit the card can change. A card with no record answers
+    `recorded: false` with the three fields null: it was opened by hand, or before the record
+    existed."""
+    _project_or_404(project)
+    outcome = await actions.perform("card_requester", by=_actor(request), project=project,
+                                    issue=issue)
+    _raise_unless_ok(outcome)
+    return dict(outcome.data)
+
+
 # NO `_AUTH` HERE, AND THAT IS MEASURED. Every read on this panel is gated by `_panel_gate`, which
 # asks the same identity provider and accepts the three credential shapes a browser has — Bearer,
 # a same-origin COOKIE, `?token=`. `require_auth` reads the Authorization header alone, so the

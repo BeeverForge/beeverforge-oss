@@ -4092,6 +4092,7 @@ def _do_split(inp: SplitInput) -> str:
     refs: list[str] = []
     # A PART IS IN ITS PARENT'S REPOSITORY, where the board keeps it beside the card (#1288): the
     # parent's text need not say it, and a part that names none runs in the project's own
+    from beeverforge import requester_record
     from beeverforge.adapters.tracker.registry import holds_the_repository
 
     its_own = str(getattr(parent, "belongs_to", "") or "")
@@ -4115,6 +4116,9 @@ def _do_split(inp: SplitInput) -> str:
 
             stop.wrote()
         refs.append(ref)
+        # WHO ASKED FOR THE WHOLE ASKED FOR THE PART, whichever pass wrote it: a part with nobody
+        # recorded could not be released where production needs four eyes
+        requester_record.record_part(project, ref, of=parent_ref)
         _link_safe(tracker, parent_ref, ref)  # native parent→child (traceability + decision idem)
         queued = False
         # FILED WHERE THE POLICY PUTS IT — TO-DO in creation order, so the poller picks 92a before

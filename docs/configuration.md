@@ -284,6 +284,19 @@ export TF_VAR_prod_approvers="alice,bob"   # comma-separated logins → BEEVERFO
 ```
 Locally: `beeverforge approver add <login>` (password prompt; salted-KDF stored).
 
+**Four eyes on production** is `BEEVERFORGE_PROD_FOUR_EYES=on` (off by default, so an upgrade
+behaves as before). When on, every way to release refuses the card's own requester with
+`data.reason: four_eyes`: `approve_prod` and `promote`, the product role's `product_release`, and
+an "it worked" said in the conversation (`release_by_requester: true` does not release then: the
+requester's yes is recorded, and a product admin's releases). A card with no recorded requester the
+platform can compare — opened by hand or before the requester record existed — is refused to
+everybody with `data.reason: requester_unknown` instead of guessing; to release such a card, set
+the variable to `off` for as long as it takes. **Set it for the worker and the panel alike**: the
+conversation is answered in one and the approval in the other. The requester compared is the
+identity the core recorded when it opened the card, never the card's editable text and never a
+display name or an e-mail spelling; see the setting's row in
+[the configuration reference](reference/configuration.md#the-environment).
+
 ---
 
 ## 5. Projects

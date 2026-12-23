@@ -109,7 +109,12 @@ from beeverforge.product.staging import (
     take_lapsed,
     title_of,
 )
-from beeverforge.product.voice import admins_must_confirm, engine_said, only_who_may
+from beeverforge.product.voice import (
+    admins_must_confirm,
+    engine_said,
+    only_who_may,
+    release_said,
+)
 
 log = logging.getLogger("beeverforge.product.engine")
 
@@ -5544,6 +5549,16 @@ def _maybe_release(project, module, loop, verdict: str, user: str, agent: str, l
         # loop before this line, so it is still waiting — still chased — and an admin's own
         # "funcionou" lands on it and releases.
         return unauthorized_message(project)
+    # FOUR EYES, BEFORE THE CARD'S DOOR: refused there, the question would close as answered, and
+    # it is still another approver's to answer. A requester whose own word would have released it
+    # is heard as one whose word does not
+    from beeverforge import four_eyes
+
+    no = four_eyes.refusal(project, issue, user)
+    if no is not None:
+        if theirs and no.why == four_eyes.THE_REQUESTER:
+            return _the_requesters_yes(project, loop, issue, user, head=head, lang=lang)
+        return head + release_said(no.why, ref=issue, language=lang)
     # WHOSE YES IT WAS, IN THE RECORD THE RELEASE LEAVES (#448 slice 4): the requester's own, where
     # the project lets it count; an admin's after the requester had said it is right; an admin's.
     whose = ("released_by_requester" if not admin

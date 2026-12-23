@@ -28,7 +28,7 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import timedelta
 from pathlib import Path
@@ -43,6 +43,7 @@ from beeverforge.actions.base import (
     DENIED,
     FAILED,
     FLOOR,
+    FOUR_EYES,
     INVALID,
     KEY_AMBIGUOUS,
     KEY_IN_FLIGHT,
@@ -51,6 +52,7 @@ from beeverforge.actions.base import (
     MEMORY_PRESENT,
     NOT_FOUND,
     PRODUCT,
+    REQUESTER_UNKNOWN,
     STEP_ALREADY,
     STEP_DONE,
     STEP_FAILED,
@@ -2268,6 +2270,54 @@ def _approval_denied(approver: str = "") -> Outcome:
 #: corrected (`_step_up_window`).
 STEP_UP_WINDOW_ENV = "BEEVERFORGE_APPROVAL_STEP_UP_SECONDS"
 
+
+#: What the operator's own release reads when four eyes refuse it, by `four_eyes.Refusal.why`.
+#: The product role's release says the same to a client, in their words (`voice.release_said`).
+_FOUR_EYES_SAID = {
+    "the_requester": "{who} asked for #{card}, so they may not approve its release — another "
+                     "approver must approve it.",
+    "nobody_recorded": "#{card} has no recorded requester the platform can compare (it was "
+                       "opened by hand, or before the record existed), so nobody can approve it "
+                       "while they are required. To release this card, the operator sets "
+                       "{env} to `off` for as long as it takes.",
+    "nobody_signed_in": "an approval by nobody signed in cannot be compared with the card's "
+                        "requester — sign in with your own credential and approve as yourself.",
+    "record_unreadable": "the requester record of #{card} could not be read just now, so this "
+                         "approval cannot be checked — try again.",
+}
+
+
+def _four_eyes_refused(project, issue: str, approver: str, *,
+                       said: Callable[[str], str] | None = None) -> Outcome | None:
+    """The refusal when this deployment requires four eyes and `approver` may not release this
+    card (`four_eyes.refusal`), or None when they may. `said` puts the reason in other words than
+    the operator's."""
+    from beeverforge import four_eyes
+
+    no = four_eyes.refusal(project, issue, approver)
+    if no is None:
+        return None
+    if said is not None:
+        message = said(no.why)
+    elif no.why == four_eyes.SETTING_UNREADABLE:
+        message = no.detail
+    else:
+        message = "four eyes are required on production: " + _FOUR_EYES_SAID[no.why].format(
+            who=approver, card=no.card, env=four_eyes.ENV) + " Nothing was released."
+    if no.why == four_eyes.SETTING_UNREADABLE:
+        return refused(UNAVAILABLE, message)
+    if no.why == four_eyes.RECORD_UNREADABLE:
+        return refused(UNAVAILABLE, message, reason=REQUESTER_UNKNOWN)
+    return refused(DENIED, message, reason=REQUESTER_UNKNOWN if (
+        no.why == four_eyes.NOBODY_RECORDED) else FOUR_EYES)
+
+
+def _signed_in(by: Actor) -> str:
+    """The id of the person signed in, "" for nobody: a name typed into a form is not one."""
+    subject = getattr(by, "subject", None)
+    return str(subject.id or "") if subject is not None and subject.known else ""
+
+
 #: Five minutes: the window a deployment gets when it says nothing (ADR-0057 D4).
 DEFAULT_STEP_UP_WINDOW = 300
 
@@ -2655,6 +2705,9 @@ async def _approve_prod(*, project: str, issue: str, version: str, by: Actor,
                         proof=proof)
     if isinstance(who, Outcome):
         return who
+    refused_four_eyes = _four_eyes_refused(found, issue, _signed_in(by))
+    if refused_four_eyes is not None:
+        return refused_four_eyes
     approver, notice = who.recorded, who.notice
     client, bad = await _connected()
     if bad:
@@ -2722,6 +2775,9 @@ async def _promote(*, project: str, issue: str, version: str, by: Actor, approve
                         proof=proof)
     if isinstance(who, Outcome):
         return who
+    refused_four_eyes = _four_eyes_refused(p, issue, _signed_in(by))
+    if refused_four_eyes is not None:
+        return refused_four_eyes
     approver, notice = who.recorded, who.notice
     # EACH AXIS ASKS ITS OWN (#162). `token_from_env()` was `BEEVERFORGE_BOT_TOKEN`, else a minted
     # GitHub App installation token — one vendor's credential, handed to a tracker and to an
@@ -8111,6 +8167,14 @@ async def _product_release(*, project: str, issue: str, by: Actor,
     via = getattr(by, "via", "") or "api"
     if not await asyncio.to_thread(lambda: may_act(proj, by.id, via=via)):
         return refused(DENIED, unauthorized_message(proj))
+    # FOUR EYES HOLD HERE TOO: the operator's approval is not the only way to production
+    from beeverforge.product.voice import release_said
+
+    no = await asyncio.to_thread(lambda: _four_eyes_refused(
+        proj, ref, by.id, said=lambda why: release_said(
+            why, ref=ref, language=getattr(proj, "language", None))))
+    if no is not None:
+        return no
 
     from beeverforge.lifecycle import CardEvent
     from beeverforge.product.release import release
@@ -9707,6 +9771,35 @@ async def _card_check(*, project: str, by: Actor, title: str = "", body: str = "
                 fields=form_fields(body or ""))
 
 
+async def _card_requester(*, project: str, issue: str, by: Actor) -> Outcome:
+    """Who asked for one card, from the record the core kept when it opened it — never from the
+    card's text, which anybody who can edit the card can change."""
+    from beeverforge import requester_record
+    from beeverforge.contracts.refs import canonical_ref
+
+    proj, bad = _project(project)
+    if bad:
+        return bad
+    ref = canonical_ref(issue)
+    if not ref:
+        return refused(INVALID, "say which card.")
+    try:
+        record = requester_record.read(proj, ref)
+    except requester_record.Unreadable as exc:
+        log.warning("BEEVERFORGE_REQUESTER_RECORD_UNREADABLE project=%s card=%s (%s)",
+                    proj.name, ref, str(exc)[:160])
+        return refused(UNAVAILABLE, f"the requester record of #{ref} could not be read just now, "
+                                    f"so who asked for it is not known.", project=proj.name)
+    if record is None:
+        return done(f"#{ref} has no recorded requester — the core did not open this card, or "
+                    f"opened it before the record was kept.", project=proj.name, issue=ref,
+                    card=ref, recorded=False, requester=None, conversation=None, at=None)
+    said = (f"#{ref} was asked for by {record.requester}." if record.requester
+            else f"#{ref} has a requester record that names nobody.")
+    return done(said, project=proj.name, issue=ref, card=ref, recorded=True,
+                requester=record.requester, conversation=record.conversation, at=record.at)
+
+
 async def _card_create(*, project: str, title: str, by: Actor, body: str = "",
                        column: str = "") -> Outcome:
     """Open a card on this project's board."""
@@ -9746,6 +9839,8 @@ async def _card_create(*, project: str, title: str, by: Actor, body: str = "",
     if bad is not None:
         return bad
 
+    from beeverforge import requester_record
+
     def _open() -> str:
         # THE REQUESTER IS WHOEVER FILED IT (ADR-0049 D7). A row whose namespace is the platform's
         # answers its own id back, so the factory has somebody to ask; a hosted row answers "" and
@@ -9761,6 +9856,8 @@ async def _card_create(*, project: str, title: str, by: Actor, body: str = "",
             # with exactly those. The card then carries what the body says, which is what a
             # hosted deployment has always had.
             ref = tracker.create_ticket(title=name, body=(body or "").strip())
+        requester_record.record_opened(proj, ref, requester=by.id,
+                                       conversation=getattr(by, "conversation", ""))
         return ref
 
     try:
@@ -16030,6 +16127,17 @@ CATALOG: dict[str, ActionSpec] = {
             optional=("body", "column"),
         ),
         ActionSpec(
+            name="card_requester",
+            summary="who asked for a card, from the record the core kept when it opened it",
+            run=_card_requester,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
+            required=("project", "issue"),
+            needs_admin=False,
+            needs_code=False,
+            choose_when="to read who asked for a card from the core's own record, never from "
+                        "the card's editable text",
+        ),
+        ActionSpec(
             name="card_move",
             summary="move a card to another column — this is how work is queued",
             run=_card_move,
@@ -16250,7 +16358,8 @@ CATALOG: dict[str, ActionSpec] = {
             name="approve_prod",
             summary="answer a job's production-release gate — the parked workflow is waiting on it",
             run=_approve_prod,
-            refuses=(DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            refuses=(DENIED, FOUR_EYES, REQUESTER_UNKNOWN, NOT_FOUND, CONFLICT, UNAVAILABLE,
+                     FAILED),
             required=("project", "issue", "version"),
             optional=("comment", "approver", "password", "proof"),
         ),
@@ -16258,7 +16367,7 @@ CATALOG: dict[str, ActionSpec] = {
             name="promote",
             summary="run the staging→production promotion for a ticket in this process",
             run=_promote,
-            refuses=(DENIED, NOT_FOUND, UNAVAILABLE),
+            refuses=(DENIED, FOUR_EYES, REQUESTER_UNKNOWN, NOT_FOUND, UNAVAILABLE),
             required=("project", "issue", "version"),
             optional=("comment", "approver", "password", "proof"),
         ),
@@ -17174,7 +17283,8 @@ CATALOG: dict[str, ActionSpec] = {
             scope=PRODUCT,
             summary="the client's approval putting a delivery in front of their own users",
             run=_product_release,
-            refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE),
+            refuses=(INVALID, DENIED, FOUR_EYES, REQUESTER_UNKNOWN, NOT_FOUND, CONFLICT,
+                     UNAVAILABLE),
             required=("project", "issue"),
             optional=("yes",),
         ),
