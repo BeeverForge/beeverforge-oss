@@ -623,7 +623,7 @@ def test_a_release_that_did_not_go_out_is_said_in_the_conversations_language(
 
     monkeypatch.setattr(rel, "_awaiting", _down)
     ok, why = rel.release(project, "DAR-9", approver=ANA)
-    assert not ok and failed in why, why
+    assert not ok and failed in why and "DAR-9" in why and "#DAR" not in why, why
 
 
 def test_a_list_cut_short_ends_in_the_conversations_language():

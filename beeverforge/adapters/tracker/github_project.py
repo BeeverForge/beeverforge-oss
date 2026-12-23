@@ -22,9 +22,22 @@ from beeverforge.adapters.github_cli import LoginRefused, credential_of, nothing
 from beeverforge.adapters.rate_limit import RateLimited, rate_limited
 from beeverforge.adapters.tracker.base import Budget, BudgetUnreadable
 from beeverforge.contracts import JobState
+from beeverforge.contracts.in_part import (
+    WHOLE_BOARD_MAX,
+    ListInPart,
+    list_of,
+    map_of,
+    stopped_at,
+    why_in_part,
+)
 from beeverforge.contracts.refs import qualify_ref, ref_number, split_repo_ref
 
 log = logging.getLogger("beeverforge.tracker.github_project")
+
+#: How many cards the CLI's own listing is asked for. Not a setting, and not higher: it spends one
+#: request of the credential's hourly 5,000 per card, for every read, on the credential every job
+#: shares. Reached only by a board neither GraphQL root answers, and past it the read is in part.
+_CLI_MAX = 800
 
 #: The DEFAULT column names — what a board created by the platform's own template uses. A client
 #: whose board says "A Fazer" / "Fazendo" overrides them per key in the registry's tracker
@@ -661,7 +674,7 @@ class GitHubProjectBoard:
         }}"""
         out: list[dict] = []
         cursor: str | None = None
-        for _ in range(20):  # 2000 cards; a bound, never a silent truncation (logged below)
+        while len(out) < WHOLE_BOARD_MAX:
             # `-f` (raw string) for owner and cursor, `-F` (typed) ONLY for number: `-F` infers
             # types, and a purely numeric org login — legal on GitHub — would be coerced to Int
             # against `$owner:String!` and fail a read the old CLI path handled fine.
@@ -714,23 +727,31 @@ class GitHubProjectBoard:
             page = items.get("pageInfo") or {}
             if not page.get("hasNextPage"):
                 return out
-            cursor = page.get("endCursor")
-        log.warning("board %s/%s has more than 2000 cards — this read stopped there, so the "
-                    "queue may be missing items", self.owner, self.number)
-        return out
+            if not page.get("endCursor") or page["endCursor"] == cursor:
+                break              # more, and no way to ask for it: a part, said below
+            cursor = page["endCursor"]
+        log.warning("board %s/%s has more than %d cards — this read stopped there, so the "
+                    "queue may be missing items", self.owner, self.number, len(out))
+        return ListInPart(out, why=stopped_at(len(out)))
 
     def _board_items_via_cli(self) -> list[dict]:
         """The old path, kept only for boards the GraphQL query cannot address (a user-owned
-        project). Costs one request PER CARD — see `_board_items`."""
-        items = _gh_json(
+        project). Costs one request PER CARD — see `_board_items` — which is why it stops at
+        `_CLI_MAX` cards and answers a part past them."""
+        answer = _gh_json(
             ["project", "item-list", self.number, "--owner", self.owner,
-             "--format", "json", "--limit", "800"],
+             "--format", "json", "--limit", str(_CLI_MAX)],
             self.token,
-        ).get("items", [])
-        return [{"id": it.get("id"), "number": (it.get("content") or {}).get("number"),
-                 "repo": (it.get("content") or {}).get("repository") or "",
-                 "status": it.get("status") or "",
-                 "labels": [str(x) for x in (it.get("labels") or []) if x]} for it in items]
+        )
+        items = answer.get("items", [])
+        total = answer.get("totalCount")
+        more = total > len(items) if isinstance(total, int) else len(items) >= _CLI_MAX
+        return list_of(
+            [{"id": it.get("id"), "number": (it.get("content") or {}).get("number"),
+              "repo": (it.get("content") or {}).get("repository") or "",
+              "status": it.get("status") or "",
+              "labels": [str(x) for x in (it.get("labels") or []) if x]} for it in items],
+            stopped_at(len(items)) if more else "")
 
     def _item_id(self, issue_number: int, issue_url: str, repo: str = "") -> str | None:
         """The project item id for (number, repo). The repo is part of the identity (C-18): on a
@@ -772,9 +793,10 @@ class GitHubProjectBoard:
         `owner/name#n`, so two same-numbered issues from different repos never collapse into one
         key — a board that thinks two tickets are one moves the wrong card, silently."""
         try:
-            return {qualify_ref(it.get("repo") or "", it["number"], self._default_repo):
-                    (it.get("status") or "")
-                    for it in self._board_items() if it.get("number")}
+            found = self._board_items()
+            return map_of({qualify_ref(it.get("repo") or "", it["number"], self._default_repo):
+                           (it.get("status") or "") for it in found if it.get("number")},
+                          why_in_part(found))
         except Exception as exc:  # noqa: BLE001
             log.warning("could not read the columns of %s/%s (%s) — the caller must treat this "
                         "as UNREADABLE, never as an empty board", self.owner, self.number, exc)
@@ -806,17 +828,19 @@ class GitHubProjectBoard:
         Qualified when the card's repo is not the default (C-18) — the pickup queue is where the
         repository starts travelling WITH the ticket, so everything downstream (the clone, the
         tracker call, the board move) acts on the card's own repo."""
-        return [qualify_ref(it.get("repo") or "", it["number"], self._default_repo)
-                for it in self._board_items()
-                if it.get("status") == status and it.get("number")]
+        found = self._board_items()
+        return list_of([qualify_ref(it.get("repo") or "", it["number"], self._default_repo)
+                        for it in found if it.get("status") == status and it.get("number")],
+                       why_in_part(found))
 
     def items_in_status_with_labels(self, status: str) -> list[tuple[str, list[str]]]:
         """`items_in_status`, each card with its issue's labels — read in the same GraphQL pages
         that list the column, so the read costs what the plain one costs (`Labelled`, #728)."""
-        return [(qualify_ref(it.get("repo") or "", it["number"], self._default_repo),
-                 list(it.get("labels") or []))
-                for it in self._board_items(labels=True)
-                if it.get("status") == status and it.get("number")]
+        found = self._board_items(labels=True)
+        return list_of([(qualify_ref(it.get("repo") or "", it["number"], self._default_repo),
+                         list(it.get("labels") or []))
+                        for it in found if it.get("status") == status and it.get("number")],
+                       why_in_part(found))
 
 
     def url(self) -> str:

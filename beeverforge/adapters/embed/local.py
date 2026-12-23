@@ -85,8 +85,15 @@ REQUIRED = ("model.safetensors", "tokenizer.json", "config.json")
 BATCH = 256
 MAX_CHARS = 4000
 
+#: The library and the two readers it builds a model with — whose versions a refusal names, and
+#: the health answer shows (`factory.search_by_meaning`).
+LIBRARIES = ("model2vec", "tokenizers", "safetensors")
+
 _HASHED: dict[tuple[str, int, int], str] = {}
 _LOCK = threading.Lock()
+#: The installed sets (`LIBRARIES`' versions) whose failure to run the log has told with its
+#: traceback — said once per set, not once per ask (`library_works`).
+_TOLD_CANNOT_RUN: set[tuple[str, ...]] = set()
 
 
 def _digest(weights: Path) -> str:
@@ -194,7 +201,14 @@ class LocalRow:
             if getattr(vectors, "shape", None) != (1, 2):
                 raise ValueError(f"a toy text embedded to {getattr(vectors, 'shape', vectors)}")
         except Exception as exc:  # noqa: BLE001 — whatever it is, the row cannot work here
-            log.warning("the local embedding library cannot run here", exc_info=True)
+            # THE TRACEBACK ONCE PER INSTALLED SET, NOT ONCE PER ASK. The health answer asks this
+            # once a window — every minute — and an installed set that cannot run today cannot run
+            # in a minute either: sixty tracebacks an hour would bury the one that says why. The
+            # refusal below still names the versions every time it is asked.
+            installed = tuple(_version(p) for p in LIBRARIES)
+            if installed not in _TOLD_CANNOT_RUN:
+                _TOLD_CANNOT_RUN.add(installed)
+                log.warning("the local embedding library cannot run here", exc_info=True)
             raise _refuse(f"the model is configured and verified, but the installed embedding "
                           f"library cannot run it ({type(exc).__name__}: {str(exc)[:160]}) — "
                           f"the versions installed are model2vec {_version('model2vec')}, "

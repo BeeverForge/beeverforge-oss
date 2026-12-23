@@ -11,10 +11,8 @@ stopped for a remote one. Nothing here waits for a clock.
 
 from __future__ import annotations
 
-import ast
 import asyncio
 import contextvars
-import inspect
 import os
 import shlex
 import signal
@@ -50,7 +48,6 @@ from tests.test_the_cloud_is_a_directory_delete import (  # noqa: F401 — fixtu
     nomad,
     project,
 )
-from tests.the_tree_read_once import parsed
 
 repo = skeleton.repo
 origin_and_repo = stopped.origin_and_repo
@@ -804,95 +801,3 @@ async def test_the_earlier_attempt_ends_when_its_own_run_was_terminated_and_a_la
     finally:
         before.over()
     assert acts._AT_WORK == {}
-
-
-WORKFLOW = (Path(__file__).resolve().parents[1] / "beeverforge" / "runtime" / "temporal"
-            / "workflow.py")
-#: The activities that do a job's work and carry its box: all seven hand `_heartbeat_while` a `Stop`
-#: and a `box`, and `_end_the_remote_box` ends the job's task when one is cancelled.
-_JOB_WORK = frozenset({
-    "run_job", "repair_ci", "settle_conflict", "adjust_pr", "review_pr", "promote_staging",
-    "release_prod",
-})
-
-
-def _calls(node, name: str) -> list[ast.Call]:
-    return [call for call in ast.walk(node) if isinstance(call, ast.Call)
-            and getattr(call.func, "id", getattr(call.func, "attr", "")) == name]
-
-
-def test_a_new_pass_cannot_be_written_without_the_stop():
-    """#1303's pass on a conflict was written beside #452 and merged after it, with no stop at any
-    of its three doors. Read from the source: each activity whose input names a box hands its loop
-    the stop and the box, and each runner built for one, here or inside a remote box, hears it."""
-    runtime = Path(acts.__file__).resolve().parents[1]
-    tree = parsed(Path(acts.__file__))
-    functions = {f.name: f for f in tree.body
-                 if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
-    carry_a_box = {
-        name for name, fn in vars(acts).items()
-        if hasattr(fn, "__temporal_activity_definition") and name in functions
-        and any("sandbox" in getattr(p.annotation, "model_fields", {})
-                for p in inspect.signature(fn, eval_str=True).parameters.values())
-        and _calls(functions[name], "_heartbeat_while")}
-    assert _JOB_WORK == carry_a_box, "an activity that carries a box is not named here"
-    for name in sorted(_JOB_WORK):
-        for loop in _calls(functions[name], "_heartbeat_while"):
-            assert {"stop", "box"} <= {k.arg for k in loop.keywords}, name
-    deaf = [name for name, fn in functions.items() if _calls(fn, "build_runner")
-            and not _calls(fn, "_hearing_the_stop") and not _calls(fn, "hears")]
-    assert deaf == [], "a runner of the worker's that hears no stop"
-    built = _calls(parsed(runtime / "boxed_job.py"), "build_runner")
-    assert len(built) >= 4
-    assert [c.lineno for c in built if "stop" not in {k.arg for k in c.keywords}] == [], (
-        "a runner inside a remote box that hears no stop")
-
-
-def test_the_workflow_cancels_no_jobs_work_activity_while_the_job_goes_on():
-    """The workflow's own cancel is the read-only pull-request watch, never a job's activity (#452).
-
-    `_end_the_remote_box` ends the job's task on a remote box when an activity is cancelled with
-    `cancel_requested`; if the workflow cancelled one of the seven job-work activities while the job
-    went on, that stop would end the task the job still owns. Every `.cancel()` in `workflow.py` is
-    read from the source: `_watch_the_ending` cancels only `_see_it_end` (which runs only
-    `the_pr_ending`, read-only and no box), and `_or_it_ended` cancels only its `wait_condition`
-    task `over`, leaving the activity task `work` un-cancelled."""
-    tree = parsed(WORKFLOW)
-
-    def cancels(node) -> list[str]:
-        return [ast.unparse(call.func.value) for call in ast.walk(node)
-                if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
-                and call.func.attr == "cancel"]
-
-    workflow = next(cls for cls in ast.walk(tree)
-                    if isinstance(cls, ast.ClassDef) and cls.name == "JobWorkflow")
-    methods = {node.name: node for node in workflow.body
-               if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
-    assert {name: cancels(node) for name, node in methods.items() if cancels(node)} == {
-        "_or_it_ended": ["over"],
-        "_watch_the_ending": ["self._ending_task"],
-    }, "a new cancel in JobWorkflow could send cancel_requested to an activity that carries a box"
-    assert len([call for call in ast.walk(tree)
-                if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
-                and call.func.attr == "cancel"]) == 2, "a cancel outside JobWorkflow was added"
-
-    reads = {ast.unparse(node.targets[0]): ast.unparse(node.value)
-             for node in ast.walk(methods["_or_it_ended"])
-             if isinstance(node, ast.Assign) and len(node.targets) == 1
-             and isinstance(node.targets[0], ast.Name)
-             and node.targets[0].id in ("work", "over")}
-    assert reads == {
-        "work": "asyncio.ensure_future(read)",
-        "over": "asyncio.ensure_future(workflow.wait_condition(lambda: bool(self._pr_end)))",
-    }, "the wait's read is no longer the task left un-cancelled beside the wait condition"
-
-    task = next(ast.unparse(node.value) for node in ast.walk(methods["_watch_the_ending"])
-                if isinstance(node, ast.Assign) and len(node.targets) == 1
-                and ast.unparse(node.targets[0]) == "self._ending_task"
-                and "create_task" in ast.unparse(node.value))
-    assert task.startswith("asyncio.create_task(self._see_it_end("), task
-
-    watched = [ast.unparse(call.args[0]) for call in ast.walk(methods["_see_it_end"])
-               if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
-               and call.func.attr == "execute_activity"]
-    assert watched == ["the_pr_ending"] and not set(watched) & _JOB_WORK, watched

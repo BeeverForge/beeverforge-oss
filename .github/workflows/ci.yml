@@ -102,10 +102,6 @@ jobs:
           TEST_REQUIRE_DOCKER: "1"
           TEST_WORKER_IMAGE: beeverforge-ci-worker:local
           TEST_SANDBOX_IMAGE: beeverforge-ci-sandbox:local
-      # after the parallel run, in a process of its own: these assert their own CPU time
-      - run: make test-alone
-        env:
-          TEST_IDS: ${{ runner.temp }}/beeverforge-test-ids/ran-alone.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

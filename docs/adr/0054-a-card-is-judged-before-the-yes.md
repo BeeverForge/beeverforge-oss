@@ -597,6 +597,10 @@ read; a read that breaks is said on the card as the reason nothing was read. Beh
 `workflow.patched`, keyed by the read (`A_NEW_HEAD_IS_READ-<n>`). A branch brought up to date with
 its base is not a new change and is not read again.
 
+**Amended 2026-12-18 (ADR-0003, the amendment of that day):** the new head is still read and said, and
+its answer no longer merges anything. After a pass the merge is a person's, also on a card the platform
+was merging, which is now read too.
+
 ## Amended 2026-12-12 — a criterion's kind is decided before the card runs
 
 Seen live, on the same stop: the card delivered three prose documents AND the tests tying each table
@@ -860,3 +864,27 @@ project gap, found before it starts.
 
 **What this does not see.** Package and image versions: neither forge says which run published one, so
 a criterion about a registry keeps its check in the pipeline.
+
+## Amended 2026-12-20 — a card is judged at writing on the code too
+
+The question "can the builder deliver every criterion with what it will have?" is one judgement,
+fed with exactly what the builder will get: the code checkout at the head of its base, the
+product's documents at the commit a run is lent, the requirement's text, the gates, the files by
+name. One function builds that reach (`runtime/builders_reach.py::the_builders_reach`), and the
+start door and every writer use it. Until now a writer judged without the code, so a criterion that
+named a file that exists nowhere was written, waited on the board and was held at the door.
+
+- **The writers read it once per list** (`builders_reach.Writing`): the classic breakdown, a
+  session's `write_cards` and its proposal, a plain card and the Tech Lead's repair card. The
+  checkout is the worker's served one, never a clone per card, and the read is bounded
+  (`WRITING_SECONDS`): past it, or when the cache cannot be reached or the product has no code yet,
+  the code is not judged and nothing is refused, said once in the log
+  (`BEEVERFORGE_WRITING_CODE_UNREAD`, `BEEVERFORGE_WRITING_REACH_SLOW`).
+- **A card is refused at writing only for what is CERTAINLY nowhere**, by name, and the writer mends
+  it or asks the person. A path is looked up as written and as the repository itself reads it (the
+  role writes `src/<name>/…`), in the repository the card is for. Only what a card is given to
+  read is judged (a document, a table of data: `.md`, `.csv`, `.pdf`, …), and only when certainly
+  nowhere; code, project and configuration files of any stack and every folder are left to the start
+  door, because the card may be the one that creates them (the rehearsals' two boards: 420 distinct
+  cards, none refused). The same for any code of a card that waits for another: a wrong refusal
+  loses a person's card, a miss is caught at the door, which has the board as it is then.

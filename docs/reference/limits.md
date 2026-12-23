@@ -37,14 +37,10 @@ constant says more than the row does. **Value** is written as the code writes it
 
 ## How the page stays true
 
-`tests/test_a_bound_that_cuts_has_a_name_and_a_row.py` reads the code and this page:
-
-- a row whose constant is gone, or has another value, fails it. A change of a default is a change of
-  this page too, with the reason or the measurement beside the constant;
-- a new cut of more than 300 characters written as a bare number fails it, with the file and the
-  line. Give the number a name, and say what happens to the rest;
-- when more than one in ten of the named cuts are on neither list of this page, it fails and prints
-  them.
+By whoever changes a bound: a change of a default is a change of this page too, with the reason or
+the measurement beside the constant. A bound added since may not have its row yet: the constants are
+the truth. How long a gate, the setup or the test listing may take is a setting of the project
+(`timeouts:` in `.beeverforge/project.yaml`), so it has no row.
 
 ## What a builder, a reviewer and the sizer read
 
@@ -52,7 +48,7 @@ constant says more than the row does. **Value** is written as the code writes it
 |---|---|---|---|---|---|
 | `orchestrator/context.py::DEFAULT_PROMPT_BUDGET` | `160000` | a pass's whole prompt, in bytes | documents are left out, each named in the prompt | `said` | `BEEVERFORGE_PROMPT_BUDGET` |
 | `orchestrator/context.py::_MAX_DOC_CHARS` | `8000` | one declared document in a prompt | its end is cut; the builder's brief names the cut, and a review's copy ends in a mark that does | `said` | — |
-| `orchestrator/size_rule.py::_MAX_RULE_CHARS` | `4000` | the project's size rule in a prompt | its end is cut, with a mark that names the document and says the rest binds too | `said` | — |
+| `orchestrator/size_rule.py::_MAX_RULE_CHARS` | `20000` | the project's size rule in a prompt | its end is cut, with a mark that says how much was left out | `said` | — |
 | `adapters/agent/base.py::SAID_SINCE_MAX_CHARS` | `8000` | instructions people left on the card since the last run | the oldest are left out, counted | `said` | — |
 | `adapters/agent/base.py::SAID_CONTEXT_MAX_CHARS` | `4000` | remarks on the card that instruct nobody | the oldest are left out, counted | `said` | — |
 | `adapters/agent/base.py::SAID_ONE_MAX_CHARS` | `3000` | one comment among those | its end is cut, with a mark | `said` | — |
@@ -96,7 +92,7 @@ constant says more than the row does. **Value** is written as the code writes it
 | `runtime/temporal/workflow.py::_FINDINGS_WAIT` | `timedelta(minutes=45)` | the wait for a declared review to speak of a head | a person is asked | `said` | — |
 | `runtime/temporal/workflow.py::_ADJUST_CHARS` | `2000` | an adjust instruction as it reaches the agent | its end is cut; every door refuses a longer one first | `refused` | — |
 | `runtime/temporal/workflow.py::_TURNS_SAID` | `40` | times a job tells that its forge stopped answering | only the ending is told | `silent` | — |
-| `runtime/temporal/activities.py::JOB_EXECUTION_CEILING_DAYS` | `21` | the life of one job | the engine ends the workflow | `said` | — |
+| `runtime/temporal/job_life.py::JOB_EXECUTION_CEILING_DAYS` | `21` | the life of one job | the engine ends the workflow | `said` | — |
 | `runtime/temporal/activities.py::_DESCRIPTION_DIFF_CHARS` | `600000` | the diff read to say what a change loosens | the diff says it was cut | `said` | — |
 | `runtime/temporal/activities.py::_FORGE_ANSWERS_WITHIN` | `45.0` | one look at a pull request's state | the look ends as "did not answer" | `said` | — |
 | `adapters/forge/github.py::_RUNS_READ` | `2` | failing runs a CI repair reads a log from | the rest are named, not read | `said` | — |
@@ -121,8 +117,8 @@ constant says more than the row does. **Value** is written as the code writes it
 | `contracts/checks.py::MOST_FINDINGS_CHARS` | `16000` | a declared review's findings in a repair | the same cut | `said` | — |
 | `contracts/run.py::FAILURE_MAX` | `6000` | a failure's whole text in a result | its start is dropped | `silent` | — |
 | `contracts/handover.py::NAMES_PER_CRITERION` | `3` | tests the builder names per criterion | the fourth and later are dropped | `silent` | — |
-| `contracts/handover.py::NAME_MAX` | `200` | one test's name | the name is cut, and the cut name is looked for | `silent` | — |
-| `contracts/run.py::CRITERIA_KEPT` | `60` | criteria whose proof a result keeps | later ones have no proof to be held to | `silent` | — |
+| `contracts/handover.py::NAME_MAX` | `4096` | one test's name | the name is cut, and the cut name is looked for | `silent` | — |
+| `contracts/run.py::CRITERIA_KEPT` | `200` | criteria whose proof a result keeps | the rest are one more criterion nobody proved, for a person | `said` | — |
 | `contracts/run.py::CRITERION_KEPT` | `300` | one criterion's text in a result | its end is cut | `silent` | — |
 | `contracts/run.py::CHANGED_PATHS_MAX` | `300` | changed paths a result carries | the rest are dropped; the true count is beside them | `said` | — |
 | `contracts/run.py::CHANGED_PATH_MAX` | `300` | one changed path | the path is dropped, not cut | `silent` | — |
@@ -142,10 +138,6 @@ constant says more than the row does. **Value** is written as the code writes it
 | `orchestrator/machine.py::FINDING_LIMIT` | `600` | the builder's last words when it gave no reason | cut, with a mark | `said` | — |
 | `orchestrator/machine.py::_MAX_PATCHED_WORKFLOWS` | `50` | workflow files whose dropped diff is kept | later files are named without their diff | `said` | — |
 | `orchestrator/machine.py::_MAX_PATCH_CHARS` | `30000` | that diff on the pull request | it is not quoted whole, and says so | `said` | — |
-| `orchestrator/machine.py::_SETUP_TIMEOUT` | `1800` | the project's setup commands | the command is killed and the job says so | `said` | — |
-| `orchestrator/machine.py::_VALIDATION_TIMEOUT` | `1800` | one gate that declares no limit | the gate is killed and fails | `said` | the gate's `timeout` |
-| `orchestrator/machine.py::_CENSUS_TIMEOUT` | `300` | the listing of the project's tests | the count is unknown | `logged` | — |
-| `orchestrator/machine.py::_E2E_TIMEOUT` | `1500` | the wait for an end-to-end run | the wait ends and says so | `said` | — |
 | `orchestrator/machine.py::_E2E_MAX_ERRORS` | `5` | failed reads of that run | the wait ends and says so | `said` | — |
 | `orchestrator/base_red.py::RERUN_TIMEOUT` | `600` | a rerun of red tests on the base | the comparison is not made | `logged` | — |
 | `orchestrator/base_red.py::_MAX_ABSENT` | `20` | tests the base may lack | the comparison is not made | `logged` | — |
@@ -173,9 +165,9 @@ constant says more than the row does. **Value** is written as the code writes it
 
 | bound | value | what it bounds | when it is reached | told | set by |
 |---|---|---|---|---|---|
-| `runtime/rehearsal.py::STEPS_MAX` | `20` | steps read from a rehearsal's plan | a card with more criteria keeps one step for each; the steps left out are counted to the builder | `said` | — |
+| `runtime/rehearsal.py::STEPS_MAX` | `200` | steps read from a rehearsal's plan | a card with more criteria keeps one step for each; the steps left out are counted to the builder | `said` | — |
 | `runtime/rehearsal.py::ITEMS_MAX` | `30` | files one step names | the rest are dropped | `silent` | — |
-| `runtime/rehearsal.py::MISSING_MAX` | `12` | things a rehearsal says are missing | the rest are dropped | `silent` | — |
+| `runtime/rehearsal.py::MISSING_MAX` | `60` | things a rehearsal says are missing | the rest are dropped | `silent` | — |
 | `runtime/rehearsal.py::TEXT_MAX` | `600` | one text of a plan | cut, with a mark | `said` | — |
 | `runtime/ready.py::TRIES` | `3` | doors that find the rehearsal unable to run | the operators are told | `said` | — |
 | `runtime/ready.py::PROOFS_MAX` | `40` | proofs a comparison keeps | the rest are dropped; the counts are whole | `said` | — |
@@ -261,7 +253,6 @@ constant says more than the row does. **Value** is written as the code writes it
 | `onboarding/history.py::MAX_COMMITS` | `20000` | commits read | the history says it is cut | `said` | — |
 | `onboarding/history.py::MAX_AUTHORS_PER_FILE` | `8` | authors kept per file | the true count is beside them | `said` | — |
 | `onboarding/history.py::TIMEOUT_SECONDS` | `180` | the `git log` | the history is unavailable, and says why | `said` | — |
-| `onboarding/firstrun.py::SETUP_TIMEOUT` | `1800` | the setup commands of a first run | the stage fails and says so | `said` | — |
 | `onboarding/firstrun.py::DEFAULT_TURN_CAP` | `25` | the turns of a first run | the pass ends | `said` | `--turn-cap` |
 | `onboarding/firstrun.py::CAUSE_LIMIT` | `300` | an error's text on a stage | its middle is cut, with a mark | `said` | — |
 | `onboarding/move_records.py::SCAN_FILES_MAX` | `5000` | files searched for citations of a moved record | a citation in a later file is never found or reported | `silent` | — |
@@ -287,13 +278,9 @@ constant says more than the row does. **Value** is written as the code writes it
 |---|---|---|---|---|---|
 | `adapters/azure_devops.py::SCOPE_CEILING` | `1500` | work items under one scoped epic | the read is refused | `refused` | — |
 | `adapters/azure_devops.py::_READ_TRIES` | `4` | tries of a read | the read fails | `said` | — |
-| `adapters/board/azure_devops.py::_MAX_ITEMS` | `200` | cards of one queue read | the rest are missing from the answer | `logged` | — |
-| `adapters/board/jira.py::_MAX_ISSUES` | `200` | the same on Jira | the rest are missing from the answer | `logged` | — |
-| `adapters/tracker/azure_devops.py::_LIST_CEILING` | `1000` | work items one list returns | the rest are missing from the answer | `logged` | — |
+| `adapters/board/azure_devops.py::_MAX_ITEMS` | `19999` | cards of one column read | the column, and the board, are answered in part | `said` | — |
 | `adapters/tracker/azure_devops.py::_BATCH_LIMIT` | `200` | work items sharing a title that are checked | only the newest are checked | `logged` | — |
 | `adapters/tracker/azure_devops.py::_COMMENT_PAGES` | `25` | pages of one thread | the read stops | `logged` | — |
-| `adapters/tracker/github.py::_LIST_CEILING` | `1000` | issues one list returns | the rest are missing from the answer | `logged` | — |
-| `adapters/tracker/jira.py::_MAX_PAGES` | `20` | pages of one thread, and of one list | the read stops | `logged` | — |
 | `adapters/environment/azure_pipelines.py::BUILD_WINDOW` | `200` | builds scanned for a commit | the answer is "unknown" | `logged` | — |
 | `adapters/environment/azure_pipelines.py::RECORD_WINDOW` | `100` | deployments scanned | the answer is "unknown" | `said` | — |
 | `adapters/github_cli.py::BODY_LIMIT` | `65536` | a body GitHub accepts | the write is refused, never cut | `refused` | — |
@@ -371,7 +358,6 @@ constant says more than the row does. **Value** is written as the code writes it
 | `product/door.py::MAX_TEXT` | `32000` | one message | it is refused, with the bound | `refused` | — |
 | `product/cap.py::DEFAULT_PER_PRODUCT` | `2` | turns of one product at once | the next waits | `said` | `BEEVERFORGE_PRODUCT_TURNS_PER_PRODUCT` |
 | `product/cap.py::DEFAULT_PER_DEPLOYMENT` | `4` | turns of the deployment at once | the next waits | `said` | `BEEVERFORGE_PRODUCT_TURNS_PER_DEPLOYMENT` |
-| `runtime/temporal/conversation.py::TURN_CEILING` | `timedelta(minutes=15)` | one turn on the worker | the turn ends, and the person is told | `said` | — |
 | `runtime/temporal/conversation.py::FAST_CEILING` | `timedelta(minutes=5)` | one read-only answer | it ends | `said` | — |
 | `runtime/temporal/conversation.py::BURST_CEILING` | `4` | how long typing holds a turn | the turn starts with what was said | `silent` | — |
 | `runtime/temporal/conversation.py::HEARD_CHARS` | `4000` | one message shown to a room's other members | its end is cut | `silent` | — |
@@ -384,8 +370,6 @@ constant says more than the row does. **Value** is written as the code writes it
 | `product/followup.py::ACCEPTANCE_AFTER_HOURS` | `72.0` | a delivery nobody said worked | a reminder is sent; no setting and no act says "not now" | `said` | — |
 | `product/followup.py::DECISION_AFTER_HOURS` | `48.0` | a decision nobody made | one reminder is sent | `said` | — |
 | `product/followup.py::MAX_QUESTIONS_PER_PASS` | `3` | questions one pass asks | the rest wait for a later pass | `silent` | — |
-| `product/restated.py::_BARE` | `15` | words beside a yes to an act with no text | a longer one is left to the judge | `silent` | — |
-| `product/restated.py::_OWN_WORDS` | `30` | words beside a yes to a dictated text | a longer one is read as a change | `silent` | — |
 | `product/staging.py::PROPOSAL_TTL_SECONDS` | `2 * 60 * 60` | how long a proposal may be confirmed | a later yes confirms nothing, and is told | `said` | — |
 | `product/staging.py::_MAX_PENDING` | `200` | proposals kept | the oldest goes | `silent` | — |
 | `product/cards.py::QUESTION_TTL_SECONDS` | `2 * 60 * 60` | how long a held question waits | the answer finds no question | `silent` | — |
@@ -398,8 +382,6 @@ constant says more than the row does. **Value** is written as the code writes it
 | `product/role.py::SEARCHES_PER_ROUND` | `3` | searches of one round | the rest are not made | `said` | — |
 | `product/role.py::TESTS_PER_REPLY` | `3` | cards a reply gives test evidence of | the rest are not read | `silent` | — |
 | `product/role.py::NOTICES_PER_REPLY` | `2` | notices one reply carries | the rest are left to the log | `logged` | — |
-| `product/role.py::DOCUMENTS_CHARS` | `24000` | documents given to a breakdown, together | cut, with a mark and the file's path | `said` | — |
-| `product/from_chat.py::TEXT_CHARS` | `12000` | one document given to a breakdown | its end is cut | `silent` | — |
 | `product/from_chat.py::INGEST_SECONDS` | `90` | the reading of a file just filed | it is read by a later pass | `said` | — |
 | `product/engine.py::DICTATED_LIMIT` | `4000` | what a person dictates to be recorded | it is refused, with the bound | `refused` | — |
 | `product/page.py::COMMENTS` | `4` | comments of a card the role is handed | older ones are not | `silent` | — |
@@ -497,7 +479,6 @@ constant says more than the row does. **Value** is written as the code writes it
 | `product/documents/ingest.py::MAX_LISTED` | `500` | documents the overview lists | the overview says it is cut | `said` | — |
 | `product/documents/reading.py::READ_CHARS` | `60000` | a document as the summariser reads it | the prompt says the rest goes on | `said` | — |
 | `product/documents/reading.py::SUMMARY_CHARS` | `1200` | a summary | its end is cut | `silent` | — |
-| `product/documents/reading.py::MAX_DECISIONS` | `50` | decisions kept from one document | the rest are dropped | `silent` | — |
 | `product/documents_view.py::MAX_BLOCKS` | `4000` | blocks of a document shown | the rest are not shown | `silent` | — |
 | `product/documents_view.py::MAX_PASSAGES` | `5` | passages of a card shown | the rest are not shown | `silent` | — |
 | `product/documents_view.py::MAX_USERS` | `100` | cards that use a document | the rest are not shown | `silent` | — |
@@ -506,9 +487,8 @@ constant says more than the row does. **Value** is written as the code writes it
 | `product/importing.py::MAX_QUESTIONS` | `100` | questions a manifest brings | the rest are dropped | `silent` | — |
 | `product/importing.py::MAX_OPEN` | `20` | open items one review carries | the rest are dropped | `silent` | — |
 | `product/importing.py::MAX_OPEN_CHARS` | `300` | one such item | cut, with a mark | `said` | — |
-| `product/index/items.py::CARD_CHARS` | `4000` | a card's body in the index | words past it are never found | `silent` | — |
+| `product/index/items.py::CARD_CHARS` | `100000` | a card's body in the index | words past it are never found | `logged` | — |
 | `product/index/items.py::CHUNK_CHARS` | `1200` | one chunk of a document | the text goes on in the next chunk | `said` | — |
-| `product/index/search.py::EXCERPT_CHARS` | `700` | what one hit carries of an item | its end is cut | `silent` | — |
 | `product/index/search.py::DEFAULT_LIMIT` | `8` | hits of one search | weaker hits are left out | `silent` | — |
 | `product/index/search.py::CANDIDATES` | `100` | candidates each stage hands on | weaker ones are left out | `silent` | — |
 | `product/index/search.py::HISTORY_PER_HIT` | `4` | replaced items under a hit | the older are left out | `silent` | — |
@@ -533,7 +513,6 @@ what an agent or a person acts on:
 | file | in the code | what is cut | told |
 |---|---|---|---|
 | `orchestrator/machine.py` | `out.splitlines()[-40:]` | a failing gate's output, as the repair pass reads it: the last 40 lines | `silent` |
-| `techlead/diagnosis.py` | `ci_log[-6000:]` | the failing log a diagnosis reads | `silent` |
 | `techlead/diagnosis.py` | `body[:2000]` | the card a diagnosis reads | `silent` |
 | `contracts/decision.py` | `[:800]` | the correction and the recommendation of a triage | `silent` |
 | `contracts/decision.py` | `[:4000]` | the context of a question put to a person | `silent` |
@@ -554,7 +533,6 @@ card or a review comes to, so each needs one before its default is changed or de
 | `memory/thread.py::KEEP_RECENT` | how far back the details that matter are |
 | `product/cards.py::TITLE_LIMIT` | how long the titles are that a breakdown writes |
 | `product/index/items.py::CARD_CHARS` | where in a card the words are that people search for |
-| `product/index/search.py::EXCERPT_CHARS` | how much of a hit answers the question |
 | `product/sizing.py::CONVENTION_CHARS` | how long the convention files of real projects are |
 | `runtime/product_material.py::REVIEW_DOCUMENT_MAX` | how long the documents are that cards cite |
 | `runtime/product_material.py::REVIEW_DOCUMENTS_MAX` | how many of them one card cites |

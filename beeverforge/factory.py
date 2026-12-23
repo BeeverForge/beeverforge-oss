@@ -175,6 +175,11 @@ def resolve_repo_path(project, *, token: str | None = None, cache_key: str | Non
     # branch's checkout with it, which is the same hole from the other side.
     checkout = RepoCache().sync(cache_key or project.name, _authenticated(project, raw, token),
                                 ref or load_manifest_base_branch(project, default=""))
+    if (checkout is None and not ref and cache_key not in (None, "", project.name)
+            and load_manifest_base_branch(project, default="")):
+        # THE BASE THE REGISTRY NAMES IS THE PROJECT'S OWN REPOSITORY'S (C-18): another one of the
+        # product may have no branch of that name, and is then read where it points
+        checkout = RepoCache().sync(cache_key, _authenticated(project, raw, token), "")
     if checkout is None:
         raise RuntimeError(
             f"project {project.name!r} is registered as {raw!r} and it could not be fetched. "
@@ -545,6 +550,12 @@ def box_knobs(project) -> dict:
 
     if (pull := pull_credential_of(declared)) is not None:
         knobs["pull_credential"] = pull
+    # WHO READS THE PROJECT'S PACKAGE FEEDS: an identity named in the registry, minted by the worker
+    # and handed as a value to the commands the framework runs (`credential/package_feeds.py`).
+    if (named := getattr(declared, "feeds", None)) is not None:
+        from beeverforge.adapters.credential.package_feeds import PackageFeeds, forge_identities
+
+        knobs["feeds"] = PackageFeeds(named, forge_identities(project))
     # WHAT `setup:` ALONE IS HANDED (#570): the variable and who mints it, refused by name here
     # when this deployment's forge does not run as the machine's identity.
     from beeverforge.credentials import setup_credential_of
@@ -717,8 +728,8 @@ def drain_queued_effects(project, *, tracker_for, clock=None) -> int:
 
 
 def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool, events=None,
-                 repo_key: str | None = None, change: int = 0, branch_prefix: str = "", stop=None,
-                 merge_watch: bool = True):
+                 repo_key: str | None = None, change: int = 0, branch_id: str = "",
+                 branch_prefix: str = "", stop=None, merge_watch: bool = True):
     """Assemble a JobRunner for one ticket: tracker + forge + agent + sandbox +
     reviewer + manifest + bot identity, credentials from env. `events` overrides the
     default journal (e.g. a Tee that also streams to stdout in a Fargate task).
@@ -730,6 +741,11 @@ def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool,
 
     `change` is which change of the card the runner builds (#448 slice 4, `JobRunner.change`) —
     the branch's name follows it, so every runner of one job must be handed the same number.
+
+    `branch_id` is what names the branch when the card's ref alone does not
+    (`card_repo.branch_id_of_a_job`, asked of the PROJECT: `project` here is the card's view, whose
+    own repository is the card's). The same rule: every runner of one job is handed the same.
+
     `branch_prefix` is the other half of that name (#742, `JobParams.branch_prefix`), for the same
     reason the job's own and not read from the environment here; "" is the product's.
 
@@ -792,6 +808,7 @@ def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool,
     runner = JobRunner(
         project=project,  # ADR-0027: the gate needs to know whose board this is
         change=change,  # #448 slice 4: which change of the card — it names the branch
+        branch_id=branch_id,
         branch_prefix=branch_prefix,  # #742: the prefix this job was started under
         # what the journal says the pass runs in: nothing, for a box that runs no image (#694)
         box_image=image if installed_box_traits(sandbox).honours_image else "",

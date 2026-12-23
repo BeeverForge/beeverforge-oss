@@ -572,6 +572,29 @@ def build_product(project=None):
     return _judging(harness_kind(project, "product"), "product", project)
 
 
+def product_harness_converses(project=None) -> tuple[str, bool]:
+    """`(harness kind, whether it can hold a continuing session)` for this project's product role.
+
+    ONE QUESTION FOR EVERY ASKER (the `product conversation` row, `doctor`): each building the
+    harness and calling `converses` on its own would be two answers to whether `session` can work.
+    A harness that cannot even be built cannot hold a session either, and says why in the log."""
+    from beeverforge.adapters import agent
+    from beeverforge.adapters.agent.base import converses
+    from beeverforge.roles.places import why_no_session
+
+    kind = harness_kind(project, "product")
+    if why := why_no_session(project):
+        log.warning("BEEVERFORGE_ROLE_SESSION_REFUSED %s", why)
+        return kind, False
+    try:
+        return kind, converses(agent.build_product(project))
+    except ValueError:
+        log.warning("BEEVERFORGE_PRODUCT_HARNESS_UNBUILDABLE harness=%s: the product role's "
+                    "harness could not be built, so it cannot hold a session", kind,
+                    exc_info=True)
+        return kind, False
+
+
 def build_asker(project=None, *, role: str = "techlead"):
     """The RAW judging harness for `role` — the one thing `ask()` can be called on directly.
 

@@ -130,3 +130,25 @@ one line that it was reported, and an operator's answer in the inbox is told in 
 came from. Not the factory board: its impediments are a closed set of causes deduplicated by title,
 and a role's notice is free text. The prompts never send a person to the operators, and a guard
 holds every catalogued sentence to it.
+
+## Amended (2026-12-18): what a person adds reaches the notice, and a reply does not say it did when it did not
+
+Once a day per defect kept the operators' inbox readable and lost what people said next. A person
+answered about a notice raised that day, with their approval and two questions for the operators:
+their words went to the log line, the notice stayed as it was, and the role told them that both were
+with the operators. Now what a person says of a matter already raised goes under its notice
+(`notice.under`, `notice.add_to`): today's about the same card, or the one the marker or the person
+names by its id. Once for one message, at most 20 to a notice. The reply says it was added only when
+the inbox holds it; a notice already answered is not added to, and that is said. And a sentence that
+says something was passed on to them now is held against their notices like any other a record answers
+(`known.against_the_record`).
+
+**The platform denies it only when the records do.** The first version read the notices of the one
+conversation, and cut "the operators were told about #71 this morning", true of a notice the Tech Lead
+had raised. Every notice the claim can be about is read, whoever raised it: named by its id, about a
+card or a requirement the reply or the person names, about the same matter, or told of in the card's
+own comments. A claim of this message with none is false, since the reply carries no act; and the
+role's own "I told them" is one whatever word of time is beside it ("today", "this morning", "hoje"),
+unless that names another day. That they were told before, or by somebody else, with none, is asked once as the record holds it and never
+denied. Another conversation's notice is read to judge and repeated to nobody; and a notice, which
+carries the words of the person it was raised for, is in nobody's recall.

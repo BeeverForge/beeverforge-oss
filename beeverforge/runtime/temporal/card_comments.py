@@ -238,6 +238,7 @@ async def _answers_of(client, project) -> str:
                 waits.append((one.card, max(1, math.ceil(seconds / 60))))
         started[f"{name}/{one.id}"] = True
     comment_watch.taken(project, look, left=left)
+    await asyncio.to_thread(comments.tell_of_the_late, project, look.late)
     if held:
         cap = int(project.comments_waiting_cap)
         await asyncio.to_thread(comments.tell_of_a_burst, project, cap)

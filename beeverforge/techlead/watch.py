@@ -24,14 +24,14 @@ import math
 import os
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from beeverforge.techlead import voice
 
 log = logging.getLogger("beeverforge.techlead")
 
-#: A park that nobody answered for this long is not "awaiting a human", it is forgotten — and it is
-#: holding the single-line floor the whole time. Deliberately hours, not minutes: a person deserves
+#: A park that nobody answered for this long is not "awaiting a human", it is forgotten — and what
+#: depends on its card waits the whole time. Deliberately hours, not minutes: a person deserves
 #: a chance to answer before an agent starts narrating their inbox back to them.
 STUCK_PARK_HOURS = 3
 
@@ -107,6 +107,10 @@ HELD_QUEUE_CARDS = 3
 #: How many of the held cards the finding names, by ref: the rest are counted, not listed.
 HELD_NAMED = 10
 
+#: A job a restart cut (its heartbeat timed out and nobody tried it again) is resumed by the round
+#: once this long after it stopped, whatever else holds: it is nobody's to solve.
+CUT_JOB_AFTER_MINUTES = 30
+
 STUCK, IDLE, RECURRING = "stuck-park", "idle-floor", "recurring-cause"
 #: A job waiting on a PERSON at a gate it opened on purpose. Its own kind, because everything about
 #: it differs from `STUCK`: the tone, the remedy, the verbs, and whether anything is wrong.
@@ -131,7 +135,7 @@ WILL_STOP = "will-stop"
 #: could not parse back.
 @dataclass
 class Parked:
-    """One job holding the floor, and what it is waiting on."""
+    """One stopped job, and what it is waiting on."""
 
     ticket: str
     hours: float
@@ -152,16 +156,32 @@ class Parked:
     #: parked, so a job twenty-five minutes from resuming on its own was announced to a client as
     #: "waiting on a decision from you" — and the panel, reading the same job, said the opposite.
     wakes_at: str = ""
+    #: WHAT HAPPENS AT THAT MOMENT, as the park says it: `resume` and the engine goes on by itself;
+    #: `ends`, and nothing goes on: it is a person's, and that is how long the job waits for them.
+    #: A person's stop carries a moment too, and read as a wake-up it was nobody's: the cards behind
+    #: it went unsaid, and the floor was said to be idle for no reason. "" for a park from before
+    #: it was said, which is read as it always was.
+    at_deadline: str = ""
     #: How many queued cards wait behind this stop (the lane holds one job). Set by the round from
     #: the queue it just read; 0 where it could not be read, which says nothing about the queue.
     holds: int = 0
     #: WHICH queued cards wait behind it, by ref, as the same round read them — so the finding
     #: says which cards, not only how many. Empty where `holds` is 0.
     behind: list[str] = field(default_factory=list)
+    #: WHEN IT PARKED, as the park's payload says (`parked_at`): `hours` above counts from the
+    #: job's start, and the Tech Lead's loop asks how long the job has stood STILL, and whether it
+    #: stopped again after a play of its own. "" where the payload did not say.
+    parked_at: str = ""
+    #: Whether the park carries a decision a person is asked (its options): nothing technical
+    #: crosses it.
+    decision: bool = False
     #: THE WHOLE CAUSE of a job that failed past its retries, as the park's payload carries it
     #: (`RunResult.failure`): `note` is the short sentence, and the reason is at the END of the
     #: text. "" for a park that has none.
     failure: str = ""
+    #: WHAT THE STOP IS, AS DATA (`contracts.stop.told`): read before any word of `note`. None for
+    #: a stop made before stops had a code.
+    stop: dict | None = None
 
 
 @dataclass
@@ -182,7 +202,7 @@ class AtAGate:
 
     NOT A `Parked`, and the separation is the fix. A park is a job that could not continue; a gate
     is a job that will not continue without a decision that was always going to be human — the
-    merge (`merge_policy: human`) and the production release (D-12). Both hold the floor and both
+    merge (`merge_policy: human`) and the production release (D-12). Both stand still and both
     look identical from Temporal, which is exactly how one became the other's message."""
 
     ticket: str
@@ -249,14 +269,73 @@ class FloorState:
     #: (`Project.rounds`, 2026-12-13), so a floor whose pickup is off by choice is idle with a
     #: queue by design: never reported as a pickup that should be working and is not
     pickup_on: bool = True
+    #: the queued cards that wait for another card, as the poller wrote them down: a queue of
+    #: nothing else is waiting as it should
+    waiting: list[str] = field(default_factory=list)
+    #: whether the deployment has room for one more job: with none, what waits is another project's
+    room: bool = True
+    #: the tickets whose job a restart cut AGAIN after the round had run it once more: the round
+    #: does not run such a job a third time, and says whose it is
+    cut_again: list[tuple[str, float]] = field(default_factory=list)
 
 
-def what_the_oldest_stop_holds(parked: list[Parked], queued: list[str]) -> None:
-    """WHAT A STOP HOLDS (#1026): the lane carries one job, so every queued card waits behind the
-    stop that holds it — marked on the oldest park, once, and not on every park, with the cards by
-    ref so the finding can say which ones wait."""
-    if parked and queued:
-        oldest = max(parked, key=lambda p: p.hours)
+def cut_by_a_restart(parked: list[Parked], *, now: datetime) -> list[Parked]:
+    """The parks a restart cut and nothing is trying again: the job's own park for a run that failed
+    past its retries (its words begin so, and its code, where it has one, is `job-failed`), that
+    asks nobody anything, and stood still this long. A QUESTION THAT QUOTES THE WORDS IS NOT ONE.
+    PURE: the round resumes each once, from outside the job."""
+    from beeverforge.techlead.classify import classify
+
+    found = []
+    for job in parked:
+        if job.kind != "impediment" or job.decision:
+            continue
+        if not job.note.startswith("job errored after retries"):
+            continue
+        if job.stop is not None and job.stop.get("code") != "job-failed":
+            continue
+        try:
+            since = datetime.fromisoformat(job.parked_at)
+        except ValueError:
+            continue
+        since = since if since.tzinfo else since.replace(tzinfo=UTC)
+        if now - since < timedelta(minutes=CUT_JOB_AFTER_MINUTES):
+            continue
+        if classify(job.note, cause=job.cause, stop=job.stop).detail == "engine-interrupted":
+            found.append(job)
+    return found
+
+
+def _goes_on_by_itself(job: Parked) -> str | None:
+    """When the engine goes on with a stop by itself, or None for one only a person answers."""
+    return (job.wakes_at or None) if job.at_deadline in ("", "resume") else None
+
+
+def _nobody_pulls(state: FloorState) -> list[str]:
+    """The queued cards nothing explains: no stop keeps the project's place, the deployment has
+    room, and the card waits for no other and is not one the start check turns away."""
+    if not state.room or any(p.kind in ("rate_limit", "self_healing") for p in state.parked):
+        return []
+    explained = {str(ref).lstrip("#") for ref in (
+        *state.waiting, *(card.ticket for card in state.will_stop),
+        *(card for job in state.parked for card in job.behind))}
+    return [ref for ref in state.queued if str(ref).lstrip("#") not in explained]
+
+
+def what_the_oldest_stop_holds(parked: list[Parked], queued: list[str],
+                               depends: dict[str, list[str]] | None = None) -> None:
+    """WHAT A STOP HOLDS (#1026): the queued cards wait behind a stop that keeps its place in the
+    lane — marked on the oldest one, once, with the cards by ref so the finding can say which wait.
+    ONLY A JOB THE FACTORY TRIES AGAIN BY ITSELF KEEPS IT: one that waits for a person holds none
+    (ADR-0065), and only the cards that depend on it wait for it (`depends`, the poller's record:
+    each queued card and what it waits for)."""
+    for job in parked:
+        job.behind = [card for card, on in (depends or {}).items()
+                      if job.ticket.lstrip("#") in {str(ref).lstrip("#") for ref in on}]
+        job.holds = len(job.behind)
+    keeps = [p for p in parked if p.kind in ("rate_limit", "self_healing")]
+    if keeps and queued:
+        oldest = max(keeps, key=lambda p: p.hours)
         oldest.holds, oldest.behind = len(queued), list(queued)
 
 
@@ -290,8 +369,11 @@ def watch(state: FloorState, *, language: str | None = None,
     when = now or datetime.now(UTC)
     out: list[Finding] = []
 
+    # A JOB CUT AGAIN AFTER THE NET RAN IT ONCE is said once, below, as such: never also as a park
+    # the round resumes, or the same message says it resumed what it says it will not run again
+    cut_again = {str(ticket).lstrip("#") for ticket, _hours in state.cut_again}
     for job in state.parked:
-        if job.hours < STUCK_PARK_HOURS:
+        if job.hours < STUCK_PARK_HOURS or str(job.ticket).lstrip("#") in cut_again:
             continue
         # STILL ITS OWN BUSINESS, so it is not a person's yet. The park that carries no deadline —
         # an impediment holding until somebody answers — is unaffected: `wait_is_over` says so.
@@ -300,7 +382,7 @@ def watch(state: FloorState, *, language: str | None = None,
         # THE PARK'S OWN DECLARATION FIRST (#184's merge gates). This read `job.note` alone,
         # so a check a team named "rate-limit tests" made the round announce a self-healing
         # park and press resume on a hold only a person can clear.
-        verdict = classify(job.note, cause=job.cause)
+        verdict = classify(job.note, cause=job.cause, stop=job.stop)
         # THE LANGUAGE THIS ROUND WAS GIVEN (#160). `remedy.say` is rendered below as the whole
         # `action` a channel reads, and this call dropped the argument — so a project configured
         # for one language got its escalation sentence in the deployment default, next to a
@@ -331,7 +413,8 @@ def watch(state: FloorState, *, language: str | None = None,
     # behind it and it must be said even before `STUCK_PARK_HOURS`: a card that stopped a minute
     # ago with five waiting is already the news. A wait the engine owns is not a person's.
     for job in state.parked:
-        if job.holds < HELD_QUEUE_CARDS or not wait_is_over(job.wakes_at or None, job.kind, when):
+        if job.holds < HELD_QUEUE_CARDS or not wait_is_over(
+                _goes_on_by_itself(job), job.kind, when):
             continue
         out.append(Finding(
             kind=HELD_QUEUE, ticket=job.ticket, resumable=False, progress=float(job.holds),
@@ -384,6 +467,12 @@ def watch(state: FloorState, *, language: str | None = None,
                 detail=voice.say(voice.FINDING, "gate.merge.detail", language, hours=job.hours),
                 action=voice.say(voice.FINDING, "gate.merge.action", language)))
 
+    for ticket, hours in state.cut_again:
+        out.append(Finding(
+            kind=STUCK, ticket=ticket, resumable=False, progress=hours,
+            detail=voice.say(voice.FINDING, "park.cut-again", language, hours=hours),
+            action=voice.say(voice.FINDING, "park.cut-again.action", language, ticket=ticket)))
+
     for ticket, hours in state.long_running:
         # `resumable=False`, AND EVERY VERB REMOVED (sweep B5, 2026-08-16). A wedged job is not
         # parked, so nothing that answers a park can touch it: the `resume` the factory pressed
@@ -397,12 +486,13 @@ def watch(state: FloorState, *, language: str | None = None,
             detail=voice.say(voice.FINDING, "wedged.detail", language, hours=hours),
             action=voice.say(voice.FINDING, "wedged.action", language, ticket=ticket)))
 
-    if (state.pickup_on and state.running == 0 and state.queued
+    unpulled = _nobody_pulls(state)
+    if (state.pickup_on and state.running == 0 and unpulled
             and state.idle_minutes >= IDLE_MINUTES):
         out.append(Finding(
             kind=IDLE, resumable=False, progress=state.idle_minutes,
             detail=voice.say(voice.FINDING, "idle.detail", language,
-                             minutes=state.idle_minutes, queued=len(state.queued)),
+                             minutes=state.idle_minutes, queued=len(unpulled)),
             action=voice.say(voice.FINDING, "idle.action", language)))
 
     for cause, times in sorted(state.recent_causes.items(), key=lambda kv: -kv[1]):

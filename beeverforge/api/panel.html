@@ -949,7 +949,8 @@ const NOW={sizing:"Pre-flight — sizing the ticket (INVEST: one small, testable
   on_hold:"On hold — needs a human",
   paused:"Paused — rate-limited, will resume on its own",
   awaiting_your_merge:`PR ready — ${VOCAB.merge_wait.human}`,
-  merging:`Auto-merge armed — ${VOCAB.merge_wait.auto}`,
+  merging:`The factory merges it once its checks pass — ${VOCAB.merge_wait.auto}`,
+  waiting_its_turn:"Answered — it goes on at the next place free in the lane",
   awaiting_prod_approval:"Awaiting your production approval"};
 // clear, short label per event kind
 const KLABEL={state:"STAGE",agent_action:"AGENT",validation:"GATE",review:"REVIEW",
@@ -3082,7 +3083,13 @@ function pvActs(){
 }
 function pvSigns(m){
   return(_pc.staged&&m.options&&m.options.token===_pc.staged.token)
-    ?`<div class="pv-card"><div class="k">Waiting for your answer</div>${pvActs()}</div>`:"";
+    ?`<div class="pv-card"><div class="k">Waiting for your answer</div>${pvReplaces(m)}${pvActs()}</div>`:"";
+}
+//: WHAT THE YES PUTS OUT OF FORCE, above the button that does it: a proposal that replaces a
+//: requirement carried the number as data, and nothing on the page said it.
+function pvReplaces(m){
+  const gone=(((m.proposal||(_pc.staged||{}).proposal||{}).relations)||{}).supersedes||[];
+  return gone.length?`<div class="sub">Your yes puts out of force: ${esc(gone.map(n=>"REQ-"+String(n).padStart(4,"0")).join(", "))}</div>`:"";
 }
 //: THE ROLE AT WORK, where the answer will appear — never a spinner somewhere else on the page.
 function pvTyping(){
@@ -3605,7 +3612,8 @@ function pchatFrame(m){
   else if(m.kind==="reply"){
     const o=m.options&&m.options.token?m.options:null;
     if(o)_pc.staged={token:o.token,approve:o.approve||"approve",reject:o.reject||"reject"};
-    _pc.items.push({who:"agent",text:m.text||"",type:m.type||"answer",options:o});
+    _pc.items.push({who:"agent",text:m.text||"",type:m.type||"answer",options:o,
+                    proposal:m.proposal||null});
     pchatAgendaMoved();
     pchatSessionsMoved();
   }
@@ -3684,7 +3692,8 @@ function pchatNote(m){
 //: What waits for this person's answer, AS THE SERVER NAMES IT (#443): replaced, never merged —
 //: a token the server did not name is not kept, whoever set it.
 function pchatStaged(s){
-  _pc.staged=(s&&s.token)?{token:s.token,approve:s.approve||"approve",reject:s.reject||"reject"}:null;
+  _pc.staged=(s&&s.token)?{token:s.token,approve:s.approve||"approve",reject:s.reject||"reject",
+                           proposal:s.proposal||null}:null;
 }
 function pchatButtons(){
   const s=_pc.staged;if(!s)return"";
@@ -3693,13 +3702,13 @@ function pchatButtons(){
     <button class="btn sm ghost" onclick="answerStaged('reject')">${esc(s.reject)}</button></div>`;
 }
 function pchatSigns(m){
-  return(_pc.staged&&m.options&&m.options.token===_pc.staged.token)?pchatButtons():"";
+  return(_pc.staged&&m.options&&m.options.token===_pc.staged.token)?pvReplaces(m)+pchatButtons():"";
 }
 function pchatStagedAlone(){
   const s=_pc.staged;
   if(!s||_pc.items.some(i=>i.options&&i.options.token===s.token))return"";
   return`<div class="pv-m agent"><div class="av">${esc(pvInitial(pvAgent()))}</div><div class="body">
-    <div class="pv-card"><div class="k">Waiting for your answer</div>${pvActs()}</div></div></div>`;
+    <div class="pv-card"><div class="k">Waiting for your answer</div>${pvReplaces({})}${pvActs()}</div></div></div>`;
 }
 function pchatPresenceText(){
   if(_pc.ended)return"this session ended — sign in again to go on";
@@ -4311,7 +4320,7 @@ function refreshProject(){
   if(mw&&mnow){mnow.innerHTML=mw.action.working
     ?"✏️ a repair pass is rewriting this pull request — it will ask again when the pass ends"
     :mw.action.auto
-    ?`⏳ auto-merge armed — ${VOCAB.merge_wait.auto}`
+    ?`⏳ the factory merges it once its checks pass — ${VOCAB.merge_wait.auto}`
     :`PR ready — waiting for <b>your</b> review &amp; merge (<a href="${esc(safeUrl(mw.action.pr_url||"#"))}" target="_blank">open PR ↗</a>)`;}
   // AN APPROVAL THE WORKER REFUSED (`gate_seal`). The dialog said "approved"; the gate is still
   // waiting, and this is the only place a person looking at the card learns why.
@@ -4330,7 +4339,7 @@ function refreshProject(){
   }
   if(fc){
     if(parked && parked.action.kind=="merge_wait"){
-      // The PR exists and the job holds the floor until it lands. Human path (auto=false)
+      // The PR exists and the job lives until it lands. Human path (auto=false)
       // NEEDS the operator: review + merge — this was invisible for 7.5h once; never again.
       // TRANSPARENCY: show WHAT the wait is on (CI re-running / behind base, rebasing) so a wait
       // never looks like nothing is happening — and link to the EXISTING PR (not "open" it).
@@ -4364,7 +4373,7 @@ function refreshProject(){
           (a.adjusts_left===0?"":` <button class="btn sm ghost" data-act="mergeGate" data-p="${esc(name)}" data-i="${esc(parked.issue)}" data-k="adjust" title="one more agent pass on the SAME branch and PR, against your own words">✏️ Adjust…</button>`)+
           // THE PULL REQUEST'S OWN COMMENTS (#330), where the forge keeps them — the server says.
           (a.can_address&&a.adjusts_left!==0?` <button class="btn sm ghost" data-act="mergeGate" data-p="${esc(name)}" data-i="${esc(parked.issue)}" data-k="address" title="one more agent pass on the SAME branch and PR, against the review comments people left on it that still stand">Address comments</button>`:"")+
-          ` <button class="btn sm ghost" data-act="mergeGate" data-p="${esc(name)}" data-i="${esc(parked.issue)}" data-k="discard" title="close the PR without merging and free the floor — the branch and its commits stay">Discard</button>`+
+          ` <button class="btn sm ghost" data-act="mergeGate" data-p="${esc(name)}" data-i="${esc(parked.issue)}" data-k="discard" title="close the PR without merging and set the card aside — the branch and its commits stay">Discard</button>`+
           gatePreviewLine(name, parked.issue));
     } else if(parked){
       const a=parked.action||{}, rl=a.kind=="rate_limit", dec=a.decision;
@@ -4376,14 +4385,14 @@ function refreshProject(){
           `<button class="btn sm${o.recommended?"":" ghost"}" title="${esc(o.consequence||"")}${o.recommended?" (recommended)":""}" data-act="actJobChoice" data-p="${esc(name)}" data-i="${esc(parked.issue)}" data-k="${esc(o.key)}">${esc(o.key)} · ${esc(o.label)}</button>`
         ).join(" ");
         fc.innerHTML=`<span class="badge b-err" style="margin-right:8px;max-width:52vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block;vertical-align:middle" title="${esc(dec.context||"")}">#${esc(parked.issue)} decision needed: ${esc(dec.question||"choose")}</span>`+
-          btns+` <button class="btn sm ghost" data-act="actJob" data-p="${esc(name)}" data-i="${esc(parked.issue)}" data-k="skip" title="give up on this ticket — free the floor">⏭ Skip</button>`;
+          btns+` <button class="btn sm ghost" data-act="actJob" data-p="${esc(name)}" data-i="${esc(parked.issue)}" data-k="skip" title="give up on this ticket — set the card aside">⏭ Skip</button>`;
       } else {
         const whyFull=a.note||a.state||"needs attention";
         // keep the banner one line — a long note is truncated here, full text on hover.
         const why=esc(whyFull.length>110?whyFull.slice(0,110)+"…":whyFull);
         fc.innerHTML=`<span class="badge ${rl?"b-run":"b-err"}" style="margin-right:8px;max-width:60vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block;vertical-align:middle" title="${esc(whyFull)}">⏸ #${esc(parked.issue)} ${rl?"paused (usage limit)":"needs you"}: ${why}</span>`+
           `<button class="btn sm" data-act="actJob" data-p="${esc(name)}" data-i="${esc(parked.issue)}" data-k="resume" title="${rl?"retry now instead of waiting for the backoff":"you fixed the ticket — re-run it from the top"}">▶ ${rl?"Retry now":"Resume"}</button> `+
-          `<button class="btn sm ghost" data-act="actJob" data-p="${esc(name)}" data-i="${esc(parked.issue)}" data-k="skip" title="give up on this ticket — free the floor and move the queue on">⏭ Skip</button>`;
+          `<button class="btn sm ghost" data-act="actJob" data-p="${esc(name)}" data-i="${esc(parked.issue)}" data-k="skip" title="give up on this ticket — set the card aside">⏭ Skip</button>`;
         // THE EVIDENCE A PARK CARRIES (#1022): a failing pipeline's note has the failing check,
         // its step, its link and the log lines under its first line. The banner above keeps one
         // line; the rest is shown whole, as text (the link is read, never followed blindly).
@@ -5273,8 +5282,8 @@ async function openJobDetail(project,issue){
       <button class="btn ghost" onclick="closeModal()" style="flex:1">Close</button></div>`);
 }
 
-// WHETHER "Scan TO-DO now" IS OFFERED AT ALL. Not while a job holds the floor (running or
-// parked: the floor takes one at a time, so a scan could start nothing) — and not to a session
+// WHETHER "Scan TO-DO now" IS OFFERED AT ALL. Not while a job holds a place (one that waits for a
+// person holds none, so a scan can start the next card beside it: ADR-0065) — and not to a session
 // the server has just declined (#181). The button sat under "Armed — the next card in TO-DO will
 // be picked up" in a tab whose every floor call was a 403: `scan` is a floor route like the
 // rest, so pressing it could only be refused, and offering it said otherwise.
@@ -5285,7 +5294,8 @@ async function openJobDetail(project,issue){
 // anything. An unknown floor is not an idle one, the same way a declined session is not.
 function scanOffered(parked){
   const known=!!engine.jobs_read_at&&!engine.jobs_unread;
-  return known&&!(engine.jobs.some(j=>j.status=="running")||parked||_floorRefused)}
+  const holds=j=>j.place!="waiting";
+  return known&&!(engine.jobs.some(j=>j.status=="running"&&holds(j))||(parked&&holds(parked))||_floorRefused)}
 // scan the board's TO-DO right now — no issue numbers, no waiting for the poll tick.
 // The engine (poller) already handles which issues exist, one-at-a-time, and dedup.
 async function scanNow(project){
@@ -5299,8 +5309,8 @@ async function scanNow(project){
   if(btn){btn.disabled=false;btn.innerHTML="▶ Scan TO-DO now"}
   setTimeout(loadEngine,600);
 }
-// Single-line strict (ADR-0010): act on a PARKED job holding the floor — 'resume' (re-run the
-// fixed ticket / retry a rate-limit now) or 'skip' (free the floor, move the queue on).
+// Act on a PARKED job (ADR-0010) — 'resume' (re-run the
+// fixed ticket / retry a rate-limit now) or 'skip' (set the card aside).
 // #68 — the human's answer to a PR waiting on them. Goes through the generic action route, so
 // the panel adds NO capability of its own: merge/adjust/discard are rows in the action layer and
 // this is a mapping onto them, exactly like actJob below.
@@ -5376,7 +5386,7 @@ async function dismissJob(project,issue){
   setTimeout(loadEngine,800);setTimeout(loadInbox,800);
 }
 async function actJob(project,issue,action,choice){
-  if(action=="skip" && !confirm(`Skip #${issue}? This frees the floor and leaves the ticket for its owner (Backlog).`))return;
+  if(action=="skip" && !confirm(`Skip #${issue}? This sets the ticket aside, back in the Backlog.`))return;
   const fc=$("#floorCtl");if(fc)fc.innerHTML='<span class="pill b-run"><span class="spin"></span> '+esc(choice?("choice "+choice):action)+'…</span>';
   try{
     const r=await mfetch(`/api/temporal/act/${encodeURIComponent(project)}/${encodeURIComponent(issue)}`,
@@ -5693,7 +5703,8 @@ function paintBoard(){
   (d.cards||[]).forEach(c=>{ (placed[c.column] = placed[c.column] || []).push(c); });
 
   const where = _bplace();
-  el.innerHTML = head + `<div class="cols">` + (d.columns||[]).map(name=>{
+  const part = d.why ? `<div class="none">${esc(d.why)}</div>` : "";
+  el.innerHTML = head + part + `<div class="cols">` + (d.columns||[]).map(name=>{
     const meta = _bmeta(name, d), cards = placed[name] || [];
     return `<section class="col${meta.pickup?" pickup":""}" data-col="${esc(name)}">
         <div class="colhead" title="${esc(meta.note)}">

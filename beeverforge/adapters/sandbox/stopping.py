@@ -280,6 +280,11 @@ class Stop:
         #: `request` runs on the loop every heartbeat of the worker beats on.
         self.inside: Callable[[], bool] | None = None
 
+    def groups(self) -> set[int]:
+        """The process groups this stop holds now: what was started under it and has not ended."""
+        with self._lock:
+            return set(self._groups)
+
     @property
     def requested(self) -> bool:
         return self._event.is_set()

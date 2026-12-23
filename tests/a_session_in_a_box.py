@@ -27,6 +27,7 @@ from tests.test_walking_skeleton import (
     FakeTracker,
     _git,
     _runner,
+    of_the_card,
     repo,  # noqa: F401 — the fixture: a real repository with a bare origin to push to
 )
 
@@ -164,7 +165,7 @@ def job_where_the_agent_types(project, tmp_path, command: str, *, gate: str = f"
     """The real runner, with `gate` as the project's test gate, and an agent that types `command`."""
     gates = {"test": gate}
     if door == "repair":
-        gates["fixed"] = "test -f fixed.txt"
+        gates["fixed"] = of_the_card("test -f fixed.txt")
     agent = agent(command, tmp_path / "seen", door)
     manifest = Manifest(validate=gates, planner_stage=planner_stage)
     result = _runner(project, FakeTracker(TICKET), manifest, tmp_path,

@@ -48,11 +48,12 @@ import re
 import tempfile
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
 from beeverforge.language import variant
+from beeverforge.observability import limits
 from beeverforge.product import readiness
 from beeverforge.util import utf8, yaml_io
 from beeverforge.util.bounded import BoundedDict
@@ -104,7 +105,9 @@ def _title_shortened(fields: dict, project_name: str) -> dict:
 OPEN_QUESTION = "decides_open_question"
 
 #: One draft, and one redraft with what the floor or the judge found — ADR-0006's bound. A third try
-#: at the same conversation is a loop; what is missing then is information only the person has.
+#: at the same conversation is a loop; what is missing then is information only the person has. NOT
+#: A SETTING: each is two paid calls, and more of them have not written a card two could not. One
+#: given up is counted (`_drafts_spent`), and whoever waits for it reads who writes it next.
 ATTEMPTS = 2
 
 #: WHO WRITES THE CARDS OF A REQUIREMENT'S BREAKDOWN (ADR-0054, amended 2026-12-09): the tech-lead
@@ -367,7 +370,7 @@ def floor(draft: CardDraft, body: str, *, request: str, conversation: str,
           gates: list[str] | None = None, board: dict | None = None,
           product_reach: Callable[[str], bool] | None = None,
           requirement: str | None = None, records=None,
-          deliverable_path: str = "") -> list[str]:
+          deliverable_path: str = "", reach=None, waits: bool = False) -> list[str]:
     """What is wrong with `draft` before any model looks at it — `[]` when nothing is.
 
     `records` IS WHERE THE PROJECT KEEPS ITS DESIGN RECORDS (`design_records.Home`): a draft that
@@ -389,8 +392,17 @@ def floor(draft: CardDraft, body: str, *, request: str, conversation: str,
     what the builder will have — the product's documents the writer reads, the requirement's text
     (`requirement`) — every check it names must be one the project can execute, and the document
     it writes must have a place. A reference that does not resolve refuses the card and names
-    itself, so the redraft fixes exactly that. What the writer cannot see (the code tree) is not
-    judged here: the door judges it before the card takes the lane."""
+    itself, so the redraft fixes exactly that.
+
+    THE CODE IS JUDGED HERE TOO, as the door judges it: `reach` is what the builder will have, built
+    by the one function every door builds it with (`runtime/builders_reach.py`) — the code at the
+    head of its base, the context at the commit a run is lent, the requirement, the gates. A file,
+    a folder or a document a criterion needs that exists nowhere the builder will look refuses the
+    card, by name — only what is CERTAINLY nowhere. A card that waits for another (`waits`, or a
+    wait its text declares) may rely on what that card will create, which nobody can tell here, so
+    its code is left to the start door. A `reach` of None (a part that could not be read just now)
+    judges nothing on that part and refuses nothing; the other arguments, when given, win over
+    what `reach` holds."""
     from beeverforge.adapters.tracker.parse import parse_ticket_body
     from beeverforge.orchestrator.machine import spec_verdict
 
@@ -445,16 +457,27 @@ def floor(draft: CardDraft, body: str, *, request: str, conversation: str,
     refused = spec_verdict(ticket)
     if ready:
         from beeverforge.product import contract
+        from beeverforge.runtime.waits import unread_of, waits_of
 
         # A CARD THE ROLES WRITE NAMES EVERY CRITERION'S PROOF (proof at the source): `writing`
         # asks readiness the written question, and one that names none is refused with the five
         # choices. A CARD THE PRODUCT ROLE WRITES IS A CARD OF A PRODUCT WITH ITS DOCUMENTS: the
         # context repository is there whether or not it could be read just now (`product_reach`
         # None is "not asked", which resolves nothing and refuses nothing)
-        checked = contract.validate(ticket, contract.Reach(
-            context=product_reach, context_repo="the product's documents",
-            requirement=requirement, gates=tuple(gates) if gates is not None else None),
-            writing=True)
+        base = reach if reach is not None else contract.Reach()
+        seen = replace(
+            base, context=product_reach if product_reach is not None else base.context,
+            context_repo=base.context_repo or "the product's documents",
+            requirement=requirement if requirement is not None else base.requirement,
+            gates=tuple(gates) if gates is not None else base.gates)
+        if seen.code is not None and (waits or waits_of(ticket) or unread_of(ticket)):
+            # NOT CERTAIN IS NOT REFUSED: what the card waits for may create the file
+            seen = replace(seen, code=None)
+        if seen.code is not None:
+            # WHAT THE CARD WRITES ITSELF IS NEVER MISSING (`contract.writes_it`)
+            there, mine = seen.code, contract.writes_it(ticket)
+            seen = replace(seen, code=lambda path: there(path) or mine(path))
+        checked = contract.validate(ticket, seen, writing=True)
         for found in checked.problems:
             if found.kind in readiness.WRITE_REFUSES:
                 problems.append(_problem(found.kind, found.text, problem=found))
@@ -1002,8 +1025,9 @@ QUESTION_TTL_SECONDS = 2 * 60 * 60
 _OPEN: BoundedDict[str, OpenQuestion] = BoundedDict(500)
 
 #: How a held question's record is closed: taken by the answer, aged out on read, or replaced by a
-#: later hold of this process whose own record did not land.
-TAKEN, EXPIRED, REPLACED = "taken", "expired", "replaced"
+#: later hold of this process whose own record did not land. `TOLD` follows `EXPIRED`: the person
+#: was told that it ended.
+TAKEN, EXPIRED, REPLACED, TOLD = "taken", "expired", "replaced", "told"
 
 
 def hold_question(key: str, composed: Composed, request: str, *, kind: str = "ticket",
@@ -1029,10 +1053,19 @@ def hold_question(key: str, composed: Composed, request: str, *, kind: str = "ti
     that list a conversation's waits (`waiting.in_conversation`)."""
     if composed.draft is None:
         return
-    held = OpenQuestion(
+    _hold(key, OpenQuestion(
         request=request, ask=composed.ask, draft=composed.draft,
         findings=tuple(composed.ruling.findings) if composed.ruling else (),
-        at=time.time(), kind=kind, extra=tuple(sorted((extra or {}).items())))
+        at=time.time(), kind=kind, extra=tuple(sorted((extra or {}).items()))),
+        project=project, conversation=conversation)
+
+
+def hold_again(key: str, held: OpenQuestion, *, project=None, conversation: str = "") -> None:
+    """A question that ended (`ended_question`), held from now on as it was."""
+    _hold(key, replace(held, at=time.time()), project=project, conversation=conversation)
+
+
+def _hold(key: str, held: OpenQuestion, *, project, conversation: str) -> None:
     _OPEN[key] = held
     if project is None:
         return
@@ -1085,6 +1118,38 @@ def close_question(key: str, *, project=None) -> None:
     from beeverforge.product.waiting import question_token
 
     messages.release(getattr(project, "name", "") or "", token=question_token(key), answer=TAKEN)
+
+
+def ended_question(key: str, *, project=None) -> tuple[OpenQuestion, bool] | None:
+    """The card's question that waited its time with no answer under `key`, and whether the person
+    was told: the store's row says it, so a restart loses neither the question nor the draft. None
+    for one that was answered or asked again, and past a week (`staging.LAPSED_KEPT_S`)."""
+    if project is None:
+        return None
+    from beeverforge.memory import messages
+    from beeverforge.product.staging import LAPSED_KEPT_S
+    from beeverforge.product.waiting import question_token
+
+    try:
+        row, closed = next(((m, c) for m, c in messages.held(getattr(project, "name", "") or "")
+                            if m.token == question_token(key)), (None, None))
+    except Exception:  # noqa: BLE001 — the message is a conversation like any other
+        log.info("could not read the card questions that ended", exc_info=True)
+        return None
+    if row is None or closed is None or closed.answer not in (EXPIRED, TOLD):
+        return None
+    held = _thaw_question(row.payload)
+    if held is None or time.time() - held.at > LAPSED_KEPT_S:
+        return None
+    return held, closed.answer == TOLD
+
+
+def tell_ended(key: str, *, project=None) -> None:
+    """The person was told that the question under `key` ended: it is not said again."""
+    from beeverforge.memory import messages
+    from beeverforge.product.waiting import question_token
+
+    messages.release(getattr(project, "name", "") or "", token=question_token(key), answer=TOLD)
 
 
 #: The store had nothing to say about this key, and this process's copy decides.
@@ -1323,6 +1388,7 @@ def compose(*, draft: Callable[[str], dict | None], judge: Judge | None, rubric:
         return Composed(draft=last.draft, ruling=last.ruling,
                         card=render(last.draft, template, language=language),
                         attempts=last.attempts, rubric=last.rubric, disputed=True)
+    _drafts_spent(project_name)
     # TWO FAILURES FILE NOTHING. What is missing now is something only the person knows, and the
     # judge said which question gets it; the draft's own questions are the second source.
     ask = ""
@@ -1346,7 +1412,12 @@ def log_verdict(project_name: str, attempt: int, rubric: Rubric, *, said: Ruling
 #: file the same work twice. So the breakdown stops starting new cards past this budget and says
 #: which fronts it did not reach, instead of dying at its timeout with cards on the board that
 #: nothing reports. The activity's own timeout (`ProductBreakdownWorkflow`) sits above it.
+#: NOT A SETTING: a requirement with more cards than fit in it is gone on with by the next round
+#: (`ProductBreakdownWorkflow`), so what it bounds is one activity, never the requirement.
 BREAKDOWN_BUDGET_SECONDS = 45 * 60
+#: How long one of them may take, with room over the longest measured (234 s): what a breakdown in a
+#: person's turn keeps back, so that the card it starts last is filed inside the turn.
+A_CARD_SECONDS = 4 * 60
 
 
 #: What the judge is told when the card executes a requirement instead of a conversation (#392).
@@ -1475,7 +1546,7 @@ def vet_issue(fields: dict, *, body_of: Callable[[dict], str], source: str, rubr
               board: dict | None = None,
               product_reach: Callable[[str], bool] | None = None,
               requirement: str | None = None, records=None,
-              fronts: list[Front] | None = None) -> tuple[dict | None, str]:
+              fronts: list[Front] | None = None, reach=None) -> tuple[dict | None, str]:
     """One card of a requirement's breakdown, checked by the floor and the judge before it is
     filed — `(fields, "")` to file (possibly redrafted once), `(None, why)` to refuse (#392).
 
@@ -1489,6 +1560,9 @@ def vet_issue(fields: dict, *, body_of: Callable[[dict], str], source: str, rubr
 
     `fronts` is the breakdown the card is one of (`Front`), which its writer is shown on every
     rewrite: what it waits for is then a number or a position, never a sentence.
+
+    `reach` is what the builder will have (`runtime/builders_reach.py`), which the floor judges the
+    code with (`floor`).
 
     A WAIT THAT NAMES NO CARD GOES BACK TO THE WRITER ONCE, with whatever else is sent back or, when
     nothing else is, alone — for the waits only: the text the review passed is not written again.
@@ -1515,7 +1589,9 @@ def vet_issue(fields: dict, *, body_of: Callable[[dict], str], source: str, rubr
         return card, body, floor(card, body, request=ask, conversation=source, described=False,
                                  ready=True, gates=gates, board=board, product_reach=product_reach,
                                  requirement=requirement, records=records,
-                                 deliverable_path=str(fields.get("deliverable_path") or ""))
+                                 deliverable_path=str(fields.get("deliverable_path") or ""),
+                                 reach=reach,
+                                 waits=bool(fields.get("builds_on") or fields.get("depends_on")))
 
     def accepted(fields: dict, unread: list[str]) -> tuple[dict, str]:
         """`fields`, whose text passed, to file — its waits asked of the writer first when some name
@@ -1608,7 +1684,15 @@ def vet_issue(fields: dict, *, body_of: Callable[[dict], str], source: str, rubr
                 continue
             break
         fields = _written_again(fields, again, fronts, unread)
+    _drafts_spent(project_name)
     return None, _refused_why(feedback, said, language)
+
+
+def _drafts_spent(project_name: str) -> None:
+    """A card given up after its `ATTEMPTS` drafts, counted: whoever waits for it is told by whom it
+    is written next, or asked what is missing."""
+    limits.reached("card.drafts", project_name, shown=0,
+                   said=f"no draft of a card passed its review in {ATTEMPTS}")
 
 
 def _refused_why(feedback: list[str], said: Ruling | None, language: str | None) -> str:
