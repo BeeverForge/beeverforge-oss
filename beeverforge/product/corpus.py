@@ -437,6 +437,17 @@ def _numbers(value: str) -> list[int]:
     return [int(n) for n in re.findall(r"\b(\d{4})\b", value or "")]
 
 
+#: the one backslash the writer put before a line that would have opened a heading
+#: (`authoring._as_text`)
+_ESCAPED_HEADING = re.compile(r"^([ \t]*)\\(?=\\*#+(?:\s|$))", re.MULTILINE)
+
+
+def as_written(section: str) -> str:
+    """A section's text as its writer was given it: the heading escape, and nothing else, taken off
+    (#241). A file written before the second escape existed reads the same way."""
+    return _ESCAPED_HEADING.sub(r"\1", section)
+
+
 def _section(text: str, heading: str) -> str:
     """The body of one `## Heading` section, or "" — used to read the parts of a requirement whose
     presence is itself information."""
@@ -524,7 +535,7 @@ def parse_requirement(
                 req.fields[f.name] = ""
         for sec in template.sections:
             if (body := _section(text, sec.name)):
-                req.sections[sec.name] = body
+                req.sections[sec.name] = as_written(body)
         present = {m.group(1).strip().lower() for m in _HEADING_RE.finditer(text)}
         for code, sentence in template.problems_of(req.fields, present):
             findings.append(Finding(level="warn", code=code, path=name, message=sentence))

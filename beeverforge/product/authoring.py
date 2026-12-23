@@ -318,8 +318,10 @@ def slugify(title: str, *, limit: int = 48) -> str:
 #: A heading line: `#`s after any indentation, then whitespace or nothing. The core's readers match
 #: `^##\s` at the margin; Markdown also takes an indented one, and a heading a person sees in the
 #: file is one they believe. Inside a code fence too: the readers do not know fences, so a shell
-#: comment `## setup` in a fenced block ends a section as surely as a heading does.
-_OPENS_A_HEADING = re.compile(r"^([ \t]*)(?=#+(?:\s|$))")
+#: comment `## setup` in a fenced block ends a section as surely as a heading does. A line that
+#: already opens with `\#` is escaped once more, so the reader's one removal (`corpus.as_written`)
+#: gives back exactly what was said (#241).
+_OPENS_A_HEADING = re.compile(r"^([ \t]*)(?=\\*#+(?:\s|$))")
 
 
 def _one_line(text: str) -> str:
