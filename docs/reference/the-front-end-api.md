@@ -550,6 +550,11 @@ of a message or a page asked of the subscribed conversation that broke on the se
 none before a subscription, for a project with no product role, or to a credential that may not
 read the product area (#1088).
 
+Every frame about one conversation also names it, as `conversation` (the conversation's key):
+everything that follows a subscription — `subscribed` onwards — and the `ack` and `refused` of what
+was asked of the subscribed conversation (#239). A client that follows several conversations routes
+by it.
+
 **One typed description of every frame (#679).** The streams above still send their frames in
 the shapes the table gives; none of them sends an envelope yet. What #679 adds so far is a
 DESCRIPTION: [`events.schema.json`](events.schema.json), committed beside `openapi.json`, names one
