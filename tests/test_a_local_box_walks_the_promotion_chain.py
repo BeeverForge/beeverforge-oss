@@ -22,22 +22,17 @@ The wait for a pending deploy and the stop are held in `test_every_activity_hear
 
 from __future__ import annotations
 
-import subprocess
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
 import pytest
-import yaml
 from vendor_addons import install
 
-from beeverforge import doctor, namespace
+from beeverforge import doctor
 from beeverforge.adapters.sandbox.registry import BoxTraits, no_local_adapter
 from beeverforge.contracts import JobState
 from beeverforge.contracts.manifest import Environment, Manifest
-from tests import the_git_bed
+from tests import a_local_deployment_with_a_production_chain, the_git_bed
 from tests.pinned_probes import a_fully_pinned_probe_set
-from tests.the_git_bed import a_repository_with_files
 
 LOCAL_BOXES = ("worktree", "container")
 VERSION = "1.0.0"
@@ -125,62 +120,9 @@ def test_a_box_nothing_can_name_reads_as_it_did_before(box):
 
 # ── 2. the walk, nothing faked that the project controls ────────────────────────────────────────
 
-class _Health(BaseHTTPRequestHandler):
-    """The deployment's own answer at its `health_url`: 200, or 503 while `up` is False."""
-
-    up = True
-
-    def do_GET(self):  # noqa: N802 — the name http.server asks for
-        self.send_response(200 if type(self).up else 503)
-        self.end_headers()
-
-    def log_message(self, *args):
-        pass
-
-
-def _git(repo, *args):
-    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t",
-                           "-c", "commit.gpgSign=false", *args], cwd=repo, check=True,
-                          capture_output=True, text=True).stdout
-
-
 git_bed = the_git_bed.git_bed
-
-
-@pytest.fixture
-def world(tmp_path, monkeypatch, git_bed):
-    """A deployment: its registry and local board, the project's repository with a manifest whose
-    chain is production alone, and a health endpoint that answers."""
-    for name, value in {"BEEVERFORGE_BOARD_DB": "board.db", "BEEVERFORGE_REGISTRY": "reg.yaml",
-                        "BEEVERFORGE_LOG_DIR": "logs", "BEEVERFORGE_STATE_DIR": "state",
-                        "BEEVERFORGE_METRICS_DB": "metrics.db",
-                        "BEEVERFORGE_REPO_CACHE": "cache"}.items():
-        monkeypatch.setenv(name, str(tmp_path / value))
-    from beeverforge.adapters.board_setup.local import LocalBoardSetup
-    from beeverforge.adapters.tracker.registry import build_tracker
-    from beeverforge.contracts.project import Project, ProviderRef
-    from beeverforge.product.board import forget_board
-    from beeverforge.registry import ProjectRegistry
-
-    _Health.up = True
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _Health)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    repo = a_repository_with_files(git_bed, tmp_path / "acme", {namespace.MANIFEST: yaml.safe_dump({
-        "version": 1, "base_branch": "main",
-        "validate": {"test": "pytest -q", "security": "true"},
-        "environments": {"prod": {"health_url": f"http://127.0.0.1:{server.server_port}/health"}},
-        "prod_approvers": ["ana"],
-    })})
-    registry = ProjectRegistry()
-    registry.add(Project(name="acme", repo_path=str(repo), language="en",
-                         tracker=ProviderRef(kind="local", repo="acme", options={})))
-    project = registry.get("acme")
-    LocalBoardSetup().create(project=project, owner="", title="acme", token=None)
-    forget_board()
-    card = build_tracker(project).create_ticket(title="a change", body="body", author="ana")
-    yield SimpleNamespace(project=project, repo=repo, issue=str(card).lstrip("#"), health=_Health)
-    server.shutdown()
-    forget_board()
+world = a_local_deployment_with_a_production_chain.world
+_git = a_local_deployment_with_a_production_chain.git
 
 
 def _promote(w, phase, box, **env):
@@ -228,9 +170,31 @@ def test_a_release_missing_what_the_approval_hands_over_names_it_and_tags_nothin
     be seen, not a release of nothing, or by nobody."""
     given = {k: v for k, v in _APPROVED.items() if k != missing}
 
-    with pytest.raises(KeyError, match=missing):
-        _promote(world, "release", "worktree", **given)
+    result = _promote(world, "release", "worktree", **given)
+
+    assert result.state is JobState.FAILED and missing in result.note, result
     assert _git(world.repo, "tag", "--list").strip() == ""
+
+
+def test_a_promotion_that_raises_comes_back_failed_with_its_cause_and_no_credential(
+        world, monkeypatch):
+    """A box's program does this for every exception (`boxed_job.main`): raised on the worker, the
+    failure would leave `promote_staging` (single-attempt) with no result, fail the workflow, and
+    be announced to nobody; returned, the workflow says it (`stage.unverified`)."""
+    from beeverforge import factory
+    from beeverforge.runtime.temporal import activities
+
+    def fetch_fails(*_args, **_kw):
+        raise RuntimeError("fetch failed: https://x-access-token:s3cret@forge.example/o/r.git")
+
+    monkeypatch.setattr(factory, "build_promotion_runner", fetch_fails)
+
+    result = activities._promote_on_this_worker(world.project, world.issue, "staging", {})
+
+    assert result.state is JobState.FAILED, result
+    assert result.ticket_id == f"#{world.issue}"
+    assert "fetch failed" in result.note and "https://***@" in result.note, result.note
+    assert "s3cret" not in result.note, "a credential reached the card"
 
 
 def test_a_remote_box_still_runs_the_promotion_as_its_own_task(world, orbit, monkeypatch):

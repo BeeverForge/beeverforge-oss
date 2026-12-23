@@ -1574,7 +1574,7 @@ anything (#122).
 
 **On any box.** A remote box runs the promotion as a task of its own; every other box — `worktree`
 and `container` among them — runs it on the worker, which holds the forge credential and reads the
-manifest from the repository the project is registered with. The walk runs no command of the
+manifest from the repository the card belongs to. The walk runs no command of the
 manifest and no agent: it reads each stage's deploy status and `health_url`, creates the production
 tag on an approval, and writes the card. Before #1438 only a remote box could, and
 `beeverforge doctor` failed `post_merge` for a manifest that declared `environments:` on a local

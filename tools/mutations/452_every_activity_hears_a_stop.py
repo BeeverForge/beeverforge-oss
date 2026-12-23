@@ -127,7 +127,7 @@ MUTATIONS = [
      '    _unless_stopped("launch on the remote box")\n', "", NO_LAUNCH),
     # ── a promotion on this machine (#1438): nothing ends it from outside, so it listens ──
     ("a stopped job starts a promotion on this machine", ACTIVITIES,
-     '    _unless_stopped("promote on this machine")\n', "", PROMOTION_LOCAL),
+     '        _unless_stopped("promote on this machine")\n', "", PROMOTION_LOCAL),
     ("the result of a promotion is applied after the stop", ACTIVITIES,
      '    _unless_stopped("apply what the promotion handed back")  # the job was stopped: it is void\n',
      "", PROMOTION_VOID),

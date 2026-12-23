@@ -46,16 +46,16 @@ MUTATIONS = [
      TEST + "::test_a_remote_box_still_runs_the_promotion_as_its_own_task"),
 
     ("every phase on the worker is a release: staging asks for an approval nobody gave", ACTIVITIES,
-     '    if phase == "release":\n        result = runner.release_prod(',
-     '    if True:\n        result = runner.release_prod('),
+     '        if phase == "release":\n            result = runner.release_prod(',
+     '        if True:\n            result = runner.release_prod('),
 
     ("no phase on the worker is a release: an approval promotes staging again", ACTIVITIES,
-     '    if phase == "release":\n        result = runner.release_prod(',
-     '    if False:\n        result = runner.release_prod('),
+     '        if phase == "release":\n            result = runner.release_prod(',
+     '        if False:\n            result = runner.release_prod('),
 
     ("the runner is built for the project's own repository, not the card's (C-18)", ACTIVITIES,
-     "    runner = build_promotion_runner(view, bare_issue, repo_key=repo_key)\n",
-     "    runner = build_promotion_runner(view, bare_issue)\n",
+     "        runner = build_promotion_runner(view, bare_issue, repo_key=repo_key)\n",
+     "        runner = build_promotion_runner(view, bare_issue)\n",
      TEST + "::test_the_worker_hands_the_runner_the_key_of_the_cards_own_repository"),
 
     ("the promotion runner fetches the repository under the project's key (C-18)", FACTORY,
@@ -64,7 +64,33 @@ MUTATIONS = [
      TEST + "::test_the_promotion_runner_fetches_the_repository_under_the_key_it_was_given"),
 
     ("a release with no approver is made by an empty one", ACTIVITIES,
-     '            approver=extra_env["BEEVERFORGE_RELEASE_APPROVER"],\n',
-     '            approver=extra_env.get("BEEVERFORGE_RELEASE_APPROVER", ""),\n',
+     '                approver=extra_env["BEEVERFORGE_RELEASE_APPROVER"],\n',
+     '                approver=extra_env.get("BEEVERFORGE_RELEASE_APPROVER", ""),\n',
      TEST + "::test_a_release_missing_what_the_approval_hands_over_names_it_and_tags_nothing"),
+
+    # ── a failure is a result, as in the box (`boxed_job.main`) ──
+    ("a failure on the worker is raised: the workflow fails and nothing is announced", ACTIVITIES,
+     "    except Exception as exc:  # noqa: BLE001 — the box program's own contract, see the "
+     "docstring\n",
+     "    except ZeroDivisionError as exc:  # noqa: BLE001\n",
+     TEST + "::test_a_promotion_that_raises_comes_back_failed_with_its_cause_and_no_credential"),
+
+    ("a credential in the failure reaches the card", ACTIVITIES,
+     "note=f\"promotion failed: {redact(str(exc) or type(exc).__name__)}\")",
+     "note=f\"promotion failed: {str(exc) or type(exc).__name__}\")",
+     TEST + "::test_a_promotion_that_raises_comes_back_failed_with_its_cause_and_no_credential"),
+
+    ("a stop is taken for a failure and returned as a result (`BaseException`, not `Exception`)",
+     ACTIVITIES,
+     "    except Exception as exc:  # noqa: BLE001 — the box program's own contract, see the "
+     "docstring\n",
+     "    except BaseException as exc:  # noqa: BLE001\n",
+     "tests/test_every_activity_hears_a_stop.py::"
+     "test_a_job_already_stopped_promotes_nothing_on_a_local_kind"),
+
+    # ── the whole job, through the panel's route (the issue's third criterion) ──
+    ("the outcomes the promotion hands back never reach the card: the door is not asked", ACTIVITIES,
+     "        else:\n            result = runner.promote(ref)\n",
+     "        else:\n            result = runner.promote(ref).model_copy(update={\"handed_back\": []})\n",
+     "tests/test_a_job_on_a_local_box_is_released_through_the_panels_route.py"),
 ]

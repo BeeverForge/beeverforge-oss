@@ -4777,23 +4777,38 @@ def _promote_on_this_worker(project, issue: str, phase: str, extra_env: dict) ->
 
     A STOP IS HEARD BEFORE IT STARTS, DURING ITS WAITS AND BEFORE ITS RESULT IS APPLIED, because
     nothing here ends the work from outside: a remote box's task is ended by its launcher, and this
-    runs in a thread of the worker (`_remote_launch` asks the same two questions of its box)."""
-    from beeverforge.factory import build_promotion_runner
+    runs in a thread of the worker (`_remote_launch` asks the same two questions of its box).
 
-    view, repo_key = _runner_view(project, issue)
-    _, bare_issue = _ref_repo(project, issue)
-    _unless_stopped("promote on this machine")
-    runner = build_promotion_runner(view, bare_issue, repo_key=repo_key)
-    runner.sleep = _sleeps_hearing_the_stop
-    ref = f"#{bare_issue.lstrip('#')}"
-    if phase == "release":
-        result = runner.release_prod(
-            ref,
-            version=extra_env["BEEVERFORGE_RELEASE_VERSION"],
-            approver=extra_env["BEEVERFORGE_RELEASE_APPROVER"],
-            comment=extra_env.get("BEEVERFORGE_RELEASE_COMMENT", ""))
-    else:
-        result = runner.promote(ref)
+    A FAILURE IS A RESULT, AS IT IS IN THE BOX (`boxed_job.main`): any exception but a stop comes
+    back as a `FAILED` `RunResult` naming its cause, redacted. Raised, it would leave the activity
+    with no result at all (`promote_staging` and `release_prod` are single-attempt), the workflow
+    would fail on it, and nothing would be said to anybody; returned, the workflow announces it
+    (`stage.unverified`, `prod.failed`) and the card is told, as for a box. A STOP IS NOT A FAILURE:
+    `JobStopped` is a `BaseException` (`stopping.py` says why), so `except Exception` leaves it
+    alone and it goes on as the stop it is; a broader `except` here would return it as a result."""
+    from beeverforge.factory import build_promotion_runner
+    from beeverforge.runtime.boxed_job import redact
+
+    ref = f"#{issue.lstrip('#')}"
+    try:
+        view, repo_key = _runner_view(project, issue)
+        _, bare_issue = _ref_repo(project, issue)
+        ref = f"#{bare_issue.lstrip('#')}"
+        _unless_stopped("promote on this machine")
+        runner = build_promotion_runner(view, bare_issue, repo_key=repo_key)
+        runner.sleep = _sleeps_hearing_the_stop
+        if phase == "release":
+            result = runner.release_prod(
+                ref,
+                version=extra_env["BEEVERFORGE_RELEASE_VERSION"],
+                approver=extra_env["BEEVERFORGE_RELEASE_APPROVER"],
+                comment=extra_env.get("BEEVERFORGE_RELEASE_COMMENT", ""))
+        else:
+            result = runner.promote(ref)
+    except Exception as exc:  # noqa: BLE001 — the box program's own contract, see the docstring
+        _log.exception("BEEVERFORGE_PROMOTION_FAILED %s (%s) on this machine", ref, phase)
+        return RunResult(ticket_id=ref, state=JobState.FAILED,
+                         note=f"promotion failed: {redact(str(exc) or type(exc).__name__)}")
     _unless_stopped("apply what the promotion handed back")  # the job was stopped: it is void
     return result
 
