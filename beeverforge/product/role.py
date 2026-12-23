@@ -1373,6 +1373,20 @@ def _how_tos() -> dict[str, str]:
     return out
 
 
+#: The longest value a cell of the index carries: the file beside it holds the whole
+_INDEX_CELL_MAX = 200
+
+
+def index_cell(value: object) -> str:
+    """`value` as one cell of the index: a `|` escaped and line breaks as spaces, so it never opens
+    a cell or a row, and no longer than a row can carry — cut with a mark, the file beside it
+    holding the whole (#240)."""
+    text = " ".join(str(value or "").split())
+    if len(text) > _INDEX_CELL_MAX:
+        text = text[:_INDEX_CELL_MAX - 1] + "…"
+    return text.replace("|", "\\|") or "—"
+
+
 def requirement_index(corpus: Corpus, *, include_superseded: bool = False,
                       breakdowns: dict[int, str] | None = None) -> str:
     """The corpus as a compact index: where to look, not what it says.
@@ -1391,7 +1405,7 @@ def requirement_index(corpus: Corpus, *, include_superseded: bool = False,
     # THE PRODUCT'S OWN LISTED FIELDS come after the core's columns (ADR-0058), so a company's
     # business owner or priority is where the role looks first. Without a template: as it was.
     extra = [f.name for f in corpus.template.listed()] if corpus.template else []
-    head = ["req", "status", "title", "affects", "file", *extra]
+    head = ["req", "status", "title", "affects", "file", *map(index_cell, extra)]
     if breakdowns is not None:
         head.append("breakdown")
     lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
@@ -1400,10 +1414,10 @@ def requirement_index(corpus: Corpus, *, include_superseded: bool = False,
                   if r.superseded_by is None
                   else f"superseded-by {r.superseded_by:04d}")
         # the file column is the point of the index: it is the path the agent opens next
-        line = (f"| REQ-{r.number:04d} | {status} | {r.title or r.slug} | "
-                f"{', '.join(r.affects) or '—'} | `{r.path}` |")
+        line = (f"| REQ-{r.number:04d} | {status} | {index_cell(r.title or r.slug)} | "
+                f"{index_cell(', '.join(r.affects))} | `{r.path}` |")
         for name in extra:
-            line += f" {r.fields.get(name) or '—'} |"
+            line += f" {index_cell(r.fields.get(name))} |"
         if breakdowns is not None:
             line += f" {breakdowns.get(r.number, '—')} |"
         lines.append(line)
