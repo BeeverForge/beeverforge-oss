@@ -937,11 +937,24 @@ _EVERY_AREA_PREFIXES = ("/api/preview/",)
 #: with the same sentence as the rest of the floor.
 _PRODUCT_BOARD_READ = re.compile(r"^/api/board/([^/]+)$")
 
+#: The card read and its paged thread are the board read's own detail, so a product credential
+#: reaches them for a project with a product role exactly as it reaches the board (the card read is
+#: born under `/api/v1/`, so it is matched there and not by its alias). A card's reference may name
+#: its repository (`owner/name#3`), so it is one segment or two.
+_PRODUCT_CARD_READ = re.compile(r"^/api/v1/cards/([^/]+)/(?:[^/]+/)?[^/]+?(?:/comments)?$")
+
 
 def _the_product_owners_board(path: str, scopes, query: str = "") -> bool:
-    """Whether `path` with `query` is the board a product credential may read (#562)."""
-    found = _PRODUCT_BOARD_READ.match(_unversioned(path)) if actions.PRODUCT in scopes else None
-    if not found or any(key == "pr" and value for key, value in parse_qsl(query)):
+    """Whether `path` with `query` is the board — or one card of it — a product credential may
+    read (#562)."""
+    if actions.PRODUCT not in scopes:
+        return False
+    found = _PRODUCT_BOARD_READ.match(_unversioned(path))
+    if found is not None and any(key == "pr" and value for key, value in parse_qsl(query)):
+        return False
+    if found is None:
+        found = _PRODUCT_CARD_READ.match(path)
+    if not found:
         return False
     try:
         project = ProjectRegistry().get(found.group(1))
@@ -2584,14 +2597,35 @@ def _opened_by_product(body: str) -> str:
     return filed_by_the_product_role(body)
 
 
+def _card_thread(tracker, ref: str):
+    """The tracker's comments for one card, or None when reading them raised — the same
+    `None` the port gives when it could not look, never a 500 for the card's own page."""
+    try:
+        return tracker.comments(ref)
+    except Exception:  # noqa: BLE001 — an unreadable thread is an answer, not a 500
+        log.info("could not read the comments on %r — the thread is unreadable", ref,
+                 exc_info=True)
+        return None
+
+
+def _unreadable_card(ref: str, *, with_comments: bool) -> dict:
+    """What a card that could not be read answers."""
+    return {"ref": ref, "readable": False, "body": "", "title": "",
+            "comments" if with_comments else "comments_count": None}
+
+
 def _card_detail(tracker, ref: str, *, project=None, board=None,
-                 placed: dict | None = None) -> dict:
+                 placed: dict | None = None, with_comments: bool = True) -> dict:
     """One card's body and thread — the drawer's read.
 
     `comments` KEEPS ITS THREE ANSWERS all the way to the browser: `None` could not be read, `[]`
     nobody has commented. The page renders those differently on purpose, because the reader of a
     thread is deciding whether something has already been tried, and an unreadable thread shown as
     an empty one is how it concludes nobody has looked.
+
+    WITH `with_comments=False` THE THREAD IS NOT INLINED: the answer carries `comments_count`
+    instead, so one card's answer is bounded by its body and not by its thread; the comments are
+    read in pages from their own route (`card_comments`).
 
     WITH `project`, WHAT THE CARD'S CONTROLS DO (#384): whether the factory has taken it up,
     whether this tracker removes or only closes, and the words — in the project's language — for
@@ -2602,8 +2636,8 @@ def _card_detail(tracker, ref: str, *, project=None, board=None,
         ticket = tracker.get_ticket(ref)
     except Exception:  # noqa: BLE001 — a card that cannot be read is an answer, not a 500
         log.info("the board could not read card %r — the page says so", ref, exc_info=True)
-        return {"ref": ref, "readable": False, "body": "", "comments": None, "title": ""}
-    thread = tracker.comments(ref)
+        return _unreadable_card(ref, with_comments=with_comments)
+    thread = _card_thread(tracker, ref)
     controls = {}
     if project is not None:
         from beeverforge.actions.catalog import card_view
@@ -2613,7 +2647,7 @@ def _card_detail(tracker, ref: str, *, project=None, board=None,
         controls = card_view(project, tracker, board, ref,
                              opened_by=_opened_by_product(getattr(ticket, "raw", "") or ""),
                              column=column, state=getattr(ticket, "state", "") or "open")
-    return {
+    detail = {
         **controls,
         "ref": ref,
         "readable": True,
@@ -2627,9 +2661,134 @@ def _card_detail(tracker, ref: str, *, project=None, board=None,
         "opened_by_product": _opened_by_product(getattr(ticket, "raw", "") or ""),
         "title": ticket.title,
         "body": getattr(ticket, "raw", "") or "",
-        "comments": None if thread is None else [
-            {"author": c.author, "body": c.body, "created_at": c.created_at} for c in thread],
     }
+    if with_comments:
+        detail["comments"] = None if thread is None else [
+            {"author": c.author, "body": c.body, "created_at": c.created_at} for c in thread]
+    else:
+        detail["comments_count"] = None if thread is None else len(thread)
+    return detail
+
+
+#: How many comments one page of `/api/v1/cards/{project}/{ref}/comments` carries, and the most one
+#: caller may ask for.
+CARD_COMMENTS_PAGE = 50
+CARD_COMMENTS_PAGE_MAX = 200
+
+#: What both card reads may refuse with, described on the versioned routes.
+_CARD_READ_REFUSALS = {
+    400: {"model": read_models.Refusal, "description":
+          "the reference is not a ticket reference, or a cursor or limit this read did not give"},
+    404: {"model": read_models.Refusal, "description": "no project of that name in this deployment"},
+}
+
+
+def _card_asked_for(project: str, ref: str):
+    """`(project, ref, board, tracker)` for the card reads: the registered project, the reference
+    as the action layer cleans it (`_clean_ref`), its board (`None` for a project on tickets
+    alone) and its tracker — or a 404/400 refusal. THE TRACKER IS `None` FOR A CARD THAT IS NOT
+    THIS PROJECT'S, which both reads answer as a card they could not read."""
+    from beeverforge.actions import _clean_ref
+    from beeverforge.adapters.board import build_board
+    from beeverforge.adapters.tracker.registry import build_tracker
+    from beeverforge.credentials import deployment_tracker_token, tracker_token_for
+
+    proj = _project_or_404(project)
+    clean, problem = _clean_ref(ref)
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
+    token = tracker_token_for(proj) or deployment_tracker_token(proj)
+    board = build_board(proj, token=token)
+    if not _is_a_card_of(proj, board, clean):
+        return proj, clean, board, None
+    return proj, clean, board, build_tracker(proj, token=token)
+
+
+def _is_a_card_of(proj, board, ref: str) -> bool:
+    """Whether `ref` is a card this project may show. A tracker answers any card its token
+    reaches, so a read by reference alone would open another product's: one of a repository this
+    product does not declare (`card_repo.declares`) and whose card is not on its board, or one
+    outside this project's slice of a tracker several projects share (`holds`, which asks nothing
+    where no slice is declared). A question that could not be answered is not a yes."""
+    from beeverforge.adapters.abilities import BOARD
+    from beeverforge.contracts.refs import board_key, split_repo_ref
+    from beeverforge.runtime import card_repo
+
+    try:
+        repo, _bare = split_repo_ref(ref, "")
+        cards_live_in = str(getattr(proj.tracker, "repo", "") or "")
+        if repo and repo.casefold() != cards_live_in.casefold() \
+                and card_repo.runs_elsewhere(proj, repo) and not card_repo.declares(proj, repo) \
+                and (board is None or not board_key(board.columns(), ref)):
+            return False
+        holds = BOARD.ask(board, "holds") if board is not None else None
+        return holds(ref) is True if callable(holds) else True
+    except Exception:  # noqa: BLE001 — the card is then said unreadable, and the log says why
+        log.warning("could not tell whether %r is a card of %s", ref, proj.name, exc_info=True)
+        return False
+
+
+# THE THREAD'S ROUTE FIRST: a reference may hold a slash (`owner/name#3`), so the card's own route
+# matches any path under the project, this one's included.
+@app.get("/api/v1/cards/{project}/{ref:path}/comments", **_reads(read_models.CardCommentsRead),
+         responses=_CARD_READ_REFUSALS)
+def card_comments(project: str, ref: str, cursor: str = "", limit: int = CARD_COMMENTS_PAGE) -> dict:
+    """One page of a card's thread, oldest first — the separate read the card answer's
+    `comments_count` points at. `cursor` is the `next_cursor` of the page before; an unknown
+    cursor or a limit outside 1..200 is a 400. The card's reference is cleaned as the action layer
+    cleans it, so this and an action on the card name one card."""
+    _proj, clean, _board, tracker = _card_asked_for(project, ref)
+    if limit < 1 or limit > CARD_COMMENTS_PAGE_MAX:
+        raise HTTPException(status_code=400, detail=(
+            f"limit must be between 1 and {CARD_COMMENTS_PAGE_MAX}, got {limit}"))
+    offset = 0
+    if cursor:
+        # ASCII digits, and no more than a thread has: `int` refuses the others with an error
+        if not (cursor.isascii() and cursor.isdigit() and len(cursor) <= 9):
+            raise HTTPException(status_code=400, detail=(
+                f"that cursor is not one this read gave: {cursor[:40]!r}"))
+        offset = int(cursor)
+    unreadable = {"ref": clean, "readable": False, "comments": None, "total": None,
+                  "next_cursor": ""}
+    if tracker is None:
+        return unreadable
+    try:
+        tracker.get_ticket(clean)
+    except Exception:  # noqa: BLE001 — a card that cannot be read is an answer, not a 500
+        log.info("could not read card %r for its comments", clean, exc_info=True)
+        return unreadable
+    thread = _card_thread(tracker, clean)
+    if thread is None:
+        return {"ref": clean, "readable": True, "comments": None, "total": None,
+                "next_cursor": ""}
+    total = len(thread)
+    if cursor and not (0 < offset < total):
+        raise HTTPException(status_code=400, detail=(
+            f"that cursor is not one this read gave: {cursor!r}"))
+    page = thread[offset:offset + limit]
+    after = offset + len(page)
+    return {
+        "ref": clean,
+        "readable": True,
+        "comments": [{"author": c.author, "body": c.body, "created_at": c.created_at}
+                     for c in page],
+        "total": total,
+        "next_cursor": str(after) if after < total else "",
+    }
+
+
+@app.get("/api/v1/cards/{project}/{ref:path}", **_reads(read_models.CardRead),
+         responses=_CARD_READ_REFUSALS)
+def card_read(project: str, ref: str) -> dict:
+    """One card, without its board — the read a drawer, a page that names who asked for a card and
+    a check before an action on it use. It answers what the board's drawer reads (the card's
+    `ref`, `readable`, `state`, `title`, `body`, `opened_by_product` and controls), carries only
+    the count of its comments (`comments_count`, never the thread inline) and works on a project
+    that runs on tickets alone: the tracker is read whether or not the project has a board."""
+    proj, clean, board, tracker = _card_asked_for(project, ref)
+    if tracker is None:
+        return _unreadable_card(clean, with_comments=False)
+    return _card_detail(tracker, clean, project=proj, board=board, with_comments=False)
 
 
 @_read("/api/loops/{project}", read_models.LoopsRead)

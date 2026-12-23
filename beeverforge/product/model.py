@@ -161,7 +161,12 @@ EXCLUDED: tuple[Exclusion, ...] = (
                "/api/board/{project}:poll_seconds", "/api/board/{project}:pr.can_merge_here",
                "/api/board/{project}:card.words*", "/api/board/{project}:card.started",
                "/api/board/{project}:card.finished", "/api/board/{project}:card.removes",
-               "/api/board/{project}:card.open")),
+               "/api/board/{project}:card.open",
+               "/api/v1/cards/{project}/{ref:path}:words*",
+               "/api/v1/cards/{project}/{ref:path}:started",
+               "/api/v1/cards/{project}/{ref:path}:finished",
+               "/api/v1/cards/{project}/{ref:path}:removes",
+               "/api/v1/cards/{project}/{ref:path}:open")),
     Exclusion(
         what="how much of a column the board shows — its window, its page, how many there are in "
              "all — and the sentence its header says about it",

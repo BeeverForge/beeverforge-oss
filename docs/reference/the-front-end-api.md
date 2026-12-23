@@ -182,6 +182,8 @@ means any credential the deployment issued.
 | GET | `/api/v1/attention` | floor | the jobs that need a person |
 | GET | `/api/v1/board/{project}` | floor; product, for a project with a product role and without `?pr=` | a project's board, as its tracker holds it |
 | GET | `/api/v1/budget` | floor | the API budget of the trackers this deployment reads |
+| GET | `/api/v1/cards/{project}/{ref}` | floor; product, for a project with a product role | one card as the board's drawer reads it — no board, no other card, and its comments counted rather than inlined |
+| GET | `/api/v1/cards/{project}/{ref}/comments` | floor; product, for a project with a product role | one page of a card's comments, by `cursor` and `limit` |
 | GET | `/api/v1/coordinator/messages` | floor | the tech-lead's recent narrated updates |
 | GET | `/api/v1/decisions` | floor | every job parked on a person's decision, with its question and options |
 | GET | `/api/v1/floor` | floor | whether the factory is working, for every project |
@@ -243,6 +245,24 @@ the text names nobody. `requester_read` is `false` when the tracker returned no 
 or the card has none: then who asked cannot be told, which is not the same as nobody. The read makes
 no request per card for them. They are the card's own text, and anybody who can write the card can
 change them: hold them no higher than you hold the card's body.
+
+**One card, without its board.** `GET /api/v1/cards/{project}/{ref}` answers the detail the board's
+drawer reads — `ref`, `readable`, `state`, `title`, `body`, `opened_by_product` and the card's
+controls (`started`, `finished`, `removes`, `open`, `words`) — and nothing of the board: no columns,
+no other card. It is born under `/api/v1/` with no unversioned alias. A project that runs on tickets
+alone (no board configured) reads its card from the tracker the same way. The reference is cleaned
+as the action layer cleans it (`#12`, ` 12 ` and `12` name one card); a reference that is not a
+ticket reference is a 400. A card of another repository of the product is named with it
+(`owner/name#3`, encoded in the address: `owner%2Fname%233`). The authorization is the board read's:
+a product credential reads the cards of a project with a product role. A card that is not this
+project's — of a repository its product does not declare, or outside its slice of a tracker several
+projects share — is `readable: false`, whoever asks. Comments are not inlined: the answer carries
+`comments_count` (`null` when the thread could not be read, `0` when nobody has commented) and
+`GET /api/v1/cards/{project}/{ref}/comments` pages the thread oldest first with `cursor` (the
+`next_cursor` the page before gave, `""` at the end) and `limit` (1 to 200, 50 by default); it
+answers `ref`, `readable`, `comments` (`null` unreadable, `[]` empty), `total` and `next_cursor`.
+A cursor that page did not give, or a limit outside 1..200, is a 400. An unknown card is
+`readable: false`, never a 500.
 
 **The words the server owns.** Read `GET /api/v1/vocabulary` instead of keeping a list of your
 own: `brand`; the `stations` of the line in order, `two_stage_only` for the one a single-agent
