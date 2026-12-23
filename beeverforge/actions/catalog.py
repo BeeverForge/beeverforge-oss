@@ -15983,6 +15983,43 @@ def _withheld(text: object, *secrets: str) -> str:
     return scrubbed(text, *secrets, limit=sys.maxsize)
 
 
+def _what_the_sources_claim(project, sources: list[str], into: Path) -> dict[str, str | None]:
+    """The `docs_repo` each source's manifest declares (#244): `""` for none, None when the
+    manifest could not be read. The registry project's own repository is read as the project's
+    manifest is; every other one from a shallow clone of its default branch."""
+    import subprocess
+
+    from beeverforge.contracts.project import before_its_code
+    from beeverforge.loader import load_manifest
+    from beeverforge.product.config import _source_repo, normalize_repo
+    from beeverforge.product.onboard import context_clone_url
+
+    claims: dict[str, str | None] = {}
+    if not sources:
+        return claims
+    own = "" if before_its_code(project) else normalize_repo(_source_repo(project))
+    for at, source in enumerate(sources):
+        try:
+            if own and normalize_repo(source) == own:
+                manifest = load_manifest(project)
+            else:
+                url, checkout = context_clone_url(project, source), into / f"source-{at}"
+                with gitowner.upload_pack(url) as served:
+                    command, env = gitcredential.signed(gitpin.argv(
+                        ["clone", "--no-local", "--depth", "1", "-q", *served, "--", url,
+                         str(checkout)]))
+                    subprocess.run(command, capture_output=True, check=True, env=env,
+                                   timeout=_A_CONTEXT_GIT_S)
+                manifest = load_manifest(project, repo_root=checkout)
+            claims[source] = str(manifest.docs_repo or "").strip()
+        except Exception as exc:  # noqa: BLE001 — said to the person as not read
+            # ITS KIND ONLY: what git raises is its whole argv, and the address carries a credential
+            log.info("[%s] the manifest of %s could not be read (%s)", project.name,
+                     normalize_repo(source), type(exc).__name__)
+            claims[source] = None
+    return claims
+
+
 def _the_declaration_step(project, docs_repo: str, root: Path, *, sources: list[str],
                           write: bool, made_now: bool, shown: dict, withhold: list[str]) -> dict:
     """The product's declaration in its context repository, as one step: already there, shown,
@@ -16029,7 +16066,8 @@ def _the_declaration_step(project, docs_repo: str, root: Path, *, sources: list[
         # base is what every later step assumes.
         subprocess.run(["git", "-C", str(root), "checkout", "-B", "main"],
                        capture_output=True, text=True, timeout=60)
-    result = plan(project, root, sources=sources)
+    result = plan(project, root, sources=sources,
+                  claims=_what_the_sources_claim(project, sources, root.parent))
     if result.refusal:
         return _step("declaration", STEP_FAILED, result.refusal)
     shown.update(docs_repo=result.docs_repo, requirements_dir=result.requirements_dir,
