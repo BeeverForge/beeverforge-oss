@@ -9769,6 +9769,10 @@ async def start_jobs(inp: StartJobsInput) -> list[str]:
     claims_first = shared_board(project)
     started: list[str] = []
     in_its_place = await _places_for_new_cards(client, inp.project)
+    # WHERE EACH CARD STOOD IN THE PICKUP COLUMN (#507), read here and not counted from
+    # `inp.issues`: the scan and the door before the lane already left cards out of that list, and
+    # one that waits still holds its place in the column
+    column = await _the_pickup_column(project)
     for issue in inp.issues:
         # THE PREFIX OF THE JOB'S BRANCH (#742), stamped as the image is. A setting that is no
         # prefix is about the deployment: refused for every card, as the box is above. A card whose
@@ -9797,6 +9801,7 @@ async def start_jobs(inp: StartJobsInput) -> list[str]:
                           branch_prefix=prefix,
                           language=str(getattr(project, "language", "") or ""), box=traits,
                           adjust_passes=project.adjust_passes, shared_board=claims_first,
+                          queue_position=_place_in_the_column(column, issue),
                           deadline_skips=deadline_skips(project),
                           lead_is_a_session=is_a_session(project),
                           stops_have_codes=True,
@@ -9827,6 +9832,45 @@ async def start_jobs(inp: StartJobsInput) -> list[str]:
                 raise
     activity.logger.info("poll started %s for %s", started, inp.project)
     return started
+
+
+#: How long the start of a batch waits for the pickup column before its jobs start without a place:
+#: the number is for a report, and no job waits for it.
+_COLUMN_SECONDS = 20
+
+
+async def _the_pickup_column(project) -> list[str]:
+    """The cards waiting in the project's pickup column as its jobs start, in board order, for the
+    `queue_position` of each (#507). `[]` when the board cannot say, or not to the column's end:
+    a place that could not be read is absent, and nothing waits for it. NEVER RAISES."""
+    from beeverforge.adapters.board import build_board
+    from beeverforge.adapters.board.base import _polled_column
+    from beeverforge.contracts.in_part import why_in_part
+    from beeverforge.contracts.refs import canonical_ref
+
+    def read() -> list[str]:
+        board = build_board(project)
+        name = _polled_column(project, board) if board is not None else None
+        if not name:
+            return []
+        found = board.items_in_status(name)
+        if why := why_in_part(found):
+            raise RuntimeError(why)
+        return [canonical_ref(ref).upper() for ref in found]
+
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(read), timeout=_COLUMN_SECONDS)
+    except Exception as exc:  # noqa: BLE001 — a number of a report, never a reason not to start
+        activity.logger.info("the pickup column of %s could not be read for its jobs' places (%s)",
+                             getattr(project, "name", "?"), str(exc)[:160] or type(exc).__name__)
+        return []
+
+
+def _place_in_the_column(column: list[str], issue: str) -> int | None:
+    from beeverforge.contracts.refs import canonical_ref
+
+    ref = canonical_ref(str(issue)).upper()
+    return column.index(ref) + 1 if ref in column else None
 
 
 async def _places_for_new_cards(client, project_name: str):
@@ -11396,7 +11440,9 @@ async def record_job_metrics(inp: JobMetricsInput) -> None:
     def _do() -> None:
         record_job(project=inp.project, issue=inp.issue, ts=inp.ts, state=inp.state,
                    title=inp.title, wall_s=inp.wall_s, total_cost_usd=inp.total_cost_usd,
-                   pr_url=inp.pr_url, knowledge=inp.knowledge, agent_runs=inp.agent_runs)
+                   pr_url=inp.pr_url, knowledge=inp.knowledge, agent_runs=inp.agent_runs,
+                   spent_turns=inp.spent_turns, effort_budget_turns=inp.effort_budget_turns,
+                   lanes=inp.lanes, queue_position=inp.queue_position)
 
     try:
         await asyncio.to_thread(_do)

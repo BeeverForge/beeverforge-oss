@@ -25,6 +25,18 @@ again, and a job that ends `merged` and later `done` has one row for each.
 To count the jobs that ended past the merge, count the ending rows whose `state` is in
 `contracts/state.PAST_THE_MERGE`. To count attempts, skip the ending rows.
 
+A per-attempt `job` row also carries the numbers of what the attempt went through and the context
+it ran in, so no reader replays the journal for them: `repair_passes` (every `repair` and
+`*_repair` pass, never `recovery`), `review_rounds` (`review` passes), `recoveries` (`recovery`
+passes), `turns_total` (the ticket-wide turns used, carried across resumes),
+`effort_budget_turns` (the budget those turns are read against), `lanes` (the project's lane) and
+`queue_position` (the card's 1-based place among every card waiting in the pickup column when it
+was picked up). A count is always a number: a job that never had a repair pass records `0`, not an
+absent field. `queue_position` is the one that may be absent (`null`): a start by name has no
+place, and neither has a card whose queue could not be read as it started. An ending row carries
+none of these numbers: they are the attempts'. The fields are additive: a row written before them keeps working
+and readers take a default.
+
 ## `card_transition` rows
 
 A card's record (ADR-0055). Two sorts share the kind:
@@ -49,3 +61,20 @@ A `merged` transition is keyed by the pull request (`handed_back.merged_event`),
 once per pull request. It is recorded even when the forge closed the issue before the workflow saw
 the merge, as a pull request merged by hand does: that row has `facts.late: true`, and writes
 nothing to the card, which the forge already did.
+
+## Forwarded rows
+
+A deployment may forward `job` and `card_transition` rows to an external collector.
+`observability/forwarding.py::forward_rows` builds what crosses that boundary from an explicit
+allowlist of fields per kind (`JOB_FIELDS`, `CARD_RECORD_FIELDS`), never by copying the local row:
+a field added to a local row later is not forwarded until somebody adds it to the allowlist, and
+any other kind of row is not forwarded at all. The local store, the panel and the card record's
+readers are untouched: they still hold and show `title` and `why`.
+
+The forwarded `job` row carries `project`, `ticket`, `ts`, `kind`, `state`, `wall_s`,
+`total_cost_usd`, `knowledge`, the seven numbers above and, on the row of a job's ending,
+`ending: true`: to count attempts, skip those, as in the local store. A number the local row does
+not hold is left out of the payload. The forwarded `card_transition` row carries `project`,
+`ticket`, `ts`, `kind`, `event`, `before`, `after` and `effects`. The job's `title`, the card
+record's `why`, the actor `by`, the effect outcome rows and the card's free-form `facts` (which
+include the ticket's title) are never forwarded; neither is `pr_url`.
