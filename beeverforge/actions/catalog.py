@@ -4958,6 +4958,20 @@ async def _product_pending(*, project: str, by: Actor) -> Outcome:
             "thread": q.token.partition("|")[0],
         })
 
+    # AND WHAT A SESSION OF THE ROLE KEPT FOR THIS PERSON'S YES (`roles/waiting.py`, #950): the
+    # role says it waits, so it is listed, to them alone. No token: the yes is said in the
+    # conversation
+    from datetime import UTC, datetime
+
+    from beeverforge.roles import waiting as kept
+
+    rows += [{"token": "", "text": str(row["draft"].get("title") or ""),
+              "since": datetime.fromtimestamp(row["at"], UTC).isoformat(),
+              "kind": "requirement", "number": None, "approve": "", "reject": "",
+              "thread": row["conversation"]}
+             for row in (await asyncio.to_thread(kept.of_person, proj, by.id)
+                         if getattr(proj, "product", None) is not None else ())]
+
     # AND THE CARDS WHOSE WORK STOPPED AND WAIT ON THIS PERSON (#482): a product admin's alone —
     # answered on the card, so they carry no token, and counted in their own words; `None` when
     # they could not be read, which is said (ADR-0041)
