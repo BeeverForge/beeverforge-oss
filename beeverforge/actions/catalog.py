@@ -7491,7 +7491,8 @@ async def _product_accept(*, project: str, number: str, by: Actor,
     from beeverforge.product.before_code import onboarding_missing_step
 
     if await asyncio.to_thread(onboarding_missing_step, proj):
-        return _with_the_breakdown_waiting(accepted, project=proj, number=num)
+        return await asyncio.to_thread(
+            _with_the_breakdown_waiting, accepted, project=proj, number=num)
     return await _with_the_work_filed(accepted, project=proj.name, number=num, by=by, proj=proj)
 
 

@@ -772,3 +772,27 @@ def test_a_hosted_repository_with_no_manifest_is_missing_its_manifest(tmp_path, 
 
     monkeypatch.setattr(factory, "resolve_repo_path", unfetched)
     assert onboarding_missing_step(project) == "box proof"
+
+
+def test_the_breakdowns_door_looks_for_the_manifest_off_the_event_loop(monkeypatch):
+    """On a hosted repository the look may fetch the code, which would hold every other request."""
+    import asyncio
+    import threading
+    from types import SimpleNamespace
+
+    from beeverforge.product import before_code, breaking
+
+    looked: list[int] = []
+
+    def look(project):
+        looked.append(threading.get_ident())
+        return "manifest"
+
+    monkeypatch.setattr(before_code, "onboarding_missing_step", look)
+    project = SimpleNamespace(name="myapp", repo_path="https://github.com/acme/myapp.git")
+
+    async def ask():
+        return threading.get_ident(), await breaking.start(project, 1, actor="ana", asked_for=True)
+
+    loop, how = asyncio.run(ask())
+    assert how == breaking.WAITS and looked and loop not in looked
