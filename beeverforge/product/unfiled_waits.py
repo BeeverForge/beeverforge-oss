@@ -49,6 +49,7 @@ from dataclasses import dataclass, field
 
 from beeverforge.contracts.refs import canonical_ref, ref_label, ref_sort_key
 from beeverforge.contracts.waiting import as_titled, title_in, whole_title_in
+from beeverforge.product import card_text
 
 log = logging.getLogger("beeverforge.product.unfiled_waits")
 
@@ -285,7 +286,7 @@ def _settle_one(project, t, title: str, refs: list[str], tickets, *, tracker, bo
 
     def act():
         try:
-            tracker.update_body(me, after)
+            card_text.write(tracker, me, body, after)
         except Exception as exc:  # noqa: BLE001 — said by the caller; nothing was written
             failed.append(str(exc)[:160] or type(exc).__name__)
             return "unwritten"
@@ -500,9 +501,9 @@ def amend(project, found: Iterable[Stale], *, tracker, board=None,
             after = settled(body, one.refs) if one.refs else without(body)
             failed: list[str] = []
 
-            def act(card=one.card, after=after, failed=failed):
+            def act(card=one.card, body=body, after=after, failed=failed):
                 try:
-                    tracker.update_body(card, after)
+                    card_text.write(tracker, card, body, after)
                 except Exception as exc:  # noqa: BLE001 — said by the caller; nothing was written
                     failed.append(str(exc)[:160] or type(exc).__name__)
                     return "unwritten"

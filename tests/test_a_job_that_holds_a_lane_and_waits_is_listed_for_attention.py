@@ -6,7 +6,7 @@ RUNNING and holds the lane. The journal never learned it (the pass crashed befor
 in `in_flight`: a deployment waiting for the lanes to drain waited for ever.
 """
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 from temporalio import activity
@@ -203,6 +203,9 @@ async def test_an_errored_job_parks_and_skip_frees_its_lane(
         h = await _start(env.client, JobParams(project="p", issue="960", promote=False,
                                                impediment_deadline_days=30))
         await _wait_parked(h)
+        if kind == "impediment":    # run once more by the factory first (ADR-0065)
+            await env.sleep(timedelta(minutes=12))
+            await _wait_parked(h)
         act = await h.query(JobWorkflow.awaiting_action)
         assert act["state"] == JobState.ON_HOLD.value and "errored" in act["note"]
         # BOTH PARKS CARRY A TIMER IN THE FUTURE (the self-heal's nap, the operator wait's

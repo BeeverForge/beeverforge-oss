@@ -1,16 +1,31 @@
 """A merge conflict at the merge gets ONE builder pass before a person is called.
 
-The base is merged into the branch in the box with the conflicts marked, the builder resolves them,
-and the PLATFORM reads what is left (no file unmerged, no marker line) before it commits the merge,
-runs the gates, pushes and merges. Driven through the real `JobRunner._auto_merge` and the real
-worktree box, over a real git whose base moves while the card is built; the builder is the only fake.
+WHAT A DEPLOYMENT SAW. On a line that runs one card at a time, two cards changed the same file; the
+second one's rebase onto the base conflicted, the job parked "needs a human rebase", and six cards
+waited behind it. A model given the card, the change and the base resolves such a conflict in under
+a minute, so the job now asks for that pass first: the base is merged into the branch in the box
+with the conflicts marked, the builder resolves them, and the PLATFORM reads what is left (no file
+unmerged, no marker line) before it commits the merge, runs the gates and pushes. What counts as
+resolved has its own file (`test_a_conflict_the_pass_resolved_is_read_from_the_file`). IT ARMS NO MERGE:
+what a pass wrote after the review is read first (`test_a_pass_at_the_merge_arms_nothing`).
+
+Everything here is driven through the real `JobRunner._auto_merge` and the real worktree box, over
+real git (a bare origin whose base moves while the card is built); the builder is the only fake.
 
 AND OVER A GIT THAT KNOWS NOBODY, as a job's box is. These cases passed on a machine whose git had a
 name and an e-mail, and on a deployment every one of them was refused at the merge.
 
-What is left unresolved, or red, pushes nothing, puts the tree back and holds naming it. On both
-roads (a conflict, a rebase whose gates fail) what a gate printed, or the name of a file, never
-decides what the hold is, and a pass stopped by its limit pushes nothing of what it wrote.
+THE RULE, SEVEN CASES:
+  1. a conflict the pass resolves: the branch ends in the merge of the base, published, one pass
+     accounted, nobody held, and no merge asked for;
+  2. a conflict the pass does not resolve (markers left, staged or not): nothing pushed, tree put
+     back, held with the files named;
+  3. a conflict resolved but the gates then fail: nothing pushed, tree put back, the gate named;
+  4. a rebase that validated red gets one repair pass: published when it heals, held as before
+     (with the gate named) when it does not;
+  5. a job at its pass limit makes no extra pass and says so;
+  6. a clean rebase makes exactly the calls it always made;
+  7. a stop between the conflict and the pass: no pass runs.
 """
 
 from __future__ import annotations
@@ -184,10 +199,6 @@ def stages_the_markers(ws, box):
     _git("add", "shared.py", cwd=ws.path)
 
 
-def stages_nothing(ws, box):
-    (ws.path / "shared.py").write_text(BOTH)  # resolved in the file, never `git add`ed
-
-
 def gives_the_merge_up(ws, box):
     _git("merge", "--abort", cwd=ws.path)  # no file unmerged, no marker, and no merge either
 
@@ -219,9 +230,31 @@ def _held(result) -> bool:
     return result.state is JobState.ON_HOLD
 
 
+MINE, THEIRS = "\n\ndef probe_b():\n    return 2\n", "\n\ndef probe_a():\n    return 1\n"
+
+def test_two_blocks_added_at_the_same_place_are_both_merged_with_nobody_called(tmp_path, world):
+    """The shape of #12: two cards that each add their own block at the end of one file."""
+    class AddsItsBlock(Builder):
+        def execute(self, *, sandbox, workspace, context):
+            (workspace.path / "shared.py").write_text(FIRST + MINE)
+            return AgentRunResult(ok=True, summary="added a probe", cost_usd=0.01, num_turns=5)
+
+    builder = AddsItsBlock([keeps_both_blocks])
+    runner, _, forge, tracker, origin = the_job(
+        tmp_path, world, base_files={"shared.py": FIRST + THEIRS}, builder=builder)
+
+    result = runner.run("#41")
+
+    assert result.state is JobState.PR_OPEN and result.pushed_after_review, result.note
+    assert len(builder.briefs) == 1 and not any("on hold" in c for c in tracker.comments)
+    landed = _git("show", f"{_branch_tip(origin)}:shared.py", cwd=origin)
+    assert all(block.strip() in landed for block in (FIRST, MINE, THEIRS)), landed
+    assert landed.count("def probe_") == 2 and "<<<<" not in landed
+
+
 # ── 1. a conflict the pass resolves ────────────────────────────────────────────────────────────
 
-def test_a_conflict_the_builder_resolves_is_merged_published_and_merged_by_the_platform(
+def test_a_conflict_the_builder_resolves_is_merged_into_the_branch_and_published(
         tmp_path, world):
     builder = Builder([resolves])
     runner, box, forge, tracker, origin = the_job(
@@ -229,8 +262,11 @@ def test_a_conflict_the_builder_resolves_is_merged_published_and_merged_by_the_p
 
     result = runner.run("#41")
 
-    assert result.state is JobState.DONE and forge.merged, result.note
-    assert not any("on hold" in c for c in tracker.comments), tracker.comments
+    # published, and no merge asked for: the new head is read first (it said DONE and merged
+    # until a pass at the merge stopped arming what nobody had read)
+    assert result.state is JobState.PR_OPEN and result.pushed_after_review, result.note
+    assert forge.merge_calls == 0 and not forge.merged
+    assert not any("On hold" in c for c in tracker.comments), tracker.comments
     # the branch on the forge ends in the merge of the base, with both sides' lines and no marker
     tip = _branch_tip(origin)
     assert len(_git("rev-list", "--parents", "-n", "1", tip, cwd=origin).split()) == 3
@@ -251,38 +287,14 @@ def test_a_conflict_the_builder_resolves_is_merged_published_and_merged_by_the_p
     assert any(c == "true" for c in box.calls)
 
 
-MINE, THEIRS = "\n\ndef probe_b():\n    return 2\n", "\n\ndef probe_a():\n    return 1\n"
-
-
-def test_two_blocks_added_at_the_same_place_are_both_merged_with_nobody_called(tmp_path, world):
-    """The shape of #12: two cards that each add their own block at the end of one file."""
-    class AddsItsBlock(Builder):
-        def execute(self, *, sandbox, workspace, context):
-            (workspace.path / "shared.py").write_text(FIRST + MINE)
-            return AgentRunResult(ok=True, summary="added a probe", cost_usd=0.01, num_turns=5)
-
-    builder = AddsItsBlock([keeps_both_blocks])
-    runner, _, forge, tracker, origin = the_job(
-        tmp_path, world, base_files={"shared.py": FIRST + THEIRS}, builder=builder)
-
-    result = runner.run("#41")
-
-    assert result.state is JobState.DONE and forge.merged, result.note
-    assert len(builder.briefs) == 1 and not any("on hold" in c for c in tracker.comments)
-    landed = _git("show", f"{_branch_tip(origin)}:shared.py", cwd=origin)
-    assert all(block.strip() in landed for block in (FIRST, MINE, THEIRS)), landed
-    assert landed.count("def probe_") == 2 and "<<<<" not in landed
-
-
 # ── 2. a conflict the pass does not resolve ────────────────────────────────────────────────────
 
 @pytest.mark.parametrize(("how", "says"), [
     (leaves_markers, ["still unmerged: `shared.py`", "conflict markers still in: `shared.py`"]),
     (stages_the_markers, ["conflict markers still in: `shared.py`"]),
-    (stages_nothing, ["still unmerged: `shared.py`"]),
     (lambda ws, box: None, ["still unmerged: `shared.py`"]),
     (gives_the_merge_up, ["the branch does not end in the merge of the latest `main`"]),
-], ids=["markers left", "markers staged", "nothing staged", "pass did nothing", "merge given up"])
+], ids=["markers left", "markers staged", "pass did nothing", "merge given up"])
 def test_a_conflict_the_builder_does_not_resolve_pushes_nothing_and_holds_naming_the_files(
         tmp_path, world, how, says):
     runner, box, forge, tracker, origin = the_job(
@@ -292,7 +304,7 @@ def test_a_conflict_the_builder_does_not_resolve_pushes_nothing_and_holds_naming
 
     assert _held(result) and not forge.merged
     assert result.note.startswith("PR https://forge/pr/1 conflicts with main and cannot be "
-                                  "auto-rebased — the factory did not settle it")
+                                  "auto-rebased — needs a human rebase")
     assert "for a builder pass" in result.note
     for sentence in says:
         assert sentence in result.note, result.note
@@ -384,10 +396,10 @@ def test_a_conflict_resolved_and_a_gate_that_could_not_run_is_the_projects_cause
 # ── 4. a rebase that validated red ─────────────────────────────────────────────────────────────
 
 POISONED = {"poison.txt": "BAD\n"}
-NO_POISON = {"test": "! test -f poison.txt"}
+#: red where the two meet, and not on the base alone, whose red would be the main line's
+NO_POISON = {"test": skeleton.of_the_card("! test -f poison.txt")}
 
-
-def test_a_rebase_that_validated_red_gets_one_repair_pass_and_merges_when_it_heals(
+def test_a_rebase_that_validated_red_gets_one_repair_pass_and_is_published_when_it_heals(
         tmp_path, world):
     builder = Builder([mends_the_gate])
     runner, box, forge, tracker, origin = the_job(
@@ -395,7 +407,9 @@ def test_a_rebase_that_validated_red_gets_one_repair_pass_and_merges_when_it_hea
 
     result = runner.run("#41")
 
-    assert result.state is JobState.DONE and forge.merged, result.note
+    # published, and no merge asked for, as after the conflict's pass
+    assert result.state is JobState.PR_OPEN and result.pushed_after_review, result.note
+    assert forge.merge_calls == 0 and not forge.merged
     assert len(builder.briefs) == 1 and "poison" in builder.briefs[0]
     assert [p.kind for p in result.agent_passes] == ["gate repair 1"]
     assert result.repair_attempts == 1
@@ -446,7 +460,7 @@ def test_a_rebase_red_on_tests_the_new_base_fails_too_gets_no_repair_pass(tmp_pa
     result = runner.run("#41")
 
     assert _held(result) and not forge.merged and builder.briefs == [], result.note
-    assert "no repair pass was made: these tests fail on `main` too" in result.note
+    assert "no repair pass was made: `main` is red on" in result.note
     assert "tests/test_a.py" in result.note
 
 
@@ -505,11 +519,9 @@ def test_a_stop_between_the_conflict_and_the_pass_runs_no_pass(tmp_path, world):
     assert len(box.pushed_tips) == 1 and _branch_tip(origin) == box.tip_before_the_merge
     assert not any(c.startswith("git merge") for c in box.calls)
 
-
 # ── on both roads ──────────────────────────────────────────────────────────────────────────────
 
 REFUSED = "echo 'psql: connection refused, 503 Service Unavailable'; exit 1"
-
 
 @pytest.mark.parametrize(("base", "mine", "gate", "how"), [
     ({"shared.py": THE_BASES}, "shared.py", f"! grep -q 'ALPHA = 110' shared.py || {{ {REFUSED}; }}",
@@ -634,6 +646,7 @@ def test_a_pass_stopped_by_its_limit_leaves_the_pull_request_at_the_commit_that_
     assert set(box.pushed_tips) == {box.tip_before_the_merge}
     assert _branch_tip(origin) == box.tip_before_the_merge
 
+
 # ── an attempt that runs past its time limit during the pass ───────────────────────────────────
 
 def _out_of_time(stop: Stop):
@@ -677,19 +690,3 @@ def test_an_attempt_that_runs_out_of_time_in_the_pass_pushes_no_half_merge_that_
         runner.run("#41")
 
     assert len(box.pushed_tips) == 1 and _branch_tip(origin) == box.tip_before_the_merge
-
-
-def test_an_attempt_that_runs_out_of_time_after_the_merge_was_checked_keeps_it(
-        tmp_path, world, monkeypatch):
-    stop = Stop()
-    runner, box, forge, tracker, origin = the_job(
-        tmp_path, world, base_files={"shared.py": THE_BASES}, builder=Builder([resolves]))
-    runner.hears(stop)
-    monkeypatch.setattr(runner, "_decided_again", lambda *_a, **_k: _out_of_time(stop))
-
-    with pytest.raises(JobStopped):
-        runner.run("#41")
-
-    assert not forge.merged
-    assert _git("show", f"{_branch_tip(origin)}:shared.py", cwd=origin) == BOTH.strip()
-    assert box.at_the_end["head"] == _branch_tip(origin) != box.tip_before_the_merge

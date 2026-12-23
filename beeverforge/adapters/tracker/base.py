@@ -49,6 +49,7 @@ from typing import Final, Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field, field_validator
 
+from beeverforge.adapters.abilities import TRACKER
 from beeverforge.contracts import JobState, Ticket
 
 #: The tracker's second answer to `budget()`: THIS vendor does not publish one. A declaration, not
@@ -306,6 +307,10 @@ class TicketSummary(BaseModel):
     #: watermark and hands back as `updated_since`. Round-tripping the provider's OWN spelling is
     #: what keeps the incremental read honest across three vendors that agree on nothing else.
     updated_at: str = ""
+    #: THE REPOSITORY THE CARD'S CHANGE BELONGS TO, from a row that keeps it beside a ref that
+    #: does not carry it (`HoldsTheRepository`); `""` for a card that names none, and from every
+    #: row whose ref says it already (`acme/web#3`).
+    repo: str = ""
 
 
 #: Why a closed work item was closed, in the port's own words (#934): delivered (`done`), or
@@ -520,19 +525,20 @@ class TrackerAdapter(Protocol):
         one this same provider produced**, because it is fed into that provider's own date syntax;
         see the Jira adapter, where an ISO-8601 stamp is accepted and silently matches nothing.
 
-        `limit=0` means "everything, up to whatever ceiling this provider must impose to bound one
-        read", and `limit=N` means at most N **of the tickets that MATCH `state`** — the limit is a
+        `limit=0` means EVERYTHING, read page by page to the end of the board. A read that had to
+        stop before it (`in_part.WHOLE_BOARD_MAX`, a vendor's own limit) answers a `ListInPart`
+        (`contracts/in_part.py`), never a plain list: whoever judges with the whole board asks for
+        that first. `limit=N` means at most N **of the tickets that MATCH `state`** — the limit is a
         window on the filtered board, never a budget spent before the filter runs. That sentence is
         here because leaving it implicit already cost an answer: a provider whose open/closed
         decision happens after the read handed its `$top` to the query, so `state="closed", limit=3`
         asked for the three most recently changed cards, found all three open, and answered `[]` on
         a board holding five closed ones. `[]` means "there are none". A short answer a provider
-        cannot avoid — its own ceiling arrived first — is a warning, not a silent trim.
+        cannot avoid — its own ceiling arrived first — is a `ListInPart` too, not a silent trim.
         **ORDERED BY LAST UPDATE, NEWEST FIRST, always** — a
         limit without a promised order is an arbitrary subset dressed as an answer, and the
         interesting card on a rotting board is the one that moved recently, not the one filed
-        recently. A caller wanting a different order sorts by `refs.ref_sort_key`; a provider that
-        had to truncate says so in a warning rather than pretending it saw the whole board.
+        recently. A caller wanting a different order sorts by `refs.ref_sort_key`.
         """
         ...
 
@@ -701,7 +707,7 @@ class TrackerAdapter(Protocol):
     # WHO A PERSON IS ON THIS TRACKER, and how to address them so they are NOTIFIED, are two
     # questions only the row can answer — and the lifecycle used to answer them by comparing the
     # provider's name (`kind == "github"` in the activities, retired with these two). Optional in
-    # the shape above: called through `getattr`, with today's answer as the default, so a
+    # the shape above: called through `TRACKER`, with today's answer as the default, so a
     # stranger's add-on that passed conformance yesterday keeps passing today.
 
     def identity_of(self, subject_id: str) -> str:
@@ -756,7 +762,7 @@ def whole_read_is_cheap(tracker) -> bool:
 
     `is True`, NOT TRUTHY: a `MagicMock` answers every attribute with something truthy, and a
     double that happened to be read as cheap would re-read a rate-limited API on every call."""
-    return getattr(tracker, "whole_read_is_cheap", False) is True
+    return TRACKER.ask(tracker, "whole_read_is_cheap", False) is True
 
 
 # ── which cards were commented on: the row says, and nobody reads the board for it ──────────────
@@ -793,19 +799,45 @@ def observes(tracker) -> frozenset[str]:
     """Which changes made OUTSIDE the platform `tracker` can report — the board sweep hands each
     one it finds to the card's door as an observed event (ADR-0055 D8, #414).
 
-    A ROW CAPABILITY, NOT A PORT METHOD, asked with `getattr` like `forge.merge_gates`: a row that
-    declares nothing observes nothing, and widening the Protocol would make every add-on and every
-    double claim an answer. ONLY A SET COUNTS — a test double's attribute is not a declaration —
-    and only the changes this platform knows how to follow (`OBSERVABLE`).
+    A ROW CAPABILITY, NOT A PORT METHOD, asked through `TRACKER` like `forge.merge_gates`: a row
+    that declares nothing observes nothing, and widening the Protocol would make every add-on and
+    every double claim an answer. ONLY A SET COUNTS — a test double's attribute is not a
+    declaration — and only the changes this platform knows how to follow (`OBSERVABLE`).
 
     WHAT A ROW CANNOT SEE IT LEAVES OUT, and the record says no more than the row could: a
     deletion on a hosted tracker reads as a failed read, not as an absence, so no hosted row
     declares `removed`; a close is observed only where the row reports WHY it was closed, since a
     close read without its reason is taken for finished work (`lifecycle.ports.withdrawn`)."""
-    said = getattr(tracker, "observes", None)
+    said = TRACKER.ask(tracker, "observes")
     if not isinstance(said, set | frozenset):
         return frozenset()
     return frozenset(str(x) for x in said) & OBSERVABLE
+
+
+class CardInWork(ValueError):
+    """A text refused whole because it would move a card a job has to another repository. Its words
+    are for the person, in the project's language."""
+
+
+@runtime_checkable
+class HoldsTheRepository(Protocol):
+    """A tracker that keeps, beside each card, the repository of the product its change belongs to
+    (#1288) — for a board whose refs cannot say it: a number, and nothing else.
+
+    On GitHub and Azure Boards the ref a board answers carries the repository (`acme/web#3`,
+    C-18). The board the platform holds numbers its cards per project, and every record about a
+    card is kept under that number, so there the repository is asked of the row. Declared on the
+    row's BUILDER (`holds_the_repository`, `registry.holds_the_repository`), so that asking costs
+    nothing on a row that does not."""
+
+    def repository_of(self, ref: str) -> str:
+        """The repository of card `ref`; `""` when it names none or there is no such card. RAISES
+        when the board could not be read: an unread card is not a card of the project's own."""
+        ...
+
+    def repositories(self) -> dict[str, str]:
+        """`{ref: repository}` for every card that names one, in one read. RAISES as above."""
+        ...
 
 
 def files_elsewhere(tracker) -> bool:
@@ -900,7 +932,7 @@ def removes(tracker) -> bool:
     OFF THE PORT, like `reopen_ticket` and `update_title` (#150): a method added to
     `TrackerAdapter` fails every adapter a stranger already shipped, and `check_tracker` then
     reports the missing method instead of the findings it exists for."""
-    return callable(getattr(tracker, "remove_ticket", None))
+    return callable(TRACKER.ask(tracker, "remove_ticket"))
 
 
 def removed_since(tracker, since: str) -> list[str] | None:
@@ -928,9 +960,8 @@ def removed_since(tracker, since: str) -> list[str] | None:
     eventually drops it. `[]` means "no removal of ours to report", never "nothing was removed"."""
     if not removes(tracker):
         return []
-    try:
-        ask = tracker.removed_refs
-    except AttributeError:
+    ask = TRACKER.ask(tracker, "removed_refs")
+    if ask is None:
         return None
     try:
         found = ask(since=since)
@@ -962,7 +993,7 @@ def summary_of(tracker, ref: str) -> TicketSummary | None:
     stranger already shipped. NEVER RAISES, and anything that is not a `TicketSummary` — a double's
     `MagicMock` included — is `None`: the caller counts that card as not delivered, which is the
     side that never tells somebody early."""
-    read = getattr(tracker, "ticket_summary", None)
+    read = TRACKER.ask(tracker, "ticket_summary")
     if not callable(read):
         return None
     try:
@@ -1000,7 +1031,7 @@ def closed_among(tracker, refs: list[str], timeout: float, *, clock=None) -> set
     import logging
 
     log = logging.getLogger("beeverforge.tracker")
-    read = getattr(tracker, "closed_among", None)
+    read = TRACKER.ask(tracker, "closed_among")
     if callable(read):
         try:
             found = read(refs, timeout)
@@ -1009,7 +1040,7 @@ def closed_among(tracker, refs: list[str], timeout: float, *, clock=None) -> set
                      len(refs), exc_info=True)
             return None
         return found if isinstance(found, set) else None
-    get = getattr(tracker, "get_ticket", None)
+    get = TRACKER.ask(tracker, "get_ticket")
     if not callable(get):
         return None
     import time

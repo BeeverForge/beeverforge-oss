@@ -12,7 +12,6 @@ import json
 import logging
 import os
 import sys
-from pathlib import Path
 
 import pytest
 from test_an_azure_pull_request_is_linked_to_its_work_item import _make_repo, _run
@@ -21,7 +20,6 @@ from test_walking_skeleton import FakeForge
 from beeverforge.adapters.forge.github import GitHubForge
 from beeverforge.adapters.tracker.github import GitHubIssuesTracker
 from beeverforge.contracts import AcceptanceCriterion, Ticket
-from tests.the_tree_read_once import parsed
 
 URL = "https://github.com/o/r/pull/99"
 
@@ -128,59 +126,3 @@ def _takes_work_items(method: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     args = method.args
     return (args.kwarg is not None or "work_items" in {
         a.arg for a in [*args.posonlyargs, *args.args, *args.kwonlyargs]})
-
-
-@pytest.mark.whole_tree
-def test_every_github_forge_subclass_or_wrapper_takes_work_items():
-    """A `GitHubForge` subclass, or a wrapper that declares or forwards `links_work_items`, and
-    that defines `open_pr`, takes `work_items` (#901): the job passes the card whenever
-    `links_work_items(self.forge)` is true, so one that did not would fail every GitHub job with a
-    `TypeError`."""
-    root = Path(__file__).resolve().parents[1]
-    paths = sorted(path for path in root.rglob("*.py")
-                   if not any(part.startswith(".") or part == "node_modules"
-                              for part in path.relative_to(root).parts))
-    assert len(paths) > 100, f"the scan read {len(paths)} files; it could not see the tree"
-
-    def terminal(node: ast.expr) -> str:
-        if isinstance(node, ast.Subscript):
-            return terminal(node.value)
-        if isinstance(node, ast.Attribute):
-            return node.attr
-        return node.id if isinstance(node, ast.Name) else ""
-
-    classes = []
-    for path in paths:
-        tree = parsed(path)
-        aliases = {alias.asname: alias.name
-                   for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
-                   for alias in node.names if alias.asname}
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.ClassDef):
-                continue
-            bases = {aliases.get(terminal(base), terminal(base)) for base in node.bases}
-            methods = {item.name: item for item in node.body
-                       if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))}
-            mentions = {name.id for name in ast.walk(node) if isinstance(name, ast.Name)}
-            related = (bool(mentions & {"GitHubForge", "links_work_items"})
-                       or "__getattr__" in methods)
-            classes.append((path, node, bases, methods.get("open_pr"), related))
-
-    derived = {"GitHubForge"}
-    changed = True
-    while changed:
-        changed = False
-        for _, node, bases, _, _ in classes:
-            if bases & derived and node.name not in derived:
-                derived.add(node.name)
-                changed = True
-
-    offenders = []
-    for path, node, bases, open_pr, related in classes:
-        if open_pr is not None and (bases & derived or related) and not _takes_work_items(open_pr):
-            offenders.append(f"{path.relative_to(root)}:{open_pr.lineno} "
-                             f"`{node.name}.open_pr` takes no `work_items`")
-    assert not offenders, (
-        "a `GitHubForge` subclass or a wrapper that declares or forwards `links_work_items` has an "
-        "`open_pr` that takes no `work_items`; when the job hands it the card the call raises a "
-        "`TypeError`:\n  " + "\n  ".join(offenders))

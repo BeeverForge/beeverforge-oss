@@ -41,7 +41,7 @@ _REF_BODY = r"[A-Za-z]{1,10}-\d+|\d+"
 _REF = rf"#?({_REF_BODY})"
 
 # Action verbs → the normalized action. resume-family = re-run/proceed the parked job;
-# skip-family = free the floor.
+# skip-family = set the card aside.
 RESUME_VERBS = frozenset({"resume", "retry", "continue", "go", "unblock", "proceed"})
 SKIP_VERBS = frozenset({"skip", "abandon", "drop", "cancel"})
 

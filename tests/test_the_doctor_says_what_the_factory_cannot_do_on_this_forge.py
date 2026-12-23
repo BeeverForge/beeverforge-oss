@@ -14,7 +14,11 @@ from beeverforge.contracts import Manifest
 from beeverforge.contracts.forge_capabilities import CAPABILITIES, can, missing
 from beeverforge.contracts.project import Project, ProviderRef
 from tests.pinned_probes import a_fully_pinned_probe_set
-from tests.test_a_forge_says_what_the_factory_cannot_do_there import AZURE, ROWS
+from tests.test_a_forge_says_what_the_factory_cannot_do_there import (
+    AZURE,
+    NO_CHECKS,
+    ROWS,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -29,14 +33,14 @@ def _line(manifest=None, **probes) -> doctor.Finding:
 
 
 def _azure_limits():
-    return base.display_name(AZURE), missing(AZURE), True
+    return base.display_name(NO_CHECKS), missing(NO_CHECKS), True
 
 
 def test_the_doctor_says_what_the_factory_cannot_do_on_this_forge():
     said = _line(forge_limits=_azure_limits)
     assert said.ok and not said.note
     assert said.message.startswith("on Azure DevOps the factory cannot: ")
-    assert all(CAPABILITIES[n].what in said.message for n in missing(AZURE))
+    assert all(CAPABILITIES[n].what in said.message for n in missing(NO_CHECKS))
     assert CAPABILITIES["rerun_failed"].what not in said.message
     assert "can do everything" in _line().message
 
@@ -91,7 +95,7 @@ def test_the_real_doctor_reads_the_projects_forge(tmp_path):
         name="p", repo_path=str(tmp_path), tracker=ProviderRef(kind="github", repo="acme/api"),
         forge=ProviderRef(kind="azure_devops", repo="api",
                           options={"organization": "acme", "project": "Desk"})))
-    assert probes.forge_limits() == _azure_limits()
+    assert probes.forge_limits() == (base.display_name(AZURE), missing(AZURE), True)
 
 
 # ═══ the document ═══════════════════════════════════════════════════════════════════════════════

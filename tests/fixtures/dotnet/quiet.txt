@@ -1,0 +1,17 @@
+Test run for /work/tests/Ledger.MTests/bin/Debug/net10.0/Ledger.MTests.dll (.NETCoreApp,Version=v10.0)
+A total of 1 test files matched the specified pattern.
+
+Failed!  - Failed:     2, Passed:     0, Skipped:     0, Total:     2, Duration: 86 ms - Ledger.MTests.dll (net10.0)
+Test run for /work/tests/Ledger.NTests/bin/Debug/net10.0/Ledger.NTests.dll (.NETCoreApp,Version=v10.0)
+A total of 1 test files matched the specified pattern.
+
+Failed!  - Failed:     2, Passed:     0, Skipped:     0, Total:     2, Duration: 67 ms - Ledger.NTests.dll (net10.0)
+Test run for /work/tests/Ledger.Tests/bin/Debug/net10.0/Ledger.Tests.dll (.NETCoreApp,Version=v10.0)
+A total of 1 test files matched the specified pattern.
+[xUnit.net 00:00:00.25]     Ledger.Tests.AccountTests.Reads_a_text(text: "a b, c=(d)|e&f") [FAIL]
+[xUnit.net 00:00:00.28]     Ledger.Tests.AccountTests.Adds_rows(a: 5, b: 5, sum: 11) [FAIL]
+[xUnit.net 00:00:00.28]     Ledger.Tests.AccountTests+Nested.Waits [FAIL]
+[xUnit.net 00:00:00.28]     Ledger.Tests.AccountTests.Adds_rows(a: 1, b: 2, sum: 4) [FAIL]
+[xUnit.net 00:00:00.28]     Ledger.Tests.AccountTests.Calls_the_crm [FAIL]
+
+Failed!  - Failed:     5, Passed:     2, Skipped:     0, Total:     7, Duration: 75 ms - Ledger.Tests.dll (net10.0)

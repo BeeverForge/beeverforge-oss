@@ -38,6 +38,7 @@ from dataclasses import dataclass, field, replace
 
 from beeverforge.lifecycle import executor, record
 from beeverforge.lifecycle.table import (
+    MOVES_NOTHING,
     OBSERVED,
     READ_FROM_THE_RECORD,
     CardEvent,
@@ -203,6 +204,13 @@ def transition(project, card: str, event: CardEvent, *, by: str, why: str = "",
             # already wrote to the card is not written again. The box's and the settle's `merged`
             # are not this and stay refused
             refusal = None
+        if (refusal is not None and event is CardEvent.REORDERED
+                and seen.state is State.RUNNING and (facts or {}).get("settled")):
+            # A CARD A WORK COLUMN HOLDS WITH NO JOB BEHIND IT (`card_state.settle`, which sets
+            # `settled` only on a state the engine found stranded): its real state is the backlog.
+            # Any other move out of In progress or In review stays refused, because a job holds
+            # that card and a drag would leave it running with nothing telling it
+            refusal = None
         if (refusal is not None and event is CardEvent.DELIVERED
                 and seen.state in _WHERE_A_PROOF_DELIVERS and _proven(facts)):
             # A DELIVERY THAT CARRIES ITS PROOF (seen on a deployment): a card merged before the
@@ -226,17 +234,17 @@ def transition(project, card: str, event: CardEvent, *, by: str, why: str = "",
                 event.value, state=(seen.state.value if seen.state else ""), ref=card,
                 language=language, column=seen.column))
         if event is CardEvent.PROMOTED and not observed:
-            # A CARD OF ANOTHER REPOSITORY IS NOT QUEUED HERE (#665): its job would run in this
-            # project's repository, where the code it changes is not
-            from beeverforge.product.voice import card_belongs_elsewhere
-            from beeverforge.runtime.card_repo import runs_elsewhere
+            # A CARD OF A REPOSITORY NO JOB OF THIS BOARD CAN WORK IS NOT QUEUED (#665, #1288):
+            # one its product does not declare, or any other than the project's own on a board
+            # that keeps every card in one place
+            from beeverforge.runtime import card_repo
 
-            home = runs_elsewhere(project, getattr(seen, "belongs_to", ""))
-            if home:
+            held = card_repo.not_run_here(project, getattr(seen, "belongs_to", ""))
+            if held is not None:
                 return Transition(card=card, event=event, before=seen.state,
-                                  refused=card_belongs_elsewhere(
-                                      "queue", ref=card, home=home, here=_here(project),
-                                      language=language))
+                                  unread=held.kind == card_repo.UNREAD,
+                                  refused=card_repo.said(project, held, ref=card, door="queue",
+                                                         language=language))
         if act is not None and not acted:
             answer = act()
             if answer is not None:
@@ -326,13 +334,6 @@ def _publish_the_board(ports) -> None:
                     type(exc).__name__, str(exc)[:160])
 
 
-def _here(project) -> str:
-    """The repository this project's jobs run in, as a sentence names it."""
-    forge, tracker = getattr(project, "forge", None), getattr(project, "tracker", None)
-    return (getattr(forge, "repo", "") or getattr(tracker, "repo", "")
-            or getattr(project, "name", "") or "")
-
-
 def _state(value: str) -> State | None:
     try:
         return State(value) if value else None
@@ -363,6 +364,19 @@ def _merged_or_staged(state: State | None, history: record.History) -> State | N
 #: The endings that leave a card in the backlog with its promise still open (D10).
 _STOPPED_THERE = frozenset({CardEvent.DISCARDED.value, CardEvent.SKIPPED.value,
                             CardEvent.STOPPED.value})
+
+
+def a_job_began(project, card: str) -> bool:
+    """Whether a job has begun on `card` since the card was last placed. THE BOARD SAYS IT LATER:
+    a card just picked up stands in the queue's column until its job writes its first mark. Raises
+    when the record cannot be read: not known is not "nothing has begun"."""
+    from beeverforge.contracts.refs import canonical_ref
+
+    rows = record.read(record.keyed_sink(), getattr(project, "name", "") or "",
+                       canonical_ref(card)).rows
+    last = next((r for r in reversed(rows)
+                 if r.event == CardEvent.PICKED_UP or r.event not in MOVES_NOTHING), None)
+    return last is not None and last.event == CardEvent.PICKED_UP
 
 
 def back_in_the_backlog(project, card: str) -> bool:

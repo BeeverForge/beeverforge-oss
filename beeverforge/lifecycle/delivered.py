@@ -52,7 +52,7 @@ def what_a_change_delivered(project, card: str) -> Delivered | None:
             log.info("BEEVERFORGE_DELIVERY_FILES_UNREAD [%s] %s — the forge did not say which "
                      "files its change touched, so no document is named", name, card)
             return None
-        folders = _docs_folders(project)
+        folders = _docs_folders(project, card)
         commit = str(forge.merge_commit_sha(pr=pr) or "")
         documents = {f.path: file_link_of(forge, path=f.path, commit=commit, pr=pr) for f in files
                      if f.how != REMOVED and prose_only([f.path], folders)}
@@ -64,15 +64,15 @@ def what_a_change_delivered(project, card: str) -> Delivered | None:
         return None
 
 
-def _docs_folders(project) -> tuple[str, ...]:
-    """The documentation folders the project's manifest declares, the platform's own when it cannot
-    be read here."""
+def _docs_folders(project, card: str) -> tuple[str, ...]:
+    """The documentation folders the manifest of `card`'s repository declares, the platform's own
+    when it cannot be read here."""
     from beeverforge.product.readiness import DOCS_FOLDERS, docs_folders
 
     try:
-        from beeverforge.loader import load_manifest
+        from beeverforge.runtime.card_repo import manifest_of
 
-        return docs_folders(load_manifest(project))
+        return docs_folders(manifest_of(project, card))
     except Exception as exc:  # noqa: BLE001 — the default folders are the rule every card is read by
         log.info("[%s] its documentation folders could not be read (%s); %s is used",
                  getattr(project, "name", "?"), str(exc)[:120], ", ".join(DOCS_FOLDERS))

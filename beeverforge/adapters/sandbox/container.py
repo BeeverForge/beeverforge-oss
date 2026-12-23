@@ -36,6 +36,7 @@ theoretical question into one somebody will genuinely ask.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -50,7 +51,7 @@ from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 
 from beeverforge import gitcredential, gitowner, gitpin
-from beeverforge.adapters.credential import foundry
+from beeverforge.adapters.credential import foundry, package_feeds
 from beeverforge.adapters.sandbox.base import (
     DaemonTimedOut,
     OutputBuffer,
@@ -154,12 +155,12 @@ def _host(cmd: list[str], timeout: int = _HOST_TIMEOUT,
 
 
 def _from_the_forge(cmd: list[str], remote_url: str | None) -> tuple[int, str]:
-    """Run a host git `cmd` that reaches `remote_url`. When the URL carries the platform's own
-    credential, every configured credential helper is cleared for it (#744); otherwise it runs as
-    every other host command does. `env` is passed only when there is one: a call with none keeps
-    `_host`'s two-argument shape, which the suite's `_host` doubles (`def host(cmd, timeout=120)`)
-    are written against."""
-    env = gitcredential.forge_env(remote_url)
+    """Run a host git `cmd` that reaches `remote_url`, or a person's `origin` where there is none,
+    handed its sign-in by its environment when the address carries one (#744); otherwise it runs
+    as every other host command does. `env` is passed only when there is one: a call with none
+    keeps `_host`'s two-argument shape, which the suite's `_host` doubles (`def host(cmd,
+    timeout=120)`) are written against."""
+    cmd, env = gitcredential.signed(cmd, theirs=remote_url is None)
     return _host(cmd) if env is None else _host(cmd, env=env)
 
 
@@ -359,7 +360,8 @@ def cut_off_from_the_metadata_endpoint(cname: str, *, address: str = METADATA_AD
     why = " ".join((out or "").split())[:200] or f"docker exited {rc}"
     return (f"the box {cname!r} could not be cut off from this machine's metadata endpoint "
             f"({address}), so it was not started — a project that names the Foundry token is "
-            f"handed a token for Foundry and nothing of this machine's identity, and the cut is "
+            f"handed a token for Foundry and nothing of this machine's identity (`box.feeds` is "
+            f"handed one for its package feeds, under the same rule), and the cut is "
             f"made by a short-lived {UTILITY_IMAGE} container that shares the box's network and "
             f"holds NET_ADMIN, so that image has to be pullable and allowed to add a route "
             f"({why})")
@@ -685,6 +687,10 @@ class ContainerSandbox(SandboxAdapter):
         #: #742): a reference resolved through the credential store for the one pull that needs
         #: it, and never passed into the box. None → the daemon pulls as it always did.
         pull_credential: PullCredential | None = None,
+        #: The identity that reads the project's private package feeds (registry `box.feeds`),
+        #: handed as a token to the commands the framework runs and to no other
+        #: (`package_feeds.handed_to`). None → no command is handed one.
+        feeds: package_feeds.PackageFeeds | None = None,
         #: What `setup:` alone is handed (registry `box.setup_identity_env`, #570): the variable
         #: and who mints the token. `setup_credential.lent` is the one door that asks for it.
         setup_credential: SetupCredential | None = None,
@@ -699,6 +705,9 @@ class ContainerSandbox(SandboxAdapter):
         # own, instead of writing the route into the host's or another container's
         if foundry.chosen(extra_env) and (shared := a_namespace_that_is_not_the_boxs_own(network)):
             raise ValueError(f"box.env names {foundry.AUTH_TOKEN_ENV}, so the box is cut off from "
+                             f"the machine's metadata endpoint, and {shared}")
+        if feeds is not None and (shared := a_namespace_that_is_not_the_boxs_own(network)):
+            raise ValueError(f"box.feeds names the machine's identity, so the box is cut off from "
                              f"the machine's metadata endpoint, and {shared}")
         # THE GATE KEY NEVER ENTERS A BOX (`gate_seal`): job code holding it could seal its own
         # production approval. Refused by name rather than dropped, so the list says what it does.
@@ -716,6 +725,10 @@ class ContainerSandbox(SandboxAdapter):
         self.extra_env = tuple(extra_env)
         self.guidelines = (guidelines or "").strip()
         self.pull_credential = pull_credential
+        self.feeds = feeds
+        #: Whether the command about to run is one of the framework's, set by `handed_to` alone.
+        self.hands_feeds = False
+        self._image_environment: dict[str, str] | None = None
         self.setup_credential, self.handed = setup_credential, None
         # concurrency = 1 for now, so a single-job handle on the instance is fine.
         self._container: str | None = None
@@ -739,6 +752,9 @@ class ContainerSandbox(SandboxAdapter):
         #: The directory `lend_read_only` was handed, mounted read-only at `PRODUCT_MOUNT` when the
         #: box starts; "" when nothing was lent. Per job, like the handles above.
         self.lent = ""
+        #: What every command of this box starts with: the job's clean environment, when its project
+        #: asks for one (`orchestrator/clean_environment.py`); "" is the image's own.
+        self.prologue = ""
 
     def guidelines_path(self, host_dir: Path) -> str | None:
         """Where the operator's guidelines are readable FROM INSIDE THIS BOX (#318).
@@ -995,16 +1011,8 @@ class ContainerSandbox(SandboxAdapter):
         # its tree removed, was measured). Reattaching is not an option
         # on a non-idempotent box (it may be mid-write on the same branch this attempt will use) —
         # remove it, out loud.
-        probe_rc, _ = _host(["docker", "inspect", "--format", "{{.Id}}", cname])
-        if probe_rc == 0:
-            logs.announce(log, f"BEEVERFORGE: removing the leftover box {cname!r} from an "
-                               f"interrupted attempt before starting fresh", logging.WARNING)
-            rm_rc, rm_out = remove_the_box(cname, sleep=self.sleep, at_start=True)
-            if rm_rc != 0:
-                # An unremovable corpse still refuses below with the daemon's own words — this
-                # only adds WHY to the trail instead of letting the collision masquerade as new.
-                logs.announce(log, f"BEEVERFORGE: could not remove the leftover box {cname!r} "
-                                   f"({rm_out.strip()[:200]})", logging.WARNING)
+        # An unremovable corpse still refuses below with the daemon's own words
+        self._remove_the_leftover(cname, "before starting fresh", at_start=True)
         run_cmd = [
             "docker", "run", "-d", "--name", cname,
             "--cpus", self.cpus, "--memory", self.memory,
@@ -1055,7 +1063,7 @@ class ContainerSandbox(SandboxAdapter):
         # A PROJECT THAT CHOSE THE MACHINE'S IDENTITY IS HANDED A TOKEN AND NOT THE IDENTITY
         # (#1236): the box is cut off from the metadata endpoint before anything runs in it, and
         # refused, with no box left behind, when it cannot be.
-        if foundry.chosen(self.extra_env):
+        if foundry.chosen(self.extra_env) or self.feeds is not None:
             if refusal := cut_off_from_the_metadata_endpoint(cname):
                 _host(["docker", "rm", "-f", cname])
                 shutil.rmtree(host_clone, ignore_errors=True)
@@ -1088,6 +1096,27 @@ class ContainerSandbox(SandboxAdapter):
     #: answers that make HOME the cause. Anything else (no git in the image, a box that stopped)
     #: is named for what it is: a confident wrong remedy is worse than none (ADR-0020).
     _HOME_WRITE_FAILURES = ("could not lock config file", "$HOME not set")
+
+    def remove_a_leftover(self, branch: str) -> bool:
+        """Whether the box of `branch`, left on the host by an attempt whose worker died, was there
+        and is gone. For a job that ends without another attempt: the next one removes it as it
+        starts (`prepare`), and a card that was skipped has no next one. Seen on a deployment: the
+        box of a skipped card, with the database it had started, ran on until somebody looked."""
+        return self._remove_the_leftover(_container_name(self.project, branch.replace("/", "-")),
+                                         "its card was skipped", at_start=False)
+
+    def _remove_the_leftover(self, cname: str, why: str, *, at_start: bool) -> bool:
+        probe_rc, _ = _host(["docker", "inspect", "--format", "{{.Id}}", cname])
+        if probe_rc != 0:
+            return False
+        logs.announce(log, f"BEEVERFORGE: removing the leftover box {cname!r} from an "
+                           f"interrupted attempt: {why}", logging.WARNING)
+        rm_rc, rm_out = remove_the_box(cname, sleep=self.sleep, at_start=at_start)
+        if rm_rc != 0:
+            # WHY goes to the trail instead of letting a later collision masquerade as new
+            logs.announce(log, f"BEEVERFORGE: could not remove the leftover box {cname!r} "
+                               f"({rm_out.strip()[:200]})", logging.WARNING)
+        return rm_rc == 0
 
     def _safe_directory_refusal(self, cname: str, rc: int, out: str) -> str:
         """The one sentence a failed `safe.directory` write refuses with, naming its real cause."""
@@ -1271,7 +1300,8 @@ class ContainerSandbox(SandboxAdapter):
         # burn n identical attempts on one dead credential (audit CRITICAL). Also covers a
         # pool-only deploy where no auth var existed yet at prepare() time.
         env_flags: list[str] = []
-        passing = self._passthrough()
+        fed = package_feeds.for_a_command(self, workspace)
+        passing = {**fed, **self._passthrough()}  # a value the operator supplied is theirs
         for var in passing:
             env_flags += ["-e", var]
         # A PASS NEVER OUTLIVES THE TOKEN IT CARRIES (#1236): the harness reads it once, at start.
@@ -1289,7 +1319,8 @@ class ContainerSandbox(SandboxAdapter):
             stop.inside = self._the_job_is_over
         # THE ONE CREDENTIAL `setup:` IS HANDED (#570) goes in by standard input, to this exec alone
         handed: Handed | None = self.handed
-        shell = handed.argv(command) if handed else [command]
+        whole = self.prologue + command
+        shell = handed.argv(whole) if handed else [whole]
         proc = subprocess.Popen(
                 # `sh -c`, NEVER `sh -lc`. A login shell sources the CLIENT IMAGE's /etc/profile
                 # and /etc/profile.d/* before the command — arbitrary third-party code running
@@ -1318,6 +1349,7 @@ class ContainerSandbox(SandboxAdapter):
                 handed.send(proc)
             return foundry.said_at_the_wall(run_and_stream(
                 proc, command=command, timeout=timeout, buffer=self._output, on_output=on_output,
+                mask=package_feeds.withholding(fed),
                 clean=handed.withhold if handed else None,
                 end=(lambda: self._end(started)) if started is not None else None,
             ), bound)
@@ -1494,6 +1526,22 @@ class ContainerSandbox(SandboxAdapter):
             yield git_dir
         finally:
             self._thaw(how)
+
+    def image_environment(self) -> dict[str, str]:
+        """The variables the image itself sets (`ENV`): what a `%NAME%` in the repository's package
+        configuration reads inside this box. Asked once; {} when the image cannot be read."""
+        if self._image_environment is None:
+            rc, out = self._docker("image", "inspect", "--format", "{{json .Config.Env}}",
+                                   self.image)
+            try:
+                held = json.loads(out) if rc == 0 else None
+            except ValueError:
+                held = None
+            if not isinstance(held, list):
+                return {}
+            self._image_environment = dict(
+                str(entry).partition("=")[::2] for entry in held if "=" in str(entry))
+        return self._image_environment
 
     def _docker(self, *args: str) -> tuple[int, str]:
         try:

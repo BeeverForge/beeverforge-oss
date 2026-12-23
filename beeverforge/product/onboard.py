@@ -30,6 +30,7 @@ one folder. Absence of OUR convention is not absence of A convention.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -108,14 +109,17 @@ def foreign_documents(docs_root: Path, requirements_dir: str) -> list[str]:
 
 
 def plan(project, docs_root: Path, *, sources: list[str] | None = None,
-         preview: dict | None = None) -> OnboardPlan:
+         preview: dict | None = None, names_it: Iterable[str] = ()) -> OnboardPlan:
     """What it would take for this product's context repo to satisfy the module's own gate.
 
     Reads a CLONE — never the live repo — so the caller decides whether anything is pushed.
 
     `preview` is a drafted `preview:` block for the whole product (#265, §4.1(d)). It is ADDED
     only when the file declares none — the merge rule this module keeps for everything else: a
-    block a person already wrote is theirs, and a draft never replaces it."""
+    block a person already wrote is theirs, and a draft never replaces it.
+
+    `names_it` are the sources whose proposed manifest carries `docs_repo` already: nothing is left
+    for a person to add there."""
     cfg = getattr(project, "product", None)
     docs_repo = (getattr(cfg, "docs_repo", "") or "").strip()
     if not docs_repo:
@@ -172,7 +176,7 @@ def plan(project, docs_root: Path, *, sources: list[str] | None = None,
     todo = [
         f"{src}: add `docs_repo: {docs_repo}` to its `{namespace.MANIFEST}` — without it the "
         f"module still runs, but anyone cloning that repo has no way to find its requirements"
-        for src in wanted_sources
+        for src in wanted_sources if src not in set(names_it)
     ]
     return OnboardPlan(
         docs_repo=docs_repo, requirements_dir=requirements_dir,
@@ -331,31 +335,33 @@ def seed_context_repository(project, docs: str, *, sources: list[str]) -> tuple[
     where = forge.clone_url(docs)
     # AS THE REPOSITORY'S OWNER where it is a person's (#893); a refusal is said, not "no commit"
     try:
-        has_a_commit = gitowner.run_git(where, ["rev-parse", "--verify", "main"], timeout=60)
+        has_a_commit = gitowner.run_git(gitcredential.plain(where),
+                                        ["rev-parse", "--verify", "main"], timeout=60)
     except gitowner.Refused as exc:
         raise ValueError(f"the context repository {docs} could not be read: {exc}") from exc
     if has_a_commit.returncode == 0:
         return created, ""
     name = getattr(project, "name", "")
     listed = "".join(f"\n  - {s}" for s in sources) or " []"
-    # `where` CARRIES THE FORGE'S CREDENTIAL when it is a URL, and the clone writes it down as
-    # `origin`: the clone and the push to `origin` ask no credential helper (#744)
-    env = gitcredential.forge_env(where)
+    # GIT IS HANDED ITS SIGN-IN BY ITS ENVIRONMENT, for the clone and for the push to the `origin`
+    # it leaves: both reach `where`, and neither asks a credential helper (#744)
     with tempfile.TemporaryDirectory() as tmp:
         def git(*args: str, cwd: str = tmp) -> None:
             try:
                 with gitowner.serving(args, where) as served:
-                    subprocess.run(["git", "-C", cwd, *served], capture_output=True, text=True,
-                                   check=True, timeout=60, env=env)
+                    command, env = gitcredential.signed(["git", "-C", cwd, *served], forge=where)
+                    subprocess.run(command, capture_output=True, text=True, check=True,
+                                   timeout=60, env=env)
             except gitowner.Refused as exc:
                 raise ValueError(f"the context repository {docs} could not be written: "
                                  f"{exc}") from exc
 
         try:
             with gitowner.upload_pack(where) as served:
-                subprocess.run(gitpin.argv(["clone", "--no-local", "-q", *served, "--", where,
-                                            tmp]),
-                               capture_output=True, text=True, check=True, timeout=60, env=env)
+                command, env = gitcredential.signed(gitpin.argv(
+                    ["clone", "--no-local", "-q", *served, "--", where, tmp]))
+                subprocess.run(command, capture_output=True, text=True, check=True, timeout=60,
+                               env=env)
         except gitowner.Refused as exc:
             raise ValueError(f"the context repository {docs} could not be read: {exc}") from exc
         seed = Path(tmp) / namespace.DIR / "product.yaml"
