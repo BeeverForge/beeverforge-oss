@@ -30,7 +30,7 @@ def signals(monkeypatch, tmp_path):
 
     monkeypatch.setenv("BEEVERFORGE_BOARD_DB", str(tmp_path / "board.db"))
     monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path / "logs"))
-    monkeypatch.setenv("BEEVERFORGE_PROD_APPROVERS", f"{ANA},{BRUNO}")
+    monkeypatch.setenv("BEEVERFORGE_PROD_APPROVERS", f"{ANA},{BRUNO},@ana")
     monkeypatch.setenv("BEEVERFORGE_APPROVAL_STEP_UP_SECONDS", "0")
     monkeypatch.delenv(FOUR_EYES_ENV, raising=False)
     project = Project(name="demo", repo_path=str(tmp_path / "demo-repo"),
@@ -280,4 +280,45 @@ async def test_the_no_record_refusal_names_only_a_remedy_that_works(signals, mon
     assert ana.data["reason"] == bruno.data["reason"] == "requester_unknown", (ana, bruno)
     assert "another person must approve" not in bruno.message, bruno.message
     assert f"{FOUR_EYES_ENV} off" in bruno.message, bruno.message
+    assert sent == []
+
+
+@pytest.mark.parametrize("requester,via", [
+    ("guest:slack:0123456789ab", "slack"), ("ana", "cli"), ("techlead", "techlead"),
+    ("system", "internal")])
+async def test_a_requester_no_signed_in_person_could_be_is_unknown_and_never_somebody_else(
+        signals, monkeypatch, requester, via):
+    from beeverforge import requester_record
+
+    project, sent = signals
+    assert requester_record.record_opened(project, "7", requester=requester, via=via)
+    _on(monkeypatch)
+
+    out = await _approve(_person(ANA))
+
+    assert out.code == actions.DENIED and out.data["reason"] == "requester_unknown", out
+    assert sent == []
+
+
+async def test_a_card_opened_from_the_command_line_keeps_the_door_it_came_through(
+        signals, monkeypatch):
+    from beeverforge import requester_record
+
+    project, _sent = signals
+    made = await actions.perform("card_create", project="demo", title="From the shell",
+                                 by=Actor(id="ana", display="ana", via="cli", admin=True))
+
+    assert made.ok, made
+    found = requester_record.read(project, made.data["issue"])
+    assert (found.requester, found.via, found.comparable) == ("ana", "cli", False), found
+
+
+async def test_an_id_written_with_a_mention_is_still_the_requesters(signals, monkeypatch):
+    project, sent = signals
+    _record(project, "7", "@ana")
+    _on(monkeypatch)
+
+    out = await _approve(_person("@ana"))
+
+    assert out.code == actions.DENIED and out.data["reason"] == "four_eyes", out
     assert sent == []

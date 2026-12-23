@@ -2329,15 +2329,16 @@ def _four_eyes_refused(project, issue: str, by: Actor) -> Outcome | None:
             f"four eyes are required on production, and the requester record of #{ref} could not "
             f"be read just now, so this approval cannot be checked — nothing was released.",
             reason=REQUESTER_UNKNOWN)
-    if record is None or not record.requester:
+    if record is None or not record.comparable:
         return refused(
             DENIED,
             f"four eyes are required on production, and #{ref} has no recorded requester the "
-            f"platform can compare (it was opened by hand, or before the record existed) — nothing "
-            f"was released. Another approver would be refused too: only whoever operates this "
+            f"platform can compare (it was opened by hand, before the record existed, or by "
+            f"somebody who was not signed in) — nothing was released. Another approver would be refused too: only whoever operates this "
             f"deployment can release it, by setting {FOUR_EYES_ENV} off (tell the operator).",
             reason=REQUESTER_UNKNOWN)
-    if record.requester == subject.id:
+    # BOTH SIDES READ BY THE SAME RULE: the record keeps the id with a mention's marks taken off
+    if record.requester in (subject.id, requester_record.identity(subject.id)):
         log.warning("BEEVERFORGE_FOUR_EYES_REFUSED project=%s card=%s requester=%s approver=%s",
                     getattr(project, "name", "?"), ref, record.requester, subject.id)
         return refused(
@@ -9734,7 +9735,7 @@ async def _card_create(*, project: str, title: str, by: Actor, body: str = "",
     from beeverforge import requester_record
 
     requester_record.record_opened(proj, ref, requester=by.id,
-                                   conversation=getattr(by, "conversation", ""))
+                                   conversation=getattr(by, "conversation", ""), via=by.via)
     # THROUGH THE CARD'S DOOR (ADR-0055, #414): `filed`, placed in the column it is filed in —
     # named, where a hosted board otherwise holds a new item with no status of its own — and the
     # role's snapshot forgotten. Opened is opened: what of the filing did not land is said after

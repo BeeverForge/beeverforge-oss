@@ -3617,7 +3617,7 @@ def _keep_the_requester(project, parent_ref: str, child_ref: str) -> None:
         return
     if asked is not None:
         requester_record.record_opened(project, child_ref, requester=asked.requester,
-                                       conversation=asked.conversation)
+                                       conversation=asked.conversation, via=asked.via)
 
 
 def _split_generation(title: str, raw: str) -> int:

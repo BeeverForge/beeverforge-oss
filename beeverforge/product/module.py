@@ -5628,7 +5628,7 @@ class ProductModule:
 
         requester_record.record_opened(getattr(self, "project", None), ref,
                                        requester=requester or reported_by,
-                                       conversation=conversation)
+                                       conversation=conversation, via=getattr(self, "_via", ""))
         # THE TRACKER'S OWN REF, NEVER A NUMBER ONLY SOME TRACKERS MINT (#479): read as one, a
         # Jira key was 0 and the card was never placed — nor was that said, the warning below
         # sat inside the skipped block. The board port takes the provider's ref (C-05).
@@ -5741,7 +5741,7 @@ class ProductModule:
 
         requester_record.record_opened(getattr(self, "project", None), ref,
                                        requester=requester or reported_by,
-                                       conversation=conversation)
+                                       conversation=conversation, via=getattr(self, "_via", ""))
 
         # KEYED ON THE TRACKER'S OWN REF, the placement and the follow-up alike (#479) — see
         # `file_ticket`: a Jira key was 0, so a reported defect was neither placed nor followed
@@ -6817,10 +6817,11 @@ class ProductModule:
         ref = written.ref
         from beeverforge import requester_record
 
-        who = (requester_identity(getattr(requirement, "asked_by", "") or "")
-               or filing.requester or filing.by)
-        requester_record.record_opened(getattr(self, "project", None), ref, requester=who,
-                                       conversation=filing.conversation)
+        asked = requester_identity(getattr(requirement, "asked_by", "") or "")
+        requester_record.record_opened(getattr(self, "project", None), ref,
+                                       requester=asked or filing.requester or filing.by,
+                                       conversation=filing.conversation,
+                                       via="" if asked else getattr(self, "_via", ""))
         # THE CRITERIA A PERSON VERIFIES, said on the result so the conversation can ask the
         # requester once (S3, readiness's `manual-verify`): never a card started without it
         from beeverforge.product.readiness import manual_criteria

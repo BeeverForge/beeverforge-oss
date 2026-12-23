@@ -1181,7 +1181,8 @@ def file_cards(project, module, drafts: list, requirement, *, by: str, requester
                     from beeverforge import requester_record
 
                     requester_record.record_opened(module.project, made.ref, requester=requester,
-                                                   conversation=conversation)
+                                                   conversation=conversation,
+                                                   via=getattr(module, "_via", ""))
         except Exception as exc:  # noqa: BLE001 — what was filed stays, and it is said which
             log.warning("BEEVERFORGE_ROLE_CARD_NOT_FILED project=%s card=%s: %s: %s",
                         getattr(project, "name", "?"), draft.title[:60],
