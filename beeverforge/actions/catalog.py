@@ -61,6 +61,7 @@ from beeverforge.actions.base import (
 from beeverforge.actions.base import step as _step
 from beeverforge.adapters.abilities import BOARD, TRACKER
 from beeverforge.product import card_text
+from beeverforge.util.joined import Joined
 
 if TYPE_CHECKING:
     from beeverforge.adapters.board.base import BoardAdapter
@@ -8770,6 +8771,10 @@ async def _live_world(proj, by: Actor, *, language: str = ""):
     return _LiveWorld(proj, tracker, board, by, language=language)
 
 
+#: The product area's boards being read now (`util/joined.py`).
+_BOARDS: Joined[dict] = Joined()
+
+
 async def _product_board_columns(*, project: str, by: Actor, show_all: object = False,
                                  done_offset: object = 0) -> Outcome:
     """The board for the product area — Backlog (with the readiness verdict), To do (in queue order,
@@ -8796,7 +8801,9 @@ async def _product_board_columns(*, project: str, by: Actor, show_all: object = 
     except ValueError:
         return refused(INVALID, f"{done_offset!r} is not a number of delivered cards to skip.")
     everything = _said_yes(show_all)
+    # ONE READ FOR THOSE WHO ASK TOGETHER: it is the project's board, the same for every person
     board = await asyncio.to_thread(
+        _BOARDS.read, (proj.name, offset, everything),
         lambda: board_view.product_board(
             proj, jobs=jobs, language=str(getattr(proj, "language", "") or "en"),
             sessions=action_sessions.open_by_card(proj), done_offset=offset,

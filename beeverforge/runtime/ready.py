@@ -472,6 +472,35 @@ def rests(project_name: str, ref: str) -> bool:
     return why.startswith(UNWRITTEN) and time.time() < until
 
 
+#: A CARD THE DOOR TURNED AWAY HOLDS NO CARD BEHIND IT. The lane keeps the first cards of the queue,
+#: so one that stays in it unready was asked again at every poll, first each time, and the ready
+#: ones behind it were never looked at (seen: one card, an hour and a half, 59 behind it). For this
+#: long it is asked after the others; then at its own place again, in case what it lacked is there.
+TURNED_AWAY_S = 1800
+_TURNED_AWAY: BoundedDict[tuple[str, str], float] = BoundedDict(4096)
+
+
+def the_door_answered(project_name: str, ref: str, ok: bool) -> None:
+    """Keep that the pickup's door turned `ref` away just now, or forget that it did."""
+    key = (project_name, _canonical(ref))
+    if ok:
+        _TURNED_AWAY.pop(key, None)
+    else:
+        _TURNED_AWAY[key] = time.time()
+
+
+def the_turned_away_last(project_name: str, refs: list[str]) -> list[str]:
+    """`refs` with those turned away lately behind the others, the longest ago first, so that two of
+    them take turns. The order is kept among the rest."""
+    now = time.time()
+
+    def when(ref: str) -> float:
+        at = _TURNED_AWAY.get((project_name, _canonical(ref)), 0.0)
+        return at if now - at < TURNED_AWAY_S else 0.0
+
+    return sorted(refs, key=when)
+
+
 def before_the_lane(project, ref: str, *, by: str = "the workflow") -> Ready:
     """THE DOOR: whether `ref` may take its project's lane now — asked by every start door before a
     job exists. It runs the pre-flight (`activities._do_preflight`: the recorded verdict, else the
