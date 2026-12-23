@@ -319,6 +319,7 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `actions/catalog.py::_THREAD_BUDGET` | `2400` | the conversation beside a Tech Lead question | older turns are left out | `silent` | — |
 | `actions/catalog.py::SESSION_SCAN` | `5000` | rows read to list a person's conversations | older conversations are not listed | `silent` | — |
 | `actions/catalog.py::_ASK_COPY_LIMIT` | `256 * 1024 * 1024` | the copy made for a question to a context | it is refused | `refused` | — |
+| `actions/catalog.py::_REFUSAL_WHY_CHARS` | `400` | the reason an image was refused, quoted in the refusal sentence | its end is cut | `silent` | — |
 | `actions/floor_intents.py::_DOUBT_CHARS` | `220` | a message read as an order without a model | a longer one goes to the model | `silent` | — |
 | `api/app.py::_LABEL_MAX` | `80` | an actor's label in the audit line | its end is cut | `silent` | — |
 | `api/app.py::_RUNNING_PAGE` | `200` | running jobs one read holds | the answer says it is not complete | `said` | — |
