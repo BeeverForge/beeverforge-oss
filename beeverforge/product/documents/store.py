@@ -49,6 +49,18 @@ DIRNAME = "documents"
 RECORDS = "records"
 INDEX = "index.json"
 
+#: The `path` prefix of a document read from a server speaking MCP (#274).
+MCP_PREFIX = ".mcp/"
+
+
+def of_another_source(path: str) -> bool:
+    """Whether `path` names a document no file of the context repository can be: a source beside
+    the files keeps its own under `.<kind>/`, a HIDDEN folder, which the file pass never reads
+    (`ingest.documents_in`, `ingest.admitted`) and never prunes. A repository's own `mcp/` folder
+    cannot collide with it."""
+    return path.startswith(".")
+
+
 #: How long a pass waits for the index's lock — a merge and a write, never a model call.
 INDEX_WAIT_SECONDS = 30.0
 

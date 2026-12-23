@@ -59,12 +59,17 @@ def test_a_forwarded_job_and_card_row_carry_no_title_or_free_text(tmp_path, monk
     _a_job_row(sink)
     _a_card_record_row(sink)
     sink.record(MetricRecord(project="acme", ticket="8", ts=TS, kind="agent_run",
-                             role="executor", title=SECRET_TITLE))
+                             role="executor", num_turns=4, title=SECRET_TITLE,
+                             extra={"note": SECRET_WHY}))
+    sink.record(MetricRecord(project="acme", ticket="room", ts=TS, kind="message",
+                             extra={"text": SECRET_WHY}))
 
     sent = forwarding.forward_rows(sink.scan())
 
     typed = {row["kind"]: row for row in sent}
-    assert set(typed) == {"job", "card_transition"}, sent
+    assert set(typed) == {"job", "agent_run", "card_transition"}, sent
+    assert typed["agent_run"] == {"project": "acme", "ticket": "8", "ts": TS, "kind": "agent_run",
+                                  "role": "executor", "model": "", "harness": "", "num_turns": 4}
     assert set(typed["job"]) == JOB_ALLOWLIST - {"ending"}, "an attempt is no ending"
     assert set(typed["card_transition"]) == CARD_RECORD_ALLOWLIST
     text = json.dumps(sent)

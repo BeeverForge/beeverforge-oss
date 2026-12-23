@@ -54,6 +54,8 @@ FALLBACK = "fictitious-fallback-5c0d"
 BOX_NAME = "ACME_SCANNER_TOKEN"
 #: A project's own reference, a bare name: a deployment credential by that name.
 PROJECT_NAME = "ACME_PROJECT_TOKEN"
+#: A deployment credential an OTel header entry names, bare, as a header reference may.
+OTEL_NAME = "ACME_OTEL_HEADER_TOKEN"
 
 
 @pytest.fixture(autouse=True)
@@ -693,6 +695,48 @@ def _knowledge_names() -> tuple[str, ...]:
     return (PROJECT_NAME,)
 
 
+def _trigger_names() -> tuple[str, ...]:
+    from beeverforge.adapters.trigger.http import TOKEN_VARIABLE
+
+    return (TOKEN_VARIABLE,)
+
+
+def _http_trigger(b: Bench, name: str) -> None:
+    """The `http` trigger's credential: refused, every caller is refused and the variable of the
+    same name is never taken in its place."""
+    from beeverforge.adapters.trigger.http import HttpTrigger
+
+    b.monkeypatch.setenv(name, FALLBACK)
+    trigger = HttpTrigger.from_environment()
+    assert trigger.authorised(FALLBACK) is False
+    assert FALLBACK not in repr(trigger)
+
+
+def _otel_headers(b: Bench, name: str) -> None:
+    """An OTel header's credential: refused, nothing is sent and the variable of the same name is
+    never sent in its place."""
+    from beeverforge.observability import otel
+
+    b.monkeypatch.setenv("BEEVERFORGE_OTEL_HEADERS", f"authorization={name}")
+    b.monkeypatch.setenv(name, FALLBACK)
+    with pytest.raises(otel.OtelExportError, match="refused") as refused:
+        otel._header_values(otel._header_references())
+    assert name in str(refused.value) and FALLBACK not in str(refused.value)
+
+
+def _mcp_source(b: Bench, name: str) -> None:
+    """The MCP source's credential: refused, the client asks nothing and the variable of the same
+    name is never sent in its place."""
+    from beeverforge.product.documents import mcp
+
+    b.monkeypatch.setenv(name, FALLBACK)
+    client = mcp._Client(endpoint="http://127.0.0.1:4318/mcp", scopes=("wiki://finance",),
+                         token_env=name)
+    with pytest.raises(mcp.McpSourceError, match="refused") as refused:
+        client._headers()
+    assert name in str(refused.value) and FALLBACK not in str(refused.value)
+
+
 def _engine(b: Bench, name: str) -> None:
     from beeverforge.runtime.temporal import connection
 
@@ -1269,6 +1313,12 @@ CONSUMERS = {
                                         lambda: __import__("beeverforge.certify.controls",
                                                            fromlist=["x"])._PANEL_TOKENS,
                                         _certify_panel),
+    "the HTTP trigger's credential": Consumer("beeverforge/adapters/trigger/http.py",
+                                              _trigger_names, _http_trigger),
+    "the OTel export's header credentials": Consumer("beeverforge/observability/otel.py",
+                                                     lambda: (OTEL_NAME,), _otel_headers),
+    "the MCP source's credential": Consumer("beeverforge/product/documents/mcp.py",
+                                            lambda: (PROJECT_NAME,), _mcp_source),
 }
 
 

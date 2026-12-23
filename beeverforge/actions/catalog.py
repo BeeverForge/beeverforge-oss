@@ -4830,7 +4830,7 @@ async def _product_ingest(*, project: str, by: Actor, path: str = "") -> Outcome
     summary or an image, which is not a thing a reader of the product may start."""
     import asyncio
 
-    from beeverforge.product.documents.ingest import ingest
+    from beeverforge.product.documents.sources import ingest_sources
 
     module, proj, bad = _product_module(project, by=by)
     if bad:
@@ -4845,7 +4845,7 @@ async def _product_ingest(*, project: str, by: Actor, path: str = "") -> Outcome
     # panel's for a panel actor; one with none (the CLI) is heard in the room — for a client's
     # document only (`ingest._told_where`)
     report = await asyncio.to_thread(
-        ingest, proj, root=Path(ctx.docs_path), commit=ctx.docs_commit,
+        ingest_sources, proj, root=Path(ctx.docs_path), commit=ctx.docs_commit,
         paths=wanted or None, terms=[fact.term for fact in ctx.domain.live()],
         conversation=str(getattr(by, "conversation", "") or ""),
         budget_seconds=PRODUCT_INGEST_SECONDS)

@@ -149,7 +149,7 @@ def documents_and_index(project, *, by: str, budget_seconds: float,
 
 
 def _run(project, done: Refreshed, *, budget_seconds: float, boards: bool) -> None:
-    from beeverforge.product.documents.ingest import ingest
+    from beeverforge.product.documents.sources import ingest_sources
     from beeverforge.product.module import ProductModule
 
     name = str(getattr(project, "name", "") or "")
@@ -162,8 +162,8 @@ def _run(project, done: Refreshed, *, budget_seconds: float, boards: bool) -> No
                                  "was read — the index keeps what it had")
             return
         terms = [fact.term for fact in ctx.domain.live()]
-        report = ingest(project, root=Path(ctx.docs_path), commit=ctx.docs_commit, terms=terms,
-                        budget_seconds=budget_seconds)
+        report = ingest_sources(project, root=Path(ctx.docs_path), commit=ctx.docs_commit,
+                                terms=terms, budget_seconds=budget_seconds)
     except Exception:  # noqa: BLE001 — a pass that failed is read again at the next one
         log.warning("the documents of %s could not be ingested", name, exc_info=True)
         done.outcome = FAILED
@@ -175,6 +175,7 @@ def _run(project, done: Refreshed, *, budget_seconds: float, boards: bool) -> No
     if report.left:
         done.degraded.append(f"{report.left} document(s) were not reached inside the pass's time "
                              f"budget — the next pass reads them")
+    done.degraded += report.failed_sources
     if report.busy:
         done.degraded.append(f"{len(report.busy)} document(s) were being read by another pass")
     # THE CORPUS ONLY WHEN IT WAS READ, as a turn hands it: an unavailable context carries an EMPTY

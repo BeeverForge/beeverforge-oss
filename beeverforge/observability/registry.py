@@ -75,6 +75,15 @@ def _tee_event(**kw):
     return TeeEventSink(_file_event(**kw), _stdout_event(**kw))
 
 
+def _otel_event(**kw):
+    """What `tee` keeps, and a copy of each event to the OpenTelemetry collector (#271): the
+    journal is what the panel and a retry read, so exporting it never replaces it."""
+    from beeverforge.observability.events import TeeEventSink
+    from beeverforge.observability.otel import OtelEventSink
+
+    return TeeEventSink(_tee_event(**kw), OtelEventSink.from_environment())
+
+
 #: kind → builder. A new sink joins as one row plus its module; nothing else changes.
 EVENT_SINKS: dict[str, Callable[..., object]] = {
     "null": _null_event,
@@ -82,6 +91,7 @@ EVENT_SINKS: dict[str, Callable[..., object]] = {
     "stdout": _stdout_event,
     "tee": _tee_event,
     "memory": _memory_event,
+    "otel": _otel_event,
 }
 
 
@@ -103,6 +113,13 @@ def _memory_metrics(**_kw):
     return InMemoryMetricsSink()
 
 
+def _otel_metrics(**kw):
+    """What `sqlite` keeps, and a copy of each forwarded row to the collector (#271)."""
+    from beeverforge.observability.otel import OtelMetricsSink
+
+    return OtelMetricsSink.from_environment(kw["path"])
+
+
 #: The built-in rows. THE VENDOR ROW IS NOT HERE ANY MORE: `dynamodb` registers through the
 #: `beeverforge.adapters` entry-point group (`metrics.dynamodb`, declared by the
 #: `beeverforge-aws` package — `addons/beeverforge-aws/pyproject.toml` in the private tree),
@@ -114,6 +131,7 @@ METRICS_SINKS: dict[str, Callable[..., object]] = {
     "null": _null_metrics,
     "sqlite": _sqlite_metrics,
     "memory": _memory_metrics,
+    "otel": _otel_metrics,
 }
 
 #: What each SHIPPED metrics sink is addressed by — and none of them is a table. A reader's or a
@@ -127,6 +145,7 @@ TABLELESS_METRICS_SINKS: dict[str, str] = {
     "null": "nothing — it declares no store at all",
     "sqlite": "a file, BEEVERFORGE_METRICS_DB",
     "memory": "this process's memory",
+    "otel": "a file, BEEVERFORGE_METRICS_DB, with a copy to BEEVERFORGE_OTEL_ENDPOINT",
 }
 
 #: The entry-point axis names: `event.<kind>` and `metrics.<kind>`.

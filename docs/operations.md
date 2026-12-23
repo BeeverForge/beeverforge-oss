@@ -144,6 +144,32 @@ the agent's tool uses (e.g. `Edit: app/health.py`, `Bash: pytest`) are journaled
 answer from structured data instead of scraping logs. Sinks are pluggable —
 file/in-memory now, Postgres later — behind one `EventSink` Protocol.
 
+### Exporting telemetry to OpenTelemetry
+
+`BEEVERFORGE_METRICS_SINK=otel` keeps the SQLite store (`BEEVERFORGE_METRICS_DB`) exactly as
+`sqlite` does and sends a copy of its rows; `BEEVERFORGE_EVENT_SINK=otel` keeps the journal and the
+live feed exactly as `tee` does and sends a copy of its events. Nothing set, nothing is sent.
+`BEEVERFORGE_OTEL_ENDPOINT` is the collector's base URL (`https`, or `http` to loopback) and
+`BEEVERFORGE_OTEL_HEADERS` comma-separated `Header=credential-reference` pairs, each secret read
+through the credential store at every send and never logged.
+
+**What leaves is numbers and codes, never a text.** Over OTLP/HTTP JSON:
+
+- `/v1/metrics`: the `job`, `agent_run` and `card_transition` rows, each as a
+  `beeverforge.records` gauge of 1 and one `beeverforge.<field>` gauge per number the row holds,
+  with the row's codes as attributes. The fields are the allowlists of
+  [forwarded rows](reference/metrics.md#forwarded-rows): no title, no pull request address, no
+  reason, no name. No other kind of row is sent, so no conversation is.
+- `/v1/logs`: one log record per event with its time, job, card and kind (`error` and `warning` as
+  ERROR and WARN) and, for a `state` event, the state. An event's message and data stay in the
+  journal.
+
+Sending never holds a job: payloads wait in a queue of 2,000 and one thread posts them, each for
+at most five seconds. What a collector that is slow, down or refusing did not take is dropped and
+said in the log at most once a minute, naming the collector and why (`BEEVERFORGE_OTEL_NOT_SENT`);
+the store and the journal keep it. A copy may arrive twice, when a step is run again. Redirects are
+not followed.
+
 Speed note: the first run is slow (cold caches — `pip install` / `npm ci` + the
 full suite). A **persistent dependency cache** is available and off unless you ask for it: set
 `box.cache_volume` in the project's registry entry and the container box mounts that Docker
