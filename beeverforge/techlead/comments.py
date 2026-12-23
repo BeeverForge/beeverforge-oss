@@ -1555,6 +1555,22 @@ def _post(project, tracker, card: str, text: str) -> None:
     deferring_tracker(project, tracker).comment(card, text)
 
 
+def _queued_marks(project, tracker) -> set[tuple[str, str]]:
+    """The (mark, comment) pairs of the Tech Lead's replies still QUEUED for this project: a post
+    the forge refused for its rate limit is not on the card until it is applied, so the card's
+    thread cannot tell a caller that it was posted."""
+    from beeverforge.factory import deferring_tracker
+
+    pairs: set[tuple[str, str]] = set()
+    for entry in deferring_tracker(project, tracker).pending:
+        if entry.get("kind") != "comment":
+            continue
+        body = str((entry.get("payload") or {}).get("body", "") or "")
+        if is_a_reply(body):
+            pairs.update(_MARKED.findall(body))
+    return pairs
+
+
 def delayed(ahead: int) -> bool:
     """Whether a comment with `ahead` answers before it is DELAYED, and so told how many: its
     answer will not start in the next round, the `PER_MINUTE` turns of one minute. Below that it
@@ -1610,8 +1626,12 @@ def _let_go_of_telling(key: str) -> None:
 
 
 def _acknowledge_claimed(project, tracker, card: str, ident: str, name: str) -> bool:
-    """`acknowledge`, with the claim held: the thread is read now, so a mark another process
-    posted a moment ago is seen."""
+    """`acknowledge`, with the claim held: the queue is read first, then the thread, so a mark
+    another process posted a moment ago is seen. A post leaves the queue only once it is on the
+    card, so a post that is no longer queued is in the thread by the time the thread is read."""
+    queued = _queued_marks(project, tracker)
+    if any((kind, ident) in queued for kind in (_READ, _ANSWERED)):
+        return False
     pending, thread = _find(tracker, card, ident)
     if pending is None or ident in _marked(thread, _READ) | _marked(thread, _ANSWERED):
         return False
