@@ -5831,6 +5831,11 @@ class JobWorkflow:
                                 params, result,
                                 "merge.waits.approved" if self._merged_by else "merge.waits",
                                 who=self._merged_by)]
+                    # A PERSON WHOSE MERGE IT IS READS WHAT HOLDS IT, as the card and the Tech Lead
+                    # do: the note named a failing advisory check and nothing else
+                    if not auto and (held := holds.said(
+                            (self.verdict() or {}).get("held_by"), params.language)):
+                        said.append(held)
                     if expired := await self._an_expired_build_is_run_again(
                             params, result, pr_url, asked):
                         said.append(expired)
