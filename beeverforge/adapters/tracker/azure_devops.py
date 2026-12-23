@@ -123,7 +123,7 @@ COMMENTS_API_VERSION = "7.1-preview.4"
 #: The fields one board row is built from. Named explicitly so the batch read does not drag every
 #: process field (and every custom one a client added) across the wire for three hundred cards.
 _LIST_FIELDS = ("System.Id,System.Title,System.Description,System.State,System.WorkItemType,"
-                "System.Tags,System.AssignedTo,System.ChangedDate")
+                "System.Tags,System.AssignedTo,System.ChangedDate,System.Parent")
 
 #: The fields one work item's HISTORY is built from (#934) — what a `WorkItem` carries, no text.
 _HISTORY_FIELDS = ("System.Id,System.WorkItemType,System.State,System.Tags,System.Parent,"
@@ -826,6 +826,15 @@ class AzureBoardsTracker:
         """
         out: list[TicketSummary] = []
         key = ""
+        spelled: dict[str, str] = {}
+
+        def _found() -> list[TicketSummary]:
+            # A PARENT IS SPELLED AS THE BOARD FILES IT (#510): the vendor names it by its number,
+            # and a card of another repository of the product is filed under both
+            for card in out:
+                card.parent = spelled.get(card.parent, card.parent)
+            return out
+
         for start in range(0, len(ids), _BATCH_LIMIT):
             chunk = ids[start:start + _BATCH_LIMIT]
             rows = self.ado.values("wit/workitems", params={
@@ -842,13 +851,14 @@ class AzureBoardsTracker:
                                 number)
                     continue
                 card = self._summary(row)
+                spelled[number] = card.ref
                 key = _older_than(card.updated_at, number) if card.updated_at else ""
                 if wanted != "all" and (card.state == "closed") is not (wanted == "closed"):
                     continue
                 out.append(card)
                 if 0 < limit <= len(out):
-                    return out, key
-        return out, key
+                    return _found(), key
+        return _found(), key
 
     def _list_fields(self) -> str:
         """`_LIST_FIELDS`, with the area path when the product has several repositories."""
@@ -885,6 +895,7 @@ class AzureBoardsTracker:
             labels=[t.lower() for t in split_tags(fields.get("System.Tags"))],
             assignees=[who] if (who := _identity(fields.get("System.AssignedTo"))) else [],
             updated_at=str(fields.get("System.ChangedDate") or ""),
+            parent=str(fields.get("System.Parent") or ""),
         )
 
     def _closed_reason(self, type_name: str, state_name: str) -> str:

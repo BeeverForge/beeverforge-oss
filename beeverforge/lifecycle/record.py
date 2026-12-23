@@ -5,6 +5,8 @@ Rows of kind `card_transition` in the deployment's metrics store, written only t
 
     card#<ref>#<seq:08d>                              one transition, at the card's sequence number
     card#<ref>#<seq:08d>#effect#<n:02d>#<try:04d>     one outcome of that transition's n-th effect
+    project#<seq:08d>                                 one project-level event (pickup and quota
+                                                      pauses, #510), not a card's history
 
 THE SEQUENCE NUMBER IS THE CONDITION. A transition is written only if no row holds its card's next
 number, so of two transitions racing for one card exactly one is recorded and the other learns it
@@ -29,6 +31,9 @@ KIND = "card_transition"
 #: The prefix every key of this record starts with. Never a digit, so a key can never meet a
 #: time-keyed row's sort key in the same table (`dynamo_key`).
 _PREFIX = "card#"
+#: The project's own events, apart from every card's history (#510): `pickup_off`, `pickup_on`,
+#: `paused` and `resumed`. A distinct prefix, so `cards`/`histories` never read them as a card.
+PROJECT_PREFIX = "project#"
 
 
 def _card_key(card: str) -> str:
@@ -145,6 +150,35 @@ def _parse(rows: list[dict], card: str) -> History:
         for seq, x in sorted(found.items())))
 
 
+def project_event_key(seq: int) -> str:
+    return f"{PROJECT_PREFIX}{seq:08d}"
+
+
+def read_events(sink, project: str) -> tuple[Row, ...]:
+    """The project's own events, oldest first (#510) — rows written under `PROJECT_PREFIX`."""
+    rows = sink.records_under(project, PROJECT_PREFIX)
+    found: list[tuple[int, Row]] = []
+    for raw in rows:
+        sk = str(raw.get("sk") or "")
+        if not sk.startswith(PROJECT_PREFIX):
+            continue
+        try:
+            seq = int(sk[len(PROJECT_PREFIX):].split("#")[0])
+        except ValueError:
+            continue
+        extra = raw.get("extra") or {}
+        found.append((seq, Row(card="", seq=seq, event_id=str(extra.get("event_id") or ""),
+                               event=str(extra.get("event") or ""),
+                               by=str(extra.get("by") or ""),
+                               why=str(extra.get("why") or ""),
+                               before=str(extra.get("before") or ""),
+                               after=str(extra.get("after") or ""),
+                               effects=tuple(extra.get("effects") or ()),
+                               facts=dict(extra.get("facts") or {}),
+                               ts=str(raw.get("ts") or ""))))
+    return tuple(row for _seq, row in sorted(found, key=lambda item: item[0]))
+
+
 def read(sink, project: str, card: str) -> History:
     """`card`'s history. Raises `StoreUnreadable` when the store will not answer: an unread
     history is not an empty one, and a door that took it for one would number a transition 1
@@ -186,6 +220,19 @@ def write(sink, project: str, row: Row) -> bool:
                "before": row.before, "after": row.after, "effects": list(row.effects),
                "facts": dict(row.facts)}),
         key=transition_key(row.card, row.seq))
+
+
+def write_event(sink, project: str, row: Row) -> bool:
+    """Record a project-level event at its sequence number; False when its key was taken (#510)."""
+    from beeverforge.adapters.board_db import now_iso
+    from beeverforge.observability.metrics import MetricRecord
+
+    return sink.record_if_absent(MetricRecord(
+        project=project, ticket="", ts=row.ts or now_iso(), kind=KIND,
+        extra={"event_id": row.event_id, "event": row.event, "by": row.by, "why": row.why,
+               "before": row.before, "after": row.after, "effects": list(row.effects),
+               "facts": dict(row.facts)}),
+        key=project_event_key(row.seq))
 
 
 def write_outcome(sink, project: str, row: Row, index: int, outcome: str) -> None:

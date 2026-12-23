@@ -722,6 +722,26 @@ def test_children_come_back_as_refs_this_platform_can_use():
     assert tracker.children_of("1") == ["5", "7"]
 
 
+def test_a_listed_card_names_its_parent_as_the_board_files_it():
+    """The vendor names a parent by its number; on a product of several repositories the board files
+    a card of another one under both, and a parent spelled otherwise matches no card (#510)."""
+    def row(number, area, parent=None):
+        return {"id": number, "fields": {
+            "System.Id": number, "System.Title": f"card {number}", "System.State": "Doing",
+            "System.WorkItemType": "Issue", "System.AreaPath": area,
+            **({"System.Parent": parent} if parent else {})}}
+
+    tracker = _tracker({
+        ("POST", "wit/wiql"): {"workItems": [{"id": 1}, {"id": 2}, {"id": 3}]},
+        ("GET", "wit/workitems"): {"value": [
+            row(1, "factory\\web", parent=2), row(2, "factory\\web"), row(3, "factory", 9)]},
+    }, default_repo="factory/api")
+
+    listed = {card.ref: card.parent for card in tracker.list_tickets(state="open")}
+
+    assert listed == {"factory/web#1": "factory/web#2", "factory/web#2": "", "3": "9"}
+
+
 def test_a_child_listing_that_failed_falls_back_instead_of_claiming_there_are_none(caplog):
     """The one place this port lets empty mean "cannot say" — safe only because the caller's
     fallback (`find_ticket` by title) tells the two apart, and only if it is logged."""

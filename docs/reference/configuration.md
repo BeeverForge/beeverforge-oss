@@ -25,7 +25,7 @@ it for you. A repository that has neither gets `.beeverforge/`. When a repositor
 `.beeverforge/` is read, nothing under `.openfactory/` is, and `beeverforge doctor` names the stale
 one. The floor protects both.
 
-38 fields, **all optional** — an empty file loads. The ones that matter:
+50 fields, **all optional** — an empty file loads. The ones that matter:
 
 ```yaml
 version: 1

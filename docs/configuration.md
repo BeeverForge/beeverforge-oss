@@ -356,6 +356,14 @@ post_merge_deploy:
 > Under `review_mode: blocking`, a rejected review with actionable findings gets the loop as
 > before.
 
+**`forecast_field:` — where an expected date is written.** A project whose board is GitHub
+Projects can name one of its DATE fields here, e.g. `forecast_field: "Expected finish"`. The
+catalogue action `card_forecast` (`project`, `issue`, `date` as `YYYY-MM-DD`) then writes that date
+into the field on the card's board item. Absent (the default), the action writes nothing and says
+why. Writing the same date twice changes nothing; a missing field or one that is not a date field
+is refused with its own coded reason and nothing is created; no comment is ever posted. Where the
+date comes from — a sizer, a planner, a person — is the caller's; the action only writes it.
+
 > **`e2e_workflow` — deliberate e2e, not every-PR (ADR-0008).** e2e is heavy, so it comes off
 > the PR CI and runs when you drop an `e2e`-labelled ticket: the platform dispatches the
 > workflow, watches it, and comments pass/fail on the ticket (DONE / ON_HOLD). Pair it with a

@@ -40,3 +40,20 @@ A `merged` transition is keyed by the pull request (`handed_back.merged_event`),
 once per pull request. It is recorded even when the forge closed the issue before the workflow saw
 the merge, as a pull request merged by hand does: that row has `facts.late: true`, and writes
 nothing to the card, which the forge already did.
+
+### Project events in the same record
+
+The record also says when the factory itself stood still, under the same kind and its own key
+`project#<seq:08d>`, apart from every card's history (`cards` and `histories` skip them):
+
+| event | when | `by` |
+|---|---|---|
+| `pickup_off` | a project's pickup is turned off | the person's id who did it, as the panel shows it |
+| `pickup_on` | a project's pickup is turned on | the person's id who did it |
+| `paused` | a vendor's quota pauses the poller for a project | `quota` |
+| `resumed` | the poller takes the project's cards again: that quota is no longer low, or it could not be read | `quota` |
+
+A repeated call that changes nothing records no `pickup_off` or `pickup_on`, and a quota episode
+records `paused` and `resumed` once each however many ticks it spans. A `paused` row's `facts.kind`
+names the tracker kind whose quota paused the project; no title or free text is added to either
+event. An event outside a reader's own table is ignored by it, as every unknown event already is.

@@ -8148,8 +8148,19 @@ async def tracker_budgets() -> list[dict]:
     poller failing OPEN: it scans anyway, as it always has, and the floor says the safety net is
     missing rather than pretending the budget is fine."""
     from beeverforge.floor.reading import budgets
+    from beeverforge.lifecycle import project as project_record
 
-    return await asyncio.to_thread(budgets)
+    rows = await asyncio.to_thread(budgets)
+    # A VENDOR QUOTA'S PAUSE AND ITS END ARE IN THE CARD RECORD (#510): once per episode per
+    # project, however many ticks it spans. The pickup waits for this answer, so a store that is
+    # slow or down costs it a bounded wait and never the tick.
+    try:
+        await asyncio.wait_for(asyncio.to_thread(project_record.for_budgets, rows), timeout=10)
+    except Exception as exc:  # noqa: BLE001 — the budget was read; only its record is missing
+        logging.getLogger("beeverforge.lifecycle.project").warning(
+            "BEEVERFORGE_PROJECT_EVENT_UNRECORDED the quota's pause or its end — %s",
+            str(exc) or type(exc).__name__)
+    return rows
 
 
 @activity.defn

@@ -803,6 +803,28 @@ def _depends_on(fm: dict, card_id: str) -> list[str]:
     return []
 
 
+def relation_fields(summary) -> dict:
+    """A listed card's place in its epic and what it waits for, as refs alone (#510): `parent`
+    (`None` when it has none), `children` and `depends_on`.
+
+    THE FIRST TWO ARE THE TRACKER'S LINKS, from the summary its bulk read gave; what the card waits
+    for is its own front matter (`depends_on`), the reading every start waits by (`_waits_for`). An
+    entry that names no card is not a dependency and is left out; a ref with its repository
+    (`acme/api#4`) is kept whole. No card is asked for anything."""
+    from beeverforge.contracts.refs import canonical_ref, is_card_ref, project_keys
+
+    ref, body = str(summary.ref or ""), str(summary.body or "")
+    fm = _split_front_matter(body, ref)[0] if body.lstrip().startswith("---") else {}
+    keys = project_keys([ref])
+    # a value of another shape is said once per start, by the reader that acts on it: never by every
+    # read of a board
+    named = _waits_for(fm, ref) if isinstance(fm.get("depends_on"), (str, list)) else ()
+    waits = (canonical_ref(w) for w in named if is_card_ref(w, keys))
+    return {"parent": canonical_ref(getattr(summary, "parent", "")) or None,
+            "children": [canonical_ref(c) for c in getattr(summary, "children", ())],
+            "depends_on": list(dict.fromkeys(w for w in waits if w))}
+
+
 def _waits_for(fm: dict, card_id: str) -> list[str]:
     """`_depends_on`, each entry that names a card and explains it (`#52 — the list`) as that card:
     the explanation is the writer's, and every reader of the list matches it against references. An

@@ -42,6 +42,10 @@ from beeverforge.actions.base import (
     DENIED,
     FAILED,
     FLOOR,
+    FORECAST_CARD_MISSING,
+    FORECAST_FIELD_MISSING,
+    FORECAST_FIELD_NOT_DATE,
+    FORECAST_UNSUPPORTED,
     INVALID,
     MEMORY_PRESENT,
     NOT_FOUND,
@@ -2032,12 +2036,21 @@ async def _enable(*, project: str, by: Actor, enabled: bool = True) -> Outcome:
     Said explicitly because they look interchangeable from a channel and are not: disabling every
     project still leaves auto-split refilling TO-DO, and only pausing the schedule holds the queue
     (`emptying-todo-does-not-hold-the-queue`)."""
+    import asyncio
+
+    from beeverforge.lifecycle import project as project_record
     from beeverforge.registry import ProjectRegistry
 
     found, bad = _project(project)
     if bad:
         return bad
+    was = bool(getattr(found, "enabled", True))
     ProjectRegistry().set_enabled(found.name, bool(enabled))
+    if was != bool(enabled):
+        # THE RECORD SAYS WHEN PICKUP WAS OFF OR ON (#510): a repeated call that changes nothing
+        # records nothing. Best effort, as the card's own record is — the switch stands.
+        await asyncio.to_thread(project_record.pickup, found.name, enabled=bool(enabled),
+                                by=str(by.id or by))
     state = "enabled" if enabled else "disabled"
     tail = ("new tickets in TO-DO will be picked up." if enabled
             else "nothing new will be picked up; jobs already running are unaffected.")
@@ -11073,6 +11086,97 @@ async def _the_comment_is_read_now(proj) -> None:
                  "the minute", proj.name, str(exc)[:160])
 
 
+async def _card_forecast(*, project: str, issue: str, date: str, by: Actor) -> Outcome:
+    """Write the caller's expected date into the project's tracker date field (#511).
+
+    A project names that field in its manifest (`forecast_field:`); absent, the row does nothing
+    and says why. A named field is written through the tracker's `WritesForecast` capability —
+    idempotent when it already holds the date, never created, never a comment. The date is the
+    caller's; where it comes from is not this row's question."""
+    import asyncio
+    import datetime
+
+    from beeverforge import plugins
+    from beeverforge.adapters.tracker import base as tracker_base
+    from beeverforge.adapters.tracker.registry import tracker_kind, tracker_row
+    from beeverforge.loader import load_manifest
+    from beeverforge.util.causes import first_message
+
+    proj, tracker, _board, bad = _board_pair(project)
+    if bad:
+        return bad
+    try:
+        manifest = await asyncio.to_thread(load_manifest, proj)
+    except Exception as exc:  # noqa: BLE001 — no manifest is a refusal, not a traceback
+        return refused(
+            UNAVAILABLE,
+            f"nothing was written on {issue}: {proj.name}'s manifest could not be read "
+            f"({first_message(exc, limit=140)})", project=proj.name)
+    field = str(getattr(manifest, "forecast_field", "") or "").strip()
+    if not field:
+        return done(
+            f"{proj.name} names no forecast_field in its manifest, so nothing was written — set "
+            f"forecast_field: to the name of a date field on its board to turn card_forecast on",
+            project=proj.name, issue=str(issue), changed=False)
+    text = str(date or "").strip()
+    try:
+        parsed = datetime.date.fromisoformat(text)
+    except ValueError:
+        parsed = None
+    if parsed is None or parsed.isoformat() != text:
+        return refused(
+            INVALID,
+            f"nothing was written on {issue}: the date must be a calendar date as YYYY-MM-DD, "
+            f"not {text!r}.", project=proj.name)
+    cannot_write = plugins.sentence(
+        tracker_row(tracker_kind(proj)), "when_unwritable",
+        "tracker cannot write a date field", proj)
+    if not isinstance(tracker, tracker_base.WritesForecast) or not callable(
+            getattr(tracker, "write_forecast", None)):
+        return refused(
+            INVALID,
+            f"nothing was written on {issue}: {proj.name}'s {cannot_write}.",
+            project=proj.name, reason=FORECAST_UNSUPPORTED)
+    try:
+        outcome = await asyncio.to_thread(tracker.write_forecast, ref=str(issue), field=field,
+                                          date=text)
+    except Exception as exc:  # noqa: BLE001 — the tracker refused; nothing was written
+        return refused(
+            UNAVAILABLE,
+            f"nothing was written on {issue}: the tracker refused {text} in {field!r} "
+            f"({first_message(exc, limit=140)})", project=proj.name)
+    if outcome == tracker_base.FORECAST_FIELD_MISSING:
+        return refused(
+            NOT_FOUND,
+            f"{proj.name}'s board has no field named {field!r} (the manifest's forecast_field) — "
+            f"nothing was created; add the date field on the board, or correct forecast_field.",
+            project=proj.name, reason=FORECAST_FIELD_MISSING)
+    if outcome == tracker_base.FORECAST_FIELD_NOT_DATE:
+        return refused(
+            INVALID,
+            f"{field!r} on {proj.name}'s board is not a date field — nothing was written and no "
+            f"field was created; forecast_field must name a date field.",
+            project=proj.name, reason=FORECAST_FIELD_NOT_DATE)
+    if outcome == tracker_base.FORECAST_NO_CARD:
+        return refused(NOT_FOUND, f"{issue} is not on {proj.name}'s board — nothing was written.",
+                       project=proj.name, reason=FORECAST_CARD_MISSING)
+    if outcome == tracker_base.FORECAST_UNCHANGED:
+        return done(f"{issue}'s {field} is already {text} — nothing changed ({by})",
+                    project=proj.name, issue=str(issue), field=field, date=text, changed=False)
+    if outcome == tracker_base.FORECAST_SET:
+        return done(f"wrote {text} into {field} on {issue} ({by})", project=proj.name,
+                    issue=str(issue), field=field, date=text, changed=True)
+    if outcome == tracker_base.FORECAST_UNSUPPORTED:
+        return refused(
+            INVALID,
+            f"nothing was written on {issue}: {proj.name}'s {cannot_write}.",
+            project=proj.name, reason=FORECAST_UNSUPPORTED)
+    return refused(
+        UNAVAILABLE,
+        f"nothing was written on {issue}: the tracker answered {outcome!r} to the date write.",
+        project=proj.name)
+
+
 async def _card_comment(*, project: str, issue: str, message: str, by: Actor) -> Outcome:
     """Say something on a card, in the person's own name. Where the project's comments are answered
     (`comments.answered_here`), the comment starts its own answer."""
@@ -15873,6 +15977,19 @@ CATALOG: dict[str, ActionSpec] = {
                         "deploy the factory watched as its last stage failed or was never seen to "
                         "finish: that delivers it and tells whoever asked for it. Every other move "
                         "into a column the factory writes is refused",
+        ),
+        ActionSpec(
+            name="card_forecast",
+            summary="write an expected date into the date field the project's manifest names",
+            run=_card_forecast,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE, FORECAST_FIELD_MISSING,
+                     FORECAST_FIELD_NOT_DATE, FORECAST_CARD_MISSING, FORECAST_UNSUPPORTED),
+            required=("project", "issue", "date"),
+            params={"date": "the expected date as YYYY-MM-DD; where it comes from is the "
+                            "caller's"},
+            choose_when="when a caller has computed an expected date and the project's manifest "
+                        "names a date field in `forecast_field:` — writing the same date twice "
+                        "changes nothing and no comment is posted",
         ),
         ActionSpec(
             name="card_comment",

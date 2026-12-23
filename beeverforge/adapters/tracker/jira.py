@@ -1101,7 +1101,7 @@ class JiraTracker:
     #: `resolution` is here for `_closed_reason` and for nothing else: a field that is not asked
     #: for is not answered, and a withdrawn card would read as delivered for want of one word.
     _LIST_FIELDS = ["summary", "description", "status", "resolution", "labels", "assignee",
-                    "updated"]
+                    "updated", "parent"]
 
     def list_tickets(self, *, state: str = "all", updated_since: str = "",
                      limit: int = 0) -> list[TicketSummary] | None:
@@ -1299,6 +1299,7 @@ class JiraTracker:
             labels=[str(x) for x in (fields.get("labels") or [])],
             assignees=[str(assignee)] if assignee else [],
             updated_at=str(fields.get("updated") or ""),
+            parent=str((fields.get("parent") or {}).get("key") or ""),
         )
 
     def _closed_reason(self, fields: dict) -> str:
