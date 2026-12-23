@@ -724,3 +724,19 @@ def test_a_drop_nobody_had_agreed_to_is_not_said_to_still_count_as_agreed(
 
     assert res.ok is False and "record" in res.detail, res.detail
     assert "still counts as agreed" not in res.detail
+
+
+def test_the_migration_leaves_a_record_already_kept_as_it_is(store, tmp_path):
+    """The file only names who asked: a migration after an acceptance must not put them over the
+    person who agreed."""
+    folder = tmp_path / "requirements"
+    folder.mkdir()
+    (folder / "0007-pacote-de-fecho.md").write_text(_rendered(7, status="accepted"))
+    (folder / "0008-outro.md").write_text(_rendered(8, status="accepted", title="Outro"))
+    assert requirement_acceptance.record(PRODUCT, number=7, revision="r", by=ADMIN,
+                                         on="2026-09-02", path="0007-pacote-de-fecho.md")
+
+    corpus = load_corpus(folder, product=PRODUCT)
+
+    assert corpus.by_number(7).accepted_by == ADMIN
+    assert corpus.by_number(8).status == ACCEPTED and corpus.by_number(8).accepted_by == "Alice"

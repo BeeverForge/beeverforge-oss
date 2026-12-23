@@ -809,6 +809,8 @@ def load_corpus(requirements_dir: str | Path, *, product: str = "") -> Corpus:
                         req, _ = parse_requirement(path, text, template)
                         if req is None or req.number == TEMPLATE_NUMBER:
                             continue
+                        if req.number in rows:
+                            continue  # its record says who agreed; the file only says who asked
                         if req.status == ACCEPTED or (req.status == SUPERSEDED
                                                       and req.was_accepted):
                             legacy.append((
