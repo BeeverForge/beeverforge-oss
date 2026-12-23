@@ -14528,9 +14528,12 @@ def _registry_token_names() -> set[str]:
 
 
 def _not_the_boxs(name: str, tokens: set[str]) -> bool:
+    from beeverforge.adapters.sandbox.worktree import _AWS_CRED_VARS, _AZURE_IDENTITY_VARS
+
     upper = name.upper()
+    # the worker's own cloud identity too: what lets code BE the machine, which the box strips
     return (upper.startswith(_NOT_THE_BOXS_PREFIXES) or upper in _NOT_THE_BOXS_NAMES
-            or name in tokens)
+            or upper in _AWS_CRED_VARS or upper in _AZURE_IDENTITY_VARS or name in tokens)
 
 
 def _box_feeds(value: object) -> dict[str, str]:
@@ -14594,7 +14597,8 @@ def _box_options_write(held: object, asked: dict[str, object], *, allow_image: b
             values[key] = _box_env_names(value)
             if refused_names := [n for n in values[key] if _not_the_boxs(n, tokens)]:
                 raise ValueError(f"`env` names {', '.join(refused_names)}, a credential of the "
-                                 f"factory's, a forge's or a tracker's, which no box is handed")
+                                 f"factory's, its cloud machine's, a forge's or a tracker's, "
+                                 f"which no box is handed by a verb")
             continue
         if _clearing(value) or (isinstance(value, str) and not value.strip()):
             cleared.append(key)
