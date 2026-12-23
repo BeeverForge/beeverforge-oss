@@ -19,7 +19,7 @@ class _Forge:
 
 
 def _came_to(named, *published):
-    return te.read_run(_Forge(*published), "1", [named]).tests[0][1]
+    return te.read_run(_Forge(*published), "1", [named], written=frozenset({named})).tests[0][1]
 
 
 def test_the_only_class_with_the_tests_name_is_the_test():
@@ -40,3 +40,17 @@ def test_the_same_name_in_two_classes_proves_nothing():
 ])
 def test_what_contradicts_the_file_is_not_the_test(named, published):
     assert _came_to(named, *published) == te.NOT_IN_IT
+
+
+def test_a_test_nobody_wrote_is_not_proven_by_another_class_of_that_name():
+    """Only what the job looked for in the code and found may be proven by its class."""
+    from beeverforge.contracts.run import NamedTest
+
+    def written(found):
+        return te._found_in_the_code(
+            {"named_tests": [NamedTest(criterion=1, test=NAMED, found=found).model_dump()]})
+
+    ran = _Forge("Ledger.TokenServiceTests.RevokesToken")
+    assert written(True) == {NAMED}
+    for found in (False, None):
+        assert te.read_run(ran, "1", [NAMED], written=written(found)).tests[0][1] == te.NOT_IN_IT

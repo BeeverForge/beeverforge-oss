@@ -308,9 +308,19 @@ def _the_cards_page(project, card: str) -> str:
 
 # ── the project's pipeline ─────────────────────────────────────────────────────────────────────
 
-def read_run(forge, run: str, named: list[str], *, within: float = WITHIN) -> Pipeline | None:
+def _found_in_the_code(raw: dict | None) -> frozenset[str]:
+    """The named tests the job looked for in the repository and found."""
+    rows = [n if isinstance(n, dict) else n.model_dump()
+            for n in (raw or {}).get("named_tests") or []]
+    return frozenset(_test_named(n) for n in rows if n.get("found") is True)
+
+
+def read_run(forge, run: str, named: list[str], *, written: frozenset[str] = frozenset(),
+             within: float = WITHIN) -> Pipeline | None:
     """One run of the pipeline with what it came to for `named` — None when the forge cannot say
-    (it keeps no such read, or did not answer)."""
+    (it keeps no such read, or did not answer). `written`: the tests known to be in the code. Only
+    one of those is looked for under a class named otherwise than its file: a test nobody wrote
+    must not be proven by another class's of the same name."""
     from beeverforge.adapters.forge.base import test_run_of
 
     got = test_run_of(forge, run=run, timeout=within)
@@ -329,7 +339,7 @@ def read_run(forge, run: str, named: list[str], *, within: float = WITHIN) -> Pi
     def came_to(test: str) -> str:
         """The worst of what carries the name: one case of it that failed is a test that failed."""
         mine = {was for name, was in rows if holds(test, name)}
-        if not mine:
+        if not mine and test in written:
             others = _of_another_class(test, [name for name, _was in rows])
             if len(set(others.values())) > 1:
                 return AMBIGUOUS
@@ -433,7 +443,7 @@ def of_card(project, card: str) -> Evidence:
             mine = []
             could_not("checks", exc)
         for run in [*ids, *(i for i in mine if i not in ids)][:RUNS_OPENED]:
-            got = read_run(forge, run, named)
+            got = read_run(forge, run, named, written=_found_in_the_code(raw))
             if got is None:
                 could_not("pipeline", f"run {run} could not be read")
                 continue
@@ -750,7 +760,8 @@ def of_one_run(project, card: str, run: str, *, tracker, language: str | None = 
     raw = read("engine", lambda: _on_the_engine(project, canonical_ref(card))) or {}
     named = tests_of(ticket, raw.get("named_tests") or ())
     try:
-        got = read_run(_the_forge(project, canonical_ref(card))[0], run, named)
+        got = read_run(_the_forge(project, canonical_ref(card))[0], run, named,
+                       written=_found_in_the_code(raw))
     except Exception as exc:  # noqa: BLE001 — said
         log.warning("BEEVERFORGE_TEST_EVIDENCE_UNREAD project=%s card=%s run %s (%s)",
                     getattr(project, "name", "?"), card, run, str(exc)[:160])
