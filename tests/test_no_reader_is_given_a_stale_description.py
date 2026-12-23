@@ -208,7 +208,7 @@ def test_the_product_owner_reads_only_what_matches_the_code_mounted_for_it(bed):
 
     assert not (billing / "concepts" / "workflow" / "invoicing-a-placed-order.md").exists()
     assert "invoicing-a-placed-order.md" not in (billing / OKF_INDEX_FILE).read_text()
-    assert ("- 1 of 1 descriptions of quayside-billing do not match its code and were left out: "
+    assert ("1 of 1 descriptions of quayside-billing do not match its code and were left out: "
             "read the code for these areas: `billing/`") in prompt
     assert "'Invoicing a placed order' is STALE" not in prompt
     # the other sources' descriptions match their code, and are there
@@ -228,7 +228,7 @@ def test_a_session_reads_only_what_matches_the_code_copied_for_it(bed):
                 / "invoicing-a-placed-order.md").exists()
     assert "invoicing-a-placed-order.md" not in (
         repos / "quayside-billing" / OKF_INDEX_FILE).read_text()
-    assert ("- 1 of 1 descriptions of quayside-billing do not match its code and were left out: "
+    assert ("1 of 1 descriptions of quayside-billing do not match its code and were left out: "
             "read the code for these areas: `billing/`") in said
     assert (repos / "quayside-orders" / "concepts" / "workflow"
             / "placing-an-order.md").is_file()
