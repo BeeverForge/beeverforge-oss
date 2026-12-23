@@ -1,6 +1,7 @@
-"""A merge made after a check is of the COMMIT that was checked, on both roads: the job's own merge,
-and the catalogue's `merge` (-> the gate's answer -> the job's activity -> the forge). A forge that
-merges "the branch as it stands" is never asked to for a commit it was told of.
+"""A merge made after a check is of the COMMIT that was checked, on every road it takes (the Tech
+Lead's `merge` tool -> the catalogue's `merge` -> the gate's answer -> the job's activity -> the
+forge), and a forge that merges "the branch as it stands" is never asked to for a commit it was
+told of.
 
 Each forge's row reads the request the adapter really makes: the GitHub row the `gh` command line
 it runs, the Azure DevOps row the body it sends. The engine rows run the real workflow on the
@@ -34,6 +35,7 @@ from beeverforge.runtime.temporal.io import (
     AdjustInput,
     CiRepairInput,
     JobParams,
+    MergeAskedInput,
     MergeCheckInput,
     RunJobInput,
 )
@@ -48,6 +50,7 @@ from tests.test_the_merge_gate_is_heard_on_every_path import (  # noqa: F401
     TQ,
     _fresh,
     mock_merge,
+    mock_run_job,
 )
 from tests.the_tree_read_once import parsed
 
@@ -163,9 +166,7 @@ def _git(*args: str, cwd) -> str:
     return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
                           cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
-
 git_bed = the_git_bed.git_bed
-
 
 @pytest.fixture
 def proposal(tmp_path, git_bed):
@@ -331,11 +332,9 @@ def test_azure_devops_records_the_merge_watch_s_reason_and_the_operator_s_for_a_
         "merged by the delivery platform on an operator's explicit instruction")
     assert watched["bypassReason"] != theirs["bypassReason"]
 
-
 # ── the job's own merge ─────────────────────────────────────────────────────────────────────────
 
 repo = skeleton.repo
-
 
 @pytest.mark.parametrize("arms", [True, False])
 def test_the_jobs_own_merge_names_the_commit_it_checked_where_the_forge_can_hold_it(
@@ -681,24 +680,65 @@ async def _recording_merge(inp: MergeCheckInput) -> str:
 _MOCKS = [m for m in MOCKS if m is not mock_merge] + [_recording_merge]
 
 
-async def _at_the_gate(env):
+async def _at_the_gate(env, *, repaired: bool = True):
+    if not repaired:
+        _CI[0] = CiDecision(verdict="pending", action=WAIT)
     h = await env.client.start_workflow(
         JobWorkflow.run,
         JobParams(project="p", issue="12", promote=False, merge_deadline_days=3650,
                   impediment_deadline_days=1),
         id=view.job_id("p", "12") + f"-{uuid.uuid4().hex[:6]}", task_queue=TQ)
-    from tests.test_the_merge_gate_is_heard_on_every_path import _napping_after_a_repair
+    from tests.test_the_merge_gate_is_heard_on_every_path import _napping_after_a_repair, _until
 
-    await _napping_after_a_repair(h)
+    if repaired:
+        await _napping_after_a_repair(h)
+        return h
+
+    async def open_():
+        return (await h.query(JobWorkflow.awaiting_merge) or {}).get("gate_live")
+    await _until("the gate open", open_)
     return h
 
 
-async def test_a_merge_asked_with_a_commit_reaches_the_forges_activity_with_it(env, monkeypatch):
+_COMPLETED: list[str] = []
+
+
+@activity.defn(name="run_job")
+async def _read_at_the_commit(inp: RunJobInput) -> RunResult:
+    return (await mock_run_job(inp)).model_copy(update={"read_at": HEAD})
+
+
+@activity.defn(name="what_holds_the_merge")
+async def _nothing_holds_it(inp: MergeAskedInput) -> None:
+    return None
+
+
+@activity.defn(name="complete_the_commit")
+async def _recording_completion(inp: MergeCheckInput) -> str:
+    _COMPLETED.append(inp.head)
+    _MERGED.append(inp.pr_url)
+    return ""
+
+
+#: …and what the Tech Lead's own merge asks besides: what the review read, and the policy
+_LEADS = [*(m for m in _MOCKS if m is not mock_run_job), _read_at_the_commit, _nothing_holds_it,
+          _recording_completion]
+
+
+@pytest.mark.parametrize("who,asked,completed", [
+    ({"id": "techlead", "display": "the Tech Lead", "via": "techlead"}, [], [HEAD]),
+    ({"id": "ana", "display": "Ana", "via": "panel"}, [HEAD], [])],
+    ids=["the tech lead", "a person"])
+async def test_a_merge_asked_with_a_commit_reaches_the_forges_activity_with_it(
+        env, monkeypatch, who, asked, completed):
+    """By the road of each: a person's order is the gate's, the Tech Lead's own is asked of the forge
+    at that commit and arms nothing."""
     from beeverforge.actions import catalog
 
-    _HEADS.clear()
-    async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=_MOCKS):
-        h = await _at_the_gate(env)
+    _HEADS.clear(), _COMPLETED.clear()
+    async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=_LEADS):
+        # a repair is a push no review of this bed reads, and the Tech Lead merges none of those
+        h = await _at_the_gate(env, repaired=bool(asked))
         monkeypatch.setattr(catalog, "_project", lambda name: (SimpleNamespace(name="p"), None))
 
         async def connected():
@@ -708,13 +748,12 @@ async def test_a_merge_asked_with_a_commit_reaches_the_forges_activity_with_it(e
         monkeypatch.setattr(view, "job_handle", lambda client, project, issue: h)
         from beeverforge.actions.base import FLOOR, Actor
 
-        by = Actor(id="techlead", display="the Tech Lead", via="techlead", admin=True,
-                   scopes=frozenset({FLOOR}))
+        by = Actor(**who, admin=True, scopes=frozenset({FLOOR}))
         out = await catalog._merge(project="p", issue="12", by=by, comment="green", head=HEAD)
         assert out.ok, out.message
         await h.result()
 
-    assert _HEADS == [HEAD]
+    assert (_HEADS, _COMPLETED) == (asked, completed)
 
 
 async def test_a_merge_whose_commit_is_not_the_one_that_was_sealed_is_dropped(env):
@@ -1055,6 +1094,19 @@ async def test_a_github_pull_request_with_no_checks_still_lands_on_its_checked_c
     assert [ask.head for ask in forced] == [HEAD]
 
 
+@pytest.fixture
+def a_pass_leaves_the_merge_armed(monkeypatch):
+    """The job began before a pass took the merge back (`A_PASS_ARMS_NOTHING`): the watch still
+    merges by itself what a pass of its own pushed."""
+    from temporalio import workflow as tw
+
+    from beeverforge.runtime.temporal import workflow as wfmod
+
+    real = tw.patched
+    monkeypatch.setattr(tw, "patched", lambda name: False
+                        if name.startswith(wfmod.A_PASS_ARMS_NOTHING) else real(name))
+
+
 async def test_the_update_branch_activity_returns_the_head_it_left(monkeypatch):
     from beeverforge.runtime.temporal import activities
 
@@ -1135,7 +1187,8 @@ async def test_the_self_heal_pins_the_head_the_factory_updated_with_the_branch_a
     assert [ask.head for ask in forced] == [pushed], "the unread later push was merged"
 
 
-async def test_the_self_heal_pins_the_head_a_person_s_adjust_pushed_and_refuses_a_later_push(env):
+async def test_the_self_heal_pins_the_head_a_person_s_adjust_pushed_and_refuses_a_later_push(
+        env, a_pass_leaves_the_merge_armed):
     """A person's adjust pushed P; someone then pushes L before the clean read. The self-heal
     pins P, refuses at L, and the unread L is never merged."""
     from tests import test_a_named_check_on_the_head_settles_not_verified_in_the_merge_loop as loop
@@ -1205,7 +1258,8 @@ async def test_the_self_heal_pins_the_head_a_person_s_adjust_pushed_and_refuses_
     assert [ask.head for ask in forced] == [pushed], "the unread later push was merged"
 
 
-async def test_the_self_heal_pins_the_head_a_ci_repair_pushed_and_refuses_a_later_push(env):
+async def test_the_self_heal_pins_the_head_a_ci_repair_pushed_and_refuses_a_later_push(
+        env, a_pass_leaves_the_merge_armed):
     """A CI repair pushes P; someone then pushes L before the clean read. The self-heal pins P,
     refuses at L, and the unread L is never merged."""
     from tests import test_a_named_check_on_the_head_settles_not_verified_in_the_merge_loop as loop
@@ -1264,7 +1318,8 @@ async def test_the_self_heal_pins_the_head_a_ci_repair_pushed_and_refuses_a_late
     assert [ask.head for ask in forced] == [pushed], "the unread later push was merged"
 
 
-async def test_the_self_heal_follows_the_next_clean_read_when_an_older_pass_names_no_head(env):
+async def test_the_self_heal_follows_the_next_clean_read_when_an_older_pass_names_no_head(
+        env, a_pass_leaves_the_merge_armed):
     """An older box names no head on its pass: the next clean read's head replaces the checked one,
     as it did before passes could name the commit they pushed."""
     from tests import test_a_named_check_on_the_head_settles_not_verified_in_the_merge_loop as loop
@@ -1392,7 +1447,8 @@ def _patched_as(monkeypatch, marker: str, answer: bool):
     monkeypatch.setattr(tw, "patched", lambda name: answer if name == marker else real(name))
 
 
-async def test_a_history_with_a_pushed_repair_and_nothing_ran_replays_deterministically(env, monkeypatch):
+async def test_a_history_with_a_pushed_repair_and_nothing_ran_replays_deterministically(
+        env, monkeypatch, a_pass_leaves_the_merge_armed):
     """A history recorded before the commit was named carries a repair pass's head and `none`
     checks: it replays without opening the self-heal that `merge_head` would open today."""
     from temporalio.contrib.pydantic import pydantic_data_converter
@@ -1463,7 +1519,8 @@ async def test_a_history_with_a_pushed_repair_and_nothing_ran_replays_determinis
             f"the ungated replay failed for another reason: {caught.value!r}")
 
 
-async def test_a_history_of_a_refused_self_heal_replays_before_the_commit_was_named(env, monkeypatch):
+async def test_a_history_of_a_refused_self_heal_replays_before_the_commit_was_named(
+        env, monkeypatch, a_pass_leaves_the_merge_armed):
     """A history recorded before the commit was named, with a repair pass's head and a refused
     self-heal, carries neither `check_pr_status` nor `pr_head_sha` after the refusal; it replays."""
     from temporalio.contrib.pydantic import pydantic_data_converter

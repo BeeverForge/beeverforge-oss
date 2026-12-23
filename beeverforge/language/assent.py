@@ -80,6 +80,57 @@ FILLER: dict[str, tuple[str, ...]] = {
               "também", "tambem", "ta"),
 }
 
+#: WORDS A YES IS PUT OFF WITH ("sim, depois"): a yes to later is no yes to act on now.
+LATER: dict[str, tuple[str, ...]] = {
+    "en": ("later", "tomorrow"),
+    "pt-br": ("depois", "logo", "tarde", "amanhã", "amanha"),
+}
+#: Fillers that ask for more than was shown, or for less of it ("yes, just record it").
+MORE_OR_LESS: dict[str, tuple[str, ...]] = {
+    "en": ("also", "just"),
+    "pt-br": ("também", "tambem"),
+}
+#: WHAT TURNS THE YES BESIDE IT ROUND ("yeah, right", "sure, right"), and where it does not.
+TWISTS: dict[str, tuple[str, ...]] = {"en": ("right",)}
+_RIGHT = re.compile(r"\b(?:yes|yep|that'?s)\W+right\b|\bright\s+now\b")
+#: THE SIGNS THAT AGREE with the yes they stand beside, each with the names a chat writes it by
+#: (":+1:"). A sign in no row says something more ("yes 👎", "ok ⏳"): no code acts on that yes.
+AGREES: dict[str, tuple[str, ...]] = {
+    "👍": ("+1", "thumbsup"), "👌": ("ok_hand",), "✅": ("white_check_mark",),
+    "✔": ("heavy_check_mark",), "☑": ("ballot_box_with_check",), "💯": ("100",),
+    "🙏": ("pray",), "🙌": ("raised_hands",), "👏": ("clap",), "🤝": ("handshake",),
+    "💪": ("muscle",), "🚀": ("rocket",), "🎉": ("tada",), "🥳": ("partying_face",),
+    "✨": ("sparkles",), "❤": ("heart",), "🙂": ("slightly_smiling_face",), "😊": ("blush",),
+    "😀": ("grinning",), "😃": ("smiley",), "😄": ("smile",), "😁": ("grin",), "😉": ("wink",),
+}
+#: …with the skin a hand may have, and the faces people type.
+_AGREEING = re.compile(
+    "(?:" + "|".join(AGREES) + ")[\U0001F3FB-\U0001F3FF\uFE0F]*|"
+    ":(?:" + "|".join(re.escape(n) for names in AGREES.values() for n in names) + "):"
+    r"(?::skin-tone-\d:)?|[:;=]-?(?:\)|d\b)", re.IGNORECASE)
+#: Any sign a chat writes by its name.
+_BY_NAME = re.compile(r":[\w+'-]+:")
+
+_A_WORD = r"[a-zà-ÿ]+(?:['’][a-zà-ÿ]+)*"
+#: A card, a requirement, a number: "acme/web#4", "REQ-0029", "#15".
+_A_NAME = r"#?[0-9a-zà-ÿ]+(?:[-_/#.'’][0-9a-zà-ÿ]+)*"
+#: The marks of a sentence, each where a sentence has it: not two dots ("yes..." trails off), nor
+#: the pieces of a face (":(", "-.-").
+_MARKS = r"[\s,!()]|\.(?!\s*\.)|(?<!\s)[:;](?!\S)|[-–—]+(?![.(])"
+_WORDS_ONLY = re.compile(f"{_A_WORD}|{_MARKS}", re.IGNORECASE)
+_WORDS_AND_NAMES = re.compile(f"{_A_NAME}|{_MARKS}", re.IGNORECASE)
+
+
+def only_words(text: str, *, names: bool = False) -> str | None:
+    """`text` without the signs that agree, or None when anything else stands beside its words: a
+    sign that does not agree, a quote, a question, a letter no row here writes, three dots.
+
+    ASKED FIRST BY EVERY READER OF A YES, AND OF "IT WORKED", of the classic role and of a session
+    alike. One of them took the words and dropped the rest, so "sim 👎" closed a card. `names` lets
+    cards, requirements and numbers stand in it: the caller reads them."""
+    left = _AGREEING.sub(" ", text or "")
+    return None if (_WORDS_AND_NAMES if names else _WORDS_ONLY).sub("", left) else left
+
 
 #: THE WORDS THAT ASK TO READ A STAGED REQUIREMENT IN FULL (ADR-0047, amended 2026-12-09), as the
 #: WHOLE of a message. The proposal a person is first shown is short; this is the step to the whole
@@ -106,28 +157,6 @@ def asks_to_see_all(text: str) -> bool:
     for polite in _SHOW_IT_POLITE:
         body = body.removeprefix(polite + " ").removesuffix(" " + polite)
     return body in _flat(SHOW_IT)
-
-
-#: THE WORDS THAT CHANGE WHAT A YES AGREES TO — a contrast, a condition, a negation, another one
-#: (the call of 2026-12-12, `product/restated.py`). A yes that goes on talking only RESTATES the
-#: proposal when none of these is in what it says beyond the proposal's own words; one that is
-#: goes to the judge, which reads a conditional yes as a change. "only" is NOT here: "queue and
-#: start #11 only" narrows nothing the proposal did not already name. Folded as `restated` folds a
-#: message (lower case, punctuation to spaces), so "don't" is "don t".
-CHANGES: dict[str, tuple[str, ...]] = {
-    "en": ("but", "however", "except", "instead", "rather", "unless", "not", "don t", "do not",
-           "change", "changed", "other", "another", "different", "also", "plus", "add", "adds",
-           "adding", "extra", "more", "only if", "provided"),
-    "pt-BR": ("mas", "porém", "porem", "contudo", "exceto", "salvo", "em vez", "ao invés",
-              "ao inves", "não", "nao", "mude", "mudar", "troque", "trocar", "outro", "outra",
-              "diferente", "também", "tambem", "adicione", "acrescente", "inclua", "mais um",
-              "mais uma", "desde que", "só se"),
-}
-
-
-def changes() -> frozenset[str]:
-    """Every word or phrase that changes what a yes agrees to, in every language (`CHANGES`)."""
-    return _flat(CHANGES)
 
 
 def _flat(table: dict[str, tuple[str, ...]]) -> frozenset[str]:
@@ -185,24 +214,101 @@ def is_bare_assent(text: str) -> bool:
 
 
 def asserts_assent(text: str) -> bool:
-    """Every word catalogued, at least one CORE — the CHANNEL's bar, where a yes travels with
-    politeness and an echo of the question.
+    """Every word catalogued, at least one CORE, and nothing beside them — the CHANNEL's bar,
+    where a yes travels with politeness and an echo of the question. The words alone were read, so
+    "ok 20", "sim, depois" and "yeah right" each did the act that was waiting.
 
     Deliberately narrow, and narrowing it was tried and abandoned in both previous homes: no
     vocabulary list can tell an affirmation from a word that happens to appear in one. Anything
     this refuses is NOT a no — it goes to the model judge, which is the only thing that can read a
     sentence (ADR-0028/ADR-0029).
     """
-    body = text or ""
-    if "?" in body:
+    body = only_words(text)
+    if body is None:
         return False
     if is_bare_assent(body):
         return True  # a phrase the word tier cannot see ("vai lá", "go ahead")
-    if " ".join(body.strip().rstrip(".!…").strip().lower().split()) in channel_only_phrases():
+    if " ".join(body.strip().rstrip(".!").strip().lower().split()) in channel_only_phrases():
         return True
-    words = words_of(body)
-    if not words:
+    flat = body.lower()
+    if _flat(TWISTS) & set(words_of(flat)) and not _RIGHT.search(flat):
         return False
+    return _of_the_table(words_of(flat), filler_words() - _flat(LATER) - _flat(MORE_OR_LESS))
+
+
+def _of_the_table(words: list[str], beside: frozenset[str]) -> bool:
+    """At least one of `words` asserts, and every other is in `beside`."""
     core = core_words() | channel_only_words()
-    catalogued = core | filler_words()
-    return all(w in catalogued for w in words) and any(w in core for w in words)
+    return any(w in core for w in words) and all(w in core or w in beside for w in words)
+
+
+def a_yes_and_more(text: str) -> bool:
+    """A message made of the words of a yes that is no plain one: put off ("sim, depois"), with a
+    number ("ok 20"), turned round ("yeah right"), or beside a sign that does not agree ("ok 🙄").
+    Code does not act on it, and a judge that reads a yes there disagrees with the code: the person
+    is asked once more."""
+    body = text or ""
+    return "?" not in body and not asserts_assent(body) and _of_the_table(
+        words_of(_BY_NAME.sub(" ", body)), filler_words() | _flat(LATER))
+
+
+#: WHAT A YES THAT RESTATES THE PROPOSAL IS MADE OF, beside the table of assent, the cards and the
+#: text the proposal carries (`product/restated.py`): the words for the act and for pointing at it.
+#: None says when, how many, which of them, "but", "instead" or "if": one card is named ("card
+#: #11"), never pointed at ("yes, the card above"). AND NONE REFUSES OR HOLDS BACK IN ANY LANGUAGE
+#: ("no", "para", "waiting", "esperas"): "yes, no" and "ok, para" each did the act. Where such a
+#: word joins, it is read by its place (`without_what_joins`).
+OF_THE_ACT: dict[str, tuple[str, ...]] = {
+    "en": ("a", "an", "the", "them", "this", "these", "those", "that", "of", "on", "in",
+           "for", "under", "my", "name", "as", "exactly", "following", "listed", "proposed",
+           "shown", "above", "all", "cards", "thank", "thanks", "you", "with"),
+    "pt-BR": ("a", "o", "as", "os", "ao", "aos", "de", "do", "da", "dos", "das", "em", "na",
+              "nos", "nas", "por", "meu", "nome", "esta", "este", "estas",
+              "estes", "seguinte", "seguintes", "como", "conforme", "proposto", "acima", "tudo",
+              "todos", "todas", "exatamente", "exactamente", "obrigado", "obrigada", "muito",
+              "cartões", "cartoes"),
+}
+#: …AND THE WORDS OF ONE ACT, WHICH SAY NOTHING OF ANOTHER: shown the waits of #11, "yes, start"
+#: wrote them.
+OF_ONE_ACT: dict[str, dict[str, tuple[str, ...]]] = {
+    "queue": {"en": ("queue", "start", "put", "to"),
+              "pt-BR": ("fila", "colocar", "coloca", "pôr", "põe")},
+    "decision": {"en": ("decision", "decisions"),
+                 "pt-BR": ("decisão", "decisao", "decisões", "decisoes")},
+    "tell": {"en": ("ask", "tech", "lead", "to"), "pt-BR": ("pedir", "pede", "tech", "lead")},
+}
+#: What the yes to each kind of staged act does, of those three. A kind in no row does none.
+_DOES: dict[str, tuple[str, ...]] = {
+    "queue": ("queue",), "instruct": ("queue", "decision", "tell"), "tl_answer": ("tell",),
+    "decision": ("decision",), "waits": ("decision",),
+}
+#: A word that refuses, or holds back, WHERE IT IS NONE: the Portuguese "no" after a word and before
+#: what it is in ("regista no #11"; "yes, no #11" is a no), "para" before the verb it is for ("para
+#: colocar"; "para por favor" is a stop), and the waits as a thing ("the waits of #301").
+_JOINING = re.compile(
+    r"(?<=[a-zà-ÿ] )no(?=\s+(?:#|[a-z]+-\d|(?:cart[ãa]o|requisito|meu\s+nome)\b))|"
+    r"\bpara(?=\s+(?:\w+(?:ar|er|ir)|p[ôo]r(?!\s+favor))\b)|\bthe\s+waits\b|\bas\s+esperas\b")
+
+
+#: What is still TO DO says the opposite of a yes to closing it, in words that are each of a yes.
+#: "To do it" is another thing.
+_STILL_OPEN = re.compile(r"\bto[\s-]+do\b(?!\s+(?:it|that|this|so)\b)", re.IGNORECASE)
+
+
+def says_it_is_to_do(text: str) -> bool:
+    """"Yes, to do": no yes to act on, in either role."""
+    return bool(_STILL_OPEN.search(text or ""))
+
+
+def without_what_joins(text: str) -> str:
+    """`text`, lower-cased, without the words of refusal that refuse nothing where they stand. One
+    that is left is a refusal, and no table of a yes holds it."""
+    return _JOINING.sub(" ", (text or "").lower())
+
+
+def of_the_act(*kinds: str) -> frozenset[str]:
+    """What may stand in a yes that restates a proposal of `kinds`: a plain yes's words, those that
+    point at it, and those of what it does."""
+    its = [_flat(OF_ONE_ACT[what]) for kind in kinds for what in _DOES.get(kind, ())]
+    return ((core_words() | filler_words() | _flat(OF_THE_ACT).union(*its))
+            - _flat(LATER) - _flat(MORE_OR_LESS) - _flat(TWISTS))

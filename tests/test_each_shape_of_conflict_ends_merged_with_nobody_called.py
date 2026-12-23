@@ -17,6 +17,7 @@ from beeverforge.contracts import AgentRunResult, JobState
 from tests.test_a_conflict_gets_a_builder_pass_before_anybody_is_called import (  # noqa: F401
     BOTH,
     FIRST,
+    NO_POISON,
     THE_BASES,
     Builder,
     _a_git_that_knows_nobody,
@@ -38,23 +39,26 @@ from tests.test_a_conflict_in_derived_files_is_settled_by_their_commands import 
 from tests.test_the_merge_watch_gives_a_conflict_a_pass import PR, opened  # noqa: F401
 from tests.test_what_a_pass_writes_at_the_merge_is_read_before_it_merges import Reader, _verdict
 
-POISON = {"base_files": {"poison.txt": "BAD\n"}, "validate": {"test": "! test -f poison.txt"}}
+POISON = {"base_files": {"poison.txt": "BAD\n"}, "validate": NO_POISON}
 
 
-@pytest.mark.parametrize(("builder", "with_", "file", "lands"), [
-    (Builder([resolves]), {"base_files": {"shared.py": THE_BASES}}, "shared.py", BOTH),
+@pytest.mark.parametrize(("builder", "with_", "file", "lands", "read_again"), [
+    (Builder([resolves]), {"base_files": {"shared.py": THE_BASES}}, "shared.py", BOTH, True),
     (AddsAPart(), {"base_files": THE_OTHER, "derived_files": {INDEX: MAKES_IT}}, INDEX,
-     BOTH_PARTS),
-    (Builder([mends_the_gate]), POISON, "shared.py", FIRST.replace("ALPHA = 1", "ALPHA = 10")),
+     BOTH_PARTS, False),
+    (Builder([mends_the_gate]), POISON, "shared.py", FIRST.replace("ALPHA = 1", "ALPHA = 10"),
+     True),
 ], ids=["the same lines", "a derived file", "gates red on the new base"])
 def test_it_ends_merged_on_the_current_base_with_nobody_called(
-        tmp_path, world, builder, with_, file, lands):
+        tmp_path, world, builder, with_, file, lands, read_again):
     runner, _, forge, tracker, origin = the_job(tmp_path, world, builder=builder, **with_)
     runner.reviewer = Reader(_verdict())
 
     result = runner.run("#41")
 
-    assert result.state is JobState.DONE and forge.merged, result.note
+    # what a pass wrote is read before it merges (ADR-0003); what the commands wrote was validated
+    assert result.state is (JobState.PR_OPEN if read_again else JobState.DONE), result.note
+    assert bool(forge.merged) is not read_again and bool(result.pushed_after_review) is read_again
     assert not any("on hold" in c for c in tracker.comments), tracker.comments
     tip = _branch_tip(origin)
     assert _git("show", f"{tip}:{file}", cwd=origin) == lands.strip()

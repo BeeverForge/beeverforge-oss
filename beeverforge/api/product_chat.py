@@ -203,6 +203,57 @@ def _seconds(value) -> float | None:
         else None
 
 
+def _u16(text: str) -> int:
+    """The length a page measures `text` by (UTF-16 code units), as its string offsets count."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def served_with_folds(text: str, folds, project, *, served_by=None) -> tuple[str, list[dict]]:
+    """The answer as the panel is served it, with where its folded proposals lie in THAT text, in
+    the units the page counts. Served piece by piece, so a link written into the words before a
+    proposal moves its offsets and never the proposal's own words: the folds are read from the
+    stored words, and the text is the same one `served` makes of it, whole."""
+    from beeverforge.memory.transcript import fold_rows
+    from beeverforge.product.links import served
+
+    serve = served_by or served
+    kept = fold_rows(folds, length=len(text))
+    if not kept:
+        return serve(text, project), []
+    out, at, drawn = "", 0, []
+    for fold in kept:
+        out += serve(text[at:fold["start"]], project)
+        start = _u16(out)
+        out += serve(text[fold["start"]:fold["end"]], project)
+        drawn.append({**fold, "start": start, "end": _u16(out)})
+        at = fold["end"]
+    return out + serve(text[at:], project), drawn
+
+
+_LINE = "\x00see_all"
+
+
+def served_with_see_all(text: str, folds, see_all, project, *, served_by=None
+                        ) -> tuple[str, list[dict], dict | None]:
+    """`served_with_folds`, and where the plain line the control stands for lies in THAT text,
+    in the units the page counts: `(text, folds, see_all)`, the last as a page reads it, `None` for
+    a row that has none. The line is served as a piece of its own beside the folds, so its offsets
+    are the ones the page measures in the text it is handed."""
+    from beeverforge.memory.transcript import fold_rows, see_all_row
+
+    row = see_all_row(see_all, length=len(text))
+    if row is None:
+        return (*served_with_folds(text, folds, project, served_by=served_by), None)
+    spans = [{"start": row["line_start"], "end": row["line_end"], "title": _LINE}] \
+        if row["line_start"] >= 0 else []
+    mixed = sorted([*fold_rows(folds, length=len(text)), *spans], key=lambda one: one["start"])
+    served, drawn = served_with_folds(text, mixed, project, served_by=served_by)
+    folds_out = [one for one in drawn if one["title"] != _LINE]
+    line = next((one for one in drawn if one["title"] == _LINE), None)
+    return served, folds_out, {**row, "line_start": line["start"] if line else -1,
+                               "line_end": line["end"] if line else -1}
+
+
 def frames_of(entry: dict, sub: Subscriber) -> list[dict]:
     """The frames one numbered entry of the conversation becomes, for one subscriber."""
     seq = int(entry.get("seq") or 0)
@@ -218,14 +269,18 @@ def frames_of(entry: dict, sub: Subscriber) -> list[dict]:
                     if entry.get("attachments") else {})}]
     from beeverforge.memory.transcript import filed_rows, performed_rows
     from beeverforge.product.engine import proposal_frame
-    from beeverforge.product.links import served
 
     out = []
     for n, reply in enumerate(entry.get("replies") or []):
+        # WHAT THE ROLE NAMES CARRIES ITS LINK HERE, where the panel is served it — the answer
+        # itself is stored and parsed as plain text (T4) — AND WHERE ITS PROPOSALS APPENDED WHOLE
+        # LIE, when it has any: a reply without them is the frame it always was
+        text, folds, see_all = served_with_see_all(
+            str(reply.get("text") or ""), reply.get("folds"), reply.get("see_all"),
+            getattr(sub, "project", ""))
         out.append({"kind": "reply", "seq": seq, "id": f"{seq}.{n}",
-                    # WHAT THE ROLE NAMES CARRIES ITS LINK HERE, where the panel is served it — the
-                    # answer itself is stored and parsed as plain text (T4)
-                    "text": served(str(reply.get("text") or ""), getattr(sub, "project", "")),
+                    "text": text, **({"folds": folds} if folds else {}),
+                    **({"see_all": see_all} if see_all else {}),
                     "type": str(reply.get("kind") or "answer"),
                     "in_reply_to": str(reply.get("in_reply_to") or ""),
                     "options": reply.get("options") or None,
@@ -626,7 +681,6 @@ def _history(project, key: str, person: str, *, before: str = "") -> tuple[list[
     within 6,000 characters, so a person who reopened their own conversation saw its end — the
     first four of fourteen turns, where the requirement was worked out, were unreachable."""
     from beeverforge.memory import transcript
-    from beeverforge.product.links import served
 
     agent = getattr(getattr(project, "product", None), "agent_name", "") or "product"
     turns, cursor = transcript.page(project, thread=key, before=before)
@@ -637,8 +691,11 @@ def _history(project, key: str, person: str, *, before: str = "") -> tuple[list[
     # it had drawn itself came back beside the same row, and was shown twice.
     # THE ROLE'S ANSWERS CARRY THEIR LINKS, as the live frame does (`frames_of`); what people
     # said is drawn as they said it
+    shown = {id(t): served_with_see_all(t.text, getattr(t, "folds", ()),
+                                        getattr(t, "see_all", None), project)
+             for t in turns if t.role == "agent"}
     return [{"role": t.role, "actor": agent if t.role == "agent" else (t.actor or ""),
-             "text": served(t.text, project) if t.role == "agent" else t.text, "ts": t.ts,
+             "text": shown[id(t)][0] if t.role == "agent" else t.text, "ts": t.ts,
              "id": t.id, "in_reply_to": t.in_reply_to,
              "mine": t.role != "agent" and bool(t.actor) and t.actor == person,
              "overheard": not t.addressed, "took_s": t.took_s,
@@ -650,7 +707,12 @@ def _history(project, key: str, person: str, *, before: str = "") -> tuple[list[
                 if getattr(t, "filed", ()) else {}),
              # …AND WHAT A YES PERFORMED, card by card, read with a default the same way
              **({"performed": [dict(p) for p in getattr(t, "performed", ())]}
-                if getattr(t, "performed", ()) else {})}
+                if getattr(t, "performed", ()) else {}),
+             # …AND WHERE ITS PROPOSALS APPENDED WHOLE LIE (a row without the mark has none)
+             **({"folds": shown[id(t)][1]} if t.role == "agent" and shown[id(t)][1] else {}),
+             # …AND THE WHOLE BEHIND ITS SHORT TEXT, for a page that opens it in one click: served
+             # to whoever may read the turn, as every other field of it
+             **({"see_all": shown[id(t)][2]} if t.role == "agent" and shown[id(t)][2] else {})}
             for t in turns], cursor
 
 

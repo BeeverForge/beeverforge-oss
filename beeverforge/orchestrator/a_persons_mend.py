@@ -120,8 +120,9 @@ def probe(url: str | None, branch: str, base: str, bot) -> Read:
                                  *served, "--", url, f"+refs/heads/{branch}:refs/heads/tip",
                                  f"+refs/heads/{base}:refs/heads/base"]),
                     ):
+                command, signed = gitcredential.signed(command, env)
                 done = subprocess.run(command, capture_output=True, text=True, timeout=120,
-                                      check=False, env=gitcredential.cleared_for(url, env))
+                                      check=False, env=signed)
                 if done.returncode:
                     log.info("BEEVERFORGE_MEND_UNREAD %s could not be read against %s (%s), so "
                              "whether a person committed to it is not known", branch, base,
@@ -148,3 +149,17 @@ def probe(url: str | None, branch: str, base: str, bot) -> Read:
         theirs.append(Commit(sha=sha[:12], by=_plain(an)[:80] or "somebody",
                              subject=_plain(subject)[:200]))
     return Read(known=True, mend=Mend(tip=tip, commits=tuple(theirs)) if theirs else None)
+
+
+def already_kept_aside(url: str | None, branch: str, tip: str) -> bool:
+    """Whether `tip` is already copied aside on `<branch>-kept-<its first 12 hex>` (#11,
+    `adapters.sandbox.host_push.keep_the_remote_tip`): a push of THIS CARD'S OWN run already tried,
+    and was refused, to replace it — so it is not a person's mend to build on, whoever's name git
+    carries on it (a rehearsal that plants a foreign-looking commit with the factory's own
+    credential is still this card's own failed replacement, not a person's).
+
+    Never True on a remote that cannot be read: unknown never changes how a run starts, the same
+    rule `find` keeps."""
+    from beeverforge.preview.demand import ls_remote
+
+    return bool(ls_remote(url, f"{branch}-kept-{tip[:12]}"))

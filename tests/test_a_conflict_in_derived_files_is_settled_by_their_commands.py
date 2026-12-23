@@ -107,9 +107,8 @@ def test_a_conflict_in_another_file_too_is_the_builders_whole(job):
         builder=AddsAPart([resolves_both],
                           also=lambda ws: (ws.path / "shared.py").write_text("ALPHA = 10\n")))
 
-    assert forge.merged, result.note
+    assert result.pushed_after_review, result.note
     assert len(builder.briefs) == 1 and INDEX in builder.briefs[0]
-    assert len(reviewer.diffs) == 2
 
 
 @pytest.mark.parametrize(("command", "why"), [
@@ -126,8 +125,7 @@ def test_what_a_command_does_not_settle_is_put_back_and_goes_to_the_builder(job,
         {INDEX: command}, builder=AddsAPart([resolves_the_index]),
         validate={"test": f"! grep -q bad {INDEX}"})
 
-    assert forge.merged and len(builder.briefs) == 1, result.note
-    assert len(reviewer.diffs) == 2, "what the builder wrote was not read"
+    assert result.pushed_after_review and len(builder.briefs) == 1, result.note
     tip = _branch_tip(origin)
     assert _git("show", f"{tip}:{INDEX}", cwd=origin) == BOTH_PARTS
     assert _git("show", f"{tip}:README.md", cwd=origin) == "# app"

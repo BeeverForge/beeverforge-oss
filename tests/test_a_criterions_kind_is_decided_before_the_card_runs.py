@@ -241,7 +241,12 @@ def test_writing_the_kinds_does_not_settle_what_the_card_blocked(deployment):
     assert not shared.get(product_key(deployment), thread).about.get("settled_at")
 
 
-def test_a_card_that_cannot_be_written_is_said_and_runs_on(deployment, monkeypatch, caplog):
+def test_a_card_that_cannot_be_written_answers_none_not_the_same_as_nothing_to_write(
+        deployment, monkeypatch, caplog):
+    """H (5158013): `[]` must mean two different things no longer the same way — every criterion
+    already had a proof (a card that does not start either way), or the door's write FAILED (a
+    card that does not start YET, with a plan at all, discovered only at the end). The second is
+    `None`."""
     from beeverforge.product import criterion_kinds
 
     ref = _queued_document_card(deployment, ABOUT_THE_DOCUMENT)
@@ -250,11 +255,57 @@ def test_a_card_that_cannot_be_written_is_said_and_runs_on(deployment, monkeypat
     def _refuse(*_a, **_k):
         raise OSError("the tracker is read only")
 
-    monkeypatch.setattr(tracker, "update_body", _refuse)
+    monkeypatch.setattr(tracker, "update_body_over", _refuse)
 
-    assert criterion_kinds.written_on_the_card(deployment, ref, tracker=tracker) == []
+    assert criterion_kinds.written_on_the_card(deployment, ref, tracker=tracker) is None
     assert any("BEEVERFORGE_CRITERION_KINDS_NOT_WRITTEN" in r.getMessage()
                for r in caplog.records)
+
+
+def test_a_card_whose_ticket_could_not_even_be_read_also_answers_none(deployment, monkeypatch):
+    """The same `None`, for the earlier failure: deciding what to write never even got that far."""
+    from beeverforge.product import criterion_kinds
+
+    ref = _queued_document_card(deployment, ABOUT_THE_DOCUMENT)
+    tracker = _tracker(deployment)
+    monkeypatch.setattr(tracker, "get_ticket",
+                        lambda *_a, **_k: (_ for _ in ()).throw(OSError("unread")))
+
+    assert criterion_kinds.written_on_the_card(deployment, ref, tracker=tracker) is None
+
+
+def test_the_pre_flight_writes_the_kinds_again_once_before_giving_up(deployment, monkeypatch):
+    """H: the plan is written again, once, before a card is told it cannot start — a transient
+    door failure must not cost a card its start when trying once more clears it."""
+    from beeverforge.runtime.temporal import activities
+
+    ref = _queued_document_card(deployment, ABOUT_THE_DOCUMENT)
+    tracker = _tracker(deployment)
+    calls = []
+    real = tracker.update_body_over
+
+    def _flaky(issue, body, **over):
+        calls.append(issue)
+        if len(calls) == 1:
+            raise OSError("the tracker is read only")
+        return real(issue, body, **over)
+
+    monkeypatch.setattr(tracker, "update_body_over", _flaky)
+
+    written = activities._say_how_it_ends(deployment, tracker, ref, None)
+
+    assert written and len(calls) == 2, (written, calls)
+
+
+def test_the_pre_flight_gives_up_once_the_second_try_also_fails(deployment, monkeypatch):
+    from beeverforge.runtime.temporal import activities
+
+    ref = _queued_document_card(deployment, ABOUT_THE_DOCUMENT)
+    tracker = _tracker(deployment)
+    monkeypatch.setattr(tracker, "update_body_over",
+                        lambda *_a, **_k: (_ for _ in ()).throw(OSError("read only")))
+
+    assert activities._say_how_it_ends(deployment, tracker, ref, None) is None
 
 
 def test_the_pre_flight_writes_the_kinds_after_the_start_check_lets_the_card_start():

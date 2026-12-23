@@ -41,7 +41,7 @@ A ROW THAT HAS NEVER HEARD OF THIS KEEPS WORKING. A forge add-on written against
 answers `{name, bucket, state}` rows and the aggregate. It does not declare `checks_are_typed`, so
 its aggregate is taken as its own statement about what blocks, the kind is `unknown`, and the same
 table applies: a repair needs the log, and without one a person is asked. Nothing is widened on
-the `ForgeAdapter` Protocol — the declaration is an attribute asked with `getattr`, the way #179's
+the `ForgeAdapter` Protocol — the declaration is an attribute asked through `FORGE`, the way #179's
 `item_space` is — and a test double is not a declaration: only a literal `True` counts.
 
 "NOTHING GATES THIS MERGE" WAS STILL TWO FACTS IN ONE WORD. `none` answered both a pull request
@@ -78,7 +78,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from beeverforge.contracts.forge_capabilities import asked, can, cannot
+from beeverforge.adapters.abilities import FORGE
+from beeverforge.contracts.forge_capabilities import can, cannot
 from beeverforge.contracts.forge_capabilities import declared as says_what_it_can_do
 
 log = logging.getLogger("beeverforge.checks")
@@ -146,6 +147,9 @@ class Check(BaseModel):
     url: str = ""
     #: For a check a person settles: what they do, in the vendor's words. "" when the row has none.
     remedy: str = ""
+    #: Which of its results expired when the base moved, with nothing running in its place
+    #: (`<head>..<what it ran on>`); "" for every other check.
+    expired: str = ""
     #: For a check that declared where its findings live and gave none: why, in a clause a person
     #: can act on ("no comment starts with its marker"). "" for every other check.
     cause: str = ""
@@ -184,9 +188,17 @@ def from_row(row: object) -> Check | None:
         evidence=str(row.get("evidence") or ""),
         url=str(row.get("url") or ""),
         remedy=str(row.get("remedy") or ""),
+        expired=row["expired"] if isinstance(row.get("expired"), str) else "",
         declared=row.get("declared") is True,
         inconclusive=row.get("inconclusive") is True,
     )
+
+
+def verifies(blocking: object, kind: object) -> bool:
+    """Whether a gate of the base verifies the change itself: it stops the merge, and it is not a
+    rule only a person settles. What a read-commit merge requires of a base: without one,
+    nothing on the forge would stand between a commit and its merge."""
+    return blocking is True and kind != PROCESS
 
 
 class CiDecision(BaseModel):
@@ -210,6 +222,13 @@ class CiDecision(BaseModel):
     #: whole answer, not a pull request nobody has looked at yet, and the merge watch does not
     #: wait on it. False on every other forge, and in every history recorded before it existed.
     nothing_expected: bool = False
+    #: The result of a blocking check that expired when the base moved, while nothing runs in its
+    #: place (`Check.expired`): pending for ever unless somebody asks for it again. "" otherwise,
+    #: and in every decision recorded before it.
+    expired: str = ""
+    #: Whether a check that verifies the change stands before this merge (`verifies`). Read by a
+    #: job whose project takes the commit that was read; False in every older decision.
+    verified_on_the_forge: bool = False
     #: The checks a repair is about, typed — name, link and failure log — so a park can say WHICH
     #: check, WHICH step and WHY (#1022). Bounded (`MOST_KEPT`, and each one's evidence to
     #: `MOST_EVIDENCE_CHARS`): `checks` still names every one.
@@ -325,7 +344,10 @@ def decide(checks: list[Check]) -> CiDecision:
             verdict = "pending"
         else:
             verdict = "success"
-        return CiDecision(verdict=verdict, advisory=advisory)
+        stands = any(verifies(c.blocking, c.kind) for c in checks)
+        return CiDecision(verdict=verdict, advisory=advisory, verified_on_the_forge=stands,
+                          expired=next(
+            (c.expired for c in required if c.expired), ""))
 
     # WHAT THE FACTORY CAN DO COMES FIRST. With a build and a process check both red, the repair
     # costs the machine's time and the question costs a person's — so the person is asked once,
@@ -393,14 +415,14 @@ def declares_no_checks(forge: object) -> bool:
     literal `True` and nothing else, as with `checks_are_typed`. The local forge is a directory on
     this machine: its `[]` is the whole answer, the way its `merge_gates` `[]` is "asked, and
     nothing gates a merge here", and not a pull request no check has reported on yet."""
-    return getattr(forge, "checks_never_run", False) is True
+    return FORGE.ask(forge, "checks_never_run", False) is True
 
 
 def declares_typed_checks(forge: object) -> bool:
     """Whether `forge`'s `pr_checks` rows say what each check is. A literal `True` on the row and
     nothing else: a `MagicMock` answers every attribute with a truthy mock, and a test double is
     not a declaration (#179's rule, for the same reason)."""
-    return getattr(forge, "checks_are_typed", False) is True
+    return FORGE.ask(forge, "checks_are_typed", False) is True
 
 
 def read(forge: object, pr: str) -> list[Check]:
@@ -457,7 +479,7 @@ def declared_checks(forge: object) -> dict:
     """The checks the project declared a place for the findings of, `{name: CheckDecl}`. A dict
     and nothing else counts: a `MagicMock` answers every attribute, and a test double is not a
     declaration."""
-    got = getattr(forge, "declared_checks", None)
+    got = FORGE.ask(forge, "declared_checks")
     return got if isinstance(got, dict) else {}
 
 
@@ -491,8 +513,8 @@ def _findings_of(forge: object, pr: str, name: str) -> tuple[str, str]:
     A forge that cannot read them answers `""` with no cause (Azure DevOps, the local forge), and
     the decision stays an ask. A forge READ THAT FAILS is not "no findings": it is said as what
     it is, so the card names the cause."""
-    reader = asked(forge, "check_findings_why")
-    if reader is None:
+    reader = FORGE.ask(forge, "check_findings_why")
+    if not callable(reader):
         return "", ""
     try:
         text, why = reader(pr=pr, name=name)

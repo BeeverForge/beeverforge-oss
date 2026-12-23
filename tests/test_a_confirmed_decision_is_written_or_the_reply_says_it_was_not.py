@@ -339,8 +339,9 @@ def test_the_roles_reading_of_a_claim_is_one_word_and_in_doubt_neither():
         return role(answer, ok).judge_claim(sandbox=None, workspace=None, reply="Recorded: #9.",
                                             claim="Recorded", record="(nothing)")
 
-    assert (read("false"), read("true"), read("It seems so."), read("false", ok=False)) == (
-        "false", "true", "neither", "neither")
+    assert (read("false"), read("true"), read("It seems so.")) == ("false", "true", "neither")
+    # NOBODY READ IT is no verdict of anybody's, and no caller takes it for one
+    assert (read("false", ok=False), read("")) == ("", "")
     assert "Recorded: #9." in prompts[0][1] and "(nothing)" in prompts[0][1]
 
 

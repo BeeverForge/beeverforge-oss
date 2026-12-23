@@ -38,6 +38,7 @@ read fails it is told that in those words — `None` is "I could not look", neve
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import subprocess
@@ -53,8 +54,8 @@ log = logging.getLogger("beeverforge.techlead")
 
 
 def diagnose(project, *, issue: str, state: str = "", note: str = "", tracker=None,
-             branch: str = "", ci_log: str = "", declared_checks: Sequence[str] = (),
-             asks: str = ""):
+             branch: str = "", ci_log: str = "", stop: dict | None = None,
+             declared_checks: Sequence[str] = (), asks: str = ""):
     """The tech-lead's `HandOff` for a parked job, or None when it could not produce a readable one.
 
     Publishes NOTHING. The caller decides who should see it — see the module docstring.
@@ -62,6 +63,7 @@ def diagnose(project, *, issue: str, state: str = "", note: str = "", tracker=No
     `branch` IS THE CARD'S OWN (#1022): a card parked on a failing pipeline is broken on ITS
     branch, and the main line the clone used to be is green — the diagnosis read the wrong code.
     `ci_log` is the failing log the forge holds for its pull request, "" when there is none.
+    `stop` is the stop as data (`contracts.stop.told`), handed over beside the sentence.
 
     `declared_checks` ARE THE REVIEW CHECKS A SPENT CI BUDGET IS ABOUT (#1206): their findings are
     in the comment the project declared, not in a log, so the model is told where they are and a
@@ -78,7 +80,7 @@ def diagnose(project, *, issue: str, state: str = "", note: str = "", tracker=No
     num = str(issue or "").lstrip("#")
     ref = f"#{num}"
     situation = _situation(project, issue=issue, state=state, note=note, tracker=tracker,
-                           ci_log=ci_log, asks=asks)
+                           ci_log=ci_log, stop=stop, asks=asks)
     tmp, cloned = _checkout(project, ref, branch=branch)
     # WHICH CODE IT READS, by the checkout's own word: the card's branch, or — when that could not
     # be cloned — the base that stood in, by its name, never a "main" assumed for it
@@ -210,12 +212,16 @@ def _answers_the_question(ho, asks: str, language: str | None):
 
 
 def _situation(project, *, issue: str, state: str, note: str, tracker=None,
-               ci_log: str = "", asks: str = "") -> str:
+               ci_log: str = "", stop: dict | None = None, asks: str = "") -> str:
     """Everything the tech-lead is told before it opens a file."""
     num = str(issue or "").lstrip("#")
     ref = f"#{num}"
     parts = [f"A job PARKED on an impediment (state={state}) on ticket {ref} and needs a human.\n\n"
              f"Raw failure / note:\n{note}\n\n"]
+    if stop:
+        parts.append("What the factory recorded of this stop, as data (who acts on it first, what "
+                     "it may try by itself, how the job goes on, the cause, and what was already "
+                     f"tried):\n{json.dumps(stop, ensure_ascii=False, default=str)}\n\n")
     if asks:
         parts.append(f"The person is asked this, and nothing else: {asks}\nTheir answers are "
                      "`retry` (the factory puts the change and the base together again) and "
@@ -224,7 +230,7 @@ def _situation(project, *, issue: str, state: str, note: str, tracker=None,
     if ci_log.strip():
         parts.append("The failing CI log of its pull request (the lines around each error; say "
                      "which step failed and why, and who has to act):\n"
-                     f"```\n{ci_log[-6000:]}\n```\n\n")
+                     f"```\n{ci_log}\n```\n\n")
     # ONE TRACKER FOR BOTH READS. The build resolves a credential and, on a GitHub App deployment,
     # mints an installation token; doing it twice in one diagnosis pays that twice for the same
     # answer. It moved up here out of `_ticket_text` when the second read arrived — a helper that
@@ -354,10 +360,18 @@ def _checkout(project, ref: str, *, branch: str = "") -> tuple[Path, bool]:
     misconfiguration."""
     from beeverforge.adapters.forge.registry import clone_url_for
     from beeverforge.credentials import deployment_forge_token, forge_token_for
+    from beeverforge.runtime.card_repo import _ref_repo
     from beeverforge.util.causes import scrubbed
 
     tmp = Path(tempfile.mkdtemp(prefix="beeverforge-techlead-"))
-    repo = repo_of(project)
+    try:
+        # THE CARD'S OWN REPOSITORY (C-18): its branch is in that one, and the project's own would
+        # be diagnosed in its place
+        repo = _ref_repo(project, ref)[0] or repo_of(project)
+    except Exception as exc:  # noqa: BLE001 — the project's own is a thinner read, and is said
+        log.warning("diagnosing %s on the project's own repository: which one the card's change "
+                    "is in could not be read (%s)", ref, str(exc)[:160])
+        repo = repo_of(project)
     if not repo:
         return tmp, False
     # PER PROJECT: one deployment hosts N projects and they no longer share a forge.
@@ -400,11 +414,11 @@ def _clone(url: str, tmp: Path, branch: str = "") -> None:
     repository, so the diagnosis ran without the code. A failed clone raises with git's own
     words, which a `CalledProcessError` never held, and a refusal as it is."""
     with gitowner.upload_pack(url) as served:
-        done = subprocess.run(gitpin.argv(["clone", "--no-local", "--depth", "1", *served,
-                                           *(["--branch", branch] if branch else []), "--",
-                                           url, str(tmp)]),
-                              capture_output=True, text=True, timeout=120, check=False,
-                              env=gitcredential.forge_env(url))
+        command, env = gitcredential.signed(gitpin.argv(
+            ["clone", "--no-local", "--depth", "1", *served,
+             *(["--branch", branch] if branch else []), "--", url, str(tmp)]))
+        done = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False,
+                              env=env)
     if done.returncode != 0:
         said = " ".join(f"{done.stdout or ''}{done.stderr or ''}".split())
         raise RuntimeError(f"git clone exited {done.returncode}: {said or 'it said nothing'}")

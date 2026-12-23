@@ -42,7 +42,11 @@ from tests.test_a_conflict_gets_a_builder_pass_before_anybody_is_called import (
     world,
 )
 from tests.test_the_action_layer import _parked_floor
-from tests.test_the_merge_watch_gives_a_conflict_a_pass import _stopped, _the_end
+from tests.test_the_merge_watch_gives_a_conflict_a_pass import (
+    _stopped,
+    _the_end,
+    begins_before_the_watchs_own_pass,
+)
 
 pytestmark = pytest.mark.owns_its_engine
 
@@ -170,7 +174,8 @@ MOCKS = [*(m for m in people.MOCKS if _named(m) not in {_named(o) for o in _OURS
 
 
 @pytest.fixture(autouse=True)
-def _fresh():
+def _fresh(monkeypatch):
+    begins_before_the_watchs_own_pass(monkeypatch)
     people._fresh.__wrapped__()
     gate._CI[0], gate._MSTATE[0], _HELD[0] = people.QUIET, "dirty", True
     _RERUN_AUTO[0] = True

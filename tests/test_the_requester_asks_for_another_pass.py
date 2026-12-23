@@ -1078,6 +1078,28 @@ async def test_the_job_spends_the_projects_budget_and_past_it_a_person_decides(e
     assert result.state.value == "skipped"
 
 
+@pytest.mark.parametrize("spent, auto, says_who_decides", [
+    (1, False, True), (0, False, False), (1, True, False)])
+def test_the_gate_says_who_decides_from_the_moment_it_opens_again(spent, auto, says_who_decides):
+    """It said so from the next look at the checks on: for a moment a person read "waiting for the
+    checks" at a gate that takes no further change."""
+    from beeverforge.runtime.temporal.io import JobParams
+    from beeverforge.runtime.temporal.workflow import JobWorkflow
+
+    job = JobWorkflow()
+    job._adjust_passes = job._person_passes = spent
+    job._merge_wait = {"working": True}
+    job._the_gate_is_open_again(
+        JobParams(project="acme", issue="7", adjust_passes=1),
+        RunResult(ticket_id="7", state=JobState.PR_OPEN, pr_url=PR, auto_merge=auto), PR,
+        "the pass is over")
+
+    gate = job.awaiting_merge()
+    assert gate["note"].startswith("the pass is over — waiting for the checks"), gate
+    assert ("a person decides now" in gate["note"]) is says_who_decides, gate
+    assert gate["adjusts_left"] == 1 - spent and "working" not in gate
+
+
 @pytest.mark.owns_its_engine
 async def test_a_job_whose_input_predates_the_budget_keeps_two_and_replays(env):
     """A job started before `adjust_passes` existed carries no such key in its input. It reads 2,

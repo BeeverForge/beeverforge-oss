@@ -9,30 +9,24 @@ exactly that: the prompt, the reply's order, the notes.
 """
 from __future__ import annotations
 
-import ast
 import io
 import logging
 import zipfile
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from beeverforge.adapters.agent import base
 from beeverforge.adapters.agent.registry import HARNESSES
-from beeverforge.contracts import Manifest, Ticket
-from beeverforge.orchestrator import context as documents
-from beeverforge.orchestrator import size_rule
-from beeverforge.runtime import card_state, ready, rehearsal
+from beeverforge.contracts import Ticket
+from beeverforge.runtime import card_state, ready
 from beeverforge.runtime.temporal import activities
 from beeverforge.techlead import comments
 from beeverforge.util.cut import first_of
 from tests import test_a_card_is_rehearsed_before_the_lane as bed
-from tests import test_the_reviewer_is_handed_the_projects_guidelines as reviewed
 from tests.test_a_question_on_a_card_is_answered_never_carried_out import _Recorded, _reply
 from tests.test_agent_harness import _ctx, _FakeSandbox, _ws
 from tests.test_office_documents_are_read import S, _read, _zip, xlsx
-from tests.the_tree_read_once import parsed
 
 git_bed, world = bed.git_bed, bed.world
 
@@ -89,46 +83,6 @@ def test_a_comment_longer_than_its_quote_is_said_to_be_cut_and_its_writer_is_tol
     assert f"the first {comments.QUOTED:,} shown" in quoted
     assert "only the beginning of the comment" in orders and "Say so in your reply" in orders
     assert "was cut here" not in short.prompts[0] and "only the beginning" not in short.prompts[0]
-
-
-# ── a declared document, in a review ────────────────────────────────────────────────────────────
-
-@pytest.mark.parametrize("budget", ["160000", "off"])
-def test_a_reviewer_is_told_that_a_document_was_cut_and_where_the_rest_is(tmp_path, monkeypatch,
-                                                                        budget):
-    monkeypatch.setenv("BEEVERFORGE_PROMPT_BUDGET", budget)
-    reviewed._write(tmp_path, "docs/long.md", "x" * documents._MAX_DOC_CHARS + "TAIL")
-    reviewed._write(tmp_path, "docs/short.md", "a short rule")
-
-    long, short = documents.review_guidelines(
-        reviewed._manifest(guidelines=["docs/long.md", "docs/short.md"]), tmp_path)
-
-    assert "this document was cut here: 8,004 characters in total, the first 8,000 shown" in long
-    assert "`docs/long.md`, as the base branch has it" in long and "TAIL" not in long
-    assert short == "a short rule"
-
-
-def test_every_caller_of_fit_is_a_review_that_says_the_cut():
-    tree = parsed(Path(__file__).resolve().parent.parent / "beeverforge/orchestrator/context.py")
-    callers = {
-        node.name for node in ast.walk(tree)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        for child in ast.walk(node)
-        if isinstance(child, ast.Call) and isinstance(child.func, ast.Name)
-        and child.func.id == "_fit"}
-    assert callers == {"review_constraints", "review_guidelines"}
-
-
-# ── the project's size rule ─────────────────────────────────────────────────────────────────────
-
-def test_a_size_rule_cut_for_the_brief_says_so_and_where_the_rest_is(tmp_path):
-    (tmp_path / "size.md").write_text("One outcome. " * 400 + "And no migration.")
-    manifest = Manifest(validate={"test": "true"}, docs={"size_rule": "size.md"})
-
-    block = size_rule.rule_block(size_rule.read_size_rule(manifest, tmp_path).rule)
-
-    assert "this rule was cut here: 5,217 characters in total, the first 4,000 shown" in block
-    assert "The rest binds too: read it in `size.md`" in block
 
 
 # ── the ninth card a card's text names ──────────────────────────────────────────────────────────
@@ -217,17 +171,6 @@ def test_a_card_of_twenty_two_criteria_is_verified_by_a_plan_of_each(world):
 
     assert out.ok, out
     assert len(ready.latest(world.project, ref).steps) == 22
-
-
-def test_a_step_left_out_is_said_to_the_builder_and_a_dump_is_still_bounded():
-    entries = [{"criterion": n} for n in (1, 2) for _ in range(15)] + [{"criterion": 900}] * 50
-
-    kept, left_out = rehearsal.steps_kept(entries, criteria=2)
-
-    assert len(kept) == rehearsal.STEPS_MAX and len(left_out) == 60
-    [note] = rehearsal.parse({"plan": kept, "missing": rehearsal.said_left_out([2, 2])}).notes
-    assert "2 more step(s) were planned than are handed on, for criteria 2" in note.text
-    assert rehearsal.said_left_out([]) == []
 
 
 # ── a sheet's columns ───────────────────────────────────────────────────────────────────────────

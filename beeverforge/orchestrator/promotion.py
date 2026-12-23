@@ -23,6 +23,7 @@ from beeverforge.adapters.notify.base import Level, NullNotifier
 from beeverforge.adapters.notify.base import Notifier as NotifierT
 from beeverforge.adapters.tracker.base import TrackerAdapter
 from beeverforge.contracts import Environment, JobState, Manifest, RunResult
+from beeverforge.contracts import stop as stops
 from beeverforge.contracts.run import HandedBack
 from beeverforge.contracts.state import PROGRESS_MARKS
 from beeverforge.observability import EventKind, EventSink, JobEvent, NullEventSink, now_iso
@@ -42,10 +43,13 @@ Reach = Literal["reached", "red", "not reached"]
 #: or red.
 Why = Literal["", "pending", "unread"]
 
-#: How long ONE WALK waits for deploys still `pending` before the stage counts as not reached
-#: (#501). Shared by every stage of the walk rather than given to each, because the walk runs in
-#: one box launched with a 30-minute timeout (`activities._run_promotion`, under the activity's
-#: 40): a per-stage window on a three-stage chain would outlive the box that waits.
+#: How long ONE WALK waits for deploys still `pending` (#501), never past what the project gives the
+#: whole wait (`timeouts.promotion_minutes`). Shared by every stage of the walk rather than given to
+#: each, because the walk runs in one box launched with a 30-minute timeout
+#: (`activities._run_promotion`, under the activity's 40): a per-stage window on a three-stage chain
+#: would outlive the box that waits. What is left of the project's time is waited for by the engine,
+#: which looks again (`waited`): a deploy longer than the box was held as "not reached", and
+#: nothing ever read that it had ended well.
 REACH_WINDOW_SECONDS = 20 * 60
 #: Between two reads of a pending deploy — the deploy watch's own pace (`_DEPLOY_POLL`): a deploy
 #: is minutes, and every read is a request against the credential every running job shares.
@@ -70,13 +74,28 @@ class PromotionRunner:
     #: dependency this package is shaped to avoid. Whoever builds the runner has the row.
     language: str = ""
     #: The pending-deploy wait (#501), and the two seams a test drives it through without waiting.
-    reach_window: float = REACH_WINDOW_SECONDS
+    reach_window: float | None = None
+    #: How many minutes whoever called this has already waited for its deploys, when it looks again
+    #: for as long as one still runs (the job's workflow); None for a caller that looks once.
+    waited: int | None = None
     reach_poll: float = REACH_POLL_SECONDS
     sleep: Callable[[float], None] = field(default=time.sleep, repr=False)
     clock: Callable[[], float] = field(default=time.monotonic, repr=False)
     #: The outcomes this call reached on the card and did not write, in order (ADR-0055 D7,
     #: #414): the merge it starts from, the park at a gate or a red stage, the delivery.
     _handed_back: list[HandedBack] = field(default_factory=list, init=False, repr=False)
+
+    def _window(self) -> float:
+        """How long this look waits: what a box can, then one read at each look after it."""
+        if self.waited:
+            return 0.0
+        if self.reach_window is not None:
+            return self.reach_window
+        return min(REACH_WINDOW_SECONDS, self.manifest.timeouts.promotion_minutes * 60)
+
+    def _waited_in_all(self) -> int:
+        """The minutes waited for a deploy when this look ends."""
+        return (self.waited or 0) + max(0 if self.waited else 1, round(self._window() / 60))
 
     def _say(self, key: str, **params: object) -> str:
         """One catalogue entry, in this project's language."""
@@ -110,8 +129,9 @@ class PromotionRunner:
         # by its own name; production is human-gated whatever the client calls it, which is what
         # lets a regulated manifest agree with the change-management document it answers to.
         stages, production = self.manifest.promotion_chain()
-        deadline = self.clock() + self.reach_window
-        self._state(ticket_ref, JobState.MERGED)
+        deadline = self.clock() + self._window()
+        if not self.waited:
+            self._state(ticket_ref, JobState.MERGED)
         for name in stages:
             # ENTERED ONLY WHEN THERE IS SOMETHING TO OBSERVE. The state means "observe
             # smoke/health"; passing through it with nothing declared records an observation that
@@ -170,7 +190,8 @@ class PromotionRunner:
             + self._where_line(stage, look_at))
         self._state(ticket_ref, JobState.AWAITING_PROD_APPROVAL)
         return RunResult(ticket_id=ticket_ref, state=JobState.AWAITING_PROD_APPROVAL,
-                         look_stage=stage, look_at=look_at)
+                         look_stage=stage, look_at=look_at,
+                         stop=stops.of(stops.RELEASE_NEEDS_APPROVAL, stage=production))
 
     def _ask_to_confirm(self, stage: str, look_at: str, *, gated: bool) -> str:
         """The one line that asks somebody to check the change is right.
@@ -203,19 +224,20 @@ class PromotionRunner:
         """Tag → prod, ON an authenticated human approval (from the panel). Records who
         approved, the version, and any comment, then observes prod."""
         ref = self.manifest.base_branch
-        tag = f"{self.manifest.prod_tag_prefix}{version}"
-        extra = f": {comment}" if comment else ""
-        self._say_on_ticket(ticket_ref,
-                            self._say("promo.release-approved", approver=approver, tag=tag,
-                                      extra=extra))
-        self._emit(ticket_ref, "note", f"prod approved by {approver} ({tag})")
-        self._state(ticket_ref, JobState.PROD_RELEASING)
-        self.forge.create_tag(tag=tag, ref=ref)
+        tag = f"{self.manifest.prod_tag_prefix}{version}"     # named at a look again too
+        if not self.waited:     # a look again finds it approved, said and tagged
+            extra = f": {comment}" if comment else ""
+            self._say_on_ticket(ticket_ref,
+                                self._say("promo.release-approved", approver=approver, tag=tag,
+                                          extra=extra))
+            self._emit(ticket_ref, "note", f"prod approved by {approver} ({tag})")
+            self._state(ticket_ref, JobState.PROD_RELEASING)
+            self.forge.create_tag(tag=tag, ref=ref)
         self._state(ticket_ref, JobState.PROD_VERIFYING)
         # production is the chain's LAST stage, whatever the client calls it (#109)
         _, production = self.manifest.promotion_chain()
         seen, why = self._verify(ref, self.manifest.environments.get(production or "prod"),
-                                 deadline=self.clock() + self.reach_window)
+                                 deadline=self.clock() + self._window())
         if seen == "reached":
             self._notify(ticket_ref, self._say("promo.live"), "info")
             self._state(ticket_ref, JobState.DONE)
@@ -231,7 +253,8 @@ class PromotionRunner:
         self._notify(ticket_ref, self._say("promo.verify-failed"), "error")
         self._say_on_ticket(ticket_ref, self._say("promo.rollback-ticket"))
         self._state(ticket_ref, JobState.ON_HOLD, reason="prod rollback")
-        return RunResult(ticket_id=ticket_ref, state=JobState.ON_HOLD, note="prod rollback")
+        return RunResult(ticket_id=ticket_ref, state=JobState.ON_HOLD, note="prod rollback",
+                         stop=stops.of(stops.RELEASE_TAKEN_BACK, stage=production, value=tag))
 
     # -- internals --
 
@@ -278,8 +301,8 @@ class PromotionRunner:
                 return "red", ""
             if status == "pending":
                 log.warning("BEEVERFORGE_STAGE_NOT_REACHED deploy_ref=%s ref=%s — its deploy was "
-                            "still pending when the %ds window closed; the stage is held, not "
-                            "passed", env.deploy_ref, ref, int(self.reach_window))
+                            "still pending after %d minutes; the stage is not passed",
+                            env.deploy_ref, ref, self._waited_in_all())
                 return "not reached", "pending"
         if env.health_url:
             return ("reached" if self.observer.health(url=env.health_url) else "red"), ""
@@ -300,16 +323,23 @@ class PromotionRunner:
             self._notify(ticket_ref, self._say("promo.env-unread", env=env), "error")
             self._say_on_ticket(ticket_ref, self._say("promo.env-unread-ticket", env=env))
         elif seen == "not reached":
-            window = max(1, round(self.reach_window / 60))
-            self._notify(ticket_ref, self._say("promo.env-not-reached", env=env, minutes=window),
+            minutes, most = self._waited_in_all(), self.manifest.timeouts.promotion_minutes
+            if self.waited is not None and minutes < most:
+                if not self.waited:
+                    self._say_on_ticket(ticket_ref, self._say(
+                        "promo.env-goes-on-ticket", env=env, minutes=minutes, most=most))
+                return RunResult(ticket_id=ticket_ref, state=JobState.STAGING_VERIFYING,
+                                 stage_pending=env, note=f"{env} {seen} yet")
+            self._notify(ticket_ref, self._say("promo.env-not-reached", env=env, minutes=minutes),
                          "error")
             self._say_on_ticket(ticket_ref, self._say("promo.env-not-reached-ticket", env=env,
-                                                      minutes=window))
+                                                      minutes=minutes))
         else:
             self._notify(ticket_ref, self._say("promo.env-failed", env=env), "error")
             self._say_on_ticket(ticket_ref, self._say("promo.env-failed-ticket", env=env))
         self._state(ticket_ref, JobState.ON_HOLD, reason=f"{env} {seen}")
-        return RunResult(ticket_id=ticket_ref, state=JobState.ON_HOLD, note=f"{env} {seen}")
+        return RunResult(ticket_id=ticket_ref, state=JobState.ON_HOLD, note=f"{env} {seen}",
+                         stop=stops.of(stops.STAGE_UNVERIFIED, stage=env, was=seen))
 
     def _state(self, ticket_ref: str, state: JobState, reason: str | None = None) -> None:
         """Write a PROGRESS MARK on the card, and hand every other state back (ADR-0055 D7, #414).
