@@ -46,6 +46,7 @@ import logging
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 
 from beeverforge.contracts.refs import canonical_ref, ref_label, ref_sort_key
 from beeverforge.contracts.waiting import as_titled, title_in, whole_title_in
@@ -256,6 +257,7 @@ def _settle_one(project, t, title: str, refs: list[str], tickets, *, tracker, bo
                 default_repo: str, graph, platform: bool = False) -> str:
     """`""` when the wait was written on the card `t`, else why it was not. Under the Tech Lead's
     name: the wait is its decision, and only the number of what it decided is new."""
+    from beeverforge.adapters.board.base import stage_key
     from beeverforge.adapters.tracker.parse import parse_ticket_body
     from beeverforge.contracts.ticket import TECH_LEAD
     from beeverforge.lifecycle import CardEvent, transition
@@ -278,7 +280,9 @@ def _settle_one(project, t, title: str, refs: list[str], tickets, *, tracker, bo
     now = parse_ticket_body(id=me, title=t.title or "", body=after, repo="")
     closed = {canonical_ref(x.number) for x in tickets if x.state == "closed"}
     still = [r for r in refs if canonical_ref(r) not in closed]
-    say = waits.said_waits if still else waits.said_delivered
+    say = waits.said_delivered
+    if still:
+        say = partial(waits.said_waits, queued=stage_key(board, t.column) != "backlog")
     note = say(still or refs, decision=now.waits_decided, card=me, language=recorded(project))
     if platform:
         note = f"{note} {waits.said_by_platform(refs, title=title, language=recorded(project))}"
