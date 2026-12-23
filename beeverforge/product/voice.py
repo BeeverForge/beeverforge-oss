@@ -9113,6 +9113,22 @@ def card_outside_the_slice(*, ref: str, project: str, within: str = "",
         ref=ref_label(ref), project=project, within=f" ({within})" if within else "")
 
 
+#: The same gate's sentence when the board could not be read at all.
+_CARD_BOARD_UNREAD = {
+    "pt-BR": ("Não consegui ler o quadro de {project}, então não há como saber se a fábrica já "
+              "pegou o {ref}. Nada foi alterado — tente de novo e, se o quadro continuar ilegível, "
+              "diga isso no próprio card."),
+    "en": ("{project}'s board could not be read, so there is no way to tell whether the factory "
+           "has already taken {ref} up. Nothing was changed — try again, and if the board stays "
+           "unreadable, say it on the card instead."),
+}
+
+
+def card_board_unread(*, ref: str, project: str, language: str | None = None) -> str:
+    """Why card `ref` may not be edited, closed or removed while `project`'s board is unread."""
+    return _pick(_CARD_BOARD_UNREAD, language).format(ref=ref, project=project)
+
+
 #: WHAT THE PRODUCT ROLE OWES, AS ONE LINE ON THE CARD ITSELF (ADR-0055 D11). The person cannot act
 #: on a promise, so it is not on the list of what waits on them; it is on the card it is about.
 _CARD_OWED = {

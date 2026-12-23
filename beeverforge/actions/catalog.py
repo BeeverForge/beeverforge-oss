@@ -10287,14 +10287,12 @@ def _stage(proj, board, issue: str) -> _Stage:
     from beeverforge.adapters.board.base import stage_key, stage_option
     from beeverforge.contracts.in_part import why_in_part
     from beeverforge.contracts.refs import board_key, canonical_ref
-    from beeverforge.product.voice import card_outside_the_slice, card_unmapped
+    from beeverforge.product.voice import card_board_unread, card_outside_the_slice, card_unmapped
 
     if board is None:
         return _Stage()      # tickets only, no columns at all: nothing can have moved it
-    unreadable = _Stage(cannot_tell=(
-        f"{proj.name}'s board could not be read, so there is no way to tell whether the "
-        f"factory has already taken {issue} up. Nothing was changed — try again, and if "
-        f"the board stays unreadable, say it on the card instead."))
+    unreadable = _Stage(cannot_tell=card_board_unread(
+        ref=issue, project=proj.name, language=getattr(proj, "language", None)))
     where = board.columns()
     if where is None:
         return unreadable
