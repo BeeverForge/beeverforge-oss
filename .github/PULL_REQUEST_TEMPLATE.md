@@ -11,8 +11,6 @@ The situation that produced it. If it is a defect, what it did before.
 This project's bar, from [CONTRIBUTING.md](../CONTRIBUTING.md):
 
 - [ ] a guard that fails without this change and passes with it
-- [ ] the guard is proven by mutation — break the thing it protects and watch it go red
-      (`tools/mutate.py`, with the plan committed under `tools/mutations/`)
 - [ ] `ruff check` clean, and the suite green in both orders
       (`python -m pytest -q -n auto`)
 

@@ -287,6 +287,9 @@ def announce(project, *, delivered: set[str], cards: set[str] | None = None) -> 
     # A DELIVERED DOCUMENT IS NAMED, AND WHERE TO READ IT (K8) — read before the lock, as the
     # corpus is: the board and the forge are seconds each, and every other telling waits on it
     named = _documents_of_what_is_due(project, delivered, cards)
+    # ON A SESSION PROJECT THE SESSION SAYS IT (#1292), composed HERE, before the lock: a model
+    # turn is minutes, and every other telling waits on the lock
+    said_by_it = _news_of_what_is_due(project, delivered, cards, named, corpus)
     written: list = []
     missed = 0
     try:
@@ -301,10 +304,10 @@ def announce(project, *, delivered: set[str], cards: set[str] | None = None) -> 
                 # IN THE LANGUAGE OF THE CONVERSATION IT IS TOLD IN (2026-12-13)
                 language = events.language_of(project, where)
                 said_of = named.get(loop.key) or loop
-                text = (followup.delivered_text(said_of, agent_name=agent, language=language,
-                                                corpus=corpus)
-                        + followup.acceptance_question(loop, agent_name=agent,
-                                                       language=language))
+                text = said_by_it.get(loop.key) or (
+                    followup.delivered_text(said_of, agent_name=agent, language=language,
+                                            corpus=corpus)
+                    + followup.acceptance_question(loop, agent_name=agent, language=language))
                 # THE LINE ASKS THIS ACCEPTANCE (K2): a bare yes right after it answers it
                 if not events._tell(project, id=events._event_id(events.DELIVERED, project,
                                                                   *loop.key),
@@ -330,6 +333,107 @@ def announce(project, *, delivered: set[str], cards: set[str] | None = None) -> 
                     "announce stay open for the next", name, events._WAIT_SECONDS, exc)
         missed = max(missed, 1)
     return written, missed
+
+
+def _news_of_what_is_due(project, delivered: set[str], cards: set[str] | None, named: dict,
+                         corpus) -> dict[tuple, str]:
+    """`{loop key: what is announced}` for each delivery due now on a project whose product role is
+    a session (#1292): what the conversation's own session wrote of it, or, when it could not in
+    time, the platform's sentence with the requirement's title beside its number; and under either
+    the platform's own question. {} for any other
+    project, so a classic project announces exactly what it always did. Never raises.
+
+    THE SAME EVENT ID, ONCE: the text only changes WHO WROTE IT. What the door dedups on
+    (`events._event_id`) and what the line asks (`last_asked`) are decided where it is told."""
+    from beeverforge.memory import store as loop_store
+    from beeverforge.memory.ledger import waiting
+    from beeverforge.product import events, followup
+    from beeverforge.roles import news
+
+    if not news.gives_news(project):
+        return {}
+    out: dict[tuple, str] = {}
+    try:
+        open_now = waiting(loop_store.read(getattr(project, "name", "") or ""), owner=events.OWNER)
+        due = followup.delivered(open_now, delivered)
+        mine = [x for x in open_now if (x.kind, x.subject, x.about) in due
+                and (cards is None or events.issues_of(x) & cards)]
+    except Exception as exc:  # noqa: BLE001 — the platform's own sentences are told, said here
+        log.warning("BEEVERFORGE_NEWS_UNREAD [%s] the deliveries due now could not be read for "
+                    "the session to tell (%s)", getattr(project, "name", "?"), str(exc)[:160])
+        return {}
+    agent = events._agent(project)
+    for loop in mine:
+        try:
+            where = (str((loop.context or {}).get("conversation") or "")
+                     or events.room_of(project))
+            language = events.language_of(project, where)
+            said_of = named.get(loop.key) or loop
+            wide = corpus if corpus is not None else _corpus_of(project)
+            found = followup.requirement_of(loop, wide)
+            title = found.title if found is not None else ""
+            text = news.write(project, conversation=where,
+                              event_id=events._event_id(events.DELIVERED, project, *loop.key),
+                              facts=_facts_of(project, said_of, title=title, language=language))
+            # THE QUESTION IS THE PLATFORM'S, WORD FOR WORD, whoever tells the news: the line
+            # records that it asks whether the delivery works, and a yes to it closes that
+            from beeverforge.roles import session
+
+            asks = "" if session.chosen(project) else followup.acceptance_question(
+                loop, agent_name=agent, language=language)
+            out[loop.key] = (text or followup.delivered_text(
+                said_of, agent_name=agent, language=language, corpus=wide, title=title)) + asks
+        except Exception as exc:  # noqa: BLE001 — this one is told as the platform always told it
+            log.warning("BEEVERFORGE_NEWS_UNREAD [%s] what delivery %s means for its person could "
+                        "not be gathered (%s)", getattr(project, "name", "?"), loop.subject,
+                        str(exc)[:160])
+    return out
+
+
+def _corpus_of(project):
+    """The product's corpus, or None when it cannot be read. Never raises."""
+    try:
+        from beeverforge.product.module import ProductModule
+
+        ctx = ProductModule(project).context()
+        return ctx.corpus if ctx.available else None
+    except Exception as exc:  # noqa: BLE001 — the news goes out without the requirement's title
+        log.info("BEEVERFORGE_NEWS_CORPUS_UNREAD [%s] (%s)", getattr(project, "name", "?"),
+                 str(exc)[:160])
+        return None
+
+
+def _facts_of(project, loop, *, title: str, language) -> object:
+    """What the platform knows of a delivery, for the session that tells it (`roles/news.py`): what
+    was asked for, the cards, where it is tried or read, since when, and what it needs from them."""
+    from datetime import UTC, datetime
+
+    from beeverforge.product import events, followup
+    from beeverforge.roles import news
+
+    marks = loop.context or {}
+    refs = sorted(events.issues_of(loop))
+    if marks.get("defect"):
+        asked = ("a fault they reported" + (f": “{marks['title']}”" if marks.get("title") else ""))
+    elif marks.get("ticket"):
+        asked = ("a small change they asked for"
+                 + (f": “{marks['title']}”" if marks.get("title") else ""))
+    else:
+        asked = f"requirement {loop.subject}" + (f", “{title}”" if title else "")
+    where = []
+    for ref in refs:
+        link = events._where_to_try(project, ref)
+        if link and link not in where:
+            where.append(link)
+    documents = followup.documents_line(loop, language=None).strip()
+    return news.Facts(
+        asked=asked, cards=[f"{ref} {events._title_of(project, ref)}".strip() for ref in refs],
+        where="; ".join(where) + (f" {documents}" if documents else ""),
+        since=f"{datetime.now(UTC):%Y-%m-%d %H:%M} UTC, every card of it is done",
+        needs=("they are to say whether it works, when they have tried it. THE PLATFORM ASKS IT "
+               "under your message, in its own words: do not ask it, and ask nothing else. What "
+               "else is open here you may say; a question of yours is taken out."),
+        language=str(language or ""))
 
 
 def with_its_documents(project, loop):
@@ -358,7 +462,7 @@ def with_its_documents(project, loop):
         from beeverforge.product.board import read_board
         from beeverforge.product.delivery import document_link
 
-        tickets, error = read_board(project)
+        tickets, error = read_board(project, limit=0)
         if error:
             # AN UNREADABLE BOARD IS NOT A BOARD OF CARDS THAT DELIVERED NO DOCUMENT
             log.info("BEEVERFORGE_DELIVERY_BOARD_UNREAD [%s] the board could not be read for the "

@@ -213,8 +213,9 @@ the oldest of those lines give way first, so the cost, the review and the newest
 - **Merge — on the current base (ADR-0003).** Before merging, the branch is rebased onto the
   latest base; if the base moved, **every gate re-runs** on the rebased result and the branch
   is re-pushed, then squash-merged. A real textual conflict or a failed re-validation gets one
-  builder pass, and what it wrote is validated and reviewed again; what that does not settle →
-  `on_hold` for a human. It **never crashes**.
+  builder pass that keeps both sides, here and on a pull request that waits (ADR-0065), and what it
+  wrote is validated and reviewed again; what that does not settle → `on_hold` for a human. It
+  **never crashes**.
 - **CI-aware merge (ADR-0004).** When required GitHub checks gate the merge, a durable loop
   watches CI: green → merge; **red → a bounded autonomous repair** (re-invoke the executor on
   the branch with the failing CI logs) → re-push → re-check. Only a genuinely unfixable CI (or

@@ -248,7 +248,11 @@ requirement's status from it:
   record, using the file's `Asked by` and `Date` and the revision of its text. A file that cannot
   be read or has no readable status keeps no record and stays reported as before. The marker
   closes the migration, once per product.
-- **A deployment with no metrics store** (the null sink) keeps reading the file's status line as
+- **A change that goes out for review** (the base refused the direct commit) is kept as a row that
+  waits for the file: it takes effect on the first corpus read that finds the proposed file in the
+  base, unchanged, and is dropped from consideration if a newer record was written meanwhile.
+- **A deployment with no metrics store that can be read back** (the null sink, or the in-memory
+  one) keeps reading the file's status line as
   it always did: an installation that upgrades behaves as today until a store is configured.
 - **What a front end reads.** The requirement carries `accepted_by`, `accepted_on` and
   `accepted_revision` from the record; the existing requirement reads do not yet forward them.

@@ -736,6 +736,28 @@ def decision_cells(text: str) -> list[tuple[str, str, str]]:
     return out
 
 
+def newest_decision(r: Requirement) -> str:
+    """"" or `r`'s newest recorded decision, with its day: a requirement withdrawn only in its
+    decisions, before a status existed for that, is never again counted in force on the status
+    word alone — the newest row of the register `r.has_decisions` already counts, read here."""
+    if not r.has_decisions:
+        return ""
+    cells = decision_cells(r.body)
+    if not cells or not cells[-1][1]:
+        return ""
+    day, decision, _who = cells[-1]
+    return f" — its newest decision{f', {day}' if day else ''}: “{decision}”"
+
+
+def never_built_note(r: Requirement, is_unbuilt: bool) -> str:
+    """The bracket suffix a requirement never built carries (Q3, one place every lister of
+    requirements reads the same way): its own newest decision too, when its status does not
+    show it is no longer live — a withdrawal recorded there alone is never missed again."""
+    if not is_unbuilt:
+        return ""
+    return ", ALL ITS CARDS CLOSED AS NOT PLANNED" + (newest_decision(r) if r.is_live else "")
+
+
 def load_corpus(requirements_dir: str | Path, *, product: str = "") -> Corpus:
     """Every `NNNN-slug.md` under a directory, parsed and cross-checked.
 
@@ -778,6 +800,8 @@ def load_corpus(requirements_dir: str | Path, *, product: str = "") -> Corpus:
 
         if requirement_acceptance.store_enabled():
             try:
+                requirement_acceptance.settle(
+                    product, {path.name: text for path, text in files})
                 rows, migrated = requirement_acceptance.snapshot(product)
                 if not migrated:
                     legacy = []
@@ -825,15 +849,21 @@ def load_corpus(requirements_dir: str | Path, *, product: str = "") -> Corpus:
     findings += _cross_check(reqs)
     return Corpus(requirements=reqs, findings=findings, template=template)
 
-def _by_slug(reqs: list[Requirement]) -> dict[str, list[Requirement]]:
-    """Requirements grouped by the slug in their filename, oldest number first.
 
-    The slug is derived from the title by the same `slugify` the writer uses, so it is the one
-    identity two files can share without sharing a number."""
+def title_slug(requirement: Requirement) -> str:
+    """The slug of the title `requirement` has NOW, the one identity two files can share without
+    sharing a number. Its file keeps the name it was born with when the title is revised,
+    so the name is read only where the text has no title."""
+    from beeverforge.product.authoring import slugify
+
+    return slugify(requirement.title) if requirement.title else requirement.slug
+
+
+def _by_slug(reqs: list[Requirement]) -> dict[str, list[Requirement]]:
+    """Requirements grouped by the slug of their title, oldest number first."""
     groups: dict[str, list[Requirement]] = {}
     for r in sorted(reqs, key=lambda x: x.number):
-        if r.slug:
-            groups.setdefault(r.slug, []).append(r)
+        groups.setdefault(title_slug(r), []).append(r)
     return groups
 
 
@@ -849,7 +879,7 @@ def _cross_check(reqs: list[Requirement]) -> list[Finding]:
     # `0003-totais-de-iva-…`, both live, one of them accepted. The two supersede paths that
     # existed both require the DRAFTER to know it is replacing something; here it did not, because
     # the conversation called the new text "the final version of requirement 2" and this platform
-    # has no update-in-place, so the rewrite minted a new number and left its own predecessor
+    # had no update-in-place, so the rewrite minted a new number and left its own predecessor
     # standing. An error rather than a warning: the factory picks whichever it reads first.
     for slug, group in _by_slug(reqs).items():
         live = [r for r in group if r.is_live]

@@ -52,6 +52,8 @@ BY = Actor(id="rob", display="Rob", via="panel", admin=True)
 FORGE: dict[str, str] = {}
 RUNS: list[int] = []
 SETTLED: list[tuple[str, str]] = []
+#: …and the box it named for the host to be cleared of
+BOXES: list[tuple[str, str, int]] = []
 MARKED: list[str] = []
 
 
@@ -60,6 +62,7 @@ def _fresh():
     FORGE.clear()
     RUNS.clear()
     SETTLED.clear()
+    BOXES.clear()
     MARKED.clear()
 
 
@@ -104,6 +107,7 @@ async def forge_ended_by(inp: MergeCheckInput) -> dict:
 @activity.defn(name="settle_ticket")
 async def spy_settle(inp: HoldSyncInput) -> str:
     SETTLED.append((inp.state, inp.note))
+    BOXES.append((inp.state, inp.sandbox, inp.change))
     return inp.state
 
 
@@ -261,6 +265,9 @@ async def test_a_resume_while_the_pull_request_is_open_runs_the_job_again(env):
 
     assert RUNS == [0, 1]
     assert result.state == JobState.SKIPPED
+    # a skipped job names its box, so one a dead worker left goes with the card
+    [(_state, box, change)] = [b for b in BOXES if b[0] == JobState.SKIPPED.value]
+    assert box and change == 0, BOXES
 
 
 async def test_a_pull_request_closed_during_the_merge_watch_ends_the_job_without_a_park(env):

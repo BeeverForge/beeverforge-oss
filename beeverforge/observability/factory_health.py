@@ -28,8 +28,11 @@ reading for the next one. A blocking read runs on a daemon thread of its own, ne
 executor the gate needs (`health._off_the_loop`). Nothing here writes, clones, fetches, pauses or
 asks a model: the knowledge map is read from what the refresh recorded (`knowledge/freshness.py`),
 the board from one listing of it, the jobs and the poller from the engine reads the floor already
-shares (`floor/reading.py`), the box from the proof and the hold the poller keeps, and what became
-of a card whose deploy ended red from that one card's record (`lifecycle/record.py`).
+shares (`floor/reading.py`), the box from the proof and the hold the poller keeps, what became
+of a card whose deploy ended red from that one card's record (`lifecycle/record.py`), whether the
+product's searches ran by meaning from what they recorded beside its index
+(`product/index/meaning_record.py`), and whether a model could run here from the embed row's own
+readiness, which runs a toy of three tokens through the installed library and loads no model.
 
 SAFE TO HAND A MONITOR. The answer carries counts, ages, states, commits, versions and the names of
 checks and projects. No credential, no person's words (not even the note an operator left on a
@@ -52,7 +55,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from beeverforge.observability import health
+from beeverforge.contracts import stop as stops
+from beeverforge.contracts.in_part import why_in_part
+from beeverforge.observability import health, limits
+from beeverforge.runtime.lanes import HELD, place_of
 from beeverforge.util.single_flight import _OneAtATime
 
 log = logging.getLogger("beeverforge.health.factory")
@@ -92,19 +98,29 @@ DEFAULTS: dict[str, float] = {
     "notices_warn_hours": 24, "notices_fail_hours": 72,
     "todo_warn_hours": 48, "todo_fail_hours": 0,
     "needs_action_warn_hours": 24, "needs_action_fail_hours": 72,
+    # THE PRODUCT'S SEARCH BY MEANING (`project.product_search`). Not ages: a share of the index,
+    # a window, and two counts of searches made inside it. The window is how far back searches are
+    # counted; a `0` on either count turns that level off.
+    "product_search_unembedded_warn_percent": 20,
+    "product_search_window_hours": 1,
+    "product_search_degraded_warn": 1, "product_search_degraded_fail": 3,
     # THE ROLE'S MEMORY OF ITS PEOPLE AND PRODUCT (`project.product_memory`): how old the oldest
     # conversation line still unread is - the pass reads up to half an hour ago, so a day is
     # four ticks missed - and how old the pass's own measure may be (four ticks and two hours).
     "product_memory_warn_hours": 24, "product_memory_fail_hours": 72,
     "product_memory_unmeasured_hours": 26,
+    # THE LIMITS REACHED (`project.limits`) that held, stopped or lost something: how many times
+    # since yesterday, all of them together.
+    "limits_warn_count": 1,
 }
 
 #: The checks, in the order they are answered. Stable: an alarm is configured on these names.
 FACTORY_CHECKS = ("factory.engine", "factory.worker", "factory.version", "factory.registry",
                   "factory.poller", "factory.lanes", "factory.waiting", "factory.model_routes",
-                  "factory.disk", "factory.memory", "factory.notices")
-PROJECT_CHECKS = ("project.knowledge_map", "project.context_index", "project.product_memory",
-                  "project.board",
+                  "factory.search_by_meaning", "factory.disk", "factory.memory",
+                  "factory.notices")
+PROJECT_CHECKS = ("project.knowledge_map", "project.context_index", "project.product_search",
+                  "project.product_memory", "project.board", "project.limits",
                   "project.forge_access", "project.pickup", "project.todo",
                   "project.needs_action", "project.deploy", "project.box_proof",
                   "project.readiness", "project.notices")
@@ -351,6 +367,12 @@ def _read_registry() -> list:
     return list(ProjectRegistry().list())
 
 
+def _read_refused() -> dict[str, str]:
+    from beeverforge.registry import ProjectRegistry
+
+    return ProjectRegistry().refused()
+
+
 def _box_of(project) -> dict:
     """The box proof the poller's gate reads (`box_prove.load`) and the hold the poller last
     announced for it (`box_prove.announce_gate`'s marker, cleared when pickup opens again).
@@ -490,6 +512,60 @@ def _read_context_index(project) -> dict | None:
             "running_since": said.get("running_since")}
 
 
+#: What `registry.readiness` answers, as the one word the check and a monitor read: why the
+#: product's search does or does not run by meaning here. `words` splits three ways below.
+_READINESS_REASON = {"semantic": "runs", "broken": "library-cannot-run", "off": "turned-off",
+                     "add-on": "add-on"}
+
+
+def _read_search_by_meaning() -> dict:
+    """Whether THIS process can search a product by meaning: the embed row's own readiness
+    (`registry.readiness` — the model's folder, its files and their pinned digests, then a toy
+    model of three tokens run through the INSTALLED library, `LocalRow.library_works`), the same
+    answer `beeverforge doctor` gives. It loads no model and asks none: the weights are hashed once
+    per process (`local._digest` keeps it by size and time), and the library check takes
+    milliseconds.
+
+    ASKED IN THE CORE, AND THAT IS THE WORKER'S ANSWER TOO, ON COMPOSE. The searches run in the
+    worker, and the core serves this answer; but the core is the worker's own image
+    (`docker-compose.yml`: the same `image:`), the model is baked into that image
+    (`/opt/beeverforge-models/…`, `docker/worker.Dockerfile`) and named there by
+    `BEEVERFORGE_EMBED_MODEL`, and both halves take the whole `.env.compose` while neither's own
+    `environment:` names an embedding variable. So the folder, the library and the setting the core
+    reads are the worker's, byte for byte. Where a deployment runs the two apart and they differ,
+    `project.product_search` — what the worker's own searches recorded — is the one that tells.
+
+    The sentence `readiness` returns stays out: it carries the model's folder and the library's own
+    exception text. What leaves is the mode, one word for why, and the versions installed."""
+    from beeverforge.adapters.embed import local, registry
+
+    mode, _why = registry.readiness()
+    reason = _READINESS_REASON.get(mode, "unknown")
+    if mode == "words":
+        # NOT RUNNING BY MEANING, AND THREE DIFFERENT FACTS: a row nobody ships was named, a model
+        # was named that cannot be used here (its folder, files, digest or the extra), or nothing
+        # was named at all — the first two a configuration that does not work, the last a choice
+        # nobody made
+        named = bool((os.environ.get(local.MODEL_ENV) or "").strip())
+        reason = ("unknown-row" if registry.kind() != registry.DEFAULT_KIND
+                  else "model-unusable" if named else "not-configured")
+    return {"mode": mode, "reason": reason,
+            "versions": {name: local._version(name) for name in local.LIBRARIES}}
+
+
+def _read_product_search(project) -> dict | None:
+    """What the product's own searches and syncs recorded about searching by meaning
+    (`product/index/meaning_record.py`), read where the worker wrote it — None for a project with
+    no product role, `{}` when nothing was recorded yet."""
+    product = getattr(project, "product", None)
+    if product is None or not getattr(product, "enabled", True):
+        return None
+    from beeverforge.product.index import meaning_record
+    from beeverforge.product.key import product_key
+
+    return meaning_record.read(product_key(project)) or {}
+
+
 def _read_product_memory(project) -> dict | None:
     """How far behind the conversations the role's memory stands, as the last pass measured it
     (`product/remember.py::note_lag`), read where the worker wrote it - None for a project with no
@@ -500,6 +576,10 @@ def _read_product_memory(project) -> dict | None:
     from beeverforge.product import remember
 
     return remember.read_lag(project) or {}
+
+
+def _read_limits(project) -> dict[str, int]:
+    return limits.counted(project.name)
 
 
 def _read_forge(project) -> bool:
@@ -513,7 +593,7 @@ def _read_forge(project) -> bool:
 def _read_board(project) -> dict:
     """One read of the board, as the panel's board read makes it: which column each open card is in
     and when it was last updated. `{"board": False}` for a project with no board; `columns: None`
-    for a board that could not be read."""
+    for a board that could not be read; `part` says why when it was read and not to its end."""
     from beeverforge.adapters.board import build_board
     from beeverforge.adapters.board.base import _polled_column, stage_key
     from beeverforge.adapters.tracker.registry import build_tracker
@@ -537,7 +617,9 @@ def _read_board(project) -> dict:
     todo = [updated.get(ref, "") for ref, column in placed.items() if column == queue]
     needs = [updated.get(ref, "") for ref, column in placed.items()
              if stages.get(column) == "needs_action"]
-    return {"board": True, "columns": len(names), "todo": todo, "needs_action": needs}
+    part = "; ".join(w for w in (why_in_part(summaries), why_in_part(placed)) if w)
+    return {"board": True, "columns": len(names), "todo": todo, "needs_action": needs,
+            **({"part": part} if part else {})}
 
 
 # ── the checks ──────────────────────────────────────────────────────────────────────────────────
@@ -653,10 +735,15 @@ def version_check(source: Any) -> Check:
                  value)
 
 
-def registry_check(source: Any) -> Check:
+def registry_check(source: Any, refused: Any = None) -> Check:
+    """`refused` is `ProjectRegistry.refused`'s: a project this version does not run has no line of
+    its own in this answer, so it is named here."""
     name = "factory.registry"
     if isinstance(source, Unread):
         return _unknown(name, source, "the project registry")
+    if isinstance(refused, dict) and refused:
+        return Check(name, WARN, "; ".join(refused.values()),
+                     {"projects": len(source), "refused": sorted(refused)})
     return Check(name, OK, f"{len(source)} project(s) registered", {"projects": len(source)})
 
 
@@ -748,11 +835,15 @@ def lanes_check(floor: Any, t: dict, now: datetime) -> Check:
         return _unknown(name, floor, "the job list", threshold)
     if floor.get("jobs") is None:
         return Check(name, UNKNOWN, "the job list could not be read", threshold=threshold)
-    held = _running(floor)
+    running = _running(floor)
+    # THE SLOTS IN USE ARE THE JOBS' THAT WORK (ADR-0065); what waits for a person is counted beside
+    # them, by `factory.waiting` too
+    held = [j for j in running if place_of(j) == HELD]
     # A JOB NOBODY COULD ASK IS NOT KNOWN TO WORK (#145): it may be parked or at a gate.
     working = [j for j in held if not waits_on_a_person(j) and not j.get("unread")]
     age, at = _oldest([str(j.get("start_time") or "") for j in working], now)
-    value = {"in_use": len(held), "ceiling": floor.get("slots"), "oldest_running_s": age}
+    value = {"in_use": len(held), "ceiling": floor.get("slots"), "oldest_running_s": age,
+             "without_a_place": len(running) - len(held)}
     if floor.get("slots") == 0:
         return Check(name, WARN, "this deployment runs no job at once "
                                  "(BEEVERFORGE_MAX_CONCURRENT_JOBS=0)", value, threshold)
@@ -765,7 +856,9 @@ def lanes_check(floor: Any, t: dict, now: datetime) -> Check:
                                     f"running job is not known", value, threshold)
     status = _by_age(age, 3600 * t["job_running_warn_hours"], 3600 * t["job_running_fail_hours"])
     said = (f"{len(held)} of {floor.get('slots')} job slots in use"
-            + (f"; the oldest running job started {_hours(age)} ago" if age is not None else ""))
+            + (f"; the oldest running job started {_hours(age)} ago" if age is not None else "")
+            + (f"; {len(running) - len(held)} more wait for a person or for their turn, and hold "
+               f"none" if len(running) > len(held) else ""))
     return Check(name, status, said, value, threshold, since=at if status != OK else None)
 
 
@@ -780,7 +873,8 @@ def waiting_check(floor: Any, t: dict, now: datetime) -> Check:
         return Check(name, UNKNOWN, "the job list could not be read", threshold=threshold)
     waiting = [j for j in floor["jobs"] if waits_on_a_person(j)]
     age, at = _oldest([str(j.get("start_time") or "") for j in waiting], now)
-    value = {"jobs": len(waiting), "oldest_s": age}
+    # WHAT THE STOPPED JOBS STOPPED ON, by code, the ones the factory tries again included
+    value = {"jobs": len(waiting), "oldest_s": age, "stops": stops.counted(floor["jobs"])}
     silent = sum(1 for j in floor["jobs"] if j.get("unread"))
     if not waiting and silent:
         return Check(name, UNKNOWN, f"{silent} running job(s) did not answer, so whether one waits "
@@ -806,6 +900,62 @@ def model_routes_check(source: Any, t: dict, now: datetime) -> Check:
     return Check(name, status, f"the newest model answer was {_hours(age)} ago, over "
                                f"{len(routes)} route(s)", {"routes": routes}, threshold,
                  since=at if status != OK else None)
+
+
+#: The reasons a model was named and cannot be used here — `fail`: the deployment asked for search
+#: by meaning and every product search answers by words.
+_CANNOT = ("library-cannot-run", "model-unusable", "unknown-row")
+
+
+def search_by_meaning_check(source: Any) -> Check:
+    """Whether the product's search can run by meaning on this deployment.
+
+    `ok` when it runs, and when the deployment chose words only (`BEEVERFORGE_EMBED=none`) or an
+    add-on's row this process does not build; `warn` when no model is configured at all — the
+    search works, by words, and a person worded differently from a document does not find it;
+    `fail` when a model IS configured and cannot be used: the deployment was told it has search by
+    meaning and has not, which is the defect that ran for days with nothing to alarm on."""
+    name = "factory.search_by_meaning"
+    if isinstance(source, Unread):
+        return _unknown(name, source, "the embedding row's readiness")
+    reason = source.get("reason")
+    versions = source.get("versions") or {}
+    value = {"mode": source.get("mode"), "reason": reason,
+             "configured": reason in ("runs", "add-on", *_CANNOT), "versions": versions}
+    installed = ", ".join(f"{k} {v}" for k, v in versions.items()) or "versions unknown"
+    words = "every product search answers by exact words, metadata and time only"
+    if reason == "runs":
+        return Check(name, OK, f"the product's search runs by meaning as well as by words "
+                               f"({installed})", value)
+    if reason == "turned-off":
+        return Check(name, OK, "does not apply: search by meaning is turned off on purpose on this "
+                               "deployment (BEEVERFORGE_EMBED=none) — the product's search runs "
+                               "by words, as chosen", value)
+    if reason == "add-on":
+        return Check(name, OK, "the product's search uses an add-on's embedding row, which is not "
+                               "built here — `project.product_search` says whether each product's "
+                               "searches ran by meaning", value)
+    if reason == "not-configured":
+        return Check(name, WARN, f"no embedding model is configured, so {words}: a question worded "
+                                 f"differently from a document does not find it — set "
+                                 f"BEEVERFORGE_EMBED_MODEL (the published worker image does), or "
+                                 f"BEEVERFORGE_EMBED=none to choose words only", value)
+    if reason == "library-cannot-run":
+        return Check(name, FAIL, f"search by meaning is configured, and the installed embedding "
+                                 f"library cannot run it ({installed}): {words} — `beeverforge "
+                                 f"doctor <project>` says why; reinstall the `embed` extra's "
+                                 f"pinned set", value)
+    if reason == "model-unusable":
+        return Check(name, FAIL, f"search by meaning is configured, and the model cannot be used "
+                                 f"here — its folder, its files, their pinned digests or the "
+                                 f"`embed` extra: {words} — `beeverforge doctor <project>` says "
+                                 f"which", value)
+    if reason == "unknown-row":
+        return Check(name, FAIL, f"BEEVERFORGE_EMBED names an embedding row nobody ships: {words} "
+                                 f"— `beeverforge doctor <project>` names the rows there are",
+                     value)
+    return Check(name, UNKNOWN, "the embedding row answered a readiness this answer does not know",
+                 value)
 
 
 def _percent_check(name: str, used: float | None, total: float | None, warn: float, fail: float,
@@ -931,6 +1081,111 @@ def context_index_check(source: Any, t: dict, now: datetime) -> Check:
                  since=source.get("refreshed_at") if status != OK else None)
 
 
+#: Why a search did not run by meaning, as a sentence — from the record's one word.
+_WHY_SAID = {"no-model": "no model could be used where it ran",
+             "stage-failed": "the model failed on the query, or the index's vectors were made by "
+                             "another model and are being made again"}
+
+
+def product_search_check(source: Any, t: dict, now: datetime) -> Check:
+    """What the product's own searches found, from the record they keep beside its index
+    (`product/index/meaning_record.py`) — the worker's verdict, where `factory.search_by_meaning`
+    is the core's.
+
+    TWO QUESTIONS. How much of the index has no vector yet (`warn` at
+    `product_search_unembedded_warn_percent`): those items are found by their words only. And
+    whether the searches ran by meaning: `warn` when `product_search_degraded_warn` of the searches
+    in the window (`product_search_window_hours`) did not, `fail` when every one of them did not and
+    there were `product_search_degraded_fail` at least. When no search was made in the window, the
+    newest search decides between `ok` and `warn`: the last thing known stands until a search says
+    otherwise. A search made while the deployment chose words only is counted for neither."""
+    from beeverforge.knowledge.freshness import utc
+    from beeverforge.product.index.meaning_record import OFF
+
+    name = "project.product_search"
+    warn_percent = t["product_search_unembedded_warn_percent"]
+    window_s = 3600 * t["product_search_window_hours"]
+    warn_n, fail_n = t["product_search_degraded_warn"], t["product_search_degraded_fail"]
+    threshold = {"unembedded_warn_percent": warn_percent,
+                 "window_hours": t["product_search_window_hours"],
+                 "degraded_warn": warn_n, "degraded_fail": fail_n}
+    if isinstance(source, Unread):
+        return _unknown(name, source, "the record of the product's searches", threshold)
+    if source is None:
+        return Check(name, OK, "does not apply: this project has no product role",
+                     {"product": False}, threshold)
+    index = source.get("index") if isinstance(source.get("index"), dict) else None
+    searches = [s for s in (source.get("searches") or []) if isinstance(s, dict)]
+    if index is None and not searches:
+        return Check(name, UNKNOWN, "no search and no sync of the product's index has recorded "
+                                    "yet whether it runs by meaning", {"product": True},
+                     threshold)
+    if source.get("meaning") == OFF:
+        return Check(name, OK, "does not apply: search by meaning is turned off on purpose on this "
+                               "deployment (BEEVERFORGE_EMBED=none)",
+                     {"product": True, "meaning": OFF}, threshold)
+
+    # ── how much of the index can be found by meaning
+    items = without = percent = None
+    if index is not None:
+        items = max(0, int(index.get("items") or 0))
+        without = max(0, items - int(index.get("with_vector") or 0))
+        percent = round(100.0 * without / items, 1) if items else 0.0
+    unembedded = WARN if warn_percent and percent is not None and percent >= warn_percent else OK
+
+    # ── whether the searches ran by meaning: a search made while words were chosen is neither
+    dated = sorted(((at, s) for s in searches if s.get("why") != OFF
+                    for at in (utc(s.get("at")),) if at is not None), key=lambda pair: pair[0])
+    recent = [(at, s) for at, s in dated if (now - at).total_seconds() < window_s]
+    degraded = [(at, s) for at, s in recent if not s.get("ran")]
+    by_words = [(at, s) for at, s in dated if not s.get("ran")]
+    newest = dated[-1] if dated else None
+    searched, since = OK, None
+    if recent:
+        if fail_n and len(degraded) == len(recent) and len(recent) >= fail_n:
+            searched = FAIL
+        elif warn_n and len(degraded) >= warn_n:
+            searched = WARN
+        if searched != OK:
+            since = degraded[0][0].isoformat()
+    elif newest is not None and not newest[1].get("ran") and warn_n:
+        searched, since = WARN, newest[0].isoformat()
+
+    value = {"product": True, "meaning": source.get("meaning"),
+             "indexed": items, "without_vector": without, "without_vector_percent": percent,
+             "indexed_at": index.get("at") if index else None,
+             "searches": len(recent), "degraded": len(degraded),
+             "newest_search_at": newest[0].isoformat() if newest else None,
+             "newest_degraded_at": by_words[-1][0].isoformat() if by_words else None,
+             "newest_degraded_why": by_words[-1][1].get("why") if by_words else None}
+
+    window = _hours(window_s)
+    why = _WHY_SAID.get(str(by_words[-1][1].get("why")), "why is in the worker's log") \
+        if by_words else ""
+    if recent and degraded and len(degraded) == len(recent):
+        said = (f"every search of the last {window} ({len(recent)}) ran without the meaning "
+                f"stage — {why}: the product owner finds only what is worded like the question")
+    elif recent and degraded:
+        said = (f"{len(degraded)} of the {len(recent)} searches of the last {window} ran without "
+                f"the meaning stage — {why}")
+    elif recent:
+        said = f"the {len(recent)} search(es) of the last {window} ran by meaning"
+    elif newest is not None:
+        age = _hours(max(0.0, (now - newest[0]).total_seconds()))
+        said = (f"no search in the last {window}; the newest, {age} ago, ran "
+                + (f"without the meaning stage — {why} — and none was made since"
+                   if not newest[1].get("ran") else "by meaning"))
+    else:
+        said = "no search recorded yet"
+    if index is None:
+        said += "; no sync of the index recorded yet"
+    elif without:
+        said += (f"; {without} of the {items} items of the index have no vector yet ({percent:g}%)"
+                 + (" — found by their words only until the scheduled pass embeds them"
+                    if unembedded != OK else ""))
+    return Check(name, _worst([unembedded, searched]), said, value, threshold, since=since)
+
+
 def product_memory_check(source: Any, t: dict, now: datetime) -> Check:
     """Whether the role's memory of its people and its product is up to date with the
     conversations (`product/remember.py`): the age of the oldest line past the quiet time that no
@@ -989,8 +1244,32 @@ def board_check(source: Any) -> Check:
         return Check(name, FAIL, "the board could not be read — almost always its credential "
                                  "(`beeverforge doctor <project>` says which)",
                      {"board": True, "readable": False})
-    return Check(name, OK, "the board reads", {"board": True, "readable": True,
-                                               "columns": source.get("columns")})
+    value = {"board": True, "readable": True, "columns": source.get("columns")}
+    if source.get("part"):
+        return Check(name, WARN, f"the board is read in part: {source['part']}. What needs every "
+                                 f"card (a title already there, what a card waits for, the queue, "
+                                 f"the counts) is not judged until the project reads a smaller "
+                                 f"slice of its tracker", {**value, "whole": False})
+    return Check(name, OK, "the board reads, to its last card", value)
+
+
+def limits_check(source: Any, t: dict) -> Check:
+    """The limits reached for this project today and yesterday (`observability/limits.py`)."""
+    name = "project.limits"
+    threshold = {"warn_count": t["limits_warn_count"]}
+    if isinstance(source, Unread):
+        return _unknown(name, source, "the count of the limits reached", threshold)
+    times = sum(source.values())
+    value = {"times": times, "limits": dict(sorted(source.items()))}
+    if not times:
+        return Check(name, OK, "no limit cut or stopped anything since yesterday", value, threshold)
+    named = ", ".join(f"{limit} ({n})" for limit, n in
+                      sorted(source.items(), key=lambda kv: (-kv[1], kv[0])))
+    pressing = sum(n for limit, n in source.items() if limit in limits.PRESSING)
+    warn = 0 < t["limits_warn_count"] <= pressing
+    return Check(name, WARN if warn else OK,
+                 f"limits reached since yesterday, with how often: {named}. The log says what each "
+                 f"left out ({limits.REACHED})", value, threshold)
 
 
 def forge_check(source: Any) -> Check:
@@ -1027,12 +1306,16 @@ def _cards(name: str, source: Any, key: str, warn_h: float, fail_h: float, now: 
     cards = source.get(key) or []
     age, at = _oldest(cards, now)
     value = {"cards": len(cards), "oldest_s": age}
+    # WHAT IS OLD IN A PART IS OLD; a part with nothing old in it says nothing of the rest
+    part = source.get("part")
+    rest = " — in the part of the board that was read" if part else ""
+    well = UNKNOWN if part else OK
     if not cards:
-        return Check(name, OK, f"no card {what}", value, threshold)
+        return Check(name, well, f"no card {what}{rest}", value, threshold)
     status = _by_age(age, 3600 * warn_h, 3600 * fail_h) if judged else OK
-    return Check(name, status, f"{len(cards)} card(s) {what}; the oldest was last updated "
-                               f"{_hours(age)} ago", value, threshold,
-                 since=at if status != OK else None)
+    return Check(name, well if status == OK else status,
+                 f"{len(cards)} card(s) {what}; the oldest was last updated {_hours(age)} "
+                 f"ago{rest}", value, threshold, since=at if status != OK else None)
 
 
 def todo_check(source: Any, pickup: Any, t: dict, now: datetime) -> Check:
@@ -1193,7 +1476,9 @@ async def report(*, now: datetime | None = None) -> dict:
             "worker": _source("worker", _read_worker),
             "version": _source("version", lambda: _on_a_thread(_read_version)),
             "host": _source("host", lambda: _on_a_thread(_read_host)),
+            "refused": _source("refused", lambda: _on_a_thread(_read_refused)),
             "models": _source("models", lambda: _on_a_thread(lambda: _read_models(projects))),
+            "meaning": _source("meaning", lambda: _on_a_thread(_read_search_by_meaning)),
         }
         got = await asyncio.gather(*(s.get(left()) for s in keys.values()))
         return dict(zip(keys, got, strict=True))
@@ -1205,9 +1490,12 @@ async def report(*, now: datetime | None = None) -> dict:
                                      lambda: _on_a_thread(lambda: _read_knowledge_map(p))),
             "context_index": _source(f"context:{name}",
                                      lambda: _on_a_thread(lambda: _read_context_index(p))),
+            "product_search": _source(f"search:{name}",
+                                      lambda: _on_a_thread(lambda: _read_product_search(p))),
             "product_memory": _source(f"memory:{name}",
                                       lambda: _on_a_thread(lambda: _read_product_memory(p))),
             "notices": _source(f"notices:{name}", lambda: _on_a_thread(lambda: _read_notices(p))),
+            "limits": _source(f"limits:{name}", lambda: _on_a_thread(lambda: _read_limits(p))),
             "board": _source(f"board:{name}", lambda: _on_a_thread(lambda: _read_board(p)),
                              remote=True),
             "forge": _source(f"forge:{name}", lambda: _on_a_thread(lambda: _read_forge(p)),
@@ -1242,11 +1530,12 @@ async def report(*, now: datetime | None = None) -> dict:
         engine_check(read["engine"]),
         worker_check(read["worker"], read["version"], t, now),
         version_check(read["version"]),
-        registry_check(registry),
+        registry_check(registry, read["refused"]),
         poller_check(floor, t, now),
         lanes_check(floor, t, now),
         waiting_check(floor, t, now),
         model_routes_check(read["models"], t, now),
+        search_by_meaning_check(read["meaning"]),
         disk_check(read["host"], t),
         memory_check(read["host"], t),
         _notices("factory.notices", [one["notices"] for one in each], t, now,
@@ -1260,8 +1549,10 @@ async def report(*, now: datetime | None = None) -> dict:
         checks = [
             knowledge_map_check(got["knowledge_map"], p, t, now),
             context_index_check(got["context_index"], t, now),
+            product_search_check(got["product_search"], t, now),
             product_memory_check(got["product_memory"], t, now),
             board_check(got["board"]),
+            limits_check(got["limits"], t),
             forge_check(got["forge"]),
             pickup_check(row),
             todo_check(got["board"], row, t, now),

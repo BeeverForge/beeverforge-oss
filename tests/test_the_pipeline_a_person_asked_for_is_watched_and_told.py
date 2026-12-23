@@ -34,6 +34,7 @@ async def test_the_run_asked_for_is_watched_and_told_once_on_the_card_and_where_
     from temporalio.worker import Worker
 
     from beeverforge.product import door
+    from beeverforge.runtime import test_evidence
     from beeverforge.runtime.temporal import TASK_QUEUE, card_tests
     from beeverforge.runtime.temporal.io import CardTestsRun
 
@@ -45,6 +46,10 @@ async def test_the_run_asked_for_is_watched_and_told_once_on_the_card_and_where_
         ("tests.test_revocation.test_a_live_connection_is_cut", "passed")])},
         latest=[old, old, going, going, {"id": "78", "status": "completed"}])
     card = given(forge)
+    # every look is at the forge of the repository the card's change is in
+    of_the_card, asked_of = test_evidence._the_forge, []
+    monkeypatch.setattr(test_evidence, "_the_forge", lambda project, card: (
+        asked_of.append(card), of_the_card(project, card))[1])
     inp = CardTestsRun(project="acme", card=card, pipeline="checks", branch="main", by=ADMIN,
                        conversation="person:ana", language="en")
     env = await WorkflowEnvironment.start_time_skipping(data_converter=pydantic_data_converter)
@@ -62,7 +67,7 @@ async def test_the_run_asked_for_is_watched_and_told_once_on_the_card_and_where_
             text = await handle.result()
     finally:
         await env.shutdown()
-    assert forge.dispatched == [("checks", "main")]
+    assert forge.dispatched == [("checks", "main")] and set(asked_of) == {card}
     assert forge.latest == [{"id": "78", "status": "completed"}], "told before the run ended"
     assert f"asked for by {ADMIN} for #{card} ended." in text and "run 78" in text
     assert f"- `{REVOKED}`: passed" in text, text

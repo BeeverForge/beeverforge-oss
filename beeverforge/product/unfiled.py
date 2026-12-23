@@ -207,7 +207,8 @@ def _why_not_filed(results) -> list[dict[str, str]]:
             for r in _left_out(results)]
 
 
-def record(project, number: int, results, *, now: str | None = None) -> list[str]:
+def record(project, number: int, results, *, now: str | None = None,
+           whole: bool = True) -> list[str]:
     """What the requirement's breakdown just left out, written over what the last one did, and what
     became of each part that was recorded as missing: one outcome for each (`outcomes`). A part
     leaves the list with `filed` or `covered` only; one the breakdown could not file stays with
@@ -215,7 +216,10 @@ def record(project, number: int, results, *, now: str | None = None) -> list[str
     one is opened for what is still listed — with the parts a person named that it did not file
     (`_with_the_named`). The loops close as `ANSWERED` when nothing is listed any more. Returns the
     fronts recorded. RAISES when the ledger cannot be written — the caller logs it; the cards
-    stand."""
+    stand.
+
+    `whole=False` is for cards written apart from a breakdown (a session writes one, or two): they
+    answer for themselves alone, and every other part stays as it was recorded (`_apart`)."""
     from beeverforge.memory import store as loop_store
     from beeverforge.memory.ledger import CLOSED, UNFILED, waiting
 
@@ -227,11 +231,16 @@ def record(project, number: int, results, *, now: str | None = None) -> list[str
     open_now = [loop for loop in waiting(rows, kind=UNFILED, owner=OWNER)
                 if loop.subject == subject and not loop.about]
     previous = _of_the_loops(open_now).get(int(number), [])
+    apart = [] if whole else _apart(previous, results)
+    previous = [part for part in previous if part not in apart]
     fresh = list(zip(not_filed(results), _why_not_filed(results), strict=True))
     left = _with_the_named(fresh, previous, results)
     answered, left = _answered_for(previous, left, fresh, results, project=project, ts=ts)
+    left = [*apart, *left]
     kept = [*(o for o in _latest_outcomes(rows, subject) if o["outcome"] in (FILED, COVERED)
               and as_titled(o["front"]) not in {as_titled(a["front"]) for a in answered}),
+            *(o for o in _latest_outcomes(rows, subject) if o["outcome"] not in (FILED, COVERED)
+              and as_titled(o["front"]) in {as_titled(e["front"]) for _said, e in apart}),
             *answered]
     text = json.dumps(kept, ensure_ascii=False)
     out = [replace(loop, state=CLOSED, outcome=PARTLY_ANSWERED if left else ANSWERED,
@@ -241,6 +250,15 @@ def record(project, number: int, results, *, now: str | None = None) -> list[str
     if out:
         loop_store.write(name, out)
     return [sentence for sentence, _entry in left]
+
+
+def _apart(previous, results) -> list[tuple[str, dict]]:
+    """The parts of `previous` no result answers for. One that names no front is a breakdown that
+    ended whole: no card will ever carry its title, so the first one that lands answers for it."""
+    landed = any(getattr(r, "ok", False) and getattr(r, "ref", "") for r in results or ())
+    return [(said, entry) for said, entry in previous
+            if (_answer_of(results, as_titled(entry["front"])) is None if entry["front"]
+                else not landed)]
 
 
 def _answer_of(results, key: str):

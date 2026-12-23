@@ -266,7 +266,7 @@ def _worktree(**kw):
     # it would authenticate the harness in the container and not on the host — the same
     # declaration honoured by one box and silently ignored by the other.
     return WorktreeSandbox(root=Path(root), extra_env=tuple(kw.get("extra_env") or ()),
-                           setup_credential=kw.get("setup_credential"))
+                           feeds=kw.get("feeds"), setup_credential=kw.get("setup_credential"))
 
 
 def judging_worktree(project, *, root):
@@ -304,7 +304,7 @@ def _container(**kw):
     from beeverforge.adapters.sandbox import ContainerSandbox
 
     known = ("project", "toolbox", "cache_volume", "cpus", "memory", "network", "extra_env",
-             "guidelines", "pull_credential", "setup_credential")
+             "guidelines", "pull_credential", "feeds", "setup_credential")
     return ContainerSandbox(
         image=kw.get("image") or DEFAULT_BOX_IMAGE,
         **{k: kw[k] for k in known if kw.get(k) is not None},

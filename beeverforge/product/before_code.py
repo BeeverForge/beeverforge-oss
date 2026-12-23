@@ -403,26 +403,26 @@ def _list_in_context(project, would_be, entry: str) -> bool:
     branch = getattr(cfg, "declared_docs_branch", "") or ""
     bot = bot_identity()
     ident = ["-c", f"user.name={bot.name}", "-c", f"user.email={bot.email}"]
-    # the clone writes `url`, credential and all, down as `origin`, which the push reaches: both
-    # ask no credential helper (#744)
-    env = gitcredential.forge_env(url)
 
     def git(*args: str, cwd: Path) -> subprocess.CompletedProcess:
         # THE CONTEXT REPOSITORY A PERSON OWNS IS SERVED BY ITS OWNER (#893): the push to `origin`
-        # names `url`, which the clone wrote down
+        # reaches `url`, which the clone came from, and is handed the same sign-in (#744)
         with gitowner.serving(args, url) as served:
-            return subprocess.run(["git", "-C", str(cwd), *ident, *served], capture_output=True,
-                                  text=True, timeout=_GIT_TIMEOUT, check=False, env=env)
+            command, env = gitcredential.signed(["git", "-C", str(cwd), *ident, *served],
+                                                forge=url)
+            return subprocess.run(command, capture_output=True, text=True, timeout=_GIT_TIMEOUT,
+                                  check=False, env=env)
 
     try:
         with semaphore.held(project), tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "context"
             with gitowner.upload_pack(url) as served:
-                cloned = subprocess.run(
+                command, env = gitcredential.signed(
                     gitpin.argv(["clone", "--no-local", "-q", *served,
                                  *(["--branch", branch] if branch else []), "--", url,
-                                 str(root)]),
-                    capture_output=True, text=True, timeout=_GIT_TIMEOUT, check=False, env=env)
+                                 str(root)]))
+                cloned = subprocess.run(command, capture_output=True, text=True,
+                                        timeout=_GIT_TIMEOUT, check=False, env=env)
             if cloned.returncode != 0:
                 raise Refused(UNAVAILABLE, f"{project.name}'s context repository "
                                            f"{cfg.docs_repo} could not be read: "

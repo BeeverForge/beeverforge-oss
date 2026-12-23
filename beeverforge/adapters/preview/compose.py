@@ -507,11 +507,11 @@ class TreeSource(BaseModel):
 
 
 def _git(*args: str, timeout: float = 600) -> Ran:
-    """One git command on the worker. One that reaches a URL carrying the platform's credential (a
-    clone, a fetch) asks no credential helper (#744)."""
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-    env = gitcredential.cleared_for(gitcredential.reached(args), env)
-    return _host(["git", *args], env=env, timeout=timeout)
+    """One git command on the worker. One that reaches the forge with the platform's credential (a
+    clone, a fetch) is handed its sign-in by its environment (#744)."""
+    command, env = gitcredential.signed(["git", *args],
+                                        {**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    return _host(command, env=env, timeout=timeout)
 
 
 def _default_branch(source: str) -> str:
@@ -573,14 +573,14 @@ def sources_of(project) -> list[TreeSource]:
 
 def source_for(project, repo: str, *, dir: str = "") -> TreeSource:
     """Another repository of a product, at its base — cloned from the checkout its OWN cards are
-    worked from (C-18: `card_repo._runner_view`, a cache key of its own), so two repositories of
+    worked from (C-18: `card_repo.repository_view`, a cache key of its own), so two repositories of
     one project never share a tree. Its base is the repository's own default branch: the
     registry's base branch is the project's own repository's."""
     from beeverforge.factory import looks_like_a_clone_url, resolve_repo_path
     from beeverforge.preview.product import short
-    from beeverforge.runtime.card_repo import _runner_view
+    from beeverforge.runtime.card_repo import repository_view
 
-    view, key = _runner_view(project, f"{repo}#1")
+    view, key = repository_view(project, repo)
     source = str(resolve_repo_path(view, cache_key=key))
     raw = (view.repo_path or "").strip()
     return TreeSource(repo=repo, dir=dir or short(repo) or "app", source=source,

@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
@@ -85,16 +85,28 @@ def product_of(docs_repo: str) -> str:
 
 
 def store_enabled() -> bool:
-    """Whether this deployment keeps a metrics store to hold the record. A deployment with the
-    null sink keeps today's file behaviour: there is nowhere for a record to live."""
+    """Whether this deployment keeps a metrics store that can hold the record AND give it back.
+    The null sink, and any sink that records and cannot be read back (the in-memory one), count as
+    no store: the file's status line stays the accepted status. A sink that was named and cannot be
+    built is still a store, so its reads refuse rather than trusting the files."""
     try:
         from beeverforge.observability.registry import metrics_sink_kind
 
-        return metrics_sink_kind() != "null"
+        kind = metrics_sink_kind()
     except Exception as exc:  # noqa: BLE001 — an unreadable setting is not a store
         log.warning("the metrics store kind could not be read (%s) — acceptance records are off",
                     str(exc)[:160])
         return False
+    if kind == "null":
+        return False
+    try:
+        from beeverforge.observability.metrics import ReadableSink
+        from beeverforge.observability.registry import build_metrics_sink, metrics_db_path
+
+        return isinstance(build_metrics_sink(kind, path=metrics_db_path()), ReadableSink)
+    except Exception as exc:  # noqa: BLE001 — named and unbuildable: the reads say so
+        log.warning("the metrics store %r could not be built (%s)", kind, str(exc)[:160])
+        return True
 
 
 def _bounded(value, limit: int) -> str:
@@ -127,8 +139,8 @@ def _fold(rows: Iterable[dict]) -> tuple[dict[int, Acceptance], bool]:
             migrated = True
             continue
         number = _number(extra.get("number"))
-        if number is None:
-            continue
+        if number is None or extra.get("awaits_revision"):
+            continue  # a change still waiting for its file to land (`settle`)
         status = str(extra.get("status") or "").strip().lower()
         if status not in RECORDED_STATUSES:
             continue
@@ -160,7 +172,39 @@ def snapshot(product: str) -> tuple[dict[int, Acceptance], bool]:
         return {}, False
     from beeverforge.observability.query import records_of_kind
 
-    return _fold(records_of_kind(product, KIND, limit=READ_LIMIT))
+    return _fold(records_of_kind(product, KIND, limit=READ_LIMIT, must_answer=True))
+
+
+def settle(product: str, files: Mapping[str, str]) -> None:
+    """Record the changes that were waiting for a proposal to land. `files` are the requirement
+    files of the base, by name. A pending row applies once the file it awaits is there with the
+    revision that was proposed, unless its requirement got a newer record in between. RAISES
+    `StoreUnreadable` when the store will not answer."""
+    if not product:
+        return
+    from beeverforge.observability.query import records_of_kind
+
+    rows = records_of_kind(product, KIND, limit=READ_LIMIT, must_answer=True)
+    rows = [r for r in rows if isinstance(r, dict) and isinstance(r.get("extra"), dict)]
+    newest: dict[int | None, str] = {}
+    for row in rows:
+        if not row["extra"].get("awaits_revision"):
+            number = _number(row["extra"].get("number"))
+            newest[number] = max(newest.get(number, ""), str(row.get("ts") or ""))
+    for row in rows:
+        extra = row["extra"]
+        awaited = str(extra.get("awaits_revision") or "")
+        number = _number(extra.get("number"))
+        text = files.get(str(extra.get("awaits_path") or ""))
+        if (not awaited or number is None or text is None or revision_of(text) != awaited
+                or newest.get(number, "") > str(row.get("ts") or "")):
+            continue
+        if record(product, number=number, status=str(extra.get("status") or ""),
+                  revision=str(extra.get("revision") or ""), by=str(extra.get("by") or ""),
+                  on=str(extra.get("on") or ""), path=str(extra.get("path") or ""),
+                  superseded_by=_number(extra.get("superseded_by")),
+                  was_accepted=extra.get("was_accepted") is True):
+            newest[number] = datetime.now(UTC).isoformat()
 
 
 def read(product: str) -> dict[int, Acceptance]:
@@ -171,8 +215,12 @@ def read(product: str) -> dict[int, Acceptance]:
 
 def record(product: str, *, number: int, status: str = ACCEPTED, revision: str, by: str,
            on: str, path: str = "", superseded_by: int | None = None,
-           was_accepted: bool = False, at: str | None = None) -> bool:
-    """Append one requirement record — True only when the row LANDED. Never raises."""
+           was_accepted: bool = False, at: str | None = None,
+           awaits: tuple[str, str] | None = None) -> bool:
+    """Append one requirement record — True only when the row LANDED. Never raises.
+
+    `awaits` is `(file name, revision)` of a proposal not yet in the base: the row changes nothing
+    until `settle` finds that file there."""
     if not product or status not in RECORDED_STATUSES:
         return False
     try:
@@ -188,6 +236,8 @@ def record(product: str, *, number: int, status: str = ACCEPTED, revision: str, 
             extra["superseded_by"] = int(superseded_by)
         if was_accepted:
             extra["was_accepted"] = True
+        if awaits:
+            extra["awaits_path"], extra["awaits_revision"] = awaits
         return bool(deployment_metrics_sink().record(MetricRecord(
             project=product, ticket=f"REQ-{int(number):04d}", ts=stamp, kind=KIND,
             role=KIND, extra=extra)))
@@ -238,5 +288,5 @@ def migrate_once(product: str, rows: Iterable[tuple]) -> bool:
 
 __all__ = [
     "ACCEPTED", "DROPPED", "KIND", "SUPERSEDED", "Acceptance", "migrate_once", "product_of",
-    "read", "record", "revision_of", "snapshot", "store_enabled",
+    "read", "record", "revision_of", "settle", "snapshot", "store_enabled",
 ]

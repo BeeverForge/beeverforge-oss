@@ -924,7 +924,7 @@ def test_a_requirement_that_cannot_be_read_just_now_is_never_a_change():
 def test_the_door_reads_the_requirement_only_for_a_card_an_ending_recorded_one_for(monkeypatch):
     read: list = []
     monkeypatch.setattr(endings, "requirement_now",
-                        lambda project, ticket: read.append(ticket.id) or "the-text-revised")
+                        lambda project, ticket, **_: read.append(ticket.id) or "the-text-revised")
     project = SimpleNamespace(name="acme-req", language="en")
     tracker = SimpleNamespace(comments=lambda ref: [])
 

@@ -287,10 +287,10 @@ def _the_heads(remote: str, branch: str) -> subprocess.CompletedProcess | None:
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     try:
         with gitowner.upload_pack(remote) as served:
-            return subprocess.run(gitpin.argv(["ls-remote", "--heads", *served, "--", remote,
-                                               f"refs/heads/{branch}"]),
-                                  capture_output=True, text=True, timeout=20, check=False,
-                                  env=gitcredential.cleared_for(remote, env))
+            command, env = gitcredential.signed(gitpin.argv(
+                ["ls-remote", "--heads", *served, "--", remote, f"refs/heads/{branch}"]), env)
+            return subprocess.run(command, capture_output=True, text=True, timeout=20,
+                                  check=False, env=env)
     except gitowner.Refused as exc:
         # WHOLE, cause and remedy; still None, which no caller reads as "no pull request"
         log.warning("could not read the head of %s: %s", branch, redact(str(exc)))
@@ -299,8 +299,8 @@ def _the_heads(remote: str, branch: str) -> subprocess.CompletedProcess | None:
     return None
 
 
-def branches_of(token: str, was: preview.Preview | None, forge, *, project=None
-                ) -> tuple[dict[str, str], str]:
+def branches_of(token: str, was: preview.Preview | None, forge, *,
+                project=None) -> tuple[dict[str, str], str]:
     """Every pull request the unit is known to have, with its branch — `(url → branch, why)`.
 
     From the record when the job offered it; for a CARD nobody offered (a job older than this

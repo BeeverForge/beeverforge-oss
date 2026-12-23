@@ -22,6 +22,7 @@ import test_a_person_gated_pull_request_hears_an_adjust as people
 import test_the_merge_gate_is_heard_on_every_path as gate
 from gate_answers import answer_merge_gate
 from temporalio import activity
+from temporalio import workflow as tw
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
@@ -37,7 +38,11 @@ from beeverforge.runtime.temporal.io import (
     ReviewPassInput,
     RunJobInput,
 )
-from beeverforge.runtime.temporal.workflow import JobWorkflow
+from beeverforge.runtime.temporal.workflow import (
+    _A_CONFLICT_GETS_A_PASS,
+    _A_CONFLICT_IS_SETTLED_BY_A_PASS,
+    JobWorkflow,
+)
 from tests import test_walking_skeleton as skeleton
 from tests.test_a_conflict_gets_a_builder_pass_before_anybody_is_called import (  # noqa: F401
     BOTH,
@@ -56,7 +61,6 @@ from tests.test_a_conflict_gets_a_builder_pass_before_anybody_is_called import (
 )
 from tests.test_what_a_pass_writes_at_the_merge_is_read_before_it_merges import (
     Reader,
-    _suppresses,
     _verdict,
 )
 
@@ -64,6 +68,10 @@ pytestmark = pytest.mark.owns_its_engine
 
 PR = "https://forge/pr/1"
 BY_A_PERSON = "A person added this line to the description."
+
+
+def _suppresses(ws) -> None:
+    (ws.path / "quiet.py").write_text("import os  # noqa: F401\n")
 
 
 # ── the pass, on real git ──────────────────────────────────────────────────────────────────────
@@ -171,7 +179,7 @@ def test_at_the_jobs_own_merge_such_a_pass_leaves_the_pull_request_as_it_was_rea
         tmp_path, world, moved):
     runner, box, forge, _, origin = the_job(
         tmp_path, world, base_files=moved, builder=Builder([_cannot_be_ended]),
-        validate={"test": "! test -f poison.txt"})
+        validate={"test": skeleton.of_the_card("! test -f poison.txt")})
     result = runner.run("#41")
 
     assert _held(result) and "could not be ended" in result.note and not forge.merged, result.note
@@ -400,8 +408,21 @@ MOCKS = [*(m for m in people.MOCKS
          mock_said, mock_describe, mock_repair_loses_its_worker]
 
 
+def _the_rule_of_the_watchs_own_pass(name: str) -> bool:
+    return name.startswith(f"{_A_CONFLICT_GETS_A_PASS}-")
+
+
+def begins_before_the_watchs_own_pass(monkeypatch) -> None:
+    """Every job is one that began before the watch asked for a pass of its own kind
+    (`JobWorkflow._the_base_is_brought_in`): it keeps the merge step's."""
+    real = tw.patched
+    monkeypatch.setattr(tw, "patched", lambda name: False
+                        if _the_rule_of_the_watchs_own_pass(name) else real(name))
+
+
 @pytest.fixture(autouse=True)
-def _fresh():
+def _fresh(monkeypatch):
+    begins_before_the_watchs_own_pass(monkeypatch)
     people._fresh.__wrapped__()
     gate._CI[0], gate._MSTATE[0] = people.QUIET, "dirty"
     _PASSES.clear(), _SAYS.clear(), _READ.clear(), _DESCRIBED.clear(), _HOLD.clear()
@@ -604,14 +625,10 @@ async def test_a_job_cancelled_during_the_pass_makes_no_other(env):
 
 async def test_a_job_parked_on_the_question_before_this_stays_parked_and_answers_as_before(
         env, monkeypatch):
-    from temporalio import workflow as tw
-
-    from beeverforge.runtime.temporal.workflow import _A_CONFLICT_GETS_A_PASS
-
     real = tw.patched
     with monkeypatch.context() as m:
         m.setattr(tw, "patched",
-                  lambda name: False if name == _A_CONFLICT_GETS_A_PASS else real(name))
+                  lambda name: name != _A_CONFLICT_IS_SETTLED_BY_A_PASS and real(name))
         async with _worker(env):
             h = await gate._start(env.client)
             parked = await people._parked(h, env)

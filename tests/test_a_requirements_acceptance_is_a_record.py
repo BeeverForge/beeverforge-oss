@@ -591,3 +591,136 @@ def test_an_installation_with_no_metrics_store_behaves_as_before(tmp_path, monke
 
     assert corpus.by_number(1).status == ACCEPTED
     assert requirement_acceptance.store_enabled() is False
+
+
+def test_a_sink_that_cannot_be_read_back_counts_as_no_store(tmp_path, monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "memory")
+    folder = tmp_path / "requirements"
+    folder.mkdir()
+    (folder / "0001-x.md").write_text(_rendered(1, status="accepted"))
+
+    corpus = load_corpus(folder, product=PRODUCT)
+
+    assert requirement_acceptance.store_enabled() is False
+    assert corpus.by_number(1).status == ACCEPTED
+    assert "status-disagrees-with-record" not in _codes(corpus)
+
+
+# ── 4. a proposal that lands later, and the other doors that agree or retire ─────────────────────
+
+class _NoPrForge:
+    def list_branches(self, repo="", *, prefix=""):
+        return ["main"]
+
+    def pr_for_head(self, head, *, repo=""):
+        return ""
+
+
+def _protect_main(origin: Path) -> Path:
+    hook = origin / ".git" / "hooks" / "pre-receive"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text('#!/bin/sh\nwhile read old new ref; do\n'
+                    '  [ "$ref" = refs/heads/main ] && exit 1\ndone\nexit 0\n')
+    hook.chmod(0o755)
+    return hook
+
+
+@pytest.mark.parametrize("agreed", [False, True])
+def test_what_a_proposal_on_review_changes_is_recorded_once_it_lands(
+        tmp_path, store, git_bed, agreed):
+    old_path = "requirements/0008-pacote-antigo.md"
+    origin = _repo(git_bed, tmp_path, {old_path: _rendered(8, title="Pacote antigo")})
+    _migrated(origin / "requirements")
+    assert accept_requirement(language="en", docs_repo=DOCS, clone_url=str(origin),
+                              path=old_path, number=8, accepted_by=ADMIN,
+                              today="2026-10-10").ok is True
+    _protect_main(origin)
+
+    res = authoring.propose_requirement(
+        language="en", docs_repo=DOCS, clone_url=str(origin),
+        draft=_draft(title="Pacote novo", supersedes=[8]), number=9, forge=_NoPrForge(),
+        asked_by="ana", date="2026-10-12", agreed=agreed, agreed_by=ADMIN)
+
+    assert res.ref.startswith("req/0009"), res.detail
+    # not landed: nothing changed yet
+    before = load_corpus(origin / "requirements", product=PRODUCT)
+    assert before.by_number(8).status == ACCEPTED and 9 not in requirement_acceptance.read(PRODUCT)
+
+    _git("update-ref", "refs/heads/main", f"refs/heads/{res.ref}", cwd=origin)
+    work = tmp_path / "landed"
+    _git("clone", "--no-local", str(origin), str(work))
+    corpus = load_corpus(work / "requirements", product=PRODUCT)
+
+    old = corpus.by_number(8)
+    assert old.status == SUPERSEDED and old.was_accepted and old.superseded_by == 9
+    assert corpus.by_number(9).status == (ACCEPTED if agreed else PROPOSED)
+    if agreed:
+        assert corpus.by_number(9).accepted_by == ADMIN
+    assert "status-disagrees-with-record" not in _codes(corpus)
+
+
+def test_a_requirement_agreed_as_it_is_written_gets_its_record(tmp_path, store, git_bed):
+    origin = _repo(git_bed, tmp_path, {PATH: _rendered(7)})
+    _migrated(origin / "requirements")
+
+    res = authoring.propose_requirement(
+        language="en", docs_repo=DOCS, clone_url=str(origin), draft=_draft(title="Pacote novo"),
+        number=8, forge=_NoPrForge(), asked_by="ana", date="2026-10-12", agreed=True,
+        agreed_by=ADMIN)
+
+    assert res.ok is True, res.detail
+    assert requirement_acceptance.read(PRODUCT)[8].by == ADMIN
+
+
+def test_marking_one_requirement_replaced_by_another_records_it(tmp_path, store, git_bed):
+    other = "requirements/0008-pacote-novo.md"
+    origin = _repo(git_bed, tmp_path, {PATH: _rendered(7),
+                                       other: _rendered(8, title="Pacote novo")})
+    _migrated(origin / "requirements")
+    assert accept_requirement(language="en", docs_repo=DOCS, clone_url=str(origin),
+                              path=PATH, number=7, accepted_by=ADMIN,
+                              today="2026-10-11").ok is True
+
+    res = authoring.supersede_requirement(docs_repo=DOCS, clone_url=str(origin), number=7, by=8,
+                                          asked_by=ADMIN, language="en", spoken="en")
+
+    assert res.ok is True, res.detail
+    record = requirement_acceptance.read(PRODUCT)[7]
+    assert (record.status, record.superseded_by, record.was_accepted) == (SUPERSEDED, 8, True)
+
+
+def test_an_acceptance_whose_record_cannot_be_read_changes_nothing(tmp_path, store, monkeypatch,
+                                                                    git_bed):
+    origin = _repo(git_bed, tmp_path, {PATH: _rendered(7)})
+    _migrated(origin / "requirements")
+    before = _file_on_main(origin)
+
+    def _unreadable(_product):
+        raise RuntimeError("the store would not answer")
+
+    monkeypatch.setattr(requirement_acceptance, "snapshot", _unreadable)
+
+    res = accept_requirement(language="en", docs_repo=DOCS, clone_url=str(origin),
+                             path=PATH, number=7, accepted_by=ADMIN, today="2026-10-11")
+
+    assert res.ok is False and "record" in res.detail, res.detail
+    assert _file_on_main(origin) == before
+
+
+def test_a_drop_nobody_had_agreed_to_is_not_said_to_still_count_as_agreed(
+        tmp_path, store, monkeypatch, git_bed):
+    origin = _repo(git_bed, tmp_path, {PATH: _rendered(7)})
+    _migrated(origin / "requirements")
+
+    class _Broken:
+        def record(self, rec):
+            return False
+
+    monkeypatch.setattr("beeverforge.observability.registry.deployment_metrics_sink",
+                        lambda: _Broken())
+
+    res = drop_requirement(language="en", docs_repo=DOCS, clone_url=str(origin),
+                           path=PATH, number=7, dropped_by=ADMIN, today="2026-10-12")
+
+    assert res.ok is False and "record" in res.detail, res.detail
+    assert "still counts as agreed" not in res.detail

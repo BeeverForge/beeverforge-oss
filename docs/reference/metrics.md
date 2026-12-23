@@ -46,6 +46,7 @@ nothing to the card, which the forge already did.
 A requirement's record (`product/requirement_acceptance.py`): the requirement's status, the revision
 of its file that was accepted (the SHA-256 of its text), who and when. Rows are append-only and
 newest wins per requirement; a row with `extra.marker: "migrated"` closes the one-time migration of
-existing files. The corpus reads a requirement's status from these rows when the deployment has a
+existing files; a row with `extra.awaits_revision` changes nothing until the file it names is in
+the base at that revision. The corpus reads a requirement's status from these rows when the deployment has a
 metrics store, and reports a file whose status line disagrees with the record.
 

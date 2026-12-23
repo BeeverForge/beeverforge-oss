@@ -1,0 +1,578 @@
+"""ONE MESSAGE ANSWERED BY THE CONVERSATION'S SESSION (#1277, ADR-0061).
+
+WHO ANSWERS IS THE ONLY THING THAT CHANGES. `product/engine.py::turn` stays the door: it records the
+person's message on arrival and the answer after, in the same record; it hears the Stop, counts what
+the turn spent, withdraws the answer of an attempt that died. A project that chose a session has its
+message answered here instead of by the classic stages, and goes back by changing the same setting:
+both write the same requirements, the same cards and the same record of what was said.
+
+THE SESSION GOES ON; ITS GROUND IS FRESH. One session per conversation, kept by the harness in the
+conversation's own home and gone on with by name. The documents and the code it reads are laid again
+at every message, at the same path, from the checkouts the product keeps.
+
+IT IS TOLD WHAT HAPPENED WHILE IT WAS NOT THERE. The platform speaks in a conversation too (a
+delivery, a reminder, a question of the tech lead's), and people answer it: a yes given after such a
+line was lost eight times of eight on the classic path. So each message brings what was said here
+since the session last spoke, from the record.
+
+A SESSION THAT IS LOST COSTS ITS MEMORY, NOT THE CONVERSATION. When the harness cannot go on with
+it, another is opened with what was said here, from the same record.
+"""
+
+from __future__ import annotations
+
+import functools
+import logging
+import re
+from datetime import UTC, datetime
+from pathlib import Path
+
+from beeverforge.adapters.agent.base import converses
+from beeverforge.roles import (
+    door,
+    open_questions,
+    places,
+    recollection,
+    waiting,
+)
+from beeverforge.roles.desk import Desk, Said, _append, _rows, moment
+from beeverforge.roles.door_says import did as _did
+from beeverforge.roles.running import Kept, Role, ask, lay_the_ground, one_turn_at_a_time
+from beeverforge.roles.tool import Tool
+
+log = logging.getLogger("beeverforge.roles")
+
+#: The page the product role is instructed with, whole, in place of the harness's own.
+INSTRUCTIONS = Path(__file__).resolve().parent / "instructions" / "product.md"
+
+#: The setting's two values (`contracts/product.py::ProductConfig.conversation`).
+CLASSIC, SESSION = "classic", "session"
+
+#: How much of what was said before a session opens is handed to it, in characters.
+PAST = 24_000
+
+#: How much of what was said here while the session was not there is handed to it.
+MEANWHILE = 8_000
+
+PHASE = "product_answer"
+
+
+def chosen(project) -> bool:
+    """Whether this project's conversations with the product role are sessions."""
+    product = getattr(project, "product", None)
+    return str(getattr(product, "conversation", "") or CLASSIC) == SESSION
+
+
+# ── one turn ────────────────────────────────────
+
+
+def answer(ex, *, arrival_ts: str = "", again: bool = False):
+    """What the product role says to the message `ex` holds (`engine.Exchange`), through its
+    conversation's session: a reply, with the proposal laid beside it and every act it performed."""
+    from beeverforge.product import voice
+    from beeverforge.product.engine import Reply
+    from beeverforge.product.semaphore import refuse_a_model_here
+
+    name = getattr(ex.project, "name", "?")
+    if not ex.module.context().available:
+        return voice.unavailable(language=ex.lang)
+    home = places.home(ex.project, ex.thread)
+    desk = Desk(ex.project, person=ex.user, conversation=ex.thread, turn=ex.message.id, home=home,
+                shelf=places.shelf(ex.project), via=ex.via,
+                message=Said(ex.text, moment(arrival_ts or ex.message.at)))
+    desk.language = ex.lang
+    desk.sent = [one for one in getattr(ex.message, "attachments", None) or ()
+                 if isinstance(one, dict)]
+    refuse_a_model_here(PHASE)
+    agent = _agent_of(ex.module)
+    if not converses(agent):
+        log.error("BEEVERFORGE_ROLE_SESSION_UNAVAILABLE project=%s: `product.conversation` asks "
+                  "for a session and the harness %s cannot hold one — choose `%s`, or another "
+                  "harness for this role", name, getattr(agent, "name", type(agent).__name__),
+                  CLASSIC)
+        return voice.cannot_answer(alerted=False, language=ex.lang)
+    with one_turn_at_a_time(home):
+        sandbox, ground, desk.ground = lay_the_ground(ex.module, ex.project, ex.thread)
+        sent = _files_of(ex, ground)
+        # WHAT IT REMEMBERS, by who is in front (`recollection`): read inside the turn's lock, so a
+        # message that waited is answered from what is true when it runs
+        remembered = recollection.of_a_message(ex.project, thread=ex.thread, user=ex.user,
+                                               message=ex.text, module=ex.module)
+        state = _Plan(remembered)
+        # WHAT THE PLATFORM ASKED AND IS STILL OPEN, read as the message is about to be answered:
+        # the same questions are looked for again when it has been
+        asked = open_questions.open_now(desk)
+
+        def words(opens: bool, kept: Kept) -> str:
+            # THE MOMENT THESE WORDS WERE COMPOSED, kept beside the turn: what the platform says
+            # while the turn works is recorded after this and before the answer ends, and the next
+            # message must bring it
+            composed = datetime.now(UTC).isoformat()
+            known = recollection.told(
+                ex.project, memory=state.memory, thread=ex.thread, home=home, session=kept.session,
+                opens=opens, last_here=_last_spoke_here(ex, arrival_ts) if opens else None)
+            state.told = known
+            # A SESSION OPENED AFTER A FAILED CHECK reads the message as new: it is told what this
+            # turn's tools already did, as a turn taken up again after a cut is (`again`)
+            done = ""
+            said = said_to_it(ex, kept, opens=opens, again=again or bool(done),
+                              arrival_ts=arrival_ts, sent=sent, home=home,
+                              known=known.text, done=done,
+                              asked=_what_is_open(ex, desk, asked), looking=_looking_at(ex),
+                              bearing=known.bearing)
+            _append(home / "composed.jsonl", {"turn": desk.turn, "at": composed})
+            return said
+
+        watched = _Watched(agent, desk)
+        role = Role(phase=PHASE, instructions=page_of(ex.project), tools=tools_of(ex.project))
+
+        def ask_once(note: str, bare: bool) -> str:
+            text = ask(watched, role, desk, sandbox=sandbox, ground=ground, words=words)
+            if text and state.told is not None:
+                state.told.keep(home)        # it heard it: what is told next is only what changed
+            return text
+
+        text = ask_once("", False)
+    ran = watched.ran
+    # WHAT WAS DONE IS SAID WHATEVER THE ANSWER IS: a session that fails after a write leaves the
+    # write, and the person is shown it beside the line that says the answer failed
+    ex.performed = [_performed()(act=act.act, card=act.on, written=act.written,
+                                 unchanged=act.unchanged,
+                                 said=_marked(act, _did(act, ex.lang), ex.lang), by=ex.user)
+                    for act in _one_line_each((*desk.acts(), *desk.refusals()))]
+    ex.filed = desk.filed()
+    spoke = bool(text) and (ran is None or getattr(ran, "ok", True))
+    if not text:
+        text = _when_it_said_nothing(desk, ran, [], ex.lang)
+        if not text and not desk.acts():
+            return voice.cannot_answer(alerted=False, language=ex.lang)
+    # WHAT IS SHOWN IS WHAT THE ROLE SAYS (record 0066): the platform lays nothing under a reply
+    # but the receipt of what was done. What the role put in front of them is staged ONCE as the
+    # reply goes out (`door.stage`), for `confirm` to perform. A TURN WHOSE WORDS DID NOT REACH THEM
+    # (the usage limit, an error, a stop) SHOWS NOTHING: nothing waits for a yes
+    if spoke:
+        waiting.mark_shown(ex.project, desk.turn)
+        # THE ROLE HEARD WHAT ITS MESSAGE GAVE IT; what was kept while it worked waits for the next
+        told, heard = home / "untold.jsonl", max(r["at"] for r in _rows(home / "composed.jsonl"))
+        if all(r["at"] <= heard for r in _rows(told)):
+            told.unlink(missing_ok=True)
+    return Reply(text=text)
+
+
+def _one_line_each(acts) -> list:
+    """ONE LINE FOR EACH THING A PERSON CARES ABOUT: a requirement written and agreed in one yes is
+    one line, and the same line is never said twice."""
+    from dataclasses import replace
+
+    out = []
+    for act in acts:
+        if act.act == "accept" and act.written and any(
+                o.act == "draft" and o.on == act.on and o.written for o in out):
+            at = next(i for i, o in enumerate(out) if o.act == "draft" and o.on == act.on)
+            out[at] = replace(out[at], act="agreed")
+        elif not any((o.act, o.on, o.written) == (act.act, act.on, act.written) and act.written
+                     for o in out):
+            out.append(act)
+    return out
+
+
+#: The rows an act done at once leaves (`door.KINDS`), which a person may have put back.
+_AT_ONCE = frozenset({"waits", "reorder", "close", "acceptance", "fact", "correct", "file"})
+
+
+def _marked(act, line: str, lang=None) -> str:
+    """A line under the reply: ✔ for what was done, ✗ for what was not."""
+    if act.unchanged or line.startswith("✗"):
+        return line
+
+    back = f" {door.say('put.back', lang)}" if act.written and act.act in _AT_ONCE else ""
+    return ("✔ " if act.written else "✗ ") + line + back
+
+
+
+
+
+
+
+
+
+
+class _Plan:
+    """What one turn changes between its asks: the memory it is asked with and what it was last
+    told of what it remembers."""
+
+    def __init__(self, memory) -> None:
+        self.memory, self.told = memory, None
+
+
+class _Watched:
+    """The harness, with what its last run answered kept on the side: the turn's own record of
+    whether it FAILED or only said nothing (a run that ends on a tool call), and of its limit."""
+
+    def __init__(self, agent, desk: Desk) -> None:
+        self._agent, self._desk = agent, desk
+        self.ran = None
+
+    def __getattr__(self, name):
+        return getattr(self._agent, name)
+
+    def converse(self, *given, **named):
+        self.ran = self._agent.converse(*given, **named)
+        return self.ran
+
+
+@functools.cache
+def _performed():
+    """The platform's row of an act a yes performed, with what it says of one that was there
+    already (`unchanged`), which the transcript reads and the row of the engine does not carry."""
+    from beeverforge.product.engine import PerformedRow
+
+    class PerformedHere(PerformedRow):
+        unchanged: bool = False
+
+    return PerformedHere
+
+
+def _tools() -> tuple[Tool, ...]:
+    """What the product role is given to act with."""
+    from beeverforge.roles.tools import PARTS
+
+    return PARTS
+
+
+def tools_of(project) -> tuple[Tool, ...]:
+    """What the product role of `project` is given: `_tools`, and where the Tech Lead writes the
+    cards, none that takes a card's text (`product_tools.for_the_tech_lead`)."""
+    from beeverforge.roles import product_tools, who_writes_cards
+    from beeverforge.roles.tools import grouped
+
+    tools = _tools()
+    return grouped(product_tools.for_the_tech_lead(tools)
+                   if who_writes_cards.the_tech_lead(project) else tools)
+
+
+def page_of(project) -> Path:
+    """The page the product role reads: where the Tech Lead writes the cards, the one with no card
+    to write in it; `cards.author: product` is the page it always had."""
+    from beeverforge.roles import who_writes_cards
+
+    return INSTRUCTIONS if who_writes_cards.the_tech_lead(project) else (
+        who_writes_cards.PRODUCT_WRITES)
+
+
+def _agent_of(module):
+    """The harness the product role speaks through, as the classic path builds it."""
+    given = getattr(module, "_agent", None)
+    if given is not None:
+        return given
+    from beeverforge.adapters.agent import build_product
+
+    return build_product(module.project)
+
+
+# ── what is said to it ───────────────────────────────
+
+
+def said_to_it(ex, kept: Kept, *, opens: bool, again: bool, arrival_ts: str, sent: str = "",
+               home: Path | None = None, known: str = "",
+               done: str = "", asked: str = "", looking: str = "",
+               bearing: str = "") -> str:
+    """The person's message as the session reads it: what it has not heard, who writes and when,
+    what their yes is worth now, and their words. A session that opens is told what was said here
+    before it. `known` is what it is told of what the platform remembers (`recollection.told`),
+    `asked` what the platform asked them and is open (`open_questions.told`), `looking` the page
+    they write from, `bearing` what people said that bears on this message (`said_on_this`)."""
+    parts = []
+    if opens:
+        parts.append(_who_you_are(ex))
+        if known:
+            parts.append(known)
+            known = ""
+        before = _said_before(ex, arrival_ts)
+        if before:
+            parts.append("What was said in this conversation before, from the platform's record, "
+                         f"oldest first. You have not read it yet:\n\n{before}")
+    else:
+        meanwhile = _said_meanwhile(ex, kept, arrival_ts, home)
+        if meanwhile:
+            parts.append("Said in this conversation since your last answer, not by you. Their "
+                         f"message may be about it:\n\n{meanwhile}")
+    if known:
+        parts.append(known)
+    if again:
+        parts.append("Your answer to the message below was cut by a restart, and the person has "
+                     "not seen it. Go on from where you were: what your tools reported done is "
+                     "done; look before doing anything twice. Then answer it.")
+    if done:
+        parts.append("Already done in this turn, by your tools, before your reply was withdrawn. "
+                     f"It stands and is shown to the person beside your reply:\n{done}")
+    parts += [x for x in (asked, looking, bearing) if x]
+    parts.append(f"[{_now(ex.project)}, {ex.user} writes.]\n{ex.text}")
+    if sent:
+        parts.append(sent)
+    return "\n\n".join(parts)
+
+
+def _what_is_open(ex, desk: Desk, asked: open_questions.Found) -> str:
+    """What stands between the platform and this person as their message arrives, read from the
+    records: the questions open for them, what was shown and their message did not agree to, the
+    notices of this conversation, and the language they are answered in."""
+    language = "Answer in the language their message is written in."
+    from beeverforge.roles import news
+
+    return "\n\n".join(x for x in (news.untold(desk.home), open_questions.told(asked),
+                                   waiting.told(desk),
+                                   _the_notices_raised_here(ex), language) if x)
+
+
+def _the_notices_raised_here(ex) -> str:
+    """The notices to the operators raised from this conversation and not answered yet, by id: "the
+    existing notice" of a person's message has one, and what they add goes under it."""
+    from beeverforge.ops import notice
+
+    try:
+        rows = notice.raised_in(ex.project, ex.thread)
+    except Exception as exc:  # noqa: BLE001 — said, never "there is none"
+        log.warning("BEEVERFORGE_ROLE_NOTICES_UNREAD project=%s (%s)",
+                    getattr(ex.project, "name", "?"), str(exc)[:160])
+        return "Whether a notice of yours to the operators is open could not be read this turn."
+    return "" if not rows else (
+        "Your notices to the operators that are still open, from this conversation (what the "
+        "person adds goes under one with `ask_others` and its `notice_id`):\n"
+        + "\n".join(f"- {ident}: “{seen}”" for ident, seen in rows))
+
+
+def _looking_at(ex) -> str:
+    """The page the person writes from, as the classic role is told it (`product/page.py`): "why did
+    this stop?" typed on a card's page is a question about that card."""
+    from beeverforge.product.page import looking_at
+
+    return looking_at(ex.project, getattr(ex.message, "context", None))
+
+
+def _who_you_are(ex) -> str:
+    cfg = getattr(ex.project, "product", None)
+    called = str(getattr(cfg, "agent_name", "") or "").strip()
+    product = str(getattr(ex.module.context(), "name", "") or getattr(ex.project, "name", ""))
+    return (f"The product is {product}." + (f" People call you {called}." if called else "")
+            + _who_they_are(ex))
+
+
+def _who_they_are(ex) -> str:
+    """WHO IS IN FRONT, so that what the record says of them is said TO them. Seen in a rehearsal:
+    in one answer of three the role told a person "it was <her name> who told me", because the
+    record names its speakers and nothing said that this speaker is the one reading."""
+    from beeverforge.product.conversation import is_private
+
+    user = str(getattr(ex, "user", "") or "").strip()
+    if not user:
+        return ""
+    if is_private(str(getattr(ex, "thread", "") or "")):
+        return (f" The person you are talking to here is {user}, and nobody else reads this "
+                f"conversation. Whatever the record, your memory or a tool says that {user} or "
+                f"“the person” said, asked or decided, THEY did: say it to them (“you told me on "
+                f"the 9th”), never of them by name.")
+    return (" Several people read this conversation; each message says who writes. Answer whoever "
+            "writes, and say to them, not of them, what the record says they said themselves.")
+
+
+def _now(project) -> str:
+    from beeverforge.product import clock
+
+    zone, zone_name = clock.zone_of(project)
+    return f"{clock.current().astimezone(zone):%A %Y-%m-%d %H:%M} {zone_name}"
+
+
+def _said_before(ex, arrival_ts: str) -> str:
+    """What the record holds of this conversation, newest within `PAST`, oldest first."""
+    from beeverforge.memory import transcript
+
+    try:
+        turns = transcript.recent(ex.project, thread=ex.thread, channel=ex.channel, budget=PAST,
+                                  excluding=arrival_ts)
+    except Exception as exc:  # noqa: BLE001 — a past that cannot be read costs the past
+        log.warning("BEEVERFORGE_ROLE_RECORD_UNREAD project=%s: %s",
+                    getattr(ex.project, "name", "?"), str(exc)[:200])
+        return "(the record could not be read just now: if it matters, ask them)"
+    cfg = getattr(ex.project, "product", None)
+    return "\n".join(transcript.render_lines(
+        turns, agent_name=str(getattr(cfg, "agent_name", "") or ""), you="you", somebody="somebody",
+        platform=("the platform", "written", "not written", "unchanged")))
+
+
+def _done_so_far(desk: Desk) -> str:
+    """What this turn's tools have done and laid so far, as lines: for a session that opens in the
+    middle of the turn and would otherwise do it again."""
+    lines = [f"- {act.act} on {act.on or '-'}: " + " ".join(str(act.said or "").split())[:200]
+             for act in desk.acts()]
+    return "\n".join(lines)
+
+
+def _last_spoke_here(ex, arrival_ts: str) -> datetime | None:
+    """When the person last wrote in this conversation before this message, or None."""
+    from beeverforge.memory import transcript
+
+    try:
+        rows = transcript.rows_of(ex.project, ex.thread)
+    except Exception as exc:  # noqa: BLE001 — the other conversations are read from a few days back
+        log.warning("BEEVERFORGE_ROLE_RECORD_UNREAD project=%s: %s",
+                    getattr(ex.project, "name", "?"), str(exc)[:200])
+        return None
+    times = [at for row in rows if str(row.get("role")) == "person"
+             and str(row.get("ts", "")) != arrival_ts
+             and (at := moment(str(row.get("ts", "")))) is not None]
+    return max(times, default=None)
+
+
+def _last_heard(kept: Kept, home: Path | None) -> datetime | None:
+    """When the session last had the record put in front of it: the moment its last answered
+    message's words were composed, which is before the platform's lines of that turn were recorded
+    and not after, as the end of its answer is."""
+    if home is not None:
+        composed = [row.get("at") for row in _rows(home / "composed.jsonl")
+                    if kept.turn and row.get("turn") == kept.turn]
+        if composed and (at := moment(str(composed[-1]))) is not None:
+            return at
+    return moment(kept.at)
+
+
+def _said_meanwhile(ex, kept: Kept, arrival_ts: str, home: Path | None = None) -> str:
+    """What was said here since the session last spoke, by the platform or by people to each other:
+    everything but its own last answer and the message it is being handed."""
+    from beeverforge.memory import transcript
+
+    since = _last_heard(kept, home)
+    if since is None:
+        return ""
+    try:
+        rows = transcript.rows_of(ex.project, ex.thread)
+    except Exception as exc:  # noqa: BLE001 — as `_said_before`
+        log.warning("BEEVERFORGE_ROLE_RECORD_UNREAD project=%s: %s",
+                    getattr(ex.project, "name", "?"), str(exc)[:200])
+        return "(the record could not be read just now)"
+    lines = []
+    for row in rows:
+        extra = row.get("extra") or {}
+        said, at = str(extra.get("text", "")).strip(), moment(str(row.get("ts", "")))
+        if not said or at is None or at <= since or str(row.get("ts", "")) == arrival_ts:
+            continue
+        if str(extra.get("in_reply_to", "")) == kept.turn and str(row.get("role")) == "agent":
+            continue        # its own answer, recorded a moment after it was given
+        if str(extra.get("message_id", "")) == ex.message.id:
+            continue
+        if kept.turn and kept.turn in (str(extra.get("id", "")), str(extra.get("message_id", ""))):
+            continue        # the news it wrote itself (`news.py`): announced under its event's id
+        who = ("the platform" if str(row.get("role")) == "agent"
+               else str(extra.get("actor", "")) or "somebody")
+        lines.append(f"[{at:%Y-%m-%d %H:%M} UTC] {who}: {said}")
+    text = "\n".join(lines)
+    if len(text) <= MEANWHILE:
+        return text
+    return f"(the earlier part is left out)\n{text[-MEANWHILE:]}"
+
+
+# ── the files sent with a message ────────────────────
+
+def _files_of(ex, ground: Path) -> str:
+    """The files sent with this message, and the ones sent earlier in the conversation, read into
+    `found/`, and the lines that say so. The ground is laid again at every message, so a file read
+    for an earlier one is laid again too: the session was told its name."""
+    from beeverforge.product import attachments
+    from beeverforge.product.key import product_key
+
+    idents = [str(one.get("id") or "") for one in (ex.message.attachments or ())
+              if isinstance(one, dict)]
+    key = product_key(ex.project)
+    try:
+        earlier = attachments.sent_earlier(key, ex.thread, besides=idents)
+    except Exception as exc:  # noqa: BLE001 — the message's own files are handed all the same
+        log.warning("BEEVERFORGE_ROLE_EARLIER_FILES_UNLISTED project=%s: %s",
+                    getattr(ex.project, "name", "?"), str(exc)[:200])
+        earlier = []
+    if not idents and not earlier:
+        return ""
+    lines: list[str] = []
+    own = 0
+    if idents:
+        files, why = attachments.resolve(key, conversation=ex.thread, idents=idents)
+        if why:
+            lines.append(f"They sent files with this message, and they could not be read: {why}.")
+        else:
+            own = len(files)
+            lines.append("They sent with this message:\n"
+                         + _laid_files(ex, ground, files, False, 1))
+    if earlier:
+        lines.append("Sent earlier in this conversation, laid again:\n"
+                     + _laid_files(ex, ground, earlier, True, own + 1))
+    return "\n".join(lines)
+
+
+def _laid_files(ex, ground: Path, files, earlier: bool, first: int) -> str:
+    from beeverforge.product import attachments
+
+    texts, images, listed = attachments.for_the_turn(ex.project, files, conversation=ex.thread,
+                                                     earlier=earlier, first=first)
+    for name, text in texts.items():
+        _put(ground / name, text.encode("utf-8"))
+    for name, data in images:
+        _put(ground / name, data)
+    return "\n".join(f"- {row['name']}: {'open ' + row['file'] if row.get('file') else row['said']}"
+                     for row in listed)
+
+
+def _put(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
+# ── what is shown beside the answer ─────────────────────────
+
+
+
+
+
+
+
+
+# ── what the person reads when the role said nothing ────────────────────────────────────────────
+
+_NOTHING_SAID = {
+    "en": {"head": "What was done meanwhile:", "lead": "I put this in front of you:",
+           "limit": "I have reached the usage limit of the model service, so I could not answer.",
+           "limit_at": " It lifts at {when}: write to me again after that.",
+           "limit_later": " Write to me again in a few hours."},
+    "pt-BR": {"head": "O que ficou feito entretanto:", "lead": "Pus isto à sua frente:",
+              "limit": "Atingi o limite de uso do serviço do modelo, por isso não consegui "
+                       "responder.",
+              "limit_at": " Volta às {when}: escreva-me outra vez depois disso.",
+              "limit_later": " Escreva-me outra vez daqui a umas horas."},
+}
+
+_AT_HOUR = re.compile(r"resets?\s+(?:at\s+)?([^\n·]{3,40})", re.I)
+
+
+def _when_it_lifts(ran) -> str:
+    """The hour a usage limit lifts, as the harness said it, or ''. An instant reads as a time in
+    UTC; the CLI's own words ("10:30pm (UTC)") as they are."""
+    found = _AT_HOUR.search(str(getattr(ran, "summary", "") or ""))
+    said = found.group(1).strip() if found else str(getattr(ran, "retry_at", "") or "")
+    when = moment(said) if re.match(r"\d{4}-\d\d-\d\d", said) else None
+    return f"{when:%H:%M} UTC" if when is not None else said
+
+
+def _when_it_said_nothing(desk: Desk, ran, laid: list[dict], language) -> str:
+    """ONE PLAIN LINE WHEN THERE IS NO ROLE TO SPEAK: the model cannot be reached (a usage limit,
+    with its hour). When the role only gave no words, the receipt of what was done stands alone."""
+    from beeverforge.product import voice
+    from beeverforge.product.voice import _pick
+
+    stopped = ran is not None and not getattr(ran, "ok", True)
+    if not stopped:
+        return ""
+    limited = getattr(ran, "pause_reason", None) == "rate_limit" or bool(
+        re.search(r"limit", str(getattr(ran, "summary", "") or ""), re.I))
+    if not limited:
+        return voice.cannot_answer(alerted=False, language=language) if desk.acts() else ""
+    words = _pick(_NOTHING_SAID, language)
+    when = _when_it_lifts(ran)
+    return words["limit"] + (words["limit_at"].format(when=when) if when else words["limit_later"])
