@@ -1200,10 +1200,13 @@ def _confirm_breakdown(project, entry, *, module, user, lang) -> str:
                       "said yes and nothing was filed", getattr(project, "name", "?"), number)
         return NotDone(breakdown_not_begun(number=number, language=lang))
     if how == breaking.WAITS:
+        from beeverforge.product.before_code import breakdown_wait
         from beeverforge.product.voice import breakdown_waits_for_code
 
-        # NOTHING WRITTEN NOW: the requirement's cards wait for its code (the review of the fix)
-        return Already(breakdown_waits_for_code(number=number, language=lang))
+        # NOTHING WRITTEN NOW: the requirement's cards wait for its code, or for the box proof of
+        # onboarding (the review of the fix)
+        return Already(breakdown_wait(project, number, lang)
+                       or breakdown_waits_for_code(number=number, language=lang))
     from beeverforge.product.plans import BROKEN_DOWN
 
     _requirement_moved(project, number, BROKEN_DOWN)
@@ -2145,10 +2148,13 @@ def _also_broke_it_down(number: int, user: str, head: str, lang, project, *,
                 f"{said['agreement_holds']}")
     if how == breaking.WAITS:
         # AGREED NOW, BROKEN DOWN LATER (#992): the product started before its code, so the
-        # acceptance stands and the cards wait for the code repository they would be worked in
+        # acceptance stands and the cards wait for the code repository they would be worked in —
+        # or for the box proof of onboarding after a created first source
+        from beeverforge.product.before_code import breakdown_wait
         from beeverforge.product.voice import breakdown_waits_for_code
 
-        return head + "\n\n" + breakdown_waits_for_code(number=number, language=lang)
+        return head + "\n\n" + (breakdown_wait(project, number, lang)
+                                   or breakdown_waits_for_code(number=number, language=lang))
     from beeverforge.product.plans import BROKEN_DOWN
 
     _requirement_moved(project, number, BROKEN_DOWN)

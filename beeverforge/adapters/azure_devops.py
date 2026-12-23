@@ -139,7 +139,8 @@ def scope_epic_of(options: dict | None) -> str:
     refuses, nor a scope that matches nothing. This is the one place the option is normalised: the
     board and the tracker both read it here, and a second strip would hide a mutation of the first
     (measured on `scope_jql`, #752)."""
-    return str((options or {}).get("scope_epic") or "").strip()
+    options = options or {}
+    return str(options.get("scope_epic") or "").strip()
 
 
 def epic_subtree(client, epic: str) -> frozenset[str]:

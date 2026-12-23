@@ -100,7 +100,7 @@ def test_the_rows_take_a_tracker_kind_and_the_options_row_is_catalogued_and_docu
     spec = catalog.CATALOG["project_set_tracker_options"]
     assert spec.installation and spec.required == ("project", "options")
     text = (Path(__file__).resolve().parents[1] / "docs/reference/the-front-end-api.md").read_text()
-    assert "| `project_set_tracker_options` | `project`, `options` |" in text
+    assert "| `project_set_tracker_options` | `project`, `options`, [`dry_run`] |" in text
 
 
 # ── one kind for the forge, another for the tracker ─────────────────────────────────────────────

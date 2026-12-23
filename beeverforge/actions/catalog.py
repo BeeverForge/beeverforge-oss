@@ -75,6 +75,10 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("beeverforge.actions")
 
+#: How much of a refusal reason a sentence quoting it keeps before its end is cut; the cut is not
+#: marked. Bounds the image refusal quoted by `project_set_box_image` and `project_add`.
+_REFUSAL_WHY_CHARS = 400
+
 
 # ── shared plumbing ─────────────────────────────────────────────────────────────────────────────
 
@@ -4388,6 +4392,34 @@ def _product_module(name: str, *, by: Actor | None = None):
     return ProductModule(project, via=getattr(by, "via", "") or "api"), project, None
 
 
+def _schedule_requirements(project: str) -> None:
+    """Schedule one publication of `project`'s requirements after a write, off the action's path.
+    NEVER RAISES into the action."""
+    if not project:
+        return
+    try:
+        from beeverforge.observability import requirements_publication
+
+        requirements_publication.schedule_for(project)
+    except Exception as exc:  # noqa: BLE001 — telemetry never fails the write it describes
+        log.warning("BEEVERFORGE_REQUIREMENTS_PUBLICATION project=%s — %s: %s", project,
+                    type(exc).__name__, str(exc)[:160])
+
+
+def _publishes_requirements(action):
+    """Run `action`, then schedule the requirements publication once when it succeeded (#1180)."""
+    import functools
+
+    @functools.wraps(action)
+    async def wrapped(*args, **kwargs):
+        outcome = await action(*args, **kwargs)
+        if getattr(outcome, "ok", False):
+            _schedule_requirements(str(kwargs.get("project") or ""))
+        return outcome
+
+    return wrapped
+
+
 #: THE CODE EACH REFUSAL OF THE PRODUCT MODULE ANSWERS (#908). The keys are the module's closed
 #: vocabulary (`beeverforge.product.authoring.REFUSALS`), written here as words so this module does
 #: not import the product role on every front end's import path; the family test
@@ -4594,50 +4626,13 @@ async def _product_status(*, project: str, by: Actor) -> Outcome:
 
 
 async def _filed_by_requirement(proj) -> tuple[dict[int, dict], dict]:
-    """What was filed for each requirement (#488) — the cards citing it, from the board, and the
-    fronts its last breakdown left out (#564), from the ledger — and the row of a requirement
-    with neither. COUNTS, NEVER THE BREAKDOWN'S SENTENCES: those were told to the conversation
-    that asked for the breakdown, and pasted onto the row they were hundreds of words nobody could
-    act on. Each front left out travels as its whole title and its short cause
-    (`unfiled.left_out`), so the reason stays one click away on the row.
-
-    A board or a ledger that cannot be read costs its own column, never the list: the cards come
-    back as `None` (the page says they could not be read), the fronts left out as none."""
+    """What was filed for each requirement (#488) — the shared read in `product/filed.py`, run
+    off the event loop. The live list and the published row read the same function."""
     import asyncio
 
-    from beeverforge.product import board, unfiled
-    from beeverforge.product.filed import filed_for, nothing_filed
+    from beeverforge.product.filed import filed_by_requirement
 
-    try:
-        left_out = await asyncio.to_thread(unfiled.left_out, proj)
-    except Exception:  # the list stands without the not-filed counts, and the log says why
-        log.warning("the fronts not filed for %s could not be read", proj.name, exc_info=True)
-        left_out = {}
-    try:
-        outcomes = await asyncio.to_thread(unfiled.outcomes, proj)
-    except Exception:  # the list stands without what became of the parts, and the log says why
-        log.warning("what became of the missing parts of %s could not be read", proj.name,
-                    exc_info=True)
-        outcomes = {}
-    tickets, stages = None, {}
-    try:
-        read, error = await asyncio.to_thread(board.read_board, proj, limit=0)
-        if error:
-            # A PART OF THE BOARD IS NOT USED EITHER (`_the_whole_board`): a requirement would be
-            # listed with some of its cards as if they were all of them.
-            # THE BOARD'S OWN SENTENCE IS THE LOG LINE: a project that names no tracker answers
-            # this on every load, and raising it to log it wrote a traceback each time
-            log.warning("the board of %s could not be read, so each requirement's cards are "
-                        "left out of the list: %s", proj.name, error)
-        else:
-            stages = await asyncio.to_thread(board.stages_for, proj, read) if read else {}
-            tickets = read
-    except Exception:  # the list stands without the cards, and the log says why
-        log.warning("the board of %s could not be read, so each requirement's cards are left "
-                    "out of the list", proj.name, exc_info=True)
-        tickets, stages = None, {}
-    return (filed_for(tickets, stages, left_out, outcomes),
-            nothing_filed(None if tickets is None else []))
+    return await asyncio.to_thread(filed_by_requirement, proj)
 
 
 async def _product_requirements(*, project: str, by: Actor) -> Outcome:
@@ -5444,6 +5439,7 @@ async def _product_triage(*, project: str, by: Actor) -> Outcome:
                 measured_on=_measured_on(by))
 
 
+@_publishes_requirements
 async def _product_baseline(*, project: str, by: Actor, yes: object = False) -> Outcome:
     """The brownfield first pass: the whole codebase read and written up as OBSERVATIONS.
 
@@ -7388,6 +7384,7 @@ def _confirm_once(project: str, intent: str, ref: str, by: Actor) -> Outcome:
                 project=project, issue=ref, read_as=intent, performed=None, staged=True)
 
 
+@_publishes_requirements
 async def _product_propose(*, project: str, by: Actor, answer: object = None,
                            question: str = "", yes: object = False) -> Outcome:
     """Record a drafted requirement as a pull request — the sign-off surface.
@@ -7454,6 +7451,7 @@ async def _product_propose(*, project: str, by: Actor, answer: object = None,
     return _write_outcome(result, did="proposed the requirement", project=proj.name)
 
 
+@_publishes_requirements
 async def _product_accept(*, project: str, number: str, by: Actor,
                           yes: object = False, force: object = False) -> Outcome:
     """Turn a written requirement into a PROMISE the factory defends (ADR-0032).
@@ -7494,6 +7492,11 @@ async def _product_accept(*, project: str, number: str, by: Actor,
 
     if before_its_code(proj):
         return _with_the_breakdown_waiting(accepted, project=proj, number=num)
+    from beeverforge.product.before_code import onboarding_missing_step
+
+    if await asyncio.to_thread(onboarding_missing_step, proj):
+        return await asyncio.to_thread(
+            _with_the_breakdown_waiting, accepted, project=proj, number=num)
     return await _with_the_work_filed(accepted, project=proj.name, number=num, by=by, proj=proj)
 
 
@@ -7556,12 +7559,37 @@ async def _product_start(*, project: str, docs_repo: str, by: Actor, provider: o
                 why=got.why, active=got.active, reason=got.reason, link=got.link)
 
 
+def _the_creation_plan_said(got) -> str:
+    """The plan a dry run, or a creation refused for its missing yes, shows: which repository,
+    where, and from what."""
+    if got.plan.get("existing"):
+        return (f"{got.project}'s code repository already exists: {got.plan.get('repository')} "
+                f"({got.plan.get('where')})")
+    holds = dict(got.plan.get("holds") or {})
+    shape = (f"from the template {got.template}" if got.template else "empty")
+    return (f"Plan: create {got.plan.get('repository')} at {got.plan.get('where')} {shape}, "
+            f"holding language: {holds.get('language')}, framework: {holds.get('framework')}, "
+            f"build: {holds.get('build')}")
+
+
 async def _product_first_source(*, project: str, repo_path: str, by: Actor,
                                 token_env: object = "", board_owner: object = "",
-                                board_number: object = "") -> Outcome:
-    """Give a product that started before its code its code repository (#992): the first entry of
-    `sources:` in its context, then the registry's `repo_path` and axes — and the breakdown needs no
-    other step. `product.before_code.first_source` says why in that order.
+                                board_number: object = "", create: object = False,
+                                template: object = "", language: object = "",
+                                framework: object = "", build: object = "",
+                                dry_run: object = False, yes: object = False) -> Outcome:
+    """Give a product that started before its code its code repository (#992, #260): the first
+    entry of `sources:` in its context, then the registry's `repo_path` and axes — and the
+    breakdown needs no other step.
+
+    WITH `create` AND `dry_run` IT RETURNS THE PLAN — which repository, where, and from what
+    (template or empty, and what it is to hold) — and creates nothing. WITH `create` AND `yes` IT
+    MAKES THE REPOSITORY WHEN IT DOES NOT EXIST, in the product's forge organisation, empty or
+    from the `template` the person named; what the repository is to hold (language, framework,
+    build) comes from a document in the product's context or from the person, never guessed.
+    Without `yes`, creation is refused with the plan and nothing is made. Onboarding then runs on
+    the repository (`skip_context`: its context already exists), and the breakdown waits until
+    its box is proven. A second run finds the repository and says so.
 
     THE REQUIREMENTS THAT WAITED ARE NAMED, not broken down here: a breakdown is the product
     owner's to ask for (ADR-0057 D3, `product-owner`), and this act is the operator's. Each one is
@@ -7573,37 +7601,147 @@ async def _product_first_source(*, project: str, repo_path: str, by: Actor,
     found, bad = _project(project)
     if bad:
         return bad
+    making = _said_yes(create)
+    planning = _said_yes(dry_run)
+    consented = _said_yes(yes)
+    if planning and not making:
+        return refused(INVALID, "`dry_run` shows the plan of a creation — pass `create` with it. "
+                                "Nothing was done", project=found.name)
     try:
-        got = await asyncio.to_thread(
-            before_code.first_source, found.name, repo_path, token_env=str(token_env or ""),
-            board_owner=str(board_owner or ""), board_number=str(board_number or ""))
+        if making and (planning or not consented):
+            got = await asyncio.to_thread(
+                before_code.plan_first_source, found.name, repo_path,
+                template=str(template or ""), language=str(language or ""),
+                framework=str(framework or ""), build=str(build or ""))
+            if not got.found:
+                said = _the_creation_plan_said(got)
+                shown = {"project": got.project, "repo_path": got.repo_path, "entry": got.entry,
+                         "docs_repo": got.docs_repo, "listed_now": False, "waiting": [],
+                         "created": False, "found": False, "template": got.template,
+                         "holds": dict(got.holds), "hold_sources": dict(got.hold_sources),
+                         "plan": dict(got.plan), "dry_run": True, "onboarding": {}}
+                if planning:
+                    return done(f"{said} — a dry run: nothing was created; run it again with "
+                                f"`yes` to create it", onboarding_ok=True, **shown)
+                return refused(INVALID,
+                               f"{said} — nothing was created: creating {found.name}'s code "
+                               f"repository in its forge's organisation is consequential and needs "
+                               f"`yes`. Run it again with `yes` to create it.",
+                               needs="yes", onboarding_ok=False, **shown)
+            if planning:
+                return done(f"{_the_creation_plan_said(got)} — a dry run: nothing was created",
+                            project=got.project, repo_path=got.repo_path, entry=got.entry,
+                            docs_repo=got.docs_repo, listed_now=False, waiting=[],
+                            created=False, found=True, template="", holds={},
+                            hold_sources={}, plan=dict(got.plan), dry_run=True, onboarding={},
+                            onboarding_ok=True)
+            # FOUND ALREADY, AND NO `yes`: only say so. Onboarding opens pull requests and runs
+            # agent passes, so it is started by a call that carries the person's yes
+            said = _the_creation_plan_said(got)
+            shown = {"project": got.project, "repo_path": got.repo_path, "entry": got.entry,
+                     "docs_repo": got.docs_repo, "listed_now": False,
+                     "waiting": list(got.waiting), "created": False, "found": True,
+                     "template": "", "holds": {}, "hold_sources": {}, "plan": dict(got.plan),
+                     "onboarding": {}}
+            from beeverforge.registry import ProjectRegistry
+
+            current = await asyncio.to_thread(lambda: ProjectRegistry().get(found.name))
+            step = await asyncio.to_thread(before_code.onboarding_missing_step, current)
+            if step:
+                return refused(INVALID,
+                               f"{said}. Its onboarding is not finished (missing: {step}), and "
+                               f"nothing was started: onboarding opens pull requests and needs "
+                               f"`yes`. Run it again with `yes` to onboard it.",
+                               needs="yes", step=step, onboarding_ok=False, **shown)
+            return done(f"{said}. Nothing was done", onboarding_ok=True, **shown)
+        elif making:
+            got = await asyncio.to_thread(
+                before_code.create_first_source, found.name, repo_path,
+                token_env=str(token_env or ""), board_owner=str(board_owner or ""),
+                board_number=str(board_number or ""), template=str(template or ""),
+                language=str(language or ""), framework=str(framework or ""),
+                build=str(build or ""))
+        else:
+            got = await asyncio.to_thread(
+                before_code.first_source, found.name, repo_path, token_env=str(token_env or ""),
+                board_owner=str(board_owner or ""), board_number=str(board_number or ""))
     except before_code.Refused as exc:
         return _refused_before_code(exc)
-    listed = ("listed in `sources:` of" if got.listed_now else "already listed in `sources:` of")
-    said = (f"{got.project}'s first source is {got.entry}: {listed} {got.docs_repo}, and recorded "
-            f"as its code repository ({got.repo_path}). Breaking a requirement into cards needs "
-            "no other step now, and every acceptance files its own.")
+    if making:
+        if got.created:
+            said = (f"{got.project}'s code repository was created: {got.entry} ({got.repo_path}) "
+                    f"in its forge's organisation")
+        elif got.found:
+            said = (f"{got.project}'s code repository was found already there: {got.entry} "
+                    f"({got.repo_path})")
+        else:
+            said = f"{got.project}'s code repository is {got.entry} ({got.repo_path})"
+        if not got.plan.get("existing"):
+            holds = dict(got.plan.get("holds") or {})
+            what = (f"holding language: {holds.get('language')}, framework: "
+                    f"{holds.get('framework')}, build: {holds.get('build')}")
+            if got.found and got.template:
+                said += (f". The template {got.template} was NOT applied: the repository already "
+                         f"existed. It was to be {what}")
+            else:
+                shape = (f"from the template {got.template}" if got.template else "empty")
+                said += f". Plan: {shape}, {what}"
+        listed = ("listed in `sources:` of" if got.listed_now
+                  else "already listed in `sources:` of")
+        said += f"; {listed} {got.docs_repo} and recorded as its code repository"
+    else:
+        listed = ("listed in `sources:` of" if got.listed_now
+                  else "already listed in `sources:` of")
+        said = (f"{got.project}'s first source is {got.entry}: {listed} {got.docs_repo}, and "
+                f"recorded as its code repository ({got.repo_path}). Breaking a requirement into "
+                "cards needs no other step now, and every acceptance files its own.")
+    onboarding_data: dict = {}
+    if making:
+        from beeverforge.registry import ProjectRegistry
+
+        current = await asyncio.to_thread(lambda: ProjectRegistry().get(found.name))
+        step = await asyncio.to_thread(before_code.onboarding_missing_step, current)
+        if step:
+            onboard_out = await _onboard(project=found.name, by=by, skip_context=True)
+            onboarding_data = dict(onboard_out.data)
+            if onboard_out.ok and onboard_out.data.get("ok") is not False:
+                said += f". Onboarding: {onboard_out.message}"
+            else:
+                return refused(
+                    FAILED, f"{said}. Onboarding did not finish: {onboard_out.message}",
+                    project=got.project, repo_path=got.repo_path, entry=got.entry,
+                    docs_repo=got.docs_repo, listed_now=got.listed_now,
+                    waiting=list(got.waiting), created=got.created, found=got.found,
+                    template=got.template, holds=dict(got.holds),
+                    hold_sources=dict(got.hold_sources), plan=dict(got.plan),
+                    step=step, onboarding=onboarding_data, onboarding_ok=False)
+        elif getattr(getattr(current, "product", None), "awaiting_box_proof", False):
+            said += ". Its box is already proven, so onboarding needs nothing more"
     if got.waiting:
         numbers = ", ".join(str(n) for n in got.waiting)
         said += (f" Accepted while it waited: {numbers} — ask for each to be broken down "
                  f"(`beeverforge product break-down {got.project} <number> --yes`).")
     return done(said, project=got.project, repo_path=got.repo_path, entry=got.entry,
-                docs_repo=got.docs_repo, listed_now=got.listed_now, waiting=list(got.waiting))
+                docs_repo=got.docs_repo, listed_now=got.listed_now, waiting=list(got.waiting),
+                created=got.created, found=got.found, template=got.template,
+                holds=dict(got.holds), hold_sources=dict(got.hold_sources),
+                plan=dict(got.plan), onboarding=onboarding_data, onboarding_ok=True)
 
 
 def _with_the_breakdown_waiting(accepted: Outcome, *, project, number: int) -> Outcome:
-    """The acceptance on a product that started before its code (#992): the promise is recorded
-    and its breakdown waits for the code repository its cards would be worked in.
+    """The acceptance on a product that started before its code (#992), or whose created code
+    repository has not had its box proven by onboarding yet (#260): the promise is recorded and
+    its breakdown waits, saying what is missing.
 
     NO ENGINE IS CONNECTED TO, as for a reading of the code (#182): a breakdown that could file
     nothing is not started, and the sentence is the product's own, in the project's language —
-    the one every door into a breakdown says (`voice.breakdown_waits_for_code`). `filed` is in the
+    the one every door into a breakdown says (`before_code.breakdown_wait`). `filed` is in the
     data, empty, and `waits_for_code` is true, so a surface asks one key on every acceptance."""
-    from beeverforge.product.voice import breakdown_waits_for_code
+    from beeverforge.product.before_code import breakdown_wait
 
     data = {**accepted.data, "project": getattr(project, "name", ""), "number": number,
             "filed": [], "nothing_to_build": False, "waits_for_code": True}
-    said = breakdown_waits_for_code(number=number, language=getattr(project, "language", None))
+    said = breakdown_wait(project, number, getattr(project, "language", None))
     return done(f"{accepted.message} {said}", **data)
 
 
@@ -7884,6 +8022,7 @@ def _the_running_breakdown(number: int, filed: list[dict] | None) -> str:
             f"another, and it filed nothing{f': {detail}' if detail else '.'}")
 
 
+@_publishes_requirements
 async def _product_break_down(*, project: str, number: str, by: Actor,
                               missing: object = None, yes: object = False) -> Outcome:
     """Turn one ACCEPTED requirement into units of work because a person asked for it (#182).
@@ -7936,6 +8075,11 @@ async def _product_break_down(*, project: str, number: str, by: Actor,
     via = getattr(by, "via", "") or "api"
     if not await asyncio.to_thread(lambda: may_act(proj, by.id, via=via)):
         return refused(DENIED, unauthorized_message(proj), project=proj.name, number=num)
+    from beeverforge.product.before_code import breakdown_wait
+
+    waiting = await asyncio.to_thread(breakdown_wait, proj, num, getattr(proj, "language", None))
+    if waiting:
+        return refused(CONFLICT, waiting, project=proj.name, number=num)
     ctx = await asyncio.to_thread(module.context)
     if not ctx.available:
         return refused(UNAVAILABLE, ctx.reason or "the product corpus could not be read.",
@@ -8043,6 +8187,7 @@ def _the_parts_named(module, proj, requirement, titles: list[str]) -> tuple[str,
     return said, " " + parts_kept(language=lang)
 
 
+@_publishes_requirements
 async def _product_drop(*, project: str, number: str, by: Actor, reason: str = "",
                         yes: object = False) -> Outcome:
     """Drop a proposed requirement, with the reason recorded beside it."""
@@ -9382,6 +9527,7 @@ def _import_source(proj, source: object, *, by: Actor) -> tuple[Path | None, Out
     return candidate, None
 
 
+@_publishes_requirements
 async def _product_import(*, project: str, by: Actor, source: str = "", origin: str = "",
                           token: str = "", yes: object = False) -> Outcome:
     """Import a folder — or an archive of one — of requirements, facts and documents into the
@@ -9597,6 +9743,7 @@ async def _filed_with_key(*, project, module, by: Actor, key: str, digest: str, 
     return _write_outcome(result, did=did, project=project.name)
 
 
+@_publishes_requirements
 async def _product_file_defect(*, project: str, restated: str, by: Actor, violates: str = "",
                                severity: str = "", key: str = "",
                                yes: object = False) -> Outcome:
@@ -11281,6 +11428,7 @@ async def _card_comment(*, project: str, issue: str, message: str, by: Actor) ->
     return done(f"said it on {issue} ({by})", project=proj.name, issue=str(issue))
 
 
+@_publishes_requirements
 async def _product_file_ticket(*, project: str, title: str, by: Actor, body: str = "",
                                key: str = "", yes: object = False) -> Outcome:
     """Open a card as the person described it — no requirement behind it, nothing started."""
@@ -14012,7 +14160,8 @@ async def _project_set_box_image(*, project: str, by: Actor, image: str = "") ->
         except ValueError as exc:
             why = str(exc)
     if why:
-        return refused(INVALID, f"the image was not changed — {' '.join(why.split())[:400]}. "
+        return refused(INVALID, f"the image was not changed — "
+                                f"{' '.join(why.split())[:_REFUSAL_WHY_CHARS]}. "
                                 f"Nothing was changed.", project=found.name, image=wanted)
     try:
         changed = ProjectRegistry().set_box_image(found.name, wanted)
@@ -14586,6 +14735,7 @@ def _options_asked(options: object) -> dict[str, object]:
         else:
             raise ValueError("`options` is a mapping, a JSON object or key=value items")
         pairs = []
+        seen: set[str] = set()
         for place, item in enumerate((str(i).strip() for i in items), start=1):
             if not item:
                 continue
@@ -14597,8 +14747,221 @@ def _options_asked(options: object) -> dict[str, object]:
                                      f"environment or the credential store and name it with "
                                      f"token_env")
                 raise ValueError(f"item {place} in `options` is not key=value")
+            key = str(key).strip()
+            if key in seen:
+                raise ValueError(f"`options` names {key!r} twice, and only one value can be kept")
+            seen.add(key)
             pairs.append((key, value))
     return {str(k).strip(): v for k, v in pairs}
+
+
+def _clearing(value: object) -> bool:
+    """Whether an option value asks for the key to be REMOVED: the literal spelling `null` from a
+    shell (`token_env=null`), so a project switches between a token and the workload identity
+    without editing the registry file (#213). A JSON `null` in a mapping stays what it was — too
+    often a missing form field — and is refused as an empty value."""
+    return isinstance(value, str) and value.strip().lower() == "null"
+
+
+def _axis_options_write(kind: str, axis: str, asked: dict[str, object],
+                        held: dict[str, str]) -> tuple[dict[str, str | None], list[str]]:
+    """Validate and shape an options mapping for one axis of a tracker or forge `kind` (#213).
+
+    Returns `(write, cleared)`: `write` maps each key to the string the registry holds, or `None`
+    when the key is to be removed; `cleared` lists those keys. Raises `ValueError` naming the key
+    and never repeating a credential-shaped value."""
+    import json
+
+    from beeverforge.adapters.tracker.registry import settable_options as tracker_options
+
+    accepted = (tracker_options(kind) if axis == "tracker" else
+                __import__("beeverforge.adapters.forge.registry", fromlist=["settable_options"])
+                .settable_options(kind))
+    for key, value in asked.items():
+        said = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        if _A_CREDENTIAL.search(key):
+            raise ValueError("an option's name has the shape of a credential, and the registry "
+                             "never holds one — keep it in the environment or the credential "
+                             "store and name it with token_env")
+        if _A_CREDENTIAL.search(said):
+            raise ValueError(f"the value given for {key!r} has the shape of a credential, and "
+                             f"the registry never holds one — keep it in the environment or the "
+                             f"credential store and name it with token_env")
+    if not accepted:
+        raise ValueError(f"the {kind} {axis} declares no options this action sets")
+    write: dict[str, str | None] = {}
+    cleared: list[str] = []
+    for key, value in asked.items():
+        if key != "token_env" and _CREDENTIAL_KEY.search(key):
+            raise ValueError(f"{key!r} would hold a credential, and the registry never holds "
+                             f"one — keep it in the environment or the credential store and "
+                             f"name it with token_env")
+        if key not in accepted:
+            raise ValueError(f"{key!r} is not an option the {kind} {axis} reads (it reads "
+                             f"{', '.join(sorted(accepted))})")
+        if _clearing(value):
+            write[key] = None
+            cleared.append(key)
+            continue
+        write[key] = _option_value(key, accepted[key], value, held)
+    return write, cleared
+
+
+def _box_env_names(value: object) -> list[str]:
+    """`box.env` from a list, a JSON list or a comma-separated string — trimmed names, no
+    duplicates; raises `ValueError` naming what is wrong without repeating a credential."""
+    import json as _json
+
+    if isinstance(value, str):
+        text = value.strip()
+        if text.startswith("["):
+            try:
+                value = _json.loads(text)
+            except ValueError:
+                raise ValueError("`env` is not a JSON list of environment variable names") from None
+        else:
+            value = [part for part in text.split(",")]
+    if not isinstance(value, list | tuple):
+        raise ValueError("`env` is a list of environment variable NAMES, or names separated by "
+                         "commas")
+    out: list[str] = []
+    for item in value:
+        name = str(item).strip()
+        if not name:
+            continue
+        if _A_CREDENTIAL.search(name) or not _A_VARIABLE.fullmatch(name):
+            raise ValueError("`env` must name environment variable NAMES — letters, digits and "
+                             "_ only, never a value")
+        if name not in out:
+            out.append(name)
+    return out
+
+
+#: WHAT NO VERB HANDS A BOX OR A REGISTRY LOGIN (#213): the factory's own credentials and the
+#: forges' and trackers'. A panel credential writes these options, and `box.env` is read by code an
+#: agent wrote. The names a harness route requires stay allowed; editing the file stays the
+#: operator's.
+_NOT_THE_BOXS_PREFIXES = ("BEEVERFORGE_", "OPENFACTORY_", "TEMPORAL_")
+_NOT_THE_BOXS_NAMES = frozenset({
+    "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GITLAB_TOKEN",
+    "AZURE_DEVOPS_PAT", "AZURE_DEVOPS_EXT_PAT", "JIRA_API_TOKEN",
+})
+#: A docker volume or network by NAME: no `/` (a path of the host, mounted into the box) and no `:`
+#: (a mount mode, or another container's network).
+_A_DOCKER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+
+
+def _registry_token_names() -> set[str]:
+    """Every variable name any registered project says holds one of its credentials."""
+    from beeverforge.registry import ProjectRegistry, token_envs
+
+    return set().union(set(), *(token_envs(p) for p in ProjectRegistry().list()))
+
+
+def _not_the_boxs(name: str, tokens: set[str]) -> bool:
+    from beeverforge.adapters.sandbox.worktree import _AWS_CRED_VARS, _AZURE_IDENTITY_VARS
+
+    upper = name.upper()
+    # the worker's own cloud identity too: what lets code BE the machine, which the box strips
+    return (upper.startswith(_NOT_THE_BOXS_PREFIXES) or upper in _NOT_THE_BOXS_NAMES
+            or upper in _AWS_CRED_VARS or upper in _AZURE_IDENTITY_VARS or name in tokens)
+
+
+def _box_feeds(value: object) -> dict[str, str]:
+    """`box.feeds` from a mapping, its JSON or the word `workload`, or `ValueError`."""
+    import json
+
+    if isinstance(value, str):
+        text = value.strip()
+        if text.startswith("{"):
+            try:
+                value = json.loads(text, object_pairs_hook=_no_repeated_keys)
+            except ValueError:
+                raise ValueError("`feeds` is not a JSON object naming each key once") from None
+        else:
+            value = {"identity": text}
+    if (not isinstance(value, dict) or set(value) - {"identity", "identity_client_id"}
+            or value.get("identity") != "workload"
+            or not all(isinstance(v, str) and v.strip() for v in value.values())):
+        raise ValueError("`feeds` is {identity: workload}, with identity_client_id beside it for "
+                         "an identity of its own")
+    return {k: v.strip() for k, v in value.items()}
+
+
+def _box_options_write(held: object, asked: dict[str, object], *, allow_image: bool = False,
+                       tokens: set[str] | None = None) -> tuple[dict[str, object], list[str]]:
+    """Validate and shape box options for `project_set_box_options` and `project_add` (#213).
+
+    `held` is the `BoxConfig` in force (or None). Returns `(values, cleared)`: `values` are the
+    values to write into the `box:` block, `cleared` the keys to remove. Raises `ValueError`
+    naming the key and never echoing a credential-shaped value."""
+    import json
+
+    from beeverforge.project_options import BOX_OPTION_FIELDS
+
+    keys = set(BOX_OPTION_FIELDS) | ({"image"} if allow_image else set())
+    old = (held.model_dump(mode="json") if held is not None else {})
+    tokens = _registry_token_names() | (tokens or set())
+    values: dict[str, object] = {}
+    cleared: list[str] = []
+    for key, value in asked.items():
+        said = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        if _A_CREDENTIAL.search(key):
+            raise ValueError("an option's name has the shape of a credential, and the registry "
+                             "never holds one — keep it in the environment or the credential "
+                             "store and name it with token_env")
+        if _A_CREDENTIAL.search(said):
+            raise ValueError(f"the value given for {key!r} has the shape of a credential, and "
+                             f"the registry never holds one — keep it in the environment or the "
+                             f"credential store and name it with token_env")
+        if key == "image" and not allow_image:
+            raise ValueError("`image` has its own verb — project_set_box_image — and is not an "
+                             "option of project_set_box_options")
+        if key not in keys:
+            raise ValueError(f"{key!r} is not an option a project's box has (it takes "
+                             f"{', '.join(sorted(keys))})")
+        if key == "env":
+            if _clearing(value) or value == "" or value == [] or value == ():
+                if old.get("env"):
+                    cleared.append(key)
+                continue
+            values[key] = _box_env_names(value)
+            if refused_names := [n for n in values[key] if _not_the_boxs(n, tokens)]:
+                raise ValueError(f"`env` names {', '.join(refused_names)}, a credential of the "
+                                 f"factory's, its cloud machine's, a forge's or a tracker's, "
+                                 f"which no box is handed by a verb")
+            continue
+        if _clearing(value) or (isinstance(value, str) and not value.strip()):
+            cleared.append(key)
+            continue
+        if key == "feeds":
+            values[key] = _box_feeds(value)
+            continue
+        if not isinstance(value, str):
+            raise ValueError(f"`{key}` is text, not a {type(value).__name__}")
+        text = value.strip()
+        if any(ord(ch) < 32 for ch in text):
+            raise ValueError(f"`{key}` must be text without control characters")
+        if key in ("network", "cache_volume") and (
+                not _A_DOCKER_NAME.fullmatch(text) or (key == "network" and text == "host")):
+            what = "network" if key == "network" else "volume"
+            raise ValueError(f"`{key}` names a docker {what} — never a path, the host's own "
+                             f"network or another container's")
+        if key == "setup_identity_env":
+            if not _A_VARIABLE.fullmatch(text):
+                raise ValueError("`setup_identity_env` must be an environment variable NAME")
+        if key == "pull_credential":
+            if not (_A_VARIABLE.fullmatch(text) or _A_STORED_NAME.fullmatch(text)):
+                raise ValueError("`pull_credential` names a stored secret as a bare variable "
+                                 "name, `env:<NAME>` or `file:<name>` — never a value")
+            # it is sent to the image's registry, and the image is a panel's to set as well
+            if _not_the_boxs(text.split(":", 1)[-1], tokens):
+                raise ValueError("`pull_credential` names a credential of the factory's, a forge's "
+                                 "or a tracker's, which is sent to no image registry")
+        if key == "pull_username" and not text:
+            raise ValueError("`pull_username` is empty — give it a user name")
+        values[key] = text
+    return values, cleared
 
 
 def _held_stage_map(key: str, held: object) -> dict[str, str]:
@@ -14719,6 +15082,8 @@ def _option_value(key: str, shape: str, value: object, held: dict[str, str]) -> 
     text = value.strip()
     if not text:
         raise ValueError(f"{key!r} is empty — give it a value")
+    if key == "scope_epic" and not re.fullmatch(r"[0-9]+", text):
+        raise ValueError(f"`{key}` is the Epic's work item number, all digits")
     if shape == "identity" and text.lower() != "workload":
         raise ValueError(f"`{key}` must be workload")
     if shape == "url" and (why := _url_refused(key, text)):
@@ -14734,10 +15099,18 @@ def _option_value(key: str, shape: str, value: object, held: dict[str, str]) -> 
     return text
 
 
+def _wants_dry_run(value: object) -> bool:
+    """`dry_run` as a yes or no — `False` when omitted; `ValueError` for anything else."""
+    said = _either(value)
+    return bool(said) if said is not None else False
+
+
 async def _project_set_tracker_options(*, project: str, by: Actor, options: object = None,
-                                       ) -> Outcome:
+                                       dry_run: object = False) -> Outcome:
     """Set a project's tracker options — the ones its tracker's row declares it reads — merged
-    into what is held, and answering which were set. A stage map is merged stage by stage.
+    into what is held, and answering which were set. A stage map is merged stage by stage; a
+    value of `null` (or nothing) removes that option, so a credential can be switched without
+    editing the file; `dry_run` shows the diff and writes nothing (#213).
 
     DECIDED BEFORE ANYTHING IS WRITTEN, AND EVERY REFUSAL IS `INVALID`, ONE SENTENCE ENDING
     "nothing was changed". FIRST, ANYTHING WITH A CREDENTIAL'S SHAPE, in a key or a value, before
@@ -14766,43 +15139,24 @@ async def _project_set_tracker_options(*, project: str, by: Actor, options: obje
 
     kind = (found.tracker.kind or "").strip().lower()
     try:
+        dry = _wants_dry_run(dry_run)
         asked = _options_asked(options)
     except ValueError as exc:
         return no(str(exc))
     if not asked:
         return no("say at least one in `options`, as key=value")
-    for key, value in asked.items():
-        said = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-        if _A_CREDENTIAL.search(key):
-            return no("an option's name has the shape of a credential, and the registry never "
-                      "holds one — keep it in the environment or the credential store and name it "
-                      "with token_env")
-        if _A_CREDENTIAL.search(said):
-            return no(f"the value given for {key!r} has the shape of a credential, and the "
-                      f"registry never holds one — keep it in the environment or the credential "
-                      f"store and name it with token_env")
-    accepted = settable_options(kind)
-    if not accepted:
-        return no(f"the {kind} tracker declares no options this action sets")
     held = dict(found.tracker.options or {})
-    write: dict[str, str] = {}
-    for key, value in asked.items():
-        if key != "token_env" and _CREDENTIAL_KEY.search(key):
-            return no(f"{key!r} would hold a credential, and the registry never holds one — keep "
-                      f"it in the environment or the credential store and name it with token_env")
-        if key not in accepted:
-            return no(f"{key!r} is not an option the {kind} tracker reads (it reads "
-                      f"{', '.join(sorted(accepted))})")
-        try:
-            write[key] = _option_value(key, accepted[key], value, held)
-        except ValueError as exc:
-            return no(str(exc))
+    try:
+        write, cleared = _axis_options_write(kind, "tracker", asked, held)
+    except ValueError as exc:
+        return no(str(exc))
+    accepted = settable_options(kind)
 
     # THE QUEUE IS ONE COLUMN UNDER TWO NAMES (`board/factory.py::with_the_queue`): a held
     # `pickup_status` wins over a map's `todo`, so a map that disagrees would lose in silence
     queue = str(held.get("pickup_status") or "").strip()
     for key, value in write.items():
-        if accepted[key] != "stage_map" or not queue:
+        if value is None or accepted[key] != "stage_map" or not queue:
             continue
         todo = str(json.loads(value).get("todo") or "").strip()
         if todo and todo.casefold() != queue.casefold():
@@ -14811,7 +15165,10 @@ async def _project_set_tracker_options(*, project: str, by: Actor, options: obje
                       f"project_set_board_columns")
 
     trial = found.model_copy(deep=True)
-    trial.tracker.options = {**held, **write}
+    merged = {**held, **{k: v for k, v in write.items() if v is not None}}
+    for key in cleared:
+        merged.pop(key, None)
+    trial.tracker.options = merged
     from beeverforge.adapters.credential.registry import declared_identity
 
     _, problem = declared_identity(trial.tracker.options)
@@ -14821,8 +15178,22 @@ async def _project_set_tracker_options(*, project: str, by: Actor, options: obje
         build_tracker(trial)
     except ValueError as exc:
         return no(" ".join(str(exc).split()).rstrip("."))
+    from beeverforge.credentials import setup_credential_of
 
-    changed = any(held.get(k) != v for k, v in write.items())
+    try:
+        setup_credential_of(trial)
+    except ValueError as exc:
+        return no(" ".join(str(exc).split())[:300])
+
+    differing = {k: v for k, v in write.items() if held.get(k) != v}
+    changed = bool(differing)
+    diff = {f"tracker.options.{k}": {"from": held.get(k), "to": v}
+            for k, v in sorted(differing.items())}
+    names = sorted(write)
+    if dry:
+        return done(f"{project}: would {'set ' if changed else 'leave '}{', '.join(names)} on its "
+                    f"{kind} tracker — nothing was changed", project=project, changed=False,
+                    would_change=changed, dry_run=True, diff=diff, options=names, kind=kind)
     if changed:
         try:
             ProjectRegistry().set_tracker_options(project, dict(write))
@@ -14830,11 +15201,159 @@ async def _project_set_tracker_options(*, project: str, by: Actor, options: obje
             return _no_such_project(project)
         except ValueError as exc:
             return no(" ".join(str(exc).split())[:300])
-    names = sorted(write)
     return done(f"{project}: {', '.join(names)} on its {kind} tracker"
                 + (" — set; the next pass reads them, no restart needed (the registry is read per "
                    "run)" if changed else " — already so, nothing was changed"),
-                project=project, changed=changed, options=names, kind=kind)
+                project=project, changed=changed, diff=diff, options=names, kind=kind)
+
+
+async def _project_set_forge_options(*, project: str, by: Actor, options: object = None,
+                                     dry_run: object = False) -> Outcome:
+    """Set a project's forge options — the workload identity, its client id and the credential
+    variable its forge row declares it reads — through the forge's own row (#213). `dry_run`
+    shows the diff and writes nothing; `null` removes an option so the credential can be switched
+    without editing the registry."""
+    from beeverforge.adapters.credential.registry import declared_identity
+    from beeverforge.adapters.forge.registry import build_forge, forge_kind
+    from beeverforge.registry import ProjectRegistry
+
+    found, bad = _project(project)
+    if bad:
+        return bad
+
+    def no(why: str) -> Outcome:
+        return refused(INVALID, f"{project}'s forge options were not set: {why} — nothing was "
+                                f"changed", project=project)
+
+    kind = (forge_kind(found) or "").strip().lower()
+    try:
+        dry = _wants_dry_run(dry_run)
+        asked = _options_asked(options)
+    except ValueError as exc:
+        return no(str(exc))
+    if not asked:
+        return no("say at least one in `options`, as key=value")
+    held = dict(getattr(found.forge, "options", None) or {})
+    try:
+        write, cleared = _axis_options_write(kind, "forge", asked, held)
+    except ValueError as exc:
+        return no(str(exc))
+
+    trial = found.model_copy(deep=True)
+    from beeverforge.contracts.project import ProviderRef
+
+    if trial.forge is None:
+        trial.forge = ProviderRef(kind=kind, repo=found.tracker.repo, options={})
+    merged = {**held, **{k: v for k, v in write.items() if v is not None}}
+    for key in cleared:
+        merged.pop(key, None)
+    trial.forge.options = merged
+    _, problem = declared_identity(trial.forge.options)
+    if problem:
+        return no(problem)
+    try:
+        build_forge(trial)
+    except ValueError as exc:
+        return no(" ".join(str(exc).split()).rstrip("."))
+    from beeverforge.credentials import setup_credential_of
+
+    try:
+        setup_credential_of(trial)
+    except ValueError as exc:
+        return no(" ".join(str(exc).split())[:300])
+
+    differing = {k: v for k, v in write.items() if held.get(k) != v}
+    changed = bool(differing)
+    diff = {f"forge.options.{k}": {"from": held.get(k), "to": v}
+            for k, v in sorted(differing.items())}
+    names = sorted(write)
+    if dry:
+        return done(f"{project}: would {'set ' if changed else 'leave '}{', '.join(names)} on its "
+                    f"{kind} forge — nothing was changed", project=project, changed=False,
+                    would_change=changed, dry_run=True, diff=diff, options=names, kind=kind)
+    if changed:
+        try:
+            ProjectRegistry().set_forge_options(project, dict(write))
+        except KeyError:
+            return _no_such_project(project)
+        except ValueError as exc:
+            return no(" ".join(str(exc).split())[:300])
+    return done(f"{project}: {', '.join(names)} on its {kind} forge"
+                + (" — set; the next pass reads them, no restart needed (the registry is read per "
+                   "run)" if changed else " — already so, nothing was changed"),
+                project=project, changed=changed, diff=diff, options=names, kind=kind)
+
+
+async def _project_set_box_options(*, project: str, by: Actor, options: object = None,
+                                   dry_run: object = False) -> Outcome:
+    """Set a project's box options besides `image` — `env`, `cache_volume`, `network`, `cpus`,
+    `memory`, `pull_credential`, `pull_username`, `setup_identity_env` — validated against
+    `BoxConfig` and the rules the box actually applies (#213). `dry_run` shows the diff and writes
+    nothing; an empty value or `null` clears the option."""
+    from beeverforge.contracts.project import BoxConfig
+    from beeverforge.registry import ProjectRegistry
+
+    found, bad = _project(project)
+    if bad:
+        return bad
+
+    def no(why: str) -> Outcome:
+        return refused(INVALID, f"{project}'s box options were not set: {why} — nothing was "
+                                f"changed", project=project)
+
+    try:
+        dry = _wants_dry_run(dry_run)
+        asked = _options_asked(options)
+    except ValueError as exc:
+        return no(str(exc))
+    if not asked:
+        return no("say at least one in `options`, as key=value")
+    held = found.box or BoxConfig()
+    try:
+        values, cleared = _box_options_write(held, asked)
+    except ValueError as exc:
+        return no(str(exc))
+
+    trial_box = held.model_copy(update={**values, **{k: ([] if k == "env" else None)
+                                                     for k in cleared}})
+    trial = found.model_copy(deep=True)
+    trial.box = trial_box
+    from beeverforge.credentials import setup_credential_of
+
+    try:
+        setup_credential_of(trial)
+    except ValueError as exc:
+        return no(" ".join(str(exc).split())[:300])
+
+    old = held.model_dump(mode="json")
+    new = trial_box.model_dump(mode="json")
+    differing = {}
+    for key in sorted(set(values) | set(cleared) | {"env", "cache_volume", "network", "cpus",
+                                                     "memory", "pull_credential", "pull_username",
+                                                     "setup_identity_env"}):
+        before = old.get(key)
+        after = new.get(key) if key in values or key in cleared else before
+        if before != after:
+            differing[key] = (before, after)
+    changed = bool(differing)
+    diff = {f"box.{k}": {"from": before, "to": after}
+            for k, (before, after) in differing.items()}
+    names = sorted(asked)
+    if dry:
+        return done(f"{project}: would {'set ' if changed else 'leave '}{', '.join(names)} on "
+                    f"its box — nothing was changed", project=project, changed=False,
+                    would_change=changed, dry_run=True, diff=diff, options=names)
+    if changed:
+        try:
+            ProjectRegistry().set_box_options(project, values, clear=cleared)
+        except KeyError:
+            return _no_such_project(project)
+        except ValueError as exc:
+            return no(" ".join(str(exc).split())[:300])
+    return done(f"{project}: {', '.join(names)} on its box"
+                + (" — set; the next job reads them, no restart needed (the registry is read per "
+                   "run)" if changed else " — already so, nothing was changed"),
+                project=project, changed=changed, diff=diff, options=names)
 
 
 # ── registering a project, and making it ready to move a ticket (#741) ──────────────────────────
@@ -14867,7 +15386,7 @@ def _differs(held, asked) -> list[str]:
     already says what was asked. An axis agrees when its kind and its repository are the same (in
     any case, #385) and every option asked for is held with the same value, so a board attached
     since, or a credential variable named since, is not a disagreement."""
-    from beeverforge.contracts.project import ProviderRef
+    from beeverforge.contracts.project import BoxConfig, ProviderRef
 
     out = []
     for key in sorted(asked.model_fields_set - {"name"}):
@@ -14876,11 +15395,85 @@ def _differs(held, asked) -> list[str]:
             same = (isinstance(have, ProviderRef) and want.kind == have.kind
                     and (want.repo or "").casefold() == (have.repo or "").casefold()
                     and all(have.options.get(k) == v for k, v in want.options.items()))
+        elif isinstance(want, BoxConfig):
+            same = (isinstance(have, BoxConfig)
+                    and all(getattr(have, field) == getattr(want, field)
+                            for field in want.model_fields_set))
         else:
             same = want == have
         if not same:
             out.append(key)
     return out
+
+
+def _add_options_asked(options: object) -> dict[str, dict[str, object]]:
+    """`{axis: {key: value}}` from `project add`'s `options`: a list of `axis.key=value` items or
+    a mapping of `axis.key` to value, for the axes `tracker`, `forge` and `box` (#213).
+
+    Refuses a malformed item by its place (never repeating a credential-shaped value), an axis
+    that has no options, and a key named twice."""
+    from collections.abc import Mapping as _Mapping
+
+    from beeverforge.project_options import PROJECT_AXES
+
+    if options in (None, "", [], (), {}):
+        return {}
+    if isinstance(options, _Mapping):
+        pairs = [(str(k), v) for k, v in options.items()]
+    else:
+        if isinstance(options, str):
+            items: Sequence[object] = [options]
+        elif isinstance(options, list | tuple):
+            items = options
+        else:
+            raise ValueError("`options` is a list of axis.key=value items or a mapping of "
+                             "axis.key to value")
+        pairs = []
+        for place, item in enumerate((str(i).strip() for i in items), start=1):
+            if not item:
+                continue
+            if _A_CREDENTIAL.search(item):
+                raise ValueError(f"item {place} in `options` has the shape of a credential, and "
+                                 f"the registry never holds one — keep it in the environment or "
+                                 f"the credential store and name it with token_env")
+            path, eq, value = item.partition("=")
+            if not eq:
+                raise ValueError(f"item {place} in `options` is not axis.key=value")
+            pairs.append((path, value))
+    out: dict[str, dict[str, object]] = {}
+    for path, value in pairs:
+        path = str(path).strip()
+        if _A_CREDENTIAL.search(path):
+            raise ValueError("an option's name has the shape of a credential, and the registry "
+                             "never holds one — keep it in the environment or the credential "
+                             "store and name it with token_env")
+        if "." not in path:
+            raise ValueError(f"{path!r} is not axis.key=value — say `tracker.<key>=…`, "
+                             f"`forge.<key>=…` or `box.<key>=…`")
+        axis, _, key = path.partition(".")
+        axis, key = axis.strip().lower(), key.strip()
+        if axis not in PROJECT_AXES or not key:
+            raise ValueError(f"{axis!r} is not an option axis (one of {', '.join(PROJECT_AXES)})"
+                             if axis not in PROJECT_AXES else
+                             f"{path!r} names no option key")
+        if key in out.setdefault(axis, {}):
+            raise ValueError(f"`options` names {axis}.{key} twice, and only one value can be kept")
+        out[axis][key] = value
+    return out
+
+
+def _axis_ref_with_options(ref, *, kind: str, asked: dict[str, object], axis: str):
+    """`ref` with `asked` validated and merged over its options for a tracker or forge `axis`;
+    a `null` value removes the held option. Raises `ValueError` naming what is wrong."""
+    from beeverforge.contracts.project import ProviderRef
+
+    held = dict(getattr(ref, "options", None) or {})
+    write, cleared = _axis_options_write(kind, axis, asked, held)
+    merged = {**held, **{k: v for k, v in write.items() if v is not None}}
+    for key in cleared:
+        merged.pop(key, None)
+    return ProviderRef(kind=getattr(ref, "kind", None) or kind,
+                       repo=getattr(ref, "repo", None), options=merged)
 
 
 async def _project_add(*, project: str, repo_path: str, by: Actor, provider: object = "",
@@ -14889,7 +15482,7 @@ async def _project_add(*, project: str, repo_path: str, by: Actor, provider: obj
                        repository: object = "", work_item_type: object = "",
                        token_env: object = "", model: object = "",
                        language: object = "", tracker: object = "",
-                       enabled: object = "") -> Outcome:
+                       options: object = None, enabled: object = "") -> Outcome:
     """Register a project with every axis its address and its options say — one write.
 
     PICKUP IS OFF unless `enabled` says otherwise. A project just added has no box image and no
@@ -14949,6 +15542,56 @@ async def _project_add(*, project: str, repo_path: str, by: Actor, provider: obj
         return refused(INVALID, f"{name} was not registered: {', '.join(missing)} could not be "
                                 f"read from {where!r}, and a project of this kind needs {them} — "
                                 f"pass {them}", project=name, missing=missing)
+    try:
+        extra = _add_options_asked(options)
+    except ValueError as exc:
+        return refused(INVALID, f"{name} was not registered — {exc}", project=name)
+    try:
+        if extra.get("tracker"):
+            ref = fields.get("tracker")
+            kind = (getattr(ref, "kind", "") or "").strip().lower()
+            fields["tracker"] = _axis_ref_with_options(
+                ref, kind=kind, asked=extra["tracker"], axis="tracker")
+        if extra.get("forge"):
+            from beeverforge.contracts.project import ProviderRef
+
+            ref = fields.get("forge")
+            tracker_ref = fields.get("tracker")
+            fallback = (getattr(tracker_ref, "kind", "") or "").strip().lower()
+            if ref is None:
+                ref = ProviderRef(kind=fallback, repo=getattr(tracker_ref, "repo", None),
+                                  options={})
+            kind = (getattr(ref, "kind", "") or fallback).strip().lower()
+            fields["forge"] = _axis_ref_with_options(
+                ref, kind=kind, asked=extra["forge"], axis="forge")
+        if extra.get("box"):
+            from beeverforge.contracts.project import BoxConfig
+
+            box_asked = dict(extra["box"])
+            if "image" in box_asked and not _clearing(box_asked["image"]):
+                from beeverforge.factory import image_refused
+
+                why = image_refused(str(box_asked["image"]).strip())
+                if why:
+                    return refused(INVALID, f"{name} was not registered — "
+                                           f"{' '.join(why.split())[:_REFUSAL_WHY_CHARS]}. "
+                                           f"Nothing was changed.", project=name)
+            named = {str((getattr(fields.get(axis), "options", None) or {}).get("token_env") or "")
+                     for axis in ("tracker", "forge")} - {""}
+            values, _cleared = _box_options_write(None, box_asked, allow_image=True,
+                                                  tokens=named)
+            if values:
+                box_config = BoxConfig(**values)
+                if box_config.image:
+                    from beeverforge.factory import resolve_box_image
+                    from beeverforge.runtime.temporal.io import default_sandbox
+
+                    resolve_box_image(Project(name=name, repo_path=where, box=box_config),
+                                      sandbox=default_sandbox())
+                fields["box"] = box_config
+    except ValueError as exc:
+        return refused(INVALID, f"{name} was not registered — "
+                                f"{' '.join(str(exc).split())[:300]}", project=name)
     if _given(language):
         fields["language"] = _given(language)
     if model not in (None, ""):
@@ -14961,6 +15604,31 @@ async def _project_add(*, project: str, repo_path: str, by: Actor, provider: obj
     except ValidationError as exc:
         return refused(INVALID, f"{name} was not registered — {' '.join(str(exc).split())[:300]}",
                        project=name)
+    if extra:
+        from beeverforge.adapters.credential.registry import declared_identity
+
+        try:
+            for axis in ("tracker", "forge"):
+                if extra.get(axis):
+                    _, problem = declared_identity(getattr(asked, axis).options)
+                    if problem:
+                        return refused(INVALID, f"{name} was not registered — {problem}",
+                                       project=name)
+            if extra.get("tracker"):
+                from beeverforge.adapters.tracker.registry import build_tracker
+
+                build_tracker(asked)
+            if extra.get("forge"):
+                from beeverforge.adapters.forge.registry import build_forge
+
+                build_forge(asked)
+            if extra.get("box"):
+                from beeverforge.credentials import setup_credential_of
+
+                setup_credential_of(asked)
+        except ValueError as exc:
+            return refused(INVALID, f"{name} was not registered — "
+                                    f"{' '.join(str(exc).split())[:300]}", project=name)
     registry = ProjectRegistry()
     try:
         held = registry.get(name)
@@ -16331,22 +16999,42 @@ CATALOG: dict[str, ActionSpec] = {
         ActionSpec(
             name="product_first_source",
             summary="give a product that started before its code its code repository — the "
-                    "first entry of `sources:` and the registry's, so the breakdown starts",
+                    "first entry of `sources:` and the registry's, creating it when `create` "
+                    "asks and onboarding it, so the breakdown starts once its box is proven",
             run=_product_first_source,
-            refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE),
+            refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "repo_path"),
-            optional=("token_env", "board_owner", "board_number"),
+            optional=("token_env", "board_owner", "board_number", "create", "template",
+                      "language", "framework", "build", "dry_run", "yes"),
             needs_code=False,
             # IT GIVES A PROJECT ITS CODE REPOSITORY in the registry — the installation's (#741),
             # written through `product/before_code.py` like the start above
             installation=True,
             params={
-                "repo_path": "the code repository: its clone URL, or a path on this machine",
+                "repo_path": "the code repository: its clone URL, a path on this machine, or the "
+                             "name to create when `create` is true",
                 "token_env": "the name of the environment variable holding this project's "
                              "credential, when it is not the one its context is read with",
                 "board_owner": "who owns its board on the tracker, when the tracker's boards "
                                "have an owner",
                 "board_number": "its board's number, when the tracker numbers its boards",
+                "create": "`true` to create the code repository in the product's forge "
+                          "organisation when it does not exist — consequential: with `dry_run` "
+                          "the plan is returned and nothing is made; creating it needs `yes`; it "
+                          "is empty or from `template`, and onboarding then runs on it",
+                "template": "the repository template to create it from (`owner/name`), when it "
+                            "is not empty",
+                "language": "the programming language the repository is to hold, when no document "
+                            "in the product's context says so",
+                "framework": "the framework the repository is to hold, when no document in the "
+                             "product's context says so",
+                "build": "how the repository builds, when no document in the product's context "
+                         "says so",
+                "dry_run": "`true` with `create` to return the plan of the repository that would "
+                           "be created — which repository, where, and from what — and make "
+                           "nothing",
+                "yes": "`true` to create the repository `create` asks for; without it a creation "
+                       "is refused with the plan and nothing is made",
             },
         ),
         ActionSpec(
@@ -17631,6 +18319,7 @@ CATALOG: dict[str, ActionSpec] = {
             run=_project_set_tracker_options,
             refuses=(INVALID, NOT_FOUND),
             required=("project", "options"),
+            optional=("dry_run",),
             installation=True,
             # A PROJECT BEFORE ITS CODE IS SET TOO (#992): see `project_set_preview`
             needs_code=False,
@@ -17639,7 +18328,45 @@ CATALOG: dict[str, ActionSpec] = {
                            "or `key=value` items; only the options the project's tracker reads, "
                            "as its row declares them (its site, account, key, slice and status "
                            "names), and a credential only by the name of what holds it, "
-                           "`token_env`",
+                           "`token_env`; a value of `null` removes the option",
+            },
+        ),
+        ActionSpec(
+            name="project_set_forge_options",
+            summary="set a project's forge options — its workload identity and credential "
+                    "variable — merged into what is held, and never by editing the registry file",
+            run=_project_set_forge_options,
+            refuses=(INVALID, NOT_FOUND),
+            required=("project", "options"),
+            optional=("dry_run",),
+            installation=True,
+            # A PROJECT BEFORE ITS CODE IS SET TOO (#992): see `project_set_preview`
+            needs_code=False,
+            params={
+                "options": "option to value, merged into what is held: a mapping, a JSON object, "
+                           "or `key=value` items; only the options the project's forge row "
+                           "reads (`identity`, `identity_client_id`, `token_env`), and a "
+                           "credential only by the name of what holds it; a value of `null` "
+                           "removes the option so a credential can be switched without an edit",
+            },
+        ),
+        ActionSpec(
+            name="project_set_box_options",
+            summary="set a project's box options besides `image` — env, cache, network, size, "
+                    "pull credential and setup identity variable — merged into what is held",
+            run=_project_set_box_options,
+            refuses=(INVALID, NOT_FOUND),
+            required=("project", "options"),
+            optional=("dry_run",),
+            installation=True,
+            # A PROJECT BEFORE ITS CODE IS SET TOO (#992): see `project_set_preview`
+            needs_code=False,
+            params={
+                "options": "option to value, merged into what is held: a mapping, a JSON object, "
+                           "or `key=value` items; only the options a project's box has (`env`, "
+                           "`cache_volume`, `network`, `cpus`, `memory`, `pull_credential`, "
+                           "`pull_username`, `setup_identity_env`); `env` is names separated "
+                           "by commas or a list, and an empty value or `null` clears the option",
             },
         ),
         ActionSpec(
@@ -17652,9 +18379,15 @@ CATALOG: dict[str, ActionSpec] = {
             required=("project", "repo_path"),
             optional=("provider", "repo", "board_owner", "board_number", "organization",
                       "ado_project", "repository", "work_item_type", "token_env", "model",
-                      "language", "tracker", "enabled"),
+                      "language", "tracker", "options",
+                      "enabled"),
             installation=True,
             params={
+                "options": "axis.key=value options for a first registration — `tracker.<key>`, "
+                           "`forge.<key>` or `box.<key>`, the same keys the option verbs take "
+                           "(e.g. `forge.identity=workload box.env=ACME_SCANNER_TOKEN`), or a "
+                           "mapping of axis.key to value; a key named twice and an axis this "
+                           "deployment does not read are refused",
                 "enabled": "`on` to pick cards up at once; empty leaves pickup off until "
                            "`enable` switches it on, once the box is proved",
                 "project": "the name to register the project under in this deployment's "
