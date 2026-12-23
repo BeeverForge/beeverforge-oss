@@ -48,6 +48,7 @@ def test_such_a_park_is_a_gate_to_send_the_change_back_from_and_not_one_to_accep
 
     monkeypatch.setattr(release, "_client", client)
     monkeypatch.setattr(view, "merge_gate", no_merge_gate)
+    monkeypatch.setattr(view, "release_gate", no_merge_gate)
     monkeypatch.setattr(view, "park_gate", park)
 
     assert adjust.pass_gate_of(PROJECT, "12").open
