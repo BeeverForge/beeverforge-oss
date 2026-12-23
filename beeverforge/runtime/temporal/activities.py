@@ -3054,8 +3054,15 @@ def _route_not_ready(project, tracker, ticket, missing: list, said: str, lang: s
             waited = [m for m in missing if m.cause == refinement.WAIT and m.card]
             cards = list(dict.fromkeys(m.card for m in waited))
             because = waited[0].needed if waited else said
-            _decide_the_waits(project, tracker, ticket, [(c, because) for c in cards], cards,
-                              because, lang=lang)
+            # WHERE NO DECISION WILL BE WRITTEN (no card named, or the card's own is already
+            # there), nothing else tells the person why it is held. Said once per reason
+            from beeverforge.runtime import waits
+
+            if not cards or waits.decided(ticket):
+                _say_on_the_card(project, tracker, ticket.id, said)
+            if cards:
+                _decide_the_waits(project, tracker, ticket, [(c, because) for c in cards], cards,
+                                  because, lang=lang)
             return "waits"
         telling = (endings.Telling(
             operators=lambda sentence: ready.tell_the_operators(project, str(ticket.id),
