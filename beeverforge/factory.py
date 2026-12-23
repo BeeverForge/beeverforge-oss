@@ -839,8 +839,13 @@ def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool,
     return runner
 
 
-def build_promotion_runner(project, issue: str):
-    """Assemble a PromotionRunner (post-merge: staging observe → prod release)."""
+def build_promotion_runner(project, issue: str, *, repo_key: str | None = None):
+    """Assemble a PromotionRunner (post-merge: staging observe → prod release).
+
+    `repo_key` NAMES WHICH OF THE PROJECT'S REPOSITORIES the promotion reads the manifest of (C-18),
+    as `build_runner`'s does. Inside a remote box the repository is the box's own clone and the key
+    is never needed; on THIS worker (#1438) a card of a foreign repository would otherwise be
+    fetched under the project's own key, replacing the default repository's checkout."""
     from beeverforge.adapters.environment.registry import build_observer
     from beeverforge.adapters.forge.registry import build_forge
     from beeverforge.adapters.tracker.registry import build_tracker
@@ -868,7 +873,7 @@ def build_promotion_runner(project, issue: str):
     forge_found = axis_answer_for(project, "forge")
     tracker_found = axis_answer_for(project, "tracker")
     forge_tok, tracker_tok = forge_found.value, tracker_found.value
-    repo_path = resolve_repo_path(project, token=forge_tok or app_tok)
+    repo_path = resolve_repo_path(project, token=forge_tok or app_tok, cache_key=repo_key)
     forge_provider = (stored_token_provider(project, "forge", forge_found)
                       if forge_tok
                       else deployment_forge_provider(project))

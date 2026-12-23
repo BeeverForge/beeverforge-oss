@@ -26,8 +26,14 @@ RED_BASE = TEST + "::test_a_stop_during_the_withdrawal_for_a_red_base_asks_nobod
 VERDICT = TEST + "::test_a_verdict_read_before_the_stop_is_not_written_after_it"
 REVIEW_NOTHING = TEST + ("::test_a_re_review_writes_nothing_to_the_branch_and_only_the_verdict_"
                          "to_the_forge")
-PROMOTION_LOCAL = TEST + ("::test_promotion_on_every_local_kind_is_refused_before_it_reads_the_"
-                          "project")
+PROMOTION_LOCAL = TEST + "::test_a_job_already_stopped_promotes_nothing_on_a_local_kind"
+PROMOTION_VOID = TEST + ("::test_a_stop_that_arrives_during_the_promotion_voids_what_it_handed_"
+                         "back")
+PROMOTION_WAIT = TEST + "::test_a_stop_ends_a_wait_for_a_pending_deploy_at_the_next_slice"
+PROMOTION_SLICES = TEST + ("::test_a_wait_for_a_pending_deploy_is_cut_into_slices_a_stop_is_"
+                           "heard_between")
+PROMOTION_SLEEP = TEST + ("::test_a_promotion_on_a_local_kind_waits_through_the_sleep_that_hears_"
+                          "a_stop")
 ENGINE_BY_RUN = TEST + ("::test_the_engine_is_asked_about_the_stopped_attempts_own_run_not_a_"
                         "later_one")
 EARLIER_BY_RUN = TEST + ("::test_the_earlier_attempt_ends_when_its_own_run_was_terminated_and_a_"
@@ -119,12 +125,19 @@ MUTATIONS = [
      "    except TimeoutError as exc:\n", UNENDED),
     ("a stopped job launches its task", ACTIVITIES,
      '    _unless_stopped("launch on the remote box")\n', "", NO_LAUNCH),
-    ("a promotion on a local box is refused by name before the project is read", ACTIVITIES,
-     "    if not installed_box_traits(sandbox).remote:\n"
-     "        what, remedy = no_local_promotion(sandbox, phase)\n"
-     '        raise ApplicationError(f"{what}. Either {remedy} — nothing was promoted.",\n'
-     "                               non_retryable=True)\n",
-     "", PROMOTION_LOCAL),
+    # ── a promotion on this machine (#1438): nothing ends it from outside, so it listens ──
+    ("a stopped job starts a promotion on this machine", ACTIVITIES,
+     '        _unless_stopped("promote on this machine")\n', "", PROMOTION_LOCAL),
+    ("the result of a promotion is applied after the stop", ACTIVITIES,
+     '    _unless_stopped("apply what the promotion handed back")  # the job was stopped: it is void\n',
+     "", PROMOTION_VOID),
+    ("the wait for a pending deploy does not listen for the stop", ACTIVITIES,
+     '        _unless_stopped("wait for the stage")\n', "", PROMOTION_WAIT),
+    ("the wait for a pending deploy is one sleep the stop cannot interrupt", ACTIVITIES,
+     "        time.sleep(min(left, _STOP_LISTENED_FOR_EVERY))\n", "        time.sleep(left)\n",
+     PROMOTION_SLICES),
+    ("the promotion on this machine waits with the plain sleep", ACTIVITIES,
+     "    runner.sleep = _sleeps_hearing_the_stop\n", "", PROMOTION_SLEEP),
     ("what a stopped task handed back is applied to the card", ACTIVITIES,
      '    _unless_stopped("apply what the remote box handed back")'
      '  # its task was ended, or is void\n', "", _REMOTE + "[run]"),

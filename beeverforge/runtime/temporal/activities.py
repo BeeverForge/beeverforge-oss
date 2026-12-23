@@ -4710,28 +4710,23 @@ def _run_promotion(
 ) -> RunResult:
     """One promotion phase (`staging` | `release`) on the job's box.
 
-    ONLY A REMOTE BOX HAS AN IMPLEMENTATION TODAY, and this says so rather than dying on a missing
-    vendor environment. The phase runs the box program (`runtime/boxed_job.py`) with
-    `BEEVERFORGE_PROMOTE_PHASE` set, which the local boxes do not run — they run a `JobRunner`, and
-    it has no promotion verb. Until it does, a local deployment whose manifest declares
-    environments reaches this refusal by NAME instead of a `KeyError` about another vendor's
-    cluster; it is non-retryable because repeating it cannot change the answer.
-
-    THE WORDS ARE `after_merge.no_local_promotion`'s, because `beeverforge doctor` says them too,
-    before the first card (#172) — here they arrive after the merge, which is the backstop and
-    not the place an operator should first read them."""
-    from beeverforge.after_merge import no_local_promotion
+    A REMOTE BOX RUNS IT AS ITS OWN TASK: the box program (`runtime/boxed_job.py`) with
+    `BEEVERFORGE_PROMOTE_PHASE` set, where the forge credential and the cloned manifest are. EVERY
+    OTHER BOX RUNS IT HERE, ON THE WORKER (#1438), because a local box runs a `JobRunner`, which
+    has no promotion verb, and because the walk needs nothing a box exists to isolate: it runs no
+    command of the manifest and no agent. It reads a deploy's status and a `health_url`, creates
+    the tag and writes the card, and the worker holds the credential for all four. Until this the
+    refusal arrived after the merge (#172), and a deployment on this machine could not release to
+    production through the panel at all."""
     from beeverforge.runtime.boxed_job import BoxConfig
     from beeverforge.runtime.temporal.io import default_sandbox
 
     # "" = the deployment's box, resolved HERE on the worker: the promotion inputs are built inside
     # the workflow body, which may not read the environment (see `PromoteInput.sandbox`).
     sandbox = sandbox or default_sandbox()
-    if not installed_box_traits(sandbox).remote:
-        what, remedy = no_local_promotion(sandbox, phase)
-        raise ApplicationError(f"{what}. Either {remedy} — nothing was promoted.",
-                               non_retryable=True)
     project = ProjectRegistry().get(project_name)
+    if not installed_box_traits(sandbox).remote:
+        return _promote_on_this_worker(project, issue, phase, extra_env)
     card_repo, bare_issue = _ref_repo(project, issue)  # C-18: promote acts on the card's repo
 
     def box(references):
@@ -4755,6 +4750,67 @@ def _run_promotion(
         timeout=1800,  # 30min — below the activity's 40min ceiling (R2)
         run_id=run_id,
     )
+
+
+#: How often a wait for a deploy listens for a stop. Each listen asks the engine whether the job's
+#: workflow is still running (`Stop.confirm`), so it is a question every few seconds, not every
+#: tick: the walk waits up to `REACH_WINDOW_SECONDS` for a deploy still pending.
+_STOP_LISTENED_FOR_EVERY = 15.0
+
+
+def _sleeps_hearing_the_stop(seconds: float) -> None:
+    """`time.sleep` for the promotion's wait for a pending deploy, ended by a stop (#1438). A
+    remote box's task is ended by its launcher; here the wait is a thread of this worker, which a
+    stop cannot kill, and it would hold the job's lane up to twenty minutes after the person who
+    stopped it had been told it was over. Raises `JobStopped`, as every other step does."""
+    until = time.monotonic() + max(0.0, seconds)
+    while (left := until - time.monotonic()) > 0:
+        _unless_stopped("wait for the stage")
+        time.sleep(min(left, _STOP_LISTENED_FOR_EVERY))
+
+
+def _promote_on_this_worker(project, issue: str, phase: str, extra_env: dict) -> RunResult:
+    """One promotion phase run by the worker itself, for every box that is not remote (#1438): the
+    same runner the box program builds (`boxed_job.run_promotion`), on the card's own repository
+    (C-18), asked the same two questions. Its outcomes are handed back in the result, which
+    `_the_worker_applies` applies through the card's door exactly as it does a box's.
+
+    A STOP IS HEARD BEFORE IT STARTS, DURING ITS WAITS AND BEFORE ITS RESULT IS APPLIED, because
+    nothing here ends the work from outside: a remote box's task is ended by its launcher, and this
+    runs in a thread of the worker (`_remote_launch` asks the same two questions of its box).
+
+    A FAILURE IS A RESULT, AS IT IS IN THE BOX (`boxed_job.main`): any exception but a stop comes
+    back as a `FAILED` `RunResult` naming its cause, redacted. Raised, it would leave the activity
+    with no result at all (`promote_staging` and `release_prod` are single-attempt), the workflow
+    would fail on it, and nothing would be said to anybody; returned, the workflow announces it
+    (`stage.unverified`, `prod.failed`) and the card is told, as for a box. A STOP IS NOT A FAILURE:
+    `JobStopped` is a `BaseException` (`stopping.py` says why), so `except Exception` leaves it
+    alone and it goes on as the stop it is; a broader `except` here would return it as a result."""
+    from beeverforge.factory import build_promotion_runner
+    from beeverforge.runtime.boxed_job import redact
+
+    ref = f"#{issue.lstrip('#')}"
+    try:
+        view, repo_key = _runner_view(project, issue)
+        _, bare_issue = _ref_repo(project, issue)
+        ref = f"#{bare_issue.lstrip('#')}"
+        _unless_stopped("promote on this machine")
+        runner = build_promotion_runner(view, bare_issue, repo_key=repo_key)
+        runner.sleep = _sleeps_hearing_the_stop
+        if phase == "release":
+            result = runner.release_prod(
+                ref,
+                version=extra_env["BEEVERFORGE_RELEASE_VERSION"],
+                approver=extra_env["BEEVERFORGE_RELEASE_APPROVER"],
+                comment=extra_env.get("BEEVERFORGE_RELEASE_COMMENT", ""))
+        else:
+            result = runner.promote(ref)
+    except Exception as exc:  # noqa: BLE001 — the box program's own contract, see the docstring
+        _log.exception("BEEVERFORGE_PROMOTION_FAILED %s (%s) on this machine", ref, phase)
+        return RunResult(ticket_id=ref, state=JobState.FAILED,
+                         note=f"promotion failed: {redact(str(exc) or type(exc).__name__)}")
+    _unless_stopped("apply what the promotion handed back")  # the job was stopped: it is void
+    return result
 
 
 @activity.defn

@@ -613,32 +613,99 @@ def test_a_job_already_stopped_launches_nothing(a_task):
 LOCAL_KINDS = tuple(sorted(kind for kind, row in BOXES.items() if not row[0].remote))
 
 
+def _the_worker_promotes(monkeypatch, *, promote=lambda ref: "handed back"):
+    """A promotion on a LOCAL box runs on the worker (#1438): what it builds and runs is recorded
+    here, so a stop is held against the steps it takes and not against a forge."""
+    from beeverforge import factory
+
+    built, ran = [], []
+    runner = SimpleNamespace(promote=lambda ref: ran.append(ref) or promote(ref), sleep=None)
+    monkeypatch.setattr(acts, "ProjectRegistry",
+                        lambda: SimpleNamespace(get=lambda name: SimpleNamespace(name=name)))
+    monkeypatch.setattr(acts, "_runner_view", lambda a_project, ref: (a_project, "demo"))
+    monkeypatch.setattr(acts, "_ref_repo", lambda a_project, ref: ("demo", "1"))
+    monkeypatch.setattr(factory, "build_promotion_runner",
+                        lambda *a, **k: built.append((a, k)) or runner)
+    return SimpleNamespace(built=built, ran=ran, runner=runner)
+
+
+def _a_stop_the_engine_confirms_when(asked):
+    stop = Stop()
+    stop.ask = lambda: "its workflow was terminated" if asked() else None
+    return stop
+
+
 @pytest.mark.parametrize("phase", ["staging", "release"])
 @pytest.mark.parametrize("kind", LOCAL_KINDS)
-def test_promotion_on_every_local_kind_is_refused_before_it_reads_the_project(kind, phase,
-                                                                             monkeypatch):
-    from temporalio.exceptions import ApplicationError
+def test_a_job_already_stopped_promotes_nothing_on_a_local_kind(kind, phase, monkeypatch):
+    promotion = _the_worker_promotes(monkeypatch)
 
-    from beeverforge.after_merge import no_local_promotion
+    with pytest.raises(JobStopped, match="promote on this machine"):
+        _in_a_stopped_activity(
+            lambda: acts._run_promotion("demo", "1", phase, {}, "run-1", sandbox=kind))
 
-    read, launched = [], []
+    assert promotion.built == [] and promotion.ran == []
 
-    class _Registry:
-        def get(self, name):
-            read.append(name)
-            raise AssertionError("the project was read before the local-box refusal")
 
-    monkeypatch.setattr(acts, "ProjectRegistry", _Registry)
-    monkeypatch.setattr(acts, "_remote_launch",
-                        lambda *a, **k: launched.append((a, k)) or None)
+@pytest.mark.parametrize("kind", LOCAL_KINDS)
+def test_a_promotion_on_a_local_kind_waits_through_the_sleep_that_hears_a_stop(kind, monkeypatch):
+    promotion = _the_worker_promotes(monkeypatch)
 
-    with pytest.raises(ApplicationError) as refused:
-        acts._run_promotion("demo", "1", phase, {}, "run-1", sandbox=kind)
+    got = acts._run_promotion("demo", "1", "staging", {}, "run-1", sandbox=kind)
 
-    what, remedy = no_local_promotion(kind, phase)
-    assert refused.value.non_retryable
-    assert str(refused.value) == f"{what}. Either {remedy} — nothing was promoted."
-    assert read == [] and launched == []
+    assert got == "handed back" and promotion.ran == ["#1"]
+    assert promotion.runner.sleep is acts._sleeps_hearing_the_stop
+
+
+def test_a_stop_that_arrives_during_the_promotion_voids_what_it_handed_back(monkeypatch):
+    """Nothing here is ended from outside, so the result is not applied once the job is over."""
+    promotion = _the_worker_promotes(monkeypatch)
+    stop = _a_stop_the_engine_confirms_when(lambda: bool(promotion.ran))
+
+    def run():
+        acts._THE_STOP.set(stop)
+        return acts._run_promotion("demo", "1", "staging", {}, "run-1", sandbox="worktree")
+
+    with pytest.raises(JobStopped, match="apply what the promotion handed back"):
+        contextvars.copy_context().run(run)
+    assert promotion.ran == ["#1"], "the promotion did not run before the stop was heard"
+
+
+def _a_clock_that_only_sleeping_moves(monkeypatch) -> list[float]:
+    """`acts.time` alone is replaced (the sandbox's own clock is not), so a wait of minutes is a
+    list of the slices it was cut into."""
+    now, slept = [1000.0], []
+
+    def sleep(seconds):
+        slept.append(seconds)
+        now[0] += seconds
+
+    monkeypatch.setattr(acts, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=sleep))
+    return slept
+
+
+def test_a_wait_for_a_pending_deploy_is_cut_into_slices_a_stop_is_heard_between(monkeypatch):
+    slept = _a_clock_that_only_sleeping_moves(monkeypatch)
+    listen = acts._STOP_LISTENED_FOR_EVERY
+
+    acts._sleeps_hearing_the_stop(listen * 2 + 5)
+    acts._sleeps_hearing_the_stop(0)
+
+    assert slept == [listen, listen, 5]
+
+
+def test_a_stop_ends_a_wait_for_a_pending_deploy_at_the_next_slice(monkeypatch):
+    slept = _a_clock_that_only_sleeping_moves(monkeypatch)
+    stop = _a_stop_the_engine_confirms_when(lambda: len(slept) >= 2)
+
+    def run():
+        acts._THE_STOP.set(stop)
+        acts._sleeps_hearing_the_stop(20 * 60)
+
+    with pytest.raises(JobStopped, match="wait for the stage"):
+        contextvars.copy_context().run(run)
+
+    assert slept == [acts._STOP_LISTENED_FOR_EVERY] * 2, "the wait outlived the stop"
 
 
 class _RunsByID:
