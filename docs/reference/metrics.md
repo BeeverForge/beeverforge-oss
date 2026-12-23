@@ -52,7 +52,6 @@ once per pull request. It is recorded even when the forge closed the issue befor
 the merge, as a pull request merged by hand does: that row has `facts.late: true`, and writes
 nothing to the card, which the forge already did.
 
-
 ## Forwarded rows
 
 A deployment may forward `job` and `card_transition` rows to an external collector.
@@ -69,3 +68,24 @@ number the row holds no value for is left out of the payload: an ending row has 
 `ticket`, `ts`, `kind`, `event`, `before`, `after` and `effects`. The job's `title`, the card
 record's `why`, the actor `by`, the effect outcome rows and the card's free-form `facts` (which
 include the ticket's title) are never forwarded; neither is `pr_url`.
+
+## Published read models
+
+A deployment whose metrics/event sink declares `takes(model)` publishes a read model through
+`publish(publication)`: one row per key, carrying the hash of its body, only when it changed. An
+unreadable source is the publication's `unreadable` marker with no rows, never an empty model; a
+sink that does not take the model is given nothing and the model is not read for it. The published
+models are `work_history`, `board`, `change_requests`, `releases` and `requirements`. A
+`work_history` item carries the release it is planned for in `release`, in the tracker's own
+spelling — a GitHub milestone title, a Jira fix version, an Azure Boards iteration path — and
+omits the field where the tracker keeps none.
+
+`requirements` has one row per requirement of a project, keyed by its number: `number`, `title`
+(cut to 200 characters), `status` verbatim, `live`, `superseded_by` and `filed`. `filed` carries
+`cards` — `ref`, `stage` and `closed` for each card citing the requirement — and `not_filed`, the
+count of breakdown fronts left out. The publication's `meta` holds the `accepted` and `observed`
+counts. The requirement's own text, its decisions, `evidence`, `asked_by`, `dropped_reason` and
+the fronts left out are withheld. A requirement lists at most 200 cards, with `more` naming how
+many follow; a row over 16 KiB is published without `cards` and with `more` as the total card
+count. A board that cannot be read publishes each requirement with `filed.cards: null`, never
+`[]`. A requirement that leaves the corpus is published once with `removed: true`.

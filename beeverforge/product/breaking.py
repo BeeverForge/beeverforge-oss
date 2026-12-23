@@ -16,6 +16,7 @@ engine cannot be reached, through its caller's own sentence (#178).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, datetime
 
@@ -49,6 +50,14 @@ async def start(project, number: int, *, actor: str, asked_for: bool, conversati
         log.info("BEEVERFORGE_PRODUCT_BREAKDOWN_WAITS_FOR_CODE project=%s req=%s — the product has "
                  "no code repository yet; nothing was started",
                  getattr(project, "name", "") or project, number)
+        return WAITS
+    from beeverforge.product.before_code import onboarding_missing_step
+
+    # OFF THE LOOP: on a hosted repository this may fetch the code to look for its manifest
+    step = await asyncio.to_thread(onboarding_missing_step, project)
+    if step:
+        log.info("BEEVERFORGE_PRODUCT_BREAKDOWN_WAITS_FOR_ONBOARDING project=%s req=%s step=%s — "
+                 "nothing was started", getattr(project, "name", "") or project, number, step)
         return WAITS
 
     try:

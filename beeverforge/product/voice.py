@@ -5849,10 +5849,31 @@ _WRITTEN_BEFORE_CODE_HELD = {
 }
 
 
+#: A PRODUCT WHOSE CODE REPOSITORY WAS CREATED BUT NOT ONBOARDED YET (#260): the breakdown waits
+#: until its box is proven on this deployment, and says which onboarding step is still missing.
+_WAITS_FOR_ONBOARDING = {
+    "pt-BR": ("Quebrar o *requisito {number}* em tarefas espera o onboarding do repositório de "
+              "código do produto terminar: falta a etapa {step}. Quando o onboarding tiver "
+              "provado a caixa deste deployment, peça para quebrar o requisito {number} em "
+              "tarefas."),
+    "en": ("Breaking *requirement {number}* into tasks waits until the onboarding of the "
+           "product's code repository finishes: its {step} is still missing. Once onboarding has "
+           "proven the box on this deployment, ask for requirement {number} to be broken into "
+           "tasks."),
+}
+
+
 def breakdown_waits_for_code(*, number: int, language: str | None = None) -> str:
     """Why an agreed requirement got no cards on a product that started before its code, and the
     way through — see `_WAITS_FOR_CODE`."""
     return _pick(_WAITS_FOR_CODE, language).format(number=number)
+
+
+def breakdown_waits_for_onboarding(*, number: int, step: str,
+                                   language: str | None = None) -> str:
+    """Why an agreed requirement got no cards while a product created through its first source's
+    `create` path has not had its box proven, naming the missing step."""
+    return _pick(_WAITS_FOR_ONBOARDING, language).format(number=number, step=step)
 
 
 def written_before_code(*, number: int, language: str | None = None, held: str = "") -> str:

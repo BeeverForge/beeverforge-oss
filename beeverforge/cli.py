@@ -11,6 +11,7 @@ command takes a project handle. Adding a project is data, not code.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import sys
 import time
@@ -95,10 +96,23 @@ def _load_environment() -> None:
     former_names.warn(former_names.carry_over())
 
 
+def _refuse_refused_gate_overlay(ctx: typer.Context | None = None) -> None:
+    command = getattr(ctx, "invoked_subcommand", "") if ctx is not None else ""
+    if command in ("doctor", "explain"):
+        return
+    from beeverforge.policy import gate_overlay
+
+    state = gate_overlay.doctor_state()
+    if state.status == "refused":
+        typer.echo(f"✗ {state.message}")
+        raise typer.Exit(2)
+
+
 @app.callback()
-def _main() -> None:
+def _main(ctx: typer.Context | None = None) -> None:
     """Runs before every command (including subcommands), so every entry loads the same way."""
     _load_environment()
+    _refuse_refused_gate_overlay(ctx)
 
 
 @project_app.command("add")
@@ -145,6 +159,10 @@ def project_add(
         None, help="The tracker's kind when it is not the forge's, e.g. `jira` beside a GitHub "
                    "repository; --token-env is then the tracker's credential. Its options: "
                    "`beeverforge project set-tracker-options`"),
+    option: list[str] = typer.Option(  # noqa: B008 — typer's own idiom
+        None, "--option",
+        help="axis.key=value for a first registration — `tracker.<key>`, `forge.<key>` or "
+             "`box.<key>`, repeatable: `--option forge.identity=workload --option box.cpus=4`"),
     enabled: bool = typer.Option(
         False, "--enabled", help="Pick cards up at once. Without it pickup is off until the box "
                                  "is proved: `beeverforge act enable -p <name>`"),
@@ -167,6 +185,7 @@ def project_add(
                        ado_project=ado_project or "", repository=repository or "",
                        work_item_type=work_item_type or "", token_env=token_env or "",
                        model=model or "", language=language or "", tracker=tracker or "",
+                       options=list(option or []),
                        enabled="on" if enabled else "")
     if outcome.ok:
         typer.echo(outcome.message if outcome.data["changed"] else f"· {outcome.message}")
@@ -205,10 +224,19 @@ def _refuse_the_row(outcome, name: str) -> None:
 
 
 def _says_the_row(outcome, name: str) -> None:
-    """A row's success as this file prints one — `✓` and the row's sentence — or its refusal."""
+    """A row's success as this file prints one — `✓` and the row's sentence — or its refusal.
+    A row that answers a `diff` (a dry run of an option setter) prints each path's old and new
+    value beside the sentence, so the person sees what it would write before writing it."""
     if not outcome.ok:
         _refuse_the_row(outcome, name)
     typer.echo(f"✓ {outcome.message}")
+    diff = outcome.data.get("diff") if isinstance(outcome.data, dict) else None
+    if isinstance(diff, dict):
+        for path, change in diff.items():
+            old = change.get("from") if isinstance(change, dict) else None
+            new = change.get("to") if isinstance(change, dict) else None
+            typer.echo(f"  {path}: {old if old is not None else '(unset)'} → "
+                       f"{new if new is not None else '(unset)'}")
 
 
 def _model_recognition_note(project: str, model: str) -> str:
@@ -319,6 +347,44 @@ def project_set_box_image(
     and a changed one marks the box's proof stale, so the next job or `box prove` proves it."""
     # A MAPPING ONTO THE `project_set_box_image` ROW (#569): the row validates, writes and marks.
     _says_the_row(_perform("project_set_box_image", project=name, image=image), name)
+
+
+@project_app.command("set-box-options")
+def project_set_box_options(
+    name: str,
+    options: Annotated[list[str], typer.Argument(
+        help="key=value, one per option — env=NAME1,NAME2 network=acme-egress cpus=4 "
+             "pull_credential=file:acme-registry setup_identity_env=ACME_FEED_TOKEN "
+             "feeds=workload")],
+    dry_run: bool = typer.Option(False, "--dry-run", help="show the change and write nothing"),
+) -> None:
+    """Set this project's box options besides `image` — the environment NAMES the box may receive
+    (`env`), `cache_volume`, `network`, `cpus`, `memory`, the image pull credential
+    (`pull_credential`, `pull_username`), the variable `setup:` alone is handed a minted token
+    from (`setup_identity_env`) and who reads the private package feeds (`feeds`). `env` and
+    `pull_credential` never name a factory, forge or tracker credential; `cache_volume` and
+    `network` are docker names, not `host`. Merged into what the registry holds; an empty value
+    or `null` clears the option. An unknown key or a wrong type is refused by name and nothing is
+    changed. `beeverforge project set-box-image` sets the image itself."""
+    _says_the_row(_perform("project_set_box_options", project=name, options=list(options),
+                           dry_run=dry_run), name)
+
+
+@project_app.command("set-forge-options")
+def project_set_forge_options(
+    name: str,
+    options: Annotated[list[str], typer.Argument(
+        help="key=value, one per option — identity=workload identity_client_id=<client-id> "
+             "token_env=ACME_ADO_PAT; token_env=null removes it")],
+    dry_run: bool = typer.Option(False, "--dry-run", help="show the change and write nothing"),
+) -> None:
+    """Set this project's forge options — the machine's own workload identity (`identity`,
+    `identity_client_id`) and the NAME of the variable holding its forge credential (`token_env`),
+    merged into what the registry holds. A value of `null` removes the option, so a project
+    switches between a token and the workload identity without editing the file. An unknown key
+    or a wrong type is refused by name and nothing is changed."""
+    _says_the_row(_perform("project_set_forge_options", project=name, options=list(options),
+                           dry_run=dry_run), name)
 
 
 @project_app.command("set-rounds")
@@ -683,21 +749,31 @@ def project_set_tracker_options(
     options: Annotated[list[str], typer.Argument(
         help="key=value, one per option — site=https://tracker.example email=bot@acme.example "
              "project_key=ACME 'status_map={\"todo\": \"To Do\"}'")],
+    dry_run: bool = typer.Option(False, "--dry-run", help="show the change and write nothing"),
 ) -> None:
     """Set this project's tracker options — on Jira its site (and `api_base`, the gateway its
     REST calls go through when that is not the site), account e-mail, project key, `scope_jql`,
     `status_map`, `not_delivered_status` and the rest its row reads; on Azure DevOps its team,
     board, area-to-repository map, column and state maps, and workload identity.
-    Options are merged into what the project holds; an `areas` map replaces that map as a whole.
+    Options are merged into what the project holds; an `areas` map replaces that map as a whole;
+    a value of `null` removes the option, so a credential can be switched without an edit.
     A credential is named by its variable with `token_env`, never given. An option the tracker
     does not read, an unbalanced `scope_jql`, a `status_map` that is not an object of the core's
     stages and a credential's value are refused, and nothing is changed. `beeverforge doctor
     <name>` then reads the board with them."""
     # A MAPPING ONTO THE `project_set_tracker_options` ROW (#1010): the row decides and writes.
-    outcome = _perform("project_set_tracker_options", project=name, options=list(options))
+    outcome = _perform("project_set_tracker_options", project=name, options=list(options),
+                       dry_run=dry_run)
     if not outcome.ok:
         _refuse_the_row(outcome, name)
     typer.echo(f"✓ {outcome.message}" if outcome.data["changed"] else f"· {outcome.message}")
+    diff = outcome.data.get("diff") if isinstance(outcome.data, dict) else None
+    if isinstance(diff, dict):
+        for path, change in diff.items():
+            old = change.get("from") if isinstance(change, dict) else None
+            new = change.get("to") if isinstance(change, dict) else None
+            typer.echo(f"  {path}: {old if old is not None else '(unset)'} → "
+                       f"{new if new is not None else '(unset)'}")
 
 
 @project_app.command("export-memory")
@@ -1441,6 +1517,62 @@ def conformance_adapter(
 
 box_app = typer.Typer(help="The ephemeral environment a job runs in.")
 app.add_typer(box_app, name="box")
+
+
+handoff_app = typer.Typer(help="Check a handoff a producer wrote for a deployment.")
+app.add_typer(handoff_app, name="handoff")
+
+
+class _HandoffCheck(typer.core.TyperCommand):
+    """A command of its own, so a command used wrongly exits 3 rather than the app's usual 2."""
+
+    def make_context(self, info_name, args, parent=None, **extra):
+        try:
+            return super().make_context(info_name, args, parent=parent, **extra)
+        except Exception as exc:  # noqa: BLE001 — click's usage errors are named below
+            if any(base.__name__ == "UsageError" for base in type(exc).__mro__):
+                exc.show()
+                raise typer.Exit(3) from None
+            raise
+
+
+@handoff_app.command("check", cls=_HandoffCheck)
+def handoff_check(
+    source: str = typer.Argument(..., help="a handoff folder or .zip to check"),
+    as_json: bool = typer.Option(False, "--json",
+                                 help="print the verdict and its findings as JSON"),
+) -> None:
+    """Check a handoff folder or .zip against the contract.
+
+    Exits 0 when the handoff is taken, 1 when it is refused, 2 when it cannot be read, 3 when
+    this command is used wrongly and 4 when the check itself fails."""
+    from beeverforge import handoff
+
+    try:
+        result = handoff.check(source)
+    except handoff.HandoffCheckError as exc:
+        said = " ".join(str(exc).split()) or type(exc).__name__
+        typer.echo(said[:300])
+        raise typer.Exit(4) from None
+    except Exception as exc:  # noqa: BLE001 — a failed check is exit 4, never a refusal
+        said = " ".join(str(exc).split()) or type(exc).__name__
+        typer.echo(f"the handoff check failed: {said[:300]}")
+        raise typer.Exit(4) from None
+    if as_json:
+        typer.echo(json.dumps(result.as_dict(), sort_keys=True))
+    else:
+        for note in result.notes:
+            typer.echo(note)
+        for finding in result.findings:
+            typer.echo(finding.sentence)
+        if result.verdict == handoff.TAKE:
+            typer.echo(f"{source}: take")
+    code = {"take": 0, "refuse": 1, "unreadable": 2}.get(result.verdict)
+    if code is None:
+        typer.echo(f"the handoff check failed: the check answered {result.verdict!r}, not a "
+                   f"verdict")
+        raise typer.Exit(4)
+    raise typer.Exit(code)
 
 
 @box_app.command("prove")
@@ -5658,25 +5790,82 @@ def product_start_cmd(
 @product_app.command("first-source")
 def product_first_source_cmd(
     name: str = typer.Argument(..., help="A project that started before its code"),
-    repo_path: str = typer.Argument(..., help="Its code repository: the clone URL, or a path "
-                                              "on this machine"),
+    repo_path: str = typer.Argument(..., help="Its code repository: the clone URL, a path on "
+                                              "this machine, or the name to create with --create"),
     token_env: str = typer.Option(None, help="Name of the env var holding this project's "
                                              "credential, when it is not the context's"),
     board_owner: str = typer.Option(None, help="Who owns its board on the tracker, when the "
                                                "tracker's boards have an owner"),
     board_number: str = typer.Option(None, help="Its board's number, when the tracker numbers "
                                                 "its boards"),
+    create: bool = typer.Option(
+        False, "--create",
+        help="Create the code repository in the product's forge organisation when it does not "
+             "exist — consequential: with --dry-run the plan is returned and nothing is made; "
+             "creating it needs --yes. It is empty or from --template, and onboarding then runs "
+             "on it."),
+    dry_run: bool = typer.Option(
+        False, "--dry-run",
+        help="With --create, return the plan — which repository, where, and from what — and "
+             "make nothing."),
+    yes: bool = typer.Option(
+        False, "--yes",
+        help="With --create, make the repository the dry run planned."),
+    template: str = typer.Option(
+        None, "--template",
+        help="The repository template to create it from (`owner/name`), when not empty."),
+    language: str = typer.Option(
+        None, "--language",
+        help="The programming language the repository is to hold, when no document in the "
+             "product's context says so (not the language its messages speak)."),
+    framework: str = typer.Option(
+        None, "--framework",
+        help="The framework the repository is to hold, when no document in the product's "
+             "context says so."),
+    build: str = typer.Option(
+        None, "--build",
+        help="How the repository builds, when no document in the product's context says so."),
 ) -> None:
     """Give a product that started before its code its code repository.
 
     One act: the repository becomes the first entry of `sources:` in the context and the
-    project's code repository in the registry, on the forge the context lives on. Breaking a
-    requirement into cards needs no other step afterwards; a board is attached the way it is for
-    any project (`beeverforge project init <name>`)."""
-    outcome = _perform("product_first_source", project=name, repo_path=repo_path,
-                       **({"token_env": token_env} if token_env else {}),
-                       **({"board_owner": board_owner} if board_owner else {}),
-                       **({"board_number": board_number} if board_number else {}))
+    project's code repository in the registry, on the forge the context lives on. With `--create`
+    `--dry-run` returns the plan — which repository, where, and from what — and makes nothing;
+    `--create --yes` creates the repository in the product's forge organisation when it does not
+    exist, empty or from the template named, and onboarding then runs on it — the breakdown
+    starts once its box is proven. What the repository is to hold (language, framework, build) is
+    read from a document in the product's context or named here; nothing is guessed. Breaking a
+    requirement into cards then needs no other step afterwards; a board is attached the way it is
+    for any project (`beeverforge project init <name>`)."""
+    from contextlib import ExitStack
+
+    from beeverforge.onboarding import onboard as _onboarding
+
+    def _stage(kind: str, text: str) -> None:
+        if kind == "said":
+            typer.echo(text)
+        elif kind == "start":
+            typer.echo(f"  … {text}", err=True)
+        elif kind == "line":
+            typer.echo(f"      {text.rstrip()}", err=True)
+
+    stack = ExitStack()
+    if create and not dry_run:
+        stack.enter_context(_onboarding.in_this_shell(_stage))
+    try:
+        outcome = _perform("product_first_source", project=name, repo_path=repo_path,
+                           **({"token_env": token_env} if token_env else {}),
+                           **({"board_owner": board_owner} if board_owner else {}),
+                           **({"board_number": board_number} if board_number else {}),
+                           **({"create": create} if create else {}),
+                           **({"dry_run": dry_run} if dry_run else {}),
+                           **({"yes": yes} if yes else {}),
+                           **({"template": template} if template else {}),
+                           **({"language": language} if language else {}),
+                           **({"framework": framework} if framework else {}),
+                           **({"build": build} if build else {}))
+    finally:
+        stack.close()
     typer.echo(outcome.message if outcome.ok else f"✗ {outcome.code}: {outcome.message}")
     if not outcome.ok:
         raise typer.Exit(1)

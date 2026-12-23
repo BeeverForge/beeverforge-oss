@@ -128,7 +128,7 @@ _LIST_FIELDS = ("System.Id,System.Title,System.Description,System.State,System.W
 #: The fields one work item's HISTORY is built from (#934) — what a `WorkItem` carries, no text.
 _HISTORY_FIELDS = ("System.Id,System.WorkItemType,System.State,System.Tags,System.Parent,"
                    "System.BoardColumn,System.CreatedDate,Microsoft.VSTS.Common.ClosedDate,"
-                   "System.ChangedDate")
+                   "System.ChangedDate,System.IterationPath")
 
 #: How many ids one query of a board read asks for. The service answers 20,000 at most and refuses
 #: a query that would name more; half of it is one request for nearly every project, and the next
@@ -805,6 +805,7 @@ class AzureBoardsTracker:
             closed_at=(fields.get("Microsoft.VSTS.Common.ClosedDate") or None) if closed else None,
             closing_reason=({"not_planned": "wont_do", "completed": "done"}.get(reason)
                             if closed else None),
+            release=fields.get("System.IterationPath") or None,
             updated_at=str(fields.get("System.ChangedDate") or ""),
         )
 
