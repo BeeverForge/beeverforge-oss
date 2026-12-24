@@ -1539,6 +1539,26 @@ def _fails_once(f: Forge, review: str, *, refused_first: bool = False) -> None:
 ASKED_AGAIN = [["opus-semantic-review.yml", "--repo", Forge.REPO, "--ref", "main", "-f", "pr=900"]]
 
 
+@pytest.mark.parametrize("moved", [False, True])
+def test_the_night_waits_for_two_integration_runs_and_a_fresh_review(forge, moved):
+    """#1508 took 24 minutes to fail and another 22 to pass on 2026-12-24."""
+    def then(f: Forge) -> None:
+        _fails_once(f, "success", refused_first=True)
+        idle, failed, started_again, passed = f.later
+        f.later = [idle] * 23 + [failed, started_again] + [idle] * 20 + [passed]
+
+    forge.on_label = then
+    if moved:
+        forge.main = "moved999"
+        with pytest.raises(NIGHT.Moved, match="moved999"):
+            forge.open(poll=60)
+        assert forge.merged is None
+    else:
+        assert forge.open(poll=60) == "merged222"
+    assert forge.time == (24 + 22 + 2) * 60  # first attempt, retry, fresh review
+    assert len(forge.reran) == 1 and forge.asked == ASKED_AGAIN
+
+
 @pytest.mark.parametrize("refused_first", [False, True],
                          ids=["refused after the check failed", "refused while it still ran"])
 def test_a_review_that_refused_the_attempt_a_rerun_mended_is_asked_again(forge, refused_first):
@@ -2301,9 +2321,8 @@ def test_only_the_jobs_that_write_as_the_app_can_read_its_key():
         assert job["permissions"].get("contents", "read") == "read", name
         assert set(job["permissions"]) <= {"contents", "actions", "issues", "pull-requests"}, name
         assert job["permissions"].get("pull-requests", "read") == "read", name
-        # #982: only the job that starts a hotfix for a merge may start a workflow, and it writes
-        # nothing else
-        assert (job["permissions"].get("actions") == "write") is (name == "merge"), name
+        # The hotfix dispatch and the retry of failed main CI jobs need Actions write.
+        assert (job["permissions"].get("actions") == "write") is (name in {"merge", "plan"}), name
         for step in _steps(job):
             if writes_as_the_app and str(step.get("uses", "")).startswith("actions/checkout@"):
                 assert step["with"]["persist-credentials"] is False, name

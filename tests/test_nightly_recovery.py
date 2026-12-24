@@ -1,0 +1,129 @@
+"""A stopped night gets one recovery before merge and a separate Teams alert."""
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+import yaml
+
+from scripts import nightly_alert as alerts
+from scripts import nightly_release as night
+
+
+def test_a_failed_push_gets_one_retry_even_if_github_still_lists_the_first_attempt():
+    calls = []
+    attempts = iter([1, 1, 2])
+
+    def run(command):
+        calls.append(command)
+        if command[:3] == ["gh", "run", "list"]:
+            return json.dumps([dict(databaseId=7, status="completed", conclusion="failure", url="u")])
+        if command[:2] == ["gh", "api"]:
+            return json.dumps(dict(run_attempt=next(attempts), head_sha="abc", head_branch="main",
+                                   event="push"))
+        if command[:3] == ["gh", "run", "view"]:
+            return json.dumps({"jobs": [{"name": "integration", "conclusion": "failure"}]})
+        assert command == ["gh", "run", "rerun", "7", "--repo", "o/r", "--failed"]
+        return ""
+
+    with pytest.raises(night.Stop, match="integration"):
+        night.ci_green("abc", repo="o/r", run=run, retry=True, sleep=lambda _: None)
+    assert sum("rerun" in c for c in calls) == 1
+
+
+def test_a_green_rerun_allows_the_plan():
+    answers = iter(['[{"databaseId":7,"status":"completed","conclusion":"failure"}]',
+                    '{"run_attempt":1,"head_sha":"abc","head_branch":"main","event":"push"}',
+                    '', '[{"databaseId":7,"status":"in_progress"}]',
+                    '[{"databaseId":7,"status":"completed","conclusion":"success","url":"ok"}]'])
+    assert night.ci_green("abc", repo="o/r", run=lambda _: next(answers), retry=True,
+                          sleep=lambda _: None) == "ok"
+
+
+@pytest.mark.parametrize("count,marker,tag,attempt,recover", [
+    (1, "success", "skipped", 1, True),
+    (2, "success", "skipped", 1, False),
+    (1, "skipped", "skipped", 1, False),
+    (1, "success", "failure", 1, False),
+    (1, "success", "success", 1, False),
+    (1, "success", "skipped", 2, False),
+])
+def test_only_one_explicitly_recoverable_night(count, marker, tag, attempt, recover):
+    start = datetime(2027, 1, 1, 2, tzinfo=UTC)
+    now = start.replace(hour=5)
+    runs = [dict(id=i, event="schedule", head_branch="main", conclusion="failure",
+                 run_attempt=attempt, created_at=start.replace(minute=i).isoformat())
+            for i in range(count)]
+    jobs = [dict(name=night.PLAN_JOB, steps=[dict(name=night.PLAN_STEP, status="completed",
+                                                  conclusion="success")]),
+            dict(name="the version pull request", conclusion="failure",
+                 steps=[dict(name=night.RECOVERY_STEP, conclusion=marker)]),
+            dict(name=night.TAG_JOB, conclusion=tag)]
+
+    def run(command):
+        if "/workflows/" in command[2]:
+            return json.dumps({"workflow_runs": runs})
+        return json.dumps({"jobs": jobs, "total_count": len(jobs)})
+
+    taken = night.went_past(start, 42, repo="o/r", run=run, recover_at=now)
+    assert night.due(None, now, taken) is recover
+    assert len(night.went_past(start, 42, repo="o/r", run=run)) == count
+
+
+def test_workflow_records_the_recovery_marker_only_before_merge():
+    workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
+    jobs = yaml.safe_load((workflows / "nightly-release.yml").read_text())["jobs"]
+    assert jobs["version"]["name"] == "the version pull request"
+    step, = [s for s in jobs["version"]["steps"] if s.get("name") == night.RECOVERY_STEP]
+    assert "failure()" in step["if"] and "outputs.retryable" in step["if"]
+    assert "--retry" in next(s["run"] for s in jobs["plan"]["steps"] if s.get("id") == "ci")
+    alert = yaml.safe_load((workflows / "nightly-alert.yml").read_text())
+    assert alert["permissions"] == {"contents": "read"}
+    steps = alert["jobs"]["alert"]["steps"]
+    assert "NIGHTLY_TEAMS_WEBHOOK" not in str(steps[:-1])
+    assert steps[-1]["if"] == "steps.check.outputs.alert == 'true'"
+
+
+@pytest.mark.parametrize("month,hour", [(1, 6), (7, 5)])
+def test_deadline_is_in_lisbon_even_if_the_runner_is_late(monkeypatch, month, hour):
+    now = datetime(2027, month, 5, 10, tzinfo=UTC)
+    event = {"schedule": f"0 {hour} * * *"}
+    release = dict(draft=False, prerelease=False, tag_name="v1.2.3",
+                   published_at=now.replace(hour=hour).isoformat())
+    monkeypatch.setattr(alerts.subprocess, "check_output", lambda *a, **k: json.dumps([release]))
+    assert alerts.alert(event, now, "") is None
+    release["draft"] = True
+    assert "06:00" in alerts.alert(event, now, "")
+    release.update(draft=False, published_at=now.isoformat())
+    assert "06:00" in alerts.alert(event, now, "")
+    assert alerts.alert({"schedule": f"0 {11-hour} * * *"}, now, "") is None
+
+
+def test_failure_alert_only_for_automatic_runs():
+    run = dict(event="workflow_dispatch", actor={"login": "bot"}, run_attempt=1,
+               conclusion="failure", id=45)
+    now = datetime(2027, 1, 1, 3, tzinfo=UTC)
+    assert "/runs/45" in alerts.alert({"workflow_run": run}, now, "bot")
+    assert alerts.alert({"workflow_run": run}, now, "other") is None
+    run["event"] = "schedule"
+    assert "/runs/45" in alerts.alert({"workflow_run": run}, now, "")
+    run["conclusion"] = "success"
+    assert alerts.alert({"workflow_run": run}, now, "") is None
+
+
+@pytest.mark.parametrize("error,allowed", [
+    (night.ChecksTimedOut("checks still running"), True),
+    (night.Stop("review refused"), False),
+])
+def test_only_a_pre_merge_timeout_marks_a_stopped_pull_request(tmp_path, monkeypatch, error, allowed):
+    def fail(*args, **kwargs):
+        raise error
+
+    output = tmp_path / "output"
+    monkeypatch.setattr(night, "pull_request", fail)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    assert night.main(["pull-request", "0.3.16"]) == 1
+    assert ("retryable=true" in output.read_text().splitlines()) is allowed

@@ -1,0 +1,39 @@
+name: OSS nightly alerts
+on:
+  workflow_run:
+    workflows: ["nightly release"]
+    types: [completed]
+    branches: [main]
+  schedule:
+    # Select the one matching 06:00 Lisbon by its cron line, even on a delayed runner.
+    - cron: "0 5 * * *"
+    - cron: "0 6 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  alert:
+    if: >-
+      github.repository == 'BeeverForge/beeverforge-oss' && github.run_attempt == 1 &&
+      (github.event_name == 'schedule' ||
+       (github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.event != 'push' &&
+        contains(fromJSON('["failure","timed_out","cancelled"]'), github.event.workflow_run.conclusion)))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY_TRIGGER: ${{ vars.NIGHTLY_TRIGGER }}
+        run: python3 -m scripts.nightly_alert
+      - name: Notify Nightly Releases
+        if: steps.check.outputs.alert == 'true'
+        env:
+          NIGHTLY_TEAMS_WEBHOOK: ${{ secrets.NIGHTLY_TEAMS_WEBHOOK }}
+        run: python3 -m scripts.nightly_teams

@@ -43,7 +43,8 @@ time zone and Lisbon is UTC or UTC+1, so 02:00 there is among those hours all ye
 `due` lets a run through when its NIGHT, the hours from one 02:00 in Lisbon to the next, has no
 run that went past `due` yet. It counts the runs of this workflow, not the clock's hour: the first
 run to start after 02:00 takes the night, however late GitHub started it, and every later one of
-that night stops there. The run that takes a night also looks at the night before. When no run
+that night stops there unless the first explicitly allowed recovery before merge. The run that
+takes a night also looks at the night before. When no run
 went past `due` then, it names that night in the issue `The nightly release did not start`,
 because a run GitHub never started writes nothing.
 
@@ -137,11 +138,16 @@ NOTE_CHECK = "release-note"
 #: they exist: `ci.yml`'s `test`, which passes only when every job of CI did, and the note check.
 EXPECTED = ("test", NOTE_CHECK)
 
+# Two integration attempts took 46 minutes on #1508, before the fresh review.
+# Leave room for setup and merge within the App token's one-hour lifetime.
+PR_TIMEOUT = 55 * 60
+
 #: The conclusions of a check that did not fail.
 PASSED = ("success", "skipped", "neutral")
 
 #: `pull-request` exits with this when `main` moved while the pull request was checked.
 MOVED = 3
+RECOVERY_STEP = "allow one scheduled recovery before merge"
 
 #: The environment that holds the release App's key, which a night and an admin's start go
 #: straight to, and the one where any other start waits for a release manager. The second asks
@@ -170,6 +176,10 @@ _CLOSING = re.compile(
 
 class Stop(Exception):
     """The release cannot be made, and somebody has to look: the run fails with this text."""
+
+
+class ChecksTimedOut(Stop):
+    """The version pull request is still unmerged."""
 
 
 class Moved(Exception):
@@ -321,11 +331,25 @@ def _took_the_night(jobs: list[dict], event: str, actor: str = "", trigger: str 
                for step in job.get("steps", []) if step.get("name") == PLAN_STEP)
 
 
+def _allows_recovery(other: dict, listing: dict) -> bool:
+    """Require a complete first attempt, a pre-merge marker and a skipped tag job."""
+    jobs = listing["jobs"]
+    if (other.get("head_branch") != MAIN or other.get("run_attempt") != 1
+            or other.get("conclusion") != "failure" or listing.get("total_count") != len(jobs)):
+        return False
+    if [job["conclusion"] for job in jobs if job["name"] == TAG_JOB] != ["skipped"]:
+        return False
+    return any(step.get("name") == RECOVERY_STEP and step.get("conclusion") == "success"
+               for job in jobs if job["name"] == "the version pull request"
+               and job["conclusion"] == "failure" for step in job.get("steps", []))
+
+
 def went_past(since: dt.datetime, this_run: int, *, repo: str,
               run: Callable[[list[str]], str] | None = None,
-              trigger: str = "") -> list[dt.datetime]:
+              trigger: str = "", recover_at: dt.datetime | None = None) -> list[dt.datetime]:
     """When each run of this workflow created since `since`, other than this one, went past `due`:
     its plan step ran, in any attempt. A run that stopped at `due` did not take its night.
+    With `recover_at`, omit a lone recoverable failure in that night only.
 
     Reads, which `_command` tries again when the network drops them. EVERY PAGE (review of
     42f2609): every merge into `main` makes a run of this workflow too (#982), and on a busy day
@@ -340,6 +364,7 @@ def went_past(since: dt.datetime, this_run: int, *, repo: str,
     login = _trigger(trigger)
     since_utc = since.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     found = []
+    recoverable = []
     page = 1
     while True:
         listed = json.loads(run(["gh", "api",
@@ -353,8 +378,17 @@ def went_past(since: dt.datetime, this_run: int, *, repo: str,
                                                 f"?filter=all&per_page=100"]))
             if _took_the_night(jobs.get("jobs", []), other.get("event", "schedule"),
                                (other.get("actor") or {}).get("login") or "", login):
-                found.append(_when(other["created_at"]))
+                when = _when(other["created_at"])
+                found.append(when)
+                if (recover_at and night_of(recover_at) <= when < recover_at
+                        and _allows_recovery(other, jobs)):
+                    recoverable.append(when)
         if len(runs) < 100:
+            # A second plan consumes the night even if it too ran out of time.
+            if recover_at and len(recoverable) == 1 and sum(
+                    when >= night_of(recover_at) for when in found) == 1:
+                found.remove(recoverable[0])
+                print("Recovering one unmerged nightly release", file=sys.stderr)
             return sorted(found)
         page += 1
 
@@ -1243,16 +1277,32 @@ def ci_green(
     clock: Callable[[], float] = time.monotonic,
     timeout: float = 1800,
     poll: float = 30,
+    retry: bool = False,
 ) -> str:
     """The address of `main`'s CI run on `sha`, once it is green. A release starts from a commit
     whose CI passed (rule 1), so anything else stops it, and the jobs that failed are named:
     that text is what the maintainers read in the issue."""
     deadline = clock() + timeout
+    retried = None
     while True:
-        found = _listed(run, "ci.yml", "--commit", sha, "--event", "push", repo=repo)
+        found = _listed(run, "ci.yml", "--commit", sha, "--branch", MAIN, "--event", "push",
+                        repo=repo)
         if found and found["status"] == "completed":
             if found["conclusion"] == "success":
                 return found["url"]
+            if retry and found["conclusion"] == "failure":
+                # GitHub can still list the old failure immediately after accepting the rerun.
+                run_id = found["databaseId"]
+                ci = json.loads(run(["gh", "api", f"repos/{repo}/actions/runs/{run_id}"]))
+                if (ci["run_attempt"] == 1 and ci["head_sha"] == sha
+                        and ci["head_branch"] == MAIN and ci["event"] == "push"):
+                    if retried is None:
+                        run(["gh", "run", "rerun", str(run_id), "--repo", repo, "--failed"])
+                        retried = run_id
+                        deadline = clock() + timeout
+                    if retried == run_id and clock() < deadline:
+                        sleep(poll)
+                        continue
             jobs = json.loads(run(["gh", "run", "view", str(found["databaseId"]), "--repo", repo,
                                    "--json", "jobs"]))["jobs"]
             failed = sorted(job["name"] for job in jobs if job.get("conclusion") not in PASSED)
@@ -1321,7 +1371,7 @@ def pull_request(
     run: Callable[[list[str]], str] = _command,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
-    timeout: float = 2400,
+    timeout: float = PR_TIMEOUT,
     poll: float = 20,
 ) -> str:
     """One of a release's own pull requests, from its branch to its merge: the sha it merged as.
@@ -1405,7 +1455,7 @@ def pull_request(
 
     def wait(names: tuple[str, ...]) -> None:
         if clock() >= deadline:
-            raise Stop(
+            raise ChecksTimedOut(
                 f"#{number} did not have every check green within {int(timeout)} seconds; "
                 f"still waited for: {', '.join(names)}. https://github.com/{repo}/pull/{number}"
             )
@@ -1689,7 +1739,9 @@ def main(argv: list[str] | None = None) -> int:
     owning.add_argument("--base", required=True, help="the pull request's base commit")
     owning.add_argument("--head", required=True, help="the pull request's head commit")
     owning.add_argument("--root", default=".", help="the checkout that holds both commits")
-    commands.add_parser("ci", help="main's CI is green on a commit").add_argument("sha")
+    ci = commands.add_parser("ci", help="main's CI is green on a commit")
+    ci.add_argument("sha")
+    ci.add_argument("--retry", action="store_true")
     commands.add_parser("left", help="no fragment is left at a commit").add_argument("sha")
     commands.add_parser("published", help="the release workflow published a tag") \
         .add_argument("tag")
@@ -1721,7 +1773,8 @@ def main(argv: list[str] | None = None) -> int:
             # ONLY A SCHEDULED RUN HAS A CRON LINE TO CHECK: the night's trigger's has none.
             schedule = args.schedule if args.event == "schedule" else None
             print(verdict(schedule, created,
-                          went_past(since, args.run, repo=repo, trigger=args.trigger)), end="")
+                          went_past(since, args.run, repo=repo, trigger=args.trigger,
+                                    recover_at=created if args.attempt == 1 else None)), end="")
         elif args.command == "plan":
             listed = subprocess.run(
                 ["git", "tag", "--list", "v*"], check=True, capture_output=True, text=True
@@ -1783,7 +1836,7 @@ def main(argv: list[str] | None = None) -> int:
             previous, following_patch = next_patch(listed.stdout.split())
             print(f"previous={previous}\nnext={following_patch}")
         elif args.command == "ci":
-            print(ci_green(args.sha, repo=repo))
+            print(ci_green(args.sha, repo=repo, retry=args.retry))
         elif args.command == "left":
             left = left_at(args.sha)
             if left:
@@ -1811,7 +1864,7 @@ def main(argv: list[str] | None = None) -> int:
             print(pull_request(
                 args.version, repo=repo, issue=args.issue, where=where, author=args.author,
                 today=_now().astimezone(ZONE).date().isoformat(),
-                timeout=float(os.environ.get("RELEASE_PR_TIMEOUT", "2400")),
+                timeout=float(os.environ.get("RELEASE_PR_TIMEOUT", PR_TIMEOUT)),
                 poll=float(os.environ.get("RELEASE_PR_POLL", "20")),
             ))
         else:
@@ -1823,6 +1876,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::error::{stop}", file=sys.stderr)
         if os.environ.get("GITHUB_OUTPUT"):
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as outputs:
+                if isinstance(stop, ChecksTimedOut):
+                    outputs.write("retryable=true\n")
                 outputs.write(f"stopped={' '.join(str(stop).split())}\n")
         # IN THE RUN'S SUMMARY TOO (review of c21ba6f): a run that writes no issue, the merge's,
         # says why where people look, not only in its log.
