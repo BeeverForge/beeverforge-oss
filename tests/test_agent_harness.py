@@ -754,11 +754,15 @@ def test_every_phase_whose_output_a_HUMAN_reads_is_localised():
     import re
     from pathlib import Path
 
-    from beeverforge.adapters.agent.roles import HUMAN_PHASES
+    from beeverforge.adapters.agent.roles import HUMAN_PHASES, MACHINE_PHASES
 
     src = Path("beeverforge/product/module.py").read_text() + Path("beeverforge/product/role.py").read_text()
     used = set(re.findall(r'phase="(product_\w+)"', src))
     assert used, "no product phases found — the scan is looking in the wrong place"
+    # a document's passages are copied word for word and checked against it by code: in another
+    # language than the document's, every one of them would be one that is not there
+    used -= {"product_documents"}
+    assert "product_documents" in MACHINE_PHASES
     assert used <= HUMAN_PHASES, f"not localised: {sorted(used - HUMAN_PHASES)}"
 
 

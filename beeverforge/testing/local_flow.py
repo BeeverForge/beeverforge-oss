@@ -100,6 +100,9 @@ class InMemoryTracker:
     def comment(self, ref: str, body: str) -> None:
         self.comments.append((ref, body))
 
+    def update_body(self, ref: str, body: str) -> None:
+        self._tickets[self._bare(ref)]["body"] = body
+
     def assignees(self, ref: str) -> list[str]:
         return []
 
@@ -477,6 +480,14 @@ class _EngineWithJobs:
         for ref in list(self.running):
             yield type("Job", (), {"id": f"beeverforge-testbed-{ref}"})()
 
+    def get_workflow_handle(self, wf_id: str, run_id: str | None = None):
+        """A running job answers the query of its place as a job at work does."""
+        class _Handle:
+            async def query(self, name: str):
+                return {"place": "held", "since": ""} if name == "place" else None
+
+        return _Handle()
+
     async def start_workflow(self, workflow_type, params, *, id, task_queue,  # noqa: A002
                              **_options):
         if params.issue in self.running:
@@ -547,7 +558,7 @@ def run_queue(*, cards: list[tuple[str, str]], lane: int = 2,
         env["BEEVERFORGE_METRICS_SINK"] = "sqlite"
         env["BEEVERFORGE_METRICS_DB"] = str(Path(state.name) / "metrics.db")
 
-    from beeverforge.runtime import lanes
+    from beeverforge.runtime import lane_places, lanes
 
     async def tick() -> list[str]:
         slots = await acts.available_slots()
@@ -584,7 +595,11 @@ def run_queue(*, cards: list[tuple[str, str]], lane: int = 2,
             if record:
                 run.waits.append(_the_waits_written(run.refs))
             if n >= 1 and running:
-                tracker.coded(running.pop(0))
+                ended = running.pop(0)
+                tracker.coded(ended)
+                # the place its start was given stands for a few minutes, and a test does not wait
+                # them out: its job has ended, so it is taken off, as the passing of that time would
+                lane_places.give_back(f"beeverforge-testbed-{ended}")
     return run
 
 

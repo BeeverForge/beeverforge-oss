@@ -1,6 +1,6 @@
 # ADR 0007 — The floor frees at merge, not at agent-done (dependency safety)
 
-- **Status:** **Accepted; shipped** (the human-review path now runs the durable wait-for-merge + CI-repair loop). Live-log streaming is still separate/pending. **Partly superseded by [ADR-0010](0010-single-line-strict-park-on-impediment.md):** the "floor holds until merge" decision stands, but the "`needs_refinement`/`on_hold` FREE the floor" part is replaced — those now PARK and hold the floor until the operator resumes/skips (strict single-line).
+- **Status:** **Accepted; shipped** (the human-review path now runs the durable wait-for-merge + CI-repair loop). Live-log streaming is still separate/pending. **Partly superseded by [ADR-0010](0010-single-line-strict-park-on-impediment.md):** the "floor holds until merge" decision stands, but the "`needs_refinement`/`on_hold` FREE the floor" part is replaced — those now PARK and hold the floor until the operator resumes/skips (strict single-line). **And by [ADR-0065](0065-a-card-that-waits-for-a-person-holds-no-place.md):** a pull request a person has to merge no longer holds the floor; one the factory merges does.
 - **Date:** 2026-07-16
 - **Relates to:** the floor-aware pickup (one-at-a-time), ADR-0003 (merge on the current base),
   ADR-0006 (review-repair loop — the mitigation), ADR-0001 [D-12].

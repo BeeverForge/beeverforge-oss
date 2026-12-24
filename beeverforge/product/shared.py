@@ -175,7 +175,7 @@ def create(product: str, *, name: str, by: str, from_private: bool = False,
 ABOUT_FIELDS = ("card", "cards", "requirement", "group", "kind", "question", "questions", "blocks",
                 "requester",
                 "asked_at", "marker", "trigger", "settled_at", "settled_by", "settled_where",
-                "answer")
+                "answer", "text_changed_at")
 MAX_ABOUT = 600
 KIND_ACTION = "action"
 

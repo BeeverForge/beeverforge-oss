@@ -1064,6 +1064,14 @@ def box_launch_credentials(project, kind: str,
     before `launch`, so a refused job has launched nothing."""
     from beeverforge.adapters.sandbox.registry import resolves_references
 
+    if getattr(getattr(project, "box", None), "feeds", None) is not None:
+        # A remote box runs the gates on a machine whose identity is not this one's, and what it
+        # is launched with is not renewed: the restore would fail there with the feed's words
+        raise CredentialUnavailable(
+            f"{getattr(project, 'name', '?')}'s `box.feeds` names the identity that reads its "
+            f"package feeds, and a token of it is handed command by command by a box on the "
+            f"worker's machine; the `{kind}` box runs elsewhere — nothing was launched; run the "
+            f"project in the container box, or name a credential of the feed in `box.env`")
     declares = resolves_references(runner)
     out: dict[str, str] = {}
     references: dict[str, str] = {}

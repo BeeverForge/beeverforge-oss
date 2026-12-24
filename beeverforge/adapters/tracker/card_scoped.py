@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from beeverforge.adapters.abilities import TRACKER
 from beeverforge.contracts.refs import canonical_ref, split_repo_ref
 
 #: the tracker methods whose first argument is a ticket ref
@@ -58,7 +59,7 @@ def scoped_to_card(tracker: Any, card: str) -> Any:
     Only a tracker that declares `bare_ref_resolves_to_repo` (GitHub) resolves a bare ref against
     a repository: other rows (Jira, Azure Boards) key a card by an id that carries no
     repository, and are returned as they are."""
-    if not getattr(tracker, "bare_ref_resolves_to_repo", False):
+    if not TRACKER.ask(tracker, "bare_ref_resolves_to_repo", False):
         return tracker
     repo, _ = split_repo_ref(card, "")
     if not repo or repo.casefold() == (tracker.repo or "").casefold():

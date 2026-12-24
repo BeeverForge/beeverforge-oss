@@ -102,14 +102,14 @@ _SAID = {
         "left.person": "{cards}: a person holds it, or it only groups other cards",
         "left.cannot": "{card}: {why}",
         "not_going": "{card} does not go in the queue: {why}",
-        "first.cannot": ("{card} cannot be numbered first: it is in the queue with no number, "
-                         "because it will not start as it is — {why}. Nothing changes"),
+        "first.cannot": ("{card} cannot be numbered first: it is in the queue with no number — "
+                         "{why}. Nothing changes"),
         "end_unread": "the queue could not be read just now to see which card is last",
         "queue.waiting": "Also in the queue, and not starting yet: {order}.",
         "waits.short": "{card} waits for {deps}",
         "label.short": "{card} needs one of the labels {labels}",
-        "turned.short": "{card} will not start as it is: {why}",
-        "turned": "{card} is in the queue and will not start as it is: {why}.",
+        "turned.short": "{card} has no number in the queue: {why}",
+        "turned": "{card} is in the queue with no number: {why}.",
         "queue.stored": ("On the board the queue stands in this order: {order}. What a card waits "
                          "for, or a label the project takes first, changes which starts next."),
         "ask.order": "I will put the cards in this order, top first: {order}.",
@@ -117,6 +117,7 @@ _SAID = {
         "ask.order_only": ("This only changes the order — nothing starts now; the next batch "
                            "follows it. Is that right?"),
         "queue": "The queue now, in the order the cards start: {order}.",
+        "queue.empty": "The queue is empty now: no card stands in it.",
         "backlog": "The backlog now, top first: {order}.",
         "more": "{order} and {n} more",
         "waits": "{card} is in the queue and does not start yet: it waits for {deps}.",
@@ -181,14 +182,14 @@ _SAID = {
         "left.person": "{cards}: uma pessoa cuida dele, ou ele só agrupa outros cartões",
         "left.cannot": "{card}: {why}",
         "not_going": "{card} não entra na fila: {why}",
-        "first.cannot": ("{card} não pode ser o primeiro: está na fila sem número, porque não "
-                         "começa como está — {why}. Nada muda"),
+        "first.cannot": ("{card} não pode ser o primeiro: está na fila sem número — {why}. Nada "
+                         "muda"),
         "end_unread": "não deu para ler a fila agora e ver qual cartão é o último",
         "queue.waiting": "Também na fila, e ainda sem começar: {order}.",
         "waits.short": "{card} espera por {deps}",
         "label.short": "{card} precisa de uma das etiquetas {labels}",
-        "turned.short": "{card} não começa como está: {why}",
-        "turned": "{card} está na fila e não começa como está: {why}.",
+        "turned.short": "{card} não tem número na fila: {why}",
+        "turned": "{card} está na fila sem número: {why}.",
         "queue.stored": ("No quadro a fila está nesta ordem: {order}. O que um cartão espera, ou "
                          "uma etiqueta que o projeto pega primeiro, muda qual começa a seguir."),
         "ask.order": "Vou colocar os cartões nesta ordem, de cima para baixo: {order}.",
@@ -196,6 +197,7 @@ _SAID = {
         "ask.order_only": ("Isso só muda a ordem — nada começa agora; a próxima leva segue ela. "
                            "Confirma?"),
         "queue": "A fila agora, na ordem em que os cartões começam: {order}.",
+        "queue.empty": "A fila está vazia agora: não há nenhum cartão nela.",
         "backlog": "O backlog agora, de cima para baixo: {order}.",
         "more": "{order} e mais {n}",
         "waits": "{card} está na fila e ainda não começa: espera por {deps}.",
@@ -475,8 +477,9 @@ def cannot_go(module, numbers: list[str], language, *, accepted: tuple[str, ...]
     record: a card it holds for what is KNOWN of it — the record, its waits, the start check with
     the project's gates — is said with why, before the yes, and the others still go. What the
     platform's parser reads off its text alone (`startable.GUESSED`) keeps out nothing a person
-    named: the Tech Lead's check after the yes decides it, as before. Everything goes when the
-    board could not be read."""
+    named: the Tech Lead's check after the yes decides it, as before. A recorded refusal keeps
+    out only a card for which nothing the check read has changed (`startable._still_refused`): the
+    others are checked again in the queue. Everything goes when the board could not be read."""
     from beeverforge.runtime import startable
 
     tickets = _tickets(module)
@@ -486,7 +489,8 @@ def cannot_go(module, numbers: list[str], language, *, accepted: tuple[str, ...]
     on_the_board = {canonical_ref(t.number) for t in tickets}
     known = [n for n in numbers if canonical_ref(n) in on_the_board]
     judged = startable.of(module.project, tickets, known, stages=module._stages(tickets),
-                          checked=_checked(module, tickets, known), language=language)
+                          checked=_checked(module, tickets, known), asked_for=True,
+                          language=language)
     goes, said = [], []
     for number in numbers:
         card = judged.get(canonical_ref(number))
@@ -855,13 +859,28 @@ def _why(answer: dict, language) -> str:
     return said or say("unasked" if answer.get("outcome") == "unasked" else "no_reason", language)
 
 
+#: How many cards are asked of the Tech Lead at once: each ask reads the board and the floor, and
+#: answers alone; their order is written after (`put_in_queue`), one by one.
+SIDE_BY_SIDE = 4
+
+
 def queue_each(project, numbers, *, by: str, language) -> list[Outcome]:
-    """Each card asked of the Tech Lead, in turn: queued, already there, or why not."""
+    """Each card asked of the Tech Lead, SIDE BY SIDE (the asks are independent; measured one by
+    one they cost the read of the board each time): queued, already there, or why not, in the
+    order given."""
+    import contextvars
+    from concurrent.futures import ThreadPoolExecutor
+
     from beeverforge.product.techlead_asks import DECIDED
 
+    def ask(number):
+        return contextvars.copy_context().run(
+            _ask, "product_ask_queue", project, number, by=by, language=str(language or ""))
+
+    with ThreadPoolExecutor(max_workers=max(1, min(SIDE_BY_SIDE, len(numbers)))) as pool:
+        answers = list(pool.map(ask, numbers))
     out = []
-    for number in numbers:
-        answer = _ask("product_ask_queue", project, number, by=by, language=str(language or ""))
+    for number, answer in zip(numbers, answers, strict=True):
         ok = bool(answer.get("ok"))
         out.append(Outcome(ref=number, queued=ok,
                            moved=ok and answer.get("outcome") != "already",
@@ -896,7 +915,7 @@ def put_in_queue(project, numbers, *, place: str, anchor: str, by: str,
         if previous:
             side = {"after": previous}
         elif place in (BEFORE, AFTER):
-            side = {place: anchor}
+            side = {place: anchor} if anchor else {}    # none: the first stays, the rest follow it
         else:
             starts = starting_order(project)
             if starts is None:
@@ -928,11 +947,16 @@ def _the_end(project, going: list[str]) -> tuple[str, str, bool]:
         return "", "", False
     column = [canonical_ref(r) for r in found.column]
     others = [r for r in column if r not in going]
-    if not others or column == [*others, *going]:
+    # THEY WERE QUEUED SIDE BY SIDE, so among themselves they stand as each one landed: they are
+    # there only when the column holds them in the order they were asked in
+    in_order = [r for r in column if r in going] == going
+    if in_order and column == [*others, *going]:
         return AFTER, "", True
+    if not others:
+        return AFTER, "", False
     waits = {canonical_ref(c.id): {canonical_ref(w) for w in waits_of(c)} for c in found.cards}
     free = [r for r in others if not waits.get(r, set()) & set(going)]
-    return (AFTER, free[-1], False) if free else (AFTER, "", True)
+    return AFTER, free[-1] if free else "", not free and in_order
 
 
 def starting_order(project) -> list[str] | None:
@@ -940,6 +964,24 @@ def starting_order(project) -> list[str] | None:
     not be read, which is never an empty one."""
     found = _queue(project)
     return None if found is None else [r for r, place in found if getattr(place, "position", None)]
+
+
+def places_told(project) -> dict[str, str]:
+    """The place of every queued card, as a role is told it: IN THE ORDER THEY START, the one
+    `queue_said` says — counted as the board is read, a person was told four times that a card was
+    first when it was second — and none for one that something holds. RAISES when unread: a caller
+    then says nothing of the queue, never that a card is out of it."""
+    found = _queue(project)
+    if found is None:
+        raise RuntimeError("the queue could not be read")
+    starts = [r for r, place in found if getattr(place, "position", None)]
+    # THE SIZE OF THE QUEUE BESIDE THE PLACE: "place 4 of 4" was told as a queue of four, with
+    # seven cards in it, three of them waiting for others
+    whole = str(len(starts)) if len(starts) == len(found) else (
+        f"the {len(starts)} that can start, in a queue of {len(found)}")
+    return {ref: f"place {starts.index(ref) + 1} of {whole}" if ref in starts else
+            _held_line(ref, place, "en", short=True) or "with no place yet"
+            for ref, place in found}
 
 
 def _read_queue(project):
@@ -992,11 +1034,14 @@ def queue_said(project, language, *, about=()) -> str:
     """THE QUEUE AS IT IS NOW, read back, WHOLE — every card that starts in the order it starts, for
     each card of `about` with no number what it waits for, and the others with none in one clause,
     each with what holds it. The board's own order is said too when it is not the order they start
-    in. `""` when it could not be read."""
+    in. `""` when it could not be read, and never for a queue with no card: told as unread, a
+    person was answered twice that it could not be seen."""
     found = _read_queue(project)
     if found is None:
         return ""
     read = _queue(project, found)
+    if not read:        # …with cards an act has just put there it is a read that is behind
+        return "" if about else say("queue.empty", language)
     numbered = [r for r, place in read if getattr(place, "position", None)]
     lines = [say("queue", language, order=listed(numbered))] if numbered else []
     waiting = []

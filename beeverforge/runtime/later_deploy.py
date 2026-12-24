@@ -237,10 +237,12 @@ def read_again(project, every: float = READ_AGAIN_EVERY) -> None:
         return
     try:
         from beeverforge import actions
+        from beeverforge.policy.vocabulary import OPERATOR
         from beeverforge.runtime.temporal.standing import from_a_thread
 
         out = from_a_thread(lambda: actions.perform("recheck_held", project=name, by=actions.Actor(
-            id="techlead", display="the Tech Lead", via="techlead", admin=True, scopes=None)))
+            id="techlead", display="the Tech Lead", via="techlead", admin=True,
+            roles=frozenset({OPERATOR}), scopes=None)))
     except Exception as exc:  # noqa: BLE001 — the answer goes on; said by name
         log.warning("BEEVERFORGE_RECHECK_HELD_FAILED %s (%s)", name, str(exc)[:160])
         return

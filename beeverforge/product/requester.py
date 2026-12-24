@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import logging
 
+from beeverforge.adapters.abilities import TRACKER
+
 log = logging.getLogger("beeverforge.product.requester")
 
 
@@ -44,7 +46,7 @@ def forge_identity_for(project, chat_id: str, tracker=None) -> str:
             if str(cid or "").strip().strip("<@>") == who and login.strip()]
     if hits:
         return hits[0] if len(hits) == 1 else ""
-    fn = getattr(tracker, "identity_of", None)
+    fn = TRACKER.ask(tracker, "identity_of")
     if not fn:
         return ""
     try:

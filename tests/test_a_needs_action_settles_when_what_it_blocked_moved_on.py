@@ -275,7 +275,12 @@ def _a_gate(project) -> str:
                                  group=sessions.NOW, language="en", title="Pricing")
 
 
-@pytest.mark.parametrize("verb, how", [("accept", "accepted"), ("drop", "dropped")])
+#: what each verb takes beside who asks
+TAKES = {"accept": {"force": True}, "drop": {}, "supersede": {"by": 13}}
+
+
+@pytest.mark.parametrize("verb, how", [("accept", "accepted"), ("drop", "dropped"),
+                                       ("supersede", "replaced")])
 def test_an_accept_or_drop_that_landed_settles_the_requirements_conversation(
         deployment, monkeypatch, verb, how):
     from beeverforge.product.authoring import WriteResult
@@ -283,14 +288,13 @@ def test_an_accept_or_drop_that_landed_settles_the_requirements_conversation(
     thread = _a_gate(deployment)
     module = _module_over(deployment, monkeypatch, written=WriteResult(ok=True, ref="r"))
 
-    result = getattr(module, verb)(12, actor=ADMIN, **({"force": True} if verb == "accept"
-                                                       else {}))
+    result = getattr(module, verb)(12, actor=ADMIN, **TAKES[verb])
 
     assert result.ok
     assert _session(deployment, thread).about.get("settled_where") == f"requirement-{how}"
 
 
-@pytest.mark.parametrize("verb", ["accept", "drop"])
+@pytest.mark.parametrize("verb", ["accept", "drop", "supersede"])
 def test_an_accept_or_drop_whose_write_failed_settles_nothing(deployment, monkeypatch, verb):
     from beeverforge.product.authoring import WriteResult
 
@@ -298,8 +302,7 @@ def test_an_accept_or_drop_whose_write_failed_settles_nothing(deployment, monkey
     module = _module_over(deployment, monkeypatch,
                           written=WriteResult(ok=False, detail="the repository did not answer"))
 
-    result = getattr(module, verb)(12, actor=ADMIN, **({"force": True} if verb == "accept"
-                                                       else {}))
+    result = getattr(module, verb)(12, actor=ADMIN, **TAKES[verb])
 
     assert not result.ok
     assert not _session(deployment, thread).about.get("settled_at")

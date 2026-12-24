@@ -236,10 +236,15 @@ def _written(project, span, reading: Remembered) -> int:
     by = _speaker_of(span.conversation)
     said = 0
     current = people.state(project)
+    alone = private and span.digest in people.confided_in(project)
 
     def write(scope, kind, text, *, topic="", **marks):
         nonlocal said
+        if alone and scope == people.PRODUCT_SCOPE:
+            return          # TOLD IN CONFIDENCE THERE: it teaches the role nothing for others
         clean = scrub(text, span.people)
+        if private and scope == people.PRODUCT_SCOPE and _copies(clean, span):
+            return          # others are handed this, so never in the words somebody said it in
         # THE TOPIC IS THE MODEL'S WORDS TOO (review of #1097): it was stored as written, and
         # "Ana's estimate" went from her private conversation into the row that never expires,
         # the index beside it and the lines held in confidence that other people's turns are
@@ -266,6 +271,22 @@ def _written(project, span, reading: Remembered) -> int:
         write(people.PRODUCT_SCOPE, "learned", seen.text, person=holder,
               by=by if private else "", label=seen.label, topic=seen.topic)
     return said
+
+
+def _copies(text: str, span) -> bool:
+    """Whether `text` repeats `confidence.RUN` words in a row of what was said in `span`."""
+    from beeverforge.product.confidence import RUN
+
+    def words(x: str) -> list[str]:
+        return re.findall(r"\w+", x.casefold())
+
+    mine = words(text)
+    runs = {tuple(mine[i:i + RUN]) for i in range(len(mine) - RUN + 1)}
+    for line in span.lines:
+        said = words(str(getattr(line, "text", "")))
+        if any(tuple(said[i:i + RUN]) in runs for i in range(len(said) - RUN + 1)):
+            return True
+    return False
 
 
 def _stamp() -> str:

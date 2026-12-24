@@ -152,6 +152,13 @@ class Forge:
     def pr_status(self, *, pr: str) -> str:
         return "open"
 
+    def auto_merge_armed(self, *, pr: str):
+        """Nothing is ever armed here (`forge.base.arming_of`); a forge that could not say would
+        hold every pass on its open pull request."""
+        from beeverforge.adapters.forge.base import Arming
+
+        return Arming(armed=False)
+
     def pr_body(self, *, pr: str, repo: str = "") -> str | None:
         return (self.opened or {}).get("body")
 

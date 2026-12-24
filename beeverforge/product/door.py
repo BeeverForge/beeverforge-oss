@@ -308,6 +308,7 @@ async def _admit(message: Message, *, project=None, client=None,
     that happened, which waits its turn."""
     from beeverforge.product.engine import reads_only
     from beeverforge.product.key import product_key
+    from beeverforge.roles import session
 
     if project is None:
         project = _registered(message.project)
@@ -329,7 +330,10 @@ async def _admit(message: Message, *, project=None, client=None,
 
         took_part = await asyncio.to_thread(transcript.took_part, project,
                                             conversation=message.conversation)
-    arrival = _arrival(message, project, fast=not event and reads_only(message.text),
+    # THE WORD LISTS ANSWER NOBODY WHERE THE ROLE IS A SESSION (ADR-0061): "how are we doing?" is a
+    # message like any other there, answered by the one who knows the conversation
+    fast = not event and not session.chosen(project) and reads_only(message.text)
+    arrival = _arrival(message, project, fast=fast,
                        agent_name=getattr(cfg, "agent_name", "") or "", took_part=took_part,
                        kind=kind if event else "", asked=asked)
     try:
@@ -406,6 +410,12 @@ def _asks_whether_the_role_took_part(message: Message) -> bool:
         and not is_direct(message)
 
 
+def _a_session(project) -> bool:
+    from beeverforge.roles import session
+
+    return session.chosen(project)
+
+
 def _arrival(message: Message, project, *, fast: bool, agent_name: str,
              took_part: bool = False, kind: str = "", asked: bool = False):
     from beeverforge.runtime.temporal.io import Arrival
@@ -415,7 +425,8 @@ def _arrival(message: Message, project, *, fast: bool, agent_name: str,
                    in_reply_to=message.in_reply_to, source=message.source,
                    fingerprint=message.fingerprint, via=message.via,
                    language=getattr(project, "language", "") or "", agent_name=agent_name,
-                   fast=fast, replies=[r.model_dump(mode="json") for r in message.replies],
+                   fast=fast, session=_a_session(project),
+                   replies=[r.model_dump(mode="json") for r in message.replies],
                    context=dict(message.context or {}), direct=is_direct(message),
                    attachments=[dict(a) for a in message.attachments],
                    mentions_role=bool(message.mentions_role), took_part=bool(took_part),
@@ -455,6 +466,8 @@ def _acknowledgement(project, arrival, stands: dict | None, *, language: str = "
     `language`, the message's (K6)."""
     from beeverforge.product import voice
 
+    if arrival.session:
+        return ""       # WHERE THE ROLE IS A SESSION THE PLATFORM SAYS NOTHING (record 0068)
     lang = language or getattr(project, "language", None)
     agent = arrival.agent_name
     if stands is None:
@@ -798,6 +811,28 @@ async def announce(project, *, id: str, conversation: str, text: str, room: str 
         log.warning("[%s] could not record what the role announced to %s", name, conversation,
                     exc_info=True)
     return ack
+
+
+def keep(project, *, id: str, conversation: str, text: str, room: str = "") -> bool:
+    """A STEP OF THE WORK, KEPT FOR THE CONVERSATION AND NOT SAID (#1292): recorded the way an
+    announcement is (the session reads it as "said here meanwhile" at its next turn) and put in line
+    nowhere, marked `transcript.STEP` so that no reader takes it for something that was said, and a
+    person who asked for three cards is told once, by the role, when it is theirs to
+    hear. Returns whether it was kept; never raises. Once per `id`, as the caller's own record of
+    what it told decides (`events._once`)."""
+    from beeverforge.memory import transcript
+
+    said = (text or "").strip()
+    if not said or not conversation or not id:
+        return False
+    try:
+        transcript.record(project, thread=conversation, role="agent", text=said, channel=room,
+                          message_id=id, kind=transcript.STEP)
+    except Exception:  # noqa: BLE001 — a step not kept is a step the next message does not know
+        log.exception("BEEVERFORGE_PRODUCT_STEP_UNKEPT [%s] could not keep a step for %s",
+                      getattr(project, "name", "?"), conversation)
+        return False
+    return True
 
 
 def announce_now(project, *, id: str, conversation: str, text: str, room: str = "",

@@ -84,6 +84,7 @@ def test_each_identity_provider_maps_its_groups_onto_the_roles():
     assert sessions.identify(credential="s-product").roles == ("requester",)
     assert sessions.identify(credential="s-plain").roles == ("admin",)
 
+    oidc.reset_cache()
     issuer = Issuer()
     mapped = provider(issuer, **{oidc.GROUPS_ENV:
                                  "eng-leads=operator,release-board=approver,BF-BA=product"})

@@ -275,6 +275,13 @@
       "ended": null
     },
     {
+      "key": "waiting_its_turn",
+      "station": null,
+      "now": "Answered — it goes on at the next place free in the lane",
+      "past_the_merge": false,
+      "ended": null
+    },
+    {
       "key": "sizing",
       "station": "spec_validation",
       "now": "Sizing the card — is it one small, testable change?",

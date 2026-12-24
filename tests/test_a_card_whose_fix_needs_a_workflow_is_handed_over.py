@@ -85,7 +85,9 @@ def _ticket(n: str) -> Ticket:
 
 def _run(repo: Path, tmp_path: Path, n: str, validate: dict, agent: _WorkflowAgent):
     tracker = spine.FakeTracker(_ticket(n), assignees=["someone"])
-    manifest = Manifest(validate=validate, repair_max_attempts=2)
+    # red for the card and green on its base: what is red there too is the main line's
+    manifest = Manifest(validate={n: spine.of_the_card(g) for n, g in validate.items()},
+                        repair_max_attempts=2)
     runner = spine._runner(repo, tracker, manifest, tmp_path, agent=agent)
     return runner, runner.run(f"#{n}"), tracker
 

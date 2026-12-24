@@ -112,9 +112,9 @@ JOB_MARKER_MAX_AGE = job_marker_max_age()
 TURN_MARKER_PREFIX = f"{JOB_MARKER}.turn-"
 
 #: How long a turn's marker holds when nothing removes it — a caller that composed a view and never
-#: released it. Twice `runtime.temporal.conversation.TURN_CEILING` (15 min, the longest a product
-#: turn runs on the worker), so no running turn loses its hold, and a forgotten one costs its
-#: source half an hour of a stale cache, not the day a job's marker lasts.
+#: released it. Twice `product.stop.TURN_SECONDS` (15 min, the longest a product turn runs; the
+#: engine's own limit on one is under this too), so no running turn loses its hold, and a forgotten
+#: one costs its source half an hour of a stale cache, not the day a job's marker lasts.
 TURN_MARKER_MAX_AGE = 30 * 60
 
 
