@@ -251,3 +251,28 @@ def test_every_write_route_is_named_with_the_row_whose_decision_it_takes():
         for found in re.findall(r"`([a-z_]+)`", row):
             if found in ("resume", "skip", "ask", "start", "product_say"):
                 assert found in actions.CATALOG, (method, path, found)
+
+
+def _audit_rows() -> list[dict]:
+    from beeverforge.observability.registry import deployment_metrics_sink
+
+    return [row["extra"] for row in deployment_metrics_sink().rows if row["kind"] == "audit"]
+
+
+def test_both_routes_leave_a_durable_record_for_what_they_allow_and_refuse(
+        deployment, monkeypatch):
+    client, project, tokens = deployment
+    monkeypatch.setattr("beeverforge.product.confirm.answer_staged",
+                        lambda project, **kw: ("done", "recorded"))
+
+    client.post("/api/messages/demo/answer", headers=_as(tokens["viewer"]),
+                json={"token": _stage(project), "answer": "approve"})
+    client.post("/api/messages/demo/answer", headers=_as(tokens["requester"]),
+                json={"token": _stage(project), "answer": "approve"})
+    _upload(client, tokens["viewer"], "no.txt", b"a")
+    _upload(client, tokens["requester"], "yes.txt", b"a")
+
+    assert [(row["action"], row["ok"]) for row in _audit_rows()] == [
+        ("product_note_fact", False), ("product_note_fact", True),
+        ("product_say", False), ("product_say", True)]
+    assert all(row["actor_id"] for row in _audit_rows())
