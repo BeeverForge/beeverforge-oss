@@ -9950,6 +9950,7 @@ def _do_coordinate(item: CoordinatorItem) -> dict:
     from beeverforge.adapters.sandbox.base import Workspace
     from beeverforge.adapters.sandbox.registry import judging_worktree
     from beeverforge.contracts import parse_advice
+    from beeverforge.product.model import WITHHELD_CREDENTIAL, scrub_credentials
 
     opts = "\n".join(
         f"- {o.get('key')}: {o.get('label')}"
@@ -9975,7 +9976,9 @@ def _do_coordinate(item: CoordinatorItem) -> dict:
             workspace=Workspace(path=tmp, branch="main", base_branch="main"),
             situation=situation,
         )
-        advice = parse_advice(_sizer_result_text(res))
+        advice = parse_advice(
+            _sizer_result_text(res),
+            withhold=lambda said: scrub_credentials(said, userinfo=WITHHELD_CREDENTIAL + "@"))
     except Exception as exc:  # noqa: BLE001 — the decision still parks; it just parks unexplained
         activity.logger.warning("could not read the coordinator's advice for %s (%s)",
                                 item.issue, str(exc)[:120])

@@ -18,6 +18,7 @@ Synthetic credentials are built at run time, never written whole, as the #885 gu
 from __future__ import annotations
 
 import html as html_lib
+import json
 import os
 import re
 from pathlib import Path
@@ -29,6 +30,7 @@ from beeverforge.contracts import AcceptanceCheck, Finding, Manifest, ReviewResu
 from beeverforge.orchestrator.machine import _REVIEW_HEADING
 from beeverforge.product import model
 from beeverforge.product.model import WITHHELD_CREDENTIAL
+from beeverforge.review.verdict import of_result
 
 repo = spine.repo
 
@@ -355,3 +357,31 @@ def test_a_credential_in_an_unfinished_reviews_summary_is_withheld_from_the_hold
 
     assert SUMMARY_TOKEN[:12] not in note, note
     assert WITHHELD_CREDENTIAL in note and note.startswith("the review did not complete"), note
+
+
+class _QuotesAcrossEveryCut:
+    """A reviewer whose tokens start a few characters before each place the job's workflow and the
+    verdict cut its words (300, 400 and 600), where a part of a token no longer reads as one (#447)."""
+
+    def review(self, *, sandbox, workspace, review_input) -> ReviewResult:
+        return ReviewResult(
+            decision="rejected", score=10,
+            summary=("s " * 300)[:590] + " " + SUMMARY_TOKEN,
+            findings=[Finding(severity="critical",
+                              description=("f " * 200)[:290] + " " + FINDING_TOKEN),
+                      Finding(severity="critical",
+                              description=("g " * 200)[:390] + " " + FINDING_TOKEN_2)],
+        )
+
+
+def test_the_result_the_workflow_reads_holds_no_part_of_a_quoted_credential(
+        repo: Path, tmp_path: Path):
+    tracker = spine.FakeTracker(spine._sizing_ticket_id("#3"))
+    manifest = Manifest(validate={"test": "true", "security": "true"}, review_mode="advisory")
+    result = spine._runner(repo, tracker, manifest, tmp_path, agent=spine.FakeAgent(),
+                           reviewer=_QuotesAcrossEveryCut()).run("#3")
+
+    # everything the workflow narrates, records and projects comes from these two
+    read = result.review.model_dump_json() + json.dumps(of_result(result))
+    for token in (SUMMARY_TOKEN, FINDING_TOKEN, FINDING_TOKEN_2):
+        assert token[:8] not in read, read
