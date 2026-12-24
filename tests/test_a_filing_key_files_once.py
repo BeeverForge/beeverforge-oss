@@ -622,12 +622,12 @@ def test_a_repeat_says_the_labels_that_were_not_written(world, clock, monkeypatc
 
     monkeypatch.setattr(world.tracker, "add_label", refuse)
     asked = {"title": "Export the monthly report", "key": "labels-lost-0001",
-             "labels": ["reports"], "yes": True}
+             "labels": ["Reports"], "yes": True}      # the board spells it `reports`
 
     first = _act("product_file_ticket", **asked)
     again = _act("product_file_ticket", **asked)
 
-    assert "Labels not written: reports." in first.message, first.message
+    assert "Labels not written: Reports." in first.message, first.message
     assert again.data["repeat"] is True and again.message == first.message, again.message
 
 

@@ -15,6 +15,7 @@ import json
 import stat
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -196,6 +197,24 @@ def test_the_same_archive_finds_the_same_submission(door):
         {first["reference"], other["reference"]})
 
 
+def test_a_producer_named_in_a_projects_roles_reaches_the_rows_that_name_no_project(door):
+    from beeverforge.registry import ProjectRegistry
+
+    registry = ProjectRegistry()
+    project = registry.get(NAME)
+    given = actions.Actor(id="studio@example.invalid", via="panel",
+                          scopes=frozenset({actions.PRODUCT}))
+    rows = [actions.CATALOG[f"product_handoff_{verb}"] for verb in ("discover", "check")]
+    assert not any(actions.admit(row, by=given).allowed for row in rows)
+
+    registry.remove(NAME)
+    registry.add(project.model_copy(update={"roles": {"producer": [given.id]}}))
+
+    assert all(actions.admit(row, by=given).allowed for row in rows)
+    elsewhere = replace(given, projects=frozenset({"another"}))
+    assert not any(actions.admit(row, by=elsewhere).allowed for row in rows)
+
+
 def test_only_so_many_submissions_wait_at_once_and_one_that_waits_is_still_found(
         door, monkeypatch):
     monkeypatch.setattr(handoff_door, "MAX_WAITING", 1)
@@ -204,6 +223,7 @@ def test_only_so_many_submissions_wait_at_once_and_one_that_waits_is_still_found
     refused = _submit(door, other)
 
     assert refused.status_code == 400 and "already wait for a person" in refused.json()["message"]
+    assert refused.json()["data"]["reference"] == "", "a reference the status read cannot find"
     assert _submit(door, _zip()).json()["data"]["reference"] == first
     assert [p.name for p in door.inbox.iterdir() if p.name.startswith("sub-")] == [first]
     shown = _import(door, first).json()["data"]

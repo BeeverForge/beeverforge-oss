@@ -700,9 +700,10 @@ async def test_a_card_walks_the_requesters_whole_loop_through_its_door(
     assert released.by == ASKER
     assert (delivered.event, delivered.after) == ("delivered", "delivered")
     assert _column(project, ref) == "done"
-    # ── delivered: announced in their conversation, once: the platform adds no question ──
+    # ── delivered: announced in their conversation, once, with its question ──
     loop = next(x for x in _owed(project) if x.subject == f"cartao-{ref}")
-    announced = followup.delivered_text(loop, agent_name=AGENT, language=LANG)
+    announced = (followup.delivered_text(loop, agent_name=AGENT, language=LANG)
+                 + followup.acceptance_question(loop, agent_name=AGENT, language=LANG))
     assert _new(told, said) == [(THEIRS, announced)]
     assert sum(1 for t in told if t["text"] == announced) == 1
 

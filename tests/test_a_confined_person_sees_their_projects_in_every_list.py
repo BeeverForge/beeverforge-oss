@@ -230,8 +230,12 @@ def test_every_list_read_model_declares_confined_to_and_the_openapi_describes_it
         (Path(__file__).resolve().parents[1] / "docs/reference/openapi.json").read_text()
     )["components"]["schemas"]
     for name in ("ProjectsRead", "ProductProjectsRead", "JournalJobs", "InboxRead",
-                 "DecisionsRead", "CoordinatorMessagesRead", "EngineJobsRead"):
-        assert "confined_to" in described[name]["properties"], name
+                 "DecisionsRead", "CoordinatorMessagesRead", "AuditRead"):
+        whole, confined = described[name]["anyOf"]     # what an unconfined caller is answered first
+        assert whole["type"] == "array" and whole["items"], name
+        assert confined["required"] == ["items", "confined_to"], name
+        assert confined["properties"]["items"]["items"] == whole["items"], name
+    assert "confined_to" in described["EngineJobsRead"]["properties"]
 
 
 @pytest.mark.parametrize("at", (

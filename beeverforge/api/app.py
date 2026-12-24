@@ -1492,11 +1492,6 @@ def _reads(model: type[BaseModel]) -> dict:
 API_V1 = "/api/v1"
 
 
-#: how the description names the refusal of a whole-deployment read (#1175)
-_CONFINED_403 = {403: "`confined`: the credential is confined to some projects, and this read "
-                      "covers the whole deployment"}
-
-
 def _read(path: str, model: type[BaseModel], *, refusals: dict[int, str] | None = None):
     """Serve a typed read at `/api/v1/…` and at `path`, its unversioned alias, marked deprecated in
     the API's description. ONE HANDLER, ONE MODEL, both addresses: the default front end calls the
@@ -2049,7 +2044,7 @@ def _forget_removed_boxes(present: set[str]) -> None:
             del _box_memo[name]
 
 
-@_read("/api/floor", read_models.FloorRead, refusals=_CONFINED_403)
+@_read("/api/floor", read_models.FloorRead)
 @_read("/api/floor/{project}", read_models.FloorRead)
 async def floor_state(project: str = "", request: Request = None) -> dict:
     """Is the factory working? — the platform's answer, for anybody who asks (#144).

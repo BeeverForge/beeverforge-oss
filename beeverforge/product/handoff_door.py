@@ -291,8 +291,9 @@ def submit(project, archive: Path) -> dict:
     record = {"project": project.name, "reference": ref, "import_id": "", "digest": "",
               "submitted_at": datetime.now(UTC).isoformat(timespec="seconds")}
     if _waiting(box) >= MAX_WAITING:
-        # not kept: the same archive is taken once a person has imported one of those that wait
-        return {**record, "state": REFUSED,
+        # not kept: the same archive is taken once a person has imported one of those that wait —
+        # so no reference is given, which the status read would not find
+        return {**record, "reference": "", "state": REFUSED,
                 "sentence": f"{MAX_WAITING} submissions already wait for a person in this "
                             f"product; send it again once one of them has been imported"}
     (box / _STAGING).mkdir(parents=True, exist_ok=True)
