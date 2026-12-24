@@ -2404,7 +2404,7 @@ class GitHubForge(ForgeAdapter):
                 "created_at": r.get("createdAt")}
 
     def create_repository(self, *, name: str, private: bool = True,
-                          description: str = "") -> tuple[str, bool]:
+                          description: str = "", template: str = "") -> tuple[str, bool]:
         """See `RepositoryCreatingForge`. `(owner/name, created)`.
 
         THE OWNER COMES FROM THE PROJECT'S OWN REPO, never from a parameter. A caller that could
@@ -2427,6 +2427,9 @@ class GitHubForge(ForgeAdapter):
         bare = name.strip().strip("/").split("/")[-1]
         if not bare:
             raise ValueError(f"cannot create a repository called {name!r}")
+        template = (template or "").strip().strip("/")
+        if template.startswith("-") or (template and "/" not in template):
+            raise ValueError(f"a template repository is named `owner/name`, not {template!r}")
         full = f"{owner}/{bare}"
 
         seen = self._gh_read(["repo", "view", full, "--json", "name"], f"look up {full}")
@@ -2435,7 +2438,8 @@ class GitHubForge(ForgeAdapter):
 
         made = self._gh(["repo", "create", full,
                          "--private" if private else "--public",
-                         *(["--description", description] if description else [])])
+                         *(["--description", description] if description else []),
+                         *(["--template", template] if template else [])])
         if made.returncode != 0:
             err = (made.stderr or made.stdout or "").strip()
             if "not accessible by integration" not in err.lower():
@@ -2449,10 +2453,19 @@ class GitHubForge(ForgeAdapter):
             self._raise_if_limited(kind)
             owner_type = (kind.stdout or "").strip() if kind.returncode == 0 else ""
             if owner_type == "Organization":
-                rest = self._gh(["api", "--method", "POST", f"orgs/{owner}/repos",
-                                 "-f", f"name={bare}",
-                                 "-F", f"private={'true' if private else 'false'}",
-                                 *(["-f", f"description={description}"] if description else [])])
+                if template:
+                    rest = self._gh(["api", "--method", "POST",
+                                     f"repos/{template}/generate",
+                                     "-f", f"owner={owner}", "-f", f"name={bare}",
+                                     "-F", f"private={'true' if private else 'false'}",
+                                     *(["-f", f"description={description}"] if description
+                                       else [])])
+                else:
+                    rest = self._gh(["api", "--method", "POST", f"orgs/{owner}/repos",
+                                     "-f", f"name={bare}",
+                                     "-F", f"private={'true' if private else 'false'}",
+                                     *(["-f", f"description={description}"] if description
+                                       else [])])
                 if rest.returncode != 0:
                     self._raise_if_limited(rest)
                     raise RuntimeError(

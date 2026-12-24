@@ -216,6 +216,24 @@ def test_the_product_owner_reads_only_what_matches_the_code_mounted_for_it(bed):
             / "placing-an-order.md").is_file()
 
 
+def test_a_session_reads_only_what_matches_the_code_copied_for_it(bed):
+    from beeverforge.roles.running import lay_the_ground
+
+    _move_billing(bed)
+    module = bed.module(agent=_Recording())
+    _sandbox, ground, said = lay_the_ground(module, module.project, "c-1")
+    repos = ground / "docs" / ".okf" / "repos"
+
+    assert not (repos / "quayside-billing" / "concepts" / "workflow"
+                / "invoicing-a-placed-order.md").exists()
+    assert "invoicing-a-placed-order.md" not in (
+        repos / "quayside-billing" / OKF_INDEX_FILE).read_text()
+    assert ("1 of 1 descriptions of quayside-billing do not match its code and were left out: "
+            "read the code for these areas: `billing/`") in said
+    assert (repos / "quayside-orders" / "concepts" / "workflow"
+            / "placing-an-order.md").is_file()
+
+
 def test_a_flow_that_no_longer_matches_is_out_of_the_view_its_index_and_flows_yaml(bed):
     from beeverforge.knowledge.flows import read_flows
 

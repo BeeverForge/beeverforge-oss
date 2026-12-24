@@ -907,10 +907,12 @@ _EACH_TRY_KEEPS_ITS_CAUSE = "each-refresh-try-keeps-its-cause"
 def _a_tries_end(exc: BaseException) -> tuple[str, str | None]:
     """`(its cause in words, None)` for a try that failed for a reason of its own — or `("", the
     step it was on)` for one INTERRUPTED: its worker stopped answering (its heartbeat stopped, as
-    when the worker is restarted), which is no cause of the refresh's."""
+    when the worker is killed) or was told to stop under it, which is no cause of the refresh's."""
     cause = exc.__cause__
     if isinstance(cause, TimedOut) and cause.type == TimeoutType.HEARTBEAT:
         return "", next((str(d) for d in (cause.last_heartbeat_details or ()) if d), "")
+    if isinstance(cause, ApplicationError) and cause.type == _WORKER_SHUTDOWN:
+        return "", ""   # the engine carries no step with this one
     return _why_the_refresh_failed(exc), None
 
 
@@ -4986,6 +4988,23 @@ class JobWorkflow:
         return {"hears_adjust": True, "pr_url": result.pr_url,
                 **self._what_the_gate_says_of_passes(params)}
 
+    def _hears_adjust_at_a_stop(self, params: JobParams, parked: RunResult,
+                                open_at: RunResult | None) -> Mapping[str, object]:
+        """What any other stop with its pull request open publishes: that words given here go to
+        the builder, one pass on that pull request. `open_at` is the result the watch goes back to
+        with them; None, or of another pull request, and there is nothing to hand them to. Before
+        this the only answer was `resume`, which ran again what had failed with nothing changed.
+
+        PATCHED, at the park, for `_hears_adjust`'s reason, and asked only where the watch can
+        read the answer (`the-gate-is-heard-on-every-path`)."""
+        if not (open_at is not None and parked.pr_url and open_at.pr_url == parked.pr_url
+                and not parked.documents_unfiled
+                and workflow.patched("a-stop-on-an-open-pull-request-hears-adjust")
+                and workflow.patched("the-gate-is-heard-on-every-path")):
+            return _HEARS_NOTHING
+        return {"hears_adjust": True, "pr_url": parked.pr_url,
+                **self._what_the_gate_says_of_passes(params)}
+
     def _hears_merge(self, parked: RunResult) -> Mapping[str, object]:
         """What the park on a pull request whose last gates were red publishes (#574), or empty:
         that it hears `merge`, and the gates. IT IS AN OVERRIDE THERE, and the seam
@@ -5831,6 +5850,11 @@ class JobWorkflow:
                                 params, result,
                                 "merge.waits.approved" if self._merged_by else "merge.waits",
                                 who=self._merged_by)]
+                    # A PERSON WHOSE MERGE IT IS READS WHAT HOLDS IT, as the card and the Tech Lead
+                    # do: the note named a failing advisory check and nothing else
+                    if not auto and (held := holds.said(
+                            (self.verdict() or {}).get("held_by"), params.language)):
+                        said.append(held)
                     if expired := await self._an_expired_build_is_run_again(
                             params, result, pr_url, asked):
                         said.append(expired)
@@ -8726,7 +8750,13 @@ class JobWorkflow:
                 author = ""
                 # …AND THE TECH LEAD'S SESSION BEFORE ANYBODY, where the project has one: what
                 # follows, up to the wait, is what a person is told, and is for a person alone
-                came = await self._the_lead_hears_first(parked)
+                # WHAT THE WATCH GOES BACK TO when words for the builder are given at this stop
+                open_at = (parked.finished.result.model_copy(update={
+                    "state": JobState.PR_OPEN, "pr_url": parked.pr_url, "auto_merge": False})
+                    if parked.finished is not None else
+                    self._refused_merge if parked.merge_refused else watched)
+                its_words = self._hears_adjust_at_a_stop(params, parked, open_at)
+                came = await self._the_lead_hears_first(parked, its_words)
                 #
                 # A PARK THE BOX REACHED WAS APPLIED BY THE WORKER ALREADY (#414): its id goes with
                 # the reconcile, which the door answers from the card's record. Only the input
@@ -8874,7 +8904,7 @@ class JobWorkflow:
                             timedelta(days=params.impediment_deadline_days))
                 self._stopped = parked
                 act, choice, by_a_person = came or await self._wait_at_the_park(
-                    parked, deadline, "skip", self._hears_merge(parked),
+                    parked, deadline, "skip", {**self._hears_merge(parked), **its_words},
                     acting=self._it_passed_to_the_operators() if self._given_up else
                     {"who": "person", "doing": "tried", "since": workflow.now().isoformat(),
                      "next_at": "", "until": "", "tries": 1} if ran_again else None)
@@ -8898,6 +8928,19 @@ class JobWorkflow:
                     resume_into_merge = parked.finished.result.model_copy(update={
                         "state": JobState.PR_OPEN, "pr_url": parked.pr_url, "auto_merge": False})
                     finished, result = None, None
+                    continue
+                if act == "adjust":
+                    # THE STORED WORDS ARE THE WATCH'S TO ACT ON: the same pass as at the gate,
+                    # on the same budget, its seal checked there. A place in the lane first
+                    came = await self._takes_its_place(params)
+                    if came == "skip":
+                        return await self._skip(
+                            params, parked, parked.note or "set aside while it waited for a place "
+                            "in the lane", by_a_person=True)
+                    if came == "over":
+                        return await self._ends_unanswered(parked)
+                    resume_into_merge, result = open_at, None
+                    self._refused_merge = None
                     continue
                 if act == "resume" and parked.documents_unfiled and self._unfiled is not None:
                     # THE PARK WAS THE FILING (T7): the resume files the documents again

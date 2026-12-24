@@ -291,6 +291,10 @@ class PreflightVerdict(BaseModel):
     #: sentence). `waits`: the Tech Lead decided the card waits for a card not delivered yet, and
     #: it stays in its queue; `undecided`: what it waits for could not be decided yet (#1025).
     verdict: str = "fit"
+    #: The sizer's size bucket (`xs`, `s`, `m`, `l`) and expected range of agent turns (`low`,
+    #: `high`), when it stated them validly; None when absent or refused (never defaulted).
+    size: str | None = None
+    expected_turns: dict[str, int] | None = None
     estimated_files: int | None = None
     reasons: str = ""
     children: list[dict] = []  # [{title, objective, criteria:[...]}] — only for split

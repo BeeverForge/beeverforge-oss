@@ -78,6 +78,8 @@ class Parked:
     #: the option keys of a park that asks a question — answered with one of them, never with a
     #: bare resume (`view.act_job`'s refusal), so the product page does not offer one
     asks: tuple[str, ...] = ()
+    #: the park takes words for the builder: one pass on its open pull request (`adjust`)
+    hears_adjust: bool = False
 
 
 def _line(text: str) -> str:
@@ -149,7 +151,7 @@ def parked_of(rows: Iterable[dict], project: str,
         out[ref] = Parked(ref=ref, title=str(row.get("title") or ""),
                           recommendation=_recommended(thread_of(ref)) if thread_of else "",
                           since=str(action.get("parked_at") or row.get("start_time") or ""),
-                          asks=_asks(action))
+                          asks=_asks(action), hears_adjust=action.get("hears_adjust") is True)
     return out
 
 

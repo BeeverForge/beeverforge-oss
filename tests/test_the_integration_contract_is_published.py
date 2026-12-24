@@ -42,6 +42,11 @@ def _contract() -> dict:
     return json.loads(CONTRACT.read_text(encoding="utf-8"))
 
 
+def _as_rendered(document: dict) -> str:
+    """`document` in the bytes the generator writes, so only what was changed in it differs."""
+    return json.dumps(document, separators=(",", ":"), ensure_ascii=False) + "\n"
+
+
 def test_has_action_without_a_file_answers_from_the_installed_code_outside_a_checkout(
         tmp_path, monkeypatch, capsys):
     from beeverforge.api.contract import main
@@ -107,7 +112,7 @@ def test_the_check_refuses_a_changed_action_parameter_and_names_the_command(tmp_
     name = sorted(document["actions"])[0]
     document["actions"][name]["optional"] = [
         *document["actions"][name]["optional"], "a-parameter-no-action-takes"]
-    tampered.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    tampered.write_text(_as_rendered(document), encoding="utf-8")
 
     from beeverforge.api.contract import main
 
@@ -352,7 +357,7 @@ def test_the_release_workflow_test_runs_the_check_on_a_changed_parameter(tmp_pat
     document = json.loads(render())
     name = sorted(document["actions"])[0]
     document["actions"][name]["required"] = [*document["actions"][name]["required"], "changed"]
-    changed.write_text(json.dumps(document), encoding="utf-8")
+    changed.write_text(_as_rendered(document), encoding="utf-8")
 
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     step = next(s for s in workflow["jobs"]["contract"]["steps"]

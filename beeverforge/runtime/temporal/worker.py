@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import signal
+from datetime import timedelta
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -428,7 +430,38 @@ def start_channel_listeners(projects) -> list:
     return held
 
 
-async def run_together(workers) -> None:
+#: How long a worker told to stop waits for what it is running before it cancels it. Short work (an
+#: answer, a merge, a write on a card) ends inside it. A build does not: it is cancelled as a
+#: shutdown, which ends its agent and lets its job go on from that step on the next worker.
+#: Whatever stops the process must wait longer than this and the minute a cancelled pass takes to
+#: end (`stop_grace_period` in the compose file).
+DRAIN_SECONDS = 60
+
+
+async def serve(workers) -> None:
+    """Run the workers until one ends, or until SIGTERM — and then stop taking work and wait for
+    what runs (`DRAIN_SECONDS`). Without this the signal killed the process where it stood: every
+    activity was found only by its heartbeat stopping, or by its ceiling."""
+    asked = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def stop() -> None:
+        log.info("asked to stop: taking no new work, and waiting up to %ss for what is running",
+                 DRAIN_SECONDS)
+        asked.set()
+
+    try:
+        loop.add_signal_handler(signal.SIGTERM, stop)
+    except (NotImplementedError, RuntimeError):     # no signal handlers on this platform
+        await run_together(workers)
+        return
+    try:
+        await run_together(workers, asked)
+    finally:
+        loop.remove_signal_handler(signal.SIGTERM)
+
+
+async def run_together(workers, asked_to_stop: asyncio.Event | None = None) -> None:
     """Run every worker until ONE of them ends, then end the rest — and raise what it raised.
 
     One worker's `run` ending, by returning or by raising, always ended this process; with a
@@ -438,9 +471,17 @@ async def run_together(workers) -> None:
     others (a Temporal worker's `run` shuts it down when cancelled), wait for them to finish, and
     hand back the first one's outcome. Cancelled from outside, every worker is cancelled too."""
     tasks = [asyncio.ensure_future(worker.run()) for worker in workers]
+    asked = asyncio.ensure_future(asked_to_stop.wait()) if asked_to_stop else None
     try:
-        done, _pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        done, _pending = await asyncio.wait([*tasks, *([asked] if asked else [])],
+                                            return_when=asyncio.FIRST_COMPLETED)
+        if asked in done:
+            # ALL OF THEM, AND WAITED FOR: the first to finish draining must not cancel the other's
+            await asyncio.gather(*(worker.shutdown() for worker in workers))
+            done = set(tasks)
     finally:
+        if asked:
+            asked.cancel()
         for task in tasks:
             task.cancel()
         # what the others raise on their way down is not the cause; the first one's is
@@ -473,6 +514,15 @@ async def main() -> None:
     # …and an OpenFactory 0.7 `.env`'s names, read under the new ones (#264). `born` carried
     # the container's own environment before the log was set up; this carries the file's.
     former_names.warn(former_names.carry_over())
+    # A REFUSED GATE OVERLAY STOPS THE WORKER BEFORE ANY WORK (ADR-0058 D1). The CLI callback
+    # refuses `beeverforge worker`, but compose and `beeverforge up` start this module directly,
+    # so the same refusal must stop that door too instead of running without the deployment's floor.
+    from beeverforge.observability import logs
+    from beeverforge.policy import gate_overlay
+
+    overlay = gate_overlay.doctor_state()
+    if overlay.status == "refused":
+        raise logs.exiting(log, f"the worker cannot start: {overlay.message}")
     # A PREFIX NO JOB BRANCH CAN HAVE (#742) is said at boot and stops no boot: the jobs already
     # running carry theirs, and each door that starts one refuses with this same sentence
     try:
@@ -638,12 +688,13 @@ async def main() -> None:
         # activities barely overlap by construction. 8 lets the read-only checks (check_*,
         # notify_*, scan_*) interleave with a running job — the panel and Slack stay real-time.
         max_concurrent_activities=8,
+        graceful_shutdown_timeout=timedelta(seconds=DRAIN_SECONDS),
     ) for queue in queues]
     # Printed for a person, as it always was — or, with JSON log lines, logged, so stdout carries
     # JSON too: a container's log is stdout and stderr together (review of #818).
     logs.announce(log, f"beeverforge worker up · {address()} · ns={namespace()} · "
                        f"queue={TASK_QUEUE}{_former_queue_said(queues)}")
-    await run_together(workers)
+    await serve(workers)
 
 
 async def born() -> None:

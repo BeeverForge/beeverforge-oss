@@ -188,7 +188,8 @@ def project(tmp_path, monkeypatch):
     made.module = SimpleNamespace(
         project=made, _techlead_harness=lambda: agent, _docs_at="docs", _missing_sources={},
         context=lambda: SimpleNamespace(available=True, docs_path=str(tmp_path / "cache" / "docs")),
-        _workspace=lambda: (sandbox, SimpleNamespace(path=view)), release=lambda: None)
+        _workspace=lambda: (sandbox, SimpleNamespace(path=view)), sight=lambda: None,
+        release=lambda: None)
     monkeypatch.setattr(places, "shelf", lambda project: tmp_path / "shelf")
     monkeypatch.setattr("beeverforge.product.role.meter", lambda *a, **k: None)
 

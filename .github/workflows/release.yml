@@ -419,11 +419,6 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-      - run: make install
 
       # THE TRACKED FILES ARE THE RELEASE ASSETS, VERBATIM. Not generated, not rewritten with the
       # version substituted in — `docker-compose.yml` reads `${BEEVERFORGE_VERSION:-main}` and the

@@ -479,7 +479,7 @@ def _filed(project) -> str:
     ref = tracker.create_ticket(title=TITLE, requester=ASKER, body=ticket_body(
         described="an export button on the list", reported_by=ASKER, source="chat"))
     module = _module(project)
-    placed, _ = module._filed_through_the_door(
+    placed, _, _ = module._filed_through_the_door(
         ref, by=ASKER, tracker=tracker, board=board,
         owed=module._track_ticket(ref, title=TITLE, conversation=THEIRS, requester=ASKER))
     assert placed, "the card was not placed where it is filed"

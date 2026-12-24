@@ -1725,6 +1725,9 @@ class NewProject(BaseModel):
     repo: str | None = None
     board_owner: str | None = None
     board_number: str | None = None
+    #: `axis.key=value` options for the axes at registration (#213): the same keys the option
+    #: verbs take, so a first registration is one request.
+    options: list[str] | None = None
 
 
 # NO `_AUTH` HERE, AND THAT IS MEASURED. Every read on this panel is gated by `_panel_gate`, which
@@ -1735,6 +1738,24 @@ class NewProject(BaseModel):
 # the form's reading silently blank. The mutation that removed `_AUTH` survived every test here —
 # the middleware answers first — which is how the extra dependency turned out to be decoration
 # that only cost something.
+@app.get("/api/v1/card/{project}/{issue}/requester",
+         **_reads(read_models.RequesterRecordRead),
+         responses={404: {"model": read_models.Refusal,
+                          "description": "No project of that name is registered."},
+                    503: {"model": read_models.Refusal,
+                          "description": "The requester record could not be read."}})
+async def card_requester_read(project: str, issue: str, request: Request) -> dict:
+    """Who asked for one card, from the record the core kept when it opened it — never from the
+    card's text, which anybody who can edit the card can change. A card with no record answers
+    `recorded: false` with the three fields null: it was opened by hand, or before the record
+    existed."""
+    _project_or_404(project)
+    outcome = await actions.perform("card_requester", by=_actor(request), project=project,
+                                    issue=issue)
+    _raise_unless_ok(outcome)
+    return dict(outcome.data)
+
+
 @_read("/api/address", read_models.AddressRead)
 def read_address(repo_path: str = "", repo: str = "", provider: str = "") -> dict:
     """What the door below would write for this address — the READING the panel's form asks for.
@@ -1853,7 +1874,7 @@ async def add_project(body: NewProject, request: Request) -> dict:
     outcome = await actions.perform(
         "project_add", by=_actor(request), project=body.name, repo_path=body.repo_path,
         provider=body.provider or "", repo=body.repo or "", board_owner=body.board_owner or "",
-        board_number=body.board_number or "")
+        board_number=body.board_number or "", options=list(body.options or []))
     _forget_box(body.name)
     if not outcome.ok:
         raise HTTPException(status_code=422 if outcome.code == actions.INVALID
@@ -2435,7 +2456,7 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
     """
     from beeverforge.adapters.board import build_board
     from beeverforge.adapters.board.base import Watchable, column_view
-    from beeverforge.adapters.tracker.parse import requester_fields
+    from beeverforge.adapters.tracker.parse import requester_fields, requirement_field
     from beeverforge.adapters.tracker.registry import build_tracker
     from beeverforge.areas import area_fields
     from beeverforge.credentials import deployment_tracker_token, tracker_token_for
@@ -2475,7 +2496,7 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
         # depends on the requester read every card again, one at a time, to learn it.
         cards = [{"ref": s.ref, "column": placed.get(s.ref, ""), "title": s.title,
                   "labels": list(s.labels or []), "updated_at": s.updated_at or "",
-                  **requester_fields(s.body)}
+                  **requester_fields(s.body), **requirement_field(s.body)}
                  for s in summaries]
         # AND THE AREAS IT IS EXPECTED TO TOUCH (#1162), from the same body: no read of its own
         for card_, s in zip(cards, summaries, strict=True):

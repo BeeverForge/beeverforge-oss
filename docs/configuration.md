@@ -284,6 +284,18 @@ export TF_VAR_prod_approvers="alice,bob"   # comma-separated logins → BEEVERFO
 ```
 Locally: `beeverforge approver add <login>` (password prompt; salted-KDF stored).
 
+**Four eyes on production** is `BEEVERFORGE_PROD_FOUR_EYES=on` (off by default, so an upgrade
+behaves as before). When on, `approve_prod` and `promote` refuse an approval by the card's
+requester, naming them, with `data.reason: four_eyes`; a card with no recorded requester the
+platform can compare — opened by hand, before the requester record
+existed, from the command line, or by a chat user the platform could not name — is refused with
+`data.reason: requester_unknown` and says so instead of guessing. The requester compared is the
+identity the core recorded when it opened the card, never the card's editable text and never a
+display name or an e-mail spelling. A split card's parts keep their parent's requester. A card with
+no record cannot be approved by anybody while four eyes is on: whoever operates the deployment sets
+it off to release it. See the setting's row in
+[the configuration reference](reference/configuration.md#the-environment).
+
 ---
 
 ## 5. Projects
@@ -547,6 +559,16 @@ committed as a link out of the repository fails there too. Where no checkout can
 the line reads the manifest's text and says so, and a link is then left to the job (#350). An
 organisation's central standards belong in `BEEVERFORGE_GUIDELINES_DIR`, the operator's setting
 (see `docs/reference/configuration.md`), not in a path the manifest points out to.
+
+**The quality floor has an operator-owned layer too.** `BEEVERFORGE_GATE_OVERLAY`
+names a read-only directory containing `gates.yaml` (kind `dir`), or a digest-pinned `.tar.gz`
+(kind `bundle`, `BEEVERFORGE_GATE_OVERLAY_KIND`). Its `validate:` gates are filed under
+`deployment.<role>` and its `protected_paths:` are added to the shipped floor; a shipped advisory
+gate such as `security` may be promoted to blocking with `advisory: false`, and nothing may
+replace, weaken or drop a shipped gate or path. The setting is read from the deployment's
+environment only. Unset, every installation behaves exactly as before; refused, the refusal is
+logged with a `BEEVERFORGE_GATE_OVERLAY_*` code, `beeverforge doctor` reports it on the
+`gate_overlay` line, and workers, the panel and the CLI do not start.
 
 **A job reads the rules from the commit it started from** (#5): the decision records, the
 guidelines, the files a profile names and the size rule, for every pass and for the review. A
@@ -1587,8 +1609,11 @@ also brings the product's search index up to its boards; it needs the durable en
 without waiting for the pass, and runs one pass per product at a time. How the last pass went —
 the schedule's or an asked one — is kept beside the records, in `knowledge-refresh.json`, and
 `product_status` answers it as `knowledge`. The PDF reader is the `ingest` extra (`pip install -e '.[ingest]'` from a checkout; the
-worker image carries it); OCR needs `tesseract` and `pdftoppm` on the worker, and without them a scanned PDF is
-listed as "OCR not available".
+worker image carries it); OCR needs `tesseract` and `pdftoppm` on the worker. The published worker
+image carries them, and so does a build from source unless `OCR=false` is set in `.env.compose` or
+`--build-arg OCR=false` is passed; without them a scanned PDF is listed as "OCR not available"
+while text PDFs are still read. [operations.md](operations.md#what-each-image-contains) lists
+what each image carries and how to get OCR.
 
 | variable | default | what it sets |
 |---|---|---|

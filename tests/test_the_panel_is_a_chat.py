@@ -524,7 +524,8 @@ def test_the_roles_presence_is_published_and_names_nobody(chat):
             bruno_saw = until(bruno, lambda f: f["kind"] == "presence" and f["ahead"] == 1)
             assert bruno_saw[-1]["state"] == "thinking"
             presences = [f for f in bruno_saw if f["kind"] == "presence"]
-            assert all(set(p) == {"kind", "state", "ahead"} for p in presences), presences
+            assert all(set(p) == {"kind", "state", "ahead", "conversation"} and p["conversation"] == "books"
+                           for p in presences), presences
             assert not any("ana" in json.dumps(p) for p in presences), "a presence named a person"
         finally:
             chat.engine.hold.set()
