@@ -228,6 +228,20 @@ def test_the_read_and_perform_agree_on_every_per_card_row_for_own_other_and_vouc
                 assert rows[name].get("per_card") is True
 
 
+@pytest.mark.parametrize("still_a_requester", [True, False])
+def test_the_read_and_perform_agree_on_a_release_by_the_cards_requester(board, monkeypatch,
+                                                                      still_a_requester):
+    """`release_by_requester` asks the requester role of them too, as the row does."""
+    client, project, tokens, own, _other = board
+    changed = project.model_copy(update={"release_by_requester": True, "roles": {
+        **project.roles, "requester": [ASKER] if still_a_requester else [OTHER]}})
+    monkeypatch.setattr(ProjectRegistry, "get", lambda self, name: changed)
+
+    rows = _may(client, tokens[ASKER], card=own).json()["actions"]
+
+    assert rows["product_release"]["allowed"] is still_a_requester, rows["product_release"]
+
+
 def test_a_parameter_dependent_row_answers_for_its_conversation_and_says_per_param(
         board, monkeypatch):
     client, project, tokens, own, _other = board
