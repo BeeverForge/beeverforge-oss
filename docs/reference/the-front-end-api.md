@@ -22,6 +22,12 @@ section 4, and calls nothing section 3 does not list. A read or a word it needs 
 not publish is added here first, for any front end to read (ADR-0059 D5). Its README and its
 `contract/README.md` say how it is built and how it moves to a newer core.
 
+What the routes **answer** is checked by the client contract suite, which ships in the package:
+`beeverforge conformance-client <address>` holds a client's manifest (the routes, fields and event
+kinds it uses) against a running API, and reads the event stream. The core's own tests hold the
+default front end to it. [The client contract suite](the-client-contract-suite.md) is the guide for
+a screen of one's own.
+
 ## 1. Credentials
 
 **One credential, three ways to present it**, read in this order by every route and every stream:
