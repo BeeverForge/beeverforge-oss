@@ -48,7 +48,9 @@ log = logging.getLogger("beeverforge.metrics")
 #: than to convert one — a cost rendered as 0.00 is the failure this prevents.
 _NUMERIC = ("cost_usd", "total_cost_usd", "wall_s", "num_turns", "input_tokens",
             "output_tokens", "cache_read_tokens", "cache_creation_tokens", "prompt_chars",
-            "tool_calls", "repeated_calls", "refused_calls", "turns_to_first_edit")
+            "tool_calls", "repeated_calls", "refused_calls", "turns_to_first_edit",
+            "repair_passes", "review_rounds", "recoveries", "turns_total",
+            "effort_budget_turns", "lanes", "queue_position")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS metrics (
