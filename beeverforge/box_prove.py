@@ -676,7 +676,8 @@ def _missing_binary(out: str) -> str:
 
 def _head_of(cmd: str) -> str:
     """The program a gate starts, past the variables it sets for it."""
-    bare = re.sub(r"^(?:export [^\n]*\n|[A-Za-z_]\w*=(?:'[^']*'|[^\s'])*\s+)+", "", cmd)
+    value = r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|[^\s'"])*"""
+    bare = re.sub(rf"^(?:export [^\n]*\n|[A-Za-z_]\w*={value}\s+)+", "", cmd)
     return (bare.split() or ["?"])[0]
 
 

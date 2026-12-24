@@ -625,7 +625,7 @@ def _cmds_from_script(
                         where = _line_of(script, joined[unread][0])
                         shown = dict(joined)[joined[unread][0]].strip()
                         if script_lines.SECRET_NAME.search(shown):
-                            shown = shown.split("=")[0] + "=…"
+                            shown = script_lines.without_its_value(shown)
                         why = f"line {where} is `{shown[:120]}`"
                     blocked = (
                         f"`{path}:{line_no}` runs `{full}`, which reads `{name}`, a variable its "
@@ -2282,6 +2282,8 @@ def _setup_proposal(
     # one its script's lines cannot be followed to is asked about where it would have run
     installs = sorted([c for c in commands if c.role == "setup" and not c.blocked],
                       key=lambda c: c.sort_key())
+    unwritten_anywhere = list(dict.fromkeys(
+        c.blocked for c in commands if c.role == "setup" and c.blocked))
     if test_cmd is not None:
         same_job = [c for c in commands if c.role == "setup" and c.job_key == test_cmd.job_key]
         if same_job:
@@ -2364,7 +2366,10 @@ def _setup_proposal(
                 "line found on its own — confirm it is what the test run needs"
             ),
             candidates=[_to_candidate(c) for c in installs],
-        ), []
+        ), unwritten_anywhere
+    if unwritten_anywhere:
+        return Proposal(field="setup", value=None, confidence=UNKNOWN,
+                        note=" ".join(unwritten_anywhere)), []
     # "AND NO CI FILE AT ALL" IS A CLAIM ABOUT THE CLIENT'S REPOSITORY, and it was made from the
     # `ci_read` list alone — so a repository whose only pipeline we FAILED to read was told it had
     # no CI. That is the same collapse as counting an unparsed file as read, in the one sentence

@@ -427,10 +427,14 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
         if not out.manifest_already_there:
             wanted.append(manifest_rel)
         if not wanted:
-            from beeverforge.policy.conformance import missing_floor_roles
+            from beeverforge.policy.conformance import deployment_fault, missing_floor_roles
 
             out.ok = True
-            out.lacks = " and no ".join(f"`{r}`" for r in missing_floor_roles(manifest))
+            missing = missing_floor_roles(manifest)
+            # a gate this deployment failed to hand down is not the repository's to declare
+            fault = deployment_fault(missing)
+            out.lacks = " and no ".join(f"`{r}`" for r in missing
+                                        if not (fault and r == "security"))
             out.detail = (f"{repo} already declares everything — nothing to propose "
                           f"(proof: {out.proof})") if not out.lacks else (
                 f"{repo}'s own `{manifest_rel}` declares no {out.lacks} validation, which the "
@@ -438,6 +442,8 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
                 f"manifest a repository already has is its own: declare the gate under "
                 f"`validate:` in it, or remove the file and onboard again to have one proposed "
                 f"(proof: {out.proof})")
+            if fault:
+                out.detail += f". {fault}"
             return out
 
         _say(stream, "step", PULL_REQUEST)

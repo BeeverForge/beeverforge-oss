@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from beeverforge import box_prove
+from beeverforge.onboarding import script_lines
 from beeverforge.onboarding.infer import OBSERVED, infer, to_manifest_dict
 
 PIPELINE = """trigger: [main]
@@ -125,6 +127,35 @@ def test_a_setup_line_that_cannot_be_written_is_asked_about_and_left_out(tmp_pat
 
     assert proposal.fields["setup"].value == ["pip install -e ."]
     assert any("`extra`" in q and "`pip install $extra`" in q for q in proposal.questions)
+
+
+def test_a_setup_line_that_cannot_be_written_is_asked_about_with_no_test_beside_it(tmp_path):
+    alone = _script(tmp_path / "alone", "extra=$(cat extras)", "pip install $extra")
+
+    assert alone.fields["setup"].value is None
+    assert any("`extra`" in q and "`pip install $extra`" in q for q in alone.questions)
+    assert not any("nothing in this repository installs" in q for q in alone.questions)
+
+    beside = _script(tmp_path / "beside", "pip install -e .", "extra=$(cat extras)",
+                     "pip install $extra")
+
+    assert beside.fields["setup"].value == ["pip install -e ."]
+    assert any("`pip install $extra`" in q for q in beside.questions)
+
+
+@pytest.mark.parametrize(("line", "shown"), [
+    ("npm config set //registry/:_authToken abc123", "npm …"),
+    ('curl -H "token: abc123" https://x/?a=1', "curl …"),
+    ("export API_KEY=abc123", "export API_KEY=…"),
+])
+def test_a_line_that_may_hold_a_secret_is_shown_without_it(line, shown):
+    assert script_lines.without_its_value(line) == shown
+
+
+@pytest.mark.parametrize("command", [
+    'FOO="a b" cargo test', "FOO='a b' cargo test", 'A=1 B="x \\" y" cargo test', "cargo test"])
+def test_the_program_of_a_gate_is_found_past_a_quoted_variable(command):
+    assert box_prove._head_of(command) == "cargo"
 
 
 def test_the_literal_env_of_a_step_is_written_before_its_command(tmp_path):

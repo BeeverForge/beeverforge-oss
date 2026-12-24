@@ -150,25 +150,34 @@ def floor_reason(manifest: Manifest) -> str | None:
     roles = ", ".join(f"`{m}`" for m in missing)
     remedy = " ".join(_ROLE_REMEDY.get(m, _GENERIC_REMEDY.format(role=m)) for m in missing)
     remedy += " The next tick picks it up."
-    if "security" in missing and gate_overlay.refusal():
-        remedy = gate_overlay.refusal()
-    elif "security" in missing and org_default_validation() is None:
-        # A DIFFERENT FAULT WEARING THE SAME SENTENCE. Every project inherits a `security` gate
-        # from `org_defaults/floor.yaml`, so this role can only be missing when that file could
-        # not be read — which is a broken INSTALL, not a client who forgot a line. Blaming the
-        # client's repository here would send a stranger editing a file that is already correct.
-        remedy = (
-            "This deployment could not read its own default gates "
-            "(`beeverforge/org_defaults/floor.yaml`), so no project inherits one — see the "
-            "BEEVERFORGE_FLOOR_UNREADABLE line in the worker log. Fix the install, or declare "
-            "`security:` under `validate:` in `.beeverforge/project.yaml` to proceed without it."
-        )
+    remedy = deployment_fault(missing) or remedy
     return (
         f"this project declares no {roles} validation, and the platform's floor requires "
         f"{'both' if len(missing) > 1 else 'it'}. Nothing was run: a gate that does not exist "
         f"cannot pass, and a job whose gates are empty would report green having proven nothing. "
         f"{remedy}"
     )
+
+
+def deployment_fault(missing: list[str]) -> str:
+    """What is wrong with THIS DEPLOYMENT when `security` is among the `missing` roles, or `""`
+    when the repository is the one that lacks them."""
+    if "security" not in missing:
+        return ""
+    if refused := gate_overlay.refusal():
+        return refused
+    if org_default_validation() is None:
+        # A DIFFERENT FAULT WEARING THE SAME SENTENCE. Every project inherits a `security` gate
+        # from `org_defaults/floor.yaml`, so this role can only be missing when that file could
+        # not be read — which is a broken INSTALL, not a client who forgot a line. Blaming the
+        # client's repository here would send a stranger editing a file that is already correct.
+        return (
+            "This deployment could not read its own default gates "
+            "(`beeverforge/org_defaults/floor.yaml`), so no project inherits one — see the "
+            "BEEVERFORGE_FLOOR_UNREADABLE line in the worker log. Fix the install, or declare "
+            "`security:` under `validate:` in `.beeverforge/project.yaml` to proceed without it."
+        )
+    return ""
 
 
 def profile_gate_reason(manifest: Manifest, profile: ResolvedProfile | None) -> str | None:

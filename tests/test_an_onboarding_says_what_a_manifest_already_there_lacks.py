@@ -63,7 +63,22 @@ def test_a_manifest_with_the_floor_is_said_as_before(declared):
     assert not out.lacks and "already declares everything" in out.detail
 
 
-@pytest.mark.parametrize("line", ["docs_repo: acme/dsk-context\n", ""])
+def test_a_deployment_that_cannot_hand_down_its_own_gate_is_not_the_repositorys_fault(
+        declared, monkeypatch):
+    from beeverforge.policy import conformance
+
+    monkeypatch.setattr(conformance, "missing_floor_roles", lambda manifest: ["security", "test"])
+    monkeypatch.setattr(conformance, "org_default_validation", lambda: None)
+    declared(NO_TEST)
+
+    out = ob.onboard_source_repo(_project(), "svc")
+
+    assert out.lacks == "`test`"
+    assert "could not read its own default gates" in out.detail
+
+
+@pytest.mark.parametrize("line", [
+    "docs_repo: acme/dsk-context\n", "docs_repo: acme/other\n", ""])
 def test_a_docs_repo_line_the_manifest_already_carries_is_not_asked_for_again(
         tmp_path, wired, monkeypatch, line):  # noqa: F811
     origins, _forge, _proved = wired
@@ -82,3 +97,5 @@ def test_a_docs_repo_line_the_manifest_already_carries_is_not_asked_for_again(
     assert document["ok"], document["detail"]
     asked = [t for t in document["context"]["todo"] if "add `docs_repo" in t]
     assert bool(asked) is not bool(line), document["context"]["todo"]
+    differs = [t for t in document["context"]["todo"] if "names `acme/other` as `docs_repo`" in t]
+    assert bool(differs) is ("other" in line), document["context"]["todo"]

@@ -24,6 +24,7 @@ _READ = re.compile(r"\$(?:\{[#!]?)?([A-Za-z_]\w*)")
 _WHOLE = re.compile(r'(")?\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)(\[[@*]\])?\})(?(1)")')
 #: a name whose value is not copied into a proposal, nor quoted in a question
 SECRET_NAME = re.compile(r"key|token|secret|passw|pwd|credential", re.IGNORECASE)
+_ASSIGNS = re.compile(r"\s*(?:export\s+)?[A-Za-z_]\w*=")
 _CHANGES_THE_SHELL = frozenset({"IFS", "PATH", "HOME"})
 
 
@@ -156,3 +157,10 @@ def whole(command: str, above: list[tuple[int, str]], before: str = "",
     if seen != sum(n in ours for n in _reads(command)):
         return command, [], (ours[0], None, "the line's quotes could not be read")
     return out + command[end:], list(said.values()), None
+
+
+def without_its_value(line: str) -> str:
+    """A line that may hold a secret, as it is shown to people: the name it sets, or its first word,
+    and nothing after it."""
+    sets = _ASSIGNS.match(line)
+    return f"{sets.group().strip()}…" if sets else f"{(line.split() or [''])[0][:40]} …"
