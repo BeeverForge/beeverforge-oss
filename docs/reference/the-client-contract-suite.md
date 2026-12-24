@@ -165,7 +165,7 @@ jobs:
       - name: start the API of the pinned release
         run: |
           docker run -d --name api -p 8787:8787 -e BEEVERFORGE_PANEL_TOKEN="$CLIENT_TOKEN" \
-            ghcr.io/open-factory-digital/beeverforge-worker:v$BEEVERFORGE_VERSION \
+            ghcr.io/beeverforge/beeverforge-worker:v$BEEVERFORGE_VERSION \
             python -m beeverforge.cli serve --host 0.0.0.0 --port 8787
           for _ in $(seq 60); do curl -fs http://localhost:8787/healthz && break; sleep 1; done
       - uses: actions/setup-python@v5
