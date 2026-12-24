@@ -370,6 +370,31 @@ def test_a_size_is_counted_as_it_is_written_and_not_read_from_the_header(tmp_pat
     assert not written.exists() or written.stat().st_size <= 1 << 20
 
 
+def test_an_encrypted_file_is_refused(tmp_path):
+    data = bytearray(_zip({"a": "x"}))
+    for header, flags in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+        data[data.index(header) + flags] |= 1
+
+    with pytest.raises(handoff_door.Refused, match="encrypted"):
+        _unpack(tmp_path, bytes(data))
+
+
+def test_a_name_no_file_system_holds_is_refused_and_not_raised(tmp_path):
+    with pytest.raises(handoff_door.Refused, match="longer than a file name"):
+        _unpack(tmp_path, _zip({"a" * 280: "x"}))
+
+
+def test_an_end_record_the_reader_rejects_is_unreadable(tmp_path, monkeypatch):
+    def rejects(_handle):
+        raise zipfile.BadZipFile("zip64 across disks")
+
+    monkeypatch.setattr(zipfile, "_EndRecData", rejects)
+
+    with pytest.raises(handoff_door.Refused) as refused:
+        _unpack(tmp_path, b"x")
+    assert refused.value.verdict == "unreadable"
+
+
 def test_a_well_formed_archive_is_unpacked_as_it_is(tmp_path):
     into = _unpack(tmp_path, _zip({"d/": "", "d/a": "one", "b": "two"}))
 
@@ -412,6 +437,13 @@ def test_the_producer_role_holds_the_four_rows_and_no_other():
     for held in vocabulary.ROLES:
         if held != vocabulary.PRODUCER:
             assert not vocabulary.satisfies(held, vocabulary.PRODUCER), held
+
+
+def test_a_mapped_producer_group_is_no_product_credential():
+    mapped = {oidc.GROUPS_ENV: "intake=producer"}
+
+    assert not oidc.product_group_is_mapped(mapped)
+    assert oidc.product_group_is_mapped({oidc.GROUPS_ENV: "intake=producer,ba=product"})
 
 
 @pytest.mark.parametrize("path", [
