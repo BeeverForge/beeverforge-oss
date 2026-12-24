@@ -196,9 +196,13 @@ def test_a_jobs_detail_is_read_only_for_their_own_product(projects, monkeypatch,
         assert own.json()["project"] == "acme"
 
 
-def test_the_floor_they_read_holds_no_other_projects_work(projects, monkeypatch):
+@pytest.mark.parametrize("lost", (False, True))
+def test_the_floor_they_read_holds_no_other_projects_work(projects, monkeypatch, lost):
     """The poller's pause note is free text and reaches every project's floor: an admin of one
-    product reads the floor confined to it."""
+    product reads the floor confined to it. `lost`: their grant stops being readable once the door
+    has opened."""
+    from importlib import import_module
+
     from beeverforge import floor
 
     async def gathered(**_given):
@@ -210,8 +214,13 @@ def test_the_floor_they_read_holds_no_other_projects_work(projects, monkeypatch)
 
     monkeypatch.setattr(floor, "gather", gathered)
     projects(product_admins_operate=True)
+    client = _client(monkeypatch)
+    if lost:
+        said = iter((True,))
+        monkeypatch.setattr(import_module("beeverforge.api.app"), "_operated_by",
+                            lambda *_a: next(said, None))
 
-    answer = _client(monkeypatch).get("/api/v1/floor/acme")
+    answer = client.get("/api/v1/floor/acme")
 
     assert answer.status_code == 200, answer.text
     assert answer.json()["confined_to"] == ["acme"]
@@ -231,13 +240,20 @@ def test_what_cannot_be_read_is_unavailable_and_never_out_of_scope(projects, mon
 
     if source == "grants":
         monkeypatch.setattr(authz, "_project_roles", unreadable)
-        refused = actions.admit(actions.CATALOG["skip"], by=_ana(), project="acme")
-        assert (refused.allowed, refused.code) == (False, actions.UNAVAILABLE)
     else:
         monkeypatch.setattr(ProjectRegistry, "get", unreadable)
         monkeypatch.setattr(ProjectRegistry, "list", unreadable)
+    refused = actions.admit(actions.CATALOG["skip"], by=_ana(), project="acme")
+    assert (refused.allowed, refused.code) == (False, actions.UNAVAILABLE)
 
     read = client.get("/api/v1/floor/acme")
     acted = client.post("/api/act/resume", json={"params": {"project": "acme", "issue": "1"}})
 
     assert (read.status_code, acted.status_code) == (503, 503), (read.text, acted.text)
+
+
+def test_a_project_nobody_registered_is_refused_and_not_called_unreadable(projects, monkeypatch):
+    projects(product_admins_operate=True)
+
+    assert _client(monkeypatch).get("/api/v1/floor/nowhere").status_code == 403
+    assert not _admitted("skip", "nowhere", _ana())

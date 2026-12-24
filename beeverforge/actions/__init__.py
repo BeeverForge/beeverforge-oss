@@ -358,6 +358,18 @@ def _policy_project(name: object):
         return None
 
 
+def _registry_unread() -> str:
+    """Why the projects cannot be read, or "": `_policy_project` answers None for that and for a
+    project nobody registered."""
+    from beeverforge.registry import ProjectRegistry
+
+    try:
+        ProjectRegistry().list()
+    except Exception as exc:  # noqa: BLE001 — unread is said, never answered as a refusal
+        return f"the projects cannot be read just now ({type(exc).__name__}); nothing was done"
+    return ""
+
+
 def operates_its_product(by: Actor, project_grants) -> bool:
     """`authz.operates` for this actor (#489)."""
     from beeverforge.policy import authz
@@ -413,7 +425,8 @@ def admit(found: ActionSpec, *, by: Actor, project: str = "", project_grants=Non
     if (not entered and found.name in authz.PRODUCT_OPERATOR_ROWS and project
             and (by.projects is None or by.may_touch(project))):
         grants = project_grants or _policy_project(project)
-        unread = authz.operator_grants_unread(_policy_subject(by), grants, env=os.environ)
+        unread = (authz.operator_grants_unread(_policy_subject(by), grants, env=os.environ)
+                  if grants is not None else _registry_unread())
         if unread:
             return Admission(False, UNAVAILABLE, unread, UNAVAILABLE, found.role)
         entered = operates_its_product(by, grants)
