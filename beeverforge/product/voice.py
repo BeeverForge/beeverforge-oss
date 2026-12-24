@@ -3601,9 +3601,9 @@ _BOARD_MOVE_SAID = {
     "unreachable": {"pt-BR": "não consegui acessar o quadro",
                     "en": "I could not reach the board"},
     "wrong_pair": {
-        "pt-BR": ("não consegui acessar o quadro: o e-mail {email} e o token de API do Jira são "
-                  "de contas diferentes, ou o token foi revogado."),
-        "en": ("I could not reach the board: the email {email} and the Jira API token belong to "
+        "pt-BR": ("não consegui acessar o quadro: o e-mail {email} e o token de API dele são de "
+                  "contas diferentes, ou o token foi revogado."),
+        "en": ("I could not reach the board: the email {email} and its API token belong to "
                "different accounts, or the token was revoked.")},
     "queue_failed": {"pt-BR": ("não consegui mover o {ref} para a fila agora. O time foi avisado e "
                                "resolve."),
