@@ -12,12 +12,12 @@ they ran in, and finds one again only from there.
 
 from __future__ import annotations
 
-import fcntl
 import json
 import logging
 import shutil
 from pathlib import Path
 
+from beeverforge.locks import Lock, lock_for
 from beeverforge.paths import journal_stem, product_state_dir
 
 log = logging.getLogger("beeverforge.roles.places")
@@ -33,6 +33,20 @@ def shelf(project) -> Path:
     from beeverforge.product.key import product_key
 
     return product_state_dir(product_key(project)) / "roles"
+
+
+#: How long a writer of a product's shared records waits for the one writing now. A write is a
+#: line or a small file: a wait this long means a holder that is not coming back.
+RECORD_LOCK_SECONDS = 60.0
+
+
+def lock_of(path: Path) -> Lock:
+    """The lock at `path`, a file under a product's shared state, taken through the port. Its
+    identity is the path from the product's folder on, not from the journal root: two hosts may
+    mount that root at different places and must still take one lock (`product/semaphore.py`)."""
+    parts = Path(path).parts
+    key = "/".join(parts[parts.index("_products"):]) if "_products" in parts else ""
+    return lock_for(path, key=key)
 
 
 def home(project, conversation: str) -> Path:
@@ -105,8 +119,7 @@ def _forget_proposals(project, conversation: str) -> int:
     if not path.is_file():
         return 0
     path.parent.mkdir(parents=True, exist_ok=True)
-    with (path.parent / "proposals.lock").open("w") as held:
-        fcntl.flock(held, fcntl.LOCK_EX)
+    with lock_of(path.parent / "proposals.lock").held(timeout=RECORD_LOCK_SECONDS):
         rows = []
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
             try:

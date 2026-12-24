@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import subprocess
 
+from beeverforge import actions
+from beeverforge.actions.base import Actor
 from beeverforge.product.module import ProductModule
 from tests.a_product_session import ADMIN, a_requirement_agreed, git_bed, session  # noqa: F401
 
@@ -82,3 +84,38 @@ def test_one_left_by_an_earlier_drop_is_reported_and_can_still_be_restored(sessi
 
     assert done.ok, done.detail
     assert _corpus(session).by_number(1).status == "accepted" and _codes(session) == []
+
+
+def _head(session) -> str:
+    url = ProductModule(session.project)._clone_url("acme/docs")
+    return subprocess.run(["git", "ls-remote", url, "HEAD"], check=True, capture_output=True,
+                          text=True).stdout
+
+
+async def test_one_already_left_on_record_is_not_asked_about_again(session, tmp_path):
+    _replaced(session, tmp_path)
+    assert ProductModule(session.project).drop(2, actor=ADMIN, replaced="none").ok
+    body, head = _corpus(session).by_number(2).body, _head(session)
+
+    again = ProductModule(session.project).drop(2, actor=ADMIN, replaced="none")
+    rows = await actions.perform("product_requirements", project="acme",
+                                 by=Actor(id=ADMIN, via="panel", scopes=frozenset({"product"}),
+                                          admin=True))
+    session.wrote("drop requirement 2")
+    _text, refused = session.call(session.desk(), "withdraw_requirement", number=2,
+                                  why="not wanted", replaced="none")
+
+    assert again.ok and again.existed
+    assert (_corpus(session).by_number(2).body, _head(session)) == (body, head)
+    assert [r["replaced_numbers"] for r in rows.data["requirements"]] == [[], []]
+    assert refused
+
+
+def test_one_left_without_a_requirement_can_still_be_put_back_in_force(session, tmp_path):
+    _replaced(session, tmp_path)
+    assert ProductModule(session.project).drop(2, actor=ADMIN, replaced="none").ok
+
+    done = ProductModule(session.project).drop(2, actor=ADMIN, replaced="restore")
+
+    assert done.ok and not done.existed
+    assert _corpus(session).by_number(1).is_live

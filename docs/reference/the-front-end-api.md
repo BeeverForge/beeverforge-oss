@@ -36,12 +36,27 @@ not publish is added here first, for any front end to read (ADR-0059 D5). Its RE
 identity provider) every route
 answers without one: the local-development posture, never the production one.
 
-**Areas.** A credential may act in the **floor** (the factory: jobs, boards, projects), in the
-**product** area (the product role, its documents and attachments), or in both (an unscoped
-credential). `GET /api/whoami` answers which, for any credential, and is how a screen decides what
-to draw for itself. The product area is every path under `/api/product/` and every catalogue row
+**Areas and roles.** A credential may act in the **floor** (the factory: jobs, boards, projects),
+in the **product** area (the product role, its documents and attachments), or in both (an unscoped
+credential), and holds roles out of `viewer`, `requester`, `product-owner`, `operator`, `approver`,
+`admin` and `producer` (a machine handing a product over, refused every path but
+[the handoff's](handoff.md#handing-a-handoff-over-the-api) and `whoami`). `GET /api/whoami` answers its areas and its `roles`, and each row of
+`GET /api/v1/actions` carries the `role` it needs; a screen decides what to draw from those. The product area is every path under `/api/product/` and every catalogue row
 named `product_*`; every other path under `/api/` is the floor, with one read the product area
 makes too: `GET /api/board/{project}` for a project with a product role, never with `?pr=` (#562).
+
+**Confinement to projects.** A deployment may confine a credential to named projects (ADR-0057 D3):
+`GET /api/whoami` answers `projects` sorted, or `null` when unconfined. Its acts stay on its
+projects; a project outside answers as unregistered; a project-less or installation row is refused.
+The lists (`/api/v1/projects`, `/api/v1/product/projects`, `/api/v1/jobs`,
+`/api/v1/temporal/jobs`, `/api/v1/attention`, `/api/v1/inbox`, `/api/v1/decisions`,
+`/api/v1/coordinator/messages`) and `/api/v1/audit` answer only its projects. The floor, the budget,
+the costs, the streams and the sockets answer for its projects only and carry `confined_to` on the
+answer or opening frame; the poller's `intake` and watchers carry only their rounds, with no pause
+note. The health read and `/api/v1/events` answer 403 `confined`, and `GET /api/v1/may` without a
+project answers every row refused. A socket or frame naming a project outside the confinement is
+refused as one naming a project that does not exist, and a socket whose project leaves it at a
+re-check closes `not_allowed`.
 
 **A dashboard on another origin** is admitted by `BEEVERFORGE_PANEL_ORIGINS`, which names the
 origins explicitly; a CORS preflight is answered without a credential, and the request after it is
@@ -56,6 +71,7 @@ the list of what it could not read:
 |---|---|---|
 | 401 | no credential, or one nobody issued | `{"detail": "unauthorized"}`, plus `"login": "<path>"` when the deployment's identity provider has a login page |
 | 403 | a credential scoped away from the path's area | `{"detail": "this credential is scoped to <areas> and that is part of the <area>."}` |
+| 403 | a confined credential on a whole-deployment read (the health read) or `/api/v1/events` | `{"detail": "<one sentence saying it is confined>", "code": "confined"}` |
 | 503 | the identity provider cannot check anybody right now | `{"detail": "identity provider unavailable…"}` |
 | 4xx from an action | a catalogued action refused what was asked | `{"detail": "<the action's own sentence>"}` |
 | 4xx from a read | a read refused what was asked — a project it does not hold, a parameter past its declared bound; `openapi.json` names each status a read refuses with | `{"detail": "<the read's own sentence>"}` |
@@ -65,7 +81,8 @@ A refusal from `POST /api/act/{name}` is the action's whole outcome — `ok`, `m
 `data` and `detail` — and `data.reason` says why in a word a program branches on: the `code` itself
 where nothing finer applies, or one of `bad_parameters`, `bad_ref`, `out_of_scope`,
 `not_the_installations` (a credential scoped to an area, refused a row that changes the
-installation), `not_admin`, `no_code_yet` (a row that needs the project's code, on a product that
+installation), `not_role` (the credential lacks the role the row needs; `data.role` names it and
+the sentence names it), `no_code_yet` (a row that needs the project's code, on a product that
 started before its code), `engine_unreachable`, `raised`, `reported_nothing`, `memory_present`,
 `archive_mismatch` and `archive_newer` (a project's memory moved between deployments, below),
 `key_reused`, `key_in_flight`, `key_store_full` and `key_ambiguous` (a filing key, above), and
@@ -158,6 +175,7 @@ means any credential the deployment issued.
 | GET | `/api/actions` | floor | deprecated alias of `/api/v1/actions` |
 | GET | `/api/address` | floor | deprecated alias of `/api/v1/address` |
 | GET | `/api/attention` | floor | deprecated alias of `/api/v1/attention` |
+| GET | `/api/audit` | floor | deprecated alias of `/api/v1/audit` |
 | GET | `/api/board/{project}` | floor; product, for a project with a product role and without `?pr=` | deprecated alias of `/api/v1/board/{project}` |
 | GET | `/api/budget` | floor | deprecated alias of `/api/v1/budget` |
 | GET | `/api/coordinator/messages` | floor | deprecated alias of `/api/v1/coordinator/messages` |
@@ -185,6 +203,8 @@ means any credential the deployment issued.
 | WS | `/api/product/stream` | product | the conversation with the product role (stream, section 4) |
 | GET | `/api/product/{project}/attachments` | product | deprecated alias of `/api/v1/product/{project}/attachments` |
 | POST | `/api/product/{project}/attachments` | product | keep one file for a message |
+| POST | `/api/product/{project}/handoff` | product, the `producer` role | a handoff `.zip` as the body, into the product's import inbox; answers its reference ([handoff](handoff.md)) |
+| POST | `/api/product/handoff/check` | product, the `producer` role | a handoff `.zip` as the body; the verdict and findings, nothing kept |
 | GET | `/api/product/{project}/attachments/{ident}` | product | a file sent in one of the person's conversations |
 | GET | `/api/product/{project}/documents` | product | deprecated alias of `/api/v1/product/{project}/documents` |
 | GET | `/api/product/{project}/documents/file/{path:path}` | product | one of the product's documents, as it is |
@@ -209,6 +229,7 @@ means any credential the deployment issued.
 | GET | `/api/v1/preview/{project}/{unit}` | every credential | one unit's preview, and a key into it |
 | GET | `/api/v1/address` | floor | how a repository address would be read, before a project is added |
 | GET | `/api/v1/attention` | floor | the jobs that need a person |
+| GET | `/api/v1/audit` | floor | the durable audit records: who asked the factory to do what, allowed or refused, filtered by `actor`, `action`, `project`, `outcome`, `since` and `until`, at most `limit` (1 to 1000, default 100) — the same filters and bound as `beeverforge audit` |
 | GET | `/api/v1/board/{project}` | floor; product, for a project with a product role and without `?pr=` | a project's board, as its tracker holds it |
 | GET | `/api/v1/budget` | floor | the API budget of the trackers this deployment reads |
 | GET | `/api/v1/card/{project}/{issue}/requester` | floor | who asked for one card, from the record the core kept when it opened it |
@@ -225,6 +246,7 @@ means any credential the deployment issued.
 | GET | `/api/v1/jobs/{project}/{issue}/detail` | floor | one job's briefing: runtime, cost, pull request, why it is where it is |
 | GET | `/api/v1/loops/{project}` | floor | everything the agents are still waiting on |
 | GET | `/api/v1/messages/{project}` | floor | what the factory has said to a project, and what it waits to hear |
+| GET | `/api/v1/may` | every credential | what this caller may do on a project, or on one card of it, from the one admission function `perform` asks |
 | GET | `/api/v1/metrics` | floor | spend by period, model, harness and role |
 | GET | `/api/v1/product/projects` | product | the projects that have a product role |
 | GET | `/api/v1/product/{project}/attachments` | product | what a message may carry, before a file is sent; for a conversation the query names (`room`, `session`), also the `files` sent in it, each `{id, name, type, size, filed}`, where `filed` is the path a person filed it to in the context repository and `""` when nobody did |
@@ -239,6 +261,25 @@ means any credential the deployment issued.
 | GET | `/api/v1/whoami` | every credential | who this credential is, and which areas it may act in |
 | GET | `/api/whoami` | every credential | deprecated alias of `/api/v1/whoami` |
 <!-- routes:end -->
+
+**Confined lists.** A list answers its bare JSON array when unconfined; a confined caller receives
+`{"items": [...], "confined_to": ["<project>", …]}`. The floor, the budget, the costs and each
+stream's first frame carry `confined_to` the same way; without it the server is too old to confine.
+A project outside is the unregistered 404; an unreadable registry refuses a confined caller's figures, streams, lists
+and paths with a 503.
+
+**The audit read.** `GET /api/v1/audit` (and its unversioned alias) lists the durable records
+`POST /api/act/{name}` writes on every call — including refusals — from the deployment's metrics
+store, oldest first, at most `limit` (1 to 1000; default 100) newest matches. `actor` matches an
+actor id or display, `action` one action, `project` one project, `outcome` is `ok`, `refused` or a
+refusal code or reason, and `since`/`until` are inclusive ISO-8601 bounds; a malformed filter is a
+400 in one sentence, and a store that cannot be read is a 503. A credential scoped away from the
+floor is refused there by name, and so is one that does not hold `operator` (or `admin`, which
+implies it) deployment-wide: a `viewer`, an `approver`, or a person granted `operator` on single
+projects only ([ADR-0057](../adr/0057-who-may-act-is-one-decision-and-a-production-approval-is-a-person.md) D3).
+`beeverforge audit`, on the host, reads the same function with the same options.
+A confined credential reads the records of its projects only, with `confined_to`. A refusal for a
+project outside a confinement is recorded without the project's name.
 
 **Payloads.** The API describes its own HTTP routes at `/openapi.json` (and `/docs`), served
 whether or not the default front end is on, and the same description is committed with the code
@@ -312,6 +353,79 @@ still answers. It is read from the card's own text by the same reader the produc
 (`_cited_requirement`), with no request per card: anybody who can write the card can change it, so
 hold it no higher than the card's body.
 
+**What the caller may do.** `GET /api/v1/may?project=<p>` answers what this credential may do on
+one project:
+
+```json
+{"project": "acme", "card": null, "roles": ["requester"],
+ "actions": {"merge": {"allowed": false, "reason": "not_role", "why": "…"},
+             "product_triage": {"allowed": true, "reads": true},
+             "product_adjust": {"allowed": true, "per_card": true},
+             "product_discard_attachment": {"allowed": false, "reason": "not_role", "why": "…",
+                                            "per_param": "room"},
+             "approve_prod": {"allowed": false, "reason": "not_role", "why": "…"}}}
+```
+
+`roles` is every role this credential holds on that project, from every grant source. `actions`
+maps every row of the catalogue to `{allowed, reason?, why?, reads?, per_card?, per_param?,
+step_up?}`. `reason` is one of the row's declared refusal words; `why` is the sentence `perform`
+would say. `reads: true` marks a row whose declared role is `viewer`, which acts on nothing.
+`per_card: true` marks a row whose answer depends on a card: without `card` its `allowed` answers
+for the role alone, and `GET /api/v1/may?project=<p>&card=<ref>` answers for that card — its
+recorded requester, a vouched operator, the project's `release_by_requester` setting. On a project
+with a product role `card` is digits only, as `product_board`'s `card` is; on a floor project it
+has `_clean_ref`'s shape (a number or a qualified reference). A malformed or over-long card is
+400 `{"detail": …, "code": "bad_ref"}`; a card the board does not hold is 404 `{"detail": …,
+"code": "no_such_card"}`; a board that cannot be read is 503 naming the board, never an answer
+without the card. `per_param` names a parameter whose value changes the answer: the row answers
+for what it resolves to with no parameter. `step_up: true` marks a row allowed only after the
+identity provider steps the person up.
+
+Without `project`, the read answers only the rows of the catalogue that name no project, from the
+deployment-wide grants; every other row is absent. An unknown project is 404 `{"detail": …,
+"code": "no_such_project"}`, in the routes' own sentence and naming nothing else; a project the
+caller may not see answers exactly the same way. A grant source the policy cannot read refuses
+the whole read with 503 `unavailable` — never a partial answer or "allowed".
+
+`GET /api/v1/version` lists `reads` — the typed reads this core serves for the caller, including
+`"may"` and `"may_card"`. A front end reads `reads` once: it asks `GET /api/v1/may` only when
+`"may"` is listed, and asks it with `card` only when `"may_card"` is listed. After that it takes
+every answer but a 200 (including any 404) as "could not be read", never as permission; no status
+of the read means "old core". Ask with `card` only for an open card's drawer, never for every card
+of a list: each card read costs one read of that card from the board, as `product_board` with
+`card=` costs today. An older client that ignores `reads` behaves as it did; a client against a
+core whose version read has no `reads` keeps its own behaviour. `/api/whoami` and `/api/actions`
+keep their shape.
+
+**Which row decides each write.** Every write route under `/api/` is either the catalogue route
+`POST /api/act/{name}` — whose row is `{name}` — or answers with the decision of the row this table
+names, so a front end knows which entry of `GET /api/v1/may` governs each control.
+
+<!-- writes:start -->
+| method | path | row whose decision it takes |
+|---|---|---|
+| POST | `/api/act/{name}` | `{name}` — the catalogued action |
+| POST | `/api/jobs` | `start` |
+| POST | `/api/messages/{project}/answer` | the staged proposal's row (`row_for_staged`), or `ask` when the question stages nothing |
+| POST | `/api/messages/{project}/suggestion` | the staged suggestion's row (`action` of `GET /api/v1/messages/{project}`) |
+| POST | `/api/preview/{project}/{unit}/own_shape` | `preview_own_shape` |
+| POST | `/api/preview/{project}/{unit}/rebuild` | `preview_rebuild` |
+| POST | `/api/preview/{project}/{unit}/start` | `preview_start` |
+| POST | `/api/preview/{project}/{unit}/stop` | `preview_stop` |
+| POST | `/api/product/{project}/attachments` | `product_say` |
+| POST | `/api/product/{project}/handoff` | `product_handoff_submit` |
+| POST | `/api/product/handoff/check` | `product_handoff_check` |
+| POST | `/api/projects` | `project_add` |
+| POST | `/api/projects/{name}/enabled` | `enable` |
+| POST | `/api/projects/{name}/memory` | `project_memory_import` |
+| POST | `/api/projects/{name}/rounds` | `project_set_rounds` |
+| POST | `/api/projects/{project}/scan` | `scan` |
+| POST | `/api/promote/{project}/{issue}` | `promote` |
+| POST | `/api/temporal/act/{project}/{issue}` | `resume` or `skip` (the body's `action`) |
+| POST | `/api/temporal/approve/{project}/{issue}` | `approve_prod` |
+| POST | `/api/temporal/jobs` | `start` |
+<!-- writes:end -->
+
 **The words the server owns.** Read `GET /api/v1/vocabulary` instead of keeping a list of your
 own: `brand`; the `stations` of the line in order, `two_stage_only` for the one a single-agent
 project does not have; every one of the `states` a job is reported in, with its `station` (`null`
@@ -373,10 +487,13 @@ like any read of the floor — which add-ons a deployment carries is a fact abou
 ```json
 {"version": "0.7.0", "image": {"digest": "sha256:…", "code": "3f9a1c0e2b7d", "built_at": "2026-10-19T08:00:00Z"},
  "engine": {"address_kind": "remote"},
- "addons": [{"distribution": "beeverforge-acme", "version": "1.2.0", "axis": "forge", "kind": "acme"}]}
+ "addons": [{"distribution": "beeverforge-acme", "version": "1.2.0", "axis": "forge", "kind": "acme"}],
+ "reads": ["may", "may_card"]}
 ```
 
-`image` is `null` outside an image. Its `digest` is the one the deployment names in
+`reads` lists the typed reads this core serves for the caller. A front end asks a read such as
+`GET /api/v1/may` only when it is listed; a core whose version read has no `reads` is an older core,
+and the client keeps its own behaviour. `image` is `null` outside an image. Its `digest` is the one the deployment names in
 `BEEVERFORGE_IMAGE_DIGEST`, since an image cannot carry its own; `code` and `built_at` are the stamp
 the image wrote when it was built. `address_kind` is the kind of address the engine is reached at,
 never the address: `cloud`, `local` (this machine), `remote` (another host), `undeclared` or
@@ -400,7 +517,7 @@ saying so.
 <!-- installation:start -->
 | name | takes | what it does |
 |---|---|---|
-| `people_invite` | `person`, [`display`], [`product`], [`board`] | a one-time link that registers a person, vouched for by the caller (`beeverforge people invite`) |
+| `people_invite` | `person`, [`display`], [`product`], [`board`], [`projects`] | a one-time link that registers a person, vouched for by the caller; `projects` confines them to those projects (`beeverforge people invite`) |
 | `people_revoke` | `person` | takes a person off the deployment: their registration, their sessions and any open invitation; the last person registered is refused while no credential is configured, since the panel would open to whoever arrives (`beeverforge people revoke`) |
 | `people_name` | `person`, `display` | says what a login is called, so a sentence that names the approvers or the operators says each person once by that name: two logins given the same name are one person, a login nobody named is said as it is (`beeverforge people name`) |
 | `poller_pause` | [`note`] | holds pickup everywhere; `data.in_flight` is the jobs still running, `null` when they could not be read (`beeverforge poller pause`) |
@@ -422,7 +539,7 @@ saying so.
 | `project_set_box_options` | `project`, `options`, [`dry_run`] | sets the box options besides `image` — `env`, `cache_volume`, `network`, `cpus`, `memory`, `pull_credential`, `pull_username`, `setup_identity_env` — merged into what is held, a value of `null` or an empty value clearing the option, idempotent and with `dry_run` showing `data.diff` and writing nothing; `env` is a list or comma-separated environment variable NAMES; an unknown key, a wrong type, a value with a credential's shape, a credential name that is no variable or stored reference, or `setup_identity_env` on a forge without `identity: workload` or beside `cache_volume` or `box.env` naming it are a 400 naming the key and saying `nothing was changed`, never repeating a credential (`beeverforge project set-box-options`) |
 | `project_set_model` | `project`, `model`, [`role`] | the model the coding agent runs, passed to the harness verbatim, for every role or one (`beeverforge project set-model`) |
 | `project_set_language` | `project`, `language` | the language a project speaks first; a reply follows whoever asked (`beeverforge project set-language`) |
-| `project_set_box_image` | `project`, [`image`] | the image the project's box runs (`box.image`); an empty `image` clears it to the deployment's default; refused as `INVALID` when it does not parse or the sandbox cannot honour it; a changed image marks the box proof stale (`beeverforge project set-box-image`) |
+| `project_set_box_image` | `project`, [`image`] | the image the project's box runs (`box.image`); an empty `image` clears it to the deployment's default; refused as `INVALID`, without repeating the value, when it does not parse, the sandbox cannot honour it or it is outside `BEEVERFORGE_BOX_IMAGE_NAMESPACES`; a changed image marks the box proof stale (`beeverforge project set-box-image`) |
 | `pickup_priority` | `project`, [`labels`] | the labels a project picks up first, in order (`pickup_priority` in its registry entry): `labels` is a list or labels separated by commas, trimmed, matched without regard to case, a repeat dropped; an empty list clears it back to board order, and without `labels` it reads it and changes nothing. The answer is `data.pickup_priority`, the list now in force, and `data.changed`; a label that is not text is `invalid` and nothing is written. It orders which card takes the next free slot: nothing running is interrupted (`beeverforge project pickup-priority`) |
 | `pickup_requires_any` | `project`, [`labels`] | the labels a card must carry one of to be picked up (`pickup_requires_any` in its registry entry): `labels` is a list or labels separated by commas, trimmed, matched without regard to case, a repeat dropped; an empty list clears it back to every card, and without `labels` it reads it and changes nothing. The answer is `data.pickup_requires_any`, the list now in force, and `data.changed`; a label that is not text is `invalid` and nothing is written. A card with none of the labels stays in the column, untouched; it holds back and never reorders (`beeverforge project pickup-requires-any`) |
 | `project_tech_lead` | `project`, [`mode`], [`why`] | how a project's stopped cards are handled (`tech_lead.mode` in its registry entry): `off`, `shadow`, `on` or `session`; omit `mode` to read it. `data.was` is the mode it had, and `data.changed` is `false` when it already was so. `session` is refused as `invalid` when the tech lead's harness cannot hold one, and as `conflict` when the project's pickup is off; `why` is kept with who changed it (`beeverforge project tech-lead`) |
@@ -430,6 +547,15 @@ saying so.
 | `project_set_preview` | `project`, [`required`], [`hours`], [`auto_start`], [`env`], [`build_arg`], [`network`], [`cpus`], [`memory`], [`clear_env`] | the operator's preview policy, merged into what is held; `data.preview` is the policy saved and `data.dropped` the names a preview may never receive (`beeverforge project set-preview`) |
 | `project_set_rounds` | `project`, `rounds` | whether this deployment runs the project's scheduled rounds — the tech-lead's watch, the knowledge refresh, the card-question sweep and the product sweep: `on` or `off` (`rounds` in its registry entry). `off` retires them at once and the boot keeps them retired; pickup is unchanged. Anything else is `invalid` and nothing is written (`beeverforge project set-rounds`) |
 <!-- installation:end -->
+
+The project's own board rows are the floor's too, and one of them writes an expected date:
+`card_forecast` (`project`, `issue`, `date`) writes `date` (`YYYY-MM-DD`) into the date field named
+by the manifest's `forecast_field:`. With no `forecast_field:` the action writes nothing and says
+so; a named GitHub Projects date field is written idempotently (the same date twice makes no
+changing API call), a missing field or one that is not a date field is refused with
+`forecast_field_missing` or `forecast_field_not_date`, nothing is created, and no comment is posted.
+It is listed by `GET /api/v1/actions` and `beeverforge actions` with that manifest key named in its
+`choose_when`.
 
 `project_board_columns` (`project`) reads and changes nothing, and is the administrator's like the rows above (a credential scoped to the product is refused it):
 
@@ -607,7 +733,7 @@ while it stays open: a credential that stops opening its path ends the stream.
 
 | stream | transport | frames | how it ends |
 |---|---|---|---|
-| `/api/stream` | WebSocket; `?project=<name>` to follow one project, or send `{"project": "<name>"}` to follow another without dropping it | JSON with a `kind`: `hello` (the tick), `update` (what changed for the project), `bye` (why it stopped) | closed with 1008 when the credential is refused, 1011 when nobody could be judged |
+| `/api/stream` | WebSocket; `?project=<name>` to follow one project, or send `{"project": "<name>"}` to follow another without dropping it | JSON with a `kind`: `hello` (the tick, and `confined_to` for a confined caller), `update` (what changed for the project), `refused` (a re-subscription naming a project outside the confinement), `bye` (why it stopped) | closed with 1008 when the credential is refused, 1011 when nobody could be judged |
 | `/api/product/stream` | WebSocket; the default front end opens it on the cookie alone, with no credential in its address | JSON with a `kind`: `hello`, `subscribed`, `history`, `earlier` (the page before the one shown, answering `{"kind": "earlier", "before": <cursor>}`), `said`, `reply`, `reply_partial` (the answer so far, whole, at most every 150 ms), `status` (what the turn is doing), `staged`, `presence`, `ack`, `refused`, `resync`, `bye`; a page may send `{"kind": "stop", "id": <an id of its own>}` to end the answer in progress, and is answered by an `ack` under that `id`: `ok: true` with `state: "stopping"` when the stop was taken, `ok: false` with the reason in `text` when the answer is not this person's to stop, nothing is running, or the conversation could not be asked just then | the same codes |
 | `/api/temporal/stream` | Server-sent events | a JSON frame of the jobs' state — the jobs, whether the poller runs, the build — on connect and whenever it changes; `"jobs": null` when the engine cannot be read | a named event, `ended`, with why: `signed_out`, `not_allowed` or `unavailable` |
 | `/api/jobs/{project}/{issue}/stream` | Server-sent events | the run's log events as they are written; a reconnect resumes from its `Last-Event-ID` (`v2-<n>`) | the same `ended` event |
@@ -648,7 +774,7 @@ at the next event. A client that reconnects with `Last-Event-ID: <n>` (or `?curs
 event after it, in order, none lost and none repeated; a cursor older than the journal this process
 keeps (the last 4096 events), or one from before this process restarted, answers with the schema's
 `resync` frame rather than pretending nothing was lost (its `product` is the stream's `?product=`
-key, or `*` for an unfiltered stream). `?product=<key>` narrows the stream to the events whose
+key, or `*` for an unfiltered stream; its `data.conversation` is `*`). `?product=<key>` narrows the stream to the events whose
 envelope names that
 product, and `?card=<project>/<ref>` to the events of that card's run (a `log` frame whose
 `ticket_id` is the cleaned reference, and any frame naming it in `ticket_id`, `issue` or `ref`).

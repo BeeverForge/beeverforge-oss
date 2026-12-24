@@ -669,6 +669,18 @@ def _unasked(workflow_id: str, exc: BaseException) -> None:
                  str(exc)[:160] or type(exc).__name__)
 
 
+def _with_correlation(correlation_id: str, fn):
+    """Run `fn` inside `correlation_id`'s scope, so every `JobEvent` it builds carries the id of
+    the action that started this job (#43)."""
+    from beeverforge.observability import audit
+
+    def within():
+        with audit.correlation_scope(correlation_id):
+            return fn()
+
+    return within
+
+
 async def _heartbeat_while(fn, detail: str, *, tick=None, stop=None, box=None) -> RunResult:
     """Run blocking work in a thread while heartbeating every ~30s, so Temporal sees the
     activity is alive (a dead worker trips heartbeat_timeout instead of the full ceiling).
@@ -688,6 +700,9 @@ async def _heartbeat_while(fn, detail: str, *, tick=None, stop=None, box=None) -
     `stop` is what `fn` hears when the job is stopped (`_THE_STOP`), and `box` the activity's
     input, which names the job whose task on a remote box then has to end (#452) and whose earlier
     attempt has to end first (#872)."""
+    correlation = getattr(box, "correlation_id", "") if box is not None else ""
+    if correlation:
+        fn = _with_correlation(correlation, fn)
     if stop is not None and box is not None:
         await _the_earlier_attempt_ends(box, detail)
         fn = _at_work(box, stop, fn)
@@ -927,40 +942,46 @@ async def run_job(inp: RunJobInput) -> RunResult:
     review → open PR. The whole existing JobRunner, as one durable step.
 
     A REMOTE box (`installed_box_traits(kind).remote`) runs the whole job on another machine
-    through the row's own runner; a local one runs the JobRunner here (container/worktree)."""
-    # Discriminates THIS run's tasks (R8) AND this lifecycle-loop iteration: an operator
-    # "Resume" after an impediment must launch a FRESH task, not reconcile the previous
-    # iteration's stale stopped result (same shape as repair_ci's -r{attempt}).
-    run_id = activity.info().workflow_run_id
-    if inp.attempt:
-        run_id = f"{run_id}-a{inp.attempt}"
-    # THE WATCHER IS BUILT HERE BECAUSE THIS IS THE ONLY PLACE THAT IS AWAKE (C-39). `_do_run_job`
-    # blocks a worker thread for the whole pass; the heartbeat loop below is the one thing still
-    # running, so it is what pulls on the box. `watch` is None for a box that cannot be read, and
-    # `_watch_for` says so in the log rather than attaching a watcher that would see nothing.
-    watch = _watch_for(inp)
-    applied = _this_activitys_event("handed-back")
-    # WHAT THE RUNNER THREAD HEARS WHEN THE JOB IS STOPPED (#44): the loop below requests it on a
-    # cancel that ends the work, and `_do_run_job` hands it to the runner and its box
-    stop = Stop()
-    result = await _heartbeat_while(
-        lambda: _its_plan_is_compared(inp.project, inp.issue, _the_worker_applies(
-            inp.project, inp.issue, applied, _do_run_job(inp, run_id, watch=watch, stop=stop))),
-        f"{inp.project}#{inp.issue} via {inp.sandbox}",
-        tick=watch.tick if watch else None,
-        stop=stop, box=inp,
-    )
-    try:
-        # BOUNDED, BECAUSE NOTHING BEATS FOR IT: the loop above stopped beating when the job
-        # returned, and the engine is still counting (`_A_PREVIEW_STARTS_WITHIN`)
-        await asyncio.wait_for(_a_preview_starts_on_its_own(inp.project, inp.issue, result),
-                               timeout=_A_PREVIEW_STARTS_WITHIN)
-    except TimeoutError:
-        activity.logger.warning(
-            "BEEVERFORGE_PREVIEW_AUTO_START_CUT %s#%s — starting its preview outlived %ss; the "
-            "job's result is returned without it, and the card's button starts one",
-            inp.project, inp.issue, _A_PREVIEW_STARTS_WITHIN)
-    return result
+    through the row's own runner; a local one runs the JobRunner here (container/worktree). Every
+    event the pass writes into the journal carries the correlation id of the action that started
+    it (#43)."""
+    from beeverforge.observability import audit
+
+    with audit.correlation_scope(getattr(inp, "correlation_id", "")):
+        # Discriminates THIS run's tasks (R8) AND this lifecycle-loop iteration: an operator
+        # "Resume" after an impediment must launch a FRESH task, not reconcile the previous
+        # iteration's stale stopped result (same shape as repair_ci's -r{attempt}).
+        run_id = activity.info().workflow_run_id
+        if inp.attempt:
+            run_id = f"{run_id}-a{inp.attempt}"
+        # THE WATCHER IS BUILT HERE BECAUSE THIS IS THE ONLY PLACE THAT IS AWAKE (C-39).
+        # `_do_run_job` blocks a worker thread for the whole pass; the heartbeat loop below is the
+        # one thing still running, so it is what pulls on the box. `watch` is None for a box that
+        # cannot be read, and `_watch_for` says so in the log rather than attaching a watcher that
+        # would see nothing.
+        watch = _watch_for(inp)
+        applied = _this_activitys_event("handed-back")
+        # WHAT THE RUNNER THREAD HEARS WHEN THE JOB IS STOPPED (#44): the loop below requests it
+        # on a cancel that ends the work, and `_do_run_job` hands it to the runner and its box
+        stop = Stop()
+        result = await _heartbeat_while(
+            lambda: _its_plan_is_compared(inp.project, inp.issue, _the_worker_applies(
+                inp.project, inp.issue, applied, _do_run_job(inp, run_id, watch=watch, stop=stop))),
+            f"{inp.project}#{inp.issue} via {inp.sandbox}",
+            tick=watch.tick if watch else None,
+            stop=stop, box=inp,
+        )
+        try:
+            # BOUNDED, BECAUSE NOTHING BEATS FOR IT: the loop above stopped beating when the job
+            # returned, and the engine is still counting (`_A_PREVIEW_STARTS_WITHIN`)
+            await asyncio.wait_for(_a_preview_starts_on_its_own(inp.project, inp.issue, result),
+                                   timeout=_A_PREVIEW_STARTS_WITHIN)
+        except TimeoutError:
+            activity.logger.warning(
+                "BEEVERFORGE_PREVIEW_AUTO_START_CUT %s#%s — starting its preview outlived %ss; the "
+                "job's result is returned without it, and the card's button starts one",
+                inp.project, inp.issue, _A_PREVIEW_STARTS_WITHIN)
+        return result
 
 
 def _the_worker_applies(project_name: str, issue: str, event_id: str, result: RunResult
@@ -1443,6 +1464,16 @@ def _the_finished_env(finished: FinishedChange | None) -> dict[str, str]:
     return {"BEEVERFORGE_FINISHED": whole}
 
 
+def _the_correlation_env(correlation_id: str) -> dict[str, str]:
+    """The action's correlation id, for a remote box whose own `JobEvent` lines are written by
+    another process (#43). Empty when there is none: a box launched by no action is as before."""
+    from beeverforge.observability import audit
+
+    safe = (audit.sanitize_correlation_id(correlation_id)
+            or audit.current_correlation_id())
+    return {"BEEVERFORGE_CORRELATION_ID": safe} if safe else {}
+
+
 def _the_prefix_env(branch_prefix: str) -> dict[str, str]:
     """The prefix of the branch a remote box works on, as the job STARTED under it (#742), for a job
     whose prefix is not the product's own. In a variable of its own and never the deployment's
@@ -1504,7 +1535,8 @@ def _run_remote(inp: RunJobInput, run_id: str | None = None) -> RunResult:
     return _remote_launch(
         project, inp.sandbox, lambda references: _box_for(inp, references=references),
         journal=journal, run_id=run_id,
-        extra_env={**extra_env, **_the_change_env(inp.change, inp.another_pass),
+        extra_env={**extra_env, **_the_correlation_env(inp.correlation_id),
+                   **_the_change_env(inp.change, inp.another_pass),
                    **_the_prefix_env(inp.branch_prefix),
                    **_the_names_env(inp.names_tests), **_the_pass_env(inp.a_pass_is_out),
                    **_the_tries_env(inp.tried_again, inp.tried_once),
@@ -4343,8 +4375,7 @@ def _do_split(inp: SplitInput) -> str:
     return f"split into {links}"
 
 
-@activity.defn
-async def split_ticket(inp: SplitInput) -> str:
+async def _split_ticket(inp: SplitInput) -> str:
     """ADR-0013 D3 — the autonomous splitter: children created with the .a/.b naming, parent
     linked + closed. The children land in Backlog; sequencing stays a human decision."""
     from beeverforge.adapters.rate_limit import RateLimited
@@ -4363,16 +4394,29 @@ async def split_ticket(inp: SplitInput) -> str:
 
 
 @activity.defn
+async def split_ticket(inp: SplitInput) -> str:
+    """The autonomous splitter, with the correlation id of the action or job that caused it
+    (#43)."""
+    from beeverforge.observability import audit
+
+    with audit.correlation_scope(getattr(inp, "correlation_id", "")):
+        return await _split_ticket(inp)
+
+
+@activity.defn
 async def preflight_check(inp: PreflightInput) -> PreflightVerdict:
     """THE JOB'S PRE-FLIGHT, NOW THAT READINESS IS BEFORE THE LANE (ready-before-the-lane): the card
     was checked at its door, before the job existed (`ready_to_start`, the scan, a start by name,
     the ask to queue); here the job only reads the verdict its door recorded, for the card as it
     reads now — no model and no checkout while the lane is held (`ready.in_the_job`). `unverified`
     ends the job without a pass and leaves the card in its queue for the next door."""
+    from beeverforge.observability import audit
     from beeverforge.runtime import ready
 
-    return await _heartbeat_while(
-        lambda: ready.in_the_job(inp.project, inp.issue), f"preflight {inp.project}#{inp.issue}")
+    with audit.correlation_scope(getattr(inp, "correlation_id", "")):
+        return await _heartbeat_while(
+            lambda: ready.in_the_job(inp.project, inp.issue),
+            f"preflight {inp.project}#{inp.issue}")
 
 
 @activity.defn
@@ -4710,7 +4754,11 @@ def _do_gather(inp: GatherInput) -> GatherVerdict:  # noqa: C901 — one activit
 @activity.defn
 async def gather_context(inp: GatherInput) -> GatherVerdict:
     """ADR-0048 §1 — the gather after the sizing, on the WORKER, in its own activity."""
-    return await _heartbeat_while(lambda: _do_gather(inp), f"gather {inp.project}#{inp.issue}")
+    from beeverforge.observability import audit
+
+    with audit.correlation_scope(getattr(inp, "correlation_id", "")):
+        return await _heartbeat_while(lambda: _do_gather(inp),
+                                      f"gather {inp.project}#{inp.issue}")
 
 
 def _answer_into_bundle(project, *, repo: str, paths: list[str], question: str, answer: str,
@@ -5027,7 +5075,8 @@ def _run_promotion(
         project, sandbox, box,
         # A LOOK AGAIN IS A TASK OF ITS OWN: under the first one's name it is answered by the first
         variant=f"-{phase}" + (f"-{again}" if (again := _looked_before(extra_env)) else ""),
-        extra_env={"BEEVERFORGE_PROMOTE_PHASE": phase, **extra_env},
+        extra_env={"BEEVERFORGE_PROMOTE_PHASE": phase, **_the_correlation_env(""),
+                   **extra_env},
         timeout=1800,  # 30min — below the activity's 40min ceiling (R2)
         run_id=run_id,
     )
@@ -6276,6 +6325,7 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
     return _remote_launch(
         project, inp.sandbox, box, variant="-review",
         extra_env={"BEEVERFORGE_PR": inp.pr_url, "BEEVERFORGE_REVIEW_PASS": "1",
+                   **_the_correlation_env(inp.correlation_id),
                    **_the_prefix_env(inp.branch_prefix),
                    **_the_session_env(project),
                    **_the_change_env(inp.change), **_the_decided_env(inp.decided_from),
@@ -6784,6 +6834,7 @@ def _run_conflict_pass(inp: ConflictPassInput, run_id: str | None = None) -> Run
         extra_env={"BEEVERFORGE_PR": inp.pr_url, "BEEVERFORGE_CI_REPAIR": "1",
                    "BEEVERFORGE_CONFLICT": "auto" if inp.auto else "person",
                    **({"BEEVERFORGE_UNREAD": "1"} if inp.unread else {}),
+                   **_the_correlation_env(inp.correlation_id),
                    **_the_start_over_env(may_start_over=inp.may_start_over),
                    **_the_turn_env(inp.in_turn),
                    **_the_decided_env(inp.decided_from), **_the_change_env(inp.change),
@@ -7117,7 +7168,8 @@ def _run_ci_repair(inp: CiRepairInput, run_id: str | None = None, ci_log: str | 
         extra["BEEVERFORGE_MAIN_IN"] = "1"
     passed = _remote_launch(
         project, inp.sandbox, box, variant="-adjust" if human else "-ci-repair",
-        extra_env={**extra, **_the_change_env(inp.change), **_the_prefix_env(inp.branch_prefix)},
+        extra_env={**extra, **_the_correlation_env(inp.correlation_id),
+                   **_the_change_env(inp.change), **_the_prefix_env(inp.branch_prefix)},
         journal=journal, timeout=1800, run_id=run_id,
     )
     # The box hands `code_changed` back on its result line (`boxed_job._emit` dumps the whole
@@ -7375,8 +7427,7 @@ async def the_claim_id() -> ClaimId:
     return ClaimId(deployment=claims.deployment_id(), configured=claims.deployment_id_configured())
 
 
-@activity.defn
-async def record_outcome(inp: HoldSyncInput) -> str:
+async def _record_outcome(inp: HoldSyncInput) -> str:
     """Write a job's TERMINAL state into its journal — the record that outlives the engine.
 
     THE LIE THIS ENDS (pilot, 2026-08-17). The journal is written by the in-box orchestrator, and
@@ -7438,6 +7489,15 @@ async def record_outcome(inp: HoldSyncInput) -> str:
             inp.project, inp.issue, inp.state, str(exc)[:160])
         recorded = "unrecorded"
     return recorded
+
+
+@activity.defn
+async def record_outcome(inp: HoldSyncInput) -> str:
+    """Write a job's terminal state into its journal, carrying the job's correlation id (#43)."""
+    from beeverforge.observability import audit
+
+    with audit.correlation_scope(getattr(inp, "correlation_id", "")):
+        return await _record_outcome(inp)
 
 
 #: How long an activity that tells a requester something waits for it — well inside its two
@@ -7881,7 +7941,7 @@ async def settle_ticket(inp: HoldSyncInput) -> str:
 
         facts[endings.ENDED] = await asyncio.to_thread(
             endings.stamp_for, project, inp.issue, tracker=tracker, outcome=endings.SKIPPED,
-            reason=inp.note or "", by="the workflow")
+            reason=inp.note or "", by="the workflow", stop=inp.stop)
     by = "the workflow"
     if event is CardEvent.MERGED and inp.merged_by:
         by, facts["merged_by"] = inp.merged_by, inp.merged_by
@@ -8294,8 +8354,13 @@ async def tracker_budgets() -> list[dict]:
     poller failing OPEN: it scans anyway, as it always has, and the floor says the safety net is
     missing rather than pretending the budget is fine."""
     from beeverforge.floor.reading import budgets
+    from beeverforge.lifecycle import project as project_record
 
-    return await asyncio.to_thread(budgets)
+    rows = await asyncio.to_thread(budgets)
+    # A VENDOR QUOTA'S PAUSE AND ITS END ARE IN THE CARD RECORD (#510): once per episode per
+    # project, however many ticks it spans; the read itself is unchanged.
+    await asyncio.to_thread(project_record.for_budgets, rows)
+    return rows
 
 
 @activity.defn
@@ -12313,9 +12378,11 @@ def _do_onboard(inp: OnboardInput, abandoned=None) -> dict:
 
     `abandoned` is set by `_turning` when the engine gave the activity up, as `_do_prove_box`'s is:
     the onboarding then starts no other step, and journals what it did not reach (#586)."""
+    # in here: `policy` reads files as it is imported, which a workflow may not do
     from beeverforge import actions
     from beeverforge.actions.catalog import previews_opened_as
     from beeverforge.onboarding import onboard
+    from beeverforge.policy.vocabulary import ADMIN
 
     try:
         project = ProjectRegistry().get(inp.project)
@@ -12337,7 +12404,7 @@ def _do_onboard(inp: OnboardInput, abandoned=None) -> dict:
                                 inp.project, why)
         return onboard.not_started(project, why)
     by = actions.Actor(id=inp.asked_by or "worker", display=inp.display or inp.asked_by,
-                       via=inp.via, admin=True,
+                       via=inp.via, admin=True, roles=frozenset({ADMIN}),
                        scopes=None if inp.scopes is None else frozenset(inp.scopes))
     document = onboard.onboard_the_product(
         project, repos=onboard.repositories(project, inp.sources), with_preview=inp.with_preview,
@@ -14871,13 +14938,16 @@ async def _the_rounds_strandings(project) -> None:
     job behind it taken to their delivery (`finish_merged`). The engine is asked for each card
     itself before it is moved, so a job that began a moment ago is never taken from. A needs-action
     column is left to the act's own dry run, as before. Logged; never raises: the round goes on."""
+    # in here: `policy` reads files as it is imported, which a workflow may not do
     from beeverforge import actions
+    from beeverforge.policy.vocabulary import OPERATOR
 
     try:
         out = await actions.perform("settle_stranded", project=project.name, apply=True,
                                     only_work=True, finish_merged=True, by=actions.Actor(
                                         id="techlead", display="the Tech Lead", via="techlead",
-                                        admin=True, scopes=None))
+                                        admin=True, roles=frozenset({OPERATOR}),
+                                        scopes=None))
     except Exception as exc:  # noqa: BLE001 — the round goes on; said by name
         activity.logger.warning("BEEVERFORGE_SETTLE_STRANDED_FAILED %s (%s)", project.name,
                                 str(exc)[:160])
@@ -14896,11 +14966,14 @@ async def _the_rounds_strandings(project) -> None:
 async def _the_rounds_deliveries(project) -> None:
     """The cards its watched deploy left undelivered, read again against the later runs of the
     pipeline (`recheck_held`, T3). Logged; never raises: the round goes on."""
+    # in here: `policy` reads files as it is imported, which a workflow may not do
     from beeverforge import actions
+    from beeverforge.policy.vocabulary import OPERATOR
 
     try:
         out = await actions.perform("recheck_held", project=project.name, by=actions.Actor(
-            id="techlead", display="the Tech Lead", via="techlead", admin=True, scopes=None))
+            id="techlead", display="the Tech Lead", via="techlead", admin=True,
+            roles=frozenset({OPERATOR}), scopes=None))
     except Exception as exc:  # noqa: BLE001 — the round goes on; said by name
         activity.logger.warning("BEEVERFORGE_RECHECK_HELD_FAILED %s (%s)", project.name,
                                 str(exc)[:160])

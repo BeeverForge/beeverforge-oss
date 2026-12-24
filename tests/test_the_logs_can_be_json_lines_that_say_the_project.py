@@ -2476,6 +2476,7 @@ async def test_a_process_holds_one_engine_client_whoever_reads_and_from_whicheve
     and the process's threads are where they were after the first round. Every step is awaited; no
     case waits on a clock."""
     import weakref
+    from concurrent.futures import ThreadPoolExecutor
 
     from temporalio.api.workflowservice.v1 import GetSystemInfoRequest
     from temporalio.client import Client
@@ -2521,6 +2522,9 @@ async def test_a_process_holds_one_engine_client_whoever_reads_and_from_whicheve
     def a_door_read() -> None:                # `product/door.py`: a loop per message
         asyncio.run(a_turns_read())
 
+    # ONE THREAD FOR `to_thread` HERE, so the count below is of the engine's: the pool says a thread
+    # is idle only after the result is out, so how many it started was a matter of timing
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=1))
     env = await WorkflowEnvironment.start_time_skipping()
     try:
         monkeypatch.setattr(Client, "connect", _counted)  # after the engine's own client

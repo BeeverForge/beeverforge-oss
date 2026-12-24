@@ -296,15 +296,17 @@ def _product_section(calls: list[dict]) -> dict:
     }
 
 
-def dashboard(records: list[dict], project: str | None = None) -> dict:
+def dashboard(records: list[dict], project: str | None = None, *, only=None) -> dict:
     """The panel's dashboard payload. `projects` lists every key holding a row of a kind the
     dashboard reads (`DASHBOARD_KINDS`, for the selector); everything else is scoped to `project`
     (or the first project if none given). Cost breakdowns come from `agent_run` items
     (model/harness/role + cost); the per-task table joins each ticket's agent_runs
-    (cost/turns/models/harnesses) with its `job` record (wall-clock, state)."""
+    (cost/turns/models/harnesses) with its `job` record (wall-clock, state). `only` cuts the
+    selector to a confinement's projects."""
     projects = sorted({str(r.get("pk") or r.get("project") or "") for r in records
                        if (r.get("pk") or r.get("project"))
-                       and r.get("kind") in DASHBOARD_KINDS})
+                       and r.get("kind") in DASHBOARD_KINDS
+                       and (only is None or str(r.get("pk") or r.get("project")) in only)})
     project = project or (projects[0] if projects else "")
 
     scoped = [r for r in records if str(r.get("pk") or r.get("project") or "") == project]
@@ -439,7 +441,7 @@ def product_labels(language: str | None) -> dict:
 
 
 def cost_dashboard(project: str | None = None, table_name: str | None = None, *,
-                   language_of=None) -> dict:
+                   language_of=None, only=None) -> dict:
     """The full payload for GET /api/metrics — scan + per-project shape. Always returns a dict.
 
     AND THE AUTONOMY BLOCK (#85), from the same rows: how many of the project's cards reached
@@ -460,7 +462,7 @@ def cost_dashboard(project: str | None = None, table_name: str | None = None, *,
     except Exception as exc:  # noqa: BLE001 — the dashboard degrades to empty, never 500s
         log.warning("metrics scan failed for %s: %s", table_name or "the configured sink", exc)
         records, failed = [], exc
-    payload = dashboard(records, project=project)
+    payload = dashboard(records, project=project, only=only)
     chosen = payload["project"]
     language = language_of(chosen) if (language_of is not None and chosen) else None
     payload["product"]["said"] = {"labels": product_labels(language)}

@@ -99,7 +99,7 @@ REFUSALS = {
     "DENIED_SCOPE": ({}, dataclasses.replace(ADMIN, scopes=frozenset({base.PRODUCT}))),
     "DENIED_INSTALLATION": ({"installation": True},
                             dataclasses.replace(ADMIN, scopes=frozenset({base.FLOOR}))),
-    "DENIED": ({"needs_admin": True}, dataclasses.replace(ADMIN, admin=False)),
+    "DENIED": ({"needs_admin": True}, dataclasses.replace(ADMIN, admin=False, via="slack")),
     "NO_CODE_YET": ({"needs_code": True}, ADMIN),
 }
 

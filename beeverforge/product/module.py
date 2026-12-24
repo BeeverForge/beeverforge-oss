@@ -4408,7 +4408,8 @@ class ProductModule:
                     source=source, base=cfg.docs_branch, language=recorded(self.project),
                     as_read=as_read,
                     may_agree=may_act(self.project, actor, via=self._via),
-                    agreed=agreed and may_act(self.project, actor, via=self._via)),
+                    agreed=agreed and may_act(self.project, actor, via=self._via),
+                    agreed_by=actor),
                 # a number minted is a number saved, landed or not: the next writer must see it
                 saved=lambda r: ((f"REQ-{r.number:04d}", r.url)
                                  if r.number and not r.existed else None),
@@ -6331,6 +6332,8 @@ class ProductModule:
             if branches is None:
                 return WriteResult(ok=False, refusal=NOT_REFUSED,
                                    detail=_w(lang, "branches_unreadable"))
+            from beeverforge.product.requirement_acceptance import product_of
+
             root = Path(ctx.docs_path)
             ident = importing.import_id(brought, _today())
             if importing.record_of(root, ident) is not None:
@@ -6340,7 +6343,8 @@ class ProductModule:
                 brought, root=root, requirements_dir=ctx.requirements_dir,
                 first=importing.first_number(root, ctx.requirements_dir, branches,
                                              self.next_requirement_number()),
-                ident=ident, origin=origin, existing_terms=ctx.domain)
+                ident=ident, origin=origin, existing_terms=ctx.domain,
+                product=product_of(ctx.link.docs_repo))
         except Exception as exc:  # noqa: BLE001 — a plan that cannot be made writes nothing
             return _could_not(import_said("failed", language=lang, origin=origin),
                               act="plan an import", cause=exc)
@@ -7782,13 +7786,13 @@ class ProductModule:
                                                    project=getattr(self.project, "name", ""),
                                                    language=lang)))
                     else:
-                        why = getattr(board, "unasked", "")
+                        pair = getattr(board, "wrong_pair", None)
                         out.append(WriteResult(
                             ok=False, refusal=NOT_REFUSED, ref=f"#{number}",
-                            detail=" ".join(filter(None, [board_move_said(
-                                "unreachable", ref=number,
-                                project=getattr(self.project, "name", ""), language=lang),
-                                why if isinstance(why, str) else ""]))))
+                            detail=board_move_said(
+                                "wrong_pair" if isinstance(pair, str) else "unreachable",
+                                ref=number, project=getattr(self.project, "name", ""),
+                                email=pair if isinstance(pair, str) else "", language=lang)))
                     continue
             try:
                 # THROUGH THE CARD'S DOOR (ADR-0055, #414): placed in the queue by the board's own
@@ -8838,6 +8842,9 @@ class ProductModule:
         failed = correction_refused("failed", number=number, language=lang)
         landed = {"title_changed": title_changed, "residue": ""}
         also = also_on_it_said(also_on_it(before, after), lang)
+        # A CRITERION MOVED BETWEEN CARDS MAY BE LEFT ON NONE: said, never refused
+        if bar_changed and parts.get("criteria"):
+            also = " ".join(filter(None, [also, self._left_uncarried(card, tickets, before, bar)]))
 
         def write() -> WriteResult | None:
             """The text, then the title — TWO WRITES, TWO OUTCOMES. The act of a transition, always
@@ -8927,6 +8934,22 @@ class ProductModule:
         return WriteResult(ok=True, ref=f"#{number}",
                            detail=("" if removed is None
                                    else criteria_counted(removed, language=lang)), also=also)
+
+    def _left_uncarried(self, card, tickets, before: str, bar: list[str]) -> str:
+        """The sentence naming the criteria of `card`'s requirement that no card carries once its
+        criteria are `bar`, "" when every one is carried or the requirement cannot be read."""
+        from beeverforge.adapters.tracker.parse import parse_ticket_body
+        from beeverforge.product.voice import uncarried_said
+
+        number = requirement_a_card_executes(card.body or "")
+        ctx = self.context() if number else None
+        if not ctx or not ctx.available:
+            return ""
+        old = [c.text for c in parse_ticket_body(
+            id="", title="", body=before, repo="").acceptance_criteria]
+        found = _split_uncovers(ctx.corpus.by_number(number), tickets, card, bar, old)
+        return uncarried_said(found[1], getattr(self.project, "language", None)) \
+            if found and found[0] == "uncovered" else ""
 
     def _what_a_split_meets(self, number: str, *, only_the_waits: bool, ctx, language):
         """`(refusal, card, the requirement it executes, every card)` — what a correction of how the

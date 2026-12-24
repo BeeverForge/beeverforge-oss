@@ -21,7 +21,6 @@ began (`earlier`).
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import hashlib
 import json
 import logging
@@ -35,6 +34,7 @@ from pathlib import Path
 
 from beeverforge.adapters.agent.base import private_home
 from beeverforge.paths import journal_stem
+from beeverforge.roles import places
 from beeverforge.roles.tool import Act, Refused
 
 log = logging.getLogger("beeverforge.roles")
@@ -449,8 +449,8 @@ class Shelf:
     def _alone(self) -> Iterator[None]:
         """One writer of the product's proposals at a time, whichever process it is in: two
         conversations that propose together get two numbers."""
-        with (self.where / "proposals.lock").open("w") as held:
-            fcntl.flock(held, fcntl.LOCK_EX)
+        with places.lock_of(self.where / "proposals.lock").held(
+                timeout=places.RECORD_LOCK_SECONDS):
             yield
 
 

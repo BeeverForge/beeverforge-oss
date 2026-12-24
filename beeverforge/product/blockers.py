@@ -352,7 +352,8 @@ class Facts:
         """Whether the reader may run the floor."""
         from beeverforge.actions.base import FLOOR
 
-        return self.by is not None and bool(self.by.admin) and self.by.may_enter(FLOOR)
+        return (self.by is not None and self.by.has_role("operator")
+                and self.by.may_enter(FLOOR))
 
     def act(self, name: str, *, label: str, confirm: str = "", asks: dict | None = None,
             **params) -> dict:

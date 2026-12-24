@@ -43,6 +43,10 @@ from beeverforge.actions.base import (
     DENIED,
     FAILED,
     FLOOR,
+    FORECAST_CARD_MISSING,
+    FORECAST_FIELD_MISSING,
+    FORECAST_FIELD_NOT_DATE,
+    FORECAST_UNSUPPORTED,
     FOUR_EYES,
     INVALID,
     KEY_AMBIGUOUS,
@@ -63,6 +67,7 @@ from beeverforge.actions.base import (
     Outcome,
     done,
     failure_reference,
+    no_project_sentence,
     refused,
 )
 from beeverforge.actions.base import step as _step
@@ -459,10 +464,11 @@ async def _back_to_the_queue(project: str, issue: str, *, by: Actor,
     return done(text, **data) if answer.get("ok") else refused(CONFLICT, text, **data)
 
 
-async def _what_a_skip_leaves(project: str, issue: str) -> dict[str, str]:
+async def _what_a_skip_leaves(project: str, issue: str) -> dict:
     """What the parked job on `issue` says a skip of it leaves (`JobWorkflow.awaiting_action`,
     `if_skipped`): the pull request it leaves open, and the id the job settles its own skip
-    under. `{}` for a job that could not be asked, which the signal asks again and refuses."""
+    under, with the stop the job is in. `{}` for a job that could not be asked, which the signal
+    asks again and refuses."""
     from beeverforge.runtime.temporal import view as tv
 
     client, bad = await _connected()
@@ -470,7 +476,10 @@ async def _what_a_skip_leaves(project: str, issue: str) -> dict[str, str]:
         return {}
     try:
         parked = await tv.job_handle(client, project, issue).query("awaiting_action")
-        return dict((parked or {}).get("if_skipped") or {})
+        leaves = dict((parked or {}).get("if_skipped") or {})
+        if stop := (parked or {}).get("stop"):
+            leaves["stop"] = stop
+        return leaves
     except Exception as exc:  # noqa: BLE001 — the card is then settled as one with no pull request
         log.info("BEEVERFORGE_SKIP_PR_UNREAD %s#%s — the job did not say what its skip leaves (%s)",
                  project, issue, str(exc)[:160])
@@ -549,9 +558,10 @@ async def _skip(*, project: str, issue: str, by: Actor, quiet: bool = False) -> 
 
     # AN ENDING WITHOUT DELIVERY, ON THE CARD'S RECORD (`runtime/endings.py`): a start door does
     # not start it again as it is
-    ended = await asyncio.to_thread(_ended, proj, issue, tracker, "skipped", by=by,
-                                    why=await asyncio.to_thread(_what_it_stood_at, proj, issue))
     left = await _what_a_skip_leaves(proj.name, issue)
+    ended = await asyncio.to_thread(_ended, proj, issue, tracker, "skipped", by=by,
+                                    why=await asyncio.to_thread(_what_it_stood_at, proj, issue),
+                                    stop=left.get("stop"))
     if left.get("pr_url"):
         from beeverforge.product.voice import card_note
 
@@ -765,14 +775,15 @@ async def _finish_a_merged_card(proj, ref: str, *, by: Actor) -> dict:
     return {"delivered": delivered, "started": not delivered, "said": done_.message}
 
 
-def _ended(proj, issue: str, tracker, outcome: str, *, by: Actor, why: str) -> dict:
+def _ended(proj, issue: str, tracker, outcome: str, *, by: Actor, why: str,
+           stop: object = None) -> dict:
     """The facts of a person's ending that delivered nothing — a skip or a stop — as the card's
     door records them (`runtime/endings.py`). Never raises: a card that cannot be read is stamped
     with no digest, which a start door judges as it always did."""
     from beeverforge.runtime import endings
 
     return {endings.ENDED: endings.stamp_for(proj, issue, tracker=tracker, outcome=outcome,
-                                             reason=why, by=str(by))}
+                                             reason=why, by=str(by), stop=stop)}
 
 
 def _what_it_stood_at(project, issue: str) -> str:
@@ -1418,6 +1429,7 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
                               impediment_deadline_days=stopped_days(proj),
                               branch_id=await asyncio.to_thread(branch_id_of_a_job, proj,
                                                                 issue),
+                              correlation_id=getattr(by, "correlation_id", ""),
                               **kept_work.for_the_next_job(proj.name, issue)),
                     id=wf_id, task_queue=TASK_QUEUE, execution_timeout=job_ends_by(),
                 )
@@ -1591,7 +1603,8 @@ async def _start(*, project: str, issue: str, by: Actor, sandbox: str = "",
     log_dir.mkdir(parents=True, exist_ok=True)
     out = (log_dir / f"{issue}-run.log").open("w")
     subprocess.Popen(  # noqa: S603 — fixed argv, no shell, every element is ours or validated
-        [sys.executable, "-m", "beeverforge.cli", "run", found.name, issue, "--sandbox", sandbox],
+        [sys.executable, "-m", "beeverforge.cli", "run", found.name, issue, "--sandbox", sandbox,
+         "--correlation-id", getattr(by, "correlation_id", "")],
         stdout=out, stderr=out,
     )
     return done(f"#{issue}: started ({sandbox}) — {by} asked. Follow it at {log_dir}.{unchecked}"
@@ -1817,6 +1830,7 @@ async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote:
                            stops_have_codes=True,
                            impediment_deadline_days=stopped_days(found),
                            branch_id=branch,
+                           correlation_id=getattr(by, "correlation_id", ""),
                            **kept.for_the_next_job(found.name, str(issue)))
     except ValueError as exc:
         return refused(INVALID, str(exc))
@@ -1971,12 +1985,23 @@ def _a_product_admin(project, by: Actor) -> bool:
     NARROWER THAN `needs_admin` ON PURPOSE. On the panel every credential that got in is `admin`,
     a product-scoped one included, which is right for starting a preview of somebody's change and
     wrong for letting a preview run what that change declares (#348)."""
-    from beeverforge.product.module import may_act
-
     if getattr(by, "via", "") == "cli":
         return True
-    return may_act(project, str(getattr(by, "id", "") or ""), via=str(getattr(by, "via", "") or
-                                                                     "api"))
+    if by.has_role("product-owner"):
+        return True
+    product = getattr(project, "product", None)
+    names = {str(getattr(by, "id", "") or "")}
+    names.update(str(g) for g in (getattr(by, "groups", ()) or ()))
+    names.discard("")
+    return bool(names & {str(a) for a in (getattr(product, "admins", None) or ())})
+
+
+def _needs_product_owner(by: Actor, project, *, doing: str) -> Outcome | None:
+    """`None` for a product-owner (or the CLI), else the refusal naming the role."""
+    if _a_product_admin(project, by):
+        return None
+    return refused(DENIED, f"{doing} is a product admin's to do — it needs the product-owner "
+                           f"role; ask somebody who holds it.")
 
 
 async def _preview_own_shape(*, project: str, unit: str, by: Actor) -> Outcome:
@@ -2046,12 +2071,21 @@ async def _enable(*, project: str, by: Actor, enabled: bool = True) -> Outcome:
     Said explicitly because they look interchangeable from a channel and are not: disabling every
     project still leaves auto-split refilling TO-DO, and only pausing the schedule holds the queue
     (`emptying-todo-does-not-hold-the-queue`)."""
+    import asyncio
+
+    from beeverforge.lifecycle import project as project_record
     from beeverforge.registry import ProjectRegistry
 
     found, bad = _project(project)
     if bad:
         return bad
+    was = bool(getattr(found, "enabled", True))
     ProjectRegistry().set_enabled(found.name, bool(enabled))
+    if was != bool(enabled):
+        # THE RECORD SAYS WHEN PICKUP WAS OFF OR ON (#510): a repeated call that changes nothing
+        # records nothing. Best effort, as the card's own record is — the switch stands.
+        await asyncio.to_thread(project_record.pickup, found.name, enabled=bool(enabled),
+                                by=str(by.id or by))
     state = "enabled" if enabled else "disabled"
     tail = ("new tickets in TO-DO will be picked up." if enabled
             else "nothing new will be picked up; jobs already running are unaffected.")
@@ -3260,7 +3294,8 @@ async def _recheck(*, project: str, issue: str, by: Actor) -> Outcome:
                              timeout_minutes=watch.timeout_minutes,
                              url=getattr(watch, "url", "") or "",
                              delivers=not getattr(manifest, "environments", None),
-                             expects=expects, lead_first=is_a_session(proj)),
+                             expects=expects, lead_first=is_a_session(proj),
+                             correlation_id=getattr(by, "correlation_id", "")),
             # ONE ID PER MERGE: two looks at once (two rounds, a round and a person) cannot both
             # start a watch on it, whatever each read of the engine said a moment before
             id=f"beeverforge-deploy-{proj.name}-{issue}-recheck-{_one_per(str(pr))}",
@@ -4786,8 +4821,7 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
              "live": r.is_live,
              "superseded_by": r.superseded_by,
              # what dropping it has to say something about (#1306)
-             "replaced_numbers": [o.number for o in corpus.requirements
-                                  if o.superseded_by == r.number],
+             "replaced_numbers": [o.number for o in corpus.left_behind(r.number)],
              # a stale `Dropped by:` line on a requirement that is no longer dropped says nothing
              "dropped_reason": r.dropped_reason if r.status == "dropped" else "",
              "filed": filed.get(r.number, nothing_filed)}
@@ -4930,6 +4964,7 @@ async def _product_ingest(*, project: str, by: Actor, path: str = "") -> Outcome
     import asyncio
 
     from beeverforge.product.documents.ingest import ingest
+    from beeverforge.product.documents.sources import ingest_sources
 
     module, proj, bad = _product_module(project, by=by)
     if bad:
@@ -4943,8 +4978,9 @@ async def _product_ingest(*, project: str, by: Actor, path: str = "") -> Outcome
     # BROUGHT BY THIS PERSON: "a document was ingested" is said in their own conversation, the
     # panel's for a panel actor; one with none (the CLI) is heard in the room — for a client's
     # document only (`ingest._told_where`)
+    read = ingest if wanted else ingest_sources
     report = await asyncio.to_thread(
-        ingest, proj, root=Path(ctx.docs_path), commit=ctx.docs_commit,
+        read, proj, root=Path(ctx.docs_path), commit=ctx.docs_commit,
         paths=wanted or None, terms=[fact.term for fact in ctx.domain.live()],
         conversation=str(getattr(by, "conversation", "") or ""),
         budget_seconds=PRODUCT_INGEST_SECONDS)
@@ -5311,8 +5347,8 @@ def _waiting_said(proj, *, staged: int,
 
 
 def _vouched(by: Actor) -> bool:
-    """Whether this row vouches for `by` as an operator: an admin who may enter the floor."""
-    return bool(by.admin) and by.may_enter(FLOOR)
+    """Whether this row vouches for `by` as an operator: an actor holding operator in the floor."""
+    return by.has_role("operator") and by.may_enter(FLOOR)
 
 
 def _answers_parks(proj, by: Actor) -> bool:
@@ -5587,6 +5623,9 @@ async def _product_baseline(*, project: str, by: Actor, yes: object = False) -> 
         return bad
     del module  # the pass runs on the worker; this resolved the project and the product role
 
+    denied = _needs_product_owner(by, proj, doing="reading the whole codebase")
+    if denied is not None:
+        return denied
     if not _said_yes(yes):
         return refused(
             INVALID,
@@ -5594,14 +5633,7 @@ async def _product_baseline(*, project: str, by: Actor, yes: object = False) -> 
             f"its documentation repository — it spends real money and writes. Send `yes` to "
             f"confirm.", project=proj.name)
 
-    import asyncio
-
-    from beeverforge.product.module import may_act, unauthorized_message
-
     via = getattr(by, "via", "") or "api"
-    if not await asyncio.to_thread(lambda: may_act(proj, by.id, via=via)):
-        return refused(DENIED, unauthorized_message(proj), project=proj.name)
-
     client, bad_engine = await _connected()
     if bad_engine:
         return bad_engine
@@ -5803,9 +5835,7 @@ async def _product_sessions(*, project: str, by: Actor) -> Outcome:
     registered: dict[str, dict] = {}
     held_items: dict[str, object] = {}
     shared_readable = True
-    from beeverforge.product.module import may_act
-
-    admin = may_act(proj, by.id, via=getattr(by, "via", "") or "api")
+    admin = by.has_role("product-owner")
     try:
         for item in shared.listed(product_key(proj)):
             # A NEEDS-ACTION CONVERSATION is read by the person asked and the admins alone
@@ -5954,11 +5984,8 @@ def _may_read_it(proj, by: Actor, item) -> bool:
 
 def _may_manage(proj, by: Actor, item) -> bool:
     """Who may rename or delete a shared conversation: the person who opened it (or shared it),
-    and the product's admins — the people the project allows (`module.may_act`)."""
-    from beeverforge.product.module import may_act
-
-    return bool(by.id) and (item.created_by == by.id
-                            or may_act(proj, by.id, via=getattr(by, "via", "") or "api"))
+    and the product's product-owners (ADR-0057 D3)."""
+    return bool(by.id) and (item.created_by == by.id or by.has_role("product-owner"))
 
 
 def _manageable(proj, by: Actor, thread: str, *, verb: str):
@@ -6215,7 +6242,6 @@ async def _product_time(*, project: str, by: Actor, period: str = "day", since: 
         return bad
     from beeverforge.memory import transcript
     from beeverforge.product import time_spent
-    from beeverforge.product.module import may_act
 
     period, shape = str(period or "day").strip().lower(), str(format or "json").strip().lower()
     if period not in time_spent.PERIODS:
@@ -6226,7 +6252,7 @@ async def _product_time(*, project: str, by: Actor, period: str = "day", since: 
         start, end = time_spent.window(since, until)
     except ValueError as exc:
         return refused(INVALID, str(exc))
-    admin = may_act(proj, by.id, via=getattr(by, "via", "") or "api")
+    admin = by.has_role("product-owner")
     lookback = (start - timedelta(days=1)).isoformat() if start is not None else ""
 
     def _read() -> list[dict]:
@@ -6296,11 +6322,10 @@ async def _product_file_attachment(*, project: str, by: Actor, attachment: str,
     from beeverforge.api.product_chat import conversation_for
     from beeverforge.product import attachments as files
     from beeverforge.product.key import product_key
-    from beeverforge.product.module import may_act
 
-    if not may_act(proj, by.id, via=getattr(by, "via", "") or "api"):
-        return refused(DENIED, "filing a document writes to the product's context repository, and "
-                               "that is a product admin's to do — ask one to file it.")
+    denied = _needs_product_owner(by, proj, doing="filing a document")
+    if denied is not None:
+        return denied
     asked_room = str(room).strip().lower() in ("1", "true", "yes")
     conversation, why = conversation_for(by, proj, {"room": asked_room, "session": session})
     if not conversation:
@@ -6519,12 +6544,12 @@ async def _product_document_delete(*, project: str, by: Actor, id: str = "",  # 
     if bad:
         return bad
     from beeverforge.product import documents_view
-    from beeverforge.product.module import may_act
 
     if not str(id or "").strip():
         return refused(INVALID, "say which document to delete — and say yes: nothing was deleted.")
-    if not may_act(proj, by.id, via=getattr(by, "via", "") or "api"):
-        return refused(DENIED, "deleting a document is a product admin's to do — ask one.")
+    denied = _needs_product_owner(by, proj, doing="deleting a document")
+    if denied is not None:
+        return denied
     if (read_only := _a_record_of_the_code(id)) is not None:
         return read_only
     try:
@@ -6567,13 +6592,12 @@ async def _product_discard_attachment(*, project: str, by: Actor, attachment: st
     from beeverforge.product import attachments as files
     from beeverforge.product.conversation import is_room
     from beeverforge.product.key import product_key
-    from beeverforge.product.module import may_act
 
     asked_room = str(room).strip().lower() in ("1", "true", "yes")
     conversation, why = conversation_for(by, proj, {"room": asked_room, "session": session})
     if not conversation:
         return refused(DENIED, why)
-    if is_room(conversation) and not may_act(proj, by.id, via=getattr(by, "via", "") or "api"):
+    if is_room(conversation) and not _a_product_admin(proj, by):
         return refused(DENIED, "a file in the project's room is everybody's — a product admin "
                                "takes it out.")
     found = files.find(product_key(proj), conversation=conversation, ident=attachment)
@@ -6657,11 +6681,10 @@ async def _product_conversation_context(*, project: str, by: Actor, session: str
     from beeverforge.api.product_chat import staged_for
     from beeverforge.product import conversation_context, shared
     from beeverforge.product.key import product_key
-    from beeverforge.product.module import may_act
 
     corpus = ctx.corpus if getattr(ctx, "available", False) else None
     tickets, stages = await _the_whole_board(proj)
-    admin = may_act(proj, by.id, via=getattr(by, "via", "") or "api")
+    admin = by.has_role("product-owner")
     identity = _tracker_identity(proj, by)
 
     def _gather() -> dict:
@@ -7492,7 +7515,7 @@ def _confirm_once(project: str, intent: str, ref: str, by: Actor) -> Outcome:
     from beeverforge.actions.floor_intents import FLOOR_ROWS
 
     spec = CATALOG.get(FLOOR_ROWS.get(intent, intent))
-    if spec is not None and ((spec.needs_admin and not by.admin) or not by.may_enter(spec.scope)):
+    if spec is not None and (not by.has_role(spec.role) or not by.may_enter(spec.scope)):
         log.info("DENIED %s #%s typed by %s on %s: not staged", intent, ref, by, project)
         return _said_done(intent, f"#{ref}", refused(DENIED, f"{by} is not allowed to {intent}."),
                           project, {"performed": None, "issue": ref},
@@ -7946,7 +7969,7 @@ async def _with_the_work_filed(accepted: Outcome, *, project: str, number: int,
                                                  asked_for=False)
         await asyncio.to_thread(_plan_item_broken_down, proj, number, filed)
     except _AlreadyBreakingDown as running:
-        await asyncio.to_thread(_plan_item_broken_down, proj, number)
+        await asyncio.to_thread(_plan_item_broken_down, proj, number, running.filed)
         data = {**accepted.data, "project": project, "number": number,
                 "filed": running.filed or [], "nothing_to_build": False, "running": True}
         return done(f"{accepted.message} {_the_running_breakdown(number, running.filed)}",
@@ -8215,11 +8238,11 @@ async def _product_break_down(*, project: str, number: str, by: Actor,
             INVALID, "nothing was filed: `missing` is the title of each part the requirement "
                      "lacks, a list or one per line.", project=proj.name, number=num)
 
-    from beeverforge.product.module import _not_a_promise, may_act, unauthorized_message
+    from beeverforge.product.module import _not_a_promise
 
-    via = getattr(by, "via", "") or "api"
-    if not await asyncio.to_thread(lambda: may_act(proj, by.id, via=via)):
-        return refused(DENIED, unauthorized_message(proj), project=proj.name, number=num)
+    denied = _needs_product_owner(by, proj, doing="breaking a requirement down")
+    if denied is not None:
+        return denied
     from beeverforge.product.before_code import breakdown_wait
 
     waiting = await asyncio.to_thread(breakdown_wait, proj, num, getattr(proj, "language", None))
@@ -8259,7 +8282,7 @@ async def _product_break_down(*, project: str, number: str, by: Actor,
                                                  asked_for=True)
         await asyncio.to_thread(_plan_item_broken_down, proj, num, filed)
     except _AlreadyBreakingDown as running:
-        await asyncio.to_thread(_plan_item_broken_down, proj, num)
+        await asyncio.to_thread(_plan_item_broken_down, proj, num, running.filed)
         data = {"project": proj.name, "number": num, "filed": running.filed or [],
                 "running": True}
         said = _the_running_breakdown(num, running.filed) + kept
@@ -8399,12 +8422,13 @@ async def _product_release(*, project: str, issue: str, by: Actor,
             f"nothing was released: this puts #{ref} in front of the client's users, with your "
             f"name on it as the approval. That needs `yes`.")
 
-    from beeverforge.product.module import may_act, unauthorized_message
-
-    via = getattr(by, "via", "") or "api"
-    if not await asyncio.to_thread(lambda: may_act(proj, by.id, via=via)):
-        return refused(DENIED, unauthorized_message(proj))
-
+    if not _a_product_admin(proj, by):
+        theirs = (getattr(proj, "release_by_requester", False) is True
+                  and by.has_role("requester") and module.asked_for(str(ref), by.id))
+        if not theirs:
+            denied = _needs_product_owner(by, proj, doing="releasing a delivery")
+            if denied is not None:
+                return denied
     from beeverforge.lifecycle import CardEvent
     from beeverforge.product.release import release
 
@@ -8752,6 +8776,10 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
                 from beeverforge.contracts.refs import canonical_ref
 
                 column = (placed or {}).get(canonical_ref(wanted)) if placed is not None else None
+                from beeverforge.adapters.tracker.parse import requester_fields
+
+                kept["requester"] = str(getattr(ticket, "requester", "") or "") or str(
+                    (requester_fields(raw) or {}).get("requester", "") or "")
                 detail = {"ref": canonical_ref(wanted), "readable": True, "title": ticket.title,
                           "body": raw, "state": state, "column": column or "",
                           "opened_by_product": opened,
@@ -8770,16 +8798,26 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
     # and has not finished — the one place a change can be waiting on the person who asked for it —
     # and the module says whether THIS viewer may send it back (`ProductModule.adjust_view`).
     shown = read["card"]
+    on_card = {"ref": str(shown.get("ref", "")) if shown else "",
+               "requester": kept.get("requester", "")}
     if (shown and shown.get("readable") and shown.get("open") and shown.get("started")
             and not shown.get("finished")):
-        vouched = bool(by.admin) and by.may_enter(FLOOR)
+        vouched = by.has_role("operator") and by.may_enter(FLOOR)
         shown["adjust"] = await asyncio.to_thread(
             lambda: module.adjust_view(shown["ref"], actor=by.id, vouched=vouched))
+        if shown["adjust"].get("offered") and not _admitted_on_card(
+                "product_adjust", by, proj, on_card, project=proj):
+            shown["adjust"] = {"offered": False,
+                               "note": shown["adjust"].get("note", "")}
         # …AND ITS OTHER HALF, "THIS IS IT" (#448 slice 3): drawn only where the module says this
         # viewer may accept and there is a head they tried
         if callable(getattr(module, "accept_view", None)):
             shown["accept"] = await asyncio.to_thread(
                 lambda: module.accept_view(shown["ref"], actor=by.id, vouched=vouched))
+            if shown["accept"].get("offered") and not _admitted_on_card(
+                    "product_accept_change", by, proj, on_card, project=proj):
+                shown["accept"] = {"offered": False,
+                                   "note": shown["accept"].get("note", "")}
     # PUT IN THE QUEUE, FROM THE CARD (#562): the product owner reads the board, and a card nobody
     # started is one they may say the factory takes up next — the module says whether it is
     # offered to THIS person (`ProductModule.queue_view`); the press is `product_promote`
@@ -8787,9 +8825,17 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
         shown["queue"] = await asyncio.to_thread(
             lambda: module.queue_view(shown["ref"], actor=by.id, column=shown.get("column", ""),
                                       board=board))
+        if shown["queue"].get("offered") and not _admitted_on_card(
+                "product_promote", by, proj, on_card, project=proj):
+            shown["queue"] = {"offered": False, "note": shown["queue"].get("note", "")}
     # A CARD WHOSE WORK STOPPED AND WAITS ON A PERSON (#482): what the stop means, and what this
     # viewer may do about it — the module says (`ProductModule.parked_view`)
     read["card"] = await asyncio.to_thread(_with_its_park, module, proj, shown, by)
+    if (read["card"] and isinstance(read["card"].get("parked"), dict)
+            and read["card"]["parked"].get("offered")
+            and not _admitted_on_card("product_resume_parked", by, proj, on_card,
+                                      project=proj)):
+        read["card"]["parked"]["offered"] = False
     # WHAT THE CARD REALLY IS, AND ITS WAY OUT (T1): the controls follow the card's state, never
     # its column — a card no job holds is sent back to the queue with an instruction
     if read["card"] and read["card"].get("readable") and read["card"].get("open"):
@@ -8827,7 +8873,7 @@ def _tech_lead_actor(by: Actor) -> Actor:
         str(getattr(by, "display", "") or "") or str(by.id))
     return Actor(id="techlead", display=_THROUGH_THE_TECH_LEAD.format(person=person)
                  if person else "the Tech Lead", via=getattr(by, "via", "") or "api",
-                 admin=True, scopes=None)
+                 admin=True, roles=frozenset({"operator", "product-owner"}), scopes=None)
 
 
 class _LiveWorld:
@@ -9413,7 +9459,7 @@ async def _product_withdraw_card(*, project: str, number: str, reason: str, by: 
     # the first cut). The floor's rows already vouch for one; on this surface an operator is the
     # actor the transport says is an admin AND who may enter the floor — a product-scoped
     # credential never is, so a business analyst gains nothing by it.
-    operator = bool(by.admin) and by.may_enter(FLOOR)
+    operator = by.has_role("operator") and by.may_enter(FLOOR)
     # THE FLOOR'S WORD FOR THE SAME CLOSE (`_closes_delivered`, #162, #979). A removal records
     # nothing delivered, and a card whose pull request merged is never removed (`_withdraw_refusal`)
     delivered = not removing and await asyncio.to_thread(_closes_delivered, proj, stage.key,
@@ -9447,7 +9493,7 @@ async def _product_adjust(*, project: str, number: str, instruction: str, by: Ac
     bar = [line.strip().lstrip("-*").strip() for line in str(criteria or "").splitlines()]
     # AN OPERATOR IS VOUCHED FOR as on `product_withdraw_card` (#384): an admin who may enter
     # the floor — a product-scoped credential never is
-    vouched = bool(by.admin) and by.may_enter(FLOOR)
+    vouched = by.has_role("operator") and by.may_enter(FLOOR)
     result = await asyncio.to_thread(
         lambda: module.send_back(ref, actor=by.id, instruction=instruction,
                                  criteria=[c for c in bar if c], vouched=vouched))
@@ -9531,7 +9577,7 @@ async def _product_accept_change(*, project: str, number: str, by: Actor,
     ref = str(number or "").strip().lstrip("#")
     if not ref:
         return refused(INVALID, "say which card.")
-    vouched = bool(by.admin) and by.may_enter(FLOOR)
+    vouched = by.has_role("operator") and by.may_enter(FLOOR)
     # WHERE "IT WENT IN" IS TOLD when no delivery of the card names a conversation: this person's
     # own (`Actor.conversation`, #33 slice 3), or nowhere
     where = str(getattr(by, "conversation", "") or "")
@@ -9572,16 +9618,13 @@ async def _product_record_decision(*, project: str, number: str, decision: str, 
         return refused(INVALID, f"nothing was recorded on requirement {num} without `yes`.")
     where = f"{by} ({getattr(by, 'via', '') or 'api'})"
     from beeverforge.product import action_sessions
-    from beeverforge.product.module import may_act
 
     def write():
         # AN ANSWER TO AN OPEN QUESTION CLOSES IT THROUGH THIS DOOR TOO (2026-12-13): the questions
-        # are the requirement's, not a conversation's. Asked only for somebody whose decision is
-        # recorded: the refusal below costs no model call
+        # are the requirement's, not a conversation's. The row already required product-owner.
         lang = getattr(proj, "language", None)
         settles, spoken = action_sessions.settles_of(
-            proj, module, num, said, language=lang) if may_act(
-                proj, by.id, via=getattr(module, "_via", "api")) else ([], {})
+            proj, module, num, said, language=lang) if _a_product_admin(proj, by) else ([], {})
         result = module.record_decision(num, decision=said, actor=by.id, where=where,
                                         **({"settles": settles} if settles else {}))
         follow = (action_sessions.after_an_answer(proj, module, num, language=lang, spoken=spoken,
@@ -9696,18 +9739,18 @@ async def _product_import(*, project: str, by: Actor, source: str = "", origin: 
     import asyncio
 
     from beeverforge.product import importing
-    from beeverforge.product.module import may_act, unauthorized_message
     from beeverforge.product.voice import import_said
 
     module, proj, bad = _product_module(project, by=by)
     if bad:
         return bad
     lang = getattr(proj, "language", None)
-    if not await asyncio.to_thread(lambda: may_act(proj, by.id, via=by.via or "api")):
+    denied = _needs_product_owner(by, proj, doing="importing into the product")
+    if denied is not None:
         if not _said_yes(yes):
             return refused(INVALID, import_said("no_yes", language=lang), project=proj.name,
                            written=False)
-        return refused(DENIED, unauthorized_message(proj), project=proj.name)
+        return denied
     where, bad = _import_source(proj, source, by=by)
     if bad:
         return bad
@@ -9736,6 +9779,9 @@ async def _product_import(*, project: str, by: Actor, source: str = "", origin: 
     result = await asyncio.to_thread(
         lambda: module.import_requirements(brought, actor=by.id, origin=said_origin,
                                            token=str(token or "").strip()))
+    from beeverforge.product import handoff_door
+
+    await asyncio.to_thread(handoff_door.settle, proj, brought, result)
     the_plan = getattr(result, "plan", None)
     if getattr(result, "moved", False) and the_plan is not None:
         return refused(CONFLICT, result.detail, project=proj.name, plan=the_plan.as_dict(),
@@ -9743,6 +9789,122 @@ async def _product_import(*, project: str, by: Actor, source: str = "", origin: 
     return _write_outcome(result, did="imported the folder", project=proj.name,
                           plan=the_plan.as_dict() if the_plan else {},
                           landed=list(getattr(result, "landed", []) or []))
+
+
+# ── a handoff over the API (#263) ────────────────────────────────────────────────────────────
+
+async def _product_handoff_discover(*, by: Actor) -> Outcome:
+    """What this deployment accepts from a producer: the contract's versions and limits."""
+    from beeverforge.product import handoff_door
+
+    return done(f"a handoff is sent as a .zip to a named product, and lands only on a person's "
+                f"yes. {handoff_door.STARTED_BEFORE_CODE}", **handoff_door.accepted(),
+                before_code=handoff_door.STARTED_BEFORE_CODE)
+
+
+def _upload_of(archive: str) -> tuple[Path | None, Outcome | None]:
+    from beeverforge.product import handoff_door
+
+    path = handoff_door.staged(archive)
+    if path is None:
+        return None, refused(INVALID, "send the archive as the request's body to the handoff "
+                                      "route: this action reads only an upload of that request.")
+    return path, None
+
+
+async def _product_handoff_check(*, archive: str, by: Actor) -> Outcome:
+    """The dry run of a submission: the contract's check and the import's reading; keeps nothing."""
+    import asyncio
+
+    from beeverforge import handoff
+    from beeverforge.product import handoff_door
+
+    path, bad = _upload_of(archive)
+    if bad:
+        return bad
+    try:
+        notes = await asyncio.to_thread(handoff_door.check, path)
+    except handoff_door.Refused as exc:
+        return done(f"the deployment would refuse this handoff: {exc.sentence}",
+                    verdict=exc.verdict, findings=list(exc.findings), notes=[])
+    except handoff.HandoffCheckError as exc:
+        return refused(FAILED, str(exc))
+    return done("the deployment would take this handoff. Nothing was kept.",
+                verdict=handoff.TAKE, findings=[], notes=notes)
+
+
+def handoff_target(project: str) -> tuple[object | None, Outcome | None]:
+    """`(project, None)` for a product a handoff may be submitted to, or the refusal.
+
+    NOT `_project`: its refusal lists every registered project, and a producer is told nothing of
+    the deployment but who can start the product it named."""
+    from beeverforge.product import handoff_door
+    from beeverforge.registry import ProjectRegistry
+
+    try:
+        found = ProjectRegistry().get(project)
+    except KeyError:
+        return None, refused(NOT_FOUND, f"{no_project_sentence(project)}. "
+                                        f"{handoff_door.STARTED_BEFORE_CODE}")
+    cfg = getattr(found, "product", None)
+    if cfg is None or not getattr(cfg, "enabled", True):
+        return None, refused(INVALID, f"{project} has no product role enabled, so it has no "
+                                      f"import inbox to submit to.")
+    return found, None
+
+
+async def _product_handoff_submit(*, project: str, archive: str, by: Actor) -> Outcome:
+    """Put a handoff into a product's import inbox. Nothing lands: `product_import` with the
+    reference as its source shows the plan, and lands it on a person's yes."""
+    import asyncio
+
+    from beeverforge import handoff
+    from beeverforge.product import handoff_door
+
+    proj, bad = handoff_target(project)
+    if bad:
+        return bad
+    path, bad = _upload_of(archive)
+    if bad:
+        return bad
+    try:
+        record = await asyncio.to_thread(handoff_door.submit, proj, path)
+    except handoff.HandoffCheckError as exc:
+        return refused(FAILED, str(exc), project=proj.name)
+    return _submission_outcome(record, submitting=True)
+
+
+def _submission_outcome(record: dict, *, submitting: bool = False) -> Outcome:
+    """One submission as a producer reads it. A refused one is a refusal of the submit, and an
+    answer of the status read."""
+    from beeverforge.product import handoff_door
+
+    ref, state = record["reference"], record["state"]
+    values = {"project": record["project"], "reference": ref, "state": state,
+              "import_id": record.get("import_id", ""), "sentence": record.get("sentence", "")}
+    if state == handoff_door.LANDED:
+        return done(f"{ref} landed as the import {values['import_id']}.", **values)
+    if state == handoff_door.REFUSED:
+        said = f"{ref} was refused: {values['sentence']}"
+        return refused(INVALID, said, **values) if submitting else done(said, **values)
+    return done(f"{ref} is waiting for a person: nothing has landed. Somebody who may import into "
+                f"{record['project']} runs `product_import` with `source` `{ref}`.", **values)
+
+
+async def _product_handoff_status(*, project: str, reference: str, by: Actor) -> Outcome:
+    """Where a submission stands, by its reference."""
+    import asyncio
+
+    from beeverforge.product import handoff_door
+
+    proj, bad = handoff_target(project)
+    if bad:
+        return bad
+    record = await asyncio.to_thread(handoff_door.submission, proj, reference)
+    if record is None:
+        return refused(NOT_FOUND, f"{project} has no submission {reference!r}.",
+                       project=proj.name)
+    return _submission_outcome(record)
 
 
 def _filing_key_text(raw: object) -> tuple[str, Outcome | None]:
@@ -10538,7 +10700,7 @@ async def _delivered_by_a_later_run(proj, tracker, board, issue: str, *,
     note = later_deploy.delivered_note(found.proof, env=watch.env,
                                        language=getattr(proj, "language", None))
     who = by or Actor(id=_THE_PLATFORM, display=_THE_PLATFORM, via="platform", admin=True,
-                      scopes=None)
+                      roles=frozenset({"operator"}), scopes=None)
     stage = await asyncio.to_thread(_stage, proj, board, ref)
 
     async def no_job_waits() -> Outcome | None:
@@ -11569,6 +11731,97 @@ async def _the_comment_is_read_now(proj) -> None:
                  "the minute", proj.name, str(exc)[:160])
 
 
+async def _card_forecast(*, project: str, issue: str, date: str, by: Actor) -> Outcome:
+    """Write the caller's expected date into the project's tracker date field (#511).
+
+    A project names that field in its manifest (`forecast_field:`); absent, the row does nothing
+    and says why. A named field is written through the tracker's `WritesForecast` capability —
+    idempotent when it already holds the date, never created, never a comment. The date is the
+    caller's; where it comes from is not this row's question."""
+    import asyncio
+    import datetime
+
+    from beeverforge import plugins
+    from beeverforge.adapters.tracker import base as tracker_base
+    from beeverforge.adapters.tracker.registry import tracker_kind, tracker_row
+    from beeverforge.loader import load_manifest
+    from beeverforge.util.causes import first_message
+
+    proj, tracker, _board, bad = _board_pair(project)
+    if bad:
+        return bad
+    try:
+        manifest = await asyncio.to_thread(load_manifest, proj)
+    except Exception as exc:  # noqa: BLE001 — no manifest is a refusal, not a traceback
+        return refused(
+            UNAVAILABLE,
+            f"nothing was written on {issue}: {proj.name}'s manifest could not be read "
+            f"({first_message(exc, limit=140)})", project=proj.name)
+    field = str(getattr(manifest, "forecast_field", "") or "").strip()
+    if not field:
+        return done(
+            f"{proj.name} names no forecast_field in its manifest, so nothing was written — set "
+            f"forecast_field: to the name of a date field on its board to turn card_forecast on",
+            project=proj.name, issue=str(issue), changed=False)
+    text = str(date or "").strip()
+    try:
+        parsed = datetime.date.fromisoformat(text)
+    except ValueError:
+        parsed = None
+    if parsed is None or parsed.isoformat() != text:
+        return refused(
+            INVALID,
+            f"nothing was written on {issue}: the date must be a calendar date as YYYY-MM-DD, "
+            f"not {text!r}.", project=proj.name)
+    cannot_write = plugins.sentence(
+        tracker_row(tracker_kind(proj)), "when_unwritable",
+        "tracker cannot write a date field", proj)
+    if not isinstance(tracker, tracker_base.WritesForecast) or not callable(
+            getattr(tracker, "write_forecast", None)):
+        return refused(
+            INVALID,
+            f"nothing was written on {issue}: {proj.name}'s {cannot_write}.",
+            project=proj.name, reason=FORECAST_UNSUPPORTED)
+    try:
+        outcome = await asyncio.to_thread(tracker.write_forecast, ref=str(issue), field=field,
+                                          date=text)
+    except Exception as exc:  # noqa: BLE001 — the tracker refused; nothing was written
+        return refused(
+            UNAVAILABLE,
+            f"nothing was written on {issue}: the tracker refused {text} in {field!r} "
+            f"({first_message(exc, limit=140)})", project=proj.name)
+    if outcome == tracker_base.FORECAST_FIELD_MISSING:
+        return refused(
+            NOT_FOUND,
+            f"{proj.name}'s board has no field named {field!r} (the manifest's forecast_field) — "
+            f"nothing was created; add the date field on the board, or correct forecast_field.",
+            project=proj.name, reason=FORECAST_FIELD_MISSING)
+    if outcome == tracker_base.FORECAST_FIELD_NOT_DATE:
+        return refused(
+            INVALID,
+            f"{field!r} on {proj.name}'s board is not a date field — nothing was written and no "
+            f"field was created; forecast_field must name a date field.",
+            project=proj.name, reason=FORECAST_FIELD_NOT_DATE)
+    if outcome == tracker_base.FORECAST_NO_CARD:
+        return refused(NOT_FOUND, f"{issue} is not on {proj.name}'s board — nothing was written.",
+                       project=proj.name, reason=FORECAST_CARD_MISSING)
+    if outcome == tracker_base.FORECAST_UNCHANGED:
+        return done(f"{issue}'s {field} is already {text} — nothing changed ({by})",
+                    project=proj.name, issue=str(issue), field=field, date=text, changed=False)
+    if outcome == tracker_base.FORECAST_SET:
+        return done(f"wrote {text} into {field} on {issue} ({by})", project=proj.name,
+                    issue=str(issue), field=field, date=text, changed=True)
+    if outcome == tracker_base.FORECAST_UNSUPPORTED:
+        return refused(
+            INVALID,
+            f"nothing was written on {issue}: {proj.name}'s {cannot_write}.",
+            project=proj.name, reason=FORECAST_UNSUPPORTED)
+    return refused(
+        UNAVAILABLE,
+        f"nothing was written on {issue}: the tracker answered {outcome!r} to the date write.",
+        project=proj.name)
+
+
 async def _card_comment(*, project: str, issue: str, message: str, by: Actor) -> Outcome:
     """Say something on a card, in the person's own name. Where the project's comments are answered
     (`comments.answered_here`), the comment starts its own answer."""
@@ -12302,7 +12555,7 @@ async def _env_check(*, project: str, by: Actor, restore: bool = False) -> Outco
     found, bad = _project(project)
     if bad:
         return bad
-    if restore is True and not (by.via == "cli" and by.admin):
+    if restore is True and not (by.via == "cli" and by.has_role("admin")):
         return refused(INVALID, f"`setup:` is run for this check in a shell where the factory runs "
                                 f"— `beeverforge env check {found.name} --restore`. Nothing was "
                                 f"started.", project=found.name)
@@ -13068,8 +13321,33 @@ async def _env_apply_impl(*, project: str, by: Actor, yes: object = False,
 
 # ── people: an invitation from the panel (#33) ──────────────────────────────────────────────────
 
+def _invitation_projects(value: object) -> list[str]:
+    """The project names an invitation confines its person to, in order and without repeats."""
+    if value is None or value == "":
+        return []
+    if isinstance(value, str):
+        items: list[object] = value.split(",")
+    elif isinstance(value, list | tuple):
+        items = list(value)
+    else:
+        raise ValueError(f"{value!r} is not a list of project names — pass a list, or project "
+                         f"names separated by commas")
+    out: list[str] = []
+    for item in items:
+        if not isinstance(item, str):
+            raise ValueError(f"{item!r} is not a project name — every project name is text")
+        name = item.strip()
+        if name and name not in out:
+            out.append(name)
+    if not out:
+        raise ValueError("projects names no project — name one project, or leave it out for an "
+                         "unconfined invitation")
+    return out
+
+
 async def _people_invite(*, person: str, by: Actor, display: str = "",
-                         product: object = "", board: object = "") -> Outcome:
+                         product: object = "", board: object = "",
+                         projects: object = None) -> Outcome:
     """Issue a one-time registration link for `person`, vouched for by whoever asked.
 
     THE VOUCHER IS THE ACTOR, and an anonymous actor cannot vouch: a shared-token caller has no
@@ -13086,8 +13364,12 @@ async def _people_invite(*, person: str, by: Actor, display: str = "",
     scoped actor, of either area, is refused; the administrator's credential is unscoped. That
     refusal was this body's first line and is the row's declaration now (`installation=True`,
     #741): `perform` asks it for every row that changes the installation, so the rows that came
-    after this one cannot forget it."""
+    after this one cannot forget it.
+
+    AN ID THE HOST GRANTS `approver` IS INVITED AT THE HOST ONLY (ADR-0057 D3): from anywhere else,
+    whoever holds the link would choose that approver's password."""
     from beeverforge.identity import people as _people
+    from beeverforge.identity.base import PROJECT_GROUP_PREFIX
     from beeverforge.identity.local import BOARD_GROUP, PRODUCT_GROUP
 
     scoped = _said_yes(product) or str(product or "").strip().lower() == "product"
@@ -13096,16 +13378,27 @@ async def _people_invite(*, person: str, by: Actor, display: str = "",
         return refused(INVALID, "an invitation is to the product owner's area or to the board; "
                                 "to both is the administrator's, which is an invitation with "
                                 "neither")
+    try:
+        confined_to = _invitation_projects(projects)
+    except ValueError as exc:
+        return refused(INVALID, f"no invitation was issued — {exc}")
+    groups = ((PRODUCT_GROUP,) if scoped else (BOARD_GROUP,) if boarded else ())
+    groups += tuple(f"{PROJECT_GROUP_PREFIX}{name}" for name in confined_to)
     why = _people.sink_is_durable()
     if why:
         return refused(UNAVAILABLE, why)
     from beeverforge.observability.query import StoreUnreadable
 
+    at_the_host = by.via == "cli"
     try:
-        got = _people.PeopleStore().invite(str(person or ""), display=str(display or ""),
-                                           groups=((PRODUCT_GROUP,) if scoped else
-                                                   (BOARD_GROUP,) if boarded else ()),
-                                           by=(by.id or "").strip())
+        store = _people.PeopleStore()
+        # somebody already registered is answered as before: nothing is created for them
+        if not at_the_host and str(person or "").strip() not in store.snapshot().people:
+            word, why = _people.host_approver_refusal(str(person or ""), groups)
+            if word:
+                return refused(UNAVAILABLE if word == "unavailable" else DENIED, why)
+        got = store.invite(str(person or ""), display=str(display or ""), groups=groups,
+                           by=(by.id or "").strip(), from_host=at_the_host)
     except StoreUnreadable as exc:
         # AN INVITATION IS CHECKED AGAINST WHO IS ALREADY REGISTERED, and a store that cannot be
         # read cannot say: the old empty answer minted a second link for somebody who already
@@ -13120,7 +13413,8 @@ async def _people_invite(*, person: str, by: Actor, display: str = "",
     return done(f"invitation for {invitation.id} issued, vouched for by {invitation.by}; send them "
                 f"the link appended to the panel's address — it registers them once and expires "
                 f"in {days} days", link=link, person=invitation.id, by=invitation.by,
-                expires_at=invitation.expires_at, product=scoped, board=boarded)
+                expires_at=invitation.expires_at, product=scoped, board=boarded,
+                projects=confined_to)
 
 
 async def _people_name(*, person: str, display: str, by: Actor) -> Outcome:
@@ -13856,7 +14150,7 @@ async def _box_prove(*, project: str, by: Actor, repo: str = "", ref: str = "", 
                                 f"never recorded, so a proof of it here would answer nobody. "
                                 f"Nothing was started.", project=found.name, ref=ref)
     from beeverforge.adapters.sandbox.registry import durable_refusal, installed_box_traits
-    from beeverforge.factory import resolve_box_image
+    from beeverforge.factory import image_outside_namespaces, resolve_box_image
     from beeverforge.runtime.temporal import TASK_QUEUE
     from beeverforge.runtime.temporal.io import BoxProveInput, default_sandbox
 
@@ -13879,6 +14173,9 @@ async def _box_prove(*, project: str, by: Actor, repo: str = "", ref: str = "", 
     # image the box cannot honour, would otherwise be answered `running` and fail on the worker
     # where nobody reads it. The box is stamped into the input, so the worker proves what was asked.
     box_kind = (sandbox or "").strip().lower() or default_sandbox()
+    if image and (why := image_outside_namespaces(image.strip())):
+        return refused(INVALID, f"{why}. Nothing was started.", project=found.name,
+                       sandbox=box_kind)
     try:
         resolve_box_image(view, explicit=image or None, sandbox=box_kind)
         why = durable_refusal(box_kind)
@@ -14343,14 +14640,15 @@ async def _project_set_box_image(*, project: str, by: Actor, image: str = "") ->
 
     REFUSES WHAT `box prove` REFUSES BEFORE IT STARTS (#539): the same `resolve_box_image`, asked
     of the box this deployment runs, says an image its sandbox kind cannot honour; and a reference
-    that does not parse is refused with it. Every refusal is `INVALID` with "Nothing was changed".
+    that does not parse, or one outside the deployment's allowed namespaces (#665), is refused with
+    it. Every refusal is `INVALID` with "Nothing was changed" and never repeats the value.
 
     AN IMAGE THAT CHANGED MARKS EVERY RECORDED PROOF OF THE PROJECT STALE, so the gate holds with
     the reason and the next job or `box prove` proves the box in the new image. The same image set
     again is no change: nothing is written and no proof is marked."""
     from beeverforge import box_prove
     from beeverforge.contracts.project import BoxConfig
-    from beeverforge.factory import image_refused, resolve_box_image
+    from beeverforge.factory import image_outside_namespaces, image_refused, resolve_box_image
     from beeverforge.registry import ProjectRegistry
     from beeverforge.runtime.temporal.io import default_sandbox
 
@@ -14358,7 +14656,7 @@ async def _project_set_box_image(*, project: str, by: Actor, image: str = "") ->
     if bad:
         return bad
     wanted = str(image or "").strip()
-    why = image_refused(wanted) if wanted else ""
+    why = (image_refused(wanted) or image_outside_namespaces(wanted)) if wanted else ""
     if not why and wanted:
         box = (found.box or BoxConfig()).model_copy(update={"image": wanted})
         try:
@@ -14368,7 +14666,7 @@ async def _project_set_box_image(*, project: str, by: Actor, image: str = "") ->
     if why:
         return refused(INVALID, f"the image was not changed — "
                                 f"{' '.join(why.split())[:_REFUSAL_WHY_CHARS]}. "
-                                f"Nothing was changed.", project=found.name, image=wanted)
+                                f"Nothing was changed.", project=found.name)
     try:
         changed = ProjectRegistry().set_box_image(found.name, wanted)
     except KeyError:
@@ -15775,9 +16073,10 @@ async def _project_add(*, project: str, repo_path: str, by: Actor, provider: obj
 
             box_asked = dict(extra["box"])
             if "image" in box_asked and not _clearing(box_asked["image"]):
-                from beeverforge.factory import image_refused
+                from beeverforge.factory import image_outside_namespaces, image_refused
 
-                why = image_refused(str(box_asked["image"]).strip())
+                asked_image = str(box_asked["image"]).strip()
+                why = image_refused(asked_image) or image_outside_namespaces(asked_image)
                 if why:
                     return refused(INVALID, f"{name} was not registered — "
                                            f"{' '.join(why.split())[:_REFUSAL_WHY_CHARS]}. "
@@ -16771,8 +17070,66 @@ async def _product_init(*, project: str, by: Actor, source: object = None,
 _WHY_A_MODE = ("why it is changed, in a sentence: kept with who changed it, and read back by "
                "`beeverforge doctor`")
 
+_PRODUCT_OWNER_ROWS = frozenset({
+    "preview_own_shape", "product_accept", "product_align_card", "product_baseline",
+    "product_break_down", "product_close_card", "product_confirm_capability",
+    "product_correct_card", "product_correct_split", "product_document_audience",
+    "product_document_delete", "product_drop", "product_file_attachment", "product_import",
+    "product_promote", "product_propose", "product_record_decision", "product_refine_card",
+    "product_release", "product_reorder", "product_resume_parked",
+    "reopen_acceptance",
+})
+_REQUESTER_ROWS = frozenset({
+    "preview_rebuild", "preview_start", "preview_stop", "product_accept_change", "product_adjust",
+    "product_announce", "product_answer", "product_ask_queue", "product_ask_reorder",
+    "product_discard_attachment", "product_document_upload",
+    "product_file_defect", "product_file_ticket", "product_memory_correct", "product_note_fact",
+    "product_outside", "product_outside_ask_again", "product_outside_done",
+    "product_say", "product_session_delete", "product_session_rename",
+    "product_session_share", "product_shared_create", "product_stop", "product_withdraw_card",
+})
+#: Product rows that change nothing. NAMED, like the two sets above: a new product row in none of
+#: them has no role, so it is refused to everybody until its author says which one it is
+_VIEWER_ROWS = frozenset({
+    "product_agenda", "product_blockers", "product_board", "product_board_columns",
+    "product_card_story", "product_cases", "product_conversation", "product_conversation_context",
+    "product_conversation_time", "product_document", "product_documents", "product_memory_of_me",
+    "product_needs_action", "product_pending", "product_queue", "product_recall",
+    "product_requests",
+    "product_requirement", "product_requirements", "product_sessions", "product_status",
+    "product_thread", "product_time", "product_triage",
+})
+_APPROVER_ROWS = frozenset({"approve_prod", "promote"})
+#: Product rows that only an admin ran before roles, and that ask nothing about the product's own
+#: list: a pass over the whole product that spends a model's tokens
+_ADMIN_ROWS = frozenset({"product_ingest", "product_refresh"})
+#: A producer's four rows, and no other row is theirs (#263)
+_PRODUCER_ROWS = frozenset({"product_handoff_discover", "product_handoff_check",
+                            "product_handoff_submit", "product_handoff_status"})
+
+
+def _role_of(spec: ActionSpec) -> str:
+    if spec.installation or spec.name in _ADMIN_ROWS:
+        return "admin"
+    if spec.name in _APPROVER_ROWS:
+        return "approver"
+    if spec.scope == PRODUCT:
+        if spec.name in _PRODUCER_ROWS:
+            return "producer"
+        if spec.name in _PRODUCT_OWNER_ROWS:
+            return "product-owner"
+        if spec.name in _REQUESTER_ROWS:
+            return "requester"
+        return "viewer" if spec.name in _VIEWER_ROWS else ""
+    return "operator" if spec.needs_admin else "viewer"
+
+
+def _with_its_role(spec: ActionSpec) -> ActionSpec:
+    return replace(spec, role=_role_of(spec))
+
+
 CATALOG: dict[str, ActionSpec] = {
-    spec.name: spec for spec in (
+    spec.name: _with_its_role(spec) for spec in (
         ActionSpec(
             name="resume",
             summary="tell a parked job to carry on — optionally picking one of the options it "
@@ -16976,6 +17333,19 @@ CATALOG: dict[str, ActionSpec] = {
                         "deploy the factory watched as its last stage failed or was never seen to "
                         "finish: that delivers it and tells whoever asked for it. Every other move "
                         "into a column the factory writes is refused",
+        ),
+        ActionSpec(
+            name="card_forecast",
+            summary="write an expected date into the date field the project's manifest names",
+            run=_card_forecast,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE, FORECAST_FIELD_MISSING,
+                     FORECAST_FIELD_NOT_DATE, FORECAST_CARD_MISSING, FORECAST_UNSUPPORTED),
+            required=("project", "issue", "date"),
+            params={"date": "the expected date as YYYY-MM-DD; where it comes from is the "
+                            "caller's"},
+            choose_when="when a caller has computed an expected date and the project's manifest "
+                        "names a date field in `forecast_field:` — writing the same date twice "
+                        "changes nothing and no comment is posted",
         ),
         ActionSpec(
             name="card_comment",
@@ -17190,6 +17560,7 @@ CATALOG: dict[str, ActionSpec] = {
                      FAILED),
             required=("project", "issue", "version"),
             optional=("comment", "approver", "password", "proof"),
+            step_up=True,
         ),
         ActionSpec(
             name="promote",
@@ -17198,6 +17569,7 @@ CATALOG: dict[str, ActionSpec] = {
             refuses=(DENIED, FOUR_EYES, REQUESTER_UNKNOWN, NOT_FOUND, UNAVAILABLE),
             required=("project", "issue", "version"),
             optional=("comment", "approver", "password", "proof"),
+            step_up=True,
         ),
         ActionSpec(
             name="ask",
@@ -17720,6 +18092,7 @@ CATALOG: dict[str, ActionSpec] = {
             required=("project", "attachment"),
             optional=("room", "session"),
             needs_admin=False,
+            per_param="room",
         ),
         ActionSpec(
             name="product_requirement",
@@ -17824,6 +18197,7 @@ CATALOG: dict[str, ActionSpec] = {
             refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "number", "reason"),
             optional=("remove",),
+            per_card=True,
             params={"remove": "`true` to remove the card instead of closing it — only before the "
                               "factory takes it up, and what removal means is the tracker's"},
             # THE MODULE DECIDES WHO (#384): a product admin, or the person who asked for the card
@@ -17842,6 +18216,7 @@ CATALOG: dict[str, ActionSpec] = {
             refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "number", "instruction"),
             optional=("criteria",),
+            per_card=True,
             # THE MODULE DECIDES WHO (#448, #384's rule): a product admin, or the person who asked
             # for the card — and the second is on no allowlist, so `needs_admin` would refuse them
             needs_admin=False,
@@ -17878,6 +18253,7 @@ CATALOG: dict[str, ActionSpec] = {
             refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "number"),
             optional=("head",),
+            per_card=True,
             # THE MODULE DECIDES WHO (#448, #384's rule): a product admin, or the person who asked
             # for the card — and the second is on no allowlist, so `needs_admin` would refuse them
             needs_admin=False,
@@ -17895,6 +18271,7 @@ CATALOG: dict[str, ActionSpec] = {
             refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "number"),
             optional=("text", "title", "yes"),
+            per_card=True,
             choose_when="when a card the product role opened from a request or a defect says the "
                         "wrong thing and the factory has not taken it up — the board refuses to "
                         "edit those cards, and this is the product owner's way to change one",
@@ -18006,6 +18383,53 @@ CATALOG: dict[str, ActionSpec] = {
                     "token": "the token the plan was shown with — a `yes` carrying it lands "
                              "exactly that plan, and a product that moved since is planned "
                              "again"},
+        ),
+        ActionSpec(
+            name="product_handoff_discover",
+            scope=PRODUCT,
+            summary="what this deployment accepts from a producer: the handoff contract's "
+                    "versions and limits",
+            run=_product_handoff_discover,
+            needs_admin=False,
+            needs_code=False,
+            no_project_data=True,
+        ),
+        ActionSpec(
+            name="product_handoff_check",
+            scope=PRODUCT,
+            summary="check a handoff archive as a submission would, and keep nothing",
+            run=_product_handoff_check,
+            refuses=(INVALID, FAILED),
+            required=("archive",),
+            needs_admin=False,
+            needs_code=False,
+            no_project_data=True,
+            params={"archive": "the upload's own name, as the handoff route holds it; send the "
+                               ".zip to that route, never a path here"},
+        ),
+        ActionSpec(
+            name="product_handoff_submit",
+            scope=PRODUCT,
+            summary="put a handoff archive into a product's import inbox; nothing lands until a "
+                    "person imports it",
+            run=_product_handoff_submit,
+            refuses=(INVALID, NOT_FOUND, FAILED),
+            required=("project", "archive"),
+            needs_admin=False,
+            needs_code=False,
+            params={"archive": "the upload's own name, as the handoff route holds it; send the "
+                               ".zip to that route, never a path here"},
+        ),
+        ActionSpec(
+            name="product_handoff_status",
+            scope=PRODUCT,
+            summary="where a submitted handoff stands, by its reference",
+            run=_product_handoff_status,
+            refuses=(INVALID, NOT_FOUND),
+            required=("project", "reference"),
+            needs_admin=False,
+            needs_code=False,
+            params={"reference": "what the submission answered, `sub-` and 32 characters"},
         ),
         ActionSpec(
             name="product_file_defect",
@@ -18134,6 +18558,7 @@ CATALOG: dict[str, ActionSpec] = {
             refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE),
             required=("project", "issue"),
             optional=("yes",),
+            per_card=True,
         ),
         ActionSpec(
             name="product_drop",
@@ -18246,7 +18671,7 @@ CATALOG: dict[str, ActionSpec] = {
             run=_people_invite,
             refuses=(INVALID, UNAVAILABLE),
             required=("person",),
-            optional=("display", "product", "board"),
+            optional=("display", "product", "board", "projects"),
             installation=True,
             params={
                 "person": "the person's id — an email or a handle, spelled the way a project's "
@@ -18256,6 +18681,8 @@ CATALOG: dict[str, ActionSpec] = {
                            "refused the floor by name",
                 "board": "`yes` to scope them to the board — whoever runs it, refused the "
                          "product owner's area by name",
+                "projects": "the projects to confine them to — one name, a comma-separated list "
+                            "or a list; leave it out for an unconfined person",
             },
         ),
         ActionSpec(
@@ -18841,3 +19268,66 @@ CATALOG: dict[str, ActionSpec] = {
 #: `ask` and `diagnose` are blocked on C-24 (#52) and #53 rather than on effort — their brains do
 #: not exist as neutral code yet.
 NOT_MOVED: tuple[str, ...] = ()
+
+
+def _admitted_on_card(row: str, by: Actor, proj, on: dict, *, project=None) -> bool:
+    """Whether the one admission function allows `row` to this actor on this card (#1174)."""
+    from beeverforge import actions
+
+    spec = CATALOG.get(row)
+    if spec is None:
+        return False
+    got = actions.admit(spec, by=by, project=str(getattr(proj, "name", "") or ""),
+                        project_grants=proj if project is None else project, on=on)
+    return got.allowed
+
+
+async def admission_context(found: ActionSpec, params: dict, by: Actor) -> dict | None:
+    """The card or conversation `perform` hands the shared admission for one row (#1174).
+
+    Read once, before the row runs, so the read and the act answer the same question. A card that
+    cannot be read here is left to the row's own sentence; a read of the board is never made for a
+    row that names no card.
+    """
+    import asyncio
+
+    project = str(params.get("project") or "").strip()
+    if not project:
+        return None
+    proj, bad = _project(project)
+    if bad:
+        return None
+    if found.per_param:
+        from beeverforge.api.product_chat import conversation_for
+
+        room = str(params.get("room", "")).strip().lower() in ("1", "true", "yes")
+        try:
+            conversation, _why = conversation_for(
+                by, proj, {"room": room, "session": str(params.get("session") or "")})
+        except Exception as exc:  # noqa: BLE001 — the row reports its own refusal
+            log.info("could not resolve the conversation for %s (%s) — the row answers alone",
+                     found.name, type(exc).__name__)
+            conversation = ""
+        return {"conversation": conversation}
+    if not found.per_card:
+        return None
+    ref = (params.get("issue") or params.get("number") or params.get("card") or "")
+    ref = str(ref).strip()
+    if not ref:
+        return None
+    try:
+        _proj, tracker, _board, bad = _board_pair(project)
+        if bad:
+            return None
+        ticket = await asyncio.to_thread(tracker.get_ticket, ref.lstrip("#"))
+        requester = str(getattr(ticket, "requester", "") or "")
+        if not requester:
+            from beeverforge.adapters.tracker.parse import requester_fields
+
+            requester = str((requester_fields(getattr(ticket, "raw", "") or "")
+                             or {}).get("requester", "") or "")
+        return {"ref": ref, "requester": requester}
+    except Exception as exc:  # noqa: BLE001 — unreadable here; the row asks its own board
+        log.info("could not read the card for %s's admission (%s) — the row asks its own board",
+                 found.name, type(exc).__name__)
+        return None

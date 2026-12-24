@@ -58,9 +58,9 @@ from beeverforge.adapters.sandbox.stopping import Stop
 from beeverforge.adapters.sandbox.timeouts import TIMEOUT_MARKER, timed_out
 from beeverforge.contracts.manifest import Timeouts
 from beeverforge.credentials import CredentialUnavailable
+from beeverforge.locks import Lock, Waited, lock_for
 from beeverforge.observability.job_record import record_one_pass
 from beeverforge.orchestrator.validation import advisory_gates, gate_commands, gate_timeout
-from beeverforge.util.filelock import FileLock, Waited
 
 if TYPE_CHECKING:
     from beeverforge.adapters.agent.base import DocumentFit
@@ -228,7 +228,8 @@ def _prove_slug(key: str) -> str:
 
 
 def proof_lock_path(key: str) -> Path:
-    """The file whose `flock` says a proof of `key` is running on this machine.
+    """The lock path that says a proof of `key` is running (through the lock port; the shared kind
+    keys it across hosts).
 
     IN THE PROOFS DIRECTORY because that is the one directory the CLI and the worker must already
     share for the gate to read a proof at all, so a lock there is one inode for both processes. IN
@@ -249,14 +250,14 @@ class ProveBusy(RuntimeError):
         super().__init__(self.sentence)
 
 
-def _hold_the_proof_of(key: str) -> FileLock | None:
+def _hold_the_proof_of(key: str) -> Lock | None:
     """Take the lock that says a proof of `key` is running here, or refuse with `ProveBusy`.
 
     `timeout=0`: a second proof is refused, never queued — the issue asks for a refusal, and a
     queued proof would hold its door open for as long as the first one runs. `None` when the lock
     file cannot be created (an unwritable proofs directory): the proof then runs unlocked, which
     is what every proof did before the lock existed, and the warning names the path."""
-    lock = FileLock(proof_lock_path(key))
+    lock = lock_for(proof_lock_path(key), key=f"box-proof:{key}")
     try:
         lock.acquire(timeout=0)
     except Waited:  # before OSError: `Waited` is a `TimeoutError`, so an `OSError` too
@@ -268,7 +269,7 @@ def _hold_the_proof_of(key: str) -> FileLock | None:
     return lock
 
 
-def _let_go(lock: FileLock | None) -> None:
+def _let_go(lock: Lock | None) -> None:
     if lock is not None:
         lock.release()
 
@@ -3090,6 +3091,29 @@ def _harness_binary(project) -> str:
     return harness_binary(harness_kind(project, "executor"))
 
 
+def image_in_effect(project, *, sandbox: str, proof: Proof | None, held: bool) -> dict:
+    """The image this project's next job runs, for a read (#665): the reference, its digest when
+    one is known, and the sentence that says which. A digest is known when the reference names one,
+    or when the proof that lets the project be picked up read one for this very reference — never
+    from a proof that no longer holds, whose tag may point elsewhere by now."""
+    from beeverforge.adapters.sandbox.registry import box_traits
+    from beeverforge.factory import resolve_box_image
+
+    if not box_traits(sandbox).honours_image:
+        return {"image_in_effect": "", "digest_in_effect": "", "image_said": ""}
+    image = resolve_box_image(project, sandbox=sandbox)
+    _name, _at, digest = image.partition("@")
+    if digest:
+        said = f"the box image in effect is {image}, named by digest"
+    elif (not held and proof is not None and proof.image == image
+          and proof.digest.startswith("sha256:")):
+        digest = proof.digest
+        said = f"the box image in effect is {image} at {digest}, the digest its box proof read"
+    else:
+        said = f"the box image in effect is {image}, named only by a tag: its digest is not known"
+    return {"image_in_effect": image, "digest_in_effect": digest, "image_said": said}
+
+
 # ── the gate (ADR-0037 D5) ──────────────────────────────────────────────────────────────────────
 
 def _current_digest(image: str) -> str:
@@ -3748,7 +3772,7 @@ def proof_running(key: str) -> bool:
     shell's, the worker's, onboarding's); the same thread holding it would not be, so this is asked
     from the tick, which proves nothing itself. A lock that cannot be opened says no, as
     `_hold_the_proof_of` runs unlocked then."""
-    lock = FileLock(proof_lock_path(key))
+    lock = lock_for(proof_lock_path(key), key=f"box-proof:{key}")
     try:
         lock.acquire(timeout=0)
     except Waited:
@@ -3834,7 +3858,13 @@ def health(project) -> dict:
         return {"state": "unknown", "detail": "the proof could not be read from here",
                 "gate": "", "image": "", "at": ""}
 
+    try:
+        in_effect = image_in_effect(project, sandbox=sandbox, proof=proof, held=bool(held))
+    except Exception as exc:  # noqa: BLE001 — the gate's own sentence says what is wrong
+        log.info("could not name the box image of %s (%s)", project.name, type(exc).__name__)
+        in_effect = {"image_in_effect": "", "digest_in_effect": "", "image_said": ""}
     return {
+        **in_effect,
         # `held` is what the POLLER acts on, so it is what decides the badge — not the proof's own
         # `ok`. A proof that succeeded against an image that has since moved is `ok` and expired,
         # and showing green there would be the panel disagreeing with the factory.

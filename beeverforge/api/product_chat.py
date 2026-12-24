@@ -47,6 +47,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
+import itertools
 import logging
 import time
 import weakref
@@ -395,12 +397,12 @@ class _Watch:
         if status != self._status:
             before, self._status = self._status, status
             about, said = status if status[0] else (before[0], "")
-            frame = {"kind": "status", "conversation": self.conversation, "turn": about,
-                     "text": said}
+            frame = _Change({"kind": "status", "conversation": self.conversation,
+                             "turn": about, "text": said}, next(_CHANGES))
             # KEPT FOR A SUBSCRIBER WHO JOINS MID-TURN (`ProductChat.subscribe`): frames go once
             # per change, so a second tab would see nothing until the next one. A cleared status
             # is kept as nothing - there is nothing to show.
-            self.last_status = dict(frame) if status[0] else None
+            self.last_status = frame if status[0] else None
             self._offer(frame)
         partial = raw.get("partial") or {}
         key = (str(partial.get("turn") or ""), int(partial.get("n") or 0)) if partial else None
@@ -415,7 +417,7 @@ class _Watch:
                 self.last_partial = None
 
     def _offer(self, frame: dict) -> None:
-        self.hub.offer(self.product, self.conversation, lambda _sub: dict(frame))
+        self.hub.offer(self.product, self.conversation, lambda _sub: copy.copy(frame))
 
 
 class ProductChat:
@@ -452,7 +454,7 @@ class ProductChat:
         if may_receive(sub, product=sub.product, conversation=sub.conversation):
             for frame in (watch.last_status, watch.last_partial):
                 if frame:
-                    self._put(sub, dict(frame))
+                    self._put(sub, copy.copy(frame))
 
     def release(self, sub: Subscriber, first: dict) -> None:
         """Hand `sub` the frame that opens its subscription — its history — and then everything
@@ -755,18 +757,38 @@ def _marked(file: dict, held: set[str]) -> dict:
 _NOBODY = "(one socket)"
 
 
-def publish(sub: Subscriber | None, frame: dict) -> None:
+class _Change(dict):
+    """A frame that knows which change of its conversation it is, so the journal keeps every one
+    once however many sockets are handed it. The number is no part of what is sent."""
+
+    def __init__(self, frame: dict, change: int) -> None:
+        super().__init__(frame)
+        self.change = change
+
+
+_CHANGES = itertools.count(1)
+
+
+def in_conversation(frame: dict, conversation: str) -> dict:
+    """`frame` naming its conversation (#239), still knowing which change it is."""
+    named = copy.copy(frame)
+    named["conversation"] = conversation
+    return named
+
+
+def publish(sub: Subscriber | None, frame: dict, *, alone: bool = False) -> None:
     """Publish one frame this socket sends to the process journal, once, for who may read it: a
     room's words for whoever reads the product area; a private conversation's for its owner; and a
     frame that answers this socket, or belongs to a conversation not everybody may open, for this
-    socket's person alone. `mine` is each reader's own, so the journal keeps none."""
+    socket's person alone. `alone` is a frame sent to this socket only, whatever its kind.
+    `mine` is each reader's own, so the journal keeps none."""
     from beeverforge.product.conversation import is_private, owner_of
 
     kind = str(frame.get("kind") or "")
     feed = event_feed.feed()
     product = (sub.product if sub is not None
                and kind in event_feed.events.PRODUCT_KINDS else "")
-    shared_words = kind in event_feed.CONVERSATION_KINDS
+    shared_words = kind in event_feed.CONVERSATION_KINDS and not alone
     if sub is not None and is_private(sub.conversation):
         only = owner_of(sub.conversation)
     elif sub is not None and shared_words and not sub.restricted:
@@ -815,8 +837,19 @@ async def serve(ws, *, actor, watch, close_code) -> None:
             project = await asyncio.to_thread(ProjectRegistry().get, name)
         except KeyError:
             project = None
+        except Exception as exc:  # noqa: BLE001 — an unreadable registry refuses, never subscribes
+            from beeverforge.api.app import _UNREADABLE
+
+            log.warning("the registry could not be read while judging a product subscription (%s)",
+                        type(exc).__name__)
+            await _tell({"kind": "refused", "why": _UNREADABLE})
+            return
+        confined = getattr(watch, "projects", None)
+        if confined is None:
+            confined = getattr(actor, "projects", None)
+        outside = confined is not None and name not in confined
         cfg = getattr(project, "product", None)
-        if project is None or cfg is None or not getattr(cfg, "enabled", True):
+        if project is None or outside or cfg is None or not getattr(cfg, "enabled", True):
             await _tell({"kind": "refused", "why": f"there is no product role to talk to on "
                                                    f"{name!r}."})
             return
@@ -840,6 +873,9 @@ async def serve(ws, *, actor, watch, close_code) -> None:
                          restricted=await asyncio.to_thread(_is_restricted, project, key))
         state["sub"] = sub
         state["project"] = project
+        follow = getattr(watch, "follow", None)
+        if callable(follow):
+            follow(project.name)
         from beeverforge.product import shared
         from beeverforge.product.conversation import session_of
 
@@ -981,12 +1017,16 @@ async def serve(ws, *, actor, watch, close_code) -> None:
 
     reader = asyncio.create_task(_read())
     watcher = asyncio.create_task(_until_the_credential_ends())
-    def _published(frame: dict) -> None:
-        publish(state.get("sub"), frame)
+    def _published(frame: dict, *, alone: bool = False) -> None:
+        publish(state.get("sub"), frame, alone=alone)
 
     try:
         hello = {"kind": "hello"}
-        await ws.send_json(hello)
+        confined = getattr(watch, "projects", None)
+        if confined is None:
+            confined = getattr(actor, "projects", None)
+        sent = hello if confined is None else {**hello, "confined_to": sorted(confined)}
+        await ws.send_json(sent)
         _published(hello)
         while True:
             getting = asyncio.create_task(frames.get())
@@ -1004,11 +1044,11 @@ async def serve(ws, *, actor, watch, close_code) -> None:
                 return
             if generation is None:
                 await ws.send_json(frame)
-                _published(frame)
+                _published(frame, alone=True)
             elif generation == state["generation"]:
                 # OF THE SUBSCRIBED CONVERSATION, SAID ON THE FRAME (#239): a client that follows
                 # several routes by it
-                frame = {**frame, "conversation": state["sub"].conversation}
+                frame = in_conversation(frame, state["sub"].conversation)
                 await ws.send_json(frame)
                 _published(frame)
     except Exception as exc:  # noqa: BLE001 — a page that left ends the loop; anything else is said

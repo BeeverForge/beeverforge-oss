@@ -532,16 +532,8 @@
       "description": "The page of turns before the one shown, as the page asked.",
       "properties": {
         "conversation": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Conversation"
+          "title": "Conversation",
+          "type": "string"
         },
         "turns": {
           "items": {
@@ -556,6 +548,7 @@
         }
       },
       "required": [
+        "conversation",
         "turns",
         "earlier"
       ],
@@ -1018,7 +1011,7 @@
     },
     "HelloData": {
       "additionalProperties": true,
-      "description": "A socket opened. The floor's says how often it re-reads (`tick`, seconds); the chat's says\nnothing more.",
+      "description": "A socket opened. The floor's says how often it re-reads (`tick`, seconds); the chat's says\nnothing more. A confined caller's hello carries `confined_to`, its projects sorted.",
       "properties": {
         "tick": {
           "anyOf": [
@@ -1034,6 +1027,21 @@
           ],
           "default": null,
           "title": "Tick"
+        },
+        "confined_to": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confined To"
         }
       },
       "title": "HelloData",
@@ -1091,16 +1099,8 @@
       "description": "The conversation's recent turns, handed on (re)subscribing. `staged` is what waits for the\nperson's answer, `null` when nothing does; `earlier` is the cursor of the page before them,\n`\"\"` when these are all of it.",
       "properties": {
         "conversation": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Conversation"
+          "title": "Conversation",
+          "type": "string"
         },
         "turns": {
           "items": {
@@ -1125,6 +1125,7 @@
         }
       },
       "required": [
+        "conversation",
         "turns",
         "staged",
         "earlier"
@@ -1306,6 +1307,21 @@
           ],
           "default": null,
           "title": "Build"
+        },
+        "confined_to": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confined To"
         }
       },
       "required": [
@@ -1376,6 +1392,11 @@
         },
         "ticket_id": {
           "title": "Ticket Id",
+          "type": "string"
+        },
+        "correlation_id": {
+          "default": "",
+          "title": "Correlation Id",
           "type": "string"
         },
         "kind": {
@@ -1677,16 +1698,8 @@
       "description": "What the role is doing, as this person may see it: `ahead` is how many turns come before\ntheirs, `stage` what it is doing while it thinks.",
       "properties": {
         "conversation": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Conversation"
+          "title": "Conversation",
+          "type": "string"
         },
         "state": {
           "enum": [
@@ -1716,6 +1729,7 @@
         }
       },
       "required": [
+        "conversation",
         "state",
         "ahead"
       ],
@@ -2133,16 +2147,8 @@
       "description": "The role answered. `options` is its proposal's confirmation, or `null` without one;\n`proposal` is the requirement it stages, whole, or `null`.",
       "properties": {
         "conversation": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Conversation"
+          "title": "Conversation",
+          "type": "string"
         },
         "seq": {
           "title": "Seq",
@@ -2251,6 +2257,7 @@
         }
       },
       "required": [
+        "conversation",
         "seq",
         "id",
         "text",
@@ -2398,18 +2405,13 @@
       "description": "The socket fell behind: read the conversation again from the transcript.",
       "properties": {
         "conversation": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Conversation"
+          "title": "Conversation",
+          "type": "string"
         }
       },
+      "required": [
+        "conversation"
+      ],
       "title": "ResyncData",
       "type": "object"
     },
@@ -2466,16 +2468,8 @@
       "description": "A person said something in the conversation.",
       "properties": {
         "conversation": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Conversation"
+          "title": "Conversation",
+          "type": "string"
         },
         "seq": {
           "title": "Seq",
@@ -2519,6 +2513,7 @@
         }
       },
       "required": [
+        "conversation",
         "seq",
         "id",
         "text",
@@ -2695,16 +2690,8 @@
       "description": "What waits for the person's answer changed; `null` when nothing does any more.",
       "properties": {
         "conversation": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Conversation"
+          "title": "Conversation",
+          "type": "string"
         },
         "staged": {
           "anyOf": [
@@ -2718,6 +2705,7 @@
         }
       },
       "required": [
+        "conversation",
         "staged"
       ],
       "title": "StagedData",
@@ -2968,16 +2956,8 @@
       "description": "The socket follows a conversation now: the room, or one of the person's own. Its own\n`kind` is `subscribed`; who reads the conversation is `audience`, nested.",
       "properties": {
         "conversation": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Conversation"
+          "title": "Conversation",
+          "type": "string"
         },
         "project": {
           "title": "Project",
@@ -3000,6 +2980,7 @@
         }
       },
       "required": [
+        "conversation",
         "project",
         "private",
         "room",

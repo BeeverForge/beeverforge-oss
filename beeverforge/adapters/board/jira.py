@@ -65,8 +65,9 @@ class JiraProjectBoard:
         #: board that re-implemented them would drift from the tracker the day one of them
         #: changed — with the board silently moving cards by rules the tracker had abandoned.
         self._tracker = tracker
-        #: why the last `holds` could not be answered, when the reason is one a person can mend
-        self.unasked = ""
+        #: the email of a pair that is not one account, when that is why the last `holds` could not
+        #: be answered. The caller says it, in the language of its reply
+        self.wrong_pair: str | None = None
 
     @property
     def project_key(self) -> str:
@@ -217,13 +218,13 @@ class JiraProjectBoard:
 
         AN EMPTY ANSWER IS ASKED WHOSE IT IS (#109): Jira answers a search made with an email and a
         token of different accounts as nobody's, 200 with nothing, and that read as "not in the
-        slice". `myself` says so (401), and the answer is then `None`, with `unasked` naming the
-        pair."""
+        slice". `myself` says so (401), and the answer is then `None`, with `wrong_pair` naming
+        the pair's email."""
         from beeverforge.contracts.refs import canonical_ref
 
         if not self._scope():
             return True
-        self.unasked = ""
+        self.wrong_pair = None
         key = canonical_ref(ref)
         safe = key.replace("\\", "\\\\").replace('"', '\\"')
         issues = self._search(f'{self._issues_where()} AND key = "{safe}"')
@@ -231,10 +232,10 @@ class JiraProjectBoard:
             return None
         asking = getattr(self._tracker, "_who_is_asking", None)
         if not issues and callable(asking) and asking() is True:
-            self.unasked = (f"jira: the email {getattr(self._tracker, 'email', '')} and the API "
-                            f"token belong to different accounts, or the token was revoked — Jira "
-                            f"answers as it does an anonymous request.")
-            log.warning("%s", self.unasked)
+            self.wrong_pair = str(getattr(self._tracker, "email", "") or "")
+            log.warning("jira: the email %s and the API token belong to different accounts, or "
+                        "the token was revoked — Jira answers as it does an anonymous request.",
+                        self.wrong_pair)
             return None
         # Jira answers the key in its own case; a person may have typed `dar-2`
         return any(str(i.get("key") or "").upper() == key.upper() for i in issues)

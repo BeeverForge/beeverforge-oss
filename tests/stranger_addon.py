@@ -612,9 +612,72 @@ class AcmeKnowledge:
                                                    "Acme says so."),))
 
 
+def build_lock(path, *, key="", **_kw):
+    BUILT.append(("lock", "acme"))
+    return AcmeLock()
+
+
+class AcmeLock:
+    path = "acme.lock"
+
+    def held_here(self):
+        return False
+
+    def acquire(self, *, timeout):
+        return None
+
+    def release(self):
+        return None
+
+    def held(self, *, timeout):
+        raise NotImplementedError
+
+
 def build_knowledge_source(project=None):
     BUILT.append(("knowledge_source", "acme"))
     return AcmeKnowledge()
+
+
+# ── trigger ──────────────────────────────────────────────────────────────────────────────────────
+
+class AcmeTrigger:
+    """A stranger's trigger row: one contract, "project P changed". """
+
+    kind = "acme"
+    receiver = False
+    polling_fallback = True
+
+    def authorised(self, credential):
+        return False
+
+    async def project_changed(self, project):
+        from beeverforge.actions.base import done
+
+        return done(f"acme saw project {project} change", project=project)
+
+
+def build_trigger(project=None):
+    BUILT.append(("trigger", "acme"))
+    return AcmeTrigger()
+
+
+# ── document source ──────────────────────────────────────────────────────────────────────────────
+
+class AcmeDocumentSource:
+    """A stranger's document source row: it ingests nothing and says so."""
+
+    kind = "acme"
+
+    def ingest(self, project, *, root=None, **kw):
+        from beeverforge.product.documents.ingest import Report
+        from beeverforge.product.key import product_key
+
+        return Report(product=product_key(project))
+
+
+def build_document_source(project=None, config=None, **_kw):
+    BUILT.append(("document_source", "acme"))
+    return AcmeDocumentSource()
 
 
 def make_identity():
@@ -774,7 +837,10 @@ ENTRY_POINTS = {
     "extract.acme": "build_extractor",
     "embed.acme": "build_embedder",
     "knowledge_source.acme": "build_knowledge_source",
+    "trigger.acme": "build_trigger",
+    "document_source.acme": "build_document_source",
     "preview.acme": "preview_row",
+    "lock.acme": "build_lock",
 }
 
 #: kind → (the class a stranger names, the zero-arg factory FUNCTION they may name instead), for

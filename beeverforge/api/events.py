@@ -83,7 +83,7 @@ PRODUCT_KINDS = ("subscribed", "history", "earlier", "said", "reply", "reply_par
 #: Which kinds each of today's streams emits. A socket's frame names its kind; an event stream's
 #: does not, so its unnamed frame is the first kind here and its named `ended` event the second.
 STREAMS: dict[str, tuple[str, ...]] = {
-    "/api/stream": ("hello", "update", "bye"),
+    "/api/stream": ("hello", "update", "bye", "refused"),
     "/api/product/stream": ("hello", "subscribed", "history", "earlier", "said", "reply",
                             "reply_partial", "status", "staged", "presence", "ack", "refused",
                             "resync", "bye"),
@@ -105,6 +105,13 @@ class ConversationData(EventData):
     """A frame of the product chat's socket about one conversation: `conversation` is its key
     (#239)."""
 
+    conversation: str
+
+
+class AnswerData(EventData):
+    """An answer to what the page sent: `conversation` is the key of the conversation it was about,
+    absent when it was about none - before any subscription."""
+
     conversation: str | None = None
 
 
@@ -112,9 +119,10 @@ class ConversationData(EventData):
 
 class HelloData(EventData):
     """A socket opened. The floor's says how often it re-reads (`tick`, seconds); the chat's says
-    nothing more."""
+    nothing more. A confined caller's hello carries `confined_to`, its projects sorted."""
 
     tick: Number | None = None
+    confined_to: list[str] | None = None
 
 
 # The gate's answer since #208; `login` since #33. Ids stay in comments: a docstring here is a
@@ -164,6 +172,9 @@ class JobsData(EventData):
     error: str | None = None
     intake: dict[str, Any] | None = None
     build: dict[str, Any] | None = None
+    #: the projects a confined caller's jobs and schedules are cut to, sorted; absent for an
+    #: unconfined caller
+    confined_to: list[str] | None = None
 
 
 class LogData(EventData):
@@ -172,6 +183,7 @@ class LogData(EventData):
     ts: str
     job_id: str
     ticket_id: str
+    correlation_id: str = ""
     kind: EventKind
     message: str
     data: dict[str, Any] = Field(default_factory=dict)
@@ -464,7 +476,7 @@ class PresenceData(ConversationData):
     stage: str | None = None
 
 
-class AckData(ConversationData):
+class AckData(AnswerData):
     """What became of a message the page sent, by the id the page gave it."""
 
     id: str
@@ -474,7 +486,7 @@ class AckData(ConversationData):
     ahead: int | None = None
 
 
-class RefusedData(ConversationData):
+class RefusedData(AnswerData):
     """What the page asked was refused, and why."""
 
     why: str

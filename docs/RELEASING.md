@@ -64,6 +64,26 @@ can see where the release stands and pick it up from there.
 | **tracking issue** | The issue `Release x.y.z`: the checklist at the end of this page, with the result of every step. |
 | **ruleset** | A GitHub rule on branches or tags (`release/*`, `v*`) that enforces what this page says, whoever runs it. |
 
+## Read-only OSS comparison (#1496)
+
+Until 2026-12-30 23:10:29 UTC, [OSS nightly SemVer simulation](../.github/workflows/nightly-semver.yml)
+runs separately after the first successful attempt of a nightly publication. It checks the
+tag job and the bot's tracking issue for that run, then reads the matching section of the
+tagged changelog. It skips pushes, reruns, hotfixes, missing or ambiguous tracking records
+and nights without a publication. Nothing in the release waits for this workflow.
+
+Opus assesses the highest impact in the published notes and list of merges. The report
+is limited to that evidence. A compatible new capability in Highlights counts as a milestone.
+In beta, milestones and breaking changes suggest a minor. Other compatible additions and
+fixes suggest a patch. From 1.0, breaks suggest major and additions suggest minor. Internal
+changes alone suggest skipping a release. Uncertain assessments need review.
+
+The Actions summary records the comparison. The Teams Workflows URL for Nightly Releases
+is the repository secret `NIGHTLY_TEAMS_WEBHOOK`. The card shows the published and suggested
+versions only, flagging incompatibility when found. A delivery failure stays in the simulation
+run. The cutoff stops comparisons and notifications even if a run starts late. No rollout
+follows automatically.
+
 ## Roles
 
 | role | who, today | what they decide or do |

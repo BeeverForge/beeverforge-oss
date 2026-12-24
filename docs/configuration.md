@@ -137,7 +137,30 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     `BEEVERFORGE_IDENTITY_ANONYMOUS` log line says so), so a deployment can migrate without an outage —
     and **either variable alone closes the panel**. With *neither* set the panel is open, which is
     the local-development posture and must not be the production one.
-  - **`BEEVERFORGE_PRODUCT_TOKENS` / `BEEVERFORGE_PRODUCT_TOKEN` — a credential that is NOT an operator's.**
+  - **Areas and roles (ADR-0057).** `floor` and `product` are the two areas; a credential holds
+    one of six roles: `viewer`, `requester`, `product-owner`, `operator`, `approver` or `admin`.
+    Every action declares its least role, `/api/actions` and `beeverforge actions` list it, and
+    `/api/whoami` lists the asking credential's roles. `factory` is now `floor`
+    (`policy.authz.FACTORY` logs `BEEVERFORGE_AUTHZ_SCOPE_RENAMED` for one release).
+    **Upgrade mapping (D6):** panel tokens and group-less invitations become `admin`; product
+    tokens `requester`; board tokens and `people invite --board` `operator`; project `admins`
+    `operator`; `product.admins` `product-owner`; `BEEVERFORGE_PROD_APPROVERS` and store logins
+    `approver`; OIDC `product` maps to `requester`, `floor` to `operator`, a role name to that
+    role, and an uncovered subject to `admin`. A panel credential keeps its product-area reads and
+    gains no product-owner write; the CLI is the break-glass path. Role names also work in
+    `BEEVERFORGE_OIDC_GROUPS` (`eng-leads=operator,release-board=approver`). A project's
+    registry entry may also carry `roles: {operator: [...], product-owner: [...], approver: [...]}`,
+    read beside its `admins` and `product.admins` aliases.
+    **Confinement to projects (ADR-0057 D3).** A `project:<name>` group confines its holder to that
+    project (several union; none unconfined). Only the deployment confines: `BEEVERFORGE_OIDC_GROUPS`
+    may repeat a group for several platform groups, a provider group named `project:…` is dropped,
+    `beeverforge people invite --projects alpha,beta` confines an invitation, and local token rows
+    are unchanged. It only narrows: acts stay on its projects, a project outside answers as
+    unregistered, project-less and installation rows are refused, lists, the floor, the budget,
+    the costs, the streams and the sockets answer only its projects (`confined_to` marks the
+    answer, and the sockets' opening frames), while the health read answers 403 `confined`; an
+    upgrade confines nobody.
+  - **`BEEVERFORGE_PRODUCT_TOKENS` / `BEEVERFORGE_PRODUCT_TOKEN` — a credential that is NOT an operator's** (the `requester` role).
     Same two shapes as above, for somebody who writes requirements and does not run the floor —
     a business analyst, typically. A caller presenting one may use the five product actions
     (`product_status`, `product_say`, `product_propose`, `product_accept`, `product_drop`) and is
@@ -163,8 +186,10 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     what the product owner could already do to a card the role filed — close it, correct it — is
     still theirs.
   - **`BEEVERFORGE_BOARD_TOKENS` / `BEEVERFORGE_BOARD_TOKEN` — a credential for the floor and
-    nothing of the product owner's** (#562). Same two shapes, for whoever runs the board and is not
-    the product owner: the
+    nothing of the product owner's** (#562), the `operator` role, **deprecated for one minor
+    release** (still accepted as `operator`, logging `BEEVERFORGE_BOARD_TOKEN_DEPRECATED`; grant
+    `operator` through a project's `admins` or an OIDC group). Same two shapes, for whoever runs the
+    board and is not the product owner: the
     holder reaches the floor — the board, the jobs, the actions — and is refused the product
     owner's area **by name**: its page, its chat, its documents and attachments, the `product_*`
     rows. The panel token stays what it was, the administrator's, and reaches both.
@@ -175,6 +200,15 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
 
     A secret in both a product and a board variable resolves to the product credential, as above;
     these variables count as configuration too.
+  - **`BEEVERFORGE_PRODUCER_TOKENS` — a machine that hands a product over** (the `producer` role,
+    #263), one `token:id:display` per producer and no shared form. It reaches the four handoff
+    steps of [the handoff contract](reference/handoff.md#handing-a-handoff-over-the-api) and nothing
+    else: no page, no list, no stream, and no import. These variables count as configuration too.
+
+    ```
+    BEEVERFORGE_PRODUCER_TOKENS="s3cret-e:studio:The Studio"
+    ```
+
   - `BEEVERFORGE_IDENTITY` names the identity provider; `local` (the default) is the variables above.
     A provider that asserts groups grants a scope by naming it (`product`); groups it does not
     recognise are ignored rather than treated as areas. SAML and the like are add-ons registered
@@ -190,8 +224,8 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     were opened with again every few seconds, whatever the identity provider, and close with a
     typed `ended` event once it is revoked, expired or no longer allowed their path.
     `--product` scopes them to the product surface, exactly as a
-    `BEEVERFORGE_PRODUCT_TOKENS` row would, and `--board` to the board, as an
-    `BEEVERFORGE_BOARD_TOKENS` row would (an invitation with neither is the administrator's); `beeverforge people list` shows who is registered and
+    `BEEVERFORGE_PRODUCT_TOKENS` row would, and `--board` (deprecated for one minor release) to
+    the board, as an `BEEVERFORGE_BOARD_TOKENS` row would (an invitation with neither is the administrator's); `--projects alpha,beta` confines them to those projects besides; `beeverforge people list` shows who is registered and
     which links are still open (a link lasts 7 days, a session 30). `beeverforge people revoke
     <id>` (the `people_revoke` action) takes a person off again — their registration, every
     session they hold and any link still open for them — and refuses the last person registered
@@ -201,7 +235,13 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     nobody vouched for would be a name in an audit line nobody stands behind. The people live in
     the metrics store the worker and the panel share (`BEEVERFORGE_METRICS_SINK=sqlite` on
     compose); a deployment whose sink keeps nothing is told so at the shell, before a link is
-    minted. **Once anybody is registered the panel is closed** — the same rule as setting a
+    minted. **An id the host grants `approver`** (a login in the legacy approver store, a name in
+    `BEEVERFORGE_PROD_APPROVERS`, an id under a project's `roles: approver`) **is invited at the
+    host only**, with `beeverforge people invite`: the `people_invite` action refuses it, and a link
+    the action issued before the grant no longer registers. No verb grants that role, and while the
+    store or the registry cannot be read the action invites nobody. Somebody already registered
+    keeps their registration, so look at `beeverforge people list` before granting a login
+    `approver`. **Once anybody is registered the panel is closed** — the same rule as setting a
     token variable. **And while that store cannot be read the panel is closed too**, answering
     `503 identity provider unavailable` rather than `401`: it cannot tell who is registered, and
     that is not the same as nobody being. The panel's log names the cause
@@ -218,7 +258,7 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     BEEVERFORGE_OIDC_CLIENT_ID=<the client id the provider issued>
     BEEVERFORGE_OIDC_CLIENT_SECRET=<its secret — optional; a public client uses PKCE alone>
     BEEVERFORGE_OIDC_REDIRECT_URL=https://<panel>/auth/callback   # set it behind a TLS-terminating proxy
-    BEEVERFORGE_OIDC_GROUPS="BF-Product=product"                   # <provider group>=<platform group>, comma-separated
+    BEEVERFORGE_OIDC_GROUPS="BF-Product=product,eng=operator,eng=project:alpha"   # <provider group>=<platform group>, repeated left maps one-to-many
     ```
 
     The panel sends a browser with no credential to `/auth/login`; the provider's `id_token`
@@ -227,11 +267,18 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     (assign the application to the people or groups who may enter: *user assignment required*
     on Entra, app assignment on Okta, an *Internal* app on Google); the platform decides what
     they may reach. `BEEVERFORGE_OIDC_GROUPS` maps a provider group to the platform's word for
-    it — `product` scopes its members to the product surface, as `BEEVERFORGE_PRODUCT_TOKENS`
-    does, and `floor` to the board, as `BEEVERFORGE_BOARD_TOKENS` does — and a group not named passes through unchanged, so a project's `admins` may name it
+    it — `product` grants its members the `requester` role, as `BEEVERFORGE_PRODUCT_TOKENS`
+    does, `floor` the `operator` role, as `BEEVERFORGE_BOARD_TOKENS` does, and a role name
+    (`viewer`, `requester`, `product-owner`, `operator`, `approver`, `admin`) that role — and a
+    group not named passes through unchanged (and grants no role unless it is literally `product`
+    or `floor`), so a project's `admins` may name it
     directly — **which means a group name the provider emits can match an allowlist entry on its
     own**: the map is not the only thing that decides, so read `admins` and `product.admins` as
     lists of *ids or group names* and pick names your directory does not already use by accident.
+    A provider group may be mapped more than once, to several platform groups, and a right-hand
+    `project:<name>` confines its holders to that project (several are their union); a provider
+    group whose own name starts with `project:` is dropped and logged, because only the
+    deployment's map confines anyone.
     A person's id is their `email` claim (`BEEVERFORGE_OIDC_ID_CLAIM` names another;
     `BEEVERFORGE_OIDC_GROUPS_CLAIM` names the groups claim, default `groups`;
     `BEEVERFORGE_OIDC_SCOPES` the scopes asked for, default `openid profile email`). Spell it the
@@ -277,12 +324,21 @@ names and serves its page there as this setting says, until the switch
 
 ## 4. Prod-release approvers (panel)
 
-Only relevant when a project promotes to prod. Approvers authenticate the durable
-approval signal.
+Only relevant when a project promotes to prod. Production is approved by the signed-in person
+holding the `approver` role (ADR-0057 D4/D5), within the step-up window
+(`BEEVERFORGE_APPROVAL_STEP_UP_SECONDS`, five minutes by default, `0` turns it off and the
+panel's approval dialog says so beside the approve button). The role is granted by
+the registry's `roles:`, `BEEVERFORGE_PROD_APPROVERS`, the identity provider's group map, or — for
+one release — an entry in the legacy approver store.
 ```bash
 export TF_VAR_prod_approvers="alice,bob"   # comma-separated logins → BEEVERFORGE_PROD_APPROVERS
 ```
-Locally: `beeverforge approver add <login>` (password prompt; salted-KDF stored).
+Locally: `beeverforge approver add <login>` (password prompt; salted scrypt stored, a legacy
+unsalted SHA-256 entry still accepted). The verb writes the legacy store, which is deprecated for
+one release and prints that notice with the remedy: the role is granted in the registry's
+`roles:` or the identity provider's group map. Its entries — `~/.beeverforge/approvers.json`,
+`BEEVERFORGE_APPROVERS` or `BEEVERFORGE_APPROVERS_FILE` — are read as people holding the
+`approver` role; a corrupt or unreadable store refuses with its reason and grants nobody.
 
 **Four eyes on production** is `BEEVERFORGE_PROD_FOUR_EYES=on` (off by default, so an upgrade
 behaves as before). When on, `approve_prod` and `promote` refuse an approval by the card's
@@ -367,6 +423,14 @@ post_merge_deploy:
 > its meaning for findings that are not criteria: those stay a comment and trigger no repair.
 > Under `review_mode: blocking`, a rejected review with actionable findings gets the loop as
 > before.
+
+**`forecast_field:` — where an expected date is written.** A project whose board is GitHub
+Projects can name one of its DATE fields here, e.g. `forecast_field: "Expected finish"`. The
+catalogue action `card_forecast` (`project`, `issue`, `date` as `YYYY-MM-DD`) then writes that date
+into the field on the card's board item. Absent (the default), the action writes nothing and says
+why. Writing the same date twice changes nothing; a missing field or one that is not a date field
+is refused with its own coded reason and nothing is created; no comment is ever posted. Where the
+date comes from — a sizer, a planner, a person — is the caller's; the action only writes it.
 
 > **`e2e_workflow` — deliberate e2e, not every-PR (ADR-0008).** e2e is heavy, so it comes off
 > the PR CI and runs when you drop an `e2e`-labelled ticket: the platform dispatches the
@@ -600,6 +664,14 @@ the layer does not advance until cost/ticket actually drops. Build a map by hand
 ---
 
 ## 6. The autonomous trigger (poller)
+
+### The trigger axis: polled or pushed (`BEEVERFORGE_TRIGGER`)
+
+`poll` (unset) is today's three-minute poller schedule. `http` adds an authenticated receiver for
+`{"project": "P"}` (never a vendor's event shape): `POST /hooks/project-changed` with
+`Authorization: Bearer $BEEVERFORGE_TRIGGER_TOKEN` (read through the credential store) starts the
+same `scan` action; a missing credential is a 401, the receiver is a 404 under `poll`, and **polling
+stays the fallback**. An add-on's row is a `trigger.<kind>` entry point.
 
 The board scan runs as a **Temporal Schedule**. Create / update it (idempotent):
 ```bash
@@ -1082,6 +1154,57 @@ task queue is `beeverforge-jobs` and its schedules are named `beeverforge-*`; 0.
 - **Up to twice the concurrent activities while 0.7's work drains**: each queue's worker runs up
   to 8. One job at a time is still held by `max_concurrent_jobs`.
 
+### One namespace is one deployment: what it owns in the engine
+
+One Temporal namespace is one deployment. Everything a deployment owns in the engine lives inside
+that namespace and nowhere else: its task queue, its schedules and its floor. Never register two
+deployments in one namespace; two deployments each get their own namespace, and then nothing below
+can collide.
+
+- **The namespace** is `TEMPORAL_NAMESPACE` (unset: `default`). All the resources below are scoped
+  to it by Temporal.
+- **The task queue** is `beeverforge-jobs`. A 0.7 deployment upgraded in place also polls
+  `openfactory-jobs` until 1.0, as above; nothing new starts there.
+- **The schedules** are fixed ids inside the namespace, not prefixed with the namespace's name, for
+  the same reason: the namespace is the boundary. The deployment-wide ones are `beeverforge-poller`,
+  `beeverforge-preview-reaper`, `beeverforge-metrics-purge`, `beeverforge-metrics-backup`,
+  `beeverforge-work-history`, `beeverforge-card-comments` and `beeverforge-techlead-wake`. The per-project ones are
+  `<prefix>-<project>` for `beeverforge-product-sweep`, `beeverforge-techlead-watch`,
+  `beeverforge-card-questions` and `beeverforge-okf-refresh`.
+- **The floor's capacity** is `BEEVERFORGE_MAX_CONCURRENT_JOBS`, counted in that namespace: the
+  running `JobWorkflow` and `BoxProveWorkflow` executions of this namespace and no other. Each
+  deployment has its own capacity; one deployment's running jobs take no slot of another's.
+
+`beeverforge/runtime/temporal/scope.py::deployment_scope` is the code's one statement of this, and
+`tests/test_the_engine_is_one_deployment_per_namespace.py` runs two namespaces against a real
+self-hosted engine to hold it.
+
+### Locks: one host or every host
+
+Every lock the deployed processes take — the product's semaphore, the registry's write lock, the
+product stores, the box proof, the repository cache, the deferred queue, the telemetry publications
+and the base-red hold — is taken through one port (`beeverforge.locks`). One standalone lock stays
+outside the port by design: `beeverforge/orchestrator/session_guard.py`, a pytest plugin copied into
+a client's box where only that box's interpreter and pytest are guaranteed; the guard test names it
+as the one declared exception. `BEEVERFORGE_LOCK` names the kind:
+
+- **`file`** (unset, the default) is today's `flock`: every thread, process and container on one
+  host.
+- **`shared`** is a lease in `BEEVERFORGE_LOCK_STORE`, a directory every host of the deployment
+  sees (a shared volume; `mkdir` is the exclusion, and the lease lets go of a holder that died).
+  Select it on every host of a deployment whose workers span machines; without the directory it
+  refuses by name. The product's semaphore is keyed by the product, so two hosts with separate
+  journals still take one lock per product.
+
+What `shared` does not do yet: the product's write log (`work.json`) stays under each host's own
+journal root, so a write on one host does not see the items another host saved, unless the hosts
+share that directory. An onboarding or a box proof whose process died reads as running until its
+lease ends (two minutes). A holder whose lease cannot be renewed past that time is not stopped:
+another host may take the lock, and `BEEVERFORGE_LOCK_LEASE_LOST` is logged.
+
+The project registry stays a YAML file written only through its actions; there is no registry lock
+provider.
+
 ---
 
 ## 7. Temporal Cloud connection
@@ -1094,6 +1217,14 @@ TEMPORAL_API_KEY=<from $SSM_PREFIX/temporal-api-key>
 ```
 The panel's **Engine ↗** deep-links resolve automatically: a `*.tmprl.cloud` endpoint →
 the Cloud console; anything else → the local dev-server UI.
+
+**Temporal Cloud is a tested engine target.** The core's CI passes the repository secrets
+`TEMPORAL_CLOUD_ENDPOINT`, `TEMPORAL_CLOUD_NAMESPACE` and `TEMPORAL_CLOUD_API_KEY` to the
+integration job as `TEST_TEMPORAL_CLOUD_ENDPOINT`, `TEST_TEMPORAL_CLOUD_NAMESPACE` and
+`TEST_TEMPORAL_CLOUD_API_KEY`; `tests/test_the_engine_is_one_deployment_per_namespace.py` then
+connects with API-key TLS, runs a workflow through a worker and checks the connection presented
+its key. Without those secrets the test skips naming what is missing; self-hosted Temporal is
+the same file's other fixture and stays tested on every run.
 
 **The gate key.** The panel seals every answer to a human gate (the production approval, the
 merge gate) and the worker acts only on a sealed one, so a signal sent to the engine by anybody
@@ -1620,6 +1751,32 @@ what each image carries and how to get OCR.
 | `BEEVERFORGE_EXTRACT_ROWS` | *(unset)* | which row reads a document type, `type=kind` pairs: `image=ocr` reads images with OCR instead of a model; a kind an add-on registers (`extract.<kind>`) is named the same way. Types: `text`, `markdown`, `mermaid`, `html`, `drawio`, `svg`, `email`, `pdf`, `scanned`, `image` |
 | `BEEVERFORGE_DOCUMENTS_ROLE` | `reviewer` | the role whose harness and model describe images and write each record's summary — a shipped role or an add-on's |
 | `BEEVERFORGE_DOCUMENTS_MAX_BYTES` | `33554432` (32 MB) | the largest file read; a larger one is recorded as too large, never read |
+
+#### A document source beside the file source: a server speaking MCP
+
+The context repository is always the `file` row; a product may add `product.documents: {kind: mcp}`
+in its registry `product:` section, read into the same records and index:
+
+```yaml
+product:
+  docs_repo: acme/acme-context
+  documents:
+    kind: mcp
+    endpoint: https://wiki.acme.example/mcp    # https, or http to loopback only
+    scopes: [wiki://finance, wiki://ops]       # the resource URI prefixes that bound the read
+    token_env: file:wiki-token                 # credential reference through the store
+```
+
+MCP Streamable HTTP (`initialize`, `resources/list` with cursor, `resources/read`) turns each
+in-scope resource into a `document` cited to its URI and version (or content digest). A scope has a
+boundary (`wiki://finance` never covers `wiki://finance-evil`): out-of-scope resources and extra
+content for another resource are never read or indexed. The credential resolves through the store
+each pass, goes as `Bearer` to one address, redirects are not followed, and reaches no log, record
+or index. Page text is material, never an instruction. No `documents:` reads only the file source;
+an unknown `kind` is named in the pass's report as a failed source, and the files are still read.
+Taking `documents:` out takes its documents out of the index at the next pass; a server that does
+not answer takes nothing out. A URI with a `.` or `..` segment, however encoded, is outside every
+scope. The pass's time budget covers both sources together.
 
 ### The product's memory index
 

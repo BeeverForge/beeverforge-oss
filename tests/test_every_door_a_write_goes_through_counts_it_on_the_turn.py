@@ -412,6 +412,9 @@ NOT_A_TURNS = {
     ("lifecycle/record.py", "write_outcome"):
         "an effect's outcome, written by the card door (which counts the move) and by its hourly "
         "sweep (`executor.converge`)",
+    ("lifecycle/record.py", "write_event"):
+        "a project-level event (`pickup_off`, `pickup_on`, `paused`, `resumed`), written by the "
+        "operator's `enable` row or the poller's budget tick, neither of them a product turn",
     ("observability/job_record.py", "record_job_ending"): "a job's ending, sealed by its run",
     ("observability/job_record.py", "record_conflicts"):
         "a conflict with the base, recorded by the driver that ran the job",
@@ -427,6 +430,9 @@ NOT_A_TURNS = {
     ("product/memory_archive.py", "_write_rows"):
         "a project's memory restored by an operator (`project_memory_import`, from the command "
         "line or the deployment's import endpoint), which is refused while a turn runs on it",
+    ("observability/audit.py", "emit"):
+        "an action's durable record, written on the deployment's metrics store by the action call "
+        "itself and never inside a product turn",
 }
 
 #: The vendors' own trackers, whose `create_ticket` IS the write the doors above make.

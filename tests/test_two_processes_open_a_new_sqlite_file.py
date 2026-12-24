@@ -5,11 +5,15 @@ yet: SQLite refuses the conversion at once then, whatever the connection's busy 
 
 from __future__ import annotations
 
+import sqlite3
 import subprocess
 import sys
 
+import pytest
+
 from beeverforge.observability.metrics import MetricRecord
 from beeverforge.observability.sqlite_metrics import SqliteMetricsSink
+from beeverforge.product.index import store
 from beeverforge.product.index.store import Index
 
 _HOLDER = """
@@ -47,3 +51,19 @@ def test_an_index_opened_while_another_process_holds_the_new_file_waits_and_keep
     assert other.wait(timeout=30) == 0
     assert "holder" in tables, "the file the other process was writing was deleted under it"
     assert "items" in tables
+
+
+def test_an_index_that_is_given_up_on_leaves_no_connection_open(tmp_path, monkeypatch):
+    opened = []
+
+    def refused(con, *_a, **_k):
+        opened.append(con)
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(store, "open_wal", refused)
+
+    with pytest.raises(sqlite3.OperationalError), Index("books", path=tmp_path / "i.db").open():
+        pass
+
+    with pytest.raises(sqlite3.ProgrammingError):   # what a closed connection answers
+        opened[0].execute("SELECT 1")

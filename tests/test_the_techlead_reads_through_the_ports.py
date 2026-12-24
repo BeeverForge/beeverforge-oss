@@ -1154,8 +1154,9 @@ def test_the_checkout_resolves_its_url_through_the_registry(path, func):
 def test_the_answer_path_actually_reaches_the_ticket_index():
     """Same rule one level up: `ticket_index` is only a capability if `gather_jobs` calls it, and
     `gather_jobs` is only reached if `_answer` calls THAT."""
-    assert "ticket_index" in _calls_in(MODULES[0], "gather_jobs")
-    assert "gather_jobs" in _calls_in(MODULES[0], "_answer")
+    assert "ticket_index" in _calls_in(MODULES[0], "jobs_read")
+    assert "jobs_read" in _calls_in(MODULES[0], "_answer")
+    assert "jobs_read" in _calls_in(MODULES[0], "gather_jobs")
 
 
 def test_the_answer_path_actually_reaches_the_COMMENT_read():
@@ -1164,7 +1165,7 @@ def test_the_answer_path_actually_reaches_the_COMMENT_read():
     stays green if nothing ever calls it — which is exactly how the last twenty of these shipped.
     The chain has to hold end to end: `_answer` renders the digest, `gather_jobs` performs the
     read, and the two modules share one renderer so the author cannot be lost from one of them."""
-    assert "comments_for" in _calls_in(MODULES[0], "gather_jobs")
+    assert "comments_for" in _calls_in(MODULES[0], "jobs_read")
     assert "comment_digest" in _calls_in(MODULES[0], "_answer")
     assert "comments" in _calls_in(MODULES[0], "comments_for"), (
         "comments_for does not ask the port for comments"
