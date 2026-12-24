@@ -42,6 +42,8 @@ _SAID = {
         "reopen": "It is recorded of {on}: “{was}”. I take that back and open the question "
                   "again{why}. Confirm?",
         "reopened": "The question is open again: does {on} work?",
+        "operators_only": "In this project, choosing for a stopped card or ending its work is the "
+                          "operators'.",
         "outside": "I close this as done: “{text}”.{card} Confirm?",
         "proposal.replaces": "YOUR YES ALSO PUTS REQ-{n:04d} “{title}” OUT OF FORCE: this one "
                              "takes its place.{agreed} Its text and its history stay stored."
@@ -148,6 +150,8 @@ _SAID = {
         "reopen": "Está registrado sobre o {on}: “{was}”. Retiro isso e abro a pergunta outra "
                   "vez{why}. Confirma?",
         "reopened": "A pergunta está aberta outra vez: o {on} funciona?",
+        "operators_only": "Neste projeto, escolher por um cartão parado ou encerrar o trabalho "
+                          "dele cabe aos operadores.",
         "outside": "Fecho isto como feito: “{text}”.{card} Confirma?",
         "proposal.replaces": "O SEU SIM TAMBÉM TIRA DE VIGOR O REQ-{n:04d} “{title}”: este fica no "
                              "lugar dele.{agreed} O texto e o histórico dele continuam guardados."
@@ -263,6 +267,8 @@ DID = {
            "supersede": "{on} was marked as replaced.",
            "drop": "{on} was withdrawn.", "instruct": "Your instruction was written on {on}.",
            "adjust": "{on} went back for another pass.", "resume": "{on} went back to work.",
+           "choose": "{on} goes on with your choice.",
+           "set_aside": "The work on {on} was ended without delivering it.",
            "reorder": "{on} was placed in the order.",
            "manual_verify": "{on} will be checked by hand.",
            "accept_change": "{on} was recorded as what you asked for.",
@@ -305,6 +311,8 @@ DID = {
               "supersede": "{on} ficou marcado como substituído.",
               "drop": "{on} foi retirado.", "instruct": "A sua instrução foi escrita em {on}.",
               "adjust": "{on} voltou para mais uma passada.", "resume": "{on} voltou ao trabalho.",
+              "choose": "{on} continua com a sua escolha.",
+              "set_aside": "O trabalho em {on} foi encerrado sem entrega.",
               "reorder": "{on} foi colocado na ordem.",
               "manual_verify": "{on} será verificado à mão.",
               "accept_change": "{on} ficou registrado como o que você pediu.",

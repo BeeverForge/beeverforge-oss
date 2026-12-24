@@ -6,9 +6,12 @@ the operators or somebody outside can do (#1276, ADR-0061).
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from beeverforge.roles import open_questions
 from tests.a_product_session import ADMIN, OUTSIDER, ROOM, Session, git_bed, session  # noqa: F401
@@ -97,6 +100,76 @@ def test_a_stopped_card_is_told_to_who_may_send_it_on_and_their_words_send_it(se
 
 
 
+@pytest.fixture
+def stopped(session, monkeypatch):
+    """A card stopped on a question, and what the engine was asked to do with it."""
+    from beeverforge.product import parked
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime.temporal import view
+
+    [ref] = _cards(session, "One")
+    monkeypatch.setattr(parked, "read", lambda project, **k: {
+        ref: parked.Parked(ref=ref, title="One", asks=("keep_both", "drop_old"))})
+    asked: list = []
+
+    async def connect():
+        return object()
+
+    async def act_job(client, project, issue, *, action, choice=""):
+        asked.append((action, choice))
+
+    monkeypatch.setattr(view, "connect", connect)
+    monkeypatch.setattr(view, "act_job", act_job)
+
+    def let_admins_operate(on: bool = True) -> None:
+        file = Path(os.environ["BEEVERFORGE_REGISTRY"])
+        rows = yaml.safe_load(file.read_text(encoding="utf-8"))
+        rows["projects"]["acme"]["product_admins_operate"] = on
+        file.write_text(yaml.safe_dump(rows), encoding="utf-8")
+        session.project = ProjectRegistry().get("acme")
+
+    return SimpleNamespace(ref=ref, asked=asked, let_admins_operate=let_admins_operate)
+
+
+ON_A_STOPPED_CARD = [("choose_for_card", {"option": "keep_both"}, ("resume", "keep_both")),
+                     ("set_card_aside", {}, ("skip", ""))]
+
+
+@pytest.mark.parametrize(("tool", "given", "asked"), ON_A_STOPPED_CARD)
+def test_a_product_admin_who_operates_answers_a_stopped_card_in_the_conversation(
+        session, stopped, tool, given, asked):
+    stopped.let_admins_operate()
+    session.wrote("keep both, or stop it")
+    desk = session.desk()
+
+    text, refused = session.call(desk, tool, number=stopped.ref, **given)
+
+    assert not refused and stopped.asked == [asked], text
+    assert [a.written for a in desk.acts()] == [True]
+
+
+@pytest.mark.parametrize(("tool", "given", "asked"), ON_A_STOPPED_CARD)
+@pytest.mark.parametrize(("on", "person"), [(False, ADMIN), (True, OUTSIDER)])
+def test_nobody_else_does_and_they_are_told_whose_it_is(session, stopped, tool, given, asked, on,
+                                                       person):
+    stopped.let_admins_operate(on)
+    session.wrote("keep both, or stop it", person=person)
+
+    text, _ = session.call(session.desk(person=person), tool, number=stopped.ref, **given)
+
+    assert stopped.asked == [] and "the operators'" in text, text
+
+
+def test_an_option_the_card_does_not_offer_is_refused_with_the_ones_it_does(session, stopped):
+    stopped.let_admins_operate()
+    session.wrote("take the third one")
+
+    text, refused = session.call(session.desk(), "choose_for_card", number=stopped.ref,
+                                 option="third")
+
+    assert refused and "keep_both, drop_old" in text and stopped.asked == []
+
+
 def test_what_is_outside_is_told_only_to_who_may_say_it_is_done(session):
     from beeverforge.product import outside
 
@@ -144,3 +217,40 @@ def test_the_operators_are_told_and_what_is_outside_is_written_down(session, mon
 
 # ── a card's checks ─────────────────────────────────────────────────────────────────────────────
 
+
+@pytest.mark.parametrize("on", (False, True))
+def test_the_question_names_the_tool_only_to_who_may_use_it(session, stopped, on):
+    stopped.let_admins_operate(on)
+
+    [one] = _later_kind(session, "stopped")
+
+    assert "keep_both, drop_old" in one.asked and ("`do: choose`" in one.asked) is on
+
+
+@pytest.mark.parametrize(("tool", "given", "asked"), ON_A_STOPPED_CARD)
+def test_grants_that_cannot_be_read_are_unavailable_and_nothing_is_done(
+        session, stopped, monkeypatch, tool, given, asked):
+    from beeverforge.policy import authz
+
+    stopped.let_admins_operate()
+    session.wrote("keep both, or stop it")
+    desk = session.desk()
+
+    def away(*_a, **_k):
+        raise OSError("the store is away")
+
+    monkeypatch.setattr(authz, "_project_roles", away)
+
+    text, refused = session.call(desk, tool, number=stopped.ref, **given)
+
+    assert refused and stopped.asked == []
+    assert "could not read the grant source" in text and "the operators'" not in text, text
+
+
+def test_who_may_not_choose_is_not_told_the_options(session, stopped):
+    session.wrote("take the third one")
+
+    text, refused = session.call(session.desk(), "choose_for_card", number=stopped.ref,
+                                 option="third")
+
+    assert refused and "the operators'" in text and "keep_both" not in text
