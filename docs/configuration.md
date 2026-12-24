@@ -1681,7 +1681,7 @@ project's `product.admins` also, on that project and no other:
 - reads its floor (`GET /api/floor/{project}`, parked cards included) and one job's detail with
   the tech lead's triage (`GET /api/jobs/{project}/{issue}/detail`);
 - resumes a parked card, with one of the choices it offered (`resume`), or sets it aside
-  (`skip`);
+  (`skip`), on the board or by asking for it in the conversation with the product role;
 - corrects a card the product role opened, from the board (`card_edit`), before the factory has
   taken it up; the new text must keep the card's source section, so its requirement still finds it.
 

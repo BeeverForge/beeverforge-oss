@@ -665,17 +665,21 @@ def _is_told_of(project, module, ref: str, user: str, where: str) -> None:
 
 # ── a card that stopped, and what somebody outside had to do ────────────────────────────────────
 
+def _as(user: str, conversation: str = ""):
+    """This person, as the catalogue is asked for them from a conversation."""
+    from beeverforge.actions.base import PRODUCT, Actor
+    from beeverforge.policy.vocabulary import REQUESTER
+
+    return Actor(id=user, via="product", conversation=conversation,
+                 roles=frozenset({REQUESTER}), scopes=frozenset({PRODUCT}))
+
+
 def _catalogue(project, row: str, user: str, conversation: str, **given):
     """A row of the catalogue, as this person: the page's own answer to the same question."""
     from beeverforge import actions
-    from beeverforge.actions.base import PRODUCT, Actor
-    from beeverforge.policy.vocabulary import REQUESTER
     from beeverforge.product.door import _run
 
-    return _run(actions.perform(row, by=Actor(id=user, via="product", conversation=conversation,
-                                              roles=frozenset({REQUESTER}),
-                                              scopes=frozenset({PRODUCT})),
-                                project=project.name, **given))
+    return _run(actions.perform(row, by=_as(user, conversation), project=project.name, **given))
 
 
 def _resume_refused(project, entry, user, *, via, module) -> str:
@@ -693,6 +697,34 @@ def _do_resume(project, entry, *, module, user, lang) -> tuple[str, list[dict]]:
                      number=str(entry["number"]), instruction=str(entry["instruction"]),
                      criteria="\n".join(str(c) for c in entry.get("criteria") or ()))
     return str(got.message), [_row("resume", ref_label(entry["number"]), str(got.message),
+                                   written=got.ok)]
+
+
+#: The rows of the floor a product admin runs from the conversation where the project lets them
+#: operate it (#489), by the session's act.
+_OPERATED = {"choose": "resume", "set_aside": "skip"}
+
+
+def _operated_refused(project, entry, user, *, via, module) -> str:
+    """THE ADMISSION EVERY ACT PASSES (`actions.admit`), asked before anything is said or done."""
+    from beeverforge import actions
+    from beeverforge.actions.base import UNAVAILABLE
+
+    row = actions.CATALOG[_OPERATED[str(entry["act"])]]
+    got = actions.admit(row, by=_as(user), project=project.name, project_grants=project)
+    if got.allowed:
+        return ""
+    if got.code == UNAVAILABLE:
+        return got.refusal or got.why
+    return say("operators_only", getattr(project, "language", None))
+
+
+def _do_operated(project, entry, *, module, user, lang) -> tuple[str, list[dict]]:
+    act = str(entry["act"])
+    got = _catalogue(project, _OPERATED[act], user, str(entry.get("conversation") or ""),
+                     issue=str(entry["number"]),
+                     **({"choice": str(entry["text"])} if act == "choose" else {}))
+    return str(got.message), [_row(act, ref_label(entry["number"]), str(got.message),
                                    written=got.ok)]
 
 
@@ -718,5 +750,7 @@ ACTS: dict[str, SessionAct] = {
     "reopen": SessionAct(_nothing_refuses, _do_reopen),
     "adjust": SessionAct(_adjust_refused, _do_another_pass),
     "resume": SessionAct(_resume_refused, _do_resume),
+    "choose": SessionAct(_operated_refused, _do_operated),
+    "set_aside": SessionAct(_operated_refused, _do_operated),
     "outside": SessionAct(_outside_refused, _do_outside),
 }
