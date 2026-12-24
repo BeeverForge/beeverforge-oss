@@ -46,7 +46,7 @@ from beeverforge.contracts.checks import CiDecision
 from beeverforge.contracts.review import ReviewResult
 from beeverforge.preview import demand
 from beeverforge.product import accept, events, staging, voice
-from beeverforge.roles import places
+from beeverforge.roles import news, places
 from beeverforge.roles.desk import Desk, Said
 from beeverforge.roles.open_questions import Answer, Open
 from beeverforge.roles.product_act_tools import _accept_the_change
@@ -815,6 +815,7 @@ def product(monkeypatch, tmp_path):
     book = SimpleNamespace(rows=[], told=[], kept=[], delivered=set())
     monkeypatch.setattr(loop_store, "read", lambda name, **_k: list(book.rows))
     monkeypatch.setattr(events, "_tell", lambda project, **kw: book.told.append(kw) or True)
+    monkeypatch.setattr(news, "write", lambda project, *, facts, **_kw: facts.asked)
     monkeypatch.setattr(events, "_keep", lambda project, **kw: book.kept.append(kw) or True)
     monkeypatch.setattr(events, "_title_of", lambda project, card: "Export the list")
     monkeypatch.setattr(events, "_delivered_now", lambda project: set(book.delivered))

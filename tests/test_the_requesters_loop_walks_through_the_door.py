@@ -150,6 +150,7 @@ def deployment(tmp_path, monkeypatch):
 def told(monkeypatch) -> list[dict]:
     """Every telling the conversation's door took — `{"id", "conversation", "text"}`, in order."""
     from beeverforge.product import events
+    from beeverforge.roles import news
 
     said: list[dict] = []
 
@@ -158,6 +159,10 @@ def told(monkeypatch) -> list[dict]:
         return True
 
     monkeypatch.setattr(events, "_tell", _tell)
+    # the role tells each fact as it was handed; a pass's own notice it lets be
+    monkeypatch.setattr(news, "write", lambda project, *, event_id, facts, **_kw: (
+        "" if facts.kind != "event" or event_id.startswith(f"{events.CARD_MOVED}-")
+        else facts.asked))
     return said
 
 
