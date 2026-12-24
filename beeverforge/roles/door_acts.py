@@ -659,9 +659,11 @@ def _catalogue(project, row: str, user: str, conversation: str, **given):
     """A row of the catalogue, as this person: the page's own answer to the same question."""
     from beeverforge import actions
     from beeverforge.actions.base import PRODUCT, Actor
+    from beeverforge.policy.vocabulary import REQUESTER
     from beeverforge.product.door import _run
 
     return _run(actions.perform(row, by=Actor(id=user, via="product", conversation=conversation,
+                                              roles=frozenset({REQUESTER}),
                                               scopes=frozenset({PRODUCT})),
                                 project=project.name, **given))
 

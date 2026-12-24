@@ -82,7 +82,8 @@ from beeverforge.identity.base import (
     Subject,
     refused,
 )
-from beeverforge.identity.local import PRODUCT_GROUP
+from beeverforge.identity.local import PRODUCT_GROUP as PRODUCT_GROUP
+from beeverforge.policy.vocabulary import ADMIN, PRODUCT, ROLE_AREAS, SCOPES, roles_from_group
 
 log = logging.getLogger("beeverforge.identity")
 
@@ -241,7 +242,9 @@ def _is_loopback(url: str) -> bool:
 def product_group_is_mapped(env: dict[str, str]) -> bool:
     """Whether this deployment's map hands anybody the product surface — the SSO answer to "is a
     product credential issued", which `onboarding/readiness.py` asks of the local token rows."""
-    return PRODUCT_GROUP in Settings.from_env(env).group_map.values()
+    return any(PRODUCT in ROLE_AREAS.get(role, ())
+               for value in Settings.from_env(env).group_map.values()
+               for role in roles_from_group(value))
 
 
 # ── the issuer, cached ──────────────────────────────────────────────────────────────────────────
@@ -620,13 +623,28 @@ class OidcIdentity:
         if not ident:
             return None
         display = str(claims.get("name") or claims.get("preferred_username") or ident).strip()
-        return Subject(id=ident, display=display or ident, via=KIND, groups=self._groups(claims))
+        groups = self._groups(claims)
+        roles: tuple[str, ...] = ()
+        for name in self._names(claims):
+            # only a value of the map, or an area word, is a role: a directory group that happens
+            # to be called `approver` grants nothing (ADR-0057 D3)
+            mapped = self.settings.group_map.get(name)
+            if mapped is None and name not in SCOPES:
+                continue
+            roles += roles_from_group(mapped or name)
+        if not roles:
+            roles = (ADMIN,)
+        return Subject(id=ident, display=display or ident, via=KIND, groups=groups,
+                       roles=tuple(dict.fromkeys(roles)))
+
+    def _names(self, claims: dict) -> list[str]:
+        """The group names the provider asserted, as it spells them."""
+        raw = claims.get(self.settings.groups_claim)
+        return [raw] if isinstance(raw, str) else [str(g) for g in (raw or []) if g is not None]
 
     def _groups(self, claims: dict) -> tuple[str, ...]:
-        raw = claims.get(self.settings.groups_claim)
-        names = [raw] if isinstance(raw, str) else [str(g) for g in (raw or []) if g is not None]
         out: list[str] = []
-        for name in names:
+        for name in self._names(claims):
             mapped = self.settings.group_map.get(name, name)
             if mapped and mapped not in out:
                 out.append(mapped)

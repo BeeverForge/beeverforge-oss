@@ -47,8 +47,10 @@ import functools
 import hashlib
 import inspect
 import logging
+import os
 import re
 from collections.abc import Callable
+from dataclasses import replace
 
 from beeverforge.actions.base import (
     AROUND_EVERY_ROW,
@@ -62,8 +64,8 @@ from beeverforge.actions.base import (
     FLOOR,
     INVALID,
     NO_CODE_YET,
-    NOT_ADMIN,
     NOT_FOUND,
+    NOT_ROLE,
     NOT_THE_INSTALLATIONS,
     OK,
     OUT_OF_SCOPE,
@@ -217,7 +219,6 @@ def reasons(name: str) -> tuple[str, ...]:
         around = [r for r in AROUND_EVERY_ROW
                   if (r != BAD_REF or "issue" in found.parameters)
                   and (r != NOT_THE_INSTALLATIONS or found.installation)
-                  and (r != NOT_ADMIN or found.needs_admin)
                   and (r != NO_CODE_YET or waits_for_code(found))]
         out += [r for r in (*around, *found.refuses) if r not in out]
         todo += list(found.relays)
@@ -276,7 +277,7 @@ def proposable(by: Actor) -> tuple[str, ...]:
             continue
         if not by.may_enter(found.scope):
             continue
-        if found.needs_admin and not by.admin:
+        if not by.has_role(found.role):
             continue
         if set(found.required) - _ADDRESSABLE or "issue" not in found.required:
             continue
@@ -312,6 +313,62 @@ def announce(name: str, outcome: Outcome) -> None:
             listener(name)
         except Exception as exc:  # telling who is listening never fails the action
             log.warning("a listener of action %s raised (%s)", name, str(exc)[:160])
+
+
+def _policy_subject(by: Actor):
+    from beeverforge.identity.base import Subject
+    from beeverforge.policy.vocabulary import ROLES
+
+    if by.subject is not None:
+        return by.subject
+    if by.roles:
+        return Subject(id=str(by.id or ""), display=str(by.display or ""), via=str(by.via or ""),
+                       roles=tuple(by.roles))
+    if by.admin:
+        return Subject(id=str(by.id or ""), display=str(by.display or ""), via=str(by.via or ""),
+                       roles=ROLES)
+    roles: tuple[str, ...] = ()
+    if by.id or by.via == "product" or by.scopes is not None:
+        roles = ("viewer", "requester")
+        if by.scopes is not None and PRODUCT not in by.scopes:
+            roles = ("viewer",)
+    return Subject(id=str(by.id or ""), display=str(by.display or ""), via=str(by.via or ""),
+                   roles=roles)
+
+
+def _policy_project(name: object):
+    key = str(name or "").strip()
+    if not key:
+        return None
+    try:
+        from beeverforge.registry import ProjectRegistry
+
+        return ProjectRegistry().get(key)
+    except (KeyError, ValueError, OSError):
+        pass
+    try:
+        from beeverforge.actions import catalog as _catalog
+
+        _module, project, bad = _catalog._product_module(key, by=None)
+        return None if bad is not None else project
+    except (ImportError, KeyError, ValueError, OSError):
+        return None
+
+
+def _old_way_approval(found, by: Actor, params: dict[str, object]) -> bool:
+    """ADR-0057 D5 release 1: an approval presented as a login and password from the approver store
+    is authenticated by the row itself, even though the row's role gate refused the credential's
+    own roles — the shared panel token is `admin`, and `admin` never approves in its own name."""
+    if getattr(found, "role", "") != "approver" or not params.get("password"):
+        return False
+    # …from a credential that could act on the floor before roles existed: a transport's own actor
+    # that was neither an admin nor an operator was refused then, and is refused now
+    if not (by.admin or by.has_role("operator")):
+        return False
+    if params.get("approver"):
+        return True
+    subject = getattr(by, "subject", None)
+    return subject is not None and bool(getattr(subject, "known", False))
 
 
 def _with_audit_record(call):
@@ -446,13 +503,16 @@ async def perform(name: str, /, *, by: Actor, **params: object) -> Outcome:
                 reason=NOT_THE_INSTALLATIONS,
             )
 
-        if found.needs_admin and not by.admin:
+        from beeverforge.policy import authz
+
+        subject = _policy_subject(by)
+        project_grants = _policy_project(params.get("project"))
+        decision = authz.may(subject, action=found, project=project_grants, env=os.environ)
+        if not decision.allowed and not _old_way_approval(found, by, params):
             log.warning("DENIED %s by %s (%s)", key, by, _loggable(key, params))
-            return refused(
-                DENIED,
-                f"{by} is not allowed to {key} — ask somebody listed as an admin for this project.",
-                reason=NOT_ADMIN,
-            )
+            return refused(DENIED, decision.why, reason=NOT_ROLE, role=found.role)
+        by = replace(by, roles=frozenset(authz.roles_of(subject, project_grants,
+                                                         env=os.environ)))
 
         # WHO FIRST, THEN WHAT THE PROJECT IS (#992): a row that needs the code is refused, by name
         # and before it runs, on a project whose product started before its code — a refusal

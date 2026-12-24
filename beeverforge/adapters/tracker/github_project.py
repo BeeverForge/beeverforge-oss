@@ -995,6 +995,100 @@ class GitHubProjectBoard:
             return it["id"]
         return None
 
+    def _field_meta(self, field: str) -> tuple[str, str] | None:
+        """`(id, dataType)` of the project's field named `field`, or None when no field has that
+        name. Tries the organisation root and then the user root, as every board read here does;
+        raises when neither could be read. One field, asked by name, costs one GraphQL point."""
+        number = int(str(self.number).strip())
+        query = ("query($login: String!, $number: Int!, $field: String!) { "
+                 "rateLimit { cost remaining resetAt } "
+                 "ROOT(login: $login) { projectV2(number: $number) { id "
+                 "field(name: $field) { ... on ProjectV2FieldCommon { id dataType } } } } }")
+        why: list[str] = []
+        for root in ("organization", "user"):
+            try:
+                data = _gh_json(
+                    ["api", "graphql", "-f", f"query={query.replace('ROOT', root, 1)}",
+                     "-f", f"login={self.owner}", "-F", f"number={number}",
+                     "-f", f"field={field}"], self.token).get("data") or {}
+            except RateLimited:
+                raise
+            except RuntimeError as exc:
+                why.append(f"as a {root}: {str(exc).split(' failed: ', 1)[-1][:160]}")
+                continue
+            _note_graphql_budget(data.get("rateLimit"), self.token)
+            project = (data.get(root) or {}).get("projectV2")
+            if not project:
+                why.append(f"as a {root}: no project {number} is visible there")
+                continue
+            if project.get("id"):
+                self._project_id = str(project["id"])
+            found = project.get("field")
+            if not isinstance(found, dict) or not found.get("id"):
+                return None
+            return str(found["id"]), str(found.get("dataType") or "")
+        raise RuntimeError(
+            f"the board {self.owner}/{self.number} could not be read for field {field!r} — "
+            + "; ".join(why))
+
+    def _item_date(self, item: str, field: str) -> str | None:
+        """The date `field` currently holds on project item `item`, or None when it is empty."""
+        query = ("query($item: ID!, $field: String!) { node(id: $item) { "
+                 "... on ProjectV2Item { fieldValueByName(name: $field) { "
+                 "... on ProjectV2ItemFieldDateValue { date } } } } }")
+        data = _gh_json(["api", "graphql", "-f", f"query={query}",
+                         "-f", f"item={item}", "-f", f"field={field}"], self.token)
+        node = (data.get("data") or {}).get("node") or {}
+        value = node.get("fieldValueByName") or {}
+        return str(value.get("date") or "") or None
+
+    def write_date_field(self, *, issue: str, issue_url: str, field: str, date: str) -> str:
+        """Set `date` in the project's date field `field` on `issue`'s item (#511).
+
+        Answers one of `tracker.base.FORECAST_*`: the field is looked up by name and must be a
+        DATE field (never created), the card must already be on the board (never added), and a
+        card whose field already holds `date` is answered `unchanged` with no mutation. It never
+        posts a comment."""
+        from beeverforge.adapters.tracker.base import (
+            FORECAST_FIELD_MISSING,
+            FORECAST_FIELD_NOT_DATE,
+            FORECAST_NO_CARD,
+            FORECAST_SET,
+            FORECAST_UNCHANGED,
+        )
+
+        meta = self._field_meta(field)
+        if meta is None:
+            return FORECAST_FIELD_MISSING
+        field_id, data_type = meta
+        if str(data_type).upper() != "DATE":
+            return FORECAST_FIELD_NOT_DATE
+        repo, bare = split_repo_ref(issue, self._default_repo)
+        number = ref_number(bare)
+        item = self._existing_item_id(number, repo=repo) if number is not None else None
+        if not item:
+            return FORECAST_NO_CARD
+        if not self._project_id:
+            raise RuntimeError(f"the board {self.owner}/{self.number} could not be identified")
+        if self._item_date(item, field) == date:
+            return FORECAST_UNCHANGED
+        p = _run_gh(["api", "graphql", "-f", "query=" + """
+            mutation($project:ID!, $item:ID!, $field:ID!, $date:Date!) {
+              updateProjectV2ItemFieldValue(input:{
+                projectId:$project, itemId:$item, fieldId:$field,
+                value:{date:$date}}) { projectV2Item { id } } }""",
+                     "-f", f"project={self._project_id}", "-f", f"item={item}",
+                     "-f", f"field={field_id}", "-f", f"date={date}"], self.token)
+        if p.returncode != 0:
+            limited = rate_limited(
+                p, f"the date write of issue {number} into {field!r} met the forge's rate limit")
+            if limited is not None:
+                raise limited
+            raise RuntimeError(
+                f"writing {date} into {field!r} on issue {number} failed: "
+                f"{(p.stderr or '').strip()[:200]}")
+        return FORECAST_SET
+
     def set_column(self, *, issue: str, issue_url: str, name: str) -> bool:
         """Move the card to a column BY NAME. `set_status` is the state-mapped wrapper over this.
 

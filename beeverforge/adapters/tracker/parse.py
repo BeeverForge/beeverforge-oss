@@ -803,6 +803,44 @@ def _depends_on(fm: dict, card_id: str) -> list[str]:
     return []
 
 
+@lru_cache(maxsize=2048)
+def _refs_waited_for(fence: str, card_id: str) -> tuple[str, ...] | None:
+    """The card refs a fence's `depends_on` names; None for a fence that does not read."""
+    from beeverforge.contracts.refs import canonical_ref, is_card_ref, project_keys
+
+    fm = _keys_of(fence)[0]
+    if fm is None:
+        return None
+    keys = project_keys([card_id]) if card_id else frozenset()
+    refs: list[str] = []
+    for entry in _depends_on(fm, card_id or "card"):
+        named = card_named(entry, keys)
+        ref = canonical_ref(named) if named else (
+            canonical_ref(entry) if is_card_ref(entry, keys) else "")
+        if ref and ref not in refs:
+            refs.append(ref)
+    return tuple(refs)
+
+
+def depends_on_fields(body: str, card_id: str = "") -> dict:
+    """The card refs a body's `depends_on` names, for a read that lists cards (#510).
+
+    THE SAME FRONT MATTER `parse_ticket_body` READS, at the cost of the fence alone. A whole board
+    is asked this at every read, so a fence that does not hold the word is not parsed, and one that
+    does is parsed once for its text (as `repository_named`). An entry that names no card (a
+    sentence) is not a dependency and is left out; a cross-repository ref (`acme/api#4`) is kept
+    whole, and a bare `#7` loses its decoration through `canonical_ref` so it matches the card's
+    own `ref` on the board."""
+    text = (body or "").replace("\r\n", "\n").replace("\r", "\n")
+    parts = text.split("---", 2) if text.startswith("---") else []
+    if len(parts) != 3 or "depends_on" not in parts[1]:
+        return {"depends_on": []}
+    refs = _refs_waited_for(parts[1], card_id)
+    if refs is None:
+        _split_front_matter(text, card_id)          # says it
+    return {"depends_on": list(refs or ())}
+
+
 def _waits_for(fm: dict, card_id: str) -> list[str]:
     """`_depends_on`, each entry that names a card and explains it (`#52 — the list`) as that card:
     the explanation is the writer's, and every reader of the list matches it against references. An

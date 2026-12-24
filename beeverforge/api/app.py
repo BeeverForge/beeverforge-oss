@@ -1276,7 +1276,8 @@ def _subject(request: Request):
 
     return type(subject)(id="", display=subject.display or UNKNOWN.display,
                          via=subject.via or UNKNOWN.via,
-                         groups=tuple(getattr(subject, "groups", ()) or ()))
+                         groups=tuple(getattr(subject, "groups", ()) or ()),
+                         roles=tuple(getattr(subject, "roles", ()) or ()))
 
 
 #: How long a label may be: it is written into the audit line, and a header is not a document.
@@ -1371,17 +1372,36 @@ def _actor_of(connection, subject, *, label: str = "", credential: str = "") -> 
     A NAMED SUBJECT RIDES ALONG WITH ITS CREDENTIAL, because a production approval is by
     the person who is signed in and a provider's step-up reads that credential; an anonymous one
     carries neither."""
-    scopes = _scopes_of(subject)
+    from beeverforge.policy import authz
+    from beeverforge.policy.vocabulary import ADMIN
+
+    subject = _with_the_open_deployments_role(subject)
     known = getattr(subject, "known", False)
+    roles = authz.roles_of(subject, env=os.environ)
+    scopes = _scopes_of(subject)
+    admin = any(authz.satisfies(role, ADMIN) for role in roles)
     return actions.Actor(id=(subject.id or "") if known else "",
                          display=subject.display or subject.id or "panel",
-                         via="panel", admin=True, scopes=scopes,
+                         via="panel", admin=admin, scopes=scopes, roles=frozenset(roles),
                          conversation=_conversation_of(connection, subject),
                          label="" if known else label,
-                         subject=subject if known else None,
+                         subject=subject,
                          credential=str(credential or "") if known else "",
                          identity_provider=str(getattr(subject, "via", "") or ""),
                          correlation_id=_correlation_of(connection))
+
+
+def _with_the_open_deployments_role(subject):
+    """A caller nobody identified and whose credential grants no role: the deployment configured no
+    credential, so whoever got in holds what the shared panel token holds, `admin`, and no more.
+    Never `approver` or `product-owner` (ADR-0057 D3)."""
+    from beeverforge.policy import authz
+    from beeverforge.policy.vocabulary import ADMIN
+
+    if getattr(subject, "known", False) or authz.roles_of(subject, env=os.environ):
+        return subject
+    return type(subject)(id="", display=subject.display or subject.id or "panel", via=subject.via,
+                         groups=tuple(getattr(subject, "groups", ()) or ()), roles=(ADMIN,))
 
 
 #: The cookie a browser nobody has identified carries, so that ITS conversation with the product
@@ -1419,6 +1439,13 @@ def _scopes_of(subject) -> frozenset[str] | None:
     that mean nothing here, and treating an unrecognised one as a scope would either deny somebody
     for holding an unrelated group or, worse, invent an area. So this INTERSECTS with the registry:
     a subject carrying only foreign groups is unscoped, exactly as it was before scopes existed."""
+    from beeverforge.policy import authz
+    from beeverforge.policy.vocabulary import areas_of
+
+    roles = authz.roles_of(subject, env=os.environ)
+    if roles:
+        areas = areas_of(roles)
+        return None if set(actions.SCOPES) <= set(areas) else (frozenset(areas) or None)
     known = frozenset(getattr(subject, "groups", ()) or ()) & actions.SCOPES
     return known or None
 
@@ -2541,7 +2568,8 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
         # depends on the requester read every card again, one at a time, to learn it.
         cards = [{"ref": s.ref, "column": placed.get(s.ref, ""), "title": s.title,
                   "labels": list(s.labels or []), "updated_at": s.updated_at or "",
-                  **requester_fields(s.body), **requirement_field(s.body)}
+                  **requester_fields(s.body), **requirement_field(s.body),
+                  **_relations_of(s)}
                  for s in summaries]
         # AND THE AREAS IT IS EXPECTED TO TOUCH (#1162), from the same body: no read of its own
         for card_, s in zip(cards, summaries, strict=True):
@@ -2590,6 +2618,31 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
                    f"`beeverforge project init {proj.name}` creates them"} if columnless
            else {"why": f"this is a part of {proj.name}'s board: {part}"} if part else {}),
     }
+
+
+def _relations_of(summary) -> dict:
+    """A card's `parent`, `children` and `depends_on` from the bulk read's summary (#510): refs
+    alone, empty when the card has none or the row does not know them. The dependencies the row
+    did not carry are read from the body the same read returned, never asked card by card."""
+    from beeverforge.adapters.tracker.parse import depends_on_fields
+    from beeverforge.contracts.refs import canonical_ref
+
+    def refs(values) -> list[str]:
+        out: list[str] = []
+        for value in values or ():
+            ref = canonical_ref(value)
+            if ref and ref not in out:
+                out.append(ref)
+        return out
+
+    deps = refs(getattr(summary, "depends_on", None))
+    if not deps:
+        deps = list(depends_on_fields(getattr(summary, "body", "") or "",
+                                      str(getattr(summary, "ref", "") or ""))["depends_on"])
+    parent = canonical_ref(getattr(summary, "parent", "") or "")
+    return {"parent": parent or None,
+            "children": refs(getattr(summary, "children", None)),
+            "depends_on": deps}
 
 
 def _pr_detail(project, ref: str) -> dict:
@@ -4707,11 +4760,14 @@ def whoami(request: Request) -> dict:
 
     `scopes: null` means unscoped — every actor that predates #98, and the answer for an ordinary
     panel token. It is not the same as `[]`, and a front end must not read it as "no areas"."""
-    subject = _subject(request)
+    from beeverforge.policy import authz
+
+    subject = _with_the_open_deployments_role(_subject(request))
     scopes = _scopes_of(subject)
     return {"id": subject.id, "display": subject.display or subject.id or "",
             "known": subject.known,
             "scopes": sorted(scopes) if scopes is not None else None,
+            "roles": sorted(authz.roles_of(subject, env=os.environ)),
             # WHERE TO END THIS SESSION, when the deployment has a login to end (#33). Null on a
             # token deployment: there is nothing to sign out of, and a page must not draw a door.
             "logout": _sso.LOGOUT_PATH
@@ -4767,7 +4823,7 @@ def list_actions() -> list[dict]:
     an empty screen and no explanation."""
     return [
         {"name": s.name, "summary": s.summary, "required": list(s.required),
-         "optional": list(s.optional), "needs_admin": s.needs_admin,
+         "optional": list(s.optional), "needs_admin": s.needs_admin, "role": s.role,
          # WHOSE IT IS, beside whether it needs an admin (#741): a row that changes the deployment
          # itself is refused to every credential scoped to an area, so a screen of one's own can
          # leave it out for a board or a product credential instead of offering a button that

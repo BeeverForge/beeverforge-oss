@@ -606,7 +606,9 @@ def test_every_kind_it_forgets_is_one_the_store_knows_and_never_the_people():
     assert "card_transition" in forget.RECORD_KINDS
     # the audit record of every action call is deployment-wide evidence kept for its documented year
     # (#43), and who set how the project runs, and why, is the deployment's: an administrator's act
-    kept = {"agent_run", "job", "techlead_watch", "product_sweep", "project_mode", "audit"}
+    kept = {"agent_run", "job", "techlead_watch", "product_sweep", "project_mode", "audit",
+            # the requirements' own record, kept with the context repository they describe
+            "requirement_accepted"}
     assert not kept & set(forget.RECORD_KINDS)
     # EVERY KIND IS DECIDED, NOT ONLY THE ONES LISTED: #477 added `preview_shape` — who allowed a
     # change its own shape — and nothing forgot it. A new kind is forgotten by a layer or kept by

@@ -412,6 +412,9 @@ NOT_A_TURNS = {
     ("lifecycle/record.py", "write_outcome"):
         "an effect's outcome, written by the card door (which counts the move) and by its hourly "
         "sweep (`executor.converge`)",
+    ("lifecycle/record.py", "write_event"):
+        "a project-level event (`pickup_off`, `pickup_on`, `paused`, `resumed`), written by the "
+        "operator's `enable` row or the poller's budget tick, neither of them a product turn",
     ("observability/job_record.py", "record_job_ending"): "a job's ending, sealed by its run",
     ("observability/job_record.py", "record_conflicts"):
         "a conflict with the base, recorded by the driver that ran the job",

@@ -8354,8 +8354,13 @@ async def tracker_budgets() -> list[dict]:
     poller failing OPEN: it scans anyway, as it always has, and the floor says the safety net is
     missing rather than pretending the budget is fine."""
     from beeverforge.floor.reading import budgets
+    from beeverforge.lifecycle import project as project_record
 
-    return await asyncio.to_thread(budgets)
+    rows = await asyncio.to_thread(budgets)
+    # A VENDOR QUOTA'S PAUSE AND ITS END ARE IN THE CARD RECORD (#510): once per episode per
+    # project, however many ticks it spans; the read itself is unchanged.
+    await asyncio.to_thread(project_record.for_budgets, rows)
+    return rows
 
 
 @activity.defn
@@ -12373,9 +12378,11 @@ def _do_onboard(inp: OnboardInput, abandoned=None) -> dict:
 
     `abandoned` is set by `_turning` when the engine gave the activity up, as `_do_prove_box`'s is:
     the onboarding then starts no other step, and journals what it did not reach (#586)."""
+    # in here: `policy` reads files as it is imported, which a workflow may not do
     from beeverforge import actions
     from beeverforge.actions.catalog import previews_opened_as
     from beeverforge.onboarding import onboard
+    from beeverforge.policy.vocabulary import ADMIN
 
     try:
         project = ProjectRegistry().get(inp.project)
@@ -12397,7 +12404,7 @@ def _do_onboard(inp: OnboardInput, abandoned=None) -> dict:
                                 inp.project, why)
         return onboard.not_started(project, why)
     by = actions.Actor(id=inp.asked_by or "worker", display=inp.display or inp.asked_by,
-                       via=inp.via, admin=True,
+                       via=inp.via, admin=True, roles=frozenset({ADMIN}),
                        scopes=None if inp.scopes is None else frozenset(inp.scopes))
     document = onboard.onboard_the_product(
         project, repos=onboard.repositories(project, inp.sources), with_preview=inp.with_preview,
@@ -14931,13 +14938,16 @@ async def _the_rounds_strandings(project) -> None:
     job behind it taken to their delivery (`finish_merged`). The engine is asked for each card
     itself before it is moved, so a job that began a moment ago is never taken from. A needs-action
     column is left to the act's own dry run, as before. Logged; never raises: the round goes on."""
+    # in here: `policy` reads files as it is imported, which a workflow may not do
     from beeverforge import actions
+    from beeverforge.policy.vocabulary import OPERATOR
 
     try:
         out = await actions.perform("settle_stranded", project=project.name, apply=True,
                                     only_work=True, finish_merged=True, by=actions.Actor(
                                         id="techlead", display="the Tech Lead", via="techlead",
-                                        admin=True, scopes=None))
+                                        admin=True, roles=frozenset({OPERATOR}),
+                                        scopes=None))
     except Exception as exc:  # noqa: BLE001 — the round goes on; said by name
         activity.logger.warning("BEEVERFORGE_SETTLE_STRANDED_FAILED %s (%s)", project.name,
                                 str(exc)[:160])
@@ -14956,11 +14966,14 @@ async def _the_rounds_strandings(project) -> None:
 async def _the_rounds_deliveries(project) -> None:
     """The cards its watched deploy left undelivered, read again against the later runs of the
     pipeline (`recheck_held`, T3). Logged; never raises: the round goes on."""
+    # in here: `policy` reads files as it is imported, which a workflow may not do
     from beeverforge import actions
+    from beeverforge.policy.vocabulary import OPERATOR
 
     try:
         out = await actions.perform("recheck_held", project=project.name, by=actions.Actor(
-            id="techlead", display="the Tech Lead", via="techlead", admin=True, scopes=None))
+            id="techlead", display="the Tech Lead", via="techlead", admin=True,
+            roles=frozenset({OPERATOR}), scopes=None))
     except Exception as exc:  # noqa: BLE001 — the round goes on; said by name
         activity.logger.warning("BEEVERFORGE_RECHECK_HELD_FAILED %s (%s)", project.name,
                                 str(exc)[:160])

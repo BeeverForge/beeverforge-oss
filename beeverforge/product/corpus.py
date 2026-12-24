@@ -232,6 +232,11 @@ class Requirement(BaseModel):
     was_accepted: bool = False
     asked_by: str = ""
     date: str = ""
+    #: who accepted it, the day, and the revision of its file that was accepted — read from the
+    #: core's acceptance record when one exists, "" when the file alone was parsed.
+    accepted_by: str = ""
+    accepted_on: str = ""
+    accepted_revision: str = ""
     supersedes: list[int] = Field(default_factory=list)
     #: what this dropped text had replaced and was left uncovered on purpose
     left_without: list[int] = Field(default_factory=list)
@@ -323,10 +328,11 @@ class Corpus(BaseModel):
     def live(self) -> list[Requirement]:
         return [r for r in self.requirements if r.is_live]
 
-    def left_behind(self, number: int) -> list[Requirement]:
+    def left_behind(self, number: int, *, restoring: bool = False) -> list[Requirement]:
         """What REQ-`number` had replaced and dropping it still has to settle: what points at it,
-        but for what it already records as left without a requirement (#1306)."""
-        dropped = self.by_number(number)
+        but for what it already records as left without a requirement (#1306). `restoring` counts
+        those too: who left one without a requirement may still put it back in force."""
+        dropped = None if restoring else self.by_number(number)
         settled = dropped.left_without if dropped else []
         return [r for r in self.requirements
                 if r.superseded_by == number and r.number not in settled]
@@ -475,15 +481,44 @@ def _bullets(block: str) -> list[str]:
     return out
 
 
+#: `acceptances` not passed at all: the file is parsed as it always was, its status line read.
+#: A mapping passed instead (even empty) means the core's records are the source: the file's line
+#: is compared with them and never trusted on its own.
+_FROM_FILE = object()
+
+
+def _record_agrees(status: str, superseded_by: int | None, file_status: str,
+                   file_superseded_by: int | None) -> bool:
+    if status != file_status:
+        return False
+    return (status != SUPERSEDED or superseded_by is None
+            or file_superseded_by == superseded_by)
+
+
+def _disagreement(status: str, superseded_by: int | None, file_status: str,
+                  file_superseded_by: int | None) -> str:
+    def said(which: str, target: int | None) -> str:
+        return f"{which} {target:04d}" if which == SUPERSEDED and target else which
+
+    return (f"the file's status says `{said(file_status, file_superseded_by)}` but the core's "
+            f"record says `{said(status, superseded_by)}`; the record is trusted and the file's "
+            f"line is reported")
+
+
 def parse_requirement(
-    path: Path, text: str, template: RequirementTemplate | None = None
+    path: Path, text: str, template: RequirementTemplate | None = None, *,
+    acceptances: Mapping[int, object] | None | object = _FROM_FILE,
 ) -> tuple[Requirement | None, list[Finding]]:
     """One requirement file. Returns `(None, findings)` only when the FILENAME is unusable — the
     number is the identity, so without it there is nothing to record the problem against.
 
     With the product's `template` (ADR-0058), the file's own fields and sections are read as well,
     and what it does not meet is a `warn` finding — never an error: a requirement that predates the
-    template is still a requirement."""
+    template is still a requirement.
+
+    With `acceptances` (the core's records by number), the status comes from the record, and a
+    file status line that disagrees is reported. Without it, the parser reads the file alone as it
+    always did."""
     name = path.name
     fm = _FILE_RE.match(name)
     if not fm:
@@ -507,8 +542,39 @@ def parse_requirement(
             message=f"the heading says REQ-{tm.group('num')} but the filename says "
                     f"{number:04d}; the filename wins, and one of the two is a copy-paste"))
 
-    status, superseded_by, status_findings = _status_of(text, name)
+    file_status, file_superseded_by, status_findings = _status_of(text, name)
     findings += status_findings
+    record_aware = acceptances is not _FROM_FILE
+    record = (acceptances or {}).get(number) if record_aware else None
+    accepted_by = accepted_on = accepted_revision = ""
+    if record_aware and record is not None:
+        status = str(getattr(record, "status", "") or "")
+        if status not in _KNOWN_STATUS:
+            status = PROPOSED
+        superseded_by = (getattr(record, "superseded_by", None)
+                         if status == SUPERSEDED else None)
+        was_accepted = (bool(getattr(record, "was_accepted", False))
+                        if status == SUPERSEDED else False)
+        if status == ACCEPTED:
+            accepted_by = str(getattr(record, "by", "") or "")
+            accepted_on = str(getattr(record, "on", "") or "")
+            accepted_revision = str(getattr(record, "revision", "") or "")
+        if not _record_agrees(status, superseded_by, file_status, file_superseded_by):
+            findings.append(Finding(
+                level="error", code="status-disagrees-with-record", path=name,
+                message=_disagreement(status, superseded_by, file_status, file_superseded_by)))
+    elif record_aware:
+        status, superseded_by = file_status, file_superseded_by
+        was_accepted = False
+        if file_status == ACCEPTED:
+            status, superseded_by = PROPOSED, None
+            findings.append(Finding(
+                level="error", code="status-disagrees-with-record", path=name,
+                message="the file says `accepted`, but the core holds no acceptance record for "
+                        "it; the file's line is not trusted and it reads as `proposed`"))
+    else:
+        status, superseded_by = file_status, file_superseded_by
+        was_accepted = _was_accepted(status, text)
 
     asked = _ASKED_RE.search(text)
     date = _DATE_RE.search(text)
@@ -523,9 +589,10 @@ def parse_requirement(
         number=number, slug=slug, path=name, title=title, status=status,
         superseded_by=superseded_by,
         dropped_by=dropped_by, dropped_on=dropped_on, dropped_reason=dropped_reason,
-        was_accepted=_was_accepted(status, text),
+        was_accepted=was_accepted,
         asked_by=_clean(asked.group("value") if asked else ""),
         date=_clean(date.group("value") if date else ""),
+        accepted_by=accepted_by, accepted_on=accepted_on, accepted_revision=accepted_revision,
         supersedes=_numbers(supersedes.group("value") if supersedes else ""),
         left_without=_left_of(head),
         affects=_bullets(_section(text, "Affects")),
@@ -723,11 +790,16 @@ def never_built_note(r: Requirement, is_unbuilt: bool) -> str:
     return ", ALL ITS CARDS CLOSED AS NOT PLANNED" + (newest_decision(r) if r.is_live else "")
 
 
-def load_corpus(requirements_dir: str | Path) -> Corpus:
+def load_corpus(requirements_dir: str | Path, *, product: str = "") -> Corpus:
     """Every `NNNN-slug.md` under a directory, parsed and cross-checked.
 
     A missing directory is a finding, not an exception: the product module must be able to report
-    "your requirements repo has no requirements yet" rather than fail to start."""
+    "your requirements repo has no requirements yet" rather than fail to start.
+
+    With `product` (the context repository's product key) and a configured metrics store, the
+    core's acceptance records decide each requirement's status, a one-time migration carries
+    existing files' accepted statuses into records, and a file's disagreeing status line is
+    reported. With no store configured, parsing stays as it always was."""
     root = Path(requirements_dir)
     if not root.is_dir():
         return Corpus(findings=[Finding(
@@ -744,16 +816,56 @@ def load_corpus(requirements_dir: str | Path) -> Corpus:
         findings.append(Finding(level="warn", code="template-refused", path=TEMPLATE_FILE,
                                 message=why))
 
+    files: list[tuple[Path, str]] = []
     for path in sorted(root.iterdir()):
         if not path.is_file() or path.suffix != ".md":
             continue
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
+            files.append((path, path.read_text(encoding="utf-8", errors="replace")))
         except OSError as exc:  # unreadable file — a finding, never a crash
             findings.append(Finding(level="error", code="unreadable", path=path.name,
                                     message=f"could not be read: {exc}"))
-            continue
-        req, file_findings = parse_requirement(path, text, template)
+
+    acceptances: object = _FROM_FILE
+    if product:
+        from beeverforge.product import requirement_acceptance
+
+        if requirement_acceptance.store_enabled():
+            try:
+                requirement_acceptance.settle(
+                    product, {path.name: text for path, text in files})
+                rows, migrated = requirement_acceptance.snapshot(product)
+                if not migrated:
+                    legacy = []
+                    for path, text in files:
+                        req, _ = parse_requirement(path, text, template)
+                        if req is None or req.number == TEMPLATE_NUMBER:
+                            continue
+                        if req.number in rows:
+                            continue  # its record says who agreed; the file only says who asked
+                        if req.status == ACCEPTED or (req.status == SUPERSEDED
+                                                      and req.was_accepted):
+                            legacy.append((
+                                req.number, req.status, requirement_acceptance.revision_of(text),
+                                req.asked_by, req.date, path.name, req.superseded_by,
+                                req.was_accepted))
+                    if not requirement_acceptance.migrate_once(product, legacy):
+                        findings.append(Finding(
+                            level="error", code="acceptance-migration-incomplete",
+                            path=str(root),
+                            message="the one-time migration of acceptance records did not "
+                                    "finish; files not yet in the store do not count as accepted"))
+                    rows, _ = requirement_acceptance.snapshot(product)
+                acceptances = rows
+            except Exception as exc:  # noqa: BLE001 — an unreadable record is not an empty one
+                findings.append(Finding(
+                    level="error", code="acceptance-records-unreadable", path=str(root),
+                    message=f"the acceptance records could not be read ({str(exc)[:160]}); "
+                            f"no file's status line is trusted to make a requirement accepted"))
+                acceptances = {}
+
+    for path, text in files:
+        req, file_findings = parse_requirement(path, text, template, acceptances=acceptances)
         findings += file_findings
         if req is None:
             continue

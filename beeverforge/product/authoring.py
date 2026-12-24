@@ -63,6 +63,7 @@ from beeverforge.product.corpus import (
     file_name,
     find_decisions_table,
     load_corpus,
+    number_in_file_name,
     requester_identity,
 )
 from beeverforge.product.role import IssueDraft, RequirementDraft
@@ -554,7 +555,8 @@ def on_the_others(corpus, draft: RequirementDraft, *, asked_by: str = "") -> OnT
         [one] = found
         status, _by, unread = _status_of(one.body, one.path)
         whose = requester_identity(one.asked_by)
-        if status == PROPOSED and not unread and whose and whose == requester_identity(asked_by):
+        if (status == PROPOSED and not one.is_promise and not unread and whose
+                and whose == requester_identity(asked_by)):
             return OnTheOthers(revises=one)
     return OnTheOthers(replaces=tuple(sorted((one for one in [*found, *twins] if one is not None),
                                              key=lambda one: one.number)))
@@ -664,20 +666,21 @@ def would_replace(text: str) -> list[int]:
     return [int(n) for n in re.findall(r"REQ-(\d+)", found.group(1))] if found else []
 
 
-def _agreed_in_force(root: Path, requirements_dir: str, numbers: list[int]) -> list[int]:
+def _agreed_in_force(root: Path, requirements_dir: str, numbers: list[int], *,
+                     product: str = "") -> list[int]:
     """Of `numbers`, the requirements somebody agreed to that are in force."""
     from beeverforge.product.corpus import load_corpus
 
     folder = root / requirements_dir.strip("/")
     if not folder.is_dir():
         return []
-    corpus = load_corpus(folder)
+    corpus = load_corpus(folder, product=product)
     return [n for n in numbers if (one := corpus.by_number(n)) is not None
             and one.is_live and one.is_promise]
 
 
 def _live_twins(root: Path, requirements_dir: str, *, slug: str,
-                number: int) -> list[tuple[int, str]]:
+                number: int, product: str = "") -> list[tuple[int, str]]:
     """`(number, status)` of every LIVE requirement already carrying the slug being written — one
     promise wearing two numbers, read off the clone before anything is committed.
 
@@ -701,7 +704,8 @@ def _live_twins(root: Path, requirements_dir: str, *, slug: str,
     folder = root / requirements_dir.strip("/")
     if not folder.is_dir():
         return []
-    return sorted((r.number, r.status) for r in load_corpus(folder).requirements
+    return sorted((r.number, r.status) for r in
+                  load_corpus(folder, product=product).requirements
                   if title_slug(r) == slug and r.number != number and r.is_live)
 
 
@@ -807,6 +811,8 @@ def propose_requirement(
     #: the yes that writes it is also the agreement: ONE commit, the requirement written as
     #: `accepted`, and nothing read back to agree it
     agreed: bool = False,
+    #: who said that yes, for the acceptance record; "" records `asked_by`
+    agreed_by: str = "",
 ) -> WriteResult:
     """Write one requirement to the base — directly — and, only when the base refuses, propose it
     on a branch with a review request and land that.
@@ -955,6 +961,9 @@ def propose_requirement(
         return WriteResult(ok=False, refusal=NOT_REFUSED, ref=branch, number=number,
                            detail=_w(language, "already_pushed"))
 
+    from beeverforge.product import requirement_acceptance
+
+    product = requirement_acceptance.product_of(docs_repo)
     tmp = Path(tempfile.mkdtemp(prefix="beeverforge-req-"))
     try:
         rc, out = _git(gitpin.pinned(["clone", "--no-local", "--depth", "1", "--branch", base,
@@ -1002,7 +1011,7 @@ def propose_requirement(
         # claim a supersession the commit deliberately does not perform (`_mark_superseded` skips
         # a dropped requirement), and `_cross_check` would rightly call that an error. The claim
         # and the act travel together or neither goes.
-        dead = _already_dead(tmp, requirements_dir, draft.supersedes)
+        dead = _already_dead(tmp, requirements_dir, draft.supersedes, product=product)
         if dead:
             log.warning("BEEVERFORGE_PRODUCT_SUPERSEDE_ALREADY_DEAD repo=%s: the draft names %s, "
                         "which "
@@ -1013,7 +1022,8 @@ def propose_requirement(
                 "supersedes": [n for n in draft.supersedes if n not in dead]})
 
         twins = [(n, st) for n, st in _live_twins(tmp, requirements_dir,
-                                                  slug=slugify(draft.title), number=number)
+                                                  slug=slugify(draft.title), number=number,
+                                                  product=product)
                  if n not in draft.supersedes]
         # AN ACCEPTED TWIN IS A PROMISE, AND REVOKING ONE IS NOT A TIDY-UP. The unagreed twin is
         # folded because retiring a text nobody accepted loses no decision. An accepted one is a
@@ -1031,8 +1041,9 @@ def propose_requirement(
             return WriteResult(
                 ok=False, refusal=ALREADY_THERE,
                 detail=_w(language, "twin_agreed", listed=listed))
-        does = on_the_others(load_corpus(tmp / requirements_dir.strip("/")), draft,
-                             asked_by=asked_by)
+        does = on_the_others(
+            load_corpus(tmp / requirements_dir.strip("/"), product=product), draft,
+            asked_by=asked_by)
         one = does.revises if as_read is None or as_read else None
         if as_read and any(as_read.get(k) != v for k, v in does.as_read().items()):
             # THE WRITE DECIDES NOTHING THEY DID NOT READ: what is there is another thing by now
@@ -1041,8 +1052,8 @@ def propose_requirement(
         # ONE WHO MAY NOT AGREE CANNOT TAKE AN AGREED REQUIREMENT OUT OF FORCE: the text is kept as
         # their request, and what it replaces that somebody agreed to stays what the factory
         # defends until the yes of one who may. Dropping and replacing it are an admin's, here too.
-        kept = [] if may_agree else _agreed_in_force(tmp, requirements_dir,
-                                                     what_it_replaces(draft))
+        kept = [] if may_agree else _agreed_in_force(
+            tmp, requirements_dir, what_it_replaces(draft), product=product)
         if kept:
             draft = draft.model_copy(update={
                 "supersedes": [n for n in draft.supersedes if n not in kept]})
@@ -1083,6 +1094,13 @@ def propose_requirement(
             how = _w(language, "revised_commit", who=asked_by,
                      changed=_what_changed(was, body_text))
 
+        accepted_numbers: set[int] = set()
+        if product:
+            accepted_numbers = {
+                r.number for r in load_corpus(tmp / requirements_dir.strip("/"),
+                                              product=product).requirements
+                if r.status == ACCEPTED}
+
         target = tmp / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(body_text, encoding="utf-8")
@@ -1093,7 +1111,19 @@ def propose_requirement(
         # whichever it read first. Written together so the two can never disagree — and when the
         # old side CANNOT be stamped, nothing lands: half a supersession is exactly the two-live-
         # versions state, committed on purpose.
-        retired, failed = _mark_superseded(tmp, requirements_dir, draft.supersedes, by=number)
+        retired, failed = _mark_superseded(tmp, requirements_dir, draft.supersedes, by=number,
+                                           accepted_numbers=accepted_numbers)
+        retired_rows: list[tuple[int, str, str, bool]] = []
+        for rel in retired:
+            try:
+                text_of_retired = (tmp / rel).read_text(encoding="utf-8")
+            except OSError:
+                continue
+            retired_number = number_in_file_name(Path(rel).name)
+            if retired_number is not None:
+                retired_rows.append((retired_number,
+                                     requirement_acceptance.revision_of(text_of_retired), rel,
+                                     retired_number in accepted_numbers))
         if failed:
             log.error("BEEVERFORGE_PRODUCT_SUPERSEDE_FAILED repo=%s could not retire %s in favour "
                       "of "
@@ -1119,10 +1149,19 @@ def propose_requirement(
             return WriteResult(ok=False, detail=f"nothing to commit: {_tail(out)}",
                                refusal=NOT_REFUSED)
 
+        # A YES THAT AGREED AS IT WROTE is an acceptance too: it gets its record like any other
+        agreed_rows: list[tuple[int, str, str]] = []
+        if agreed and _status_of(body_text, path)[0] == ACCEPTED:
+            agreed_rows = [(number, requirement_acceptance.revision_of(body_text), path)]
         rc, out = _git(gitpin.pinned(["push", "--", clone_url, f"HEAD:{base}"]), cwd=tmp)
         if rc == 0:
-            log.info("BEEVERFORGE_PRODUCT_WRITTEN repo=%s base=%s req=%04d — written directly, as "
-                     "proposed", docs_repo, base, number)
+            log.info("BEEVERFORGE_PRODUCT_WRITTEN repo=%s base=%s req=%04d — written directly",
+                     docs_repo, base, number)
+            unrecorded = _record_landed(docs_repo, agreed_rows, retired_rows, by=number,
+                                        agreed_by=agreed_by or asked_by, language=language)
+            if unrecorded:
+                return WriteResult(ok=False, refusal=NOT_REFUSED, ref=base, number=number,
+                                   detail=unrecorded)
             return WriteResult(ok=True, url="", ref=base, merged=True, number=number,
                                revised=was is not None, text=text_digest(body_text))
         # THE BASE REFUSED — protected, or moved under us. The commit exists locally; it goes out
@@ -1139,6 +1178,11 @@ def propose_requirement(
         if rc != 0:
             return WriteResult(ok=False, detail=f"could not push {branch}: {_tail(out)}",
                                refusal=NOT_REFUSED)
+        # WHAT IT CHANGES ONCE IT LANDS is kept now, by whoever's yes this was: the proposal may be
+        # merged by somebody else, later, and no file says who agreed (`settle`)
+        _record_awaited(docs_repo, agreed_rows, retired_rows, by=number,
+                        agreed_by=agreed_by or asked_by,
+                        awaits=(Path(path).name, requirement_acceptance.revision_of(body_text)))
 
         pr_body = _pr_body(draft, number=number, asked_by=asked_by, source=source)
         url = _open_review_request(forge, docs_repo=docs_repo, head=branch, base=base,
@@ -1174,6 +1218,11 @@ def propose_requirement(
         merged = _merge_and_confirm(forge, docs_repo=docs_repo, pr=url)
         if merged:
             _delete_landed_branch(forge, docs_repo, branch)
+            unrecorded = _record_landed(docs_repo, agreed_rows, retired_rows, by=number,
+                                        agreed_by=agreed_by or asked_by, language=language)
+            if unrecorded:
+                return WriteResult(ok=False, refusal=NOT_REFUSED, ref=branch, number=number,
+                                   detail=unrecorded)
         elif merged is None:
             log.error("BEEVERFORGE_PRODUCT_MERGE_UNCONFIRMED repo=%s pr=%s — the merge was "
                       "requested and "
@@ -1193,6 +1242,90 @@ def propose_requirement(
         import shutil
 
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _numbers_said(rows: list[tuple[int, str, str, bool]]) -> str:
+    return ", ".join(f"REQ-{number:04d}" for number, _, _, _ in rows) or "a requirement"
+
+
+def _records_for(docs_repo: str) -> str:
+    """The product key to record under, or "" where the file's line is the status."""
+    from beeverforge.product import requirement_acceptance
+
+    product = requirement_acceptance.product_of(docs_repo)
+    return product if product and requirement_acceptance.store_enabled() else ""
+
+
+def _today_utc() -> str:
+    import datetime
+
+    return datetime.datetime.now(datetime.UTC).date().isoformat()
+
+
+def _record_agreed(docs_repo: str, rows: list[tuple[int, str, str]], *, agreed_by: str,
+                   awaits: tuple[str, str] | None = None) -> bool:
+    """The acceptance of each `(number, revision, path)` — True when there was nothing to write or
+    every row landed."""
+    from beeverforge.product import requirement_acceptance
+
+    product = _records_for(docs_repo) if rows else ""
+    if not product:
+        return True
+    for number, revision, path in rows:
+        if not requirement_acceptance.record(
+                product, number=number, status=requirement_acceptance.ACCEPTED,
+                revision=revision, by=agreed_by, on=_today_utc(), path=path, awaits=awaits):
+            log.error("BEEVERFORGE_PRODUCT_ACCEPT_UNRECORDED repo=%s req=%04d — the file was "
+                      "written and its record was not", docs_repo, number)
+            return False
+    return True
+
+
+def _record_retired(docs_repo: str, rows: list[tuple[int, str, str, bool]], *, by: int,
+                    awaits: tuple[str, str] | None = None) -> bool:
+    """Write the supersession of each retired requirement to the core's store — True when there
+    was nothing to write or every row landed."""
+    from beeverforge.product import requirement_acceptance
+
+    product = _records_for(docs_repo) if rows else ""
+    if not product:
+        return True
+    for number, revision, rel, was_accepted in rows:
+        if not requirement_acceptance.record(
+                product, number=number, status=requirement_acceptance.SUPERSEDED,
+                revision=revision, by=str(by), on=_today_utc(), path=rel, superseded_by=by,
+                was_accepted=was_accepted, awaits=awaits):
+            log.error("BEEVERFORGE_PRODUCT_SUPERSEDE_UNRECORDED repo=%s req=%04d — the file was "
+                      "marked replaced and its record was not", docs_repo, number)
+            return False
+    return True
+
+
+def _retired_said(rows: list[tuple[int, str, str, bool]], *, language: str | None) -> str:
+    """What a supersession that was not recorded leaves true: only one that had been agreed still
+    counts as agreed."""
+    key = ("supersede_unrecorded" if any(was for *_, was in rows)
+           else "supersede_unrecorded_never_agreed")
+    return _w(language, key, numbers=_numbers_said(rows))
+
+
+def _record_landed(docs_repo: str, agreed_rows: list, retired_rows: list, *, by: int,
+                   agreed_by: str, language: str | None) -> str:
+    """Record what a write that is now in the base changed; "" or the sentence for the half that
+    could not be written down."""
+    if not _record_agreed(docs_repo, agreed_rows, agreed_by=agreed_by):
+        return _w(language, "accept_unrecorded", number=agreed_rows[0][0])
+    if not _record_retired(docs_repo, retired_rows, by=by):
+        return _retired_said(retired_rows, language=language)
+    return ""
+
+
+def _record_awaited(docs_repo: str, agreed_rows: list, retired_rows: list, *, by: int,
+                    agreed_by: str, awaits: tuple[str, str]) -> None:
+    """Keep what a proposal still on review changes when it lands. A row that could not be written
+    is logged by the writer: the corpus then reports the file and the record disagreeing."""
+    _record_agreed(docs_repo, agreed_rows, agreed_by=agreed_by, awaits=awaits)
+    _record_retired(docs_repo, retired_rows, by=by, awaits=awaits)
 
 
 def _next_in(root: Path, requirements_dir: str) -> int:
@@ -1475,6 +1608,12 @@ _WRITES = {
             "esse texto substitui um requisito que já existe, mas não consegui marcar a versão "
             "antiga como substituída. Não registrei nada — assim não ficam duas versões valendo ao "
             "mesmo tempo. O time foi avisado e resolve."),
+        "supersede_unrecorded": (
+            "o texto novo entrou, mas não consegui gravar no núcleo que {numbers} foi substituído "
+            "— ele ainda conta como acordado. Avisei o time e resolve."),
+        "supersede_unrecorded_never_agreed": (
+            "o texto novo entrou, mas não consegui gravar no núcleo que {numbers} foi "
+            "substituído. Avisei o time e resolve."),
         "pr_failed": (
             "escrevi o requisito e guardei em segurança, mas não consegui abrir o pedido de "
             "revisão. Nada se perdeu — o time foi avisado e conclui isso."),
@@ -1513,9 +1652,29 @@ _WRITES = {
         "accept_not_found": "não encontrei o requisito {number} para aceitar",
         "accept_already": "esse requisito já estava acordado",
         "accept_commit": "requisito {number:04d}: acordado por {by}",
+        "accept_unrecorded": (
+            "o requisito {number} foi marcado como acordado no arquivo, mas não consegui gravar o "
+            "registro dele no núcleo — ele ainda não conta como acordado. Avisei o time e "
+            "resolve."),
+        "accept_record_unreadable": (
+            "não consegui ler o registro de acordos do requisito {number}, então não mudei nada. "
+            "Avisei o time e resolve."),
+        "drop_record_unreadable": (
+            "não consegui ler o registro do requisito {number}, então não mudei nada. "
+            "Avisei o time e resolve."),
         "drop_not_found": "não encontrei o requisito {number} para dar como abandonado",
         "drop_already": "o requisito {number} já estava dado como abandonado",
         "drop_commit": "requisito {number:04d}: abandonado por {by}",
+        "drop_unrecorded": (
+            "o requisito {number} foi marcado como abandonado no arquivo, mas não consegui gravar "
+            "o registro dele no núcleo — ele ainda conta como acordado. Avisei o time e resolve."),
+        "drop_unrecorded_never_agreed": (
+            "o requisito {number} foi marcado como abandonado no arquivo, mas não consegui gravar "
+            "o registro dele no núcleo. Avisei o time e resolve."),
+        "restore_unrecorded": (
+            "o requisito {number} foi retirado e {named} voltou a valer nos arquivos, mas não "
+            "consegui gravar o registro no núcleo. Peça de novo para retirar o {number} "
+            "devolvendo o que ele tinha substituído (restore)."),
         "drop_replaced_ask": (
             "o requisito {number} tinha ficado no lugar de {named}. Antes de retirá-lo, me diga o "
             "que acontece com {named}: voltar a valer (restore) ou ficar sem requisito, de "
@@ -1631,6 +1790,12 @@ _WRITES = {
             "this text replaces an existing requirement, but I could not mark the old version as "
             "replaced. I recorded nothing — that way two versions are not in force at once. The "
             "team has been told and will sort it out."),
+        "supersede_unrecorded": (
+            "the new text went in, but I could not write in the core that {numbers} was replaced "
+            "— it still counts as agreed. The team has been told and will sort it out."),
+        "supersede_unrecorded_never_agreed": (
+            "the new text went in, but I could not write in the core that {numbers} was "
+            "replaced. The team has been told and will sort it out."),
         "pr_failed": (
             "I wrote the requirement and kept it safe, but I could not open the review request. "
             "Nothing was lost — the team has been told and will finish it."),
@@ -1669,9 +1834,30 @@ _WRITES = {
         "accept_not_found": "I did not find requirement {number} to accept",
         "accept_already": "this requirement was already agreed",
         "accept_commit": "requirement {number:04d}: agreed by {by}",
+        "accept_unrecorded": (
+            "requirement {number} was marked as agreed in its file, but I could not write its "
+            "record in the core — it does not count as agreed yet. The team has been told and "
+            "will sort it out."),
+        "accept_record_unreadable": (
+            "I could not read the agreement record of requirement {number}, so I changed nothing. "
+            "The team has been told and will sort it out."),
+        "drop_record_unreadable": (
+            "I could not read the record of requirement {number}, so I changed nothing. "
+            "The team has been told and will sort it out."),
         "drop_not_found": "I did not find requirement {number} to drop",
         "drop_already": "requirement {number} was already dropped",
         "drop_commit": "requirement {number:04d}: dropped by {by}",
+        "drop_unrecorded": (
+            "requirement {number} was marked as dropped in its file, but I could not write its "
+            "record in the core — it still counts as agreed. The team has been told and will sort "
+            "it out."),
+        "drop_unrecorded_never_agreed": (
+            "requirement {number} was marked as dropped in its file, but I could not write its "
+            "record in the core. The team has been told and will sort it out."),
+        "restore_unrecorded": (
+            "requirement {number} was dropped and {named} restored in their files, but I could not "
+            "write the record in the core. Ask me again to drop {number} restoring what it had "
+            "replaced (restore)."),
         "drop_replaced_ask": (
             "requirement {number} had replaced {named}. Before it is dropped, tell me what becomes "
             "of {named}: back in force (restore), or left with no requirement on purpose (none). I "
@@ -2368,7 +2554,8 @@ def _retired(folder: Path, requirements_dir: str, n: int) -> tuple[Path, str] | 
 
 
 def _mark_superseded(root: Path, requirements_dir: str, numbers: list[int], *,
-                     by: int) -> tuple[list[str], list[int]]:
+                     by: int, accepted_numbers: set[int] | frozenset[int] = frozenset(),
+                     ) -> tuple[list[str], list[int]]:
     """Stamp `superseded-by` on each retired requirement — `(paths changed, numbers that FAILED)`.
 
     Finds the file by NUMBER PREFIX rather than by slug: the retired requirement's title is not
@@ -2425,21 +2612,24 @@ def _mark_superseded(root: Path, requirements_dir: str, numbers: list[int], *,
         # person had accepted keeps that fact on its status line, which the corpus reads back
         # (`was_accepted`) so the head says it, beside the promise count, as an agreement waiting
         # to be confirmed again on the revision.
-        lines[idx] = _superseded_line(text, file.name, by=by)
+        lines[idx] = _superseded_line(text, file.name, by=by,
+                                      was_accepted=n in accepted_numbers)
         file.write_text("\n".join(lines) + ("\n" if text.endswith("\n") else ""), encoding="utf-8")
         changed.append(f"{requirements_dir.strip('/')}/{file.name}")
     return changed, failed
 
 
-def _superseded_line(text: str, name: str, *, by: int) -> str:
+def _superseded_line(text: str, name: str, *, by: int, was_accepted: bool = False) -> str:
     """The status line `_mark_superseded` stamps: `superseded-by NNNN`, with `(was accepted)` when
-    the retired text was a promise a person had agreed (#488)."""
-    if _status_of(text, name)[0] == ACCEPTED:
+    the retired text was a promise a person had agreed (#488) — read from the core's record when
+    the caller has it, else from the file."""
+    if was_accepted or _status_of(text, name)[0] == ACCEPTED:
         return f"- **Status:** superseded-by {by:04d} (was accepted)"
     return f"- **Status:** superseded-by {by:04d}"
 
 
-def _already_dead(root: Path, requirements_dir: str, numbers: list[int]) -> list[int]:
+def _already_dead(root: Path, requirements_dir: str, numbers: list[int], *,
+                  product: str = "") -> list[int]:
     """Of `numbers`, those whose requirement is already superseded or dropped.
 
     Read from the clone with the corpus's own parser, because a claim about the base has to be
@@ -2449,7 +2639,7 @@ def _already_dead(root: Path, requirements_dir: str, numbers: list[int]) -> list
     folder = root / requirements_dir.strip("/")
     if not folder.is_dir() or not numbers:
         return []
-    corpus = load_corpus(folder)
+    corpus = load_corpus(folder, product=product)
     return sorted(n for n in numbers
                   if (req := corpus.by_number(n)) is not None and not req.is_live)
 
@@ -3613,7 +3803,25 @@ def accept_requirement(*, docs_repo: str, clone_url: str, path: str, number: int
     """
     import datetime
 
+    from beeverforge.product import requirement_acceptance
+
     day = today or datetime.datetime.now(datetime.UTC).date().isoformat()
+    product = requirement_acceptance.product_of(docs_repo)
+    active = bool(product) and requirement_acceptance.store_enabled()
+    if active:
+        try:
+            existing = requirement_acceptance.snapshot(product)[0].get(int(number))
+        except Exception as exc:  # noqa: BLE001 — an unread record is not an empty one
+            log.error("BEEVERFORGE_PRODUCT_ACCEPT_RECORD_UNREADABLE repo=%s path=%s (%s) — "
+                      "nothing was changed", docs_repo, path, str(exc)[:160])
+            return WriteResult(ok=False, refusal=NOT_REFUSED, ref=path,
+                               detail=_w(language, "accept_record_unreadable", number=number))
+        if existing is not None and existing.status != requirement_acceptance.PROPOSED:
+            if existing.status == requirement_acceptance.ACCEPTED:
+                return WriteResult(ok=True, ref=path, existed=True,
+                                   detail=_w(language, "accept_already"))
+            return WriteResult(ok=False, refusal=NOT_WAITING, ref=path,
+                               detail=_accept_refusal(number, existing.status, language))
     tmp = Path(tempfile.mkdtemp(prefix="beeverforge-accept-"))
     try:
         rc, out = _git(gitpin.pinned(["clone", "--no-local", "--depth", "1", "--branch", base,
@@ -3628,8 +3836,18 @@ def accept_requirement(*, docs_repo: str, clone_url: str, path: str, number: int
             return refused
         updated, outcome = _set_status_accepted(text, accepted_by=accepted_by, day=day)
         if outcome == "already":
-            return WriteResult(ok=True, ref=path, existed=True,
-                               detail=_w(language, "accept_already"))
+            if not active:
+                return WriteResult(ok=True, ref=path, existed=True,
+                                   detail=_w(language, "accept_already"))
+            if not requirement_acceptance.record(
+                    product, number=number, status=requirement_acceptance.ACCEPTED,
+                    revision=requirement_acceptance.revision_of(text), by=accepted_by, on=day,
+                    path=path):
+                log.error("BEEVERFORGE_PRODUCT_ACCEPT_UNRECORDED repo=%s path=%s — the file "
+                          "already says accepted and its record was not written", docs_repo, path)
+                return WriteResult(ok=False, refusal=NOT_REFUSED, ref=path,
+                                   detail=_w(language, "accept_unrecorded", number=number))
+            return WriteResult(ok=True, ref=path)
         if outcome != "flipped":
             # NEVER "already agreed", whatever the reason. Reporting a status that did not flip as
             # a prior agreement is exactly how the live client was told "já estava acordado" while
@@ -3653,15 +3871,20 @@ def accept_requirement(*, docs_repo: str, clone_url: str, path: str, number: int
         # …AND WHAT IT WAS TO REPLACE, that one who could not take it out of force left standing:
         # the yes of one who may agree does both, in this commit
         folder = Path(path).parent.as_posix()
-        taking = _agreed_in_force(tmp, folder, would_replace(text))
+        taking = _agreed_in_force(tmp, folder, would_replace(text), product=product)
         stamped: list[str] = []
+        retired_rows: list[tuple[int, str, str, bool]] = []
         if taking:
-            retired, failed = _mark_superseded(tmp, folder, taking, by=number)
+            retired, failed = _mark_superseded(tmp, folder, taking, by=number,
+                                               accepted_numbers=set(taking))
             if failed:
                 return WriteResult(ok=False, refusal=NOT_REFUSED,
                                    detail=_w(language, "supersede_failed"))
             for old in retired:
                 _git(["add", "--", old], cwd=tmp)
+                if (old_number := number_in_file_name(Path(old).name)) is not None:
+                    retired_rows.append((old_number, requirement_acceptance.revision_of(
+                        (tmp / old).read_text(encoding="utf-8")), old, True))
             stamped = list(retired)
         refused = _refused_staging(tmp, [path, *stamped], docs_repo=docs_repo,
                                    writer="accept_requirement",
@@ -3678,6 +3901,17 @@ def accept_requirement(*, docs_repo: str, clone_url: str, path: str, number: int
         if rc != 0:
             return WriteResult(ok=False, refusal=NOT_REFUSED,
                                detail=_w(language, "not_direct", out=_scrub(out)[-120:]))
+        if active and not requirement_acceptance.record(
+                product, number=number, status=requirement_acceptance.ACCEPTED,
+                revision=requirement_acceptance.revision_of(updated), by=accepted_by, on=day,
+                path=path):
+            log.error("BEEVERFORGE_PRODUCT_ACCEPT_UNRECORDED repo=%s path=%s — the file was "
+                      "written and its record was not", docs_repo, path)
+            return WriteResult(ok=False, refusal=NOT_REFUSED, ref=path,
+                               detail=_w(language, "accept_unrecorded", number=number))
+        if not _record_retired(docs_repo, retired_rows, by=number):
+            return WriteResult(ok=False, refusal=NOT_REFUSED, ref=path,
+                               detail=_retired_said(retired_rows, language=language))
         return WriteResult(ok=True, ref=path)
     finally:
         import shutil
@@ -3717,7 +3951,29 @@ def drop_requirement(*, docs_repo: str, clone_url: str, path: str, number: int,
     """
     import datetime
 
+    from beeverforge.product import requirement_acceptance
+
     day = today or datetime.datetime.now(datetime.UTC).date().isoformat()
+    product = requirement_acceptance.product_of(docs_repo)
+    active = bool(product) and requirement_acceptance.store_enabled()
+    if active:
+        try:
+            existing = requirement_acceptance.snapshot(product)[0].get(int(number))
+        except Exception as exc:  # noqa: BLE001 — an unread record is not an empty one
+            log.error("BEEVERFORGE_PRODUCT_DROP_RECORD_UNREADABLE repo=%s path=%s (%s) — "
+                      "nothing was changed", docs_repo, path, str(exc)[:160])
+            return WriteResult(ok=False, refusal=NOT_REFUSED, ref=path,
+                               detail=_w(language, "drop_record_unreadable", number=number))
+        if existing is not None:
+            if (existing.status == requirement_acceptance.DROPPED
+                    and replaced not in ("restore", "none")):
+                return WriteResult(ok=True, ref=path, existed=True,
+                                   detail=_w(language, "drop_already", number=number))
+            if existing.status == requirement_acceptance.SUPERSEDED:
+                return WriteResult(ok=False, refusal=NOT_WAITING, ref=path,
+                                   detail=_drop_refusal(number, existing.status, language))
+    dropped_on_record = (existing is not None
+                         and existing.status == requirement_acceptance.DROPPED) if active else False
     tmp = Path(tempfile.mkdtemp(prefix="beeverforge-drop-"))
     try:
         rc, out = _git(gitpin.pinned(["clone", "--no-local", "--depth", "1", "--branch", base,
@@ -3732,10 +3988,65 @@ def drop_requirement(*, docs_repo: str, clone_url: str, path: str, number: int,
             return refused
         updated, outcome = _set_status_dropped(text, dropped_by=dropped_by, day=day, reason=reason)
         folder = Path(path).parent.as_posix()
-        behind = _left_behind(tmp / folder, number)
+        here = load_corpus(tmp / folder)
+        # WHAT WAS LEFT WITHOUT A REQUIREMENT IS SETTLED (#1306), unless it is asked back by name
+        behind = here.left_behind(number, restoring=replaced == "restore")
+        settled = {r.number for r in here.requirements
+                   if r.superseded_by == number} - {b.number for b in behind}
+        # THE KEPT RECORD SAYS WHAT STILL POINTS AT THIS ONE TOO: a file already restored whose
+        # record did not land, or a status line edited by hand, is behind it all the same
+        on_record = _retired_by(product, number) if active else {}
+        unrecorded = [r for r in here.requirements if r.number in on_record
+                      and r.number not in settled | {b.number for b in behind}]
+        texts: dict[str, str] = {}
+
+        def drop_recorded(*, revision_of_text: str, restored_texts: dict) -> WriteResult | None:
+            """Write what this drop did to the record: the restored ones first, so that a drop
+            asked for again still finds what is left; then this one, never rewriting who
+            dropped it."""
+            if not active:
+                return None
+            if replaced == "restore":
+                for old in [*behind, *unrecorded]:
+                    file = f"{folder}/{file_name(old.path)}"
+                    text_now = restored_texts.get(file)
+                    if text_now is None:
+                        text_now = (tmp / file).read_text(encoding="utf-8")
+                    kept = on_record.get(old.number)
+                    agreed = kept.was_accepted if kept else old.was_accepted
+                    if not requirement_acceptance.record(
+                            product, number=old.number,
+                            status=(requirement_acceptance.ACCEPTED if agreed
+                                    else requirement_acceptance.PROPOSED),
+                            revision=requirement_acceptance.revision_of(text_now),
+                            by=dropped_by, on=day, path=file):
+                        log.error("BEEVERFORGE_PRODUCT_RESTORE_UNRECORDED repo=%s req=%04d",
+                                  docs_repo, old.number)
+                        return WriteResult(ok=False, refusal=NOT_REFUSED, ref=path, detail=_w(
+                            language, "restore_unrecorded", number=number,
+                            named=f"REQ-{old.number:04d}"))
+            if dropped_on_record or requirement_acceptance.record(
+                    product, number=number, status=requirement_acceptance.DROPPED,
+                    revision=requirement_acceptance.revision_of(revision_of_text), by=dropped_by,
+                    on=day, path=path):
+                return None
+            log.error("BEEVERFORGE_PRODUCT_DROP_UNRECORDED repo=%s path=%s — the file was written "
+                      "and its record was not", docs_repo, path)
+            was_agreed = existing is not None and existing.status == requirement_acceptance.ACCEPTED
+            return WriteResult(ok=False, refusal=NOT_REFUSED, ref=path, detail=_w(
+                language, "drop_unrecorded" if was_agreed else "drop_unrecorded_never_agreed",
+                number=number))
+
         if behind and replaced in ("restore", "none") and outcome == "already":
             updated, outcome = text, "flipped"      # an earlier drop left it: settled now
         if outcome == "already":
+            if failed := drop_recorded(revision_of_text=text, restored_texts={}):
+                return failed
+            if unrecorded and replaced == "restore":
+                named = ", ".join(f"REQ-{r.number:04d}" for r in unrecorded)
+                return WriteResult(ok=True, ref=path, existed=True,
+                                   also=_w(language, "drop_restored", named=named),
+                                   detail=_w(language, "drop_already", number=number))
             return WriteResult(ok=True, ref=path, existed=True,
                                detail=_w(language, "drop_already", number=number))
         if outcome != "flipped":
@@ -3750,6 +4061,8 @@ def drop_requirement(*, docs_repo: str, clone_url: str, path: str, number: int,
                                detail=_drop_refusal(number, outcome, language))
         if changed := _not_the_text_read(text, as_read, path=path, language=language):
             return changed
+        behind = [*behind, *unrecorded]
+        unrecorded = []
         named = ", ".join(f"REQ-{r.number:04d}" for r in behind)
         if behind and replaced not in ("restore", "none"):
             return WriteResult(ok=False, refusal=NOT_VALID, ref=path, detail=_w(
@@ -3762,11 +4075,13 @@ def drop_requirement(*, docs_repo: str, clone_url: str, path: str, number: int,
         elif behind:
             for old in behind:
                 file = f"{folder}/{file_name(old.path)}"
-                stands = "accepted" if old.was_accepted else "proposed"
+                kept = on_record.get(old.number)
+                stands = "accepted" if (kept or old).was_accepted else "proposed"
                 lines = (tmp / file).read_text(encoding="utf-8").split("\n")
                 at = next(i for i, line in enumerate(lines) if _STATUS_RE.match(line))
                 lines[at] = f"- **Status:** {stands}"
-                (tmp / file).write_text("\n".join(lines), encoding="utf-8")
+                texts[file] = "\n".join(lines)
+                (tmp / file).write_text(texts[file], encoding="utf-8")
                 restored.append(file)
             line = f"- **Restored:** {named} by {dropped_by} on {day}"
             updated = _under_the_status(updated, line)
@@ -3787,6 +4102,8 @@ def drop_requirement(*, docs_repo: str, clone_url: str, path: str, number: int,
         if rc != 0:
             return WriteResult(ok=False, refusal=NOT_REFUSED,
                                detail=_w(language, "not_direct", out=_scrub(out)[-120:]))
+        if failed := drop_recorded(revision_of_text=updated, restored_texts=texts):
+            return failed
         return WriteResult(ok=True, ref=path, also=also)
     finally:
         import shutil
@@ -3794,9 +4111,12 @@ def drop_requirement(*, docs_repo: str, clone_url: str, path: str, number: int,
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def _left_behind(folder: Path, number: int) -> list:
-    """`Corpus.left_behind`, read off the clone being written."""
-    return load_corpus(folder).left_behind(number)
+def _retired_by(product: str, number: int) -> dict:
+    """The kept records that say `number` replaced them, by requirement number."""
+    from beeverforge.product import requirement_acceptance
+
+    return {n: r for n, r in requirement_acceptance.snapshot(product)[0].items()
+            if r.status == requirement_acceptance.SUPERSEDED and r.superseded_by == number}
 
 
 def _under_the_status(text: str, line: str) -> str:
@@ -3861,27 +4181,51 @@ def supersede_requirement(*, docs_repo: str, clone_url: str, number: int, by: in
     of it sees the same thing, and only that file changes. `spoken` is the language of whoever
     asked: what a refusal is said in. `language` is the record's. `as_read` is the two texts the
     person read (`both_digest`), as in `accept_requirement`."""
+    from beeverforge.product import requirement_acceptance
+
+    product = requirement_acceptance.product_of(docs_repo)
+    retired_rows: list[tuple[int, str, str, bool]] = []
+
     def change(tmp: Path):
-        corpus = load_corpus(tmp / requirements_dir.strip("/"))
+        corpus = load_corpus(tmp / requirements_dir.strip("/"), product=product)
         refused = replacement_refused(corpus, number, by, language=spoken)
         if refused is not None:
             return "", refused
         if as_read and both_digest(corpus, number, by) != as_read:
             return "", WriteResult(ok=False, refusal=NOT_WAITING, stale=True,
                                    detail=_w(spoken, "not_as_read"))
-        changed, _failed = _mark_superseded(tmp, requirements_dir, [number], by=by)
+        was_agreed = corpus.by_number(number).status == ACCEPTED
+        folder = tmp / requirements_dir.strip("/")
+        old = folder / corpus.by_number(number).path
+
+        def retired(rel: str) -> None:
+            retired_rows.append((number, requirement_acceptance.revision_of(
+                old.read_text(encoding="utf-8")), rel, was_agreed))
+
+        if _status_of(old.read_text(encoding="utf-8"), old.name)[1] == by:
+            # the file already says so and the record does not: an earlier write of it failed
+            rel = f"{requirements_dir.strip('/')}/{old.name}"
+            retired(rel)
+            return rel, _ALREADY_FILED
+        changed, _failed = _mark_superseded(tmp, requirements_dir, [number], by=by,
+                                            accepted_numbers={number} if was_agreed else set())
         if not changed:
             log.error("BEEVERFORGE_PRODUCT_REPLACE_UNWRITTEN repo=%s requirement=%04d — its file "
                       "could not be stamped; nothing was changed", docs_repo, number)
             return "", WriteResult(ok=False, refusal=NOT_REFUSED,
                                    detail=_w(spoken, "replace_unknown", number=number))
         _git(["add", "--", *changed], cwd=tmp)
+        retired(changed[0])
         return changed[0], _refused_staging(tmp, changed, docs_repo=docs_repo,
                                             writer="supersede_requirement", language=spoken)
 
-    return _in_the_context_repository(
+    result = _in_the_context_repository(
         docs_repo=docs_repo, clone_url=clone_url, base=base, change=change, spoken=spoken,
         message=_w(language, "replace_commit", number=number, by=by, who=asked_by))
+    if result.ok and not _record_retired(docs_repo, retired_rows, by=by):
+        return WriteResult(ok=False, refusal=NOT_REFUSED, ref=result.ref,
+                           detail=_retired_said(retired_rows, language=spoken))
+    return result
 
 
 #: Refusals that are a STATE OF THE LIFECYCLE, not a damaged file. Both status writers refuse on

@@ -4408,7 +4408,8 @@ class ProductModule:
                     source=source, base=cfg.docs_branch, language=recorded(self.project),
                     as_read=as_read,
                     may_agree=may_act(self.project, actor, via=self._via),
-                    agreed=agreed and may_act(self.project, actor, via=self._via)),
+                    agreed=agreed and may_act(self.project, actor, via=self._via),
+                    agreed_by=actor),
                 # a number minted is a number saved, landed or not: the next writer must see it
                 saved=lambda r: ((f"REQ-{r.number:04d}", r.url)
                                  if r.number and not r.existed else None),
@@ -6331,6 +6332,8 @@ class ProductModule:
             if branches is None:
                 return WriteResult(ok=False, refusal=NOT_REFUSED,
                                    detail=_w(lang, "branches_unreadable"))
+            from beeverforge.product.requirement_acceptance import product_of
+
             root = Path(ctx.docs_path)
             ident = importing.import_id(brought, _today())
             if importing.record_of(root, ident) is not None:
@@ -6340,7 +6343,8 @@ class ProductModule:
                 brought, root=root, requirements_dir=ctx.requirements_dir,
                 first=importing.first_number(root, ctx.requirements_dir, branches,
                                              self.next_requirement_number()),
-                ident=ident, origin=origin, existing_terms=ctx.domain)
+                ident=ident, origin=origin, existing_terms=ctx.domain,
+                product=product_of(ctx.link.docs_repo))
         except Exception as exc:  # noqa: BLE001 — a plan that cannot be made writes nothing
             return _could_not(import_said("failed", language=lang, origin=origin),
                               act="plan an import", cause=exc)

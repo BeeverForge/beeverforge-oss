@@ -36,10 +36,11 @@ not publish is added here first, for any front end to read (ADR-0059 D5). Its RE
 identity provider) every route
 answers without one: the local-development posture, never the production one.
 
-**Areas.** A credential may act in the **floor** (the factory: jobs, boards, projects), in the
-**product** area (the product role, its documents and attachments), or in both (an unscoped
-credential). `GET /api/whoami` answers which, for any credential, and is how a screen decides what
-to draw for itself. The product area is every path under `/api/product/` and every catalogue row
+**Areas and roles.** A credential may act in the **floor** (the factory: jobs, boards, projects),
+in the **product** area (the product role, its documents and attachments), or in both (an unscoped
+credential), and holds roles out of `viewer`, `requester`, `product-owner`, `operator`, `approver`
+and `admin`. `GET /api/whoami` answers its areas and its `roles`, and each row of
+`GET /api/v1/actions` carries the `role` it needs; a screen decides what to draw from those. The product area is every path under `/api/product/` and every catalogue row
 named `product_*`; every other path under `/api/` is the floor, with one read the product area
 makes too: `GET /api/board/{project}` for a project with a product role, never with `?pr=` (#562).
 
@@ -65,7 +66,8 @@ A refusal from `POST /api/act/{name}` is the action's whole outcome — `ok`, `m
 `data` and `detail` — and `data.reason` says why in a word a program branches on: the `code` itself
 where nothing finer applies, or one of `bad_parameters`, `bad_ref`, `out_of_scope`,
 `not_the_installations` (a credential scoped to an area, refused a row that changes the
-installation), `not_admin`, `no_code_yet` (a row that needs the project's code, on a product that
+installation), `not_role` (the credential lacks the role the row needs; `data.role` names it and
+the sentence names it), `no_code_yet` (a row that needs the project's code, on a product that
 started before its code), `engine_unreachable`, `raised`, `reported_nothing`, `memory_present`,
 `archive_mismatch` and `archive_newer` (a project's memory moved between deployments, below),
 `key_reused`, `key_in_flight`, `key_store_full` and `key_ambiguous` (a filing key, above), and
@@ -441,6 +443,15 @@ saying so.
 | `project_set_rounds` | `project`, `rounds` | whether this deployment runs the project's scheduled rounds — the tech-lead's watch, the knowledge refresh, the card-question sweep and the product sweep: `on` or `off` (`rounds` in its registry entry). `off` retires them at once and the boot keeps them retired; pickup is unchanged. Anything else is `invalid` and nothing is written (`beeverforge project set-rounds`) |
 <!-- installation:end -->
 
+The project's own board rows are the floor's too, and one of them writes an expected date:
+`card_forecast` (`project`, `issue`, `date`) writes `date` (`YYYY-MM-DD`) into the date field named
+by the manifest's `forecast_field:`. With no `forecast_field:` the action writes nothing and says
+so; a named GitHub Projects date field is written idempotently (the same date twice makes no
+changing API call), a missing field or one that is not a date field is refused with
+`forecast_field_missing` or `forecast_field_not_date`, nothing is created, and no comment is posted.
+It is listed by `GET /api/v1/actions` and `beeverforge actions` with that manifest key named in its
+`choose_when`.
+
 `project_board_columns` (`project`) reads and changes nothing, and is the administrator's like the rows above (a credential scoped to the product is refused it):
 
 | action | takes | what it answers |
@@ -658,7 +669,7 @@ at the next event. A client that reconnects with `Last-Event-ID: <n>` (or `?curs
 event after it, in order, none lost and none repeated; a cursor older than the journal this process
 keeps (the last 4096 events), or one from before this process restarted, answers with the schema's
 `resync` frame rather than pretending nothing was lost (its `product` is the stream's `?product=`
-key, or `*` for an unfiltered stream). `?product=<key>` narrows the stream to the events whose
+key, or `*` for an unfiltered stream; its `data.conversation` is `*`). `?product=<key>` narrows the stream to the events whose
 envelope names that
 product, and `?card=<project>/<ref>` to the events of that card's run (a `log` frame whose
 `ticket_id` is the cleaned reference, and any frame naming it in `ticket_id`, `issue` or `ref`).

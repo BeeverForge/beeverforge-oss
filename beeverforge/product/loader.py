@@ -24,6 +24,7 @@ from beeverforge.contracts.product import ProductDocs
 from beeverforge.product.config import ProductLink, resolve_product_link
 from beeverforge.product.corpus import Corpus, load_corpus
 from beeverforge.product.domain import Domain, load_domain
+from beeverforge.product.key import product_key
 from beeverforge.util import utf8, yaml_io
 
 log = logging.getLogger("beeverforge.product")
@@ -309,7 +310,7 @@ def load_product_context(
     if not link.active or docs is None:
         return ProductContext(link=link, docs_path=str(path), docs_commit=_head(path))
 
-    corpus = load_corpus(path / docs.requirements_dir)
+    corpus = load_corpus(path / docs.requirements_dir, product=product_key(project))
     domain = load_domain(path / DOMAIN_DIRNAME)
     return ProductContext(link=link, corpus=corpus, domain=domain, docs_path=str(path),
                           docs_commit=_head(path), requirements_dir=docs.requirements_dir,
