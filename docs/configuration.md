@@ -1828,6 +1828,37 @@ the rubric is runtime behaviour.
   cards people later corrected or closed before you move the bar. The judge's cost is metered as
   `product_card_judge`, and the draft's as `product_card_draft`.
 
+### Filing a card again: a key, its bounds and its secret (#1170, #1171)
+
+`product_file_defect` and `product_file_ticket` take an optional `key`: 8 to 128 characters of
+letters, digits and `.`, `_`, `:`, `-`. A repeat with the same key, row, caller and normalised
+parameters files nothing and answers the first card (`data.repeat: true`); the same key with
+different content answers 409 `key_reused` naming the card the key filed. A caller waiting on a
+pending key gets 409 `key_in_flight`, and callers that retry after a timeout do not file twice.
+Without a key the rows behave as before.
+
+A key belongs to one project and one caller (`by.id`; an anonymous caller is its credential's own
+name), and lives in one file per project under the product's state directory
+(`filing_keys-<project>.json` under `paths.product_state_dir`:
+`$BEEVERFORGE_LOG_DIR/_products/<product>/`, or `<registry dir>/logs/_products/<product>/`
+when the journal root is unset). A key is kept for **7 days**; a repeat after that files
+again. A project holds at most **10,000 live keys** — a bound per project, not per caller. At the
+bound a new keyed call is refused 503 `key_store_full` and files nothing; its sentence says the
+call may be sent without a key and when the oldest key expires. No key is dropped early to make
+room, and a repeat of a key already held still answers its card.
+
+The filed card's front matter carries `filing_key`, the HMAC-SHA256 of
+`project | subject | key` under the deployment secret `BEEVERFORGE_FILING_KEY_SECRET` (read through
+the credential store; when none is declared, `filing.key` beside the registry is made on first use,
+0600, and both halves of a deployment that share that directory use it). The key itself is never on
+the card. A call cut off after the card was written is settled on retry by reading the board for
+that proof; a proof copied onto a second card is refused 409 `key_ambiguous` naming every card it
+matches. A store, secret or board that cannot be read refuses a keyed call 503 `unavailable` before
+anything is filed, and a failed tracker write drops the pending record so a retry files.
+
+Full command-line and front-end behaviour is in
+[`docs/reference/the-front-end-api.md`](reference/the-front-end-api.md).
+
 ### Another pass on a change that waits on you (#448)
 
 When a card's change is built and waits for a person before it goes into the product, the person
