@@ -4123,7 +4123,7 @@ class JobWorkflow:
         self._paused = None
         self._goes_back_to_work()
         # NO PERSON RELEASED IT: the clock did, and the card hears once it went through
-        self._passed_by_itself = (ci_park.short(result.note or "-")
+        self._passed_by_itself = (ci_park.short(result.note or "—")
                                   if not answered and kind != "impediment" else "")
         return act, choice, answered
 
