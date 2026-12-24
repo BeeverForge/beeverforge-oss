@@ -1,9 +1,10 @@
 """The `shared` lock kind: a lease in a directory every host of the deployment sees.
 
 WHY IT HOLDS ACROSS HOSTS. `file` (`file.py`) is a `flock` on one host's kernel: two machines do
-not share that lock. This kind's exclusion is `mkdir` on a shared filesystem — atomic on POSIX,
-NFS and SMB — and the holder's identity is a token in `owner.json` inside the lock's directory,
-renewed while the lock is held. A holder that dies stops renewing; past the lease another host
+not share that lock. This kind's exclusion is the `rename` of a directory on a shared filesystem,
+which refuses one that is not empty — the holder's identity, a token in `owner.json`, is written
+inside before the rename, so the lock never exists without it — renewed while the lock is
+held. A holder that dies stops renewing; past the lease another host
 claims the stale directory with an exclusive file inside it, renames it aside and takes the lock,
 so a contender that saw an old lease never clears a new holder's. The directory is selected by
 `BEEVERFORGE_LOCK_STORE`, a path every host must see; a deployment that sets
@@ -57,7 +58,6 @@ class SharedStoreLock:
         self._token = uuid.uuid4().hex
         self._stop: threading.Event | None = None
         self._renewer: threading.Thread | None = None
-        self._lost = False
 
     def held_here(self) -> bool:
         return _guard(self._guard_key).owner == threading.get_ident()
@@ -81,19 +81,32 @@ class SharedStoreLock:
     def _take(self, started: float, timeout: float) -> None:
         self._dir.parent.mkdir(parents=True, exist_ok=True)
         while True:
-            try:
-                self._dir.mkdir()
-            except FileExistsError:
-                if self._stale() and self._clear_stale():
-                    continue
-            else:
-                self._write_owner(time.time() + LEASE_SECONDS)
-                self._start_renewer()
-                return
+            if not self._dir.exists():
+                if self._create():
+                    self._start_renewer()
+                    return
+            elif self._stale() and self._clear_stale():
+                continue
             spent = time.monotonic() - started
             if spent >= timeout:
                 raise Waited(self.path, spent)
             time.sleep(POLL_SECONDS)
+
+    def _create(self) -> bool:
+        """Put the lock's directory in place with its owner already in it; `False` when another
+        holder's is there. A directory made first and filled after could be judged ownerless in
+        between and cleared, by a contender that had seen the one before it expire."""
+        staged = self._dir.with_name(f"{self._dir.name}.new.{uuid.uuid4().hex}")
+        staged.mkdir()
+        try:
+            self._write_owner(time.time() + LEASE_SECONDS, staged)
+            os.rename(staged, self._dir)
+        except OSError:
+            shutil.rmtree(staged, ignore_errors=True)
+            if self._dir.exists():
+                return False
+            raise
+        return True
 
     def _owner(self) -> dict | None:
         try:
@@ -159,10 +172,11 @@ class SharedStoreLock:
         shutil.rmtree(stale, ignore_errors=True)
         return True
 
-    def _write_owner(self, expires: float) -> None:
-        tmp = self._dir / f".owner.{uuid.uuid4().hex}.tmp"
+    def _write_owner(self, expires: float, directory: Path | None = None) -> None:
+        directory = directory or self._dir
+        tmp = directory / f".owner.{uuid.uuid4().hex}.tmp"
         tmp.write_text(json.dumps({"token": self._token, "expires": expires}), encoding="utf-8")
-        os.replace(tmp, self._dir / OWNER_FILE)
+        os.replace(tmp, directory / OWNER_FILE)
 
     def _start_renewer(self) -> None:
         stop = threading.Event()
@@ -170,16 +184,27 @@ class SharedStoreLock:
         every = max(0.05, LEASE_SECONDS / 3)
 
         def renew() -> None:
+            expires = time.time() + LEASE_SECONDS
             while not stop.wait(every):
                 owner = self._owner()
-                if owner is None or owner.get("token") != self._token:
-                    self._lost = True
-                    return
-                try:
-                    self._write_owner(time.time() + LEASE_SECONDS)
-                except OSError:
-                    self._lost = True
-                    return
+                if owner is not None and owner.get("token") != self._token:
+                    break
+                if owner is not None:
+                    try:
+                        renewed = time.time() + LEASE_SECONDS
+                        self._write_owner(renewed)
+                        expires = renewed
+                        continue
+                    except OSError as exc:
+                        log.warning("the lease of %s was not renewed (%s); asking again",
+                                    self.path, exc)
+                # a share that did not answer is asked again for as long as the lease lasts
+                if time.time() >= expires:
+                    break
+            else:
+                return
+            log.error("BEEVERFORGE_LOCK_LEASE_LOST %s: this holder no longer has the lock and "
+                      "another host may take it", self.path)
 
         thread = threading.Thread(target=renew, name="shared-lock-renew", daemon=True)
         self._renewer = thread

@@ -48,6 +48,7 @@ remainder.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import subprocess
@@ -173,6 +174,8 @@ _NOT_RENDERED: dict[str, str] = {
             "which are shown",
     "options": "the buttons a screen draws (#783). The tech-lead proposes rows from their own "
                "`choose_when`, as with `can_address`",
+    "place": "who holds a place in the lane is said of the lane as a whole (`lanes.told_lines`, in "
+             "`holds.md`): who works, who was answered and goes next, who waits for a person",
 }
 
 
@@ -519,7 +522,6 @@ def _whole_factory(project, jobs: list[dict]) -> tuple[dict[str, str], Path | No
                                           language=language, judged=judged) if cards else []
         asked = sight._readiness_module() is not None
         verdicts = {n.ref: n.reason for n in not_ready}
-        queued = [str(c.id).lstrip("#") for c in cards or []]
         parked_rows = [{"issue": j.get("issue"), "title": j.get("title", ""),
                         "waiting": waiting_on(j)} for j in jobs if parked(j)]
         unread = getattr(queue, "unread", ())
@@ -527,7 +529,7 @@ def _whole_factory(project, jobs: list[dict]) -> tuple[dict[str, str], Path | No
                                                places=queue.places, unread=unread,
                                                judged=judged),
                 "dependencies.md": sight.render_edges(cards, unread=unread),
-                "holds.md": sight.render_holds(parked_rows, queued,
+                "holds.md": sight.render_holds(parked_rows,
                                                why="" if cards is not None else
                                                "the queue could not be read, so what is held is "
                                                "not known", lane=sight.lane_of(project, jobs),
@@ -963,6 +965,16 @@ def waiting_on(job: dict) -> str:
     return out
 
 
+def stop_line(job: dict) -> str:
+    """The stop of a job as data (`contracts/stop.py`), beside what `waiting_on` quotes of its note:
+    the code with who acts first and how the job goes on, the cause, and what was tried. "" for a
+    job that has not stopped, and for one that stopped before stops had a code."""
+    action = job.get("action")
+    entry = action.get("stop") if isinstance(action, dict) else None
+    return f"the stop, as recorded: {json.dumps(entry, ensure_ascii=False, default=str)}" \
+        if entry else ""
+
+
 def verdict_line(job: dict) -> str:
     """What the factory's OWN review and gates concluded about this job — or "".
 
@@ -1059,7 +1071,7 @@ def state_snapshot(jobs: list[dict]) -> str:
             # terminating work that is progressing (#127).
             parts.append(" [WEDGED: running with no gate and no park for hours — nothing but "
                          "`stop` can advance it, and stopping does not resume]")
-        for extra in (waiting_on(j), verdict_line(j)):
+        for extra in (waiting_on(j), stop_line(j), verdict_line(j)):
             if extra:
                 parts.append(f"\n    {extra}")
         lines.append("".join(parts))

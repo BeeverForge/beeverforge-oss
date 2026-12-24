@@ -130,6 +130,26 @@ def _dir(key: str):
     return product_state_dir(key)
 
 
+@contextlib.contextmanager
+def answering(project):
+    """ONE ANSWER TO WHAT IS STAGED AT A TIME, whichever thread or process it arrives in: taking the
+    entry and recording the answer is one step (`staging.consume`). A lock that cannot be had costs
+    the guarantee and not the answer: it is said, and the store's own check is what is left."""
+    key = product_of(project)
+    lock = lock_for(_dir(key) / "answers.lock", key=f"product-answers:{key}")
+    try:
+        lock.acquire(timeout=LOG_TIMEOUT_SECONDS)
+    except (Waited, OSError) as exc:
+        log.warning("BEEVERFORGE_PRODUCT_ANSWER_UNLOCKED project=%s (%s): two answers at the same "
+                    "moment may both be taken", getattr(project, "name", "?"), str(exc)[:160])
+        yield
+        return
+    try:
+        yield
+    finally:
+        lock.release()
+
+
 # ── the semaphore ────────────────────────────────────────────────────────────────────────────────
 
 _mine = threading.local()

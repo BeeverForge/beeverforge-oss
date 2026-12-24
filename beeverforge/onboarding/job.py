@@ -6,8 +6,8 @@ run, rewritten whole as the run goes, so a reader asks one question and does not
 
 A RUN THAT DIED SAYS SO TO WHOEVER READS IT. Its process cannot write that it was killed, so a run
 holds a lock for as long as it lives and the kernel (the default `file` kind) or the lease (the
-`shared` kind) lets it go when the process ends: a record that says `running` whose lock is free
-is of a run that stopped.
+`shared` kind, up to two minutes later) lets it go when the process ends: a record that says
+`running` whose lock is free is of a run that stopped.
 
 TELEMETRY, NEVER THE ONBOARDING'S FAILURE: a record that cannot be written is logged once.
 """

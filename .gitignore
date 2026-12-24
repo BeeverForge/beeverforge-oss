@@ -14,12 +14,6 @@ addons/*/build/
 # scratch & logs
 scratch-*
 *.log
-# The mutation runner's crash marker (tools/mutate.py). It exists to survive a SIGKILL, so it is
-# ON DISK during every mutation round — and `git add -A` is the command every session here runs.
-# It was committed by accident in 015f806 carrying TWO absolute paths out of the maintainer's home
-# directory, which is the same disclosure the `.coverage` entry below was added for: a login name
-# reaching a public clone. The marker is a note to the next process on this machine, never content.
-.mutate-in-flight
 .beeverforge-worktrees/
 .beeverforge-logs/
 
@@ -94,16 +88,13 @@ tests/.failures.log
 .coverage
 .coverage.*
 
-# THE REAL IDENTITY LIST, AND THE MUTATION PLANS THAT PLANT IT. The two identity guards used to
+# THE REAL IDENTITY LIST. The two identity guards used to
 # carry the names they forbid — a login, an address, client names, two live account ids — and on
 # 2026-08-25 `git grep` over the tree found them ONLY there: the guard was the disclosure. The
 # mechanism ships with synthetic shapes (tests/identity_forbidden.py); the real names live in this
 # file on the maintainers' machines and are unioned in when present — OPTIONAL on every run, since
 # a fork never holds it and a test that needs a secret is a red CI on every fork's pull request.
-# Same for a mutation plan that puts a real name back into the tree to prove the guard bites: run
-# by path, never committed.
 tests/.identity-forbidden.txt
-tools/mutations/local/
 
 # the local environment, a directory or a link to one
 .venv

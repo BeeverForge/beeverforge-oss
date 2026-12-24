@@ -30,10 +30,12 @@ TWO DURABILITY BUGS FIXED HERE, both reachable without anyone rebuilding anythin
 
 from __future__ import annotations
 
+import copy
 import logging
 import os
 import tempfile
 import threading
+import time
 from collections.abc import Callable, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -43,8 +45,10 @@ from pydantic import ValidationError
 
 from beeverforge.contracts import aliases
 from beeverforge.contracts.project import BoxConfig, Project
+from beeverforge.contracts.unknown_word import unknown_words
 from beeverforge.locks import lock_for
 from beeverforge.util import utf8, yaml_io
+from beeverforge.util.bounded import BoundedDict
 
 log = logging.getLogger("beeverforge.registry")
 
@@ -88,6 +92,61 @@ REGISTRY_LOCK_SECONDS = 60.0
 # One deployment per organisation is the shape the platform is built for, so the limit is
 # defensible — it just has to be TRUE and SAID rather than discovered. `add` refuses a second
 # organisation, `list` logs one, and `beeverforge doctor`'s `installation_scope` line fails it.
+
+
+class ProjectRefused(ValueError):
+    """ONE project this version cannot run: a setting of its entry says a word this version does
+    not know, as an entry written by a newer one does. `name`, and the `settings` it is refused for.
+    The others are read (`ProjectRegistry.list`)."""
+
+    def __init__(self, name: str, words: Sequence[tuple[str, str]]) -> None:
+        self.name, self.settings = name, tuple(setting for setting, _word in words)
+        said = ", ".join(f"`{setting}: {word}`" for setting, word in words)
+        put = "; ".join(dict.fromkeys(
+            f"`beeverforge {MODE_COMMANDS[setting].format(name=name)}`"
+            if setting in MODE_COMMANDS else f"`{setting}` in the registry file"
+            for setting in self.settings))
+        super().__init__(
+            f"project {name!r} is not run by this version, which does not know {said}: a newer "
+            f"version wrote it, or it is misspelt. Nothing of the project was changed. Run the "
+            f"version that wrote it, or set a word this one knows: {put}")
+
+
+#: THE SETTINGS OF A PROJECT THAT ARE ONE WORD OF A CLOSED LIST, by their place in its entry, with
+#: the command that sets each (`ProjectRegistry.set_mode` writes them, `ops/modes.py` says them).
+MODE_COMMANDS = {
+    "tech_lead.mode": "project tech-lead {name} <mode>",
+    "door": "project start-check {name} <mode>",
+    "product.conversation": "product conversation {name} <mode>",
+}
+
+
+def _read(name: str, raw: dict) -> Project:
+    """The project `raw` is. RAISES `ProjectRefused` for a word this version does not know, and
+    pydantic's own error for an entry that is broken."""
+    try:
+        return Project(**raw)
+    except ValidationError as exc:
+        if words := unknown_words(exc):
+            raise ProjectRefused(name, words) from exc
+        raise
+
+
+def _as_a_neighbour(raw: dict) -> Project:
+    """An entry read for what the OTHERS must know of it, never to be run: its organisation, its
+    short name, and the names of its credentials, which no preview of another project may be
+    handed. The settings whose word is not known are left out of it; a broken entry RAISES."""
+    try:
+        return Project(**raw)
+    except ValidationError as exc:
+        words = unknown_words(exc)
+        if not words:
+            raise
+        without = {k: v for k, v in raw.items()
+                   if k not in {setting.split(".")[0] for setting, _ in words} - {"product"}}
+        if isinstance(raw.get("product"), dict):
+            without["product"] = {k: v for k, v in raw["product"].items() if k != "conversation"}
+        return Project(**without)
 
 
 def github_owners(project: Project) -> set[str]:
@@ -201,7 +260,7 @@ def _given_its_code(raw: dict, name: str, project: Project) -> dict:
     docs_repo = getattr(getattr(project, "product", None), "docs_repo", "") or ""
     if docs_repo and isinstance(entry.get("product"), dict):
         entry["product"] = {**entry["product"], "docs_repo": docs_repo}
-    would_be = [Project(**other) for key, other in raw.items() if key != name]
+    would_be = [_as_a_neighbour(other) for key, other in raw.items() if key != name]
     spanning = spanning_installations([*would_be, Project(**entry)])
     if spanning:
         raise ValueError(spanning_message(spanning))
@@ -295,7 +354,7 @@ def _refused_as_registered(others: list[dict], project: Project) -> None:
     # the incumbents' and missed the case a test caught: a SINGLE project whose repo is in one org
     # and whose board is in another spans two installations by itself, and no between-project
     # comparison can see that.
-    would_be = [Project(**other) for other in others] + [project]
+    would_be = [_as_a_neighbour(other) for other in others] + [project]
     spanning = spanning_installations(would_be)
     if spanning:
         raise ValueError(spanning_message(spanning))
@@ -326,6 +385,20 @@ def _leave_unsaid_what_the_entry_did_not_say(raw: dict, dumped: dict) -> None:
     if (isinstance(knowledge, dict) and isinstance(before, dict)
             and "names_person" not in before):
         knowledge.pop("names_person", None)
+    # …and `product.conversation` only where it is another than the default (ADR-0061): a project
+    # nobody switched keeps its entry as it was, and a release before the key reads it as it did
+    if isinstance(product, dict) and product.get("conversation") == "classic":
+        product.pop("conversation")
+
+
+#: The registry file's last parse, by path: `(inode, modified-ns, size)` and what it said. One entry
+#: per registry file this process has read, never per request.
+_PARSED: BoundedDict[str, tuple[tuple[int, int, int], dict]] = BoundedDict(64)
+
+
+#: How old a registry file must be before its parse is remembered: well past any file system's
+#: timestamp tick.
+_SETTLED_NS = 2_000_000_000
 
 
 class ProjectRegistry:
@@ -355,6 +428,29 @@ class ProjectRegistry:
         with lock.held(timeout=REGISTRY_LOCK_SECONDS):
             yield
 
+    def _load_raw(self) -> dict[str, dict]:
+        # PARSED ONCE PER VERSION OF THE FILE, never per time: the key is the file's own identity
+        # (inode, modified-ns, size), and a write replaces the file (`_save_raw`), so the next read
+        # after any write parses again. A copy is handed out: callers edit what they are given.
+        try:
+            seen = self.path.stat()
+        except OSError:
+            return {}
+        version = (seen.st_ino, seen.st_mtime_ns, seen.st_size)
+        held = _PARSED.get(str(self.path))
+        if held is not None and held[0] == version:
+            return copy.deepcopy(held[1])
+        parsed = self._parse_raw()
+        # A FILE WRITTEN JUST NOW IS NOT REMEMBERED: a rewrite in place of the same size within one
+        # tick of the file system's clock would carry the same identity (the rule git calls racy).
+        # Past `_SETTLED_NS` the identity can no longer be shared by two different contents.
+        if time.time_ns() - seen.st_mtime_ns > _SETTLED_NS:
+            _PARSED[str(self.path)] = (version, copy.deepcopy(parsed))
+        return parsed
+
+    def _parse_raw(self) -> dict[str, dict]:
+        return self._document().get("projects", {}) or {}
+
     def _document(self) -> dict:
         """The file as written; `{}` when there is none, or nothing in it."""
         if not self.path.exists():
@@ -366,9 +462,6 @@ class ProjectRegistry:
         if not isinstance(data, dict):
             raise ValueError(f"{self.path} must be a YAML mapping, not {type(data).__name__}")
         return data
-
-    def _load_raw(self) -> dict[str, dict]:
-        return self._document().get("projects", {}) or {}
 
     def _normalised(self, name: str, raw: dict) -> dict:
         """Rewrite one entry under the current field names, keeping anything unrecognised.
@@ -497,18 +590,51 @@ class ProjectRegistry:
                             name, old, new, aliases.READ_UNTIL, also)
 
     def list(self) -> list[Project]:
+        """Every project this version runs. One whose entry says a word this version does not know
+        is left out and named (`ProjectRefused`, `refused`): a newer version's word in one entry
+        used to take every project down. ABSENT HERE IS NOT UNREGISTERED: who deletes for a project
+        that is gone asks `names`."""
         out: list[Project] = []
+        left_out: list[Project] = []
         for key, raw in self._load_raw().items():
             self._report_keys(key, raw)
             try:
-                out.append(Project(**raw))
+                out.append(_read(key, raw))
+            except ProjectRefused as exc:
+                left_out.append(_as_a_neighbour(raw))
+                if _first_time(str(self.path), key, f"refused: {', '.join(exc.settings)}"):
+                    log.error("BEEVERFORGE_REGISTRY_PROJECT_REFUSED %s. The other projects of this "
+                              "deployment are read", exc)
             except ValidationError as exc:
                 # One malformed entry stops ALL projects, because every caller builds the whole
                 # list and none of them catch. That is arguably the right failure — but a bare
                 # pydantic traceback does not tell the operator which line to open.
                 raise ValueError(f"{self.path}: project {key!r} is invalid: {exc}") from exc
-        self._warn_if_spanning(out)
-        return [_without_foreign_tokens(p, out) for p in out]
+        everyone = [*out, *left_out]
+        self._warn_if_spanning(everyone)
+        return [_without_foreign_tokens(p, everyone) for p in out]
+
+    def names(self) -> tuple[str, ...]:
+        """Every name the file holds, whether or not this version can run the project."""
+        return tuple(str(name) for name in self._load_raw())
+
+    def all_registered(self) -> list[Project]:
+        """Every project of the file, the refused ones as `as_it_stands` reads them: for who COPIES
+        what projects keep (the backup), where one left out would be lost without a word. Never to
+        run one."""
+        return [_as_a_neighbour(raw) for raw in self._load_raw().values()]
+
+    def refused(self) -> dict[str, str]:
+        """`{name: why}` for the projects `list` leaves out."""
+        found: dict[str, str] = {}
+        for key, raw in self._load_raw().items():
+            try:
+                _read(key, raw)
+            except ProjectRefused as exc:
+                found[str(key)] = str(exc)
+            except ValidationError:
+                continue    # a broken entry, which `list` raises
+        return found
 
     def entries_as_written(self) -> dict[str, dict]:
         """Every entry as the file holds it, built or not — for a reader that must see what an
@@ -572,7 +698,7 @@ class ProjectRegistry:
         if isinstance(raw[name], dict):
             self._report_old_keys(name, raw[name])
         try:
-            project = Project(**raw[name])
+            project = _read(name, raw[name])
         except ValidationError as exc:
             raise ValueError(f"{self.path}: project {name!r} is invalid: {exc}") from exc
         if project.preview is None:
@@ -580,7 +706,7 @@ class ProjectRegistry:
         others = []
         for key, other in raw.items():
             try:
-                others.append(Project(**other))
+                others.append(_as_a_neighbour(other))
             except ValidationError:
                 log.warning("registry: project %r is invalid and was not read for its "
                             "credential names", key)
@@ -837,6 +963,55 @@ class ProjectRegistry:
             raw[name]["product"] = product
             self._save_raw(raw)
 
+    def set_conversation(self, name: str, conversation: str) -> None:
+        """Who answers a message to the product role: `classic` or `session` (ADR-0061). The one
+        write of `product.conversation`, so a front end never edits the file itself. Refused for a
+        project with no `product:` block, and for any other word — a typo written to the file
+        would stop the registry loading at all."""
+        if conversation not in ("classic", "session"):
+            raise ValueError(f"{conversation!r} is neither `classic` nor `session`")
+        with self._locked():
+            raw = self._load_raw()
+            if name not in raw:
+                raise KeyError(name)
+            if not isinstance(raw[name].get("product"), dict):
+                raise ValueError(f"{name} has no product module — declare its context "
+                                 f"repository first (`beeverforge product declare`)")
+            product = dict(raw[name]["product"])
+            product["conversation"] = conversation
+            raw[name]["product"] = product
+            self._save_raw(raw)
+
+    def set_mode(self, name: str, setting: str, word: str) -> None:
+        """Write one of the project's settings that are one word of a closed list (`MODE_COMMANDS`)
+        and keep the rest of the entry as it is, of `tech_lead:` too. The entry is read as it would
+        be BEFORE it is written: a word this version does not know RAISES `ValueError` and nothing
+        is written. An entry refused for this very setting is put right by it; one refused for
+        another stays refused for that one. RAISES `KeyError` for a name not held. The product
+        role's is `set_conversation`'s, which refuses a project that has no product role."""
+        with self._locked():
+            raw = self._load_raw()
+            if name not in raw:
+                raise KeyError(name)
+            section, _, key = setting.partition(".")
+            entry = {**raw[name], section: {**(raw[name].get(section) or {}), key: word}
+                     if key else word}
+            try:
+                _read(name, entry)
+            except ProjectRefused as exc:
+                if setting in exc.settings:
+                    raise
+            raw[name] = entry
+            self._save_raw(raw)
+
+    def as_it_stands(self, name: str) -> Project:
+        """The project, read without the words this version does not know: for the one act that
+        puts such a word right, which must see the rest of the entry. Never to run it."""
+        raw = self._load_raw()
+        if name not in raw:
+            raise KeyError(name)
+        return _as_a_neighbour(raw[name])
+
     def people(self, name: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
         """`(product.admins, product.engineers)` as the file holds them. RAISES `KeyError` for a
         name not held and `ValueError` for a project with no `product:` section."""
@@ -978,7 +1153,8 @@ class ProjectRegistry:
             if name not in raw:
                 raise KeyError(name)
             project = Project(**{**raw[name], "preview": PreviewPolicy(**policy).model_dump()})
-            everyone = [Project(**other) for key, other in raw.items() if key != name] + [project]
+            everyone = [_as_a_neighbour(other) for key, other in raw.items() if key != name]
+            everyone.append(project)
             # REFUSED AT THE WRITE, not only at the read: a credential name must never be in the
             # file at all, where the next reader of it is a person trusting what it says.
             clean = _without_foreign_tokens(project, everyone).preview

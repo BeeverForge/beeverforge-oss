@@ -45,6 +45,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
+from beeverforge.adapters.abilities import BOARD
 from beeverforge.contracts.project import Project
 from beeverforge.locks import Waited, lock_for
 from beeverforge.observability import publication
@@ -122,7 +123,7 @@ def drain(timeout: float = 10.0) -> None:
 def cadence_of(board: object) -> int | None:
     """How often the board's own row says it may be re-read, in seconds, or `None` when it does not
     say (`Watchable.poll_seconds`) — the row's answer, never a kind this module matches on."""
-    probe = getattr(board, "poll_seconds", None)
+    probe = BOARD.ask(board, "poll_seconds")
     if not callable(probe):
         return None
     try:

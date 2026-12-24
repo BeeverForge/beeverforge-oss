@@ -33,7 +33,8 @@ def review_prompt_size(ri: ReviewInput) -> int:
     return max(_size(build_review_prompt(ri)), _size(ClaudeCodeReviewer()._prompt(ri)))
 
 
-def records_for(manifest: Manifest, repo_path, ri: ReviewInput, *, records=None) -> list[str]:
+def records_for(manifest: Manifest, repo_path, ri: ReviewInput, *, records=None,
+                project: str = "") -> list[str]:
     """The records `ri`'s review is handed: `review_constraints`, measured as the whole prompt.
     `records` is the product's design records as the job was lent them from its context repository
     (T7): the ones the card cites whole and first, the others named."""
@@ -41,7 +42,7 @@ def records_for(manifest: Manifest, repo_path, ri: ReviewInput, *, records=None)
 
     try:
         return review_constraints(
-            manifest, Path(repo_path), records=records,
+            manifest, Path(repo_path), records=records, project=project,
             measure=lambda texts: review_prompt_size(ri.model_copy(update={"constraints": texts})))
     except (PromptBudgetError, OSError, UnicodeDecodeError) as exc:
         raise ReviewRecordsUnreadable(
@@ -49,7 +50,8 @@ def records_for(manifest: Manifest, repo_path, ri: ReviewInput, *, records=None)
             f"from {repo_path}: {exc}") from exc
 
 
-def guidelines_for(manifest: Manifest, repo_path, ri: ReviewInput) -> list[str]:
+def guidelines_for(manifest: Manifest, repo_path, ri: ReviewInput, *,
+                   project: str = "") -> list[str]:
     """The guidelines `ri`'s review is handed: `review_guidelines`, measured as the whole prompt.
 
     A review is never stopped for them: a clone or a budget that cannot be read gives the input the
@@ -58,7 +60,7 @@ def guidelines_for(manifest: Manifest, repo_path, ri: ReviewInput) -> list[str]:
 
     try:
         return review_guidelines(
-            manifest, Path(repo_path),
+            manifest, Path(repo_path), project=project,
             measure=lambda texts: review_prompt_size(ri.model_copy(update={"guidelines": texts})))
     except (PromptBudgetError, OSError, UnicodeDecodeError) as exc:
         _log.warning("the project's guidelines could not be read for the review from %s: %s",

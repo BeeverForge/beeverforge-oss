@@ -81,7 +81,9 @@ def _gate_hold(name: str) -> RunResult:
     """The hold the REAL repair gate builds for that check (`runtime/repairable.py`)."""
     held, _ = what_to_repair(lambda: _Forge(name), "12", "https://forge/pr/1")
     assert held is not None and held.merge_refused is True
-    return held
+    # AS A BOX FROM BEFORE STOPS HAD A CODE HANDS IT BACK (#1285): what this file holds is the class
+    # the hold declares, which is read where there is no code
+    return held.model_copy(update={"stop": None})
 
 
 # ═══ the classifier ═════════════════════════════════════════════════════════════════════════════

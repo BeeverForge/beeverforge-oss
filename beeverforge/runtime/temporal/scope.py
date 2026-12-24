@@ -24,6 +24,7 @@ from beeverforge.runtime.temporal.schedule import (
     PREVIEW_REAP_SCHEDULE_ID,
     PRODUCT_SCHEDULE_PREFIX,
     SCHEDULE_ID,
+    TECH_LEAD_WAKE_SCHEDULE_ID,
     WATCH_SCHEDULE_PREFIX,
     WORK_HISTORY_SCHEDULE_ID,
 )
@@ -36,6 +37,7 @@ SINGLETON_SCHEDULES = (
     METRICS_BACKUP_SCHEDULE_ID,
     WORK_HISTORY_SCHEDULE_ID,
     COMMENTS_SCHEDULE_ID,
+    TECH_LEAD_WAKE_SCHEDULE_ID,
 )
 
 #: The per-project schedule ids, each `<prefix>-<project>`.

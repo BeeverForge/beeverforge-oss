@@ -18,11 +18,13 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from beeverforge import locks, plugins
 from beeverforge.adapters.lock import registry as lock_registry
+from beeverforge.adapters.lock import store
 from beeverforge.adapters.lock.base import Lock, Waited
 from beeverforge.adapters.lock.file import FileLock
 from beeverforge.adapters.lock.registry import (
@@ -34,6 +36,9 @@ from beeverforge.adapters.lock.registry import (
     build_lock,
 )
 from beeverforge.adapters.lock.store import SharedStoreLock
+from beeverforge.adapters.tracker import deferred
+from beeverforge.adapters.tracker.deferred import DeferringTracker
+from beeverforge.roles import places, running, techlead_session
 from tests.the_tree_read_once import parsed
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -130,6 +135,66 @@ def test_a_contender_that_saw_a_stale_lease_does_not_clear_the_new_holder(monkey
         assert holder.held_here()
     finally:
         holder.release()
+
+
+def _two_contenders(monkeypatch, tmp_path):
+    monkeypatch.setenv(KIND_ENV, "shared")
+    monkeypatch.setenv(STORE_ENV, str(tmp_path / "shared"))
+    return [locks.lock_for(tmp_path / host / "semaphore.lock", key="product:acme/books")
+            for host in ("host-a", "host-b")]
+
+
+def test_a_new_holder_is_never_seen_without_its_owner(monkeypatch, tmp_path):
+    """A contender that had seen the expired lease before this one acts while the new holder is
+    still writing who it is: there is nothing of the new holder for it to clear."""
+    contender, holder = _two_contenders(monkeypatch, tmp_path)
+    real, cleared = holder._write_owner, []
+
+    def writes(*given):
+        if not cleared:
+            cleared.append(contender._clear_stale())
+        real(*given)
+
+    monkeypatch.setattr(holder, "_write_owner", writes)
+    holder.acquire(timeout=5)
+    try:
+        assert cleared == [False]
+        owner = holder._owner()
+        assert owner is not None and owner["token"] == holder._token
+    finally:
+        holder.release()
+
+
+def test_a_renewal_that_fails_once_is_tried_again_and_a_lost_lease_is_said(
+        monkeypatch, tmp_path, caplog):
+    holder, _ = _two_contenders(monkeypatch, tmp_path)
+    monkeypatch.setattr(store, "LEASE_SECONDS", 1.5)
+    real, calls = holder._write_owner, []
+
+    def writes(*given):
+        calls.append(given[0])
+        if len(calls) == 2:
+            raise OSError("the share did not answer")
+        real(*given)
+
+    monkeypatch.setattr(holder, "_write_owner", writes)
+    holder.acquire(timeout=5)
+    try:
+        _until(lambda: len(calls) >= 3)
+        assert "BEEVERFORGE_LOCK_LEASE_LOST" not in caplog.text
+        (holder._dir / "owner.json").write_text(
+            json.dumps({"token": "another host", "expires": time.time() + 60}), encoding="utf-8")
+        _until(lambda: "BEEVERFORGE_LOCK_LEASE_LOST" in caplog.text)
+    finally:
+        holder.release()
+    assert holder._owner()["token"] == "another host", "release removed another holder's lock"
+
+
+def _until(true) -> None:
+    deadline = time.monotonic() + 10
+    while not true():
+        assert time.monotonic() < deadline, "it did not happen"
+        time.sleep(0.02)
 
 
 def _wait_for(path: Path, proc: subprocess.Popen, what: str) -> None:
@@ -303,3 +368,86 @@ def test_the_guard_sees_a_planted_fcntl_or_direct_file_lock(tmp_path):
     assert any("rogue.py" in f and "constructs FileLock" in f for f in found), found
     assert not any("adapters/lock/file.py" in f for f in found), found
     assert not any("orchestrator/session_guard.py" in f for f in found), found
+
+
+def test_a_queue_lock_that_cannot_be_had_leaves_this_copy_to_work_alone(tmp_path, monkeypatch,
+                                                                        caplog):
+    """The fallback promised by the deferred tracker: when another writer holds the queue lock past
+    the wait, this copy works on its own copy — it does not raise while releasing a lock it never
+    took."""
+    path = tmp_path / "queue.json"
+    tracker = DeferringTracker(SimpleNamespace(), clock=lambda: 0.0, path=path)
+    held = locks.lock_for(path.with_suffix(".lock"), key=f"deferred-tracker:{path}")
+    ready, release = threading.Event(), threading.Event()
+    monkeypatch.setattr(deferred, "QUEUE_LOCK_SECONDS", 0.05)
+
+    def hold() -> None:
+        with held.held(timeout=5):
+            ready.set()
+            release.wait(5)
+
+    thread = threading.Thread(target=hold)
+    thread.start()
+    try:
+        assert ready.wait(5)
+        with tracker._held():
+            pass
+    finally:
+        release.set()
+        thread.join(5)
+
+    assert "could not be taken" in caplog.text
+
+
+@pytest.mark.parametrize("kind", ["file", "shared"])
+def test_a_session_running_elsewhere_is_seen_as_busy_under_either_kind(tmp_path, monkeypatch,
+                                                                       kind):
+    """The tech lead asks whether a turn of its session is running; the question goes through the
+    port, so under `shared` it is answered from the store, not from this host's kernel."""
+    monkeypatch.setenv(KIND_ENV, kind)
+    monkeypatch.setenv(STORE_ENV, str(tmp_path / "store"))
+    home = tmp_path / "_products" / "p" / "roles" / "roles" / "tech-lead"
+    home.mkdir(parents=True)
+    ready, release = threading.Event(), threading.Event()
+
+    def turn() -> None:
+        with running.one_turn_at_a_time(home):
+            ready.set()
+            release.wait(5)
+
+    assert not techlead_session._busy(home)
+    thread = threading.Thread(target=turn)
+    thread.start()
+    try:
+        assert ready.wait(5)
+        assert techlead_session._busy(home)
+        with pytest.raises(TimeoutError), running.one_turn_at_a_time(home, wait=0.1):
+            pass
+    finally:
+        release.set()
+        thread.join(5)
+    assert not techlead_session._busy(home)
+
+
+def test_a_products_lock_is_the_same_from_two_journal_roots(tmp_path, monkeypatch):
+    monkeypatch.setenv(KIND_ENV, "shared")
+    monkeypatch.setenv(STORE_ENV, str(tmp_path / "store"))
+    one = places.lock_of(tmp_path / "host-a" / "_products" / "p" / "roles" / "proposals.lock")
+    other = places.lock_of(tmp_path / "host-b" / "_products" / "p" / "roles" / "proposals.lock")
+    held = threading.Event()
+    release = threading.Event()
+
+    def hold() -> None:
+        with one.held(timeout=5):
+            held.set()
+            release.wait(5)
+
+    thread = threading.Thread(target=hold)
+    thread.start()
+    try:
+        assert held.wait(5)
+        with pytest.raises(Waited):
+            other.acquire(timeout=0.1)
+    finally:
+        release.set()
+        thread.join(5)
