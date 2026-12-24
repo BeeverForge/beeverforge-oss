@@ -235,6 +235,8 @@ class Follower:
             try:
                 await self._floor_and_jobs(engine)
                 running = await self._logs(running)
+                if self._task is not asyncio.current_task():
+                    return
                 if joined or tick % LIST_TICKS == 0:
                     await self._follow_chats()
                 self._tell_chats()
@@ -272,7 +274,9 @@ class Follower:
             log.warning("the event stream could not read the jobs (%s)", str(exc)[:200])
 
     def _only_source(self, source: str, answer) -> None:
-        if answer and source not in self._reading:
+        # never for a follower that was left while it read: nobody would end it
+        if (answer and source not in self._reading
+                and self._task is asyncio.current_task()):
             self._reading.add(source)
             event_feed.feed().reading(source, 1)
 
@@ -324,10 +328,24 @@ class Follower:
             if sub.staged is not None:
                 sub.frames.put_nowait((0, {"kind": "staged", "staged": sub.staged}))
             new[key] = sub
+        if not self._readers:
+            return
         # no `await` between keeping them and subscribing: `leave` unsubscribes what is kept
         self._chats.update(new)
-        await asyncio.gather(*(hub.subscribe(
-            sub, since=feed.chat_cursor(sub.product, sub.conversation)) for sub in new.values()))
+        await asyncio.gather(*(self._subscribe(hub, sub, feed.chat_cursor(
+            sub.product, sub.conversation)) for sub in new.values()))
+
+    async def _subscribe(self, hub, sub, since: int | None) -> None:
+        """Follow one conversation from `since` on. A SOCKET THAT ALREADY FOLLOWS IT has its
+        reader past what was said while nobody read this stream, so that is read here and told
+        first; what the reader hands on meanwhile waits in the queue, and is told once."""
+        already = hub.cursor(sub.product, sub.conversation)
+        await hub.subscribe(sub, since=since)
+        if since is None or already is None or already <= since:
+            return
+        for entry in await hub.said_since(sub.product, sub.conversation, since):
+            for frame in product_chat.frames_of(entry, sub):
+                product_chat.publish(sub, product_chat.in_conversation(frame, sub.conversation))
 
     def _tell_chats(self) -> None:
         """Journal what the followed conversations said, and keep where each was read up to."""

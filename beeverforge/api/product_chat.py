@@ -505,6 +505,17 @@ class ProductChat:
         watch = self._watches.get((product, conversation))
         return watch.cursor if watch is not None and watch.primed.is_set() else None
 
+    async def said_since(self, product: str, conversation: str, cursor: int) -> list[dict]:
+        """What this conversation published after `cursor`; its reader's own place is not moved."""
+        from beeverforge.product import door
+
+        try:
+            got = await door.watch(await self.engine(), door.workflow_id(product, conversation),
+                                   cursor)
+        except door.NotStarted:
+            return []
+        return list(got.get("entries") or [])
+
     def poke(self, product: str, conversation: str) -> None:
         """Something was just sent into this conversation: read it now, not at the next tick."""
         watch = self._watches.get((product, conversation))
