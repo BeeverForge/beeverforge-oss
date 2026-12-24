@@ -7782,13 +7782,13 @@ class ProductModule:
                                                    project=getattr(self.project, "name", ""),
                                                    language=lang)))
                     else:
-                        why = getattr(board, "unasked", "")
+                        pair = getattr(board, "wrong_pair", None)
                         out.append(WriteResult(
                             ok=False, refusal=NOT_REFUSED, ref=f"#{number}",
-                            detail=" ".join(filter(None, [board_move_said(
-                                "unreachable", ref=number,
-                                project=getattr(self.project, "name", ""), language=lang),
-                                why if isinstance(why, str) else ""]))))
+                            detail=board_move_said(
+                                "wrong_pair" if isinstance(pair, str) else "unreachable",
+                                ref=number, project=getattr(self.project, "name", ""),
+                                email=pair if isinstance(pair, str) else "", language=lang)))
                     continue
             try:
                 # THROUGH THE CARD'S DOOR (ADR-0055, #414): placed in the queue by the board's own
