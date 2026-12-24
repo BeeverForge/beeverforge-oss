@@ -978,16 +978,6 @@
                 }
               }
             }
-          },
-          "403": {
-            "description": "`confined`: the credential is confined to some projects, and this read covers the whole deployment",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            }
           }
         }
       }
@@ -1004,16 +994,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BudgetRead"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "`confined`: the credential is confined to some projects, and this read covers the whole deployment",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
                 }
               }
             }
@@ -6460,12 +6440,26 @@
               }
             ],
             "title": "Rows"
+          },
+          "confined_to": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confined To"
           }
         },
         "additionalProperties": true,
         "type": "object",
         "title": "BudgetRead",
-        "description": "`/api/budget` — one row per credential, and the one row a single sentence renders."
+        "description": "`/api/budget` — one row per credential, and the one row a single sentence renders;\n`confined_to` when the caller is confined."
       },
       "BudgetRow": {
         "properties": {
@@ -8023,6 +8017,20 @@
               }
             ],
             "title": "Ok"
+          },
+          "confined_to": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confined To"
           }
         },
         "additionalProperties": true,
@@ -9185,6 +9193,20 @@
               }
             ],
             "title": "Readiness"
+          },
+          "confined_to": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confined To"
           }
         },
         "additionalProperties": true,

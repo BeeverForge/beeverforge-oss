@@ -15,7 +15,6 @@ import pytest
 import yaml
 from fastapi.routing import APIRoute, APIWebSocketRoute
 from fastapi.testclient import TestClient
-from starlette.websockets import WebSocketDisconnect
 
 from beeverforge import actions
 from beeverforge.actions.base import Actor
@@ -310,25 +309,18 @@ def test_the_shell_serves_the_same_page_for_outside_and_unregistered_projects(
     assert client.get("/", headers=_headers(deployment.confined)).status_code == 200
 
 
-def test_a_figure_a_stream_and_a_socket_answer_confined_and_log_without_the_project(
+def test_a_whole_deployment_figure_answers_confined_and_logs_without_the_project(
         deployment, caplog):
     client = deployment.client
     with caplog.at_level("WARNING", logger="beeverforge.api"):
-        figure = client.get("/api/v1/budget", headers=_headers(deployment.confined))
-        stream = client.get("/api/temporal/stream", headers=_headers(deployment.confined))
-        with pytest.raises(WebSocketDisconnect) as gone:
-            with client.websocket_connect(f"/api/stream?token={deployment.confined}") as ws:
-                ws.receive_json()
+        figure = client.get("/api/v1/health", headers=_headers(deployment.confined))
 
-    for answer in (figure, stream):
-        assert answer.status_code == 403, answer.text
-        assert "confined" in answer.json()["detail"].lower(), answer.json()
-    assert gone.value.code == 1008 and gone.value.reason == "not_allowed"
+    assert figure.status_code == 403, figure.text
+    assert "confined" in figure.json()["detail"].lower(), figure.json()
 
     lines = [r.getMessage() for r in caplog.records if r.name == "beeverforge.api"]
-    for route in ("/api/v1/budget", "/api/temporal/stream", "/api/stream"):
-        assert any(f"confined route={route} by=" in line and "status=403" in line
-                   for line in lines), lines
+    assert any("confined route=/api/v1/health by=" in line and "status=403" in line
+               for line in lines), lines
     assert deployment.confined not in caplog.text and "beta" not in caplog.text
 
 
@@ -395,8 +387,9 @@ def test_the_route_table_classes_every_gated_route_and_the_ones_with_other_param
 
     classes = {
         app_module.ROUTE_NAMES_PROJECT, app_module.ROUTE_FILTERED_LIST,
-        app_module.ROUTE_WHOLE_DEPLOYMENT_FIGURE, app_module.ROUTE_STREAM_OR_SOCKET,
-        app_module.ROUTE_NO_PROJECT_DATA,
+        app_module.ROUTE_WHOLE_DEPLOYMENT_FIGURE, app_module.ROUTE_FILTERED_FIGURE,
+        app_module.ROUTE_FILTERED_STREAM, app_module.ROUTE_NAMES_PROJECT_IN_FRAME,
+        app_module.ROUTE_NO_PROJECT_DATA, app_module.ROUTE_STREAM_OR_SOCKET,
     }
     seen: set[tuple[str, str]] = set()
     for route in app.routes:
@@ -427,6 +420,13 @@ def test_the_route_table_classes_every_gated_route_and_the_ones_with_other_param
                  "/api/temporal/jobs"):
         for p in (path, app_module._v1(path)):
             assert _ROUTE_CLASSES[("GET", p)] == app_module.ROUTE_FILTERED_LIST, p
+    for path in ("/api/floor", "/api/budget", "/api/metrics"):
+        for p in (path, app_module._v1(path)):
+            assert _ROUTE_CLASSES[("GET", p)] == app_module.ROUTE_FILTERED_FIGURE, p
+    assert _ROUTE_CLASSES[("GET", "/api/temporal/stream")] == app_module.ROUTE_FILTERED_STREAM
+    for path in ("/api/stream", "/api/product/stream"):
+        assert _ROUTE_CLASSES[("WS", path)] == app_module.ROUTE_NAMES_PROJECT_IN_FRAME, path
+    assert _ROUTE_CLASSES[("GET", "/api/v1/health")] == app_module.ROUTE_WHOLE_DEPLOYMENT_FIGURE
 
 
 def test_may_refuses_every_row_without_a_project_and_answers_an_outside_one_as_unknown(
@@ -473,13 +473,13 @@ def test_the_event_stream_is_closed_to_a_confined_caller(deployment):
 
 
 @pytest.mark.parametrize("query", (
-    "project=beta&project=alpha", "project=alpha&project=beta", "project=alpha&project=",
+    "project=beta&project=alpha", "project=alpha&project=beta",
 ))
 def test_a_repeated_project_parameter_does_not_widen_a_confinement(deployment, query):
     answer = deployment.client.get(f"/api/v1/metrics?{query}",
                                    headers=_headers(deployment.confined))
 
-    assert answer.status_code in (403, 404), (query, answer.text)
+    assert answer.status_code == 404, (query, answer.text)
 
 
 def test_the_product_owners_board_allowance_does_not_pass_a_confinement(deployment):
@@ -502,10 +502,10 @@ def test_the_intake_of_a_confined_caller_names_only_its_projects_rounds():
               "watchers": {f"{WATCH_SCHEDULE_PREFIX}-{name}": {} for name in PROJECTS}}
     confined = Actor(id="ana", projects=frozenset({"alpha"}))
 
-    got = app_module._confined_intake(intake, confined)
+    got = app_module._confined_intake(intake, confined.projects)
 
     assert list(got["watchers"]) == [f"{WATCH_SCHEDULE_PREFIX}-alpha"] and got["note"] == ""
-    assert app_module._confined_intake(intake, Actor(id="open")) is intake
+    assert app_module._confined_intake(intake, None) is intake
 
 
 def _audit_rows(action: str):

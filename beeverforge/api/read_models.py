@@ -138,6 +138,8 @@ class FloorRead(ReadModel):
     census_line: str | None = None
     per_project: dict[str, Any] | None = None
     ok: bool | None = None
+    #: the projects a confined caller's answer is cut to, sorted; absent for an unconfined caller
+    confined_to: list[str] | None = None
 
 
 # ── the projects ────────────────────────────────────────────────────────────────────────────────
@@ -524,10 +526,12 @@ class BudgetRow(ReadModel):
 
 
 class BudgetRead(ReadModel):
-    """`/api/budget` — one row per credential, and the one row a single sentence renders."""
+    """`/api/budget` — one row per credential, and the one row a single sentence renders;
+    `confined_to` when the caller is confined."""
 
     summary: BudgetRow | None = None
     rows: list[BudgetRow] | None = None
+    confined_to: list[str] | None = None
 
 
 # ── the loops and the messages ──────────────────────────────────────────────────────────────────
@@ -716,6 +720,8 @@ class MetricsRead(ReadModel):
     #: the door before the lane, measured: ESCAPED and FALSE HOLDS and their rows
     #: (`metrics_view.readiness_block`)
     readiness: dict[str, Any] | None = None
+    #: the projects a confined caller's costs are cut to, sorted; absent for an unconfined caller
+    confined_to: list[str] | None = None
 
 
 # ── the product's system layer ──────────────────────────────────────────────────────────────────
