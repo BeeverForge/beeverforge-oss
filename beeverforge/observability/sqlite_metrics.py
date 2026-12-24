@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
 import time
 from collections.abc import Iterator
@@ -47,7 +48,9 @@ log = logging.getLogger("beeverforge.metrics")
 #: than to convert one — a cost rendered as 0.00 is the failure this prevents.
 _NUMERIC = ("cost_usd", "total_cost_usd", "wall_s", "num_turns", "input_tokens",
             "output_tokens", "cache_read_tokens", "cache_creation_tokens", "prompt_chars",
-            "tool_calls", "repeated_calls", "refused_calls", "turns_to_first_edit")
+            "tool_calls", "repeated_calls", "refused_calls", "turns_to_first_edit",
+            "repair_passes", "review_rounds", "recoveries", "turns_total",
+            "effort_budget_turns", "lanes", "queue_position")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS metrics (
@@ -86,6 +89,11 @@ CREATE TABLE IF NOT EXISTS publications (
 #: like every other module-level cache; that guard could not see a set until #158's review, and
 #: now can.
 _SCHEMA_ENSURED: set[str] = set()
+
+
+def _where(path: Path) -> str:
+    """The file `path` names from here: a relative one is another file from another directory."""
+    return os.path.abspath(path)
 
 
 _STORE_REMEDY = "remove the link, or point BEEVERFORGE_METRICS_DB at a regular file"
@@ -138,7 +146,7 @@ class SqliteMetricsSink:
         made again by `sqlite3.connect` under the umask, and a path swapped for a link after the
         first read was followed. So the private creation and the link refusal run before every
         open, cached or not — one `open` that fails `EEXIST` when the store is already there."""
-        key = str(self.path)
+        key = _where(self.path)
         ensure = write or key not in _SCHEMA_ENSURED
         if write:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -154,6 +162,10 @@ class SqliteMetricsSink:
             def prepare(c: sqlite3.Connection) -> None:
                 c.execute("PRAGMA synchronous=NORMAL")  # telemetry does not deserve an fsync a row
                 if write:
+                    # ON EVERY WRITE, not only on a deletion: a page that splits as the table
+                    # grows leaves a copy of its rows behind, and a deletion later zeroes the
+                    # row and never that copy. Some builds of SQLite have it on, others do not
+                    c.execute("PRAGMA secure_delete=ON")
                     c.executescript(_SCHEMA)
                     _SCHEMA_ENSURED.add(key)
 
@@ -317,7 +329,7 @@ class SqliteMetricsSink:
         its own mark (`extra.product`) and, with `unmarked`, the rows written before the mark
         existed - the rule `transcript.rows` reads a partition by.
 
-        AND GONE FROM THE FILE: the delete runs with `secure_delete` on and the log is then
+        AND GONE FROM THE FILE: every write runs with `secure_delete` on and the log is then
         checkpointed and truncated, as `purge_expired` does - a person's deleted words are in
         neither the database's pages nor its `-wal`."""
         sql = "DELETE FROM metrics WHERE pk = ? AND kind = ? AND ticket = ?"
@@ -484,7 +496,7 @@ class SqliteMetricsSink:
         except Exception as exc:
             # a file replaced or deleted while this process ran loses its table: make sure again
             # on the next read rather than failing on every one for the life of the process
-            _SCHEMA_ENSURED.discard(str(self.path))
+            _SCHEMA_ENSURED.discard(_where(self.path))
             log.warning("metrics read failed on %s: %s", self.path, exc)
             raise StoreUnreadable(f"could not read the metrics store at {self.path}: {exc}") \
                 from exc

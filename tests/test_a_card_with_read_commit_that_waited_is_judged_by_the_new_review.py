@@ -164,10 +164,11 @@ async def test_4_a_second_wait_after_their_merge(env):  # noqa: F811
         h = await gate._start(env.client)
         await line._waits(h)
         line._mended()
-        assert await _run(env, lambda: bool(after._TOLD))
+        # THEIR MERGE LANDS OFF THE WATCH'S OWN BEAT, for the reason `six._OFF_THE_BEAT` says
+        assert await _run(env, lambda: bool(after._TOLD), step=six._OFF_THE_BEAT)
         await six._at_the_gate(env, h)
         await answer_merge_gate(h, "merge", "", "ana")
-        assert await _run(env, lambda: bool(after._ASKED))
+        assert await _run(env, lambda: bool(after._ASKED), step=six._OFF_THE_BEAT)
         gate._CI[0] = gate.RED
         assert await _run(env, lambda: bool(head._REPAIRS))
         await line._waits(h)

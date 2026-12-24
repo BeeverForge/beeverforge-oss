@@ -18,6 +18,7 @@ import test_onboard_proposes_a_measured_setup as measured
 
 from beeverforge.onboarding import job
 from beeverforge.onboarding import onboard as ob
+from beeverforge.util.filelock import FileLock
 
 wired = measured.wired
 
@@ -256,7 +257,7 @@ def test_a_run_with_no_lock_leaves_no_record_rather_than_a_false_one(monkeypatch
 
     seen = []
     with monkeypatch.context() as broken:
-        broken.setattr(job.FileLock, "acquire", refused)
+        broken.setattr(FileLock, "acquire", refused)
 
         def source(project, repo, **_kw):
             seen.append(job.read_record(project))

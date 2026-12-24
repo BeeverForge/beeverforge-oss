@@ -26,7 +26,6 @@ The live list (`catalog.product_requirements`) and these rows are built from the
 
 from __future__ import annotations
 
-import fcntl
 import json
 import logging
 from collections.abc import Callable
@@ -35,6 +34,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from beeverforge.locks import Lock, Waited, lock_for
 from beeverforge.observability import publication
 from beeverforge.observability.publication import (
     Publication,
@@ -166,35 +166,35 @@ def publish_round(project: str, *, read: Callable[[], object], sink: object,
     dirty = lock.with_name(lock.name + ".dirty")
     try:
         lock.parent.mkdir(parents=True, exist_ok=True)
-        with open(lock, "a") as held:
-            done: RoundResult | None = None
-            args = (project, read, sink, state_path, clock, until, time_left)
+        held = lock_for(lock)
+        done: RoundResult | None = None
+        args = (project, read, sink, state_path, clock, until, time_left)
+        if _locked(held):
+            done = _hold(held, dirty, True, *args, after_action)
+        elif not after_action:
+            return RoundResult(project, said="a previous read of these requirements is "
+                                             "still running")
+        else:
+            dirty.touch()
             if _locked(held):
-                done = _hold(held, dirty, True, *args, after_action)
-            elif not after_action:
-                return RoundResult(project, said="a previous read of these requirements is "
-                                                 "still running")
-            else:
-                dirty.touch()
-                if _locked(held):
-                    done = _hold(held, dirty, False, *args, True)
-            for _ in range(_REREADS):
-                if not dirty.exists() or not _locked(held):
-                    break
-                done = _hold(held, dirty, False, *args, True) or done
-            return done or RoundResult(project, said="a read of these requirements is running; "
-                                                     "it reads once more before it ends")
+                done = _hold(held, dirty, False, *args, True)
+        for _ in range(_REREADS):
+            if not dirty.exists() or not _locked(held):
+                break
+            done = _hold(held, dirty, False, *args, True) or done
+        return done or RoundResult(project, said="a read of these requirements is running; "
+                                                 "it reads once more before it ends")
     except Exception as exc:  # telemetry never fails the work it describes
         log.warning("BEEVERFORGE_REQUIREMENTS_PUBLICATION project=%s — %s: %s", project,
                     type(exc).__name__, str(exc)[:160])
         return RoundResult(project, said="the round failed")
 
 
-def _locked(held) -> bool:
+def _locked(held: Lock) -> bool:
     try:
-        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        held.acquire(timeout=0)
         return True
-    except OSError:
+    except (Waited, OSError):
         return False
 
 
@@ -206,7 +206,7 @@ def _take_dirty(dirty: Path) -> bool:
         return False
 
 
-def _hold(held, dirty: Path, first: bool, project: str, read: Callable[[], object],
+def _hold(held: Lock, dirty: Path, first: bool, project: str, read: Callable[[], object],
           sink: object, state_path: Path, clock: Callable[[], datetime],
           until: datetime | None, time_left: Callable[[], bool] | None,
           after_action: bool) -> RoundResult | None:
@@ -219,7 +219,7 @@ def _hold(held, dirty: Path, first: bool, project: str, read: Callable[[], objec
                 break
             done = _round(project, read, sink, state_path, clock, until, time_left)
     finally:
-        fcntl.flock(held, fcntl.LOCK_UN)
+        held.release()
     return done
 
 

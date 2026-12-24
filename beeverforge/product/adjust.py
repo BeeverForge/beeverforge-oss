@@ -169,7 +169,11 @@ def _gate(project, card: str, *, last: bool) -> Gate:
         client = await _client()
         gate = await tv.merge_gate(client, name, card)
         if not gate and last:
-            return read_release(await tv.release_gate(client, name, card), card=card)
+            released = await tv.release_gate(client, name, card)
+            # A STOP ON AN OPEN PULL REQUEST that takes words for the builder is a gate too
+            gate = None if released else await tv.park_gate(client, name, card)
+            if not gate:
+                return read_release(released, card=card)
         deaf = tv.gate_cannot_hear(gate) if gate and not gate.get("working") else ""
         return read(gate, card=card, deaf=deaf)
 
