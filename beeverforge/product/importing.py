@@ -1267,6 +1267,17 @@ def record_of(root: Path, ident: str) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def earlier_record(root: Path, brought: Brought) -> dict | None:
+    """The record of an import of this same folder made on any day, the newest first, or None. The
+    id carries the day (`import_id`), so `record_of` alone misses yesterday's."""
+    folder = Path(root) / namespace.dir_in(Path(root)) / "imports"
+    for where in sorted(folder.glob(f"*-{brought.digest[:10]}"), reverse=True):
+        record = record_of(Path(root), where.name)
+        if record is not None:
+            return record
+    return None
+
+
 def newest(root: Path) -> dict | None:
     """The record of the newest import in the checkout at `root` — by when it landed — or None
     when nothing was ever imported there (#994). A record that cannot be read is skipped and said;
@@ -1611,7 +1622,10 @@ def land_import(*, docs_repo: str, clone_url: str, brought: Brought, forge,
             return Imported(ok=False, refusal=NOT_WAITING, moved=True, plan=the_plan,
                             detail=_moved(the_plan, language=language))
         if not the_plan.lands_anything:
+            # A RETRY ON A LATER DAY ends here, and its record is what an import that was never
+            # told is told from (#994)
             return Imported(ok=True, existed=True, plan=the_plan,
+                            record=earlier_record(tmp, brought),
                             detail=import_said("nothing_new", language=language, origin=origin))
         done = land(the_plan, brought, root=tmp, requirements_dir=requirements_dir, by=by,
                     at=now.isoformat(timespec="seconds"), language=language)
