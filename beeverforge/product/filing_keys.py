@@ -76,6 +76,7 @@ class Decision:
     card: str = ""
     cards: tuple[str, ...] = ()
     unplaced: str = ""
+    lost: tuple[int, ...] = ()
     digest: str = ""
     original_at: float = 0.0
     claimed_at: float = 0.0
@@ -240,6 +241,12 @@ def _find(entries: list[dict], subject: str, key: str) -> dict | None:
     return next((e for e in entries if e.get("subject") == subject and e.get("key") == key), None)
 
 
+def _repeat(entry: dict) -> Decision:
+    return Decision("repeat", card=str(entry.get("card") or ""),
+                    unplaced=str(entry.get("unplaced") or ""),
+                    lost=tuple(i for i in entry.get("lost") or () if isinstance(i, int)))
+
+
 def _full_decision(entries: list[dict]) -> Decision:
     oldest = min(float(e["at"]) for e in entries)
     return Decision("full", expires_at=oldest + TTL_SECONDS)
@@ -259,8 +266,7 @@ def begin(project, *, subject: str, key: str, digest: str,
             if entry["state"] == SETTLED:
                 if str(entry.get("digest") or "") != digest:
                     return Decision("reused", card=str(entry.get("card") or ""))
-                return Decision("repeat", card=str(entry.get("card") or ""),
-                                unplaced=str(entry.get("unplaced") or ""))
+                return _repeat(entry)
             if now - float(entry["at"]) <= WRITE_BOUND_SECONDS:
                 return Decision("in_flight")
             original_at = float(entry["at"])
@@ -317,8 +323,7 @@ def settle_result(project, *, subject: str, key: str, digest: str, cards: list[s
         if entry["state"] == SETTLED:
             if str(entry.get("digest") or "") != digest:
                 return Decision("reused", card=str(entry.get("card") or ""))
-            return Decision("repeat", card=str(entry.get("card") or ""),
-                            unplaced=str(entry.get("unplaced") or ""))
+            return _repeat(entry)
         if claimed_at is not None and float(entry["at"]) != float(claimed_at):
             return Decision("in_flight")
         if len(found) > 1:
@@ -349,7 +354,7 @@ def settle_result(project, *, subject: str, key: str, digest: str, cards: list[s
 
 
 def settled(project, *, subject: str, key: str, card: str, unplaced: str = "",
-            now: float | None = None) -> None:
+            lost: tuple[int, ...] = (), now: float | None = None) -> None:
     """Record the card a keyed call filed, so a repeat answers it without touching the board."""
     now = _now() if now is None else float(now)
     path = store_path(project)
@@ -364,6 +369,9 @@ def settled(project, *, subject: str, key: str, card: str, unplaced: str = "",
         if unplaced:
             # a repeat answers what the first call said, and it said the card is on no column
             entry["unplaced"] = unplaced
+        if lost:
+            # positions among the labels the call asked for: the record holds no word of theirs
+            entry["lost"] = list(lost)
         data["keys"] = _prune(entries, now, keep=entry)
         _write(path, data)
 

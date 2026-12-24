@@ -607,3 +607,48 @@ def test_a_keyed_card_takes_its_labels_and_the_same_key_with_others_is_refused(w
     assert len(_cards(world)) == 2
     assert "reports" in world.tracker.get_ticket(first.data["card"]).labels
     assert (other.ok, other.data["reason"]) == (False, "key_reused")
+
+
+def _labelled(world) -> None:
+    seed = _act("product_file_ticket", title="a card that has the label", yes=True)
+    world.tracker.add_label(seed.data["ref"], "reports")
+
+
+def test_a_repeat_says_the_labels_that_were_not_written(world, clock, monkeypatch):
+    _labelled(world)
+
+    def refuse(ref, label):
+        raise RuntimeError("the tracker takes no labels")
+
+    monkeypatch.setattr(world.tracker, "add_label", refuse)
+    asked = {"title": "Export the monthly report", "key": "labels-lost-0001",
+             "labels": ["reports"], "yes": True}
+
+    first = _act("product_file_ticket", **asked)
+    again = _act("product_file_ticket", **asked)
+
+    assert "Labels not written: reports." in first.message, first.message
+    assert again.data["repeat"] is True and again.message == first.message, again.message
+
+
+def test_a_retry_with_labels_answers_its_card_without_reading_the_board(world, clock,
+                                                                        monkeypatch):
+    _labelled(world)
+    asked = {"title": "Export the monthly report", "key": "labels-retry-001",
+             "labels": ["reports"], "yes": True}
+    first = _act("product_file_ticket", **asked)
+    monkeypatch.setattr(world.module, "_read_board", lambda **_kw: ([], "unreadable"))
+
+    again = _act("product_file_ticket", **asked)
+
+    assert again.ok and again.data["card"] == first.data["card"], again.message
+
+
+def test_a_keyed_call_refused_for_its_labels_leaves_the_key_free(world, clock):
+    asked = {"title": "Export the monthly report", "key": "labels-free-0001", "yes": True}
+
+    refused_ = _act("product_file_ticket", labels=["nobody-uses-this"], **asked)
+    then = _act("product_file_ticket", **asked)
+
+    assert not refused_.ok and "does not use the labels" in refused_.message, refused_.message
+    assert then.ok and then.data["repeat"] is False, then.message
