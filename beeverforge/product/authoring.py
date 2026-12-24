@@ -3732,7 +3732,7 @@ def drop_requirement(*, docs_repo: str, clone_url: str, path: str, number: int,
             return refused
         updated, outcome = _set_status_dropped(text, dropped_by=dropped_by, day=day, reason=reason)
         folder = Path(path).parent.as_posix()
-        behind = _left_behind(tmp / folder, number)
+        behind = _left_behind(tmp / folder, number, restoring=replaced == "restore")
         if behind and replaced in ("restore", "none") and outcome == "already":
             updated, outcome = text, "flipped"      # an earlier drop left it: settled now
         if outcome == "already":
@@ -3794,9 +3794,9 @@ def drop_requirement(*, docs_repo: str, clone_url: str, path: str, number: int,
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def _left_behind(folder: Path, number: int) -> list:
+def _left_behind(folder: Path, number: int, *, restoring: bool = False) -> list:
     """`Corpus.left_behind`, read off the clone being written."""
-    return load_corpus(folder).left_behind(number)
+    return load_corpus(folder).left_behind(number, restoring=restoring)
 
 
 def _under_the_status(text: str, line: str) -> str:

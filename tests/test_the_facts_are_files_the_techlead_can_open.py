@@ -164,7 +164,7 @@ def _context(monkeypatch, *, pack_ok: bool, jobs=None):
             seen["context"] = context
             return {"text": "ok"}
 
-    monkeypatch.setattr(conversation, "gather_jobs", lambda p: jobs or [])
+    monkeypatch.setattr(conversation, "jobs_read", lambda p: jobs or [])
     # A SCRATCH DIR, NEVER "/tmp". `_answer` owns what `clone_repo` hands back and deletes it
     # recursively in a `finally`; this line used to say "/tmp", so the suite ran
     # `rmtree("/tmp")`. Harmless-looking on macOS, where pytest keeps its files under
