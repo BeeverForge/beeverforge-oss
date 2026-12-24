@@ -628,6 +628,65 @@ def test_a_box_is_given_a_volume_or_a_network_by_name_only(registered, asked):
     assert registered.read_bytes() == before
 
 
+@pytest.mark.parametrize("asked", [
+    {"cache_volume": "beeverforge_state"},
+    {"cache_volume": "beeverforge_beeverforge_state"},
+    {"cache_volume": "acme_temporal_db"},
+    {"cache_volume": "beeverforge_beeverforge_repos"},
+    {"network": "beeverforge_default"},
+])
+def test_a_box_is_never_given_the_deployments_own_volume_or_network(registered, asked):
+    before = registered.read_bytes()
+
+    out = _act("project_set_box_options", project="api", options=asked)
+
+    assert out.code == actions.INVALID and "deployment's own" in out.message, out
+    assert registered.read_bytes() == before
+    assert _act("project_set_box_options", project="api", options={
+        "cache_volume": "beeverforge_cache", "network": "acme_default"}).ok
+
+
+@pytest.mark.parametrize("said", ["ACME_TOKEN", "env:ACME_TOKEN"])
+@pytest.mark.parametrize("box", [{"env": "ACME_TOKEN"}, {"pull_credential": "env:ACME_TOKEN"}])
+def test_a_name_a_box_is_handed_never_becomes_a_credential(registered, box, said):
+    """The other order of `test_a_factory_or_forge_credential_is_never_handed_to_a_box_by_a_verb`."""
+    assert _act("project_set_box_options", project="api", options=box).ok
+    before = registered.read_bytes()
+
+    for name, asked in (
+            ("project_set_forge_options", {"project": "api", "options": {"token_env": said}}),
+            ("project_set_tracker_options",
+             {"project": "api", "options": {"token_env": said}}),
+            ("project_update", {"project": "api", "token_env": said}),
+            ("project_add", {"project": "web", "token_env": said,
+                             "repo_path": "https://dev.azure.com/acme/Desk/_git/web"}),
+            ("product_start", {"project": "shop", "token_env": said,
+                               "docs_repo": "https://dev.azure.com/acme/Desk/_git/shop-docs"}),
+            ("product_first_source", {"project": "api", "token_env": said,
+                                      "repo_path": "https://dev.azure.com/acme/Desk/_git/web"})):
+        out = _act(name, **asked)
+        assert out.code == actions.INVALID and "ACME_TOKEN" in out.message, (name, out)
+        assert registered.read_bytes() == before, name
+
+
+def test_a_credential_named_by_reference_is_no_boxs_either_and_what_stands_is_said_again(registered):
+    assert _act("project_set_forge_options", project="api",
+                options={"token_env": "env:ACME_FORGE_TOKEN"}).ok
+    out = _act("project_set_box_options", project="api", options={"env": "ACME_FORGE_TOKEN"})
+    assert out.code == actions.INVALID and "ACME_FORGE_TOKEN" in out.message, out
+
+    # the pair written by hand in the registry is the operator's: naming it again changes nothing
+    raw = yaml.safe_load(registered.read_text())
+    raw["projects"]["api"]["box"] = {"env": ["ACME_FORGE_TOKEN"]}
+    registered.write_text(yaml.safe_dump(raw))
+    assert _act("project_set_forge_options", project="api",
+                options={"token_env": "env:ACME_FORGE_TOKEN"}).ok
+    for again in ("project_add", "project_update"):
+        out = _act(again, project="api", token_env="ACME_FORGE_TOKEN",
+                   repo_path="https://dev.azure.com/acme/Desk/_git/api")
+        assert "is handed" not in out.message, out
+
+
 def test_project_add_refuses_the_credential_it_names_itself_in_box_env(tmp_path, monkeypatch):
     monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(tmp_path / "registry.yaml"))
     monkeypatch.setenv("BEEVERFORGE_SANDBOX", "container")

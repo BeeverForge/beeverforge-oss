@@ -184,6 +184,16 @@ def served_places(root: Path, key: str) -> tuple[Path, Path]:
     return Path(root) / key, Path(root) / _BESIDE_DIRNAME / key
 
 
+def _sync_lock(root: Path, key: str) -> Lock:
+    """The key's lock for a sync, its file made first: that file is how a box knows a checkout of
+    the cache (`worktree._cache_key_held`), and only the `file` kind of lock makes it by itself."""
+    lock = _key_lock(root, key)
+    path = Path(root) / _LOCKS_DIRNAME / f"{key}.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.touch()
+    return lock
+
+
 def served_lock(served: Path) -> Lock:
     """The key's lock for a checkout at either of its places."""
     root = served.parent
@@ -512,7 +522,7 @@ class RepoCache:
 
     def _synced(self, project: str, clone_url: str, base_branch: str) -> Path | None:
         try:
-            with _key_lock(self.root, project).held(timeout=_LOCK_WAIT_SECONDS):
+            with _sync_lock(self.root, project).held(timeout=_LOCK_WAIT_SECONDS):
                 try:
                     return self._sync(project, clone_url, base_branch)
                 finally:
@@ -1009,7 +1019,7 @@ class SparseRepoCache(RepoCache):
         self.failure, self.left_out, self.partial = "", [], False
         public, env = _credential_env(clone_url)
         try:
-            with _key_lock(self.root, project).held(timeout=_LOCK_WAIT_SECONDS):
+            with _sync_lock(self.root, project).held(timeout=_LOCK_WAIT_SECONDS):
                 try:
                     served = self.root / project
                     if self._fresh(project, base_branch, served):
