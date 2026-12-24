@@ -2,9 +2,8 @@
 
 `GET /api/v1/audit` (and its unversioned alias) lists the durable audit records with the same
 filters and the same bound as `beeverforge audit`, as the typed model the API contract describes.
-A credential without the floor area is refused by name. The role vocabulary ADR-0057 names is not
-built yet, so the route answers at the existing floor gate and the product-scoped refusal is what
-this proves today.
+A credential without the floor area is refused by name, and so is one that reaches the floor without
+the `operator` role ADR-0057 D3 asks of this read.
 """
 
 from __future__ import annotations
@@ -18,6 +17,8 @@ from typer.testing import CliRunner
 
 from beeverforge import actions
 from beeverforge.actions import base, catalog
+from beeverforge.identity import oidc
+from tests.test_sso_is_a_row_the_core_ships import Issuer, provider
 
 
 @pytest.fixture
@@ -165,6 +166,61 @@ def test_a_product_scoped_caller_is_refused_by_name(audit_store, monkeypatch):
     # …and a missing credential is the contract's 401.
     anonymous = _gated(monkeypatch, "panel")
     assert anonymous.get("/api/v1/audit").status_code == 401
+
+
+@pytest.fixture
+def signed_in(audit_store, monkeypatch):
+    """A panel behind a provider whose groups name roles, one person per group."""
+    oidc.reset_cache()
+    issuer = Issuer()
+    identity = provider(issuer, **{oidc.GROUPS_ENV:
+                                   "lookers=viewer,releasers=approver,runners=operator,"
+                                   "owners=admin"})
+    monkeypatch.setattr("beeverforge.identity.build_identity", lambda *a, **k: identity)
+    from beeverforge.api.app import app
+
+    def headers(group: str) -> dict[str, str]:
+        email = f"{group}@acme.test"
+        token = issuer.token(email=email, sub=email, email_verified=True, groups=[group])
+        return {"Authorization": f"Bearer {token}"}
+
+    yield TestClient(app), headers
+    oidc.reset_cache()
+
+
+@pytest.mark.parametrize("group", ["lookers", "releasers"])
+def test_a_floor_caller_without_the_operator_role_is_refused_by_name(group, signed_in):
+    client, headers = signed_in
+
+    said = client.get("/api/v1/audit", headers=headers(group))
+
+    assert said.status_code == 403, said.text
+    assert said.json()["detail"] == (
+        f"{group}@acme.test does not hold the operator role that the audit read requires — ask "
+        "somebody who holds the operator role")
+    who = client.get("/api/v1/whoami", headers=headers(group)).json()
+    assert not {"operator", "admin"} & set(who["roles"]), who
+
+
+@pytest.mark.parametrize("group", ["runners", "owners"])
+def test_an_operator_and_an_admin_read_the_audit(group, signed_in):
+    client, headers = signed_in
+
+    assert client.get("/api/v1/audit", headers=headers(group)).status_code == 200
+
+
+def test_an_operator_grant_on_one_project_does_not_open_the_deployments_trail(
+        signed_in, tmp_path):
+    client, headers = signed_in
+    path = tmp_path / "registry.yaml"
+    listed = yaml.safe_load(path.read_text())
+    listed["projects"]["demo"]["roles"] = {"operator": ["lookers@acme.test"]}
+    path.write_text(yaml.safe_dump(listed))
+
+    on_demo = client.get("/api/v1/may?project=demo", headers=headers("lookers")).json()
+
+    assert "operator" in on_demo["roles"]
+    assert client.get("/api/v1/audit", headers=headers("lookers")).status_code == 403
 
 
 def test_the_audit_route_is_read_only(audit_store, monkeypatch):

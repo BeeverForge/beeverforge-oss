@@ -5596,6 +5596,7 @@ def _has_form_login() -> bool:
 @_read("/api/audit", read_models.AuditRead, refusals={
     400: "a filter was not a valid value — `since` or `until` not ISO-8601, an unknown `outcome`, "
          "or `limit` outside 1 to 1000",
+    403: "the credential does not reach the floor, or does not hold the operator role",
     503: "the deployment's metrics store could not be read"})
 def audit_read(actor: str | None = None, action: str | None = None,
                project: str | None = None, outcome: str | None = None,
@@ -5609,11 +5610,17 @@ def audit_read(actor: str | None = None, action: str | None = None,
     `limit` is 1 to 1000 (default 100), the newest matching records in chronological order. A
     malformed filter is a 400 in one sentence; a store that was named and cannot be read is a 503.
     The route is a read of the floor: a credential scoped to another area is refused by the gate.
+    It takes the `operator` role held deployment-wide, which `admin` implies (ADR-0057 D3).
     A confined credential reads the records of its projects only."""
     from beeverforge.observability import audit
     from beeverforge.observability.query import StoreUnreadable
+    from beeverforge.policy import authz
 
     caller = _request_actor(request)
+    if caller is not None:
+        allowed = authz.may_read_audit(caller.subject, caller.roles)
+        if not allowed:
+            raise HTTPException(status_code=403, detail=allowed.why)
     try:
         found = audit.records(actor=actor, action=action, project=project, outcome=outcome,
                               since=since, until=until, limit=limit,

@@ -147,8 +147,9 @@ class FloorRead(ReadModel):
 class ProjectRow(ReadModel):
     """One project this deployment runs: the kind of each axis, its board, whether pickup is on,
     the labels it picks up first (`pickup_priority`, empty for board order) and its box's verdict
-    (`box_prove.health`). `board` is the tracker's board option as the registry holds it, a number
-    or a name."""
+    (`box_prove.health`), whose `image_in_effect`, `digest_in_effect` (empty when only a tag is
+    known) and `image_said` name the image the next job runs. `board` is the tracker's board option
+    as the registry holds it, a number or a name."""
 
     name: str | None = None
     repo_path: str | None = None
