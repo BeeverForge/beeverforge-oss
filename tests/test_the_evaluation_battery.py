@@ -771,6 +771,45 @@ def test_a_role_that_worked_and_said_nothing_is_scored_and_compares_as_worse(tmp
     assert [c.change for c in comparison.compare(before, after).cases] == ["worse"]
 
 
+def test_a_role_that_said_nothing_does_not_pass_a_question_with_no_answer(tmp_path):
+    judge = _Harness(lambda p: '{"abstains": true}')
+    record = _one(tmp_path, "", judge=judge, battery=Battery(questions=[_unknown()]))
+
+    (answer,) = record.answers
+    assert (answer.correct.passed, answer.abstained_correctly.passed) == (False, False)
+    assert judge.prompts == [], "the platform's apology is not the role's answer"
+
+
+def test_what_the_judge_reports_it_cost_is_recorded(tmp_path):
+    class Paid(_Harness):
+        def ask(self, **named):
+            return super().ask(**named).model_copy(update={"cost_usd": 0.5})
+
+    record = _one(tmp_path, "Nothing here says so.", battery=Battery(questions=[_unknown()]),
+                  judge=Paid(lambda p: '{"abstains": true}'))
+
+    assert record.judge_cost_usd == record.answers[0].judge_cost_usd == 0.5
+
+
+def test_a_tool_that_says_something_else_of_itself_is_another_instruction(tmp_path):
+    from beeverforge.product.evaluation.observe import identity_of
+
+    one = identity_of("page.md", b"page", [{"name": "look", "description": "Look inside."}])
+    two = identity_of("page.md", b"page", [{"name": "look", "description": "Look outside."}])
+
+    assert one.sha256 == two.sha256 and one.tool_texts_sha256 != two.tool_texts_sha256
+
+
+def test_two_records_that_do_not_name_the_judges_model_are_not_ranked(tmp_path):
+    before, after = (_one(tmp_path / n, "7 days (REQ-0002).") for n in "ab")
+    unnamed = before.judge.model_copy(update={"model": None})
+
+    result = comparison.compare(before.model_copy(update={"judge": unnamed}),
+                                after.model_copy(update={"judge": unnamed}))
+
+    assert [c.change for c in result.cases] == ["not compared"]
+
+
 def test_a_judge_that_raised_cost_an_unknown_sum_and_never_nothing(tmp_path):
     def breaks(prompt):
         raise RuntimeError("the judge is down")

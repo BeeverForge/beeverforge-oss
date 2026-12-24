@@ -115,6 +115,9 @@ def _flags(a: Record, b: Record) -> list[str]:
             flags.append(f"{what} differ")
     if a.judge != b.judge:
         flags.append(f"the judge differs ({_engine(a.judge)} / {_engine(b.judge)})")
+    elif not a.judge.model:
+        flags.append("the judge's model: unknown in both records (name it with "
+                     "BEEVERFORGE_REVIEWER_MODEL)")
     return flags
 
 
@@ -155,9 +158,6 @@ def _changed(a: Record, b: Record) -> tuple[list[str], list[str]]:
     if not (a.role.model and b.role.model):
         notes.append("the role's model is the harness default in at least one record: which "
                      "model that was is unknown")
-    if not (a.judge.model and b.judge.model):
-        notes.append("the judge's model is the harness default in at least one record: that it "
-                     "was the same model is not shown")
     notes.append("one run of a small set: a regression aid, not proof of how the role performs")
     return changed, notes
 

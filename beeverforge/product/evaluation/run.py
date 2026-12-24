@@ -53,6 +53,7 @@ from beeverforge.product.evaluation import score as score_module
 from beeverforge.product.evaluation.battery import NO_QUESTIONS, Battery, BatteryRefused, Question
 from beeverforge.product.evaluation.observe import Instructions, Watched
 from beeverforge.product.evaluation.score import (
+    DETERMINISTIC,
     UNDECIDED,
     Judge,
     Scored,
@@ -427,7 +428,8 @@ def _ask(engine, module_type, project, ctx, agent: Watched, q: Question, *, judg
     # what the person reads: the receipt ("I am on it") carries no answer and is not scored
     said = "\n\n".join(r.text for r in replies if r.kind == "answer").strip()
     failed, before = agent.failure(), len(spent)
-    verdicts = _unanswered(failed) if failed else score(q, said, judge=judge)
+    verdicts = (_unanswered(failed) if failed else _silent(q) if agent.silent()
+                else score(q, said, judge=judge))
     handed = agent.instructions()
     return Answer(id=q.id, audience=q.audience, question=q.question, answer=said,
                   replies=[{"kind": r.kind, "text": r.text} for r in replies],
@@ -443,6 +445,14 @@ def _unanswered(why: str) -> Scored:
     nothing = Verdict(passed=None, decided_by=UNDECIDED,
                       why=f"the role's harness gave no answer: {why}")
     return Scored(correct=nothing, cited=nothing, abstained_correctly=nothing, abstained=None)
+
+
+def _silent(q: Question) -> Scored:
+    """The verdicts on a role that worked and said nothing. The person was shown the platform's
+    apology, and a judge may take it for "I do not know": it is not the role's answer to score."""
+    scored = score(q, "", judge=None)
+    return scored.model_copy(update={"correct": Verdict(
+        passed=False, decided_by=DETERMINISTIC, why="the role said nothing")})
 
 
 def _stamp(when: datetime) -> str:

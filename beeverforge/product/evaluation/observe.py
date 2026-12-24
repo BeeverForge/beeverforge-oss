@@ -19,6 +19,8 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel
 
+from beeverforge.adapters.agent.base import final_text
+
 log = logging.getLogger("beeverforge.product.evaluation")
 
 #: How long the tool server may take to say what it offers.
@@ -62,6 +64,8 @@ def _tools_offered(command: tuple[str, ...]) -> list[dict]:
 class _Run:
     session: str
     answered: bool = False
+    #: it worked and said nothing: what the person reads then is the platform's own sentence
+    silent: bool = False
     #: the session's running total as the harness reported it, or None
     cost: float | None = None
     why: str = ""
@@ -76,6 +80,11 @@ class Watched:
         self.runs: list[_Run] = []
         #: spent on listing the tools, which is the watcher's time and not the role's
         self.listing = 0.0
+
+    def silent(self) -> bool:
+        """Whether the role, for all its runs, gave the person no word of its own."""
+        worked = [run for run in self.runs if run.answered]
+        return bool(worked) and all(run.silent for run in worked)
 
     def __getattr__(self, name):
         return getattr(self._agent, name)
@@ -100,6 +109,7 @@ class Watched:
         # A RUN THAT WORKED AND SAID NOTHING IS THE ROLE'S OWN ANSWER, and is scored as one: read as
         # an outage, a change that silenced the role would compare as inconclusive, never as worse
         run.answered = bool(res.ok)
+        run.silent = run.answered and not (final_text(res) or "").strip()
         run.why = "" if run.answered else " ".join(str(res.summary or "no answer").split())[:200]
         return res
 
