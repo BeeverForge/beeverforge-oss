@@ -20,6 +20,7 @@ all still there.
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -30,7 +31,7 @@ from typer.testing import CliRunner
 
 from beeverforge.contracts.product import ProductConfig
 from beeverforge.contracts.project import Project, ProviderRef
-from beeverforge.memory import transcript
+from beeverforge.memory import sealed, transcript
 from beeverforge.product import forget
 from beeverforge.product.key import product_key
 
@@ -131,7 +132,8 @@ def _what_is_remembered(project: Project, *, thread: str = "sala") -> dict:
 def _bytes_kept(project: Project) -> list[Path]:
     from beeverforge.paths import product_state_dir
 
-    return list((product_state_dir(product_key(project)) / "attachments" / "blobs").glob("*"))
+    root = product_state_dir(product_key(project)) / "attachments"
+    return [p for p in root.rglob("*") if p.is_file() and p.suffix not in (".json", ".lock")]
 
 
 def _people() -> list[str]:
@@ -163,6 +165,8 @@ def _forget(*args: str, input: str | None = None):
 # ── the command ─────────────────────────────────────────────────────────────────────────────────
 
 def test_every_layer_the_role_remembers_goes_and_nothing_of_another_project_does(remembered):
+    keys = {name: sealed.key_folder(product_key(remembered[name])) for name in ("books", "shop")}
+    assert all(list(folder.glob("*.key")) for folder in keys.values())
     shop_before = _what_is_remembered(remembered["shop"])
     people_before = _people()
 
@@ -175,6 +179,8 @@ def test_every_layer_the_role_remembers_goes_and_nothing_of_another_project_does
                      "closed": [], "open": ["books: still open"]}, books
     assert not _bytes_kept(remembered["books"]), "a file's bytes outlived its claims"
     assert _what_is_remembered(remembered["shop"]) == shop_before, "another product's went"
+    assert not keys["books"].exists(), "the keys of its conversations stayed"
+    assert list(keys["shop"].glob("*.key")), "another product's keys went"
     assert _bytes_kept(remembered["shop"]), "another product's files went"
     assert shop_before["said"] and shop_before["closed"] and shop_before["files"], shop_before
     assert shop_before["allowed"] == ("3f9a1c2b4d5e", "ana"), shop_before
@@ -561,14 +567,16 @@ def test_the_backup_is_taken_first_and_holds_what_was_forgotten(remembered, tmp_
     assert str(folder) in done.output
     assert "not answered while it exists" in done.output, "the backup's own risk is not said"
     kept = SqliteMetricsSink(folder / "metrics.db")
-    assert [r["extra"]["text"] for r in kept.records_of_kind(product_key(remembered["books"]),
-                                                             transcript.TRANSCRIPT_KIND)] == [
-        "books: o saldo"]
+    # its keys are beside it, and put back they open what it holds
+    shutil.copytree(folder / "keys", sealed.keys_dir() / "conversations", dirs_exist_ok=True)
+    key = product_key(remembered["books"])
+    held = transcript.opened(kept.records_of_kind(key, transcript.TRANSCRIPT_KIND), key)
+    assert [r["extra"]["text"] for r in held] == ["books: o saldo"]
     assert kept.records_of_kind("books", "agent_loop"), "the ledger is not in the backup"
     old_board = LocalTracker("books", db_path=folder / "board.db")
     assert [t.title for t in old_board.list_tickets(state="closed")] == ["books: done long ago"]
     assert json.loads((folder / "memory" / "books" / "cases.json").read_text())["cases"]
-    assert list((folder / "attachments").glob("*.json")), "the files sent are not in the backup"
+    assert list((folder / "attachments").rglob("*.json")), "the files sent are not in the backup"
 
 
 def test_a_store_with_no_backup_refuses_before_anything_is_deleted(remembered, monkeypatch):

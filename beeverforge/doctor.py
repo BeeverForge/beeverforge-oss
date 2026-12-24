@@ -59,6 +59,7 @@ from beeverforge.adapters.abilities import BOARD, Ability
 
 if TYPE_CHECKING:
     from beeverforge.adapters.agent.base import DocumentFit
+    from beeverforge.product.index.measure import Measured
     from beeverforge.product.readable import SourceRead
 
 log = logging.getLogger("beeverforge.doctor")
@@ -558,10 +559,17 @@ class Probes:
     #: How this machine searches and reads a product (`ReadingState`) — None for a project with no
     #: product module, whose documents nobody reads (#337). None = an older Probes, too.
     product_reading: Callable[[], ReadingState] | None = None
+    #: `(why, measured)` — the set of questions that ships with the product search, measured on
+    #: this machine (`product/index/measure.py`, #1302). `why` is the health answer's own word for
+    #: whether search runs by meaning (`factory_health._read_search_by_meaning`); `measured` is
+    #: None when nothing was run. None = an older Probes, or no product; the line is not printed.
+    search_measure: Callable[[], tuple[str, Measured | None]] | None = None
     #: `(project, harness)` when the product role's harness cannot hold a continuing session — the
     #: role then answers every message with "I cannot answer" — else
     #: None. None = a project with no product module, or an older Probes: no line.
     product_conversation: Callable[[], tuple[str, str] | None] | None = None
+    #: `(ok, message, remedy, note)` of how conversations rest (ADR-0070)
+    sealing: Callable[[], tuple[bool, str, str, str]] | None = None
     #: `(project, harness)` when the registry asks for `tech_lead.mode: session` on a harness that
     #: cannot hold one — a stop is then told to nobody, until it reaches the operators after four
     #: tries — else None. None = a project that does not ask for it, or an older Probes: no line.
@@ -825,12 +833,16 @@ def diagnose(probes: Probes) -> Report:
         findings.extend(_preview_findings(probes))
     if probes.product_reading:
         findings.extend(_reading_findings(probes))
+    if probes.search_measure:
+        findings.append(_guarded("search_measure", lambda: _search_measure(probes)))
     if probes.product_conversation:
         findings.extend(_conversation_findings(probes))
     if probes.tech_lead_session:
         findings.extend(_tech_lead_session_findings(probes))
     if probes.inlined_documents:
         findings.append(_guarded("documents", lambda: _documents(probes)))
+    if probes.sealing:
+        findings.append(_guarded("sealing", lambda: _sealing(probes)))
     if probes.forwarding:
         findings.append(_guarded("forwarding",
                                  lambda: Finding("forwarding", *probes.forwarding())))
@@ -843,6 +855,11 @@ def diagnose(probes: Probes) -> Report:
         findings.insert(0, Finding("code", False, said,
                                    f"beeverforge product first-source {name} <repository>"))
     return Report(findings)
+
+
+def _sealing(p: Probes) -> Finding:
+    ok, message, remedy, note = p.sealing()
+    return Finding("sealing", ok, message, remedy, note=note)
 
 
 def _knowledge_bundle_findings(probes: Probes) -> list[Finding]:
@@ -983,6 +1000,37 @@ def _product_search(state: ReadingState) -> Finding:
                    note=f"the product's search is by words only: a question worded differently "
                         f"from a document does not find it. To search by meaning: "
                         f"{SEARCH_REMEDY}")
+
+
+def _search_measure(p: Probes) -> Finding:
+    """Whether search still finds the right source, on the set that ships with it (#1302).
+
+    A deployment that chose words, configured no model, or runs an add-on's row is not judged —
+    `product_search` above already says which. One that was told it searches by meaning and does
+    not, or finds fewer than the floor, is a FAIL."""
+    assert p.search_measure is not None
+    why, measured = p.search_measure()
+    if why in ("turned-off", "not-configured", "add-on"):
+        said = {"turned-off": "search by meaning is turned off on purpose",
+                "not-configured": "no embedding model is configured",
+                "add-on": "an add-on's embedding row is not run by a diagnostic"}[why]
+        return Finding("search_measure", True, f"search was not measured: {said}")
+    remedy = ("see the `product_search` line; a model that loads and a library of the `embed` "
+              "extra's pinned versions bring search by meaning back")
+    if measured is None:
+        return Finding("search_measure", False,
+                       f"search did NOT run by meaning, so it was not measured ({why})", remedy)
+    took = f"in {measured.seconds:.1f} s"
+    wrong = measured.failures()
+    if wrong:
+        return Finding("search_measure", False,
+                       f"{'; '.join(wrong)} ({measured.numbers()}, {took})",
+                       remedy if measured.degraded else
+                       "find what changed since the floor last passed — the model, the embedding "
+                       "library or the search itself (docs/reference/health.md)")
+    judged = "" if measured.floors else " — this model has no floor, so nothing is judged"
+    return Finding("search_measure", True,
+                   f"search finds {measured.numbers()}, {took}{judged}")
 
 
 def _product_reading(state: ReadingState) -> Finding:
@@ -3390,6 +3438,25 @@ def notifier_fallback_line(state=None) -> str:
     return line
 
 
+def _search_measure_probe() -> tuple[str, Measured | None]:
+    """The set measured with the configured model, the loading of it in the time it says."""
+    import dataclasses
+
+    from beeverforge.adapters.embed.registry import for_the_index
+    from beeverforge.observability.factory_health import _read_search_by_meaning
+    from beeverforge.product.index.measure import measure
+
+    why = _read_search_by_meaning()["reason"]
+    if why != "runs":
+        return why, None
+    started = time.monotonic()
+    embedder, refused = for_the_index()
+    if embedder is None:
+        return refused, None
+    measured = measure(embedder, refused)
+    return why, dataclasses.replace(measured, seconds=time.monotonic() - started)
+
+
 def _reading_probe() -> ReadingState:
     """This machine's answers, from the rows themselves (#337)."""
     import importlib.util
@@ -4392,6 +4459,7 @@ def probes_for(project) -> Probes:
         operator_guidelines=lambda: _operator_guidelines_tier(),
         gate_overlay=lambda: _gate_overlay_state(),
         product_reading=_reading_probe if getattr(project, "product", None) else None,
+        search_measure=_search_measure_probe if getattr(project, "product", None) else None,
         product_conversation=(lambda: _conversation_probe(project)
                               if _a_product(project) else None),
         tech_lead_session=lambda: _tech_lead_session_probe(project),
@@ -4411,7 +4479,22 @@ def probes_for(project) -> Probes:
         held_claims=lambda: _held_claims_probe(project),
         repo_path=lambda: repo_path_line(project),
         forwarding=_forwarding_probe,
+        sealing=_sealing_probe,
     )
+
+
+def _sealing_probe() -> tuple[bool, str, str, str]:
+    """A key the factory made itself passes with a WARN in its line: the report has two marks."""
+    from beeverforge.memory import sealed
+
+    level, sentence = sealed.said()
+    if level >= logging.ERROR:
+        return False, sentence, (f"make the configured source answer, or name the one that "
+                                 f"wrapped the keys ({sealed.VAULT_ENV}, or "
+                                 f"{sealed.SECRET_NAME} in the credential store)"), ""
+    if level >= logging.WARNING:
+        return True, f"WARN — {sentence}", "", sentence
+    return True, sentence, "", ""
 
 
 def _forwarding_probe() -> tuple[bool, str, str]:

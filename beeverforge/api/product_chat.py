@@ -924,13 +924,24 @@ async def serve(ws, *, actor, watch, close_code) -> None:
                                        "room": key == project.name,
                                        "session": session_of(key), "audience": who}))
         await fan.subscribe(sub)
-        # THE CATCH-UP IS THE TRANSCRIPT, read once the subscription is live
-        turns, earlier = await asyncio.to_thread(_history, project, key, actor.id)
-        sub.echoes = [_echo_key(t["role"], t["id"] if t["role"] != "agent" else t["in_reply_to"],
-                                t["text"]) for t in turns[-ECHO_TURNS:]]
-        sub.echo_until = time.monotonic() + ECHO_SECONDS
-        # …AND WHAT WAITS FOR THEIR ANSWER, from the store — the page replaces its own with it
-        sub.staged = await asyncio.to_thread(staged_for, project, key, actor.id)
+        try:
+            # THE CATCH-UP IS THE TRANSCRIPT, read once the subscription is live
+            turns, earlier = await asyncio.to_thread(_history, project, key, actor.id)
+            sub.echoes = [_echo_key(t["role"],
+                                    t["id"] if t["role"] != "agent" else t["in_reply_to"],
+                                    t["text"]) for t in turns[-ECHO_TURNS:]]
+            sub.echo_until = time.monotonic() + ECHO_SECONDS
+            # …AND WHAT WAITS FOR THEIR ANSWER, from the store — the page replaces its own with it
+            sub.staged = await asyncio.to_thread(staged_for, project, key, actor.id)
+        except Exception:
+            # A CATCH-UP THAT COULD NOT BE READ IS A SUBSCRIPTION THAT IS NOT THERE. Left live, it
+            # held every frame that came after for a release that never happened: the person wrote,
+            # was told it was received, and saw no answer until the page was opened again. The
+            # page is refused by the caller's own sentence and subscribes again.
+            fan.unsubscribe(sub)
+            if state["sub"] is sub:
+                state["sub"] = None
+            raise
         # `earlier`: the cursor of the page before this one, `""` when this is the whole of it
         fan.release(sub, {"kind": "history", "turns": turns, "staged": sub.staged,
                           "earlier": earlier})

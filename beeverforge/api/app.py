@@ -112,8 +112,11 @@ async def _the_panel_publishes(_app: FastAPI):
     """While this process serves, the floor, jobs, attention and decisions are published through
     the deployment's sink on the board's cadence (#641) — see `_publish_the_panel_models`."""
     global _panel_loop
+    from beeverforge.memory import sealed
     from beeverforge.observability import forward_sender
 
+    # where the key of the conversations comes from (ADR-0070), said at every start
+    await asyncio.to_thread(sealed.say_at_start, logging.getLogger("beeverforge.panel"))
     _panel_loop = asyncio.get_running_loop()
     task = asyncio.create_task(_publish_the_panel_models())
     # TOLD WHILE THIS PROCESS SERVES, not when the module is imported: a process that only imports

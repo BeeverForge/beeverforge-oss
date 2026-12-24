@@ -623,6 +623,8 @@ def _now() -> str:
 #: missing tool is only named in the output.
 _NOT_FOUND_MARKERS = ("command not found", "not found", "no such file or directory",
                       "is not recognized as an internal or external command")
+#: What `cmd.exe` says of one, which puts no colon before it and says it of nothing else.
+_NOT_RECOGNISED = "is not recognized as an internal or external command"
 
 
 def _cannot_run(rc: int, out: str) -> bool:
@@ -633,8 +635,15 @@ def _cannot_run(rc: int, out: str) -> bool:
     hold up pickup."""
     if rc == 127:
         return True
-    text = (out or "").lower()
-    return rc != 0 and any(m in text for m in _NOT_FOUND_MARKERS)
+    if rc == 0:
+        return False
+    # THE SHELL'S OWN SENTENCE ABOUT A COMMAND, NOT ITS WORDS ANYWHERE (#1581). The words were read
+    # wherever they stood, and a tool that ran says them too: a test runner printed "environment
+    # variable was not found, falling back to…" beside one failed test of 46, and the proof said
+    # the runner was not in the box, kept no red test by name and sent the person to install what
+    # had just run. What a shell says of a command it has not got has a form (the name, a colon,
+    # the complaint), and `_missing_binary` reads it.
+    return bool(_missing_binary(out)) or _NOT_RECOGNISED in (out or "").lower()
 
 
 def _missing_binary(out: str) -> str:
@@ -674,6 +683,13 @@ def _missing_binary(out: str) -> str:
     return ""
 
 
+def _head_of(cmd: str) -> str:
+    """The program a gate starts, past the variables it sets for it."""
+    value = r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|[^\s'"])*"""
+    bare = re.sub(rf"^(?:export [^\n]*\n|[A-Za-z_]\w*={value}\s+)+", "", cmd)
+    return (bare.split() or ["?"])[0]
+
+
 def _missing_tool_remedy(cmd: str, image: str, out: str = "", *, honours_image: bool) -> str:
     """The stack-agnostic sentence for a command whose binary the box does not carry.
 
@@ -703,7 +719,7 @@ def _missing_tool_remedy(cmd: str, image: str, out: str = "", *, honours_image: 
     NO DEFAULT ON `honours_image`, deliberately: every caller is inside `prove`, which is holding
     the probe set that knows the answer, and a default here would be a hedge that can only ever be
     wrong for one of the two boxes."""
-    head = (cmd.split() or ["?"])[0]
+    head = _head_of(cmd)
     binary = _missing_binary(out) or head
     through = f" — `{head}` ran and could not find it" if binary != head else ""
     setup_line = (f", or install it in `setup:` if your build fetches it (a wrapper like `{head}` "
@@ -1667,7 +1683,7 @@ def prove(project: str, image: str, p: Probes, *,
             # #690: SAID AS WHAT IT IS. A gate whose command is not in the box did not fail, it did
             # not run — the scanner's own verdict was never read, so "FAIL … exited 127" blamed the
             # wrong party. The name is the one the shell said, as the remedy below reads it.
-            missing = _missing_binary(out) or (cmd.split() or ["?"])[0]
+            missing = _missing_binary(out) or _head_of(cmd)
             line = (f"{name}: could not run: {missing} is not in the box; install it in the box "
                     f"or remove the gate\n{_tail(out)}")
         if timed_out(rc, out):

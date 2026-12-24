@@ -11,13 +11,17 @@ The board is the real GitHub one; what it would ask `gh` is answered here.
 from __future__ import annotations
 
 import logging
+from types import SimpleNamespace
 
 import pytest
 
+from beeverforge.adapters.tracker.github import GitHubIssuesTracker
 from beeverforge.adapters.tracker.github_project import GitHubProjectBoard
 from beeverforge.contracts.project import Project, ProviderRef
 from beeverforge.runtime import authorised, card_state
 from beeverforge.runtime.temporal import activities as act
+
+pytestmark = pytest.mark.the_door      # the card's second read is the real one
 
 _BOT = "bot-token"
 _CAUSE = "To get started with GitHub CLI, please run: gh auth login"
@@ -36,6 +40,8 @@ def worker(tmp_path, monkeypatch):
             raise RuntimeError(f"gh api graphql -f query={query} failed: {_CAUSE}\n")
         return answer
 
+    monkeypatch.setattr(GitHubIssuesTracker, "get_ticket",
+                        lambda self, ref: read(self, SimpleNamespace(state="open")))
     monkeypatch.setattr(GitHubProjectBoard, "items_in_status",
                         lambda self, status: read(self, ["2"]))
     monkeypatch.setattr(GitHubProjectBoard, "columns", lambda self: read(self, {"2": "TO-DO"}))
@@ -55,6 +61,18 @@ def test_where_a_card_sits_and_what_a_column_is_called_hold_it_too(worker):
     column, _stage = card_state._where(worker, "2", None)  # noqa: SLF001
     assert column == "TO-DO"
     assert act._pickup_column(worker) == "TO-DO"  # noqa: SLF001
+
+
+def test_a_card_the_tracker_does_not_answer_for_is_not_started(worker, monkeypatch, caplog):
+    def down(self, ref):
+        raise RuntimeError("the tracker is not answering")
+
+    monkeypatch.setattr(GitHubIssuesTracker, "get_ticket", down)
+    with caplog.at_level(logging.WARNING, logger="beeverforge.runtime.authorised"):
+        assert authorised.still_queued(worker, "2") \
+            == "the card could not be read again before it started"
+    assert "the tracker is not answering" in caplog.text
+    assert "could not be read" in authorised.not_open(worker, "2")
 
 
 def test_a_read_that_failed_names_its_cause_and_not_the_query_it_opened_with(

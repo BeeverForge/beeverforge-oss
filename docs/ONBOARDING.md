@@ -472,7 +472,10 @@ Per repository it opens **one pull request** carrying the manifest AND the modul
 the proof's verdict in the body — "your proposed test command ran green in the box", or
 exactly what failed — plus the questions only your team can answer. It also creates-or-uses
 the context repository and proposes the backfill (§4's work) in the same run. A repository
-that already declares its manifest is proven as-is, and only what is missing is proposed.
+that already declares its manifest is proven as-is, and only what is missing is proposed. A
+manifest it already has is never rewritten: when it declares no gate the platform's floor requires,
+the onboarding says which, and you declare it, or remove the file and onboard again to have one
+proposed.
 
 **Running it again is safe, and sometimes it is exactly what you want.** An open proposal is
 FOUND, never duplicated — no second pull request, no second branch — and the box is re-proven
@@ -512,6 +515,14 @@ is never cloned. Each template that was not read is a question in the pull reque
 Steps and templates under `${{ if … }}` or `${{ each … }}` are not read, and the pull request says
 so: what they run depends on a value only the pipeline has. The steps a pipeline hands to a template
 are read where the pipeline writes them.
+
+**A command is proposed as the pipeline runs it, or not at all.** Where a script sets a variable on
+the lines above a command, onboarding follows those lines when they only put plain words in
+variables, under `if` tests between literal values, and writes the values into the command. Anything
+else there (a command substitution, a loop, a test on a run-time value) makes the field a question
+that names the file and the line. The literal values of the step's `env:` are written before the
+command; a value the forge fills in at run time, or one whose name says it is a secret, is not, and
+the note on the field says which.
 
 **A pipeline you switched off is not proposed as a gate.** On disk a retired workflow is
 byte-identical to a living one, so reading files alone cannot tell them apart — but `onboard` has

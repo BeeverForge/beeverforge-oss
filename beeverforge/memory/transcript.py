@@ -50,12 +50,14 @@ unmarked row is left to read, and reading the members' partitions can go.
 
 from __future__ import annotations
 
+import json
 import logging
 import sys
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
+from beeverforge.memory import sealed
 from beeverforge.observability.metrics import ForgettingSink
 
 log = logging.getLogger("beeverforge.memory")
@@ -63,6 +65,69 @@ log = logging.getLogger("beeverforge.memory")
 #: The telemetry `kind` these rows carry. Must be in `MetricKind` — an unlisted kind writes rows
 #: that nothing queries, which already cost the product sweep its memory once.
 TRANSCRIPT_KIND = "message"
+
+#: What of a row is the words themselves, and rests sealed (ADR-0070): the text, and what repeats
+#: or names it. Who said it, when and in which conversation stay readable.
+SEALED_FIELDS = ("text", "see_all", "attachments", "filed", "performed", "folds")
+
+
+def _place(name: str) -> str:
+    return "message" if name == "text" else f"message.{name}"
+
+
+def _sealed_extra(extra: dict, scope: str, thread: str) -> dict:
+    """`extra` as it is stored: every field of `SEALED_FIELDS` as `sealed.seal` gives it. With
+    sealing off a field that is not a text stays as it is."""
+    out = dict(extra)
+    for name in SEALED_FIELDS:
+        value = out.get(name)
+        if not value:
+            continue
+        if name != "text" and sealed.sealing_on():
+            value = json.dumps(value, ensure_ascii=False)
+        if isinstance(value, str):
+            out[name] = sealed.seal(scope, thread, value, place=_place(name))
+    return out
+
+
+def sealed_row(row: dict, scope: str) -> dict:
+    """A readable row as the store keeps it, for whoever writes rows back (an import)."""
+    extra = row.get("extra") or {}
+    return {**row, "extra": _sealed_extra(extra, str(extra.get(PRODUCT_MARK) or scope),
+                                          str(row.get("ticket", "")))}
+
+
+def opened(found: list[dict], scope: str) -> list[dict]:
+    """Rows as they are read. A line whose key is gone is a line that is no longer there.
+
+    RAISES `sealed.NoInstallationKey`: a key that cannot be had is not a conversation that is
+    empty."""
+    openers: dict[tuple[str, str], sealed.Opener] = {}
+    out: list[dict] = []
+    gone = 0
+    for row in found:
+        extra = row.get("extra") or {}
+        marked = [n for n in SEALED_FIELDS if sealed.is_marked(extra.get(n))]
+        if not marked:
+            out.append(row)
+            continue
+        whose = (str(extra.get(PRODUCT_MARK) or scope), str(row.get("ticket", "")))
+        opener = openers.get(whose) or openers.setdefault(whose, sealed.Opener(*whose))
+        plain = dict(extra)
+        try:
+            for name in marked:
+                value = opener.text(extra[name], place=_place(name))
+                # a field that is not a text was made one only to be sealed
+                plain[name] = value if name == "text" or not sealed.is_sealed(extra[name]) \
+                    else json.loads(value)
+        except sealed.Unopenable:
+            gone += 1
+            continue
+        out.append({**row, "extra": plain})
+    if gone:
+        log.warning("BEEVERFORGE_SEALED_LINES_UNREADABLE product=%s lines=%d - their key is gone "
+                    "or they were moved; they are read as no lines", scope, gone)
+    return out
 
 #: How many characters of prior conversation to render. A budget in CHARACTERS, not messages,
 #: because one message can be five characters or five thousand — counting messages budgets nothing.
@@ -577,7 +642,7 @@ def record(project, *, thread: str, role: str, text: str, actor: str = "",
             kind=TRANSCRIPT_KIND,
             role=role,
             expires_at=_expiry(said),
-            extra=extra,
+            extra=_sealed_extra(extra, where.key, thread),
         ))
         return ts
     except Exception as exc:  # noqa: BLE001 — never fail a reply because the log did
@@ -644,10 +709,10 @@ def newest_rows(project, thread: str, *, limit: int) -> list[dict]:
     if not isinstance(sink, TicketReadingSink):
         found = _rows_of_conversation(project, thread)
     else:
-        found = [row for name in _partitions_of(where)
-                 for row in sink.records_of_ticket(name, TRANSCRIPT_KIND, thread, before="",
-                                                   limit=limit)
-                 if _of_this_product(where, name, row)]
+        found = opened([row for name in _partitions_of(where)
+                        for row in sink.records_of_ticket(name, TRANSCRIPT_KIND, thread,
+                                                          before="", limit=limit)
+                        if _of_this_product(where, name, row)], where.key)
     found.sort(key=lambda r: (str(r.get("ts", "")), str(r.get("sk", ""))))
     return found[-limit:]
 
@@ -742,6 +807,13 @@ def rows(project, *, limit: int = SCAN_ROWS) -> tuple[list[dict], bool]:
     which is where the old code wrote it. A name that happens to equal a product key therefore
     cannot mix two clients' words in either direction (see the module's docstring). A partition
     named outright is read as it was always read — every row under it."""
+    where = _where(project)
+    found, full = _stored_rows(where, limit=limit)
+    return opened(found, where.key), full
+
+
+def _stored_rows(project, *, limit: int = SCAN_ROWS) -> tuple[list[dict], bool]:
+    """`rows` as the store keeps them, sealed text and all."""
     from beeverforge.observability.query import records_of_kind
 
     where = _where(project)
@@ -799,6 +871,14 @@ def scan(project, *, since: str = "", page: int = PAGE_ROWS) -> Iterator[list[di
     outgrows any number written here. A store that can page by a cursor (`KindScanningSink`, the
     sqlite one) is read a page at a time and so is complete at any size; one that cannot is read
     by widening `rows` until it comes back short, which is complete and costs its size."""
+    where = _where(project)
+    for chunk in _stored_pages(where, since=since, page=page):
+        if got := opened(chunk, where.key):
+            yield got
+
+
+def _stored_pages(project, *, since: str, page: int) -> Iterator[list[dict]]:
+    """`scan` as the store keeps it."""
     from beeverforge.observability.metrics import KindScanningSink
     from beeverforge.observability.registry import deployment_metrics_sink
 
@@ -808,7 +888,7 @@ def scan(project, *, since: str = "", page: int = PAGE_ROWS) -> Iterator[list[di
     if not isinstance(sink, KindScanningSink):
         limit = max(page, 4 * SCAN_ROWS)
         while True:
-            every, full = rows(project, limit=limit)
+            every, full = _stored_rows(where, limit=limit)
             if not full:
                 break
             limit *= 4
@@ -979,6 +1059,15 @@ def _rows_of_conversation(project, ticket: str, *, kind: str = TRANSCRIPT_KIND,
     """Every row of `kind` under one ticket of the product's memory, oldest first, by the same rule
     as every read of it (`rows`): a row marked with this product's key is its own, wherever it
     sits; an unmarked one only under a member's name."""
+    where = _where(project)
+    return opened(_stored_conversation(where, ticket, kind=kind, ceiling=ceiling,
+                                       complete=complete), where.key)
+
+
+def _stored_conversation(project, ticket: str, *, kind: str = TRANSCRIPT_KIND,
+                         ceiling: int | None = None, complete: bool = False) -> list[dict]:
+    """`_rows_of_conversation` as the store keeps it: what deletes or copies needs no key to
+    find its rows."""
     # `complete`: a reader that must not leave a row behind (`page`, `erase`, `move`) has no ceiling
     ceiling = (sys.maxsize if complete else WHOLE_CEILING) if ceiling is None else ceiling
     from beeverforge.observability.metrics import TicketReadingSink
@@ -990,13 +1079,14 @@ def _rows_of_conversation(project, ticket: str, *, kind: str = TRANSCRIPT_KIND,
         if kind == TRANSCRIPT_KIND and complete:
             log.info("[%s] the store cannot read %s by its key; walking every row of the "
                      "transcript", where.key, ticket)
-            return sorted((r for chunk in scan(project) for r in chunk
+            return sorted((r for chunk in _stored_pages(where, since="", page=PAGE_ROWS)
+                           for r in chunk
                            if str(r.get("ticket", "")) == ticket),
                           key=lambda r: str(r.get("sk", "") or r.get("ts", "")))
         log.info("[%s] the store cannot read %s by its key; walking the newest %d rows",
                  where.key, ticket, SCAN_ROWS)
         if kind == TRANSCRIPT_KIND:
-            every, _full = rows(project, limit=SCAN_ROWS)
+            every, _full = _stored_rows(where, limit=SCAN_ROWS)
         else:
             from beeverforge.observability.query import records_of_kind
 
@@ -1115,13 +1205,13 @@ def page(project, *, thread: str, before: str = "",
                 if not where.marked or mark == where.key or (not mark and name in where.members):
                     found.append(row)
     else:
-        found = [r for r in _rows_of_conversation(project, thread, complete=True)
+        found = [r for r in _stored_conversation(project, thread, complete=True)
                  if not before or str(r.get("sk", "")) < before]
     found.sort(key=lambda r: str(r.get("sk", "") or r.get("ts", "")))
     more = len(found) > limit
     found = found[-limit:] if limit > 0 else []
     cursor = str(found[0].get("sk", "") or found[0].get("ts", "")) if more and found else ""
-    return [_turn(r) for r in found if not unsaid(r)], cursor
+    return [_turn(r) for r in opened(found, where.key) if not unsaid(r)], cursor
 
 
 #: The mark an erased line carries when a store cannot delete a conversation's rows outright, and
@@ -1162,7 +1252,7 @@ def erase(project, *, thread: str) -> tuple[int, bool]:
                 erased += sink.delete_ticket(name, TRANSCRIPT_KIND, thread, mark=where.key,
                                              unmarked=name in where.members)
     else:
-        for row in _rows_of_conversation(project, thread, complete=True):
+        for row in _stored_conversation(project, thread, complete=True):
             extra = row.get("extra") or {}
             if not str(extra.get("text", "")).strip():
                 continue
@@ -1204,7 +1294,10 @@ def move(project, *, source: str, target: str) -> int:
         sink.record(MetricRecord(
             project=str(row.get("project") or row.get("pk") or where.key), ticket=target,
             ts=str(row.get("ts", "")), kind=TRANSCRIPT_KIND, role=str(row.get("role", "")),
-            expires_at=row.get("expires_at"), extra=dict(extra)))
+            expires_at=row.get("expires_at"),
+            # sealed again, with the key of the conversation they are now in
+            extra=_sealed_extra(dict(extra), str(extra.get(PRODUCT_MARK) or where.key),
+                                target)))
         copied += 1
     return copied
 
@@ -1220,7 +1313,7 @@ def took_part(project, *, conversation: str) -> bool:
     if not conversation:
         return False
     try:
-        found, _full = rows(project, limit=SCAN_ROWS)
+        found, _full = _stored_rows(project, limit=SCAN_ROWS)
     except Exception as exc:  # noqa: BLE001 — the door must answer; the reply is only kept
         log.warning("[%s] could not read whether the role spoke in %s (%s) — a reply there "
                     "without a mention is kept, not turned", getattr(project, "name", project),

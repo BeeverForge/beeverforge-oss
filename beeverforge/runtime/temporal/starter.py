@@ -133,6 +133,11 @@ async def main() -> None:
                 "" if never else " Pass --force to start it as it is."))
         ready.force(project, args.issue, by="the command line", digest=endings.digest(
             _tracker_for(project).get_ticket(args.issue)))
+    # …AND STILL OPEN, asked after the check, which takes its time
+    from beeverforge.runtime import authorised
+
+    if why := authorised.not_open(project, args.issue):
+        raise logs.exiting(log, "starter: " + why)
 
     # THE PREFIX OF THE JOB'S BRANCH (#742), refused in a sentence and never in a traceback
     from beeverforge.namespace import BadJobBranchPrefix

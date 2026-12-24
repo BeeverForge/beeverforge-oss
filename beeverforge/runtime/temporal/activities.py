@@ -4774,8 +4774,35 @@ async def gather_context(inp: GatherInput) -> GatherVerdict:
     from beeverforge.observability import audit
 
     with audit.correlation_scope(getattr(inp, "correlation_id", "")):
-        return await _heartbeat_while(lambda: _do_gather(inp),
+        return await _heartbeat_while(lambda: _gathered_for_an_open_card(inp),
                                       f"gather {inp.project}#{inp.issue}")
+
+
+def _gathered_for_an_open_card(inp: GatherInput) -> GatherVerdict:
+    """`_do_gather`, and the card read once more after it: a gather can take many minutes, and a
+    card closed in them has no pass to run (#1574). A card that cannot be read goes on, as every
+    failure of the gather does; a gather that raised is asked the same before it is raised."""
+    from beeverforge.runtime import ready
+
+    failed: Exception | None = None
+    try:
+        got = _do_gather(inp)
+    except Exception as exc:  # noqa: BLE001 — raised again below, unless the card was closed
+        failed, got = exc, GatherVerdict()
+    if got.verdict != "proceed":
+        return got
+    try:
+        project = ProjectRegistry().get(inp.project)
+        closed = ready.closed_before_its_pass(project, _tracker_for(project).get_ticket(inp.issue))
+    except Exception as exc:  # noqa: BLE001 — the gather informs; it never blocks a job
+        activity.logger.warning("BEEVERFORGE_CARD_UNREAD_AFTER_THE_GATHER %s#%s (%s): the job goes "
+                                "on", inp.project, inp.issue, str(exc)[:160])
+        closed = ""
+    if closed:
+        return got.model_copy(update={"verdict": "closed", "note": closed})
+    if failed is not None:
+        raise failed
+    return got
 
 
 def _answer_into_bundle(project, *, repo: str, paths: list[str], question: str, answer: str,
