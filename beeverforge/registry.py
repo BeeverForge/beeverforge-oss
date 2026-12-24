@@ -378,7 +378,9 @@ _PeopleChange = Callable[[list[str], list[str]], tuple[list[str], list[str]]]
 def _leave_unsaid_what_the_entry_did_not_say(raw: dict, dumped: dict) -> None:
     """`product.knowledge.names_person` is written back only where the entry said it (#916): the
     contract's default is `false`, and a write that added it to every bound product would turn an
-    off-by-default choice into one the file seems to have made."""
+    off-by-default choice into one the file seems to have made. `roles` is written only when a
+    project grants one: an empty map is the default, and every project would gain a line it never
+    set."""
     product, said = dumped.get("product"), raw.get("product")
     knowledge = product.get("knowledge") if isinstance(product, dict) else None
     before = said.get("knowledge") if isinstance(said, dict) else None
@@ -389,6 +391,8 @@ def _leave_unsaid_what_the_entry_did_not_say(raw: dict, dumped: dict) -> None:
     # nobody switched keeps its entry as it was, and a release before the key reads it as it did
     if isinstance(product, dict) and product.get("conversation") == "classic":
         product.pop("conversation")
+    if not dumped.get("roles"):
+        dumped.pop("roles", None)
 
 
 #: The registry file's last parse, by path: `(inode, modified-ns, size)` and what it said. One entry

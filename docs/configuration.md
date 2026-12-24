@@ -137,7 +137,21 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     `BEEVERFORGE_IDENTITY_ANONYMOUS` log line says so), so a deployment can migrate without an outage —
     and **either variable alone closes the panel**. With *neither* set the panel is open, which is
     the local-development posture and must not be the production one.
-  - **`BEEVERFORGE_PRODUCT_TOKENS` / `BEEVERFORGE_PRODUCT_TOKEN` — a credential that is NOT an operator's.**
+  - **Areas and roles (ADR-0057).** `floor` and `product` are the two areas; a credential holds
+    one of six roles: `viewer`, `requester`, `product-owner`, `operator`, `approver` or `admin`.
+    Every action declares its least role, `/api/actions` and `beeverforge actions` list it, and
+    `/api/whoami` lists the asking credential's roles. `factory` is now `floor`
+    (`policy.authz.FACTORY` logs `BEEVERFORGE_AUTHZ_SCOPE_RENAMED` for one release).
+    **Upgrade mapping (D6):** panel tokens and group-less invitations become `admin`; product
+    tokens `requester`; board tokens and `people invite --board` `operator`; project `admins`
+    `operator`; `product.admins` `product-owner`; `BEEVERFORGE_PROD_APPROVERS` and store logins
+    `approver`; OIDC `product` maps to `requester`, `floor` to `operator`, a role name to that
+    role, and an uncovered subject to `admin`. A panel credential keeps its product-area reads and
+    gains no product-owner write; the CLI is the break-glass path. Role names also work in
+    `BEEVERFORGE_OIDC_GROUPS` (`eng-leads=operator,release-board=approver`). A project's
+    registry entry may also carry `roles: {operator: [...], product-owner: [...], approver: [...]}`,
+    read beside its `admins` and `product.admins` aliases.
+  - **`BEEVERFORGE_PRODUCT_TOKENS` / `BEEVERFORGE_PRODUCT_TOKEN` — a credential that is NOT an operator's** (the `requester` role).
     Same two shapes as above, for somebody who writes requirements and does not run the floor —
     a business analyst, typically. A caller presenting one may use the five product actions
     (`product_status`, `product_say`, `product_propose`, `product_accept`, `product_drop`) and is
@@ -163,8 +177,10 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     what the product owner could already do to a card the role filed — close it, correct it — is
     still theirs.
   - **`BEEVERFORGE_BOARD_TOKENS` / `BEEVERFORGE_BOARD_TOKEN` — a credential for the floor and
-    nothing of the product owner's** (#562). Same two shapes, for whoever runs the board and is not
-    the product owner: the
+    nothing of the product owner's** (#562), the `operator` role, **deprecated for one minor
+    release** (still accepted as `operator`, logging `BEEVERFORGE_BOARD_TOKEN_DEPRECATED`; grant
+    `operator` through `admins`, an OIDC group or `--board`). Same two shapes, for whoever runs the
+    board and is not the product owner: the
     holder reaches the floor — the board, the jobs, the actions — and is refused the product
     owner's area **by name**: its page, its chat, its documents and attachments, the `product_*`
     rows. The panel token stays what it was, the administrator's, and reaches both.
@@ -190,8 +206,8 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     were opened with again every few seconds, whatever the identity provider, and close with a
     typed `ended` event once it is revoked, expired or no longer allowed their path.
     `--product` scopes them to the product surface, exactly as a
-    `BEEVERFORGE_PRODUCT_TOKENS` row would, and `--board` to the board, as an
-    `BEEVERFORGE_BOARD_TOKENS` row would (an invitation with neither is the administrator's); `beeverforge people list` shows who is registered and
+    `BEEVERFORGE_PRODUCT_TOKENS` row would, and `--board` (deprecated for one minor release) to
+    the board, as an `BEEVERFORGE_BOARD_TOKENS` row would (an invitation with neither is the administrator's); `beeverforge people list` shows who is registered and
     which links are still open (a link lasts 7 days, a session 30). `beeverforge people revoke
     <id>` (the `people_revoke` action) takes a person off again — their registration, every
     session they hold and any link still open for them — and refuses the last person registered
@@ -227,8 +243,10 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     (assign the application to the people or groups who may enter: *user assignment required*
     on Entra, app assignment on Okta, an *Internal* app on Google); the platform decides what
     they may reach. `BEEVERFORGE_OIDC_GROUPS` maps a provider group to the platform's word for
-    it — `product` scopes its members to the product surface, as `BEEVERFORGE_PRODUCT_TOKENS`
-    does, and `floor` to the board, as `BEEVERFORGE_BOARD_TOKENS` does — and a group not named passes through unchanged, so a project's `admins` may name it
+    it — `product` grants its members the `requester` role, as `BEEVERFORGE_PRODUCT_TOKENS`
+    does, `floor` the `operator` role, as `BEEVERFORGE_BOARD_TOKENS` does, and a role name
+    (`viewer`, `requester`, `product-owner`, `operator`, `approver`, `admin`) that role — and a
+    group not named passes through unchanged, so a project's `admins` may name it
     directly — **which means a group name the provider emits can match an allowlist entry on its
     own**: the map is not the only thing that decides, so read `admins` and `product.admins` as
     lists of *ids or group names* and pick names your directory does not already use by accident.

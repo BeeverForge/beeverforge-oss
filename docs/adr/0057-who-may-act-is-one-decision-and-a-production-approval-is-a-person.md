@@ -1,7 +1,7 @@
 # ADR 0057 — Who may act is one decision the core's policy makes, and a production approval is a person, not a password
 
-- **Status:** Proposed (design only — no code changes with this ADR; a maintainer accepts it in review)
-- **Note (2026-11-06, #1):** D1 has since been implemented as `policy/authz.py::may`; the rest is not built yet.
+- **Status:** Accepted
+- **Note (2026-11-06, #1):** D1 has since been implemented as `policy/authz.py::may`; the action layer and the role vocabulary are built on it.
 - **Note (2026-12-19, #204):** of D3, `people invite --by` is gone: the option is refused and the CLI
   vouches as its shell login.
 - **Date:** 2026-10-13

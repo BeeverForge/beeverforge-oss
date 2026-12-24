@@ -54,6 +54,11 @@ class Subject:
     #: Group or role names the provider asserts. Empty for providers that carry no groups; policy
     #: must work without them, because the first provider has none and the buyer's has dozens.
     groups: tuple[str, ...] = field(default_factory=tuple)
+    #: The roles this credential's own row grants (ADR-0057 D3/D6): `admin` for a panel token,
+    #: `operator` for a board token, `requester` for a product token, and whatever an invitation
+    #: or an identity provider's group map resolves to. Not compared, so the shared panel token
+    #: still equals `UNKNOWN` and the credential's grants are read by the policy.
+    roles: tuple[str, ...] = field(default=(), compare=False)
 
     @property
     def known(self) -> bool:
