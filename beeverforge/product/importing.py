@@ -737,7 +737,7 @@ def renumber(text: str, renumbered: dict[int, int]) -> str:
 
 
 def plan(brought: Brought, *, root: Path, requirements_dir: str, first: int, ident: str,
-         origin: str, existing_terms=None) -> Plan:
+         origin: str, existing_terms=None, product: str = "") -> Plan:
     """Decide what importing `brought` into the product checked out at `root` does.
 
     `first` is the first free number (`authoring.first_free` over this checkout and the unlanded
@@ -746,7 +746,8 @@ def plan(brought: Brought, *, root: Path, requirements_dir: str, first: int, ide
     from beeverforge.product.domain import load_domain
 
     folder = requirements_dir.strip("/") or "requirements"
-    target = load_corpus(root / folder) if (root / folder).is_dir() else None
+    target = (load_corpus(root / folder, product=product)
+              if (root / folder).is_dir() else None)
     targets = list(target.requirements) if target is not None else []
     manifest = brought.manifest
     # THE MANIFEST'S OWN ORIGIN WINS (`#262`): where the handoff says it came from is the folder's
@@ -1055,7 +1056,7 @@ class Landed:
 
 
 def land(the_plan: Plan, brought: Brought, *, root: Path, requirements_dir: str, by: str,
-         at: str, language: str | None = None) -> Landed:
+         at: str, language: str | None = None, product: str = "") -> Landed:
     """Write `the_plan` into the checkout at `root` — every file it lands, the old side of every
     revision, the rows that join, and the record. Writes nothing it did not plan; a requirement it
     must mark replaced and cannot fails the whole of it (half a supersession is the two-live-
@@ -1071,7 +1072,7 @@ def land(the_plan: Plan, brought: Brought, *, root: Path, requirements_dir: str,
 
     folder = requirements_dir.strip("/") or "requirements"
     done = Landed()
-    before = load_corpus(root / folder)
+    before = load_corpus(root / folder, product=product)
     origin = the_plan.origin
     by_source = {r.number: r for r in brought.requirements}
     minted = {r.number for r in the_plan.requirements if r.kind in (NEW, REVISION, HISTORY)}
@@ -1119,7 +1120,7 @@ def land(the_plan: Plan, brought: Brought, *, root: Path, requirements_dir: str,
             if placed.kind in (NEW, BESIDE):
                 _write(root, placed.path, brought.documents[placed.name])
                 done.paths.append(placed.path)
-        done.broken = _broken(before, load_corpus(root / folder), folder)
+        done.broken = _broken(before, load_corpus(root / folder, product=product), folder)
         if done.broken:
             log.error("BEEVERFORGE_PRODUCT_IMPORT_WOULD_BREAK import=%s broken=%s — nothing was "
                       "committed", the_plan.id, done.broken)
@@ -1588,6 +1589,7 @@ def land_import(*, docs_repo: str, clone_url: str, brought: Brought, forge,
         _tail,
         _w,
     )
+    from beeverforge.product.requirement_acceptance import product_of
     from beeverforge.product.voice import import_said
 
     token, floor = agreed.token, agreed.floor
@@ -1617,7 +1619,7 @@ def land_import(*, docs_repo: str, clone_url: str, brought: Brought, forge,
                                                id=ident))
         the_plan = plan(brought, root=tmp, requirements_dir=requirements_dir,
                         first=first_number(tmp, requirements_dir, branches, floor), ident=ident,
-                        origin=origin)
+                        origin=origin, product=product_of(docs_repo))
         if token and token != the_plan.token:
             return Imported(ok=False, refusal=NOT_WAITING, moved=True, plan=the_plan,
                             detail=_moved(the_plan, language=language))
@@ -1628,7 +1630,8 @@ def land_import(*, docs_repo: str, clone_url: str, brought: Brought, forge,
                             record=earlier_record(tmp, brought),
                             detail=import_said("nothing_new", language=language, origin=origin))
         done = land(the_plan, brought, root=tmp, requirements_dir=requirements_dir, by=by,
-                    at=now.isoformat(timespec="seconds"), language=language)
+                    at=now.isoformat(timespec="seconds"), language=language,
+                    product=product_of(docs_repo))
         if done.failed:
             return Imported(ok=False, refusal=NOT_REFUSED, plan=the_plan,
                             detail=_land_failed(done, language=language))
