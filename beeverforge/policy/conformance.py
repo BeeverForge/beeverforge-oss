@@ -122,6 +122,12 @@ _ROLE_REMEDY: dict[str, str] = {
 _GENERIC_REMEDY = 'Declare a `{role}:` gate under `validate:` in `.beeverforge/project.yaml`.'
 
 
+def missing_floor_roles(manifest: Manifest) -> list[str]:
+    """The validations the floor requires that nothing in `manifest` provides."""
+    available = _effective_validation(manifest)
+    return sorted(r for r in floor.REQUIRED_VALIDATION_ROLES if r not in available)
+
+
 def floor_reason(manifest: Manifest) -> str | None:
     """Why this project may not run a paid agent pass, or None.
 
@@ -138,8 +144,7 @@ def floor_reason(manifest: Manifest) -> str | None:
     point where the manifest is genuinely in hand — the runner has just been built — and it is
     still before any agent call, which is what the cost of the refusal is measured in.
     """
-    available = _effective_validation(manifest)
-    missing = sorted(r for r in floor.REQUIRED_VALIDATION_ROLES if r not in available)
+    missing = missing_floor_roles(manifest)
     if not missing:
         return None
     roles = ", ".join(f"`{m}`" for m in missing)

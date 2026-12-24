@@ -110,7 +110,7 @@ from beeverforge.contracts import Manifest
 # second list here would drift, and the first symptom of the drift would be a proposal that
 # reports a stack found inside a vendored dependency.
 from beeverforge.knowledge.generator import _walk_files
-from beeverforge.onboarding import dotnet_sdk, pipeline_templates
+from beeverforge.onboarding import dotnet_sdk, pipeline_templates, script_lines
 from beeverforge.policy.presets import available_stacks, load_preset
 from beeverforge.util import yaml_io
 
@@ -550,6 +550,9 @@ class _Cmd(BaseModel):
     #: happened to type first: a `package.json` listing `test:watch` above `test` proposed
     #: `npm run test:watch`. The script whose NAME is the role gets 0; a variant we chose gets 1.
     precedence: int = 0
+    #: What its script's own lines put into it, or the question for one they cannot be followed to.
+    said: str = ""
+    blocked: str = ""
 
     @property
     def job_key(self) -> tuple[str, str]:
@@ -579,10 +582,14 @@ def _cmds_from_script(
     out: list[_Cmd] = []
     if not isinstance(script, str):
         return out
-    for offset, raw in enumerate(script.splitlines() or [script]):
+    written = script.splitlines() or [script]
+    joined = script_lines.logical_lines(written)
+    for offset, raw in enumerate(written):
         line_no = _line_of(script, offset)
+        at = max(i for i, (first, _) in enumerate(joined) if first <= offset)
         for command in split_commands(raw):
             role = classify(command)
+            said, blocked = "", ""
             if not role and slug_for(named):
                 # THE WHOLE STEP IS THE VALUE, NOT A FRAGMENT OF IT. `split_commands` shreds a
                 # shell block so each piece can be classified, which is right for finding a role
@@ -594,6 +601,31 @@ def _cmds_from_script(
                 role, command = NAMED_CHECK, script.strip()
             if not role:
                 continue
+            if role != NAMED_CHECK:
+                line = joined[at][1]
+                cut = command.rstrip("\\ ")
+                # a command that goes on to the next line is read whole for what it reads
+                full = command if command == cut else next(
+                    (c for c in split_commands(line) if c.startswith(cut)), command)
+                new, put, problem = script_lines.whole(
+                    full, joined[:at], line[:max(line.find(cut), 0)])
+                if put:
+                    command = new
+                    said = (f"the script sets what this command reads on the lines above it, which "
+                            f"were followed as written: {', '.join(put)}")
+                elif problem:
+                    name, unread, why = problem
+                    if unread is not None:
+                        where = _line_of(script, joined[unread][0])
+                        shown = dict(joined)[joined[unread][0]].strip()
+                        if script_lines.SECRET_NAME.search(shown):
+                            shown = shown.split("=")[0] + "=…"
+                        why = f"line {where} is `{shown[:120]}`"
+                    blocked = (
+                        f"`{path}:{line_no}` runs `{full}`, which reads `{name}`, a variable its "
+                        f"own script sets above it, and those lines are not followed: {why}. Run "
+                        f"alone the line is not what the pipeline runs, so it is not proposed. "
+                        f"What command runs there, written whole?")
             excerpt = lines[line_no - 1].strip() if line_no and line_no <= len(lines) else command
             out.append(
                 _Cmd(
@@ -604,6 +636,8 @@ def _cmds_from_script(
                     job=job,
                     rank=rank,
                     source=source,
+                    said=said,
+                    blocked=blocked,
                 )
             )
     return out
@@ -2126,12 +2160,16 @@ def _command_proposal(
             None,
         )
     best = matches[0]
+    # THE PIPELINE'S OWN LINE CANNOT BE WRITTEN: another, weaker one in its place would read as the
+    # answer, so the field asks
+    if best.blocked:
+        return Proposal(field=field, value=None, confidence=UNKNOWN, note=best.blocked), best
     # De-duplicate identical commands, keeping the strongest occurrence, so a repository that runs
     # `npm test` in four workflows shows one candidate rather than four.
     candidates: list[Candidate] = []
     seen_values: set[str] = set()
     for cmd in matches:
-        if cmd.command in seen_values:
+        if cmd.command in seen_values or cmd.blocked:
             continue
         seen_values.add(cmd.command)
         candidates.append(_to_candidate(cmd))
@@ -2146,6 +2184,8 @@ def _command_proposal(
             "no CI file in this repository runs this — the command is the convention the stack "
             "implies, not a line anybody wrote"
         )
+    if best.said:
+        note = f"{note} {best.said}".strip()
     needs = _needs_a_stack_this_box_will_not_start(best.command, best.runs, candidates)
     if needs:
         note = (note + " " if note else "") + needs
@@ -2172,7 +2212,9 @@ def _setup_proposal(
     the *test* job needs, and stitching the two together produces a `setup:` that no machine has
     ever run in that combination.
     """
-    installs = sorted([c for c in commands if c.role == "setup"], key=lambda c: c.sort_key())
+    # one its script's lines cannot be followed to is asked about where it would have run
+    installs = sorted([c for c in commands if c.role == "setup" and not c.blocked],
+                      key=lambda c: c.sort_key())
     if test_cmd is not None:
         same_job = [c for c in commands if c.role == "setup" and c.job_key == test_cmd.job_key]
         if same_job:
@@ -2200,6 +2242,11 @@ def _setup_proposal(
             # required file is not where the box will run it is LEFT OUT and asked about instead
             # — the same rule the synthesis half already applies, now on the stronger tier too.
             runnable, deferred = [], []
+            unwritten = [c.blocked for c in ordered if c.blocked]
+            ordered = [c for c in ordered if not c.blocked]
+            if not ordered:
+                return Proposal(field="setup", value=None, confidence=UNKNOWN,
+                                note=" ".join(unwritten)), []
             for c in ordered:
                 needs, where = _runs_somewhere_else(c.command, tree) if tree else ("", "")
                 (deferred if needs else runnable).append((c, needs, where))
@@ -2218,9 +2265,9 @@ def _setup_proposal(
                 value=[c.command for c, _n, _w in runnable],
                 confidence=_tier(ordered[0]),
                 evidence=[c.evidence for c, _n, _w in runnable] or [ordered[0].evidence],
-                note=note,
+                note=" ".join([note, *dict.fromkeys(c.said for c, _n, _w in runnable if c.said)]),
                 candidates=[_to_candidate(c) for c in ordered],
-            ), asked
+            ), [*unwritten, *asked]
         # THE HONEST EMPTY. We read the source that runs the tests and it installs nothing: a real
         # answer with evidence behind it, not a shrug — `fx-dsk-ui`'s pipeline says so in a comment
         # of its own. `[]` is only reachable here, and only ever `observed`.

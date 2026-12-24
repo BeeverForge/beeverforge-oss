@@ -15,6 +15,7 @@ import json
 import logging
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Annotated
 
@@ -2633,7 +2634,8 @@ def conformance(name: str) -> None:
         raise typer.Exit(1)
 
 
-def _handover_lines(name: str, *, proposed: bool) -> list[str]:
+def _handover_lines(name: str, *, proposed: bool,
+                    lacking: Sequence[tuple[str, str]] = ()) -> list[str]:
     """THE HANDOVER, said as an instruction rather than as a closing pleasantry — when there is
     one. Everything the onboarding writes is a PROPOSAL; the factory does not merge its own
     declaration of what it will run against somebody's repository, so that step is deliberately
@@ -2644,7 +2646,16 @@ def _handover_lines(name: str, *, proposed: bool) -> list[str]:
     opens no pull request, and a context repository born empty takes its first commit on the base;
     "review and merge the pull request(s) above" under that run (the first live onboarding,
     2026-09-06) sent the operator looking for a step that did not exist, and read the questions
-    printed above it as the thing to do before the factory could work. Nothing waits on them."""
+    printed above it as the thing to do before the factory could work. Nothing waits on them.
+
+    `lacking` are the repositories whose own manifest misses what the floor requires, each with
+    what it misses: that is a step of the operator's though no pull request carries it."""
+    owed = [f"── YOUR STEP: {repo}'s manifest declares no {what} validation. Nothing was proposed, "
+            f"because a manifest a repository already has is its own: declare the gate under "
+            f"`validate:` in it, or remove the file and onboard again to have one proposed."
+            for repo, what in lacking]
+    if not proposed and owed:
+        return ["", *owed, f"   `beeverforge doctor {name}` says when a ticket can run."]
     if not proposed:
         return ["",
                 "── nothing to merge: every repository already declares its manifest, and the "
@@ -2657,7 +2668,7 @@ def _handover_lines(name: str, *, proposed: bool) -> list[str]:
             "platform will run against your code, so a person reads it before it is true.",
             f"   Then run `beeverforge doctor {name}` — until the merge it reports the "
             f"manifest as PROPOSED and names that pull request; after it, it is what says "
-            f"when a ticket can run."]
+            f"when a ticket can run.", *owed]
 
 
 class _OnboardOrItsStatus(typer.core.TyperCommand):
@@ -2810,7 +2821,9 @@ def onboard_cmd(
         from beeverforge.onboarding.spend import summed
 
         typer.echo(f"  in total: {summed(outcome.data['spend'])}")
-    for line in _handover_lines(name, proposed=bool(outcome.data.get("proposed"))):
+    lacking = [(o["repo"], o["lacks"]) for o in outcomes if o.get("lacks")]
+    for line in _handover_lines(name, proposed=bool(outcome.data.get("proposed")),
+                                lacking=lacking):
         typer.echo(line)
     if failed:
         raise typer.Exit(1)
