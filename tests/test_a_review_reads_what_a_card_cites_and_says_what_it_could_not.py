@@ -156,7 +156,7 @@ def test_a_reason_longer_than_the_gate_item_carries_is_cut():
     points = _criteria_points({"acceptance": [
         {"criterion": "A" * 400, "status": "unknown", "evidence": "why " * 400}]})
 
-    assert len(points[0]) < 450 and points[0].startswith("criterion 1 could not be judged: AAAA")
+    assert len(points[0]) < 520 and "was cut here" in points[0] and points[0].startswith("criterion 1 could not be judged: AAAA")
 
 
 def test_the_sentence_a_documents_only_delivery_holds_with_names_the_criterion_and_why():
