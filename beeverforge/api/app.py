@@ -2999,7 +2999,7 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
     backlog (`column_view`), so a screen never reads a stage out of a name.
     """
     from beeverforge.adapters.board import build_board
-    from beeverforge.adapters.board.base import Watchable, column_view
+    from beeverforge.adapters.board.base import Watchable, column_view, shown_columns
     from beeverforge.adapters.tracker.parse import requester_fields, requirement_field
     from beeverforge.adapters.tracker.registry import build_tracker
     from beeverforge.areas import area_fields
@@ -3017,7 +3017,7 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
 
     # THE PLACEMENT FIRST: a GitHub row learns the column names from the read that places the
     # cards, so asking for the names afterwards costs nothing (#591).
-    placed = board.columns()
+    placed = shown_columns(board)
     names = board.column_names()
     # THE OPEN CARD IS READ BESIDE THE LISTS, not after them (#948): its body and its thread are
     # two more requests to a hosted tracker, and nothing in either list depends on them

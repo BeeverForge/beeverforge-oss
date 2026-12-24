@@ -14013,22 +14013,27 @@ async def techlead_watch(project_name: str) -> str:
             if gate:
                 on_people.append((ticket, wf))
                 running -= 1  # waiting on a person is not work
+                # A BUILD IS WAITED FOR IN THE STUCK HOURS, which count no wait for a person
+                waited = (await tv_view.hours_at_work(handle, wf.start_time) if gate == "ci"
+                          else hours_running)
                 at_a_gate.append(AtAGate(
-                    ticket=ticket, hours=hours_running, gate=gate,
+                    ticket=ticket, hours=waited, gate=gate,
                     deaf=tv_view.gate_cannot_hear(payload) if gate == "merge" else ""))
                 continue
             # RUNNING AND ANSWERING, so not parked — but a job in a workflow-task failure loop
             # answers exactly like this, for ever, holding the single slot while counted as work.
             # Nothing else could see it: the idle finding requires `running == 0`.
             #
-            # ASKED OF `view.is_wedged`, NOT RE-DERIVED (#164). That function is the rule — "a
+            # ASKED OF `view.wedged_hours`, NOT RE-DERIVED (#164). That function is the rule — "a
             # function rather than an expression, because it is a rule and rules get tested" — and
             # this line reproduced two of its three conditions with the third (`action is None`)
             # standing in as the `if not state` above. Two derivations of one rule is how the Stop
             # button and the alarm come to disagree about the same job, which is the defect
             # `is_wedged` was extracted to end.
-            if tv_view.is_wedged({"action": None, "start_time": wf.start_time}, live=True):
-                long_running.append((ticket, hours_running))
+            stuck = await tv_view.wedged_hours(
+                handle, {"action": None, "start_time": wf.start_time}, live=True)
+            if stuck is not None:
+                long_running.append((ticket, stuck))
             continue
         on_people.append((ticket, wf))
         running -= 1  # parked is not running

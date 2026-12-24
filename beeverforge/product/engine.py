@@ -1102,8 +1102,7 @@ def _maybe_release(project, module, loop, verdict: str, user: str, agent: str, l
     A "não funcionou" releases NOTHING and says so plainly, and closes the loop as
     `did-not-work`, which is the record that matters. What it does next is another pass, staged
     by the turn that holds the conversation (`_offer_another_pass`, #448 slice 4) — this says only
-    what is said where none can be staged, and never promises one. An AMBIGUOUS one closes and
-    stages nothing: a pass sent on a guess would rebuild the wrong card.
+    what is said where none can be staged, and never promises one.
 
     WHO MAY SAY "IT WORKED" (#448 slice 4). A product admin (`may_act`), as always — and the
     card's own requester (`ProductModule.asked_for`), whose word releases it only where the
