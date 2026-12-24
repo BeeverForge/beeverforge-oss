@@ -55,7 +55,7 @@ WHAT EACH COMMAND IS FOR (docs/RELEASING.md, "The release notes"):
             run: by the time the page is written the images are published under the tag, and a
             failed release job burns the version (docs/RELEASING.md, "When a release goes wrong")
 
-WHAT IS STILL READ UNDER AN OLD NAME is said in every version's notes, not only in the one whose
+WHAT IS STILL READ, AN OLD NAME OR A REPLACED WAY, is said in every version's notes, not only in the one whose
 pull request kept it readable (#264): `render` closes "Upgrade notes" with one item made from the
 removal register, `beeverforge/deprecations.py`, each entry's `said` and the release that stops
 reading it. The register is read with `ast`, never imported. One that is there and cannot be read

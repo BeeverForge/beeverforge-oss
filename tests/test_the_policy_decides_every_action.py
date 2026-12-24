@@ -238,7 +238,7 @@ def test_a_caller_on_an_open_deployment_holds_admin_and_never_approves_or_owns_t
 def test_a_directory_group_named_like_a_role_grants_nothing_without_the_map(group):
     from beeverforge.identity import oidc
     from beeverforge.policy import authz
-    from tests.test_the_roles_are_the_six_of_the_decision_record import Issuer, provider
+    from tests.test_the_roles_are_those_of_the_decision_record import Issuer, provider
 
     oidc.reset_cache()  # module-wide: another test's issuer must not answer this one's
     issuer = Issuer()
