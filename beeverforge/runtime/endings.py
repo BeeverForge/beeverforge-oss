@@ -1643,6 +1643,8 @@ def the_tech_lead_corrects_it(project, card: str, reason: str, finding: object =
     kept = notice.notify(project, seen=words["not_as_written"].format(why=why), card=card,
                          by=notice.FACTORY, kind=notice.TECHNICAL, on_the_card=False,
                          matter=why, whole=True)
+    if kept.inbox:
+        return False  # it could not be kept for the session, which therefore does not have it
     try:
         # ONE THE SESSION HAD AND CLOSED TODAY does not open again: the product owner is asked then
         return any(one["id"] == kept.id for one in notice.for_the_tech_lead(project))

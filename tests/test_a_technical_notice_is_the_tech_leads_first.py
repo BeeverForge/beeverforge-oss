@@ -212,6 +212,33 @@ def test_what_it_leaves_of_such_a_card_is_asked_of_who_asked_and_never_of_the_op
     assert len(asked.of_people) == 2, "one it had and closed today goes to the people at once"
 
 
+def test_work_that_did_not_finish_is_kept_for_the_session_and_not_said_to_be_when_it_is_not(
+        floor, said, monkeypatch):
+    from beeverforge.memory import messages
+    from beeverforge.roles import prepared
+
+    project = _is_a_session(floor)
+
+    def told(what):
+        return prepared.tell_the_tech_lead(project, what=what, conversation="c1", language="en",
+                                           who="p1")
+
+    assert told("the work of REQ-0001 did not finish")
+    [kept] = notice.for_the_tech_lead(project)
+    assert "REQ-0001" in kept["seen"] and _inbox(project) == []
+    monkeypatch.setattr(messages, "hold", lambda *a, **k: False)
+    assert not told("the work of REQ-0002 did not finish")
+
+
+def test_a_refused_card_that_cannot_be_kept_for_the_session_is_asked_of_the_product_owner(
+        floor, said, asked, monkeypatch):
+    from beeverforge.memory import messages
+
+    monkeypatch.setattr(messages, "hold", lambda *a, **k: False)
+    _is_refused(_is_a_session(floor))
+    assert len(asked.of_people) == 1
+
+
 def test_refused_twice_or_where_no_session_looks_the_product_owner_is_asked(floor, said, asked):
     project = _is_a_session(floor)
     asked.twice = True

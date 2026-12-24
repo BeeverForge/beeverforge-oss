@@ -443,13 +443,13 @@ def tell_the_tech_lead(project, *, what: str, conversation: str, language, who: 
     if not notice.a_session_looks(project):
         return False
     try:
-        notice.notify(project, seen=what, conversation=conversation, by=notice.PRODUCT,
-                      language=language, who=who, kind="technical")
+        kept = notice.notify(project, seen=what, conversation=conversation, by=notice.PRODUCT,
+                             language=language, who=who, kind="technical")
     except Exception:  # noqa: BLE001 — the log holds it, and the person hears it failed
         log.error("BEEVERFORGE_ROLE_WORK_NOT_REPORTED project=%s", getattr(project, "name", "?"),
                   exc_info=True)
         return False
-    return True
+    return not kept.inbox  # one that could not be kept for the session is not said to be with it
 
 
 def never_began(project, row: dict) -> None:
