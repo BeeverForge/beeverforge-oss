@@ -389,7 +389,8 @@ def of_result(result) -> dict | None:
                         # THE REASON A CRITERION WAS NOT PASSED (the platform writes it when it
                         # holds one for a document nobody could read): without it the hold says
                         # "1 unknown" and nobody can say which, or why. Bounded, and only here.
-                        **({"evidence": (getattr(c, "evidence", None) or "")[:300]}
+                        **({"evidence": line_of(getattr(c, "evidence", None) or "",
+                                                _UNKNOWN_WHY, "this reason")}
                            if c.status != "passed" else {})}
                        for c in (getattr(review, "acceptance", None) or [])[:12]],
         "evidence_checked": bool(getattr(review, "evidence_checked", False)),

@@ -570,7 +570,7 @@ def _gate_tail(v: ValidationResult, secrets: tuple[str, ...] = ()) -> list[str]:
     room = _GATE_TAIL_CHARS - len(lines)
     while len(lines) > 1 and sum(len(ln) for ln in lines) > room:
         widest = max(range(len(lines)), key=lambda i: len(lines[i]))
-        lines[widest] = lines[widest][:-1]
+        lines[widest] = lines[widest].removesuffix("…")[:-1] + "…"
     return lines
 
 

@@ -489,6 +489,7 @@ def _texts(checkout: Path, skip: set[str], cut: list[str]):
     if len(every) > SCAN_FILES_MAX:
         cut.append(f"{len(every) - SCAN_FILES_MAX} of {len(every)} files of {checkout.name} were "
                    f"not searched (SCAN_FILES_MAX {SCAN_FILES_MAX})")
+    large: list[str] = []
     for rel in every[:SCAN_FILES_MAX]:
         if rel in skip or (checkout / rel).is_symlink():
             continue    # a link is never followed into the host
@@ -499,10 +500,13 @@ def _texts(checkout: Path, skip: set[str], cut: list[str]):
         if b"\0" in raw[:4096]:
             continue
         if len(raw) > SCAN_FILE_MAX_BYTES:
-            cut.append(f"{rel} was searched in its first {SCAN_FILE_MAX_BYTES} bytes only "
-                       f"(SCAN_FILE_MAX_BYTES)")
+            large.append(rel)
             raw = raw[:SCAN_FILE_MAX_BYTES]
         yield rel, raw.decode("utf-8", errors="replace")
+    if large:
+        more = f" and {len(large) - 5} more" if len(large) > 5 else ""
+        cut.append(f"{', '.join(large[:5])}{more} searched in the first {SCAN_FILE_MAX_BYTES} "
+                   f"bytes only (SCAN_FILE_MAX_BYTES)")
 
 
 # ── what kind of file cites them ───────────────────────────────────────────────────────────────

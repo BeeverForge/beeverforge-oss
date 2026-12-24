@@ -57,6 +57,8 @@ GAP = "[...]"
 _SHORTENED = " [...] "
 #: How the line that says an excerpt is a choice from its log begins.
 _CHOSEN = "[... chosen:"
+#: The most that line takes, its line break included.
+_CHOSEN_CHARS = 120
 #: `user:secret@host/…`, typed with no scheme: the platform's scrub reads an address by its scheme.
 #: A user alone is left (`git@host:owner/name`), and so is an image's `name:tag@sha256:…`.
 _NO_SCHEME = re.compile(
@@ -284,7 +286,8 @@ def read_deploy_failure(forge: object, *, run: str) -> dict | None:
     found = deploy_failure_of(forge, run=run)
     if found is None:
         return None
-    told = telling_lines(found["excerpt"], most_chars=EXCERPT_CHARS)
+    # the line that says it is a choice is part of the room: a reader keeps `EXCERPT_CHARS` of it
+    told = telling_lines(found["excerpt"], most_chars=EXCERPT_CHARS - _CHOSEN_CHARS)
     excerpt = "\n".join(told)
     whose = whose_of(excerpt) if excerpt else ""
     read = sum(1 for line in found["excerpt"].split("\n") if line.strip())

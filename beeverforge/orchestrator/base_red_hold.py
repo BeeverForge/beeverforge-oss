@@ -199,7 +199,7 @@ def _named_in(line: str, test: str) -> bool:
 
     if test in line:
         return True
-    if len(line) < _GATE_LINE_CHARS:
+    if len(line) < _GATE_LINE_CHARS and not line.rstrip().endswith("…"):
         return False
     token = line.strip().removeprefix("$").strip()
     for word in ("FAILED ", "ERROR "):

@@ -41,9 +41,9 @@ MAX_OPERATIONS = 2000
 #: How many `$ref` hops a path item may take before the reader stops following.
 MAX_REF_HOPS = 3
 #: Services one `.proto` file may contribute; a file with more is generated, or hostile.
-log = logging.getLogger("beeverforge.knowledge.system")
-
 MAX_SERVICES = 500
+
+log = logging.getLogger("beeverforge.knowledge.system")
 
 #: `load(rel) -> (document | None, why)` — the caller's reader of another file of the same source.
 Load = Callable[[str], tuple[object, str]]

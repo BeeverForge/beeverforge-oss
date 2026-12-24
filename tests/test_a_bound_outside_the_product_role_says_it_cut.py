@@ -13,7 +13,7 @@ import pytest
 
 from beeverforge import box_prove
 from beeverforge.actions import catalog
-from beeverforge.contracts import decision
+from beeverforge.contracts import AcceptanceCheck, ReviewResult, decision
 from beeverforge.contracts.run import SETUP_REPAIR_FILES, SetupRepair, ValidationResult
 from beeverforge.knowledge import gather
 from beeverforge.memory import store, transcript
@@ -103,6 +103,34 @@ def test_a_setup_repair_says_how_many_files_it_does_not_name():
 
 def test_why_a_criterion_was_not_judged_says_it_was_cut():
     assert "this reason was cut here" in verdict._said({"evidence": LONG})
+    # … and it is still said after the projection the gate reads
+    review = ReviewResult(decision="approved", score=90, summary="read", acceptance=[
+        AcceptanceCheck(criterion="1. it exports", status="unknown", evidence=LONG)])
+    kept = verdict.of_result(SimpleNamespace(review=review, validations=[],
+                                             added_suppressions=[]))["acceptance"][0]
+    assert verdict._said(kept).count("this reason was cut here") == 1
+
+
+def test_a_gates_lines_trimmed_to_the_room_still_end_in_the_mark():
+    test = "tests/test_the_export.py::test_" + "a_long_name_" * 9
+    tail = "\n".join([f"FAILED {test}", *("w" * 300 for _ in range(4))])
+    lines = machine._gate_tail(ValidationResult(name="test", command="t", passed=False,
+                                                exit_code=1, duration_s=1, output_tail=tail))
+
+    assert sum(len(ln) for ln in lines) <= machine._GATE_TAIL_CHARS
+    assert all(ln.endswith("…") for ln in lines)
+    assert base_red_hold._named_in(lines[0], test)
+
+
+def test_the_operators_message_keeps_the_first_telling_line(monkeypatch):
+    log = "\n".join(["ok"] * 50 + [f"error {n}: " + "x" * 110 for n in range(12)])
+    monkeypatch.setattr("beeverforge.adapters.forge.base.deploy_failure_of",
+                        lambda forge, run: {"stage": "s", "url": "u", "excerpt": log})
+    found = failure_evidence.read_deploy_failure(object(), run="1")
+
+    assert found["excerpt"].splitlines()[0] in later_deploy.for_operators(
+        "p", "1", env="prod", failing=found)
+    assert "lines read of this log are shown here" in found["excerpt"]
 
 
 def test_two_criteria_that_begin_alike_are_not_answered_by_each_others_check():
@@ -214,7 +242,13 @@ def test_a_search_for_citations_says_what_it_did_not_read(tmp_path, monkeypatch)
     list(move_records._texts(tmp_path, set(), cut))
 
     assert "1 of 2 files" in cut[0] and "SCAN_FILES_MAX 1" in cut[0]
-    assert cut[1] == "a.md was searched in its first 10 bytes only (SCAN_FILE_MAX_BYTES)"
+    assert cut[1] == "a.md searched in the first 10 bytes only (SCAN_FILE_MAX_BYTES)"
+    # many large files are one sentence, not one each
+    monkeypatch.setattr(move_records, "_text_files", lambda checkout: ["a.md"] * 9)
+    monkeypatch.setattr(move_records, "SCAN_FILES_MAX", 9)
+    many: list[str] = []
+    list(move_records._texts(tmp_path, set(), many))
+    assert len(many) == 1 and "and 4 more" in many[0]
 
 
 def test_a_harnesss_own_lines_say_how_many_came_before(monkeypatch):
