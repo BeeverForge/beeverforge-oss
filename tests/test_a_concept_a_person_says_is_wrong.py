@@ -9,6 +9,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from beeverforge.knowledge import corrections
 from beeverforge.knowledge.contracts import Concept, ConceptSource, OkfManifest
 from beeverforge.knowledge.okf import (
@@ -22,6 +24,7 @@ from beeverforge.knowledge.okf import (
 WRONG = "A failed message is retried."
 RIGHT = "A failed message is dead-lettered and never delivered again."
 AT = "2026-11-21T09:00:00+00:00"
+LATER = "2026-11-21T12:00:00+00:00"     # when a round after it writes
 
 
 def _project():
@@ -61,7 +64,7 @@ def _world(tmp_path: Path, monkeypatch, answers: list):
 def _renew(code: Path, bundle: Path):
     from beeverforge.onboarding.renew import renew_concepts
 
-    return renew_concepts(_project(), bundle, code, commit="", generated_at=AT)
+    return renew_concepts(_project(), bundle, code, commit="", generated_at=LATER)
 
 
 def _said(bundle: Path, statement: str, corrected: str = "") -> dict:
@@ -285,6 +288,7 @@ def test_records_that_cannot_be_read_stop_the_round_before_it_writes(tmp_path, m
     renewal = _renew(code, bundle)
 
     assert not renewal.wrote and str(store) in renewal.summary()
+    assert "no concept is refreshed" in renewal.summary()       # the map is, by its own step
     assert {p: p.read_bytes() for p in bundle.rglob("*") if p.is_file()} == before
 
 
@@ -367,15 +371,15 @@ def test_a_concept_of_another_repository_is_not_confirmed_since_nothing_would_ma
     assert kept == ["", "owner/repo"]
 
 
-def test_another_text_about_the_same_module_is_not_what_was_corrected(tmp_path, monkeypatch):
+@pytest.mark.parametrize("who", ["human:rui", "machine:backfill"])
+def test_another_text_about_the_same_module_is_not_what_was_corrected(tmp_path, monkeypatch, who):
     from beeverforge.onboarding import onboard
 
     code, bundle = _world(tmp_path, monkeypatch, [])
-    of_a_person = Concept(type="policy", title="Who drains the queue", module="queue",
-                          status="stable", generated_by="human:rui", generated_at=AT,
-                          what_it_does="Rui drains it.",
-                          sources=read_concepts(bundle)[0].sources)
-    write_okf(bundle, manifest=read_manifest(bundle), concepts=[of_a_person])
+    other = Concept(type="policy", title="Who drains the queue", module="queue",
+                    status="stable", generated_by=who, generated_at=AT,
+                    what_it_does="Rui drains it.", sources=read_concepts(bundle)[0].sources)
+    write_okf(bundle, manifest=read_manifest(bundle), concepts=[other])
     [mine] = [c for c in read_concepts(bundle) if c.title == "The queue"]
     corrections.record(corrections.inbox_for(_project()), repo="owner/repo", concept=mine,
                        statement=WRONG, corrected=RIGHT, who="ana", at=AT)

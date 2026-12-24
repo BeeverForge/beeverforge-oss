@@ -204,8 +204,8 @@ def standing(project, source: Path, *, at: str,
 def targets(row: dict, concept: Concept, files: Container[str]) -> bool:
     """Whether `concept` is what `row` is about, in a bundle that holds `files`. A record is of the
     concept it names. When a pass gave that one a new title its file is gone, and the record is of
-    the module's description, which is a pass's: never of another text about the same module. A
-    confirmation is of one text, and of no other."""
+    the description a pass wrote after it: never of another text about the same module, a person's
+    or one that was there already. A confirmation is of one text, and of no other."""
     same_file = concept._file == row.get("concept")
     if not row.get("statement"):
         return same_file and concept.generated_at == row.get("generated_at", "")
@@ -213,7 +213,7 @@ def targets(row: dict, concept: Concept, files: Container[str]) -> bool:
         return same_file
     module = row.get("module") or ""
     return (bool(module) and concept.module == module
-            and (concept.generated_by or "").startswith(identity.MACHINE))
+            and identity.written_after(concept, row.get("generated_at", "")))
 
 
 def of_module(rows: Iterable[dict], module: str, modules: Sequence[str]) -> list[dict]:
