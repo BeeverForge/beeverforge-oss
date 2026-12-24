@@ -97,6 +97,12 @@ MEMORY_PRESENT = "memory_present"
 ARCHIVE_MISMATCH = "archive_mismatch"
 #: an archive a newer core wrote — CONFLICT, told apart because the remedy is an upgrade
 ARCHIVE_NEWER = "archive_newer"
+#: `card_forecast` (#511): the field the manifest names does not exist on the board, is not a date
+#: field, the card is not on the board, or the tracker cannot write a date field at all.
+FORECAST_FIELD_MISSING = "forecast_field_missing"
+FORECAST_FIELD_NOT_DATE = "forecast_field_not_date"
+FORECAST_CARD_MISSING = "forecast_card_missing"
+FORECAST_UNSUPPORTED = "forecast_unsupported"
 #: a filing key that already filed a different card — CONFLICT, naming the card the key filed
 KEY_REUSED = "key_reused"
 #: a filing key another call is using now — CONFLICT, and the caller retries
@@ -122,8 +128,10 @@ REQUESTER_UNKNOWN = "requester_unknown"
 #: Every reason a refusal may carry. Closed, like `CODES`, so a typo is an error at the refusal
 #: rather than a word no program was told to expect.
 REASONS = frozenset(CODES - {OK}) | {UNKNOWN_ACTION, *AROUND_EVERY_ROW, MEMORY_PRESENT,
-                                     ARCHIVE_MISMATCH, ARCHIVE_NEWER, KEY_REUSED, KEY_IN_FLIGHT,
-                                     KEY_STORE_FULL, KEY_AMBIGUOUS,
+                                     ARCHIVE_MISMATCH, ARCHIVE_NEWER, FORECAST_FIELD_MISSING,
+                                     FORECAST_FIELD_NOT_DATE, FORECAST_CARD_MISSING,
+                                     FORECAST_UNSUPPORTED,
+                                     KEY_REUSED, KEY_IN_FLIGHT, KEY_STORE_FULL, KEY_AMBIGUOUS,
                                      FOUR_EYES, REQUESTER_UNKNOWN}
 
 

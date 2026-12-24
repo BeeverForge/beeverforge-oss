@@ -35,6 +35,7 @@ from beeverforge.adapters.tracker.base import (
 )
 from beeverforge.adapters.tracker.parse import (
     card_label,
+    depends_on_fields,
     parse_ticket_body,
     repository_named,
     with_repository,
@@ -252,6 +253,13 @@ class LocalTracker:
                         "SELECT ref, label FROM labels WHERE project = ? ORDER BY label",
                         (self.project,)):
                     held.setdefault(lab["ref"], []).append(lab["label"])
+                parents: dict[int, int] = {}
+                children: dict[int, list[int]] = {}
+                for link in conn.execute(
+                        "SELECT parent_ref, child_ref FROM links WHERE project = ? "
+                        "ORDER BY child_ref", (self.project,)):
+                    parents.setdefault(link["child_ref"], link["parent_ref"])
+                    children.setdefault(link["parent_ref"], []).append(link["child_ref"])
         except Exception:  # noqa: BLE001 — see `comments`
             log.warning("could not read %s's board", self.project, exc_info=True)
             return None
@@ -267,6 +275,10 @@ class LocalTracker:
                               state=r["state"], state_reason=r["closed_reason"] or "",
                               labels=[lbl.lower() for lbl in held.get(r["ref"], [])],
                               updated_at=r["updated_at"] or "",
+                              parent=str(parents[r["ref"]]) if r["ref"] in parents else "",
+                              children=[str(c) for c in children.get(r["ref"], [])],
+                              depends_on=depends_on_fields(
+                                  r["body"] or "", str(r["ref"]))["depends_on"],
                               repo=_repository_of(r, self.project))
                 for r in kept]
 
