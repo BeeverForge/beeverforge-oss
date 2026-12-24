@@ -7923,7 +7923,7 @@ async def _with_the_work_filed(accepted: Outcome, *, project: str, number: int,
                                                  asked_for=False)
         await asyncio.to_thread(_plan_item_broken_down, proj, number, filed)
     except _AlreadyBreakingDown as running:
-        await asyncio.to_thread(_plan_item_broken_down, proj, number)
+        await asyncio.to_thread(_plan_item_broken_down, proj, number, running.filed)
         data = {**accepted.data, "project": project, "number": number,
                 "filed": running.filed or [], "nothing_to_build": False, "running": True}
         return done(f"{accepted.message} {_the_running_breakdown(number, running.filed)}",
@@ -8236,7 +8236,7 @@ async def _product_break_down(*, project: str, number: str, by: Actor,
                                                  asked_for=True)
         await asyncio.to_thread(_plan_item_broken_down, proj, num, filed)
     except _AlreadyBreakingDown as running:
-        await asyncio.to_thread(_plan_item_broken_down, proj, num)
+        await asyncio.to_thread(_plan_item_broken_down, proj, num, running.filed)
         data = {"project": proj.name, "number": num, "filed": running.filed or [],
                 "running": True}
         said = _the_running_breakdown(num, running.filed) + kept
