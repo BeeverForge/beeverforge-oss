@@ -9,6 +9,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from beeverforge.knowledge import corrections
 from beeverforge.knowledge.contracts import Concept, ConceptSource, OkfManifest
 from beeverforge.knowledge.okf import (
@@ -22,6 +24,7 @@ from beeverforge.knowledge.okf import (
 WRONG = "A failed message is retried."
 RIGHT = "A failed message is dead-lettered and never delivered again."
 AT = "2026-11-21T09:00:00+00:00"
+LATER = "2026-11-21T12:00:00+00:00"     # when a round after it writes
 
 
 def _project():
@@ -61,7 +64,7 @@ def _world(tmp_path: Path, monkeypatch, answers: list):
 def _renew(code: Path, bundle: Path):
     from beeverforge.onboarding.renew import renew_concepts
 
-    return renew_concepts(_project(), bundle, code, commit="", generated_at=AT)
+    return renew_concepts(_project(), bundle, code, commit="", generated_at=LATER)
 
 
 def _said(bundle: Path, statement: str, corrected: str = "") -> dict:
@@ -285,6 +288,7 @@ def test_records_that_cannot_be_read_stop_the_round_before_it_writes(tmp_path, m
     renewal = _renew(code, bundle)
 
     assert not renewal.wrote and str(store) in renewal.summary()
+    assert "no concept is refreshed" in renewal.summary()       # the map is, by its own step
     assert {p: p.read_bytes() for p in bundle.rglob("*") if p.is_file()} == before
 
 
@@ -330,7 +334,8 @@ def _corrects(monkeypatch, **given):
     monkeypatch.setattr(catalog, "_product_module", lambda name, by=None: (None, project, None))
     monkeypatch.setattr(catalog, "_needs_product_owner", lambda by, proj, doing: None)
     return asyncio.run(catalog._product_correct(project="p", by=SimpleNamespace(id="ana"),
-                                                concept="The queue", statement=WRONG, **given))
+                                                concept="The queue",
+                                                **{"statement": WRONG, **given}))
 
 
 def test_a_context_repository_that_cannot_be_read_is_not_a_concept_that_is_not_there(monkeypatch):
@@ -352,3 +357,78 @@ def test_a_correction_of_another_repository_says_when_it_is_applied(monkeypatch)
 
     assert "next knowledge refresh" in said("owner/repo")
     assert "next knowledge refresh" not in said("owner/web") and "owner/web" in said("owner/web")
+
+
+def test_a_concept_of_another_repository_is_not_confirmed_since_nothing_would_mark_it(monkeypatch):
+    kept: list = []
+    monkeypatch.setattr(corrections, "say", lambda *_a, **k: kept.append(k["repo"]) or (
+        {"id": "x", "title": "The queue", "concept": "c.md", "repo": "owner/repo"}, ""))
+
+    no = _corrects(monkeypatch, statement="", confirm=True, repo="owner/web")
+    assert not no.ok and "owner/web" in no.message and kept == []
+    for own in ("", "owner/repo"):
+        assert _corrects(monkeypatch, statement="", confirm=True, repo=own).ok
+    assert kept == ["", "owner/repo"]
+
+
+@pytest.mark.parametrize(("who", "written"), [("human:rui", AT), ("machine:backfill", AT),
+                                              ("machine:backfill", "2026-11-21T10:00:00+00:00")])
+def test_another_text_about_the_same_module_is_not_what_was_corrected(tmp_path, monkeypatch, who,
+                                                                      written):
+    from beeverforge.onboarding import onboard
+
+    code, bundle = _world(tmp_path, monkeypatch, [])
+    other = Concept(type="policy", title="Who drains the queue", module="queue",
+                    status="stable", generated_by=who, generated_at=written,
+                    what_it_does="Rui drains it.", sources=read_concepts(bundle)[0].sources)
+    write_okf(bundle, manifest=read_manifest(bundle), concepts=[other])
+    [mine] = [c for c in read_concepts(bundle) if c.title == "The queue"]
+    row = corrections.record(corrections.inbox_for(_project()), repo="owner/repo", concept=mine,
+                             statement=WRONG, corrected=RIGHT, who="ana", at=AT)
+
+    def theirs() -> Concept:
+        return next(c for c in read_concepts(bundle) if c.title == "Who drains the queue")
+
+    as_written = (bundle / theirs()._file).read_text(encoding="utf-8")
+    can = onboard.semantic_pass_for
+    monkeypatch.setattr(onboard, "semantic_pass_for", lambda p, s: (None, "no agent here"))
+    for reads in (onboard.semantic_pass_for, can, can):   # before the pass, and after its new title
+        monkeypatch.setattr(onboard, "semantic_pass_for", reads)
+        _renew(code, bundle)
+        assert (bundle / theirs()._file).read_text(encoding="utf-8") == as_written
+    [new] = [c for c in read_concepts(bundle) if c.title == "The queue worker"]
+    assert (new.status, new.corrections) == ("stable", [row["id"]])
+    assert RIGHT in (bundle / new._file).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("module", ("queue", "billing"))
+def test_a_corrected_text_that_is_gone_is_still_owed_and_its_file_is_not_the_correction(
+        tmp_path, monkeypatch, module):
+    """Its module's newer text is in another file, or its own file holds a text of another module:
+    neither is what was corrected, and the module is described again, told of the record."""
+    prompts: list[str] = []
+    code, bundle = _world(tmp_path, monkeypatch, prompts)
+    (code / "billing").mkdir()
+    (code / "billing" / "worker.py").write_text("def bill():\n    pass\n", encoding="utf-8")
+    [old] = read_concepts(bundle)
+    row = _said(bundle, WRONG, RIGHT)
+    from beeverforge.knowledge.bundle import _sha256
+
+    cited = f"{module}/worker.py"
+    new = Concept(type="service", title="The queue" if module == "billing" else "Its consumer",
+                  module=module, generated_by="machine:backfill", generated_at=LATER,
+                  what_it_does="It works.", sources=[ConceptSource(
+                      path=cited, fingerprint=_sha256((code / cited).read_bytes()))])
+    write_okf(bundle, manifest=read_manifest(bundle), concepts=[new], replaced=[old._file])
+    [there] = read_concepts(bundle)
+    assert (there._file == old._file) is (module == "billing")
+    as_written = (bundle / there._file).read_text(encoding="utf-8")
+
+    said = corrections.apply(_project(), bundle, code, [there], {}, ["billing", "queue"], at=LATER)
+
+    assert said.owed == ("queue",) and said.changed == 0
+    assert (bundle / there._file).read_text(encoding="utf-8") == as_written
+
+    _renew(code, bundle)
+    assert any(f"ALREADY REFUTED (ana): {WRONG}" in p for p in prompts)
+    assert row["id"] in [i for c in read_concepts(bundle) for i in c.corrections]

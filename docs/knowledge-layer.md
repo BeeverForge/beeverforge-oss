@@ -167,7 +167,8 @@ product's state beside the request inbox, and the next knowledge refresh applies
 corrections still open and those to look at again, beside the stale and unverifiable concepts.
 The knowledge refresh renews the project's own repository. A correction of another repository's
 concept (`--repo`) is told to every pass over that repository, and is applied when its concepts are
-next written (`beeverforge onboard`).
+next written (`beeverforge onboard`). A concept of another repository cannot be confirmed: nothing
+would mark it, and the command says so.
 
 **Concrete shape (v1 proposal — pin this before building):** a `knowledge/` bundle per project:
 

@@ -3,7 +3,13 @@ whether it is done at once or shown first (`door.KINDS`), and its code."""
 
 from __future__ import annotations
 
-from beeverforge.roles.product_act_tools import order_cards, run_tests, send_card_on
+from beeverforge.roles.product_act_tools import (
+    choose_for_card,
+    order_cards,
+    run_tests,
+    send_card_on,
+    set_card_aside,
+)
 from beeverforge.roles.product_tools import CARD, change_card, start_work, unqueue
 from beeverforge.roles.tool import NUMBER, TEXT, TEXTS, YES_OR_NO, Tool, arguments, said  # noqa: F401
 
@@ -45,6 +51,16 @@ PARTS = (
                     "criteria": said(TEXTS, "only for a change they tried, when what it must do "
                                             "changes too: every criterion, as it is to be")},
                    ["number", "instruction"]), send_card_on, writes=True),
+    Tool("choose_for_card",
+         "Give a stopped card the option they chose, when it asks between options. Only where the "
+         "project lets its product admins operate it; elsewhere the operators choose.",
+         arguments({"number": TEXT, "option": said(TEXT, "one of the options it asks between, by "
+                                                         "its name")},
+                   ["number", "option"]), choose_for_card, writes=True),
+    Tool("set_card_aside",
+         "End the work on a stopped card without delivering it. Only where the project lets its "
+         "product admins operate it. Never to change what it must do: that is `send_card_on`.",
+         arguments({"number": TEXT}, ["number"]), set_card_aside, writes=True),
     Tool("run_tests",
          "Run the project's checks for a card whose results nobody holds yet. `look` with "
          "`tests` says what is held.",
@@ -59,5 +75,7 @@ GROUP = ('card', 'Change where a card stands.', {
     'unqueue': ('unqueue', 'take cards out of the queue, back to the backlog'),
     'order': ('order_cards', 'put cards in an order, starting nothing'),
     'send_on': ('send_card_on', "say what a card's next run must do, and have it go again"),
+    'choose': ('choose_for_card', 'give a stopped card the option they chose'),
+    'set_aside': ('set_card_aside', 'end the work on a stopped card without delivering it'),
     'tests': ('run_tests', 'run the checks of a card nobody holds results for'),
 })
