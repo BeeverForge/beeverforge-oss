@@ -377,6 +377,9 @@ PROBES = {
     "knowledge_source": lambda p: __import__("beeverforge.adapters.knowledge_source.registry",
                                              fromlist=["x"]).build_knowledge_source("acme",
                                                                                     project=p),
+    # the lock port: a stranger's lock kind — a store of its own, named `lock.<kind>`.
+    "lock": lambda p: __import__("beeverforge.adapters.lock.registry", fromlist=["x"])
+    .build_lock("probe.lock", key="probe", kind="acme"),
 }
 
 

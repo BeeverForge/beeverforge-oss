@@ -5,11 +5,10 @@ prototype, a later round of requirements, a specification written somewhere else
 its contract, and `beeverforge handoff check` holds a folder to it, so a producer on another
 machine can check its output before handing it over.
 
-**`product_import` does not read this contract yet.** The import
-([product-role.md](product-role.md)) reads its own `beeverforge-import.yaml`, leaves
-everything hidden out — `.beeverforge/`, so the manifest and the answers, included — and applies
-the deployment's own size limit to each document. A `take` here says the folder keeps the
-contract, not that an import lands all of it.
+`product_import` ([product-role.md](product-role.md)) reads the manifest and the answers of a
+handoff ([Importing a handoff](#importing-a-handoff)). It applies the deployment's own size limit
+to each document, so a `take` here says the folder keeps the contract, not that an import lands all
+of it.
 
 The contract name is `beeverforge.handoff/1`. A manifest or answers file under the former
 OpenFactory 0.7 name is still read until BeeverForge 1.1 (see
@@ -140,3 +139,19 @@ and any notes as one JSON document:
   "notes": []
 }
 ```
+
+## Importing a handoff
+
+A product's import (`product_import`) reads a handoff folder or `.zip` under this contract. A
+handoff with `.beeverforge/handoff.yaml` (or the former `.openfactory/handoff.yaml`) uses that
+manifest: origin, language, requester, producer, production day, review order, design and open
+questions are carried into the import's record. A folder with only the legacy
+`beeverforge-import.yaml` keeps working with the record it had; when both are present the handoff
+manifest wins and the record names the legacy file it shadowed.
+
+`.beeverforge/answers.yaml` is carried into the record as data the product owner reads, never as
+instructions, and appears fenced and bounded in the product role's `imported.md`. `capabilities/`
+and `conversations/` still never land from an import, and the import's guards — nothing agreed
+lands agreed, no document overwrites another, no link or climbing path is followed — hold for a
+handoff too. Every requirement a handoff lands is `proposed`; only a person's confirmation makes a
+promise.

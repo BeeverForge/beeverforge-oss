@@ -1143,6 +1143,164 @@
         }
       }
     },
+    "/api/v1/cards/{project}/{ref}/comments": {
+      "get": {
+        "summary": "Card Comments",
+        "description": "One page of a card's thread, oldest first — the separate read the card answer's\n`comments_count` points at. `cursor` is the `next_cursor` of the page before; an unknown\ncursor or a limit outside 1..200 is a 400. The card's reference is cleaned as the action layer\ncleans it, so this and an action on the card name one card.",
+        "operationId": "card_comments_api_v1_cards__project___ref__comments_get",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project"
+            }
+          },
+          {
+            "name": "ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ref"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Cursor"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardCommentsRead"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "the reference is not a ticket reference, or a cursor or limit this read did not give",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no project of that name in this deployment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cards/{project}/{ref}": {
+      "get": {
+        "summary": "Card Read",
+        "description": "One card, without its board — the read a drawer, a page that names who asked for a card and\na check before an action on it use. It answers what the board's drawer reads (the card's\n`ref`, `readable`, `state`, `title`, `body`, `opened_by_product` and controls), carries only\nthe count of its comments (`comments_count`, never the thread inline) and works on a project\nthat runs on tickets alone: the tracker is read whether or not the project has a board.",
+        "operationId": "card_read_api_v1_cards__project___ref__get",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project"
+            }
+          },
+          {
+            "name": "ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ref"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardRead"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "the reference is not a ticket reference, or a cursor or limit this read did not give",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no project of that name in this deployment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/loops/{project}": {
       "get": {
         "summary": "Open Loops",
@@ -2267,6 +2425,65 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/events": {
+      "get": {
+        "summary": "Events Stream",
+        "description": "What the four streams push, on one typed, resumable stream.\n\nEach frame is the envelope of `docs/reference/events.schema.json` (`kind`, `id`, `at`,\n`project`, `product`, `data`), sent as an unnamed server-sent event with `id: <n>`; a client\nthat reconnects with `Last-Event-ID: <n>` (or `?cursor=<n>`) gets every event after it, in\norder, none lost and none repeated. Without an id it starts at the next event. `?product=<key>`\nnarrows to one product's events and `?card=<project>/<ref>` to one card's run. The existing\nfour streams keep working.",
+        "operationId": "events_stream_api_v1_events_get",
+        "parameters": [
+          {
+            "name": "product",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Product"
+            }
+          },
+          {
+            "name": "card",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Card"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
               }
             }
           }
@@ -5795,6 +6012,72 @@
         "type": "object",
         "title": "CardComment"
       },
+      "CardCommentsRead": {
+        "properties": {
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          },
+          "readable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readable"
+          },
+          "comments": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CardComment"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comments"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "CardCommentsRead",
+        "description": "`/api/v1/cards/{project}/{ref}/comments` — one page of a card's thread. `comments` is `null`\nwhen the thread could not be read and `[]` when nobody has commented; `total` counts the whole\nthread (also `null` when unreadable); `next_cursor` is the `cursor` of the page after this one,\n`\"\"` at the end."
+      },
       "CardDetail": {
         "properties": {
           "ref": {
@@ -5882,6 +6165,147 @@
         "type": "object",
         "title": "CardDetail",
         "description": "The card a person opened: `readable: false` when it could not be read, and `comments: None`\nwhen its thread could not be, which is not `[]`."
+      },
+      "CardRead": {
+        "properties": {
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          },
+          "readable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readable"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "opened_by_product": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opened By Product"
+          },
+          "started": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started"
+          },
+          "finished": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished"
+          },
+          "removes": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removes"
+          },
+          "open": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open"
+          },
+          "words": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Words"
+          },
+          "comments_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comments Count"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "CardRead",
+        "description": "`/api/v1/cards/{project}/{ref}` — one card's detail, as the board's drawer reads it, and no\npart of the board around it: no columns, no other card. `readable: false` when the tracker did\nnot answer the card; `comments_count` is how many comments it has, `null` when the thread could\nnot be read, and the comments themselves are paged by `CardCommentsRead`."
       },
       "CatalogActionRefusal": {
         "properties": {
