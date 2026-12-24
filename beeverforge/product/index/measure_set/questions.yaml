@@ -1,7 +1,7 @@
 # Questions a person of the business would ask about the made-up product in `context/`, each with
 # the source that answers it. `source` is the file's path under `context/`; `section` is the heading
 # the answer sits under, given when the source is long: the hit must open there, not only name the
-# file. A question shares no telling word with that heading (docs/reference/product-role.md says how
+# file. A question shares no telling word with that heading (docs/reference/health.md says how
 # to add one). `id` is how a miss is reported.
 
 - id: late-booking

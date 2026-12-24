@@ -6,10 +6,12 @@ product's own indexing and search read the whole set; the counts of the real mod
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from beeverforge import doctor
-from beeverforge.product.index import measure
+from beeverforge.product.index import measure, search
 
 
 class SameVector:
@@ -27,7 +29,8 @@ def test_every_question_names_a_source_the_index_holds_and_opens_where_it_says(t
                 for row in con.execute("SELECT source, locator FROM items")]
     asked = measure.questions()
 
-    assert 24 <= len(asked) == len({q.id for q in asked})
+    assert len(asked) == len({q.id for q in asked}) == 28, (
+        "the floors were written for 28 questions: measure again and move them with the set")
     for q in asked:
         assert any(source == q.source and (not q.section or locator.startswith(f"§ {q.section}"))
                    for source, locator in held), q.id
@@ -37,6 +40,54 @@ def test_a_search_that_did_not_run_by_meaning_fails_by_name():
     measured = measure.measure(None, "the model is gone")
 
     assert measured.failures() == ["search did NOT run by meaning: the model is gone"]
+
+
+def _hits(*found):
+    """An answer of the search: `(source, locator)` in rank order."""
+    return SimpleNamespace(degraded="", hits=[
+        SimpleNamespace(source=source, locator=locator) for source, locator in found])
+
+
+def test_a_run_counts_the_rank_and_the_place_of_each_answer(monkeypatch):
+    other = [(f"other-{n}.md", "§ A") for n in range(8)]
+    answers = {
+        "first": _hits(("a.md", "§ Fees, 2 of 3"), *other),
+        "wrong place": _hits(("a.md", "§ Fees and fines"), *other),
+        "third": _hits(*other[:2], ("a.md", "§ Fees")),
+        "fourth": _hits(*other[:3], ("a.md", "§ Fees")),
+        "no section": _hits(*other[:7], ("b.md", "§ Anything")),
+        "ninth": _hits(*other, ("a.md", "§ Fees")),
+        "absent": _hits(*other),
+    }
+    monkeypatch.setattr(measure, "questions", lambda _set: [
+        measure.Question(name, name, "b.md" if name == "no section" else "a.md",
+                         "" if name == "no section" else "Fees") for name in answers])
+    monkeypatch.setattr(measure, "build", lambda *_a, **_kw: None)
+    monkeypatch.setattr(search, "search", lambda _index, query, **_kw: answers[query.text])
+
+    measured = measure.measure(SameVector())
+
+    late = ("fourth", "no section", "ninth", "absent")
+    assert not measured.degraded and measured.embedder == SameVector.id
+    assert measured.source == measure.Count(7, late, ("ninth", "absent"))
+    assert measured.place == measure.Count(7, ("wrong place", *late),
+                                           ("wrong place", "ninth", "absent"))
+
+
+def test_the_doctors_probe_measures_with_the_configured_model(monkeypatch):
+    """The real set, indexed and searched, with a stand-in for the model alone."""
+    from beeverforge.adapters.embed import registry
+    from beeverforge.observability import factory_health
+
+    monkeypatch.setattr(factory_health, "_read_search_by_meaning", lambda: {"reason": "runs"})
+    monkeypatch.setattr(registry, "for_the_index", lambda: (SameVector(), ""))
+
+    why, measured = doctor._search_measure_probe()
+
+    assert why == "runs" and not measured.degraded
+    assert measured.source.total == 28 and measured.embedder == SameVector.id
+    assert measured.source.top3 <= measured.source.top8 and measured.place.top8 <= \
+        measured.source.top8
 
 
 def _measured(*, source: int, place: int):

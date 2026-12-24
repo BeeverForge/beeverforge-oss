@@ -85,6 +85,10 @@ MUST_SHIP = [
     "beeverforge/org_defaults/engineering.md",
     "beeverforge/org_defaults/tdd.md",
     "beeverforge/presets/security-oss.yaml",
+    # THE SET THE DOCTOR MEASURES THE SEARCH WITH (#1302), one file of each kind it holds
+    *[f"beeverforge/product/index/measure_set/{f}" for f in
+      ("questions.yaml", "context/docs/depot-handbook.md",
+       "context/client/correspondence/2021-03-15-invoice-numbering.eml")],
     # THE DEPLOYMENT'S DEFAULT GATES (#99). Measured absent from a freshly built wheel while the
     # source tree was green: `org_defaults/**/*.md` does not match a `.yaml`, and the belief that
     # `include-package-data` carries every git-tracked file is wrong — it carries what these globs
