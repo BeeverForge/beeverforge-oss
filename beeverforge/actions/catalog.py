@@ -67,6 +67,7 @@ from beeverforge.actions.base import (
     Outcome,
     done,
     failure_reference,
+    no_project_sentence,
     refused,
 )
 from beeverforge.actions.base import step as _step
@@ -9778,6 +9779,9 @@ async def _product_import(*, project: str, by: Actor, source: str = "", origin: 
     result = await asyncio.to_thread(
         lambda: module.import_requirements(brought, actor=by.id, origin=said_origin,
                                            token=str(token or "").strip()))
+    from beeverforge.product import handoff_door
+
+    await asyncio.to_thread(handoff_door.settle, proj, brought, result)
     the_plan = getattr(result, "plan", None)
     if getattr(result, "moved", False) and the_plan is not None:
         return refused(CONFLICT, result.detail, project=proj.name, plan=the_plan.as_dict(),
@@ -9785,6 +9789,122 @@ async def _product_import(*, project: str, by: Actor, source: str = "", origin: 
     return _write_outcome(result, did="imported the folder", project=proj.name,
                           plan=the_plan.as_dict() if the_plan else {},
                           landed=list(getattr(result, "landed", []) or []))
+
+
+# ── a handoff over the API (#263) ────────────────────────────────────────────────────────────
+
+async def _product_handoff_discover(*, by: Actor) -> Outcome:
+    """What this deployment accepts from a producer: the contract's versions and limits."""
+    from beeverforge.product import handoff_door
+
+    return done(f"a handoff is sent as a .zip to a named product, and lands only on a person's "
+                f"yes. {handoff_door.STARTED_BEFORE_CODE}", **handoff_door.accepted(),
+                before_code=handoff_door.STARTED_BEFORE_CODE)
+
+
+def _upload_of(archive: str) -> tuple[Path | None, Outcome | None]:
+    from beeverforge.product import handoff_door
+
+    path = handoff_door.staged(archive)
+    if path is None:
+        return None, refused(INVALID, "send the archive as the request's body to the handoff "
+                                      "route: this action reads only an upload of that request.")
+    return path, None
+
+
+async def _product_handoff_check(*, archive: str, by: Actor) -> Outcome:
+    """The dry run of a submission: the contract's check and the import's reading; keeps nothing."""
+    import asyncio
+
+    from beeverforge import handoff
+    from beeverforge.product import handoff_door
+
+    path, bad = _upload_of(archive)
+    if bad:
+        return bad
+    try:
+        notes = await asyncio.to_thread(handoff_door.check, path)
+    except handoff_door.Refused as exc:
+        return done(f"the deployment would refuse this handoff: {exc.sentence}",
+                    verdict=exc.verdict, findings=list(exc.findings), notes=[])
+    except handoff.HandoffCheckError as exc:
+        return refused(FAILED, str(exc))
+    return done("the deployment would take this handoff. Nothing was kept.",
+                verdict=handoff.TAKE, findings=[], notes=notes)
+
+
+def handoff_target(project: str) -> tuple[object | None, Outcome | None]:
+    """`(project, None)` for a product a handoff may be submitted to, or the refusal.
+
+    NOT `_project`: its refusal lists every registered project, and a producer is told nothing of
+    the deployment but who can start the product it named."""
+    from beeverforge.product import handoff_door
+    from beeverforge.registry import ProjectRegistry
+
+    try:
+        found = ProjectRegistry().get(project)
+    except KeyError:
+        return None, refused(NOT_FOUND, f"{no_project_sentence(project)}. "
+                                        f"{handoff_door.STARTED_BEFORE_CODE}")
+    cfg = getattr(found, "product", None)
+    if cfg is None or not getattr(cfg, "enabled", True):
+        return None, refused(INVALID, f"{project} has no product role enabled, so it has no "
+                                      f"import inbox to submit to.")
+    return found, None
+
+
+async def _product_handoff_submit(*, project: str, archive: str, by: Actor) -> Outcome:
+    """Put a handoff into a product's import inbox. Nothing lands: `product_import` with the
+    reference as its source shows the plan, and lands it on a person's yes."""
+    import asyncio
+
+    from beeverforge import handoff
+    from beeverforge.product import handoff_door
+
+    proj, bad = handoff_target(project)
+    if bad:
+        return bad
+    path, bad = _upload_of(archive)
+    if bad:
+        return bad
+    try:
+        record = await asyncio.to_thread(handoff_door.submit, proj, path)
+    except handoff.HandoffCheckError as exc:
+        return refused(FAILED, str(exc), project=proj.name)
+    return _submission_outcome(record, submitting=True)
+
+
+def _submission_outcome(record: dict, *, submitting: bool = False) -> Outcome:
+    """One submission as a producer reads it. A refused one is a refusal of the submit, and an
+    answer of the status read."""
+    from beeverforge.product import handoff_door
+
+    ref, state = record["reference"], record["state"]
+    values = {"project": record["project"], "reference": ref, "state": state,
+              "import_id": record.get("import_id", ""), "sentence": record.get("sentence", "")}
+    if state == handoff_door.LANDED:
+        return done(f"{ref} landed as the import {values['import_id']}.", **values)
+    if state == handoff_door.REFUSED:
+        said = f"{ref} was refused: {values['sentence']}"
+        return refused(INVALID, said, **values) if submitting else done(said, **values)
+    return done(f"{ref} is waiting for a person: nothing has landed. Somebody who may import into "
+                f"{record['project']} runs `product_import` with `source` `{ref}`.", **values)
+
+
+async def _product_handoff_status(*, project: str, reference: str, by: Actor) -> Outcome:
+    """Where a submission stands, by its reference."""
+    import asyncio
+
+    from beeverforge.product import handoff_door
+
+    proj, bad = handoff_target(project)
+    if bad:
+        return bad
+    record = await asyncio.to_thread(handoff_door.submission, proj, reference)
+    if record is None:
+        return refused(NOT_FOUND, f"{project} has no submission {reference!r}.",
+                       project=proj.name)
+    return _submission_outcome(record)
 
 
 def _filing_key_text(raw: object) -> tuple[str, Outcome | None]:
@@ -16978,6 +17098,9 @@ _APPROVER_ROWS = frozenset({"approve_prod", "promote"})
 #: Product rows that only an admin ran before roles, and that ask nothing about the product's own
 #: list: a pass over the whole product that spends a model's tokens
 _ADMIN_ROWS = frozenset({"product_ingest", "product_refresh"})
+#: A producer's four rows, and no other row is theirs (#263)
+_PRODUCER_ROWS = frozenset({"product_handoff_discover", "product_handoff_check",
+                            "product_handoff_submit", "product_handoff_status"})
 
 
 def _role_of(spec: ActionSpec) -> str:
@@ -16986,6 +17109,8 @@ def _role_of(spec: ActionSpec) -> str:
     if spec.name in _APPROVER_ROWS:
         return "approver"
     if spec.scope == PRODUCT:
+        if spec.name in _PRODUCER_ROWS:
+            return "producer"
         if spec.name in _PRODUCT_OWNER_ROWS:
             return "product-owner"
         if spec.name in _REQUESTER_ROWS:
@@ -18253,6 +18378,53 @@ CATALOG: dict[str, ActionSpec] = {
                     "token": "the token the plan was shown with — a `yes` carrying it lands "
                              "exactly that plan, and a product that moved since is planned "
                              "again"},
+        ),
+        ActionSpec(
+            name="product_handoff_discover",
+            scope=PRODUCT,
+            summary="what this deployment accepts from a producer: the handoff contract's "
+                    "versions and limits",
+            run=_product_handoff_discover,
+            needs_admin=False,
+            needs_code=False,
+            no_project_data=True,
+        ),
+        ActionSpec(
+            name="product_handoff_check",
+            scope=PRODUCT,
+            summary="check a handoff archive as a submission would, and keep nothing",
+            run=_product_handoff_check,
+            refuses=(INVALID, FAILED),
+            required=("archive",),
+            needs_admin=False,
+            needs_code=False,
+            no_project_data=True,
+            params={"archive": "the upload's own name, as the handoff route holds it; send the "
+                               ".zip to that route, never a path here"},
+        ),
+        ActionSpec(
+            name="product_handoff_submit",
+            scope=PRODUCT,
+            summary="put a handoff archive into a product's import inbox; nothing lands until a "
+                    "person imports it",
+            run=_product_handoff_submit,
+            refuses=(INVALID, NOT_FOUND, FAILED),
+            required=("project", "archive"),
+            needs_admin=False,
+            needs_code=False,
+            params={"archive": "the upload's own name, as the handoff route holds it; send the "
+                               ".zip to that route, never a path here"},
+        ),
+        ActionSpec(
+            name="product_handoff_status",
+            scope=PRODUCT,
+            summary="where a submitted handoff stands, by its reference",
+            run=_product_handoff_status,
+            refuses=(INVALID, NOT_FOUND),
+            required=("project", "reference"),
+            needs_admin=False,
+            needs_code=False,
+            params={"reference": "what the submission answered, `sub-` and 32 characters"},
         ),
         ActionSpec(
             name="product_file_defect",

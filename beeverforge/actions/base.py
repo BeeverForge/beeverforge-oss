@@ -534,6 +534,10 @@ class ActionSpec:
     #: the code, and the rows that work without it — the product owner's conversation, its
     #: requirements, its context — say so on themselves.
     needs_code: bool = True
+    #: WHETHER THE ROW ANSWERS ABOUT NO PROJECT'S DATA (#263): what the deployment accepts, or a
+    #: dry run over what the caller itself sent. A credential confined to projects may run such a
+    #: row without naming one; every other row that names no project is closed to it.
+    no_project_data: bool = False
     #: WHETHER THIS ROW CHANGES THE INSTALLATION ITSELF (#741) — the registry's projects, the
     #: people the deployment names, the poller's schedule — rather than work inside it. Such a row
     #: is THE ADMINISTRATOR'S, and `perform` refuses it to any credential scoped to an area: a

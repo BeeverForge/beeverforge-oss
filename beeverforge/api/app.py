@@ -807,6 +807,7 @@ def _route_classes() -> dict[tuple[str, str], str]:
              ("POST", "/api/temporal/approve/{project}/{issue}"),
              ("POST", "/api/temporal/act/{project}/{issue}"),
              ("POST", "/api/product/{project}/attachments"),
+             ("POST", "/api/product/{project}/handoff"),
              ("GET", "/api/product/{project}/attachments/{ident}"),
              ("GET", "/api/product/{project}/documents/file/{path:path}"),
              ("POST", "/api/preview/{project}/{unit}/start"),
@@ -834,7 +835,8 @@ def _route_classes() -> dict[tuple[str, str], str]:
              ("GET", "/api/address"), ("GET", _v1("/api/address")),
              ("GET", "/api/v1/vocabulary"), ("GET", health.VERSION_PATH),
              ("POST", "/api/act/{name}"), ("POST", "/api/projects"),
-             ("POST", "/api/jobs"), ("POST", "/api/temporal/jobs"))
+             ("POST", "/api/jobs"), ("POST", "/api/temporal/jobs"),
+             ("POST", "/api/product/handoff/check"))
     return table
 
 
@@ -978,6 +980,10 @@ def _gate_verdict(path: str, credential: str, query: str = "",
     subject = door.subject
     if subject is None:
         return _Refusal(401, _unauthorized(door.provider))
+    if _only_a_producer(subject) and not _PRODUCER_PATHS.match(path):
+        log.warning("DENIED_PRODUCER %s %s", method, path)
+        return _Refusal(403, {"detail": "this credential hands a product to the deployment and "
+                                        "reads nothing else of it."})
     scopes = _scopes_of(subject)
     wanted = _scope_of_path(path)
     if scopes is not None and wanted is not None and wanted not in scopes:
@@ -1002,6 +1008,20 @@ def _gate_verdict(path: str, credential: str, query: str = "",
         if refused is not None:
             return refused
     return None
+
+
+#: Everything a credential that only produces reaches over HTTP (#263): the four handoff verbs and
+#: who it is. Its area is the product's, and the product's reads are not a producer's.
+_PRODUCER_PATHS = re.compile(
+    r"^/api/(?:(?:v1/)?whoami|act/product_handoff_(?:discover|check|submit|status)"
+    r"|product/handoff/check|product/[^/]+/handoff)$")
+
+
+def _only_a_producer(subject) -> bool:
+    from beeverforge.policy import authz
+    from beeverforge.policy.vocabulary import PRODUCER
+
+    return authz.roles_of(subject, env=os.environ) == {PRODUCER}
 
 
 #: What a door says when it cannot check anybody. Two causes, one posture — CLOSED — and neither
@@ -5133,6 +5153,65 @@ async def product_attachment_upload(project: str, request: Request) -> JSONRespo
     await asyncio.to_thread(
             actions.audit, "product_say", by=actor, project=proj.name, outcome=actions.done(""))
     return JSONResponse({"ok": True, **kept.as_dict()})
+
+
+# ── A HANDOFF FROM ANOTHER MACHINE (#263) ────────────────────────────────────────────────────────
+#
+# The archive is the request's BODY, as a file a person hands the product role is: admitted before
+# it is read, read only up to the contract's bound whatever `Content-Length` claims, kept while one
+# row reads it and removed however that ends.
+
+
+async def _handoff_upload(row: str, request: Request, project: str = "") -> JSONResponse:
+    from beeverforge.actions.catalog import handoff_target
+    from beeverforge.contracts.handoff import MAX_ARCHIVE_BYTES
+    from beeverforge.product import handoff_door
+
+    actor = _actor(request)
+    named = {"project": project} if project else {}
+    got = actions.admit(actions.CATALOG[row], by=actor, project=project)
+    out = None
+    if not got.allowed:
+        out = actions.refused(got.code, got.why, reason=got.reason,
+                              **({"role": got.role} if got.reason == actions.NOT_ROLE else {}))
+    elif project:
+        _, out = await asyncio.to_thread(handoff_target, project)
+    if out is not None:
+        await asyncio.to_thread(actions.audit, row, by=actor, project=project, outcome=out)
+        return _catalog_refusal(out)
+    held = await asyncio.to_thread(handoff_door.new_upload)
+    try:
+        size = 0
+        with open(held, "xb") as sink:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > MAX_ARCHIVE_BYTES:
+                    said = f"the archive is larger than the {MAX_ARCHIVE_BYTES} bytes taken here"
+                    await asyncio.to_thread(
+                        actions.audit, row, by=actor, project=project,
+                        outcome=actions.refused(actions.INVALID, said))
+                    return JSONResponse({"ok": False, "message": said, "detail": said,
+                                         "code": actions.INVALID}, status_code=413)
+                sink.write(chunk)
+        outcome = await actions.perform(row, by=actor, archive=held.name, **named)
+    finally:
+        held.unlink(missing_ok=True)
+    if not outcome.ok:
+        return _catalog_refusal(outcome)
+    return JSONResponse({"ok": True, "message": outcome.message, "code": outcome.code,
+                         "data": dict(outcome.data)})
+
+
+@app.post("/api/product/handoff/check", dependencies=_AUTH)
+async def product_handoff_check(request: Request) -> JSONResponse:
+    """The dry run: the .zip as the body, the verdict and its findings back. Keeps nothing."""
+    return await _handoff_upload("product_handoff_check", request)
+
+
+@app.post("/api/product/{project}/handoff", dependencies=_AUTH)
+async def product_handoff_submit(project: str, request: Request) -> JSONResponse:
+    """The .zip as the body, into this product's import inbox; answers the reference."""
+    return await _handoff_upload("product_handoff_submit", request, project)
 
 
 @app.get("/api/product/{project}/attachments/{ident}")

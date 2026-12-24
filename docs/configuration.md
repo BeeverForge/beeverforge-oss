@@ -200,6 +200,15 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
 
     A secret in both a product and a board variable resolves to the product credential, as above;
     these variables count as configuration too.
+  - **`BEEVERFORGE_PRODUCER_TOKENS` — a machine that hands a product over** (the `producer` role,
+    #263), one `token:id:display` per producer and no shared form. It reaches the four handoff
+    steps of [the handoff contract](reference/handoff.md#handing-a-handoff-over-the-api) and nothing
+    else: no page, no list, no stream, and no import. These variables count as configuration too.
+
+    ```
+    BEEVERFORGE_PRODUCER_TOKENS="s3cret-e:studio:The Studio"
+    ```
+
   - `BEEVERFORGE_IDENTITY` names the identity provider; `local` (the default) is the variables above.
     A provider that asserts groups grants a scope by naming it (`product`); groups it does not
     recognise are ignored rather than treated as areas. SAML and the like are add-ons registered

@@ -80,6 +80,7 @@ from beeverforge.login_names import (
     BOARD_SHARED_ENV,
     CLOSING_ENVS,
     PEOPLE_ENV,
+    PRODUCER_PEOPLE_ENV,
     PRODUCT_PEOPLE_ENV,
     PRODUCT_SHARED_ENV,
     SHARED_ENV,
@@ -88,6 +89,7 @@ from beeverforge.policy.vocabulary import (
     ADMIN,
     FLOOR,
     OPERATOR,
+    PRODUCER,
     PRODUCT,
     REQUESTER,
     roles_from_group,
@@ -276,6 +278,11 @@ class LocalIdentity:
             token = str(credential or "").strip()
             if not token or self._refused:
                 return None
+            for person in _people(self._env.get(PRODUCER_PEOPLE_ENV, "")):
+                if hmac.compare_digest(token, person.token):
+                    # NO GROUP: `product` would grant `requester`, and a producer holds one role
+                    return Subject(id=person.id, display=person.display or person.id,
+                                   via="local", roles=(PRODUCER,))
             for person in _people(self._env.get(PRODUCT_PEOPLE_ENV, "")):
                 if hmac.compare_digest(token, person.token):
                     return Subject(id=person.id, display=person.display or person.id,

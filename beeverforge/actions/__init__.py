@@ -445,7 +445,7 @@ def _outside_the_confinement(found: ActionSpec, by: Actor, project: str) -> str:
     if found.installation:
         return (f"{found.name} changes this installation, which a confined credential may not do "
                 f"— nothing was done. Ask somebody with an unconfined credential.")
-    if not named:
+    if not named and not found.no_project_data:
         return (f"{found.name} names no project, and this credential is confined to "
                 f"{', '.join(sorted(by.projects or ())) or 'no projects'} — nothing was done. Ask "
                 f"somebody with an unconfined credential.")
@@ -788,6 +788,10 @@ def _loggable(key: str, params: dict[str, object],
         said = outcome.data if outcome is not None and outcome.ok else {}
         out["people"] = loggable(out["people"], {r: said[r] for r in ("admins", "engineers")
                                                  if r in said})
+    if key == "product_handoff_submit" and outcome is not None:
+        # WHAT WAS SUBMITTED: the row is handed an upload's throwaway name, so the record names
+        # the reference the submission is followed by, a refused one's too
+        out["reference"] = str(outcome.data.get("reference") or "")
     if key == "claim_release" and outcome is not None and outcome.ok:
         # WHOSE CLAIM WAS FREED (#750): the one release that is not the holder's is audited with
         # the holder it had, on the line that names who released it

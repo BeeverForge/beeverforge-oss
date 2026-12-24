@@ -38,8 +38,9 @@ answers without one: the local-development posture, never the production one.
 
 **Areas and roles.** A credential may act in the **floor** (the factory: jobs, boards, projects),
 in the **product** area (the product role, its documents and attachments), or in both (an unscoped
-credential), and holds roles out of `viewer`, `requester`, `product-owner`, `operator`, `approver`
-and `admin`. `GET /api/whoami` answers its areas and its `roles`, and each row of
+credential), and holds roles out of `viewer`, `requester`, `product-owner`, `operator`, `approver`,
+`admin` and `producer` (a machine handing a product over, refused every path but
+[the handoff's](handoff.md#handing-a-handoff-over-the-api) and `whoami`). `GET /api/whoami` answers its areas and its `roles`, and each row of
 `GET /api/v1/actions` carries the `role` it needs; a screen decides what to draw from those. The product area is every path under `/api/product/` and every catalogue row
 named `product_*`; every other path under `/api/` is the floor, with one read the product area
 makes too: `GET /api/board/{project}` for a project with a product role, never with `?pr=` (#562).
@@ -202,6 +203,8 @@ means any credential the deployment issued.
 | WS | `/api/product/stream` | product | the conversation with the product role (stream, section 4) |
 | GET | `/api/product/{project}/attachments` | product | deprecated alias of `/api/v1/product/{project}/attachments` |
 | POST | `/api/product/{project}/attachments` | product | keep one file for a message |
+| POST | `/api/product/{project}/handoff` | product, the `producer` role | a handoff `.zip` as the body, into the product's import inbox; answers its reference ([handoff](handoff.md)) |
+| POST | `/api/product/handoff/check` | product, the `producer` role | a handoff `.zip` as the body; the verdict and findings, nothing kept |
 | GET | `/api/product/{project}/attachments/{ident}` | product | a file sent in one of the person's conversations |
 | GET | `/api/product/{project}/documents` | product | deprecated alias of `/api/v1/product/{project}/documents` |
 | GET | `/api/product/{project}/documents/file/{path:path}` | product | one of the product's documents, as it is |
@@ -407,6 +410,8 @@ names, so a front end knows which entry of `GET /api/v1/may` governs each contro
 | POST | `/api/preview/{project}/{unit}/start` | `preview_start` |
 | POST | `/api/preview/{project}/{unit}/stop` | `preview_stop` |
 | POST | `/api/product/{project}/attachments` | `product_say` |
+| POST | `/api/product/{project}/handoff` | `product_handoff_submit` |
+| POST | `/api/product/handoff/check` | `product_handoff_check` |
 | POST | `/api/projects` | `project_add` |
 | POST | `/api/projects/{name}/enabled` | `enable` |
 | POST | `/api/projects/{name}/memory` | `project_memory_import` |

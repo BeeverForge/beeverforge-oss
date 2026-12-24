@@ -20,8 +20,9 @@ from tests.test_sso_is_a_row_the_core_ships import Issuer, provider
 
 #: The seven the issue names, plus `people_name`, a later row that also names no project: the
 #: read computes the list from the catalogue and this pins it so a new such row shows in review.
-SEVEN = {"env_context", "env_read", "preview_proposal", "people_invite", "people_revoke",
-         "poller_pause", "poller_resume", "people_name"}
+DEPLOYMENT_ROWS = {"env_context", "env_read", "preview_proposal", "people_invite", "people_revoke",
+                   "poller_pause", "poller_resume", "people_name", "product_handoff_discover",
+                   "product_handoff_check"}
 
 
 @pytest.fixture(autouse=True)
@@ -208,14 +209,14 @@ def test_a_viewer_holds_every_row_marked_reads_through_the_read_and_the_act(benc
         assert said.status_code != 403, (name, said.text)
 
 
-def test_without_a_project_only_the_seven_deployment_rows_answer(bench):
+def test_without_a_project_only_the_deployment_rows_answer(bench):
     client, issuer = bench
     said = client.get("/api/v1/may", headers=_headers(_oidc(issuer, "adm@acme.test",
                                                             ("admin",))))
     assert said.status_code == 200, said.text
     body = said.json()
     assert body["project"] is None and body["card"] is None
-    assert set(body["actions"]) == SEVEN
+    assert set(body["actions"]) == DEPLOYMENT_ROWS
     assert set(body["actions"]) == {
         n for n, s in actions.CATALOG.items() if "project" not in s.parameters}
 
