@@ -79,6 +79,17 @@ PINNED = {
     "GIT_COMMITTER_EMAIL": "bed@beeverforge.invalid",
 }
 
+#: NO GIT MAINTENANCE BEHIND A BUILD'S BACK: a commit may leave `git maintenance run --auto`
+#: running on after it returned, and the lock it takes and drops in the template reads as the
+#: template changed in place, which refuses every test copied after it. The suite's git
+#: configuration says so already (`conftest.py`); this holds for a build that runs without it.
+NO_MAINTENANCE = {
+    "GIT_CONFIG_COUNT": "3",
+    "GIT_CONFIG_KEY_0": "maintenance.auto", "GIT_CONFIG_VALUE_0": "false",
+    "GIT_CONFIG_KEY_1": "gc.auto", "GIT_CONFIG_VALUE_1": "0",
+    "GIT_CONFIG_KEY_2": "receive.autogc", "GIT_CONFIG_VALUE_2": "false",
+}
+
 
 class BedRefused(RuntimeError):
     """A template changed in place, or a shape a copy could not be told its path in."""
@@ -183,7 +194,7 @@ class Bed:
         try:
             try:
                 with pytest.MonkeyPatch.context() as env:
-                    for key, value in PINNED.items():
+                    for key, value in {**PINNED, **NO_MAINTENANCE}.items():
                         env.setenv(key, value)
                     build(where, env)
             finally:
