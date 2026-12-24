@@ -409,10 +409,15 @@ def admit(found: ActionSpec, *, by: Actor, project: str = "", project_grants=Non
 
     # A PRODUCT ADMIN OPERATING THEIR OWN PRODUCT (#489) enters the floor for these rows, on the
     # project that says so and no other; `authz.may` below decides the rest
-    if not by.may_enter(found.scope) and not (
-            found.name in authz.PRODUCT_OPERATOR_ROWS
-            and project and (by.projects is None or by.may_touch(project))
-            and operates_its_product(by, project_grants or _policy_project(project))):
+    entered = by.may_enter(found.scope)
+    if (not entered and found.name in authz.PRODUCT_OPERATOR_ROWS and project
+            and (by.projects is None or by.may_touch(project))):
+        grants = project_grants or _policy_project(project)
+        unread = authz.operator_grants_unread(_policy_subject(by), grants, env=os.environ)
+        if unread:
+            return Admission(False, UNAVAILABLE, unread, UNAVAILABLE, found.role)
+        entered = operates_its_product(by, grants)
+    if not entered:
         remedy = ("ask somebody who administers this deployment" if found.installation
                   else f"ask somebody whose credential covers the {found.scope}")
         return Admission(False, OUT_OF_SCOPE, (

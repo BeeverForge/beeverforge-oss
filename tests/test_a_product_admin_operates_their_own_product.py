@@ -169,3 +169,75 @@ def test_through_the_panels_door_their_act_runs_on_their_own_product_alone(proje
 
     assert own.status_code == 200 and ran == [("resume", "acme", ANA)], own.text
     assert (other.status_code, never.status_code) == (403, 403)
+
+
+@pytest.mark.parametrize("on", (False, True))
+def test_a_jobs_detail_is_read_only_for_their_own_product(projects, monkeypatch, on):
+    from types import SimpleNamespace
+
+    from beeverforge.api import app
+
+    async def connect():
+        return None
+
+    async def job_detail(_client, project, issue, _namespace):
+        return {"project": project, "issue": issue}
+
+    engine = SimpleNamespace(connect=connect, job_detail=job_detail)
+    monkeypatch.setattr(app, "_temporal", lambda: (engine, "", "default"))
+    projects(**({"product_admins_operate": True} if on else {}))
+    client = _client(monkeypatch)
+
+    own = client.get("/api/v1/jobs/acme/1/detail")
+    other = client.get("/api/v1/jobs/zeta/1/detail")
+
+    assert (own.status_code, other.status_code) == ((200 if on else 403), 403), own.text
+    if on:
+        assert own.json()["project"] == "acme"
+
+
+def test_the_floor_they_read_holds_no_other_projects_work(projects, monkeypatch):
+    """The poller's pause note is free text and reaches every project's floor: an admin of one
+    product reads the floor confined to it."""
+    from beeverforge import floor
+
+    async def gathered(**_given):
+        return floor.FloorInputs(
+            connected=True, engine_address="engine:7233",
+            intake={"paused": True, "note": "held while zeta is migrated"},
+            projects=[{"name": n, "enabled": True} for n in ("acme", "zeta")],
+            jobs=[{"project": "zeta", "issue": "7", "status": "running"}], inbox=[])
+
+    monkeypatch.setattr(floor, "gather", gathered)
+    projects(product_admins_operate=True)
+
+    answer = _client(monkeypatch).get("/api/v1/floor/acme")
+
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["confined_to"] == ["acme"]
+    assert "zeta" not in answer.text
+
+
+@pytest.mark.parametrize("source", ("grants", "registry"))
+def test_what_cannot_be_read_is_unavailable_and_never_out_of_scope(projects, monkeypatch,
+                                                                   source):
+    from beeverforge.policy import authz
+
+    projects(product_admins_operate=True)
+    client = _client(monkeypatch)
+
+    def unreadable(*_a, **_k):
+        raise OSError("the store is away")
+
+    if source == "grants":
+        monkeypatch.setattr(authz, "_project_roles", unreadable)
+        refused = actions.admit(actions.CATALOG["skip"], by=_ana(), project="acme")
+        assert (refused.allowed, refused.code) == (False, actions.UNAVAILABLE)
+    else:
+        monkeypatch.setattr(ProjectRegistry, "get", unreadable)
+        monkeypatch.setattr(ProjectRegistry, "list", unreadable)
+
+    read = client.get("/api/v1/floor/acme")
+    acted = client.post("/api/act/resume", json={"params": {"project": "acme", "issue": "1"}})
+
+    assert (read.status_code, acted.status_code) == (503, 503), (read.text, acted.text)

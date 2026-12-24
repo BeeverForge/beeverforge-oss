@@ -146,6 +146,15 @@ def operates(subject: Subject | None, project) -> bool:
         return False
 
 
+def operator_grants_unread(subject: Subject | None, project, *, env=None) -> str:
+    """Why `operates` could not be answered, or "": a grant source that could not be read, on a
+    project that lets its product admins operate it, is `unavailable` and never "no" (ADR-0057
+    D1)."""
+    if getattr(project, "product_admins_operate", False) is not True:
+        return ""
+    return roles_and_problem(subject, project, env=env)[1]
+
+
 def _host_approver_roles(subject: Subject, env=None) -> set[str]:
     names = _names(subject)
     if not names:
