@@ -44,6 +44,15 @@ and `admin`. `GET /api/whoami` answers its areas and its `roles`, and each row o
 named `product_*`; every other path under `/api/` is the floor, with one read the product area
 makes too: `GET /api/board/{project}` for a project with a product role, never with `?pr=` (#562).
 
+**Confinement to projects.** A deployment may confine a credential to named projects (ADR-0057 D3):
+`GET /api/whoami` answers `projects` sorted, or `null` when unconfined. Its acts stay on its
+projects; a project outside answers as unregistered; a project-less or installation row is refused.
+The eight lists (`/api/v1/projects`, `/api/v1/product/projects`, `/api/v1/jobs`,
+`/api/v1/temporal/jobs`, `/api/v1/attention`, `/api/v1/inbox`, `/api/v1/decisions`,
+`/api/v1/coordinator/messages`) answer only its projects, and the poller's `intake` on the jobs
+list carries only their rounds, with no pause note; floor, budget, health, streams and sockets
+answer 403 `confined`. `GET /api/v1/may` without a project answers every row refused.
+
 **A dashboard on another origin** is admitted by `BEEVERFORGE_PANEL_ORIGINS`, which names the
 origins explicitly; a CORS preflight is answered without a credential, and the request after it is
 gated like any other.
@@ -57,6 +66,7 @@ the list of what it could not read:
 |---|---|---|
 | 401 | no credential, or one nobody issued | `{"detail": "unauthorized"}`, plus `"login": "<path>"` when the deployment's identity provider has a login page |
 | 403 | a credential scoped away from the path's area | `{"detail": "this credential is scoped to <areas> and that is part of the <area>."}` |
+| 403 | a confined credential on a whole-deployment read, stream or socket | `{"detail": "<one sentence saying it is confined>", "code": "confined"}` |
 | 503 | the identity provider cannot check anybody right now | `{"detail": "identity provider unavailable…"}` |
 | 4xx from an action | a catalogued action refused what was asked | `{"detail": "<the action's own sentence>"}` |
 | 4xx from a read | a read refused what was asked — a project it does not hold, a parameter past its declared bound; `openapi.json` names each status a read refuses with | `{"detail": "<the read's own sentence>"}` |
@@ -242,6 +252,11 @@ means any credential the deployment issued.
 | GET | `/api/v1/whoami` | every credential | who this credential is, and which areas it may act in |
 | GET | `/api/whoami` | every credential | deprecated alias of `/api/v1/whoami` |
 <!-- routes:end -->
+
+**Confined lists.** A list answers its bare JSON array when unconfined; a confined caller receives
+`{"items": [...], "confined_to": ["<project>", …]}`. A whole-deployment read carries `confined_to`
+the same way; without it the server is too old to confine. A project outside is the unregistered
+404; an unreadable registry refuses a confined caller's lists and paths with a 503.
 
 **Payloads.** The API describes its own HTTP routes at `/openapi.json` (and `/docs`), served
 whether or not the default front end is on, and the same description is committed with the code
@@ -477,7 +492,7 @@ saying so.
 <!-- installation:start -->
 | name | takes | what it does |
 |---|---|---|
-| `people_invite` | `person`, [`display`], [`product`], [`board`] | a one-time link that registers a person, vouched for by the caller (`beeverforge people invite`) |
+| `people_invite` | `person`, [`display`], [`product`], [`board`], [`projects`] | a one-time link that registers a person, vouched for by the caller; `projects` confines them to those projects (`beeverforge people invite`) |
 | `people_revoke` | `person` | takes a person off the deployment: their registration, their sessions and any open invitation; the last person registered is refused while no credential is configured, since the panel would open to whoever arrives (`beeverforge people revoke`) |
 | `people_name` | `person`, `display` | says what a login is called, so a sentence that names the approvers or the operators says each person once by that name: two logins given the same name are one person, a login nobody named is said as it is (`beeverforge people name`) |
 | `poller_pause` | [`note`] | holds pickup everywhere; `data.in_flight` is the jobs still running, `null` when they could not be read (`beeverforge poller pause`) |

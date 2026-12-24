@@ -309,7 +309,7 @@ class LocalIdentity:
                 roles: tuple[str, ...] = ()
                 for group in groups:
                     roles += roles_from_group(group)
-                if not roles and not groups:
+                if not roles:
                     roles = (ADMIN,)
                 return Subject(id=registered.id, display=registered.display or registered.id,
                                via="local", groups=groups, roles=tuple(dict.fromkeys(roles)))
