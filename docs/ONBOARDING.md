@@ -203,38 +203,40 @@ and every job died on "image not found", one layer away from its cause).
 
 Then open http://localhost:8787 in a browser — the panel, the product's reference surface
 (http://localhost:8080 is the durable engine's own UI, useful for debugging). On a fresh
-install the panel is an **empty floor** with "+ New project" — that is correct; §2 fills it.
+install the panel is an **empty floor** with "New production line" — that is correct; §2 fills it.
 
 <a id="the-new-panel"></a>
-> **The new panel, if you want to try it.** The panel is being rebuilt in React, on the
+> **The new panel, and the way back.** The panel is rebuilt in React, on the
 > [front-end API](reference/the-front-end-api.md) alone, in a repository of its own:
-> [BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel), which is to
-> replace the core's page. It reaches a deployment as that
-> repository's image, which `docker-compose.yml` names as the service `panel`, pinned by digest, in
-> front of the core (the service `core`) on the same address. It is not the default yet: until the
-> switch ([BeeverForge/beeverforge-panel#20](https://github.com/BeeverForge/beeverforge-panel/issues/20))
-> the address above serves the core's own page, and the new panel is neither started nor
-> downloaded. Three rows of `.env.compose` turn it on, together — `.env.compose.example` carries
-> them, commented:
+> [BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel). It reaches a
+> deployment as that repository's image, which `docker-compose.yml` names as the service `panel`,
+> pinned by digest, in front of the core (the service `core`): it passes the API, the streams, the
+> sign-in and the previews on. Every address and link you kept opens on it. The core answers on a
+> second port, 8786 (`BEEVERFORGE_CORE_PORT`), which nobody opens and which must be free.
+>
+> **For one release you can go back** to the page the core itself serves. Write these four rows in
+> `.env.compose`, together (`.env.compose.example` carries them, commented):
 >
 > ```bash
-> BEEVERFORGE_PANEL_REPLICAS=1     # start it
-> BEEVERFORGE_PANEL_PULL=missing   # let compose pull its image
-> BEEVERFORGE_CORE_PORT=8786       # the core's own page moves here; the port must be free
+> BEEVERFORGE_PANEL_REPLICAS=0     # do not start the panel's image
+> BEEVERFORGE_PANEL_PULL=never     # nor download it
+> BEEVERFORGE_CORE_PAGE=on         # the core serves its own page
+> BEEVERFORGE_CORE_PORT=8787       # where you open the panel: the same value as PANEL_PORT
 > ```
 >
-> Then `docker compose --env-file .env.compose up -d`. http://localhost:8787 is now the new panel,
-> passing the API, the streams, the sign-in and the previews to the core, and the core's own page
-> is still at http://localhost:8786. To go back, delete the three rows and run the same command.
+> Then `docker compose --env-file .env.compose up -d`. To return to the panel, delete the four rows
+> and run the same command. Part of the four is refused: `beeverforge init` and
+> `beeverforge preflight` name the row that is missing, and the core does not start, with the
+> reason in `docker compose --env-file .env.compose logs core`. The old page goes in the release
+> after the one that made this panel the default
+> ([BeeverForge/beeverforge-panel#21](https://github.com/BeeverForge/beeverforge-panel/issues/21)).
 >
 > | the floor | one line |
 > |---|---|
-> | ![The new panel's floor: every production line with its live card and the station it has reached, the oldest ask a red plate with its answers, and what needs you beside them](assets/panel-floor.png) | ![One line on the new panel: its stations with the time each took, the merge gate with the review's findings, its live log and the tech lead](assets/panel-line.png) |
+> | ![The panel's floor: every production line with its live card and the station it has reached, the oldest ask a red plate with its answers, and what needs you beside them](assets/panel-floor.png) | ![One line on the panel: its stations with the time each took, the merge gate with the review's findings, its live log and the tech lead](assets/panel-line.png) |
 >
-> It does not yet do everything the core's page does: its
-> [parity audit](https://github.com/BeeverForge/beeverforge-panel/blob/main/docs/PARITY.md) lists
-> each gap with the issue that closes it, and it has not yet been run against a real deployment
-> ([BeeverForge/beeverforge-panel#19](https://github.com/BeeverForge/beeverforge-panel/issues/19)).
+> Its [parity audit](https://github.com/BeeverForge/beeverforge-panel/blob/main/docs/PARITY.md)
+> says where each thing the old page did is now.
 
 > **Nothing to do here about the job workspace, and there used to be.** Until 2026-08-30 this
 > step was one `sudo` line on Linux — `sudo mkdir -p /var/lib/beeverforge-work && sudo chown

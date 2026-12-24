@@ -109,9 +109,9 @@ beeverforge act card_check -p myapp -P title="Add a health endpoint" -P body="##
 Serve 200 at /health"
 ```
 
-That page is the core's own. The panel rebuilt in React, which is to replace it, is the image of a
+That page is the core's own. The panel rebuilt in React, which replaces it, is the image of a
 repository of its own, [BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel), and this door
-does not run it: the compose stack does, once `.env.compose` turns it on
+does not run it: the compose stack does
 ([ONBOARDING, the new panel](../ONBOARDING.md#the-new-panel)). To open it in front of
 `beeverforge serve` instead, run its development server from a clone of that repository, which
 needs Node 24 LTS and npm:

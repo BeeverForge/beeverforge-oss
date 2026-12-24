@@ -468,7 +468,7 @@ BOXES: dict[str, tuple] = _checked({
     # job in flight keeps replaying; the runner is the fargate package's, reached through the
     # `box_runner.fargate` entry point — the module docstring says why the two are split.
     # THIS ROW MOVES OUT WITH THE RUNNER (a whole `box.fargate` add-on row) once the box axis's
-    # traits-as-data (`JobParams.box`, stamped by `start_jobs`) has carried a REAL plugin box
+    # traits-as-data (`JobParams.box`, stamped by every door) has carried a REAL plugin box
     # through a job end to end; until then `params.traits()` falls back to it for the histories
     # that predate the stamp.
     "fargate": (BoxTraits("fargate", remote=True, honours_image=False, idempotent=True,

@@ -453,6 +453,11 @@ class GitHubForge(ForgeAdapter):
             )
         except OSError as exc:
             return argv_too_long(args, exc, log)
+        finally:
+            # a merge or a close moves cards by the project's own automation
+            from beeverforge.adapters.tracker.github_project import drop_shared_board_after
+
+            drop_shared_board_after(args)
 
     #: The clock a rate limit's reset is read against (#698); a test injects its own.
     clock: Callable[[], float] = time.time

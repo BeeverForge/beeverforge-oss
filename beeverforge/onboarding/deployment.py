@@ -1027,8 +1027,15 @@ BEEVERFORGE_PANEL_TOKEN=
 """)
 
     # NAMED BY THE INSTALLER (#561): the default front end is a setting, and a setting nobody can
-    # see in their own file is one only somebody who read the code can change
+    # see in their own file is one only somebody who read the code can change. NOT ON THE COMPOSE
+    # STACK, where the panel is an image of its own and the compose file decides the core's page
+    # (`BEEVERFORGE_CORE_PAGE`, BeeverForge/beeverforge-panel#20): there the row changed nothing.
     parts.append("""
+# ── What answers on the panel's port ──
+# The panel, an image of its own in front of the core. For one release the core's old page is
+# still there to go back to, with four rows that go together: they are in .env.compose.example,
+# under THE WAY BACK, and part of them is refused by name.
+""" if answers.runtime == "compose" else """
 # ── The default front end ──
 # The panel's page, at / and under /p/, /product/ and /logs/. `off` serves the API, its two
 # streams, the sign-in and the previews, and no page: for a deployment with screens of its own,

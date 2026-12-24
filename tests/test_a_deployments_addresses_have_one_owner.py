@@ -497,22 +497,21 @@ def _compose(env: dict[str, str]) -> dict:
     return out
 
 
-#: The three rows that turn the new panel on (BeeverForge/beeverforge-panel#9, ADR-0059 D7).
-_NEW_PANEL_ON = {"BEEVERFORGE_PANEL_REPLICAS": "1", "BEEVERFORGE_PANEL_PULL": "missing",
-                 "BEEVERFORGE_CORE_PORT": "8786"}
+#: The rows of the way back that say which service runs (BeeverForge/beeverforge-panel#20, ADR-0059 D7).
+_WAY_BACK = {"BEEVERFORGE_PANEL_REPLICAS": "0", "BEEVERFORGE_CORE_PORT": "8787"}
 
 
 def _answers_the_person(compose: dict) -> str:
-    """The service on the address a person types: the new panel when it runs, else the core."""
+    """The service on the address a person types: the panel when it runs, else the core."""
     return "panel" if compose["replicas"].get("panel") else "core"
 
 
 @pytest.mark.parametrize("env", [
     {},
     {"PANEL_PORT": "9000", "TEMPORAL_UI_PORT": "8081", "TEMPORAL_PORT": "7300"},
-    _NEW_PANEL_ON,
-    {**_NEW_PANEL_ON, "PANEL_PORT": "9000"},
-], ids=["as shipped", "every port moved", "the new panel on", "the new panel on, moved"])
+    _WAY_BACK,
+    {"PANEL_PORT": "9000", "BEEVERFORGE_PANEL_REPLICAS": "0", "BEEVERFORGE_CORE_PORT": "9000"},
+], ids=["as shipped", "every port moved", "the way back", "the way back, moved"])
 def test_the_compose_file_links_to_the_ports_it_PUBLISHES(env):
     compose = _compose(env)
 
@@ -520,15 +519,15 @@ def test_the_compose_file_links_to_the_ports_it_PUBLISHES(env):
         assert urlsplit(url).port == compose["published"]["temporal-ui"], (
             f"{service} links the engine UI at {url}; it is published on "
             f"{compose['published']['temporal-ui']}")
-    # THE PERSON'S ADDRESS IS PANEL_PORT, WHICHEVER PANEL ANSWERS IT: the core's page until a
-    # deployment turns the new panel on, the new panel after. A link the board writes is the same
-    # link either way, and must land on the one that runs.
+    # THE PERSON'S ADDRESS IS PANEL_PORT, WHICHEVER PANEL ANSWERS IT: the panel's image, or the
+    # core's own page on the way back. A link the board writes is the same link either way, and
+    # must land on the one that runs.
     answers = _answers_the_person(compose)
     for service, url in compose["reach"]["BEEVERFORGE_PANEL_URL"].items():
         assert urlsplit(url).port == compose["published"][answers], (service, url, answers)
     if answers == "panel":
         assert compose["published"]["core"] != compose["published"]["panel"], (
-            "the core and the new panel publish one host port: the second to start is refused")
+            "the core and the panel publish one host port: the second to start is refused")
     # Inside the compose network a client dials the CONTAINER's port, whatever is published.
     for service, where in compose["reach"]["TEMPORAL_ADDRESS"].items():
         assert urlsplit(f"//{where}").port == compose["container"]["temporal"], (service, where)
@@ -536,15 +535,15 @@ def test_the_compose_file_links_to_the_ports_it_PUBLISHES(env):
 
 
 def test_the_compose_file_publishes_the_definitions_ports_under_the_definitions_names():
-    from beeverforge.listeners import ENGINE, ENGINE_UI, PANEL
+    from beeverforge.listeners import CORE, ENGINE, ENGINE_UI, PANEL, PUBLISHED_BY_COMPOSE
 
-    # READ BY WHAT THE ROW DOES, not by its spelling: the core's mapping now nests the panel's
-    # variable inside BEEVERFORGE_CORE_PORT (BeeverForge/beeverforge-panel#9), and the property
-    # was always that the definition's variable and default decide the port. The new panel
-    # (`panel`) answers the same address when it runs, so the definition holds it too, and so it
-    # does the core (`core`, the service called `panel` before it).
-    for service, listener in (("temporal", ENGINE), ("temporal-ui", ENGINE_UI), ("core", PANEL),
-                              ("panel", PANEL)):
+    # READ BY WHAT THE ROW DOES, not by its spelling: the property is that the definition's variable
+    # and default decide the port. EVERY PUBLISHED PORT IS IN THE DEFINITION, because preflight finds
+    # free what the definition names and nothing else.
+    owners = {"temporal": ENGINE, "temporal-ui": ENGINE_UI, "core": CORE, "panel": PANEL}
+    assert set(_compose({})["published"]) == set(owners)
+    assert set(owners.values()) == set(PUBLISHED_BY_COMPOSE)
+    for service, listener in owners.items():
         as_shipped = _compose({})["published"][service]
         moved = _compose({listener.port_var: "9999"})["published"][service]
         assert (as_shipped, moved) == (listener.default_port, 9999), (
@@ -568,7 +567,7 @@ def test_preflight_reads_the_same_table():
     from beeverforge import listeners, preflight
 
     assert preflight.PUBLISHED_PORTS == tuple(
-        (one.name, one.port_var, one.default_port) for one in listeners.LISTENERS)
+        (one.name, one.port_var, one.default_port) for one in listeners.PUBLISHED_BY_COMPOSE)
 
 
 def _port_literals(source: str, ports: set[int]) -> list[tuple[int, str]]:
@@ -607,9 +606,9 @@ def test_the_literal_scan_can_FAIL():
 
 @pytest.mark.whole_tree
 def test_no_deployment_port_is_spelled_outside_the_one_definition():
-    from beeverforge.listeners import LISTENERS
+    from beeverforge.listeners import PUBLISHED_BY_COMPOSE
 
-    ports = {one.default_port for one in LISTENERS}
+    ports = {one.default_port for one in PUBLISHED_BY_COMPOSE}
     package = ROOT / "beeverforge"
     spelled = []
     for path in sorted(package.rglob("*.py")):

@@ -400,3 +400,19 @@ def build_board(project, *, token: str | None = None, token_provider=None) -> Bo
         f"A project configures a board with board_owner/board_number; if this tracker has no "
         f"board, remove those options rather than leaving them pointing at nothing."
     )
+
+
+def build_polled_board(project) -> BoardAdapter | None:
+    """`build_board` with the credential the pickup reads the board with (#1466): the project's
+    tracker token, else the deployment's provider for its vendor, minted only when a read needs it.
+
+    `build_board(project)` alone holds no credential, and a worker whose only one is
+    `BEEVERFORGE_BOT_TOKEN` has no `gh` login to answer for it."""
+    from beeverforge.adapters import board as boards
+    from beeverforge.credentials import tracker_token_for
+    from beeverforge.factory import bot_token_provider_for
+
+    token = tracker_token_for(project)
+    return boards.build_board(
+        project, token=token,
+        token_provider=None if token else bot_token_provider_for(project, "tracker"))
