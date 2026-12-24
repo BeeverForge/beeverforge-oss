@@ -258,6 +258,24 @@ async def test_a_worker_restarted_in_the_middle_of_a_run_runs_it_again_on_the_ne
     assert [r.attempt for r in RUNS] == [0, 1], "a launcher would take the second for the first"
 
 
+async def test_every_try_of_the_pre_flight_together_holds_a_job_less_than_twenty_minutes(env):
+    """Read from the order the engine was given. A job waits for its pre-flight before anything
+    else, and twenty minutes is what its one try had (#1297)."""
+    async with _worker(env):
+        h = await _start(env, "done")
+        await _ends(h)
+
+    [asked] = [e.activity_task_scheduled_event_attributes
+               for e in (await h.fetch_history()).events
+               if e.activity_task_scheduled_event_attributes.activity_type.name
+               == "preflight_check"]
+    tries, policy = asked.retry_policy.maximum_attempts, asked.retry_policy
+    waits = sum(policy.initial_interval.ToTimedelta().total_seconds()
+                * policy.backoff_coefficient ** n for n in range(tries - 1))
+    assert tries > 1, "a worker that goes away in that moment lets the card through ungated"
+    assert tries * asked.start_to_close_timeout.ToTimedelta().total_seconds() + waits < 20 * 60
+
+
 async def test_a_worker_that_went_while_the_seal_was_checked_does_not_drop_the_answer(env):
     """A person's answer survives the worker that went away while its seal was checked: the next
     worker checks the same seal and acts on it, once."""
