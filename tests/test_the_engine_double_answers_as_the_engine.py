@@ -237,6 +237,22 @@ async def test_the_schedules(client):
     assert sweep["known"] is False and "state" not in sweep
 
 
+async def test_a_schedule_that_fired(client):
+    """The floor reads a poller that ticks by when it fired last and how often it did."""
+    if isinstance(client, Engine):
+        client.schedule(SCHEDULE_ID, every=EVERY, fired_ago=timedelta(seconds=1))
+    else:
+        await client.get_schedule_handle(SCHEDULE_ID).trigger()
+
+    async with asyncio.timeout(30):
+        while (read := await view.intake(client))["num_actions"] != 1:
+            await asyncio.sleep(0.05)  # the engine counts a tick a moment after it fires it
+
+    assert (read["known"], read["on"]) == (True, True)
+    assert 0 <= read["fired_ago_s"] < 30 and read["fired_at"]
+    assert 0 < read["next_in_s"] <= EVERY.total_seconds()
+
+
 async def test_what_is_not_there_is_refused(client):
     absent = client.get_workflow_handle("beeverforge-beta-404")
     for ask in (absent.describe, lambda: absent.query("recent"),

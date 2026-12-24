@@ -6,9 +6,9 @@ see `docs/configuration.md`) and build screens of its own on the same API. This 
 API's contract: the credentials, the refusals, every route, and the streams. To build a screen of
 your own, start with [building-a-front-end.md](building-a-front-end.md).
 
-It is pinned: `tests/test_the_front_end_api_is_a_contract.py` fails when a route exists that this
-document does not list, when a row here names a route that does not exist or sits in another area,
-and when the default front end calls anything not listed here.
+The routes a release answers are published with it in
+[integration-contract.json](integration-contract.json), which CI writes again from the code and
+compares. The tables below are kept by hand beside it.
 
 **A worked example.** [BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel)
 is a whole front end built on this contract and nothing else: the panel rebuilt in React, which is to

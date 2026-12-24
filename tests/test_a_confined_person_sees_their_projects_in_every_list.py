@@ -262,3 +262,17 @@ def test_other_projects_newer_jobs_do_not_push_a_confined_person_s_out_of_the_li
         assert answer.json()["per_project"]["alpha"]["lane"]["cards"] == ["7"], answer.text
     else:
         assert _projects_named(_items(answer.json())) == {"alpha"}, answer.text
+
+
+def test_other_projects_newer_jobs_do_not_push_a_confined_person_s_out_of_attention(deployment):
+    """Attention reads one page of running jobs and says when that page was full."""
+    for n in range(app_module._RUNNING_PAGE + 1):
+        _parked(deployment.engine, "beta", str(1000 + n))
+
+    answer = deployment.client.get("/api/v1/attention", headers=deployment.confined)
+
+    assert answer.status_code == 200, answer.text
+    assert _projects_named(_items(answer.json())) == {"alpha"}, answer.text
+    assert app_module._INCOMPLETE not in answer.text
+    whole = deployment.client.get("/api/v1/attention", headers=deployment.unconfined)
+    assert app_module._INCOMPLETE in whole.text, "the page was not filled: this proves nothing"
