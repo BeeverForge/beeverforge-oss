@@ -4,7 +4,7 @@
 - **Note (2026-11-06, #1):** D1 has since been implemented as `policy/authz.py::may`; the action layer and the role vocabulary are built on it.
 - **Note (2026-12-19, #204):** of D3, `people invite --by` is gone: the option is refused and the CLI
   vouches as its shell login.
-- **Note (2026-12-24, #263) — proposed, not yet accepted:** D3 gains a seventh role, `producer`,
+- **Note (2026-12-24, #263): accepted.** D3 gains a seventh role, `producer`,
   for a machine that hands a product to a deployment and does nothing else (see "The producer"
   under D3), and a confined holder may run a row that answers about no project's data. The six
   roles keep every power they had and gain none.
@@ -250,7 +250,7 @@ deployment grants roles; it cannot invent one, for the same reason it cannot inv
   is a narrowing D6 names. It does not hold `approver` (D4); its old-way approval lasts through D5
   release 1, like the panel's.
 
-**The producer** *(proposed, #263)*. None of the six roles fits a producer on another machine: the
+**The producer** *(accepted 2026-12-24, #263)*. None of the six roles fits a producer on another machine: the
 narrowest that may write in `product`, `requester`, talks to the product role, files tickets and
 reads every page a viewer does. So the set gains one role:
 
@@ -275,7 +275,7 @@ actions, roles and reads of a project stay within its projects. A project outsid
 has exactly the status, body and sentence of one nobody registered; a row outside it, naming no
 project, or installation row is refused before any role decides (but for a row that answers about
 no project's data, `ActionSpec.no_project_data`: what a deployment accepts of a handoff, and its
-dry run over what the caller sent — *proposed, #263*); lists, the floor, the budget,
+dry run over what the caller sent — *accepted, #263*); lists, the floor, the budget,
 the costs, the live streams and the sockets answer only its projects, and the health read fails
 closed with 403 `confined`. A socket or frame naming a project outside the confinement is refused
 as for a project nobody registered, and a socket whose project leaves the confinement at a
