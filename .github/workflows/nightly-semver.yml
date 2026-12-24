@@ -1,0 +1,70 @@
+# Read a finished run. Nothing in nightly-release.yml or release.yml waits for this workflow.
+name: OSS nightly SemVer simulation
+
+on:
+  workflow_run:
+    workflows: ["nightly release"]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  compare:
+    if: >-
+      github.repository == 'BeeverForge/beeverforge-oss' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.run_attempt == 1 && github.run_attempt == 1 &&
+      startsWith(github.event.workflow_run.created_at, '2026-12-') &&
+      (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+    steps:
+      # Only run trusted default-branch code. Read the published tag as data.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check publication and read the tagged notes
+        id: publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.nightly_semver prepare
+      - name: Install verified Claude Code
+        if: steps.publication.outputs.ready == 'true'
+        shell: bash
+        run: |
+          version=2.1.332
+          platform=linux-x64
+          fingerprint=31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
+          release="https://downloads.claude.ai/claude-code-releases/$version"
+          cd "$(mktemp -d)"
+          export GNUPGHOME
+          GNUPGHOME="$(mktemp -d)"
+          curl -fsSL https://downloads.claude.ai/keys/claude-code.asc | gpg --batch --import
+          curl -fsSLO "$release/manifest.json"
+          curl -fsSLO "$release/manifest.json.sig"
+          gpg --batch --status-fd 1 --verify manifest.json.sig manifest.json > signature-status
+          awk -v key="$fingerprint" '$2 == "VALIDSIG" && $NF == key { valid=1 } END { exit !valid }' signature-status
+          curl -fsSL "$release/$platform/claude" -o claude
+          checksum="$(jq -er --arg platform "$platform" '.platforms[$platform].checksum | select(test("^[0-9a-f]{64}$"))' manifest.json)"
+          printf '%s  claude\n' "$checksum" | sha256sum --check --status
+          install -m 0755 claude "$RUNNER_TEMP/claude"
+          "$RUNNER_TEMP/claude" --help | grep -- '--restricted'
+      - name: Compare with the published version
+        if: steps.publication.outputs.ready == 'true'
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          DISABLE_AUTOUPDATER: "1"
+        run: python3 -m scripts.nightly_semver compare
+      - name: Send the comparison to Nightly Releases
+        if: steps.publication.outputs.ready == 'true'
+        env:
+          NIGHTLY_TEAMS_WEBHOOK: ${{ secrets.NIGHTLY_TEAMS_WEBHOOK }}
+        run: python3 -m scripts.nightly_semver send
