@@ -165,6 +165,8 @@ def _forget(*args: str, input: str | None = None):
 # ── the command ─────────────────────────────────────────────────────────────────────────────────
 
 def test_every_layer_the_role_remembers_goes_and_nothing_of_another_project_does(remembered):
+    keys = {name: sealed.key_folder(product_key(remembered[name])) for name in ("books", "shop")}
+    assert all(list(folder.glob("*.key")) for folder in keys.values())
     shop_before = _what_is_remembered(remembered["shop"])
     people_before = _people()
 
@@ -177,6 +179,8 @@ def test_every_layer_the_role_remembers_goes_and_nothing_of_another_project_does
                      "closed": [], "open": ["books: still open"]}, books
     assert not _bytes_kept(remembered["books"]), "a file's bytes outlived its claims"
     assert _what_is_remembered(remembered["shop"]) == shop_before, "another product's went"
+    assert not keys["books"].exists(), "the keys of its conversations stayed"
+    assert list(keys["shop"].glob("*.key")), "another product's keys went"
     assert _bytes_kept(remembered["shop"]), "another product's files went"
     assert shop_before["said"] and shop_before["closed"] and shop_before["files"], shop_before
     assert shop_before["allowed"] == ("3f9a1c2b4d5e", "ana"), shop_before

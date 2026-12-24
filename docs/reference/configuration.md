@@ -669,9 +669,9 @@ Under 16 characters it is refused. Above that it is taken as it is: a short or g
 protects no better than it is hard to guess.
 
 **While a configured vault or store does not answer**, nothing sealed is read and nothing is written
-readable in its place. In the panel, a person who opens a conversation sees it empty, with
-"something broke on our side — nothing was sent; try again in a moment."; a message they write then
-is acknowledged, but no answer shows on that page, even after the key is back, until they reload it.
+readable in its place. In the panel, a person who opens a conversation is told
+"something broke on our side — nothing was sent; try again in a moment.", and so is a message they
+write then: nothing is acknowledged until the page is subscribed again.
 Lines said meanwhile are not kept in the record (the log says `could not record a turn`), and
 sending a file fails. Restore the source, or check `beeverforge doctor`, which names what failed.
 

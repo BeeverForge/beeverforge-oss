@@ -20,7 +20,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
-import json
 import logging
 import os
 import re
@@ -28,8 +27,6 @@ import secrets
 import shutil
 import tempfile
 import time
-import urllib.parse
-import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -66,10 +63,6 @@ ESCAPE_BYTES = b"bf0:\x00"
 #: A secret shorter than this is a placeholder somebody forgot, not a key.
 MIN_SECRET = 16
 
-VAULT_RESOURCE = "https://vault.azure.net"
-_VAULT_HOST = ".vault.azure.net"
-_VAULT_API = "7.4"
-_VAULT_TIMEOUT = 10
 #: Seconds a vault that did not answer is not asked again: a conversation is thousands of rows.
 _RETRY_SECONDS = 15
 
@@ -463,11 +456,6 @@ def _locked():
 
 # ── the vault ───────────────────────────────────────────────────────────────────────────────────
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None  # a token of this machine is sent to the address named and nowhere else
-
-
 def _from_vault(url: str) -> bytes:
     if held := _HELD.get(url):
         return held
@@ -484,33 +472,13 @@ def _from_vault(url: str) -> bytes:
 
 
 def _vault_secret(url: str) -> str:
-    """The secret's value, read with a token of the machine's own identity."""
-    from beeverforge.adapters.credential import foundry
+    from beeverforge.adapters.credential import vault
 
-    parts = urllib.parse.urlsplit(url)
-    if parts.scheme != "https" or not (parts.hostname or "").endswith(_VAULT_HOST) \
-            or not parts.path.startswith("/secrets/"):
-        raise NoInstallationKey(f"{VAULT_ENV} is not a secret's address "
-                                f"(https://<vault>{_VAULT_HOST}/secrets/<name>)")
-    token = foundry.machine_token(VAULT_RESOURCE,
-                                  (os.environ.get(foundry.CLIENT_ID_ENV) or "").strip())
-    if token is None:
-        raise NoInstallationKey(f"the vault named by {VAULT_ENV} cannot be read: this machine's "
-                                f"identity gave no token for it")
-    query = urllib.parse.urlencode({"api-version": _VAULT_API})
-    request = urllib.request.Request(f"{url.split('?')[0]}?{query}",
-                                     headers={"Authorization": f"Bearer {token[0]}"})
     try:
-        with urllib.request.build_opener(_NoRedirect).open(request,
-                                                           timeout=_VAULT_TIMEOUT) as answer:
-            value = json.loads(answer.read().decode("utf-8")).get("value")
-    except (OSError, ValueError, AttributeError) as exc:
-        status = getattr(exc, "code", "") or type(exc).__name__
-        raise NoInstallationKey(f"the vault named by {VAULT_ENV} did not answer ({status})") \
-            from None
-    if not isinstance(value, str):
-        raise NoInstallationKey(f"the vault named by {VAULT_ENV} answered with no secret")
-    return value
+        return vault.secret(url)
+    except vault.NoSecret as exc:
+        raise NoInstallationKey(f"the vault secret named by {VAULT_ENV} cannot be had: "
+                                f"{exc}") from None
 
 
 # ── said to whoever runs it ─────────────────────────────────────────────────────────────────────
