@@ -5189,12 +5189,12 @@ async def _product_pending(*, project: str, by: Actor) -> Outcome:
 
     from beeverforge.roles import waiting as kept
 
+    mine, all_read = (await asyncio.to_thread(kept.of_person, proj, by.id)
+                      if getattr(proj, "product", None) is not None else ([], True))
     rows += [{"token": "", "text": str(row["draft"].get("title") or ""),
               "since": datetime.fromtimestamp(row["at"], UTC).isoformat(),
               "kind": "requirement", "number": None, "approve": "", "reject": "",
-              "thread": row["conversation"]}
-             for row in (await asyncio.to_thread(kept.of_person, proj, by.id)
-                         if getattr(proj, "product", None) is not None else ())]
+              "thread": row["conversation"]} for row in mine]
 
     # AND THE CARDS WHOSE WORK STOPPED AND WAIT ON THIS PERSON (#482): a product admin's alone —
     # answered on the card, so they carry no token, and counted in their own words; `None` when
@@ -5204,7 +5204,8 @@ async def _product_pending(*, project: str, by: Actor) -> Outcome:
     # person (accept, draft)" — English, in a thread whose every other line is the product's
     # Portuguese voice, listing routing keys nobody outside this codebase has a meaning for. The
     # kinds still travel in `pending` for a surface that wants to group by them.
-    said, unread, stopped = _waiting_said(proj, staged=len(rows), stopped=stopped)
+    said, unread, stopped = _waiting_said(proj, staged=len(rows), stopped=stopped,
+                                          all_read=all_read)
     return done(said, project=proj.name, pending=rows + stopped,
                 count=len(rows) + len(stopped), unread=unread, measured_on=_measured_on(by))
 
@@ -5408,16 +5409,18 @@ async def _notice_answer(*, project: str, id: str, answer: str, by: Actor) -> Ou
                 project=proj.name, id=one["id"], answer=answer)
 
 
-def _waiting_said(proj, *, staged: int,
-                  stopped: list[dict] | None) -> tuple[str, str, list[dict]]:
-    """`product_pending`'s sentence, the one saying the parked cards could not be read (`""` when
-    they were) — which it carries too, never "nothing is parked" (#482, ADR-0041) — and the parked
-    rows it counted."""
-    from beeverforge.product.voice import parked_unread, waiting_with_the_parked
+def _waiting_said(proj, *, staged: int, stopped: list[dict] | None,
+                  all_read: bool = True) -> tuple[str, str, list[dict]]:
+    """`product_pending`'s sentence, the one saying the parked cards or a kept proposal
+    (`all_read`) could not be read (`""` when they were) — which it carries too, never "nothing is
+    parked" (#482, ADR-0041) — and the parked rows it counted."""
+    from beeverforge.product.voice import agenda_unread, parked_unread, waiting_with_the_parked
 
     language = getattr(proj, "language", None)
-    unread = parked_unread(language) if stopped is None else ""
-    if unread and not staged:
+    unread = "\n".join(filter(None, (
+        parked_unread(language) if stopped is None else "",
+        "" if all_read else agenda_unread("proposal", language))))
+    if unread and not staged and not stopped:
         # NOTHING IS KNOWN TO BE WAITING, SO NOTHING IS SAID TO BE (ADR-0041, the review of #837):
         # "nothing waiting on you right now" before "could not be read" is the empty answer the
         # rule forbids. The Pending tab already says the unread sentence alone.
@@ -6834,13 +6837,13 @@ async def _product_agenda(*, project: str, by: Actor) -> Outcome:
     # THE PERSON'S OWN PROPOSALS, AND THE REQUIREMENTS THEIR YES SETTLES (#1479)
     from beeverforge.product.voice import agenda_unread
 
-    proposals = await asyncio.to_thread(_proposals_of, proj, by)
+    proposals, all_read = await asyncio.to_thread(_proposals_of, proj, by)
     unsettled = await asyncio.to_thread(module.unsettled_for, by.id)
-    found += agenda.from_the_proposals(proposals or [], language=language)
+    found += agenda.from_the_proposals(proposals, language=language)
     found += agenda.from_the_requirements(unsettled or [], language=language)
     unread = "\n".join(filter(None, (
         _parked_unread(stopped, language=language),
-        agenda_unread("proposal", language) if proposals is None else "",
+        "" if all_read else agenda_unread("proposal", language),
         agenda_unread("requirement", language) if unsettled is None else "")))
     agent = getattr(getattr(proj, "product", None), "agent_name", "") or ""
     return done(_agenda_said(found, unread, language=language), project=proj.name,
@@ -6849,11 +6852,11 @@ async def _product_agenda(*, project: str, by: Actor) -> Outcome:
                 empty=agenda_empty(language), unread=unread)
 
 
-def _proposals_of(proj, by: Actor) -> list[dict] | None:
+def _proposals_of(proj, by: Actor) -> tuple[list[dict], bool]:
     """The proposals that wait for `by`'s own yes, from the two places `product_pending` reads:
     what is staged (`waiting.in_conversation`'s rule: not answered, expired or replaced) and what a
     session kept (`roles/waiting.py`). A private conversation's only to its owner, whoever asks.
-    None when they could not be read."""
+    With whether all of them could be read: what was read is listed, and the rest is said."""
     from datetime import UTC, datetime
 
     from beeverforge.api.product_chat import staged_for
@@ -6869,8 +6872,8 @@ def _proposals_of(proj, by: Actor) -> list[dict] | None:
         own = getattr(by, "conversation", "") or ""
         return bool(own) and owner_of(where) == owner_of(own)
 
+    found: dict[str, dict] = {}
     try:
-        found: dict[str, dict] = {}
         rooms = {conversation_of(q.token.partition("|")[0], _thaw(q.payload), person=by.id)
                  for q in messages.pending(proj.name) if q.payload}
         for where in filter(may_see, rooms):
@@ -6882,7 +6885,8 @@ def _proposals_of(proj, by: Actor) -> list[dict] | None:
                         "id": one.token, "token": one.token, "text": one.text,
                         "conversation": where, "since": one.ts,
                         "staged": drawn if drawn.get("token") == one.token else {}}
-        for row in kept.of_person(proj, by.id):
+        rows, whole = kept.of_person(proj, by.id)
+        for row in rows:
             if may_see(row["conversation"]):
                 found[row["id"]] = {
                     "id": row["id"], "token": "", "text": str(row["draft"].get("title") or ""),
@@ -6891,8 +6895,8 @@ def _proposals_of(proj, by: Actor) -> list[dict] | None:
                                                     UTC).isoformat()}
     except Exception:  # noqa: BLE001 — unread is said, never an empty list
         log.warning("could not read what waits for a person in %s", proj.name, exc_info=True)
-        return None
-    return list(found.values())
+        whole = False
+    return list(found.values()), whole
 
 
 def _parked_for(proj, by: Actor):
