@@ -27,7 +27,9 @@ import re
 import subprocess
 import tempfile
 import time
+import unicodedata
 from dataclasses import dataclass, field
+from hashlib import blake2b
 from pathlib import Path
 
 from beeverforge import gitcredential, gitowner, gitpin
@@ -44,6 +46,7 @@ from beeverforge.product.corpus import (
     _ASKED_RE,
     _DATE_RE,
     _STATUS_RE,
+    _TITLE_RE,
     ACCEPTED,
     ANSWERED_QUESTIONS_HEADING,
     DECISIONS_HEADING,
@@ -54,9 +57,13 @@ from beeverforge.product.corpus import (
     SUPERSEDED,
     UNRECORDED,
     Corpus,
+    _field_re,
     _status_of,
     _without_comments,
+    file_name,
     find_decisions_table,
+    load_corpus,
+    requester_identity,
 )
 from beeverforge.product.role import IssueDraft, RequirementDraft
 from beeverforge.product.template import EMPTY, RequirementTemplate, load_template
@@ -134,6 +141,9 @@ class WriteResult:
     url: str = ""
     ref: str = ""
     detail: str = ""
+    #: What a correction left on a card and says so (`module.also_on_it`), said AFTER what it did:
+    #: in `detail`, a reader of the count of criteria gone, or of what did not land, lost its own.
+    also: str = ""
     existed: bool = False
     #: whether the proposal reached the branch everyone reads. MERGING IS NOT ACCEPTING (ADR-0032):
     #: the requirement lands as `proposed`, and only a human's confirmation in the channel turns it
@@ -171,6 +181,11 @@ class WriteResult:
     #: `detail` says why and what to do, and no front is counted as left out (`unfiled`).
     waits_for_code: bool = False
 
+    #: THE REQUIREMENT WAS WITHDRAWN, REPLACED OR CHANGED while its cards were being written
+    #: (`prepared.standing`): nothing of it was kept on the board, and `detail` says it, in one
+    #: sentence. Not a failure and not a refusal of the person's.
+    no_longer_stands: bool = False
+
     #: WHAT THIS IS WAS SAVED MOMENTS AGO, in another conversation — found among what arrived
     #: after this proposal's own check, under the product's semaphore (ADR-0051 D7–D9, #266
     #: slice 3). Nothing was written; `ref`/`url` are the existing record's. The reply says the
@@ -185,6 +200,22 @@ class WriteResult:
     #: (`voice.queued`): the poller pulls in board order, and a sentence about an order nothing
     #: wrote is a promise with nothing behind it.
     ranked: str = ""
+
+    #: THE TEXT WENT INTO A REQUIREMENT THAT WAS THERE (`on_the_others`): `number` is the one it
+    #: always had, and nothing was replaced.
+    revised: bool = False
+    #: THE TEXT THIS WRITE LEFT, OR MET, as one token (`text_digest`): what the next yes about it
+    #: carries, so that it agrees to this text and to no other.
+    text: str = ""
+    #: WHAT THE PERSON READ BEFORE THEIR YES IS NO LONGER SO, and nothing was written: what is there
+    #: now is put in front of them again.
+    stale: bool = False
+    #: A CARD THAT WAS THERE, WRITTEN AGAIN WHOLE from the new text of its requirement.
+    rewritten: bool = False
+    #: …AND THE CARDS A NEW TEXT LEFT BEHIND (`new_text.hold`): the ones kept from starting until
+    #: they are written again, and the ones that could not be kept, which the hourly repair takes.
+    held: list[str] = field(default_factory=list)
+    unheld: list[str] = field(default_factory=list)
 
     #: WHY THE MODULE DECLINED, one of `REFUSALS` — or `NOT_REFUSED` (`""`): nobody decided this,
     #: the write was tried and did not happen, a failure. `""` is also what a result rebuilt from
@@ -210,6 +241,9 @@ class WriteResult:
     #: was told under when no round is left (`ops/notice.py`). Neither is the person's to act on.
     retry: bool = False
     notice: str = ""
+    #: …AND A FRONT THE ROUND HAD NO TIME FOR, which nobody tried to write: a round that files some
+    #: and leaves some of these is followed by another, whatever its writer's are.
+    unreached: bool = False
     #: WHAT THE CHECKS FOUND AGAINST A FRONT NOT FILED, word for word. Never in the sentence a
     #: person is told (they can mend none of it); kept where the requirement is shown
     #: (`unfiled.record`), and handed to the next breakdown, whose writer mends exactly that.
@@ -222,6 +256,10 @@ class WriteResult:
     #: the breakdown found the part already carded (`lacking.criterion_of`). "" for every other
     #: result.
     criterion: str = ""
+
+    #: WHAT OF THE PERSON'S DOCUMENTS A BREAKDOWN WAS NOT WRITTEN FROM, said for them by name and by
+    #: how much (`voice.documents_left_out`): on the first result of the breakdown, "" elsewhere.
+    left_out: str = ""
 
     #: A BREAKDOWN'S FRONT THAT IS NOT A CARD FOR THE BUILDER (S3, #1021): its deliverable is a
     #: business document or a decision, which belongs with the requirements. Nothing was created on
@@ -280,8 +318,10 @@ def slugify(title: str, *, limit: int = 48) -> str:
 #: A heading line: `#`s after any indentation, then whitespace or nothing. The core's readers match
 #: `^##\s` at the margin; Markdown also takes an indented one, and a heading a person sees in the
 #: file is one they believe. Inside a code fence too: the readers do not know fences, so a shell
-#: comment `## setup` in a fenced block ends a section as surely as a heading does.
-_OPENS_A_HEADING = re.compile(r"^([ \t]*)(?=#+(?:\s|$))")
+#: comment `## setup` in a fenced block ends a section as surely as a heading does. A line that
+#: already opens with `\#` is escaped once more, so the reader's one removal (`corpus.as_written`)
+#: gives back exactly what was said (#241).
+_OPENS_A_HEADING = re.compile(r"^([ \t]*)(?=\\*#+(?:\s|$))")
 
 
 def _one_line(text: str) -> str:
@@ -299,9 +339,14 @@ def _as_text(text: str) -> str:
                      for line in (text or "").strip().splitlines())
 
 
+#: The section a draft's conflicts are written in, when it has any.
+CONFLICTS_HEADING = "Conflicts raised while drafting"
+
+
 def render_requirement(
     draft: RequirementDraft, *, number: int, asked_by: str = "", date: str = "",
     source: str = "", template: RequirementTemplate | None = None,
+    would_replace: str = "", agreed: bool = False,
 ) -> str:
     """The requirement as it will live in the repository — the same shape as the template, because
     a document a human cannot edit by hand is not a document, it is a database with extra steps.
@@ -312,7 +357,7 @@ def render_requirement(
     missing and the reader reports it; nothing is invented. No text of the draft, nor `asked_by`,
     `date` or `source` beside it, can open a line the reader takes for the document's own
     (`_one_line`, `_as_text`)."""
-    status = "proposed"
+    status = "accepted" if agreed else "proposed"
     lines = [
         f"# REQ-{number:04d} — {_one_line(draft.title)}",
         "",
@@ -321,6 +366,10 @@ def render_requirement(
         f"- **Date:** {_one_line(date) or UNRECORDED}",
         f"- **Supersedes:** {', '.join(f'REQ-{n:04d}' for n in draft.supersedes) or '—'}",
     ]
+    if would_replace:
+        # AGREED ONES IT WAS TO REPLACE, that its writer could not take out of force: the yes of
+        # one who may agree to this text does it (`accept_requirement`)
+        lines.append(f"- **Would replace:** {_one_line(would_replace)}")
     if source := _one_line(source):
         lines.append(f"- **Source:** {source}")
     if template is not None:
@@ -345,7 +394,7 @@ def render_requirement(
         # Conflicts are recorded IN the document, not just reported in chat. A contradiction found
         # while drafting and then lost in a Slack scrollback is a contradiction that gets
         # rediscovered the expensive way.
-        lines += ["## Conflicts raised while drafting", ""]
+        lines += [f"## {CONFLICTS_HEADING}", ""]
         for c in draft.conflicts:
             ref = f"REQ-{c.requirement:04d}" if c.requirement else "an existing requirement"
             lines.append(f"- **{_one_line(c.kind)}** {ref} — {_one_line(c.explanation)}")
@@ -402,9 +451,9 @@ def _git(args: list[str], cwd: Path | None = None) -> tuple[int, str]:
     ident = ["-c", f"user.name={bot.name}", "-c", f"user.email={bot.email}"]
     try:
         with gitowner.serving(args) as served:
-            p = subprocess.run(["git", *ident, *served], cwd=cwd, capture_output=True, text=True,
-                               timeout=_GIT_TIMEOUT, check=False,
-                               env=gitcredential.forge_env(gitcredential.reached(args)))
+            command, env = gitcredential.signed(["git", *ident, *served])
+            p = subprocess.run(command, cwd=cwd, capture_output=True, text=True,
+                               timeout=_GIT_TIMEOUT, check=False, env=env)
     except gitowner.Refused as exc:
         log.warning("BEEVERFORGE_PRODUCT_GIT_REFUSED git %s: %s", gitpin.subcommand(args),
                     _scrub(str(exc)))
@@ -446,14 +495,185 @@ def _fold_replacement_conflicts(draft: RequirementDraft) -> RequirementDraft:
     Only `duplicates` folds. A `contradicts`/`narrows`/`depends_on` conflict is a tension for a
     person to resolve — retiring the old text on one of those would put a decision in their mouth.
     """
-    dup = {c.requirement for c in draft.conflicts if c.kind == "duplicates" and c.requirement}
-    if not dup.difference(draft.supersedes):
+    merged = what_it_replaces(draft)
+    if not set(merged).difference(draft.supersedes):
         return draft
-    merged = sorted(set(draft.supersedes) | dup)
     log.warning("BEEVERFORGE_PRODUCT_SUPERSEDE_FOLDED the draft's duplicates conflict(s) name %s — "
                 "folded into supersedes=%s so the replacement is acted on, not narrated",
-                sorted(dup), merged)
+                sorted(set(merged).difference(draft.supersedes)), merged)
     return draft.model_copy(update={"supersedes": merged})
+
+
+def what_it_replaces(draft: RequirementDraft) -> list[int]:
+    """Every requirement `draft` says it takes the place of, in its `supersedes` or in a
+    `duplicates` conflict (`_fold_replacement_conflicts`)."""
+    return sorted({*draft.supersedes, *(c.requirement for c in draft.conflicts
+                                        if c.kind == "duplicates" and c.requirement)})
+
+
+def text_digest(text: str) -> str:
+    """The words of a requirement's document as one token: a yes carries the one its person read,
+    and the write compares it with what is there. Whitespace says nothing; "" for no text."""
+    words = " ".join((text or "").split())
+    return blake2b(words.encode(), digest_size=12).hexdigest() if words else ""
+
+
+@dataclass(frozen=True)
+class OnTheOthers:
+    """What writing a draft does to the requirements that exist (`on_the_others`): the one it is the
+    new text of, which keeps its number, or the ones it puts out of force."""
+
+    revises: object = None
+    replaces: tuple = ()
+
+    def as_read(self) -> dict:
+        """As data, what a yes carries: which requirement is written anew (0: none, this is a new
+        one), and each one it touches: its number, its text, whether it was agreed to."""
+        touched = (self.revises,) if self.revises is not None else self.replaces
+        return {"revises": self.revises.number if self.revises is not None else 0,
+                "texts": [[one.number, text_digest(one.body), one.is_promise] for one in touched]}
+
+
+def on_the_others(corpus, draft: RequirementDraft, *, asked_by: str = "") -> OnTheOthers:
+    """What writing `draft`, a request of `asked_by`, does to the requirements of `corpus`. Asked
+    for the question, and again by the write of the base it lands on: one rule, so they differ only
+    when the base does.
+
+    IT IS THE NEW TEXT OF ONE, UNDER ITS OWN NUMBER, when that is the only one in force it takes the
+    place of, nobody has agreed to it, and THE SAME PERSON ASKED FOR IT. Another person's request,
+    an agreed one, a reading of the code, a status that cannot be read and several at once are
+    never written over: the draft is a new requirement, and they are replaced by it. So is one of
+    the same title that nobody named and nobody agreed to."""
+    from beeverforge.product.corpus import title_slug
+
+    named = what_it_replaces(draft)
+    found = [one for one in map(corpus.by_number, named) if one is None or one.is_live]
+    twins = [one for one in corpus.live() if one.number not in named and one.status != ACCEPTED
+             and title_slug(one) == slugify(draft.title)]
+    if len(found) == 1 and found[0] is not None and not twins:
+        [one] = found
+        status, _by, unread = _status_of(one.body, one.path)
+        whose = requester_identity(one.asked_by)
+        if status == PROPOSED and not unread and whose and whose == requester_identity(asked_by):
+            return OnTheOthers(revises=one)
+    return OnTheOthers(replaces=tuple(sorted((one for one in [*found, *twins] if one is not None),
+                                             key=lambda one: one.number)))
+
+
+#: What a requirement's document holds that is no draft's to write: what was decided, and which
+#: questions were answered by it.
+_ITS_HISTORY = frozenset({DECISIONS_HEADING.casefold(), ANSWERED_QUESTIONS_HEADING.casefold()})
+
+
+def _parts_of(text: str) -> tuple[str, list[tuple[str, str]]]:
+    """`(the head, [(a section's heading, the section whole)])`, cut where the corpus cuts them."""
+    head, *sections = re.split(r"(?m)^(?=##\s)", text)
+    return head.strip("\n"), [(one.splitlines()[0][2:].strip(), one.strip("\n"))
+                              for one in sections]
+
+
+def revised_requirement(text: str, draft: RequirementDraft, *, number: int,
+                        template: RequirementTemplate | None = None, agreed: bool = False) -> str:
+    """`text`, a requirement nobody has agreed to yet, saying what `draft` says.
+
+    THE DRAFT WRITES the title, the sections a draft has, and what it states of the product's own
+    template. EVERYTHING ELSE STAYS as it was: the number, the status, who asked and when, what it
+    replaced, the register of decisions, the questions answered, and any section a person added."""
+    head, was = _parts_of(text)
+    if agreed:
+        # ONE COMMIT WRITES THE TEXT AND THE STATUS: the yes that revises it agrees to it
+        head = re.sub(r"(?m)^- \*\*Status:\*\*\s*proposed\s*$", "- **Status:** accepted", head,
+                      count=1)
+    fresh, written = _parts_of(render_requirement(draft, number=number, template=template))
+    title = fresh.splitlines()[0]
+    head = (_TITLE_RE.sub(lambda _m: title, head, count=1) if _TITLE_RE.search(head)
+            else f"{title}\n\n{head}")
+    for name in (f.name for f in (template.fields if template else ())):
+        if value := _one_line(draft.fields.get(name, "")):
+            line, there = f"- **{name}:** {value}", _field_re(name).search(head)
+            head = (head[:there.start()] + line + head[there.end():] if there
+                    else f"{head}\n{line}")
+    unsaid = {s.name.casefold() for s in (template.sections if template else ())
+              if not draft.sections.get(s.name, "").strip()}
+    mine = [(h, one) for h, one in written if h.casefold() not in _ITS_HISTORY | unsaid]
+    # A DRAFT WITH NO CONFLICT OR NO QUESTION HAS NO SECTION FOR IT, and the old one goes all the
+    # same: it was about the text that is being written over
+    gone = {h.casefold() for h, _one in mine} | {CONFLICTS_HEADING.casefold(),
+                                                OPEN_QUESTIONS_HEADING.casefold()}
+    kept = [(h, one) for h, one in was if h.casefold() not in gone]
+    register = DECISIONS_HEADING.casefold()
+    last = [one for h, one in kept if h.casefold() == register] or [written[-1][1]]
+    return "\n\n".join([head, *(one for _h, one in mine),
+                        *(one for h, one in kept if h.casefold() != register), *last]) + "\n"
+
+
+#: A list marker and a ticked box at the start of a line say nothing of what is promised.
+_MARKER = re.compile(r"^\s*(?:[-*+•]|\d+[.)])\s+(?:\[[ x]\]\s*)?|^\s*\[[ x]\]\s*")
+_QUOTES = dict.fromkeys(map(ord, "\"'“”„«»‘’`"))
+
+
+def _the_same_words(text: str, *, accents: bool = False) -> str:
+    """`text` with only what changes nothing of what it promises taken out: letter case, accents, a
+    quote, the spaces between words, a list marker or a ticked box, and the stop that ends a line.
+    WHERE IT IS NOT CERTAIN THE PROMISE IS THE SAME, THE TEXT IS ANOTHER: a sign inside a line (an
+    operator, a range, a ratio, a comma that moved) is never dropped."""
+    plain = ("".join(c for c in unicodedata.normalize("NFKD", text or "").casefold()
+                     if accents or not unicodedata.combining(c)).translate(_QUOTES))
+    lines = (" ".join(_MARKER.sub("", line).split()).rstrip(".,;:") for line in plain.splitlines())
+    return "\n".join(line.strip() for line in lines if line.strip())
+
+
+def terms_digest(text: str, *, exact: bool = False) -> str:
+    """The part of a requirement a card is written from, as one token (`text_digest`): its title and
+    its sections, without its head, what it asks, and what was decided or answered since.
+
+    THE ONE PLACE THAT SAYS WHAT IS THE SAME TEXT FOR THE CARDS: a mend by hand that changes only
+    letter case, punctuation, a quote or spacing is not a new text (`_the_same_words`), for the
+    hourly round that holds the cards of an earlier text. `exact` is for a text a person's yes
+    writes: an accent can change a promise ("secretaria", "secretária"), so it is a change there.
+    The rest (case, quotes, spaces, a stop) is still no change, whoever writes it."""
+    head, sections = _parts_of(text)
+    title = _TITLE_RE.search(head)
+    beside = _ITS_HISTORY | {CONFLICTS_HEADING.casefold(), OPEN_QUESTIONS_HEADING.casefold()}
+    words = "\n".join([title.group("title") if title else "", *(
+        one for heading, one in sections if heading.casefold() not in beside)])
+    return text_digest(_the_same_words(words, accents=exact))
+
+
+def _what_changed(before: str, after: str) -> str:
+    """What a revision took out of a requirement and put in it, part by part, each line as the
+    document has it: what its commit says."""
+    (head, was), (new_head, now) = _parts_of(before), _parts_of(after)
+    old, new = dict([("", head), *was]), dict([("", new_head), *now])
+    out: list[str] = []
+    for part in dict.fromkeys([*new, *old]):
+        a, b = ([line for line in side.get(part, "").splitlines()[bool(part):] if line.strip()]
+                for side in (old, new))
+        moved = [f"- {x}" for x in a if x not in b] + [f"+ {x}" for x in b if x not in a]
+        out += [*([f"{part}:"] if part and moved else []), *moved]
+    return "\n".join(out)
+
+
+_WOULD_REPLACE = re.compile(r"(?mi)^-\s*\*\*Would replace:\*\*\s*(.+)$")
+
+
+def would_replace(text: str) -> list[int]:
+    """The agreed requirements a text says it was to take the place of, which stayed in force
+    because its writer could not take them out."""
+    found = _WOULD_REPLACE.search(text or "")
+    return [int(n) for n in re.findall(r"REQ-(\d+)", found.group(1))] if found else []
+
+
+def _agreed_in_force(root: Path, requirements_dir: str, numbers: list[int]) -> list[int]:
+    """Of `numbers`, the requirements somebody agreed to that are in force."""
+    from beeverforge.product.corpus import load_corpus
+
+    folder = root / requirements_dir.strip("/")
+    if not folder.is_dir():
+        return []
+    corpus = load_corpus(folder)
+    return [n for n in numbers if (one := corpus.by_number(n)) is not None
+            and one.is_live and one.is_promise]
 
 
 def _live_twins(root: Path, requirements_dir: str, *, slug: str,
@@ -469,20 +689,20 @@ def _live_twins(root: Path, requirements_dir: str, *, slug: str,
     KNOWS it is replacing something and says so. This one is the case where it does not: on
     2026-07-30 the conversation called the new text "the final version of requirement 2", the
     drafter therefore named only requirement 1 as replaced (which was true, and incomplete), and
-    since this platform has no update-in-place the rewrite minted 0003 and left 0002 standing
+    since this platform had no update-in-place the rewrite minted 0003 and left 0002 standing
     beside it. Two `proposed` texts for one promise, one turn after the second door was shut.
 
     Deterministic, because the tell is arithmetic and not judgment: the slug comes from the title,
     so an identical slug is an identical title. Read with the corpus's own parser rather than a
     private one — the pair that drifted apart is exactly how the status line was missed before.
     """
-    from beeverforge.product.corpus import load_corpus
+    from beeverforge.product.corpus import load_corpus, title_slug
 
     folder = root / requirements_dir.strip("/")
     if not folder.is_dir():
         return []
     return sorted((r.number, r.status) for r in load_corpus(folder).requirements
-                  if r.slug == slug and r.number != number and r.is_live)
+                  if title_slug(r) == slug and r.number != number and r.is_live)
 
 
 #: `req/0007-relatorio-mensal` → (7, "relatorio-mensal")
@@ -577,9 +797,23 @@ def propose_requirement(
     forge_kind: str = GITHUB,
     #: the project's language: what a person reads, and the commit and pull request, are in it
     language: str | None = None,
+    #: what the person read before their yes (`OnTheOthers.as_read`): a base that says otherwise by
+    #: now is not written. "" from a question that did not say it: then nothing is written anew,
+    #: as it was when it was asked. None: nobody was asked, and the base decides
+    as_read: dict | str | None = None,
+    #: whether the yes that writes it may take an agreed requirement out of force (`may_act`): when
+    #: it may not, what the text replaces that is agreed stays in force, and the text is kept
+    may_agree: bool = True,
+    #: the yes that writes it is also the agreement: ONE commit, the requirement written as
+    #: `accepted`, and nothing read back to agree it
+    agreed: bool = False,
 ) -> WriteResult:
     """Write one requirement to the base — directly — and, only when the base refuses, propose it
     on a branch with a review request and land that.
+
+    THE NEW TEXT OF ONE NOBODY HAS AGREED TO KEEPS ITS NUMBER, for the person who asked for it: it
+    is written into that requirement's own file (`on_the_others`), and nothing is minted or
+    replaced.
 
     THE FIRST YES WRITES THE DOCUMENT (ADR-0047, the product owner's call, 2026-09-06). ADR-0032 had
     this function open a review request on a `req/*` branch and merge it herself — mechanism that
@@ -667,7 +901,7 @@ def propose_requirement(
                     "never share a number", docs_repo, number, max(rivals), max(rivals) + 1)
         number = max(rivals) + 1
     body_text = render_requirement(draft, number=number, asked_by=asked_by, date=date,
-                                   source=source)
+                                   agreed=agreed, source=source)
     branch = branch_for(number, draft.title)
     path = f"{requirements_dir.rstrip('/')}/{number:04d}-{slugify(draft.title)}.md"
 
@@ -734,7 +968,7 @@ def propose_requirement(
         # was already reported by the corpus read, and the core's own shape is written.
         template, _ = load_template(tmp / requirements_dir)
         body_text = render_requirement(draft, number=number, asked_by=asked_by, date=date,
-                                       source=source, template=template)
+                                       agreed=agreed, source=source, template=template)
 
         # THE NUMBER IS MINTED FROM THE BASE THIS CLONE HOLDS (#266 slice 3). `number` arrives from
         # the corpus the caller read, and the caller read it before the product's semaphore was
@@ -751,7 +985,7 @@ def propose_requirement(
                         docs_repo, number, fresh - 1, minted)
             number = minted
             body_text = render_requirement(draft, number=number, asked_by=asked_by, date=date,
-                                           source=source, template=template)
+                                           agreed=agreed, source=source, template=template)
             branch = branch_for(number, draft.title)
             path = f"{requirements_dir.rstrip('/')}/{number:04d}-{slugify(draft.title)}.md"
 
@@ -797,8 +1031,24 @@ def propose_requirement(
             return WriteResult(
                 ok=False, refusal=ALREADY_THERE,
                 detail=_w(language, "twin_agreed", listed=listed))
+        does = on_the_others(load_corpus(tmp / requirements_dir.strip("/")), draft,
+                             asked_by=asked_by)
+        one = does.revises if as_read is None or as_read else None
+        if as_read and any(as_read.get(k) != v for k, v in does.as_read().items()):
+            # THE WRITE DECIDES NOTHING THEY DID NOT READ: what is there is another thing by now
+            return WriteResult(ok=False, refusal=NOT_WAITING, stale=True,
+                               detail=_w(language, "not_as_read"))
+        # ONE WHO MAY NOT AGREE CANNOT TAKE AN AGREED REQUIREMENT OUT OF FORCE: the text is kept as
+        # their request, and what it replaces that somebody agreed to stays what the factory
+        # defends until the yes of one who may. Dropping and replacing it are an admin's, here too.
+        kept = [] if may_agree else _agreed_in_force(tmp, requirements_dir,
+                                                     what_it_replaces(draft))
+        if kept:
+            draft = draft.model_copy(update={
+                "supersedes": [n for n in draft.supersedes if n not in kept]})
         unagreed = sorted(n for n, _ in twins)
-        if unagreed or dead:
+        if unagreed or dead or kept:
+            would = ", ".join(f"REQ-{n:04d}" for n in kept)
             merged = sorted(set(draft.supersedes) | set(unagreed))
             log.warning("BEEVERFORGE_PRODUCT_SUPERSEDE_TWIN repo=%s: %s already live under this "
                         "exact "
@@ -807,7 +1057,31 @@ def propose_requirement(
                         ", ".join(f"{n:04d}" for n in unagreed), merged)
             draft = draft.model_copy(update={"supersedes": merged})
             body_text = render_requirement(draft, number=number, asked_by=asked_by, date=date,
-                                           source=source, template=template)
+                                           agreed=agreed, source=source, template=template,
+                                           would_replace=would)
+
+        was = _numbered(tmp / requirements_dir.strip("/"), requirements_dir,
+                        one.number)[1] if one is not None else None
+        how = "Proposed from a product conversation" + (f" with {asked_by}" if asked_by else "")
+        if was is not None:
+            number, path = one.number, f"{requirements_dir.rstrip('/')}/{one.path}"
+            # IT REPLACES NOTHING: it is that requirement, whose own head says what it replaced
+            draft = draft.model_copy(update={"supersedes": [], "conflicts": [
+                c for c in draft.conflicts if c.requirement != number]})
+            body_text = revised_requirement(was, draft, number=number, template=template,
+                                            agreed=agreed)
+            if body_text == was:
+                return WriteResult(ok=True, existed=True, ref=base, merged=True, number=number,
+                                   revised=True, text=text_digest(was))
+            # ITS OWN BRANCH, should the base refuse it: the one the requirement came in by has a
+            # pull request of its own, and that one's end says nothing of this text
+            branch = (f"{branch_for(number, draft.title)}-"
+                      f"{blake2b(body_text.encode(), digest_size=4).hexdigest()}")
+            if found := _already_proposed(forge, docs_repo, branch):
+                return WriteResult(ok=True, url=found, ref=branch, existed=True, number=number,
+                                   revised=True)
+            how = _w(language, "revised_commit", who=asked_by,
+                     changed=_what_changed(was, body_text))
 
         target = tmp / path
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -838,9 +1112,7 @@ def propose_requirement(
                                    language=language)
         if refused:
             return refused
-        message = (f"REQ-{number:04d}: {draft.title}\n\n"
-                   f"Proposed from a product conversation"
-                   + (f" with {asked_by}" if asked_by else "") + ".\n"
+        message = (f"REQ-{number:04d}: {draft.title}\n\n{how}.\n"
                    + (f"Source: {source}\n" if source else ""))
         rc, out = _git(["commit", "-m", message], cwd=tmp)
         if rc != 0:
@@ -851,7 +1123,8 @@ def propose_requirement(
         if rc == 0:
             log.info("BEEVERFORGE_PRODUCT_WRITTEN repo=%s base=%s req=%04d — written directly, as "
                      "proposed", docs_repo, base, number)
-            return WriteResult(ok=True, url="", ref=base, merged=True, number=number)
+            return WriteResult(ok=True, url="", ref=base, merged=True, number=number,
+                               revised=was is not None, text=text_digest(body_text))
         # THE BASE REFUSED — protected, or moved under us. The commit exists locally; it goes out
         # on the proposal branch with a review request, exactly the ADR-0032 path, and the client
         # hears that path's sentence: written, safe, not in the base yet.
@@ -914,7 +1187,8 @@ def propose_requirement(
         # THE NUMBER THIS WRITE MINTED, carried back so the client is told what happened rather
         # than what was predicted. `number` above may have been adopted from a prior attempt or
         # bumped past an unlanded rival; either way it is what the file is called.
-        return WriteResult(ok=True, url=url, ref=branch, merged=merged is True, number=number)
+        return WriteResult(ok=True, url=url, ref=branch, merged=merged is True, number=number,
+                           revised=was is not None, text=text_digest(body_text))
     finally:
         import shutil
 
@@ -1216,6 +1490,10 @@ _WRITES = {
         "fact_title": "Fato: {term}",
         "fact_intro": "Anotado numa conversa com {said_by}.",
         "fact_commit": "fato: {term}\n\nDito por {said_by}{where}.",
+        "criteria_were": "antes o requisito dizia: {was}",
+        "fact_forgotten": "fato retirado: {term}",
+        "fact_history": "Antes:",
+        "fact_was": "até {until} valia: {what} (dito por {who}, aprendido em {when}).",
         "fact_where": " em {where}",
         "not_direct": "o repositório não aceita registro direto ({out})",
         "not_direct_by_hand": "o repositório não aceita registro direto ({out}); anote à mão em "
@@ -1235,6 +1513,12 @@ _WRITES = {
         "drop_not_found": "não encontrei o requisito {number} para dar como abandonado",
         "drop_already": "o requisito {number} já estava dado como abandonado",
         "drop_commit": "requisito {number:04d}: abandonado por {by}",
+        "drop_replaced_ask": (
+            "o requisito {number} tinha ficado no lugar de {named}. Antes de retirá-lo, me diga o "
+            "que acontece com {named}: voltar a valer (restore) ou ficar sem requisito, de "
+            "propósito (none). Não mexi em nada."),
+        "drop_restored": "{named} voltou a valer.",
+        "drop_left": "{named} fica sem requisito, por decisão registrada.",
         "accept_refused_dropped": (
             "o requisito {number} tinha sido dado como abandonado, então não há promessa a "
             "registrar — não mexi em nada. Se ele voltou a valer, me peça de novo e eu escrevo o "
@@ -1253,6 +1537,40 @@ _WRITES = {
         "drop_refused_unknown": (
             "não consegui dar o requisito {number} como abandonado: o texto dele está num formato "
             "que não reconheço com segurança. Não mudei nada — o time foi avisado e resolve."),
+        "revised_commit": ("Texto novo de um requisito que ninguém tinha aceitado ainda, de uma "
+                           "conversa com {who}. O que mudou:\n\n{changed}\n\nO número, quem pediu "
+                           "e as decisões ficam como estavam"),
+        "not_as_read": ("o que existe mudou desde que isto foi mostrado, então não gravei nada."),
+        "replace_same": (
+            "o requisito {number} não pode ficar no lugar dele mesmo, então não mexi em nada. Me "
+            "diga os dois números: o que sai e o que fica."),
+        "replace_missing": (
+            "não encontrei o requisito {other}, então não marquei nada. Me diga o número certo."),
+        "replace_already": "o requisito {number} já estava marcado como substituído pelo {by}",
+        "replace_before": (
+            "o requisito {number} já tinha sido substituído pelo {other}, e essa marca fica como "
+            "está — não mexi em nada."),
+        "replace_dropped": (
+            "o requisito {number} foi dado como abandonado, e quem decidiu e por quê ficam "
+            "escritos nele — não mexi em nada."),
+        "replace_by_dropped": (
+            "o requisito {by} já saiu da mesa, então não pode ficar no lugar do {number} — não "
+            "mexi em nada. Me diga qual é o que vale."),
+        "replace_by_replaced": (
+            "o requisito {by} já foi substituído pelo {other}, então não pode ficar no lugar do "
+            "{number} — não mexi em nada. Me diga qual é o que vale."),
+        "replace_claimed": (
+            "o texto do requisito {other} diz que é ele que fica no lugar do {number}, e não o "
+            "{by} — não mexi em nada. Se é o {other}, me peça para marcar esse; se é o {by}, o "
+            "{other} tem de sair da mesa primeiro."),
+        "replace_by_claimed": (
+            "o texto do requisito {other} diz que ele fica no lugar do {by}, então o {by} não pode "
+            "ficar no lugar de outro — não mexi em nada. Me diga qual dos dois vale."),
+        "replace_unknown": (
+            "não consegui marcar o requisito {number} como substituído: o texto dele está num "
+            "formato que não reconheço com segurança. Não mudei nada — peça ao time para ver esse "
+            "documento."),
+        "replace_commit": "requisito {number:04d}: substituído pelo {by:04d}, a pedido de {who}",
         "baseline_unreadable": (
             "não consegui verificar se esse levantamento já tinha sido feito antes, então não "
             "escrevi nada — assim não fico com dois levantamentos iguais para vocês revisarem. Me "
@@ -1328,6 +1646,10 @@ _WRITES = {
         "fact_title": "Fact: {term}",
         "fact_intro": "Noted in a conversation with {said_by}.",
         "fact_commit": "fact: {term}\n\nSaid by {said_by}{where}.",
+        "criteria_were": "the requirement said before: {was}",
+        "fact_forgotten": "fact taken out: {term}",
+        "fact_history": "Before:",
+        "fact_was": "until {until} it was: {what} (said by {who}, learned {when}).",
         "fact_where": " in {where}",
         "not_direct": "the repository does not accept a direct write ({out})",
         "not_direct_by_hand": "the repository does not accept a direct write ({out}); note it by "
@@ -1347,6 +1669,12 @@ _WRITES = {
         "drop_not_found": "I did not find requirement {number} to drop",
         "drop_already": "requirement {number} was already dropped",
         "drop_commit": "requirement {number:04d}: dropped by {by}",
+        "drop_replaced_ask": (
+            "requirement {number} had replaced {named}. Before it is dropped, tell me what becomes "
+            "of {named}: back in force (restore), or left with no requirement on purpose (none). I "
+            "changed nothing."),
+        "drop_restored": "{named} is in force again.",
+        "drop_left": "{named} is left with no requirement, and that is recorded.",
         "accept_refused_dropped": (
             "requirement {number} had been dropped, so there is no promise to record — I changed "
             "nothing. If it holds again, ask me and I will write the text again for you to "
@@ -1366,6 +1694,39 @@ _WRITES = {
         "drop_refused_unknown": (
             "I could not drop requirement {number}: its text is in a format I do not recognise "
             "safely. I changed nothing — the team has been told and will sort it out."),
+        "revised_commit": ("New text of a requirement nobody had agreed to yet, from a "
+                           "conversation with {who}. What changed:\n\n{changed}\n\nIts number, who "
+                           "asked for it and its decisions stay as they were"),
+        "not_as_read": ("what exists has changed since this was shown, so I wrote nothing."),
+        "replace_same": (
+            "requirement {number} cannot take its own place, so I changed nothing. Tell me the two "
+            "numbers: the one that goes and the one that stays."),
+        "replace_missing": (
+            "I did not find requirement {other}, so I marked nothing. Tell me the right number."),
+        "replace_already": "requirement {number} was already marked as replaced by {by}",
+        "replace_before": (
+            "requirement {number} had already been replaced by {other}, and that mark stays as it "
+            "is — I changed nothing."),
+        "replace_dropped": (
+            "requirement {number} was dropped, and who decided it and why are written in it — I "
+            "changed nothing."),
+        "replace_by_dropped": (
+            "requirement {by} is off the table, so it cannot take the place of {number} — I "
+            "changed nothing. Tell me which one holds."),
+        "replace_by_replaced": (
+            "requirement {by} has itself been replaced by {other}, so it cannot take the place of "
+            "{number} — I changed nothing. Tell me which one holds."),
+        "replace_claimed": (
+            "the text of requirement {other} says that it takes the place of {number}, not {by} — "
+            "I changed nothing. If it is {other}, ask me to mark that one; if it is {by}, {other} "
+            "has to come off the table first."),
+        "replace_by_claimed": (
+            "the text of requirement {other} says that it takes the place of {by}, so {by} cannot "
+            "take the place of another — I changed nothing. Tell me which of the two holds."),
+        "replace_unknown": (
+            "I could not mark requirement {number} as replaced: its text is in a format I do not "
+            "recognise safely. I changed nothing — ask the team to look at that document."),
+        "replace_commit": "requirement {number:04d}: replaced by {by:04d}, asked by {who}",
         "baseline_unreadable": (
             "I could not check whether this survey had already been made, so I wrote nothing — "
             "that way you do not get two identical surveys to review. Ask me again in a moment."),
@@ -1679,7 +2040,7 @@ def issue_body(draft: IssueDraft, *, requirement_path: str, docs_repo: str,
                commit: str = "", docs_url: str = "", awaiting: str = "",
                requester: str = "", requester_forge: str = "", belongs_to: str = "",
                depends_on: tuple[str, ...] | list[str] = (), waits_by: str = "",
-               waits_at: str = "") -> str:
+               waits_at: str = "", runs_there: bool = False) -> str:
     """An issue that cites the requirement it executes — path, and the commit it was read from.
 
     The citation is what makes the issue a unit of EXECUTION rather than a second, drifting copy of
@@ -1700,6 +2061,9 @@ def issue_body(draft: IssueDraft, *, requirement_path: str, docs_repo: str,
     `waits_by` (and `waits_at`) say the card's writer DECIDED what it waits for (#1025): the
     breakdown's cards are written decided, even when they wait for nothing. Without it the body is
     the one it always was.
+
+    `runs_there` says the board runs the card in `belongs_to`, its repository (#1288); without it
+    the board keeps every card in one place, and the card says it is not run from there.
 
     AN ENTRY OF THE DRAFT THAT NAMES NO CARD IS NEVER A DECISION (`contracts.refs.card_named`):
     whoever wrote it, the card keeps the waits that are cards, keeps those words apart
@@ -1748,8 +2112,9 @@ def issue_body(draft: IssueDraft, *, requirement_path: str, docs_repo: str,
         "",
         f"Executes **{cite}** in {where} — {ref}.",
         "",
-        *([f"Its change belongs to `{belongs_to.strip()}`. This board keeps every card in one "
-           f"place, and a card of another repository is not run in this project's.", ""]
+        *([f"Its change belongs to `{belongs_to.strip()}`."
+           + ("" if runs_there else " This board keeps every card in one place, and a card of "
+                                    "another repository is not run in this project's."), ""]
           if (belongs_to or "").strip() else []),
         f"{_FROM_A_REQUIREMENT} If the work needs a decision that is not written there, the "
         "decision belongs in the document first.",
@@ -1804,9 +2169,15 @@ def outside_requirements(forge, docs_repo: str, pr: str, requirements_dir: str) 
     return ""
 
 
+#: The branch a base that refuses the push gets the NEW TEXT of a requirement on
+#: (`propose_requirement`): the requirement's own, with a digest of that text.
+_REVISION_BRANCH_RE = re.compile(r"^req/(\d{4})-.*-[0-9a-f]{8}$")
+
+
 def land_open_proposals(*, docs_repo: str, forge=None, base: str = "main",
                         token: str = "", requirements_dir: str = "requirements",
-                        language: str | None = None) -> list[str] | None:
+                        language: str | None = None,
+                        settled: frozenset[int] = frozenset()) -> list[str] | None:
     """Get every `req/*` branch INTO THE BASE — opening its review request if missing, then merging.
 
     `[]` = swept, nothing needed landing. `None` = THE SWEEP DID NOT RUN, which is a different fact
@@ -1851,6 +2222,10 @@ def land_open_proposals(*, docs_repo: str, forge=None, base: str = "main",
     A closed pull request is somebody's answer of no; re-asking hourly is the loop this platform
     exists not to build. It is left alone, and said out loud in the log, because a `req/*` branch
     nobody wants is a person's to delete, not ours.
+
+    `settled` ARE THE REQUIREMENTS SOMEBODY HAS DECIDED ABOUT. The new text of one (a branch of its
+    own, `_REVISION_BRANCH_RE`) that waited for the base while the text before it was agreed to, or
+    taken off the table, is not landed under that decision: it is left open for a person.
 
     `token` IS ACCEPTED AND IGNORED, exactly as in `propose_requirement`, and for the same reason:
     `runtime/temporal/activities.py::_land_product_proposals` still passes it. THAT CALL SITE NOW
@@ -1921,6 +2296,13 @@ def land_open_proposals(*, docs_repo: str, forge=None, base: str = "main",
                             "review "
                             "request; the text is safe on the branch", docs_repo, branch)
                 continue
+        revision = _REVISION_BRANCH_RE.match(branch)
+        if revision and int(revision.group(1)) in settled:
+            log.error("BEEVERFORGE_PRODUCT_REVISION_LEFT_OPEN repo=%s branch=%s pr=%s — somebody "
+                      "decided about the text of requirement %s that is in the base; this newer "
+                      "one is not put under that decision, and is left open for a person",
+                      docs_repo, branch, pr, revision.group(1))
+            continue
         # ONLY REQUIREMENTS LAND UNATTENDED (#265 §6.4): a branch that reaches anything else —
         # the preview's shape above all — is left open for a person, and the line says why
         why = outside_requirements(forge, docs_repo, pr, requirements_dir)
@@ -2365,7 +2747,7 @@ def fact_file(fact, *, said_by: str, language: str | None = None) -> tuple[str, 
 
 def record_fact(*, docs_repo: str, clone_url: str, term: str, body: str, said_by: str,
                 where: str = "", base: str = "main", today: str | None = None,
-                language: str | None = None) -> WriteResult:
+                language: str | None = None, replaces=None) -> WriteResult:
     """Commit one `aprendido` fact straight to the docs branch — deliberately NOT a pull request.
 
     Requirements go through a PR because the factory DEFENDS them once accepted; a fact enters as
@@ -2379,7 +2761,16 @@ def record_fact(*, docs_repo: str, clone_url: str, term: str, body: str, said_by
     from beeverforge.product.domain import Fact
 
     day = today or datetime.now(UTC).date().isoformat()
-    fact = Fact(term=term.strip(), body=body.strip(), status="aprendido",
+    text_of = body.strip()
+    if replaces is not None:
+        # A FACT THAT CHANGES: the new one is in force at once and the old one is kept as history
+        # in the same file (who, when, what it was); the old file goes in the same commit, so
+        # nothing finds the old text first
+        text_of += (f"\n\n**{_w(language, 'fact_history')}** "
+                    + _w(language, "fact_was", until=day, who=replaces.source or "-",
+                         when=replaces.learned_on or "-",
+                         what=" ".join(replaces.body.split())))
+    fact = Fact(term=term.strip(), body=text_of, status="aprendido",
                 source=said_by.strip(), where=where.strip(), learned_on=day)
     path, text = fact_file(fact, said_by=said_by, language=language)
     # A FACT IS A FILE UNDER `domain/` AND NOTHING ELSE (#265 §6.4): this commits to the base with
@@ -2399,6 +2790,10 @@ def record_fact(*, docs_repo: str, clone_url: str, term: str, body: str, said_by
                                detail=f"could not clone {docs_repo}: {_tail(out)}")
         target = tmp / path
         target.parent.mkdir(parents=True, exist_ok=True)
+        if replaces is not None and replaces.path:
+            old = tmp / "domain" / Path(replaces.path).name
+            if old.is_file() and old != target:
+                _git(["rm", "-q", "--", f"domain/{old.name}"], cwd=tmp)
         target.write_text(text, encoding="utf-8")
         _git(["add", "--", path], cwd=tmp)
         refused = _refused_staging(tmp, FACTS, docs_repo=docs_repo, writer="record_fact",
@@ -2419,6 +2814,53 @@ def record_fact(*, docs_repo: str, clone_url: str, term: str, body: str, said_by
                                detail=_w(language, "not_direct_by_hand", out=_scrub(out)[-120:],
                                          path=path))
         return WriteResult(ok=True, ref=path)
+    finally:
+        import shutil
+
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def forget_fact(*, docs_repo: str, clone_url: str, term: str, base: str = "main",
+                language: str | None = None) -> WriteResult:
+    """Take one fact out of the record, in one commit straight to the docs branch like the one that
+    wrote it: its file goes when it holds that fact alone, else only its entry. Its history is
+    git's."""
+    from beeverforge.product.domain import _ENTRY_RE
+
+    tmp = Path(tempfile.mkdtemp(prefix="beeverforge-fact-"))
+    try:
+        rc, out = _git(gitpin.pinned(["clone", "--no-local", "--depth", "1", "--branch", base,
+                                      "--", clone_url, str(tmp)]))
+        if rc != 0:
+            return WriteResult(ok=False, refusal=NOT_REFUSED,
+                               detail=f"could not clone {docs_repo}: {_tail(out)}")
+        want, touched = " ".join(term.split()).lower(), []
+        for path in sorted((tmp / "domain").glob("*.md")) if (tmp / "domain").is_dir() else ():
+            text = path.read_text(encoding="utf-8", errors="replace")
+            marks = list(_ENTRY_RE.finditer(text))
+            hit = [i for i, m in enumerate(marks) if " ".join(m.group("term").split()).lower()
+                   == want]
+            if not hit:
+                continue
+            if len(marks) == 1:
+                _git(["rm", "-q", "--", f"domain/{path.name}"], cwd=tmp)
+            else:
+                i = hit[0]
+                end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
+                path.write_text(text[:marks[i].start()] + text[end:], encoding="utf-8")
+                _git(["add", "--", f"domain/{path.name}"], cwd=tmp)
+            touched.append(path.name)
+        if not touched:
+            return WriteResult(ok=True, existed=True, ref=term)
+        rc, out = _git(["commit", "-m", _w(language, "fact_forgotten", term=term)], cwd=tmp)
+        if rc != 0:
+            return WriteResult(ok=False, detail=f"nothing to commit: {_tail(out)}",
+                               refusal=NOT_REFUSED)
+        rc, out = _git(gitpin.pinned(["push", "--", clone_url, f"HEAD:{base}"]), cwd=tmp)
+        if rc != 0:
+            return WriteResult(ok=False, refusal=NOT_REFUSED,
+                               detail=_w(language, "not_direct", out=_scrub(out)[-120:]))
+        return WriteResult(ok=True, ref=touched[0])
     finally:
         import shutil
 
@@ -2675,9 +3117,10 @@ def file_document(*, docs_repo: str, clone_url: str, name: str, data: bytes, mes
 
 def file_delivered_documents(*, docs_repo: str, clone_url: str, documents: dict[str, str],
                              message: str, base: str = "main",
-                             language: str | None = None) -> WriteResult:
+                             language: str | None = None, to: str = "") -> WriteResult:
     """THE DOCUMENTS A CARD DELIVERS, filed into the context repository in ONE commit by the factory
     (T7): each at the path it has there, written as the builder wrote it. `message` cites the card.
+    `to` is a branch of their own for documents nobody accepted yet; "" is the base itself.
 
     ONLY WHERE A DELIVERED DOCUMENT MAY GO, read from the base it lands on: the product's design
     records folder (`records_folder` of its `product.yaml`) and its documents folder, prose only,
@@ -2723,7 +3166,7 @@ def file_delivered_documents(*, docs_repo: str, clone_url: str, documents: dict[
         return "", staged
 
     found = _in_the_context_repository(docs_repo=docs_repo, clone_url=clone_url, base=base,
-                                       message=message, change=change, with_head=True)
+                                       message=message, change=change, with_head=True, to=to)
     return found
 
 
@@ -2733,12 +3176,14 @@ _ALREADY_FILED = WriteResult(ok=True, existed=True)
 
 
 def _in_the_context_repository(*, docs_repo: str, clone_url: str, base: str, message: str,
-                               change, with_head: bool = False) -> WriteResult:
+                               change, with_head: bool = False, to: str = "",
+                               spoken: str | None = None) -> WriteResult:
     """One commit to the context repository: a shallow clone, `change(tmp) -> (ref, refusal)`,
     the commit and the push. `ref` is what the caller is told on success; a `refusal` is a
     `WriteResult` that wrote nothing, said by the change itself in the person's language — or
     `_ALREADY_FILED`: there is nothing to commit, and that is the outcome asked for. `with_head`
-    answers the commit the change is on as `ref`, the base's own head when nothing was written."""
+    answers the commit the change is on as `ref`, the base's own head when nothing was written.
+    `spoken`, when given, is the language a base that refuses the push is said in."""
     tmp = Path(tempfile.mkdtemp(prefix="beeverforge-document-"))
     try:
         rc, out = _git(gitpin.pinned(["clone", "--no-local", "--depth", "1", "--branch", base,
@@ -2756,8 +3201,12 @@ def _in_the_context_repository(*, docs_repo: str, clone_url: str, base: str, mes
         if rc != 0:
             return WriteResult(ok=False, detail=f"nothing to commit: {_tail(out)}",
                                refusal=NOT_REFUSED)
-        rc, out = _git(gitpin.pinned(["push", "--", clone_url, f"HEAD:{base}"]), cwd=tmp)
+        rc, out = _git(gitpin.pinned(["push", "--", clone_url,
+                                      f"HEAD:refs/heads/{to}" if to else f"HEAD:{base}"]), cwd=tmp)
         if rc != 0:
+            if spoken:
+                return WriteResult(ok=False, refusal=NOT_REFUSED, detail=_w(
+                    spoken, "not_direct", out=_scrub(out)[-120:]))
             return WriteResult(ok=False, refusal=NOT_REFUSED,
                                detail=f"the repository does not take a direct commit "
                                       f"({_scrub(out)[-120:]})")
@@ -2989,10 +3438,44 @@ def _unread(path: str, sentence: str) -> WriteResult:
     return WriteResult(ok=False, refusal=NOT_REFUSED, ref=path, detail=sentence)
 
 
+_MUST_SECTION = re.compile(r"(?ms)^## What must be true\s*\n(?P<body>.*?)(?=^## |\Z)")
+
+
+def _whole_items(section: str) -> list[str]:
+    """Every item of a list of criteria, WHOLE: bullets or numbers, each with the lines it goes on
+    in; and a line that is of no item is one, so that nothing the list replaces goes unsaid."""
+    items: list[str] = []
+    goes_on = False
+    for line in section.splitlines():
+        text = line.strip()
+        item = re.match(r"(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s*)?(.*)", text)
+        if item:
+            items.append(item.group(1).strip())
+        elif text and goes_on:
+            items[-1] = f"{items[-1]} {text}".strip()
+        elif text:
+            items.append(text)
+        goes_on = bool(text)
+    return [one for one in items if one]
+
+
+def change_criteria(text: str, criteria: list[str]) -> tuple[str, list[str]]:
+    """`(text, the criteria it had)`: the section "What must be true" says `criteria` now, as they
+    stand."""
+    found = _MUST_SECTION.search(text)
+    if found is None:
+        return text, []
+    old = _whole_items(found.group("body"))
+    new = "\n".join(f"- [ ] {_one_line(c)}" for c in criteria if str(c).strip())
+    return text[:found.start("body")] + "\n" + new + "\n\n" + text[found.end("body"):], old
+
+
 def record_decision(*, docs_repo: str, clone_url: str, path: str, number: int,
                     decision: str, decided_by: str, where: str = "", base: str = "main",
                     today: str | None = None, settles=(),
-                    language: str | None = None) -> WriteResult:
+                    language: str | None = None, criteria=None,
+                    instead_of: list[str] | None = None,
+                    knowing: list[str] | None = None) -> WriteResult:
     """Write one decision into a requirement's register — THE WRITER THAT DID NOT EXIST.
 
     The register was rendered by `render_requirement`, read by `corpus._decision_rows`, and
@@ -3010,8 +3493,15 @@ a conversation that scrolls. The role said it better than anybody: *"if this onl
     Committed straight to the docs branch, exactly like `accept_requirement` and for the same
     reason: an authorised person said so in the channel, and a pull request reviewing a sentence
     nobody is arguing about is the ceremony that teaches people to click through.
+
+    `criteria` ARE THE WHOLE LIST, WRITTEN INSTEAD OF `instead_of`: with another list there by now,
+    nothing is written (`WriteResult.stale`), or somebody else's criterion would go with it. The
+    same with a decision in the register that is not one it was written `knowing`: its words may
+    say the contrary of the one that has just been taken.
     """
     import datetime
+
+    from beeverforge.product import existing_cards
 
     day = today or datetime.datetime.now(datetime.UTC).date().isoformat()
     if not (decision or "").strip():
@@ -3028,7 +3518,20 @@ a conversation that scrolls. The role said it better than anybody: *"if this onl
             ok=False, refusal=NOT_FOUND, detail=_w(language, "decision_not_found", number=number)))
         if refused:
             return refused
-        updated, outcome = add_decision_row(text, day=day, decision=decision,
+        was: list[str] = []
+        if knowing is not None and existing_cards.not_known(text, knowing):
+            return WriteResult(ok=False, refusal=NOT_WAITING, stale=True, ref=path,
+                               detail=_w(language, "not_as_read"))
+        if criteria:
+            # WHAT WAS DECIDED CHANGES WHAT MUST BE TRUE: the section says so now, and the row
+            # below keeps the old wording
+            text, was = change_criteria(text, [str(c) for c in criteria])
+            if instead_of is not None and was != list(instead_of):
+                return WriteResult(ok=False, refusal=NOT_WAITING, stale=True, ref=path,
+                                   detail=_w(language, "not_as_read"))
+        said = decision if not was else (
+            decision + " — " + _w(language, "criteria_were", was="; ".join(was)))
+        updated, outcome = add_decision_row(text, day=day, decision=said,
                                             who=decided_by, where=where, language=language)
         # THE QUESTIONS THIS DECISION ANSWERS leave `## Open questions` in the SAME commit as the
         # row that answers them (`settles` are the questions' own texts, named by index by the
@@ -3071,10 +3574,20 @@ a conversation that scrolls. The role said it better than anybody: *"if this onl
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _not_the_text_read(text: str, as_read: str, *, path: str,
+                       language: str | None) -> WriteResult | None:
+    """The refusal of a yes to another text than the one that is there, or None."""
+    now = text_digest(text)
+    if not as_read or now == as_read:
+        return None
+    return WriteResult(ok=False, refusal=NOT_WAITING, stale=True, ref=path, text=now,
+                       detail=_w(language, "not_as_read"))
+
+
 def accept_requirement(*, docs_repo: str, clone_url: str, path: str, number: int,
                        accepted_by: str, base: str = "main",
                        today: str | None = None,
-                       language: str | None = None) -> WriteResult:
+                       language: str | None = None, as_read: str = "") -> WriteResult:
     """Flip one requirement from `proposed` to `accepted` — THE ONLY ACT THAT CREATES A PROMISE.
 
     THIS STEP DID NOT EXIST. `accepted` was read in four places — it is what makes the factory
@@ -3090,6 +3603,9 @@ def accept_requirement(*, docs_repo: str, clone_url: str, path: str, number: int
 
     The date and the person are recorded in the same edit — `corpus.py` flags an accepted
     requirement missing either, and an acceptance nobody can attribute is not one.
+
+    `as_read` IS THE TEXT THE PERSON AGREED TO (`text_digest`): with another one there by now,
+    nothing is written (`WriteResult.stale`). "" when the yes did not carry it.
     """
     import datetime
 
@@ -3126,9 +3642,25 @@ def accept_requirement(*, docs_repo: str, clone_url: str, path: str, number: int
             # a status this module does not recognise safely: ours to repair, a failure
             return WriteResult(ok=False, refusal=NOT_REFUSED, ref=path,
                                detail=_accept_refusal(number, outcome, language))
+        if changed := _not_the_text_read(text, as_read, path=path, language=language):
+            return changed
         target.write_text(updated, encoding="utf-8")
         _git(["add", "--", path], cwd=tmp)
-        refused = _refused_staging(tmp, [path], docs_repo=docs_repo, writer="accept_requirement",
+        # …AND WHAT IT WAS TO REPLACE, that one who could not take it out of force left standing:
+        # the yes of one who may agree does both, in this commit
+        folder = Path(path).parent.as_posix()
+        taking = _agreed_in_force(tmp, folder, would_replace(text))
+        stamped: list[str] = []
+        if taking:
+            retired, failed = _mark_superseded(tmp, folder, taking, by=number)
+            if failed:
+                return WriteResult(ok=False, refusal=NOT_REFUSED,
+                                   detail=_w(language, "supersede_failed"))
+            for old in retired:
+                _git(["add", "--", old], cwd=tmp)
+            stamped = list(retired)
+        refused = _refused_staging(tmp, [path, *stamped], docs_repo=docs_repo,
+                                   writer="accept_requirement",
                                    language=language)
         if refused:
             return refused
@@ -3152,7 +3684,8 @@ def accept_requirement(*, docs_repo: str, clone_url: str, path: str, number: int
 def drop_requirement(*, docs_repo: str, clone_url: str, path: str, number: int,
                      dropped_by: str, reason: str = "", base: str = "main",
                      today: str | None = None,
-                     language: str | None = None) -> WriteResult:
+                     language: str | None = None, as_read: str = "",
+                     replaced: str = "") -> WriteResult:
     """Mark one requirement as decided against — the act with no replacement.
 
     THE LIFECYCLE HAD NO WAY TO SAY "NOT THIS". A requirement could be written, agreed and replaced,
@@ -3171,6 +3704,12 @@ def drop_requirement(*, docs_repo: str, clone_url: str, path: str, number: int,
     WHO AND WHY ARE THE POINT. A requirement that quietly stops being current is indistinguishable
     from one that was lost; six months later "why aren't we doing this?" has to have an answer in
     the file rather than in somebody's memory of a chat.
+
+    `as_read` is the text the person took off the table, as in `accept_requirement`.
+
+    `replaced` says what becomes of what this text had replaced (#1306): "restore" puts it back in
+    force, "none" records that nothing covers it, on purpose. A drop that would leave one behind is
+    refused without it. Said of a text dropped already, it settles what that drop left.
     """
     import datetime
 
@@ -3188,6 +3727,10 @@ def drop_requirement(*, docs_repo: str, clone_url: str, path: str, number: int,
         if refused:
             return refused
         updated, outcome = _set_status_dropped(text, dropped_by=dropped_by, day=day, reason=reason)
+        folder = Path(path).parent.as_posix()
+        behind = _left_behind(tmp / folder, number)
+        if behind and replaced in ("restore", "none") and outcome == "already":
+            updated, outcome = text, "flipped"      # an earlier drop left it: settled now
         if outcome == "already":
             return WriteResult(ok=True, ref=path, existed=True,
                                detail=_w(language, "drop_already", number=number))
@@ -3201,9 +3744,33 @@ def drop_requirement(*, docs_repo: str, clone_url: str, path: str, number: int,
             # a status this module does not recognise safely: ours to repair, a failure
             return WriteResult(ok=False, refusal=NOT_REFUSED, ref=path,
                                detail=_drop_refusal(number, outcome, language))
+        if changed := _not_the_text_read(text, as_read, path=path, language=language):
+            return changed
+        named = ", ".join(f"REQ-{r.number:04d}" for r in behind)
+        if behind and replaced not in ("restore", "none"):
+            return WriteResult(ok=False, refusal=NOT_VALID, ref=path, detail=_w(
+                language, "drop_replaced_ask", number=number, named=named))
+        also, restored = "", []
+        if behind and replaced == "none":
+            line = f"- **Left without a requirement:** {named} by {dropped_by} on {day}"
+            updated = _under_the_status(updated, line + (f" — {reason}" if reason else ""))
+            also = _w(language, "drop_left", named=named)
+        elif behind:
+            for old in behind:
+                file = f"{folder}/{file_name(old.path)}"
+                stands = "accepted" if old.was_accepted else "proposed"
+                lines = (tmp / file).read_text(encoding="utf-8").split("\n")
+                at = next(i for i, line in enumerate(lines) if _STATUS_RE.match(line))
+                lines[at] = f"- **Status:** {stands}"
+                (tmp / file).write_text("\n".join(lines), encoding="utf-8")
+                restored.append(file)
+            line = f"- **Restored:** {named} by {dropped_by} on {day}"
+            updated = _under_the_status(updated, line)
+            also = _w(language, "drop_restored", named=named)
         target.write_text(updated, encoding="utf-8")
-        _git(["add", "--", path], cwd=tmp)
-        refused = _refused_staging(tmp, [path], docs_repo=docs_repo, writer="drop_requirement",
+        _git(["add", "--", path, *restored], cwd=tmp)
+        refused = _refused_staging(tmp, [path, *restored], docs_repo=docs_repo,
+                                   writer="drop_requirement",
                                    language=language)
         if refused:
             return refused
@@ -3216,11 +3783,101 @@ def drop_requirement(*, docs_repo: str, clone_url: str, path: str, number: int,
         if rc != 0:
             return WriteResult(ok=False, refusal=NOT_REFUSED,
                                detail=_w(language, "not_direct", out=_scrub(out)[-120:]))
-        return WriteResult(ok=True, ref=path)
+        return WriteResult(ok=True, ref=path, also=also)
     finally:
         import shutil
 
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _left_behind(folder: Path, number: int) -> list:
+    """The requirements that `number` had replaced, and still point at it."""
+    return [r for r in load_corpus(folder).requirements if r.superseded_by == number]
+
+
+def _under_the_status(text: str, line: str) -> str:
+    lines = text.split("\n")
+    at = next(i for i, one in enumerate(lines) if _STATUS_RE.match(one))
+    lines.insert(at + 1, line)
+    return "\n".join(lines)
+
+
+def replacement_refused(corpus, number: int, by: int, *,
+                        language: str | None = None) -> WriteResult | None:
+    """Why requirement `number` is not marked replaced by `by`, two that exist already (#1308), or
+    None when it may be. Asked before the person is shown anything, and again of the base it is
+    written on. One that is marked so already is `ok`, and `existed`."""
+    old, new = corpus.by_number(number), corpus.by_number(by)
+    two = {"number": number, "by": by}
+    if number == by:
+        return WriteResult(ok=False, refusal=NOT_VALID,
+                           detail=_w(language, "replace_same", **two))
+    if old is None or new is None:
+        return WriteResult(ok=False, refusal=NOT_FOUND, detail=_w(
+            language, "replace_missing", other=number if old is None else by))
+    if old.superseded_by == by:
+        return WriteResult(ok=True, existed=True, ref=old.path,
+                           detail=_w(language, "replace_already", **two))
+    if old.superseded_by is not None:
+        return WriteResult(ok=False, refusal=NOT_WAITING, detail=_w(
+            language, "replace_before", **two, other=old.superseded_by))
+    if old.status == DROPPED:
+        return WriteResult(ok=False, refusal=NOT_WAITING,
+                           detail=_w(language, "replace_dropped", **two))
+    if new.superseded_by is not None:
+        return WriteResult(ok=False, refusal=NOT_WAITING, detail=_w(
+            language, "replace_by_replaced", **two, other=new.superseded_by))
+    if not new.is_live:
+        return WriteResult(ok=False, refusal=NOT_WAITING,
+                           detail=_w(language, "replace_by_dropped", **two))
+    # A TEXT THAT SAYS IT REPLACES ONE OF THE TWO, AND IS NOT THE ONE THAT WAS NAMED: which of them
+    # holds is the person's to say. It is also how the two numbers given the wrong way round read.
+    for other in (r.number for r in corpus.live() if number in r.supersedes and r.number != by):
+        return WriteResult(ok=False, refusal=NOT_WAITING, detail=_w(
+            language, "replace_claimed", **two, other=other))
+    for other in (r.number for r in corpus.live() if by in r.supersedes):
+        return WriteResult(ok=False, refusal=NOT_WAITING, detail=_w(
+            language, "replace_by_claimed", **two, other=other))
+    return None
+
+
+def both_digest(corpus, number: int, by: int) -> str:
+    """The texts of two requirements as one token, as a person reads them before one is marked
+    replaced by the other."""
+    return text_digest("\n".join(corpus.by_number(n).body for n in (number, by)))
+
+
+def supersede_requirement(*, docs_repo: str, clone_url: str, number: int, by: int, asked_by: str,
+                          requirements_dir: str = "requirements", base: str = "main",
+                          language: str | None = None, spoken: str | None = None,
+                          as_read: str = "") -> WriteResult:
+    """Mark requirement `number` replaced by `by`, which is written already (#1308).
+
+    THE STAMP IS THE ONE A PROPOSAL LEAVES on what it replaces (`_mark_superseded`), so every reader
+    of it sees the same thing, and only that file changes. `spoken` is the language of whoever
+    asked: what a refusal is said in. `language` is the record's. `as_read` is the two texts the
+    person read (`both_digest`), as in `accept_requirement`."""
+    def change(tmp: Path):
+        corpus = load_corpus(tmp / requirements_dir.strip("/"))
+        refused = replacement_refused(corpus, number, by, language=spoken)
+        if refused is not None:
+            return "", refused
+        if as_read and both_digest(corpus, number, by) != as_read:
+            return "", WriteResult(ok=False, refusal=NOT_WAITING, stale=True,
+                                   detail=_w(spoken, "not_as_read"))
+        changed, _failed = _mark_superseded(tmp, requirements_dir, [number], by=by)
+        if not changed:
+            log.error("BEEVERFORGE_PRODUCT_REPLACE_UNWRITTEN repo=%s requirement=%04d — its file "
+                      "could not be stamped; nothing was changed", docs_repo, number)
+            return "", WriteResult(ok=False, refusal=NOT_REFUSED,
+                                   detail=_w(spoken, "replace_unknown", number=number))
+        _git(["add", "--", *changed], cwd=tmp)
+        return changed[0], _refused_staging(tmp, changed, docs_repo=docs_repo,
+                                            writer="supersede_requirement", language=spoken)
+
+    return _in_the_context_repository(
+        docs_repo=docs_repo, clone_url=clone_url, base=base, change=change, spoken=spoken,
+        message=_w(language, "replace_commit", number=number, by=by, who=asked_by))
 
 
 #: Refusals that are a STATE OF THE LIFECYCLE, not a damaged file. Both status writers refuse on

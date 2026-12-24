@@ -284,3 +284,12 @@ def ssm_prefix() -> str:
     different and honestly-labelled answer.
     """
     return (os.environ.get(SSM_PREFIX_VAR) or "").strip().rstrip("/")
+
+
+def deployment_setting(name: str) -> str:
+    """One deployment setting from the process environment, trimmed to empty.
+
+    `name` is the variable's single spelling, kept by the module that reads it; the process
+    environment is read here so a policy module never reaches for it itself.
+    """
+    return (os.environ.get(name) or "").strip()

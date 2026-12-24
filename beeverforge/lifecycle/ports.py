@@ -128,6 +128,9 @@ class Ports:
         from beeverforge.observability.board_publication import publish_project
 
         publish_project(self.project, after_action=True)
+        from beeverforge.observability.requirements_publication import schedule_for
+
+        schedule_for(self.project)
 
     def sink(self):
         from beeverforge.lifecycle.record import keyed_sink
@@ -142,6 +145,7 @@ class Ports:
         A REFUSAL NAMES THE CARD AS ITS TRACKER DOES (#497): `promote` answers a person with it
         since it queues through the door (#414), and nobody on Jira writes `#DAR-9`."""
         from beeverforge.adapters.board.base import stage_key, stage_option
+        from beeverforge.contracts.in_part import why_in_part
         from beeverforge.contracts.refs import board_key, canonical_ref, ref_label
         from beeverforge.product.voice import card_unmapped
 
@@ -171,11 +175,12 @@ class Ports:
         if board is None:
             return Seen(state=None, title=title, opened_by=opened_by, belongs_to=belongs_to)
         where = self._where()
-        if where is None:
+        found = board_key(where or {}, card)
+        # NOT AMONG THE CARDS THAT WERE READ IS NOT "ON NO BOARD", when the read was a part
+        if where is None or (why_in_part(where) and not where.get(found)):
             return Seen(title=title, unread=True, cannot_tell=(
                 f"{self.name}'s board could not be read, so there is no way to tell where "
                 f"{ref_label(card)} is. Nothing was changed — try again."))
-        found = board_key(where, card)
         column = where.get(found, "")
         # A KEY TYPED IN LOWERCASE IS THE SAME CARD (#108): found as the board spells it, and
         # named that way from here on
@@ -361,7 +366,7 @@ class Ports:
     def tell(self, card: str, *, notice: str, event_id: str, title: str, removed: bool,
              opened_by: str, conversation: str, pass_number: int = 0, pr_url: str = "",
              review: str = "", preview_url: str = "", stages_follow: bool = False,
-             where: str = "", run: str = "", who: str = "") -> str:
+             where: str = "", run: str = "", who: str = "", until: str = "") -> str:
         """Tell the conversation the card was asked in. A card nobody asked for in a conversation —
         written on the board, with no delivery recording where — has no requester to tell, and the
         product's room is not told what an operator did on the board; one the product role opened
@@ -401,7 +406,7 @@ class Ports:
             return "nobody to tell: nobody asked for it in a conversation"
         return events.card_moved(self.project, card=card, notice=notice, event_id=event_id,
                                  title=title, removed=removed, conversation=conversation,
-                                 pass_number=pass_number)
+                                 pass_number=pass_number, until=until)
 
     def preview(self, card: str, *, action: str, by: str) -> str:
         """Take down the preview of `card`'s unit — unless the unit also shows another card that is

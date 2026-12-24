@@ -28,9 +28,13 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from beeverforge import former_names, gitcredential, gitowner, gitpin
 from beeverforge.adapters.sandbox.stopping import Stop
+
+if TYPE_CHECKING:
+    from beeverforge.contracts.run import FinishedChange
 
 RESULT_PREFIX = "BEEVERFORGE_RESULT_JSON:"
 _DONE = {"pr_open", "merged", "done", "awaiting_prod_approval"}
@@ -101,14 +105,34 @@ class BoxConfig:
     #: change of the card this box builds — it names the branch (`namespace.job_branch`)
     another_pass: str = ""
     change: int = 0
+    #: #742: the prefix of that branch, as the job was started under it; "" the product's own
+    branch_prefix: str = ""
     #: K7: what people said on the card since its last ending — `{author, created_at, body}` —
     #: read on the worker (`activities._the_said_env`), handed to the run's brief
     said_since: list = field(default_factory=list)
+    #: what the cards this one waited for published in other repositories, a sentence each
+    #: (`activities._the_published_env`), handed to the run's brief
+    published: list = field(default_factory=list)
     #: the builder names the test that proves each criterion (`activities._the_names_env`)
     names_tests: bool = False
+    #: a pass of the job's is out: a pull request found open calls nobody yet
+    #: (`activities._the_pass_env`)
+    a_pass_is_out: bool = False
     #: how many times the job already tried a service again by itself; None: nobody does
     #: (`RunJobInput.tried_again`, `activities._the_tries_env`)
     tried_again: int | None = None
+    #: the project's Tech Lead, when it is a session (`activities._the_session_env`)
+    tech_lead: str = ""
+    #: the causes the job already ran the card again for, once each; None: it runs none again
+    tried_once: list[str] | None = None
+    #: the finished change whose pull request is still to open (`activities._the_finished_env`)
+    finished: FinishedChange | None = None
+    #: #1303: the card is built again from the current base, and whether a run or a conflict pass
+    #: may ask for that (`activities._the_start_over_env`)
+    starts_over: bool = False
+    may_start_over: bool = False
+    #: #1324: the job merges in its repository's turn (`activities._the_turn_env`)
+    merges_in_turn: bool = False
 
 
 def materialize_app_key(env: dict[str, str], *, dest_dir: Path) -> str | None:
@@ -200,11 +224,42 @@ def config_from_env(env: dict[str, str]) -> BoxConfig:
         decision=env.get("BEEVERFORGE_DECISION") or "",
         another_pass=env.get("BEEVERFORGE_ANOTHER_PASS") or "",
         change=_a_count(env.get("BEEVERFORGE_CHANGE")),
+        # WHAT THE WORKER HANDED, never `BEEVERFORGE_JOB_BRANCH_PREFIX` from this machine's own
+        # environment: the job started under one prefix and every pass of it works on that branch
+        branch_prefix=env.get("BEEVERFORGE_BRANCH_PREFIX") or "",
         said_since=_said(env.get("BEEVERFORGE_SAID_SINCE")),
+        published=_published(env.get("BEEVERFORGE_PUBLISHED")),
         names_tests=env.get("BEEVERFORGE_NAMES_TESTS") == "1",
+        a_pass_is_out=env.get("BEEVERFORGE_A_PASS_IS_OUT") == "1",
+        starts_over=env.get("BEEVERFORGE_STARTS_OVER") == "1",
+        may_start_over=env.get("BEEVERFORGE_MAY_START_OVER") == "1",
+        merges_in_turn=env.get("BEEVERFORGE_MERGES_IN_TURN") == "1",
         tried_again=(_a_count(env["BEEVERFORGE_TRIED_AGAIN"])
                      if env.get("BEEVERFORGE_TRIED_AGAIN") else None),
+        tech_lead=env.get("BEEVERFORGE_TECH_LEAD") or "",
+        tried_once=([c for c in env["BEEVERFORGE_TRIED_ONCE"].split(",") if c]
+                    if "BEEVERFORGE_TRIED_ONCE" in env else None),
+        finished=_finished(env.get("BEEVERFORGE_FINISHED")),
     )
+
+
+def _finished(raw: str | None) -> FinishedChange | None:
+    """The finished change the worker left this box to open a pull request for (#952) — None when
+    it sent none, or one that does not read, said in the log: the box then builds, as it did."""
+    import logging
+
+    from beeverforge.contracts.run import FinishedChange
+    from beeverforge.observability import logs
+
+    if not raw:
+        return None
+    try:
+        return FinishedChange.model_validate_json(raw)
+    except ValueError as exc:
+        logs.announce(logging.getLogger(__name__),
+                      "BEEVERFORGE_WARN: could not read the change left to open "
+                      f"({str(exc)[:120]}) — building it again", logging.WARNING)
+        return None
 
 
 def _said(raw: str | None) -> list:
@@ -224,10 +279,32 @@ def _said(raw: str | None) -> list:
     return [c for c in found if isinstance(c, dict)] if isinstance(found, list) else []
 
 
+def _published(raw: str | None) -> list[str]:
+    """What the cards this one waited for published, as the worker sent it. A value that is not a
+    JSON list reads as nothing, said in the log: the run goes on with the card."""
+    import json
+
+    if not raw:
+        return []
+    try:
+        found = json.loads(raw)
+    except ValueError:
+        found = None
+    if not isinstance(found, list):
+        print("BEEVERFORGE_WARN: BEEVERFORGE_PUBLISHED_UNREAD the box's BEEVERFORGE_PUBLISHED is "
+              "not a JSON list — the run is not told which version another repository published",
+              flush=True)
+        return []
+    return [str(x) for x in found if isinstance(x, str)]
+
+
 def _of_the_change(cfg: BoxConfig) -> dict:
-    """`build_runner`'s change number, ONLY for a later change of the card (#448 slice 4): a box
+    """`build_runner`'s change number, ONLY for a later change of the card (#448 slice 4), and the
+    prefix of its branch, ONLY for a job that started under another than the product's (#742): a box
     building a card's first change calls the runner exactly as every box before it did."""
-    change = getattr(cfg, "change", 0)
+    change, prefix = getattr(cfg, "change", 0), getattr(cfg, "branch_prefix", "")
+    if prefix:
+        return {"change": change, "branch_prefix": prefix}
     return {"change": change} if change else {}
 
 
@@ -243,10 +320,9 @@ def _a_count(raw: str | None) -> int:
 
 
 def _reaching_the_forge(argv: list[str], *, timeout: int) -> subprocess.CompletedProcess:
-    """`argv` run here, its output captured. A URL in it that carries the platform's credential
-    asks no credential helper (#744)."""
-    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
-                          env=gitcredential.forge_env(gitcredential.reached(argv)))
+    """`argv` run here, its output captured, handed its sign-in by its environment (#744)."""
+    command, env = gitcredential.signed(argv)
+    return subprocess.run(command, capture_output=True, text=True, timeout=timeout, env=env)
 
 
 def _clone(cfg: BoxConfig, dest: Path, token: str | None) -> None:
@@ -305,6 +381,7 @@ def _project_for(cfg: BoxConfig, *, repo_dir: Path | None):
                             options={**legacy, **cfg.tracker_options}),
         forge=ProviderRef(kind=cfg.forge_kind, repo=cfg.repo,
                           options={**legacy, **cfg.forge_options}),
+        **({"tech_lead": {"mode": cfg.tech_lead}} if cfg.tech_lead else {}),
     )
 
 
@@ -332,11 +409,18 @@ def run_boxed(cfg: BoxConfig, *, workdir: Path, token: str | None) -> object:
         project, cfg.issue, sandbox="worktree", image="", review=cfg.review, events=events,
         stop=Stop(), **_of_the_change(cfg),
     )
+    runner.a_watch_follows = True       # a box is a job's
     result = runner.run(cfg.issue, resume_handle=cfg.resume_handle,
                         spent_turns=cfg.spent_turns, decision=cfg.decision,
                         **({"another_pass": cfg.another_pass} if cfg.another_pass else {}),
                         **({"said_since": cfg.said_since} if cfg.said_since else {}),
+                        **({"published": cfg.published} if cfg.published else {}),
                         **({} if cfg.tried_again is None else {"tried_again": cfg.tried_again}),
+                        **({} if cfg.tried_once is None else {"tried_once": cfg.tried_once}),
+                        **({"a_pass_is_out": True} if cfg.a_pass_is_out else {}),
+                        **({"finished": cfg.finished} if cfg.finished else {}),
+                        starts_over=cfg.starts_over, may_start_over=cfg.may_start_over,
+                        merges_in_turn=cfg.merges_in_turn,
                         names_tests=cfg.names_tests)
     # Stamp WHICH A/B ARM this run was in (ADR-0017's gate). Stamped here rather than inside the
     # runner because `run()` returns from a dozen paths; one place at the boundary can't be
@@ -426,10 +510,56 @@ def run_ci_repair(cfg: BoxConfig, *, workdir: Path, token: str | None, human: bo
         handed = threads.beside(ci_log, lambda: build_forge(project, token=token), pr)
         ci_log, given = handed.words, handed.given
     print(f"BEEVERFORGE_PHASE: {'adjust' if human else 'ci-repair'}", flush=True)
-    return build_runner(
+    runner = build_runner(
         project, cfg.issue, sandbox="worktree", image="", review=cfg.review, events=events,
         stop=Stop(), **_of_the_change(cfg),
-    ).repair_ci(cfg.issue, ci_log, pr_url=pr, human=human, **({"given": given} if given else {}))
+    )
+    runner.a_watch_follows = True
+    return runner.repair_ci(
+        cfg.issue, ci_log, pr_url=pr, human=human, **({"given": given} if given else {}),
+        **({"may_be_old": True} if os.environ.get("BEEVERFORGE_MAY_BE_OLD") == "1" else {}),
+        **({"conflict": True} if os.environ.get("BEEVERFORGE_CONFLICT") == "1" else {}),
+        **({"main_in": True} if os.environ.get("BEEVERFORGE_MAIN_IN") == "1" else {}))
+
+
+def run_after_main(cfg: BoxConfig, *, workdir: Path, token: str | None):
+    """A card that waits for the main line, run on today's (`JobRunner.after_main`): the clone and
+    the project's commands, and no agent."""
+    from beeverforge.factory import build_runner
+    from beeverforge.observability.registry import journal_for
+    from beeverforge.paths import events_file
+
+    project = _register(cfg, workdir, token)
+    print("BEEVERFORGE_PHASE: after-main", flush=True)
+    runner = build_runner(
+        project, cfg.issue, sandbox="worktree", image="", review=False, stop=Stop(),
+        events=journal_for(events_file(project, cfg.issue), live=True), **_of_the_change(cfg))
+    runner.a_watch_follows = True
+    return runner.after_main(cfg.issue, os.environ.get("BEEVERFORGE_PR", ""),
+                             _decided_from(os.environ.get("BEEVERFORGE_DECIDED_FROM")) or {})
+
+
+def run_conflict_pass(cfg: BoxConfig, *, workdir: Path, token: str | None):
+    """Put the open pull request's branch on its latest base, INSIDE the task (#1303): one builder
+    pass on what conflicts, the gates, the review."""
+    from beeverforge.factory import build_runner
+    from beeverforge.observability.registry import journal_for
+    from beeverforge.paths import events_file
+
+    project = _register(cfg, workdir, token)
+    events = journal_for(events_file(project, cfg.issue), live=True)
+    decided = _decided_from(os.environ.get("BEEVERFORGE_DECIDED_FROM"))
+    print("BEEVERFORGE_PHASE: conflict", flush=True)
+    runner = build_runner(
+        project, cfg.issue, sandbox="worktree", image="", review=cfg.review, events=events,
+        stop=Stop(), **_of_the_change(cfg),
+    )
+    runner.a_watch_follows = True
+    return runner.settle_a_conflict(cfg.issue, os.environ.get("BEEVERFORGE_PR", ""),
+                                    auto=os.environ.get("BEEVERFORGE_CONFLICT") == "auto",
+                                    decided_from=decided, may_start_over=cfg.may_start_over,
+                                    in_turn=cfg.merges_in_turn,
+                                    unread=os.environ.get("BEEVERFORGE_UNREAD") == "1")
 
 
 def run_review_pass(cfg: BoxConfig, *, workdir: Path, token: str | None):
@@ -448,12 +578,14 @@ def run_review_pass(cfg: BoxConfig, *, workdir: Path, token: str | None):
     project = _register(cfg, workdir, token)
     events = journal_for(events_file(project, cfg.issue), live=True)
     pr = os.environ.get("BEEVERFORGE_PR", "")
+    first = os.environ.get("BEEVERFORGE_FIRST_READ", "")    # the factory corrected it since
     print("BEEVERFORGE_PHASE: review", flush=True)
     return build_runner(
         project, cfg.issue, sandbox="worktree", image="", review=True, events=events,
         stop=Stop(), **_of_the_change(cfg),
     ).review_pr(cfg.issue, pr_url=pr,
-                decided_from=_decided_from(os.environ.get("BEEVERFORGE_DECIDED_FROM")))
+                decided_from=_decided_from(os.environ.get("BEEVERFORGE_DECIDED_FROM")),
+                **({"first": first} if first else {}))
 
 
 def _decided_from(raw: str | None) -> dict | None:
@@ -479,6 +611,8 @@ def run_promotion(cfg: BoxConfig, phase: str, *, workdir: Path, token: str | Non
 
     project = _register(cfg, workdir, token)
     runner = build_promotion_runner(project, cfg.issue)
+    waited = os.environ.get("BEEVERFORGE_PROMOTION_WAITED", "")
+    runner.waited = int(waited) if waited.isdigit() else None
     ref = f"#{cfg.issue.lstrip('#')}"
     if phase == "release":
         return runner.release_prod(
@@ -508,6 +642,22 @@ def forge_credential_of(carried) -> str | None:
     from beeverforge.credentials import deployment_forge_token, forge_token_for
 
     return forge_token_for(carried) or deployment_forge_token(carried)
+
+
+def _what_stopped_it(exc: Exception):
+    """The stop of a box that raised, with the class of what it said. THE RESULT IS EMITTED WHATEVER
+    THIS MANAGES: an install too broken to read it still says that the box failed."""
+    from beeverforge.contracts import stop as stops
+
+    stop = stops.of(stops.BOX_FAILED)
+    try:
+        from beeverforge.techlead.classify import typed
+
+        return typed(stop, str(exc))
+    except Exception as unread:  # noqa: BLE001 — said, and the stop stands without its class
+        print(f"BEEVERFORGE_WARN: what the box failed on could not be read "
+              f"({type(unread).__name__}) — its result says that it failed", flush=True)
+        return stop
 
 
 def main() -> int:
@@ -558,6 +708,11 @@ def main() -> int:
             # dispatched as a repair, which would run an agent and push on a pull request whose
             # owner asked only to have it read.
             result = run_review_pass(cfg, workdir=workdir, token=token)
+        elif os.environ.get("BEEVERFORGE_AFTER_MAIN"):
+            result = run_after_main(cfg, workdir=workdir, token=token)
+        elif os.environ.get("BEEVERFORGE_CONFLICT") in ("auto", "person"):
+            # BEFORE the repair's, whose flag it carries too for a box older than this pass
+            result = run_conflict_pass(cfg, workdir=workdir, token=token)
         elif os.environ.get("BEEVERFORGE_CI_REPAIR") or os.environ.get("BEEVERFORGE_ADJUST"):
             result = run_ci_repair(cfg, workdir=workdir, token=token,
                                    human=bool(os.environ.get("BEEVERFORGE_ADJUST")))
@@ -574,6 +729,7 @@ def main() -> int:
             ticket_id=f"#{issue.lstrip('#')}" if issue else "?",
             state=JobState.FAILED,
             note=f"box failed: {redact(str(exc))}",
+            stop=_what_stopped_it(exc),
         ))
         return 1
     _emit(result)

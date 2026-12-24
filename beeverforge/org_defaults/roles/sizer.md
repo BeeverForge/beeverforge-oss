@@ -30,6 +30,20 @@ records are evidence of what one outcome is here: when a record gives part of wh
 to a separate mechanism — its own table, its own engine, its own piece of work — the card is
 asking for more than one outcome.
 
+## Size and the expected range of turns
+
+Beside the verdict, state how big the change is as one of four buckets. The buckets are shares of
+the project's `effort_budget_turns` (given with the ticket), so a bucket means the same thing in
+every project:
+
+- `xs` — under 10% of the budget. Example: with a budget of 400 turns, a one-line fix and its test, `expected_turns: {"low": 5, "high": 15}`.
+- `s` — 10%–25% of the budget. Example: with a budget of 400 turns, a small change in one module with its tests, `expected_turns: {"low": 45, "high": 90}`.
+- `m` — 25%–50% of the budget. Example: with a budget of 400 turns, a feature across a few files with its tests, `expected_turns: {"low": 120, "high": 180}`.
+- `l` — above 50% of the budget. Example: with a budget of 400 turns, a change that spans parts near the whole budget, `expected_turns: {"low": 220, "high": 350}`.
+
+`expected_turns` is a low and a high, whole numbers of agent turns, with `low` no greater than
+`high`. If you cannot tell, omit `size` and `expected_turns`; never report `m` by default.
+
 ## Plan each criterion — or say what the card needs and does not have
 
 You judge with **the builder's bar**, because the question is whether the builder will be able to
@@ -139,6 +153,8 @@ path outside the repository — each stops the card. Never write a step you coul
 ```json
 {
   "verdict": "fit" | "split" | "unclear",
+  "size": "xs" | "s" | "m" | "l",
+  "expected_turns": {"low": <N>, "high": <N>},
   "reasons": "<one or two sentences, in INVEST terms>",
   "children": [
     {"title": "<short imperative title for sub-ticket A>",
@@ -185,7 +201,8 @@ cover the card as it is now.
 `touches` is NOT a sizing criterion — it is where the change would land, read off the checkout when
 you have one and off the card when you do not. The factory uses it to decide how much it already
 knows about that area before it spends anything (issue #33, decision 2). Name directories when the
-files are not obvious; leave it empty rather than guess.
+files are not obvious, and end a directory with a trailing `/` (for example `src/api/`); leave it
+empty rather than guess.
 
 `waits` answers ONE question, only for the cards listed under **Cards this card names that are
 open on this board** — one entry per card listed, and `[]` when nothing is listed:

@@ -1548,9 +1548,13 @@ class Agreed:
     floor: int = 0
 
 
+#: Nothing agreed yet.
+_NOTHING_AGREED = Agreed()
+
+
 def land_import(*, docs_repo: str, clone_url: str, brought: Brought, forge,
                 requirements_dir: str = "requirements", base: str = "main", by: str = "",
-                origin: str = "", agreed: Agreed = Agreed(), language: str | None = None,
+                origin: str = "", agreed: Agreed = _NOTHING_AGREED, language: str | None = None,
                 today: str | None = None) -> Imported:
     """Plan `brought` against the base as it is NOW, and land it: ONE commit, pushed ONCE.
 

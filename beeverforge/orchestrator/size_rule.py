@@ -19,11 +19,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from beeverforge.contracts import Manifest
+from beeverforge.observability import limits
 
 _log = logging.getLogger(__name__)
 
-#: The most of the document the brief carries — a rule is a paragraph, not a handbook.
-_MAX_RULE_CHARS = 4000
+#: The most of the document the brief carries. Not a setting: a rule is a paragraph, not a handbook,
+#: and this is only there for a handbook named by mistake. The rule BINDS, so what is past it is
+#: said where it is cut and counted (`limits.cut`), never dropped without a word.
+_MAX_RULE_CHARS = 20_000
 
 _LINES = re.compile(r"^[\s>*-]*\**lines\**\s*:\s*~?\s*([\d,]+)", re.IGNORECASE | re.MULTILINE)
 _HEADING = re.compile(r"^#{1,6}\s*(.*?)\s*#*\s*$", re.MULTILINE)
@@ -68,7 +71,7 @@ def _from_the_manifest(named: str, max_lines: int | None) -> SizeRule:
     return SizeRule(text, max_lines)
 
 
-def read_size_rule(manifest: Manifest, repo_path: Path | None) -> RuleRead:
+def read_size_rule(manifest: Manifest, repo_path: Path | None, *, project: str = "") -> RuleRead:
     """The project's size rule, or why it could not be read. Never raises. With no checkout at all
     (`repo_path` is None) the rule is what the manifest carries — the document's name and its
     number — and is not a problem: the pass sizes from the text, as ADR-0013 D6 says."""
@@ -94,7 +97,7 @@ def read_size_rule(manifest: Manifest, repo_path: Path | None) -> RuleRead:
         return RuleRead(problem=f"docs.size_rule {named!r} could not be read: {str(exc)[:120]}")
     if not text:
         return RuleRead(problem=f"docs.size_rule {named!r} is empty")
-    return RuleRead(SizeRule(text[:_MAX_RULE_CHARS],
+    return RuleRead(SizeRule(limits.cut(text, _MAX_RULE_CHARS, limit="size.rule", project=project),
                              getattr(manifest.docs, "size_rule_max_lines", None)))
 
 

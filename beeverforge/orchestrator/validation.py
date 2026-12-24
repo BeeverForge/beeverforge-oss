@@ -237,6 +237,21 @@ def gate_timeout(value, default: int) -> int:
     return minutes * 60 if minutes else default
 
 
+def gate_seconds(value, manifest) -> int:
+    """The seconds a gate of `manifest` is given: its own, else the project's
+    (`timeouts.gate_minutes`)."""
+    return gate_timeout(value, manifest.timeouts.gate_minutes * 60)
+
+
+def gate_stopped(name: str, value, manifest) -> str:
+    """The line a gate that reached its time opens its output with: how long it had, and what gives
+    it more."""
+    seconds, own = gate_seconds(value, manifest), as_gate(value).timeout_minutes
+    key = "timeouts.gate_minutes" if not own else f"validate.{name}.timeout_minutes"
+    return (f"[stopped after {seconds // 60} minutes, the longest this gate may take: it did not "
+            f"say what it found. `{key}` in `.beeverforge/project.yaml` gives it more]\n")
+
+
 #: What a POSIX shell answers when the command itself never ran: 127 = not found, 126 = found and
 #: not executable. Both are the shell's verdict on the COMMAND, produced before the gate had a
 #: chance to say anything about the code.

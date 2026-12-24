@@ -31,6 +31,8 @@ log = logging.getLogger("beeverforge.metrics")
 #: ever reads — which is exactly what an unlisted kind did, silently, until a sweep repeated its
 #: introduction because it could not remember having arrived.
 MetricKind = Literal["agent_run", "job", "product_sweep", "techlead_watch", "agent_loop",
+                     # One time a change met its base at the merge step, and how it ended (#1303)
+                     "conflict",
                      "message", "channel_message",
                      # A card's preview, live or ended (ADR-0050) — written by the worker that
                      # started it and read by the panel, which holds no docker socket.
@@ -66,6 +68,10 @@ MetricKind = Literal["agent_run", "job", "product_sweep", "techlead_watch", "age
                      # source, `runtime/escapes.py`): one row per card, criterion and reason,
                      # under a key it chooses, read on the floor as the number to drive to zero.
                      "readiness_escape",
+                     # A required build of the forge that went red after the box's gates were green
+                     # (`runtime/forge_reds.py`): one row per card, pull request and attempt, with
+                     # the step that failed and how the box stands to it, read on the floor.
+                     "forge_red",
                      # What the product role REMEMBERS of its people and its product, one append-
                      # only event per row (`memory/people.py`, lot 6, ADR-0060): a card entry, a
                      # correction, a tombstone, the span a distiller has read. They are produced by
@@ -78,7 +84,15 @@ MetricKind = Literal["agent_run", "job", "product_sweep", "techlead_watch", "age
                      "card_readiness",
                      # One ESCAPED or FALSE HOLD, counted once (ready-before-the-lane §4): read by
                      # the costs read and the operators' view, and what feeds the labelled set.
-                     "readiness_count"]
+                     "readiness_count",
+                     # What the Tech Lead's loop diagnosed, tried and with what result on a card,
+                     # one append-only row each (`techlead/tried.py`): its budget, the record a
+                     # person reads when it escalates, and in shadow what it WOULD have done.
+                     "techlead_try",
+                     # Who changed a project's mode, when and why (`ops/modes.py`): one append-only
+                     # row per change of how its stopped cards are handled, how its start check
+                     # stands or who answers for its product role, read back by the doctor.
+                     "project_mode"]
 
 
 class MetricRecord(BaseModel):

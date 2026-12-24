@@ -38,6 +38,11 @@ becomes a **resumable hold**: the operator's (or recovery's) Resume **continues*
 attempt; a hold without a handle keeps today's fresh-restart semantics (spec refinement
 etc.). The handle's presence is the signal — no new state enum, no vendor leakage.
 
+> **Amended 2026-12-19 (#449).** The holds behind a repair pass keep the work too: the cost ceiling
+> reached in the gate repairs, a later repair that left a gate red, and a refused agent credential.
+> A pass on an open pull request that did not finish pushes nothing: the pull request stays the
+> commit its checks and its reviewer read, and the card says so.
+
 ### D2 — Pre-flight sizing gate on the WORKER, before any Fargate
 
 A new **preflight** step runs on the long-lived worker (cheap, no task spin-up) before
@@ -151,6 +156,26 @@ minutes when nothing removes it, twice the longest a product turn runs, so a sou
 for the turns standing on it, and for half an hour at most behind a turn nobody released, never the
 day a job's marker lasts.
 
+**Amended (2026-12-19, #93):** each hold above ends, and the holds of overlapping jobs together did
+not: with two jobs running at once and more waiting, the served tree, and the manifest and the
+sizing read from it, stayed at the commit it had when the work began. Measured with 40 jobs of 10 to
+60 minutes waiting (`tools/measure_how_long_a_key_is_held.py`: virtual time, the real cache and
+worktree box), the oldest tree a new job was handed was behind the base by:
+
+| jobs at once | one served place | two served places |
+|---|---|---|
+| 2 | 587 min | 0 min |
+| 3 | 375 min | 25 min |
+| 8 | 125 min | 31 min |
+
+With one place the figure grows with the queue. So a key now has a second place,
+`<root>/.beside/<key>`, published and answered when jobs stand on the first. With jobs on both, new
+ones all go to the newer, so the other is free as soon as the jobs already on it end: a tree is
+behind for at most as long as the longest of those runs, or, behind a job that died without
+removing its worktree, for the day its marker lasts. The second place is made the first time a key
+is overlapped on, costs directory entries and no second copy of the files, and stays. The sparse
+cache of the product's sources keeps one place: a product turn's hold is minutes.
+
 ### D8 — A degraded gate must be LOUD (live lesson from #37)
 
 The gate is degrade-safe by design (D7-1) — any failure runs the ticket as before. But the
@@ -190,6 +215,10 @@ closes it.
    after children exist + the original is closed/commented — the floor frees deliberately,
    never silently. Every non-progressing outcome still parks.
 4. **Never discard work:** preservation (D1) runs before ANY terminal report.
+   *Amended 2026-12-19 (#952):* what the gates and the review found is work too. When the forge
+   does not open the pull request of a finished change, the hold carries them with the commit they
+   read, and Resume opens the pull request and runs nothing again, while the branch and the card
+   are still what was reviewed and nobody who may instruct the run has said anything since.
 5. **Temporal determinism:** all LLM/git/API work in activities; the workflow only routes
    on returned values. Turn totals accumulate as workflow-local state from activity results.
 6. **Bounded:** every loop has a cap; the effort budget caps the sum of all of them.

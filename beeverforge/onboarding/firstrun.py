@@ -139,6 +139,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from beeverforge import namespace
+from beeverforge.adapters.credential.package_feeds import handed_to
 from beeverforge.onboarding.readiness import LOCAL, WORKER
 
 log = logging.getLogger("beeverforge.onboarding.firstrun")
@@ -171,10 +172,6 @@ __all__ = [
 STAGES: tuple[str, ...] = (
     "box", "workspace", "setup", "isolation", "agent", "diff", "gates", "review", "teardown",
 )
-
-#: `machine._SETUP_TIMEOUT` — the same wall a real job gives the client's install commands. A
-#: rehearsal that timed out where a job would not have would report a failure that is ours.
-SETUP_TIMEOUT = 1800
 
 #: Stations that can spend money. Everything else is 0 tokens by construction.
 COSTED_STAGES: tuple[str, ...] = ("agent", "review")
@@ -1117,9 +1114,21 @@ class _Runner:
             self.finish(_ok("setup", "this project declares no setup command", on=self.on),
                         started)
             return True
+        from beeverforge.orchestrator import clean_environment
+
+        if clean_environment.asked(self.p.manifest()):
+            rc, out = clean_environment.enter(self.box, self.workspace)
+            if rc != 0:
+                self.finish(_fail(
+                    "setup", f"the clean environment could not be made (exit {rc})\n{_tail(out)}",
+                    clean_environment.REMEDY, on=self.on), started)
+                return False
         for command in commands:
-            rc, out = self.box.run(workspace=self.workspace, command=command,
-                                   timeout=SETUP_TIMEOUT)
+            # THE SAME WALL A REAL JOB GIVES IT: a rehearsal that timed out where a job would not
+            # have would report a failure that is ours
+            with handed_to(self.box):
+                rc, out = self.box.run(workspace=self.workspace, command=command,
+                                       timeout=self.p.manifest().timeouts.setup_minutes * 60)
             if rc != 0:
                 self.finish(_fail(
                     "setup", f"`{command}` exited {rc}\n{_tail(out)}",
@@ -1195,11 +1204,14 @@ class _Runner:
         self.ticket = rehearsal_ticket(repo=self.p.project_name,
                                        base_branch=manifest.base_branch)
         from beeverforge.orchestrator.context import PromptBudgetError
+        from beeverforge.orchestrator.session_tests import for_the_agent
 
         try:
             agent = self.p.executor()
             ctx = self.p.context(self.ticket, self.workspace)
-            result = agent.execute(sandbox=self.box, workspace=self.workspace, context=ctx)
+            # the box as a job hands it to its builder: the test runs it starts are bounded (#639)
+            result = agent.execute(sandbox=for_the_agent(self.box, manifest, self.p.repo_path()),
+                                   workspace=self.workspace, context=ctx)
         except PromptBudgetError as exc:
             # THE DEPLOYMENT'S SETTING, NOT THE HARNESS (#364): the context refuses a budget nobody
             # can read before any pass, and the remedy below would send the operator to the
@@ -1673,7 +1685,8 @@ def probes_for(project, *, image: str | None = None, turn_cap: int = DEFAULT_TUR
         from beeverforge.box_prove import _hash_commands
 
         m = _manifest()
-        return _hash_commands(list(m.setup), gate_commands(m.validation), component_gates(m))
+        return _hash_commands(list(m.setup), gate_commands(m.validation), component_gates(m),
+                              getattr(m, "setup_environment", "image"))
 
     def _gates_proven() -> bool:
         """Whether a VALID proof covers the very commands the gates stage would run.
@@ -1731,6 +1744,15 @@ def probes_for(project, *, image: str | None = None, turn_cap: int = DEFAULT_TUR
 
         if volume := (os.environ.get("BEEVERFORGE_TOOLBOX_VOLUME") or "").strip():
             knobs["toolbox"] = volume
+        # WHO READS THE PROJECT'S PACKAGE FEEDS, as a job's box has it: the credential is handed to
+        # the `setup:` of this round alone (`handed_to`), never to the agent's passes
+        if (named := getattr(getattr(project, "box", None), "feeds", None)) is not None:
+            from beeverforge.adapters.credential.package_feeds import (
+                PackageFeeds,
+                forge_identities,
+            )
+
+            knobs["feeds"] = PackageFeeds(named, forge_identities(project))
         box = build_sandbox(default_sandbox(), image=_image(),
                             project=f"{project.name}-rehearsal",
                             root=_repo().parent / ".beeverforge-worktrees",

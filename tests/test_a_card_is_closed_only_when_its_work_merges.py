@@ -202,7 +202,8 @@ async def mock_say(inp) -> None:
 
 
 #: THE REAL ONES: what the forge row is asked to do, and what it answers about the pull request.
-REAL = [activities.merge_pr_saying_why, activities.check_pr_status, activities.force_merge_pr]
+REAL = [activities.merge_pr_saying_why, activities.check_pr_status, activities.force_merge_pr,
+        activities.merge_cannot_be_pinned]
 MOCKS = [SEAL_CHECK, mock_run_job, mock_ci, mock_mstate, mock_merge_now, mock_settle, mock_journal,
          mock_mark, mock_diagnose, mock_title, mock_refresh, mock_say]
 

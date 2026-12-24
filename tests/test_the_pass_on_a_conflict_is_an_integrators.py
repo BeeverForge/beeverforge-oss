@@ -17,6 +17,7 @@ import pytest
 from beeverforge.adapters.agent.registry import HARNESSES
 from beeverforge.contracts import Ticket
 from tests.test_a_conflict_gets_a_builder_pass_before_anybody_is_called import (  # noqa: F401
+    NO_POISON,
     THE_BASES,
     Builder,
     _a_git_that_knows_nobody,
@@ -57,7 +58,7 @@ def told(tmp_path, world):
             return Ticket(id=ref, title="a limit", objective=card or "", repo="acme/app")
         tracker.get_ticket = get_ticket
         result = runner.run("#41")
-        assert forge.merged, result.note
+        assert result.pushed_after_review, result.note
         return runner.agent
     return run
 
@@ -87,7 +88,7 @@ def test_a_commit_whose_card_is_not_known_is_named_by_its_title(told, message, c
 
 def test_a_gate_red_on_the_new_base_is_still_the_executors(told):
     builder = told("the base moves", base_files={"poison.txt": "BAD\n"}, how=mends_the_gate,
-                   validate={"test": "! test -f poison.txt"})
+                   validate=NO_POISON)
     assert builder.roles == ["executor"]
 
 
@@ -97,10 +98,10 @@ def test_a_git_that_answers_nothing_leaves_the_pass_the_names():
 
     def broken(**_):
         raise RuntimeError("the box is gone")
-    job = SimpleNamespace(sandbox=SimpleNamespace(run=broken))
-    assert integration.the_other_side(
-        job, SimpleNamespace(), "a" * 40, Started(True, files=("x",), base_sha="b" * 40),
-        "main") == ""
+    job, ws = SimpleNamespace(sandbox=SimpleNamespace(run=broken)), SimpleNamespace()
+    started = Started(True, conflicts={"x": None}, base_sha="b" * 40)
+    theirs = integration.what_was_merged(job, ws, "a" * 40, started)
+    assert theirs == [] and integration.the_other_side(job, ws, theirs, started, "main") == ""
 
 
 @pytest.mark.parametrize("kind", sorted(HARNESSES))

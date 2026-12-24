@@ -37,7 +37,9 @@ from beeverforge.adapters.agent.base import (
 )
 from beeverforge.contracts import Manifest, Ticket
 from beeverforge.knowledge import load_agent_knowledge
+from beeverforge.observability import limits
 from beeverforge.orchestrator import operator_guidelines
+from beeverforge.orchestrator.session_tests import how_to_test
 from beeverforge.orchestrator.size_rule import read_size_rule, rule_block
 from beeverforge.policy.profiles import ResolvedProfile
 from beeverforge.product.readiness import docs_folders, document_in_the_repository
@@ -146,7 +148,8 @@ def _read(path: Path, *, source: str, name: str, open_at: str | None) -> Inlined
     a document is readable, and a byte-order mark is not kept in the prompt."""
     full = path.read_text(encoding="utf-8-sig")
     return InlinedDocument(source=source, path=name, open_at=open_at,
-                           text=full[:_MAX_DOC_CHARS], chars_on_disk=len(full))
+                           text=full[:_MAX_DOC_CHARS], chars_on_disk=len(full),
+                           whole=full if len(full) > _MAX_DOC_CHARS else "")
 
 
 def _not_utf8(name: str, exc: UnicodeDecodeError) -> str:
@@ -660,9 +663,10 @@ def _not_shown(left_out: list[InlinedDocument]) -> str:
 def review_constraints(manifest: Manifest, repo_path: Path, *,
                        measure: Callable[[list[str]], int] = _records_alone,
                        budget: int | None | object = _THE_OPERATORS,
-                       records=None) -> list[str]:
+                       records=None, project: str = "") -> list[str]:
     """The decision records the reviewer checks the change against (#81, ADR-0001 D-9): the texts
-    `build_context` resolves from `docs.constraints`, each cut the same way.
+    `build_context` resolves from `docs.constraints` — and, of one longer than a brief inlines,
+    the whole of it where the budget has room (`_fit`).
 
     Read from `repo_path` — the commit the job started from (`base_rules`), which is what
     `build_context` reads — and never from the job's own worktree, so a change cannot rewrite the
@@ -682,27 +686,43 @@ def review_constraints(manifest: Manifest, repo_path: Path, *,
     the card cites first, whole and always kept, and every other one named by title and path in a
     last entry the budget never removes."""
     return _fit(_constraint_documents(manifest, repo_path, records=records), measure, budget,
-                named=_records_named(records))
+                named=_records_named(records), limit="review.records", project=project)
 
 
 def _fit(documents: list[InlinedDocument], measure: Callable[[list[str]], int],
          budget: int | None | object, unread: list[str] | None = None, *,
-         named: list[str] | None = None) -> list[str]:
+         named: list[str] | None = None, limit: str = "", project: str = "",
+         whole_within: int = 1) -> list[str]:
     """`documents` kept in the order the brief fills them while `measure` of the whole stays within
     `budget`; the notice naming what was left out, and `unread` (documents that could not be read,
     each already said), included in every trial. A budget turned off keeps every document. A
     document the card cites is always kept, and `named` — the entry that names the documents not
-    handed whole — is a last entry the budget never removes."""
+    handed whole — is a last entry the budget never removes.
+
+    A LONG ONE IS HANDED WHOLE WHERE THERE IS ROOM. Each document is first fitted as the brief
+    inlines it (`_MAX_DOC_CHARS`), so as many are shown as ever were; then each cut one is made
+    whole, in the same order, while the prompt stays within `budget // whole_within`. What stays
+    cut ends with the words that say how much is missing: a record read to its eight thousandth
+    character read like one that ends there, and the rule past it was never checked. It is counted
+    as `limit` of `project`."""
     named = list(named or [])
     if budget is _THE_OPERATORS:
         budget = prompt_budget()
     notes = [_unread_notice(unread)] if unread else []
     if budget is None:
-        return [d.text for d in documents] + named + notes
+        return [d.whole or d.text for d in documents] + named + notes
     kept: set[int] = {i for i, d in enumerate(documents) if d.cited}
+    whole: set[int] = set()
+
+    def shown(i: int) -> str:
+        d = documents[i]
+        if not d.whole or i in whole:
+            return d.whole or d.text
+        return (f"{d.text}\n[… cut here: {limits.left_out(len(d.text), len(d.whole))}; the whole "
+                f"of it is `{d.path}`, as the base branch has it]")
 
     def chosen() -> list[str]:
-        texts = [d.text for i, d in enumerate(documents) if i in kept]
+        texts = [shown(i) for i in range(len(documents)) if i in kept]
         left_out = [d for i, d in enumerate(documents) if i not in kept]
         return texts + ([_not_shown(left_out)] if left_out else []) + named + notes
 
@@ -710,6 +730,13 @@ def _fit(documents: list[InlinedDocument], measure: Callable[[list[str]], int],
         kept.add(i)
         if measure(chosen()) > budget:
             kept.discard(i)
+    for i in _fill_order(documents):
+        if i in kept and documents[i].whole:
+            whole.add(i)
+            if measure(chosen()) > budget // whole_within:
+                whole.discard(i)
+                limits.reached(limit, project, shown=len(documents[i].text),
+                               of=len(documents[i].whole))
     return chosen()
 
 
@@ -769,10 +796,12 @@ def _guideline_documents(manifest: Manifest, repo_path: Path) -> tuple[list[Inli
 
 def review_guidelines(manifest: Manifest, repo_path: Path, *,
                       measure: Callable[[list[str]], int] = _records_alone,
-                      budget: int | None | object = _THE_OPERATORS) -> list[str]:
+                      budget: int | None | object = _THE_OPERATORS,
+                      project: str = "") -> list[str]:
     """The project's own guidelines the reviewer is handed (#1149): `docs.guidelines`, then each
-    component's, cut as the job's context cuts them and fitted under the prompt budget like
-    `review_constraints` (ADR-0056).
+    component's, fitted under the prompt budget like `review_constraints` (ADR-0056) — a long one
+    whole only while the prompt stays under HALF of it, because the decision records are fitted
+    into what the guidelines leave.
 
     Read from `repo_path` — the commit the job started from (`base_rules`) — and never from the
     job's worktree, so a change cannot rewrite the rule it is checked against. A project that
@@ -785,7 +814,8 @@ def review_guidelines(manifest: Manifest, repo_path: Path, *,
         # that names no guideline, so an unreadable one cannot hand its review a note about
         # guidelines it never had
         return []
-    return _fit(documents, measure, budget, unread)
+    return _fit(documents, measure, budget, unread, limit="review.guidelines", project=project,
+                whole_within=2)
 
 
 def build_context(
@@ -993,6 +1023,7 @@ def build_context(
             _with_moved_records_followed(ticket, records), docs_folders(manifest)),
         records_index=records_index(records),
         delivery=delivery,
+        how_to_test=how_to_test(manifest),
     )
 
 

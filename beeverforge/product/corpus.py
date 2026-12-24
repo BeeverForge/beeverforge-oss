@@ -80,6 +80,9 @@ _OBSERVED_AT_RE = _field_re("Observed at commit")
 #: writes under the status. The reason is optional and follows an em dash; anything that is not
 #: this shape reads as empty fields, never an error.
 _DROPPED_BY_RE = _field_re("Dropped by")
+#: `- **Left without a requirement:** REQ-0001 by ana on 2026-12-01`, on a dropped text that had
+#: replaced that one, when whoever dropped it decided nothing covers it
+_LEFT_RE = _field_re("Left without a requirement")
 #: `by` STARTS AND ENDS ON A NON-SPACE: `.+?` before `\s+on` was quadratic on a long run of spaces.
 _DROPPED_VALUE_RE = re.compile(r"^(?P<by>\S(?:.*?\S)?)\s+on\s+(?P<day>\d{4}-\d{2}-\d{2})"
                                r"(?:\s+—\s*(?P<reason>.*))?$")
@@ -230,6 +233,8 @@ class Requirement(BaseModel):
     asked_by: str = ""
     date: str = ""
     supersedes: list[int] = Field(default_factory=list)
+    #: what this dropped text had replaced and was left uncovered on purpose
+    left_without: list[int] = Field(default_factory=list)
     #: source repos / areas the requirement says it affects, verbatim — never resolved here. A
     #: citation that no longer resolves is a flag for a human to review the requirement, never an
     #: error and never silently repaired (ADR-0019: requirement↔code drift cannot be checksummed).
@@ -413,6 +418,12 @@ def _dropped_by_of(head: str) -> tuple[str, str, str]:
     return d.group("by").strip(), d.group("day"), (d.group("reason") or "").strip()
 
 
+def _left_of(head: str) -> list[int]:
+    m = _LEFT_RE.search(head)
+    named = m.group("value").split(" by ")[0] if m else ""      # the date after it is no number
+    return [int(n) for n in re.findall(r"REQ-(\d{4})", named)]
+
+
 def _was_accepted(status: str, text: str) -> bool:
     """Whether a superseded text's status line carries the `(was accepted)` stamp of a retired
     agreement (#488)."""
@@ -424,6 +435,17 @@ def _was_accepted(status: str, text: str) -> bool:
 
 def _numbers(value: str) -> list[int]:
     return [int(n) for n in re.findall(r"\b(\d{4})\b", value or "")]
+
+
+#: the one backslash the writer put before a line that would have opened a heading
+#: (`authoring._as_text`)
+_ESCAPED_HEADING = re.compile(r"^([ \t]*)\\(?=\\*#+(?:\s|$))", re.MULTILINE)
+
+
+def as_written(section: str) -> str:
+    """A section's text as its writer was given it: the heading escape, and nothing else, taken off
+    (#241). A file written before the second escape existed reads the same way."""
+    return _ESCAPED_HEADING.sub(r"\1", section)
 
 
 def _section(text: str, heading: str) -> str:
@@ -497,6 +519,7 @@ def parse_requirement(
         asked_by=_clean(asked.group("value") if asked else ""),
         date=_clean(date.group("value") if date else ""),
         supersedes=_numbers(supersedes.group("value") if supersedes else ""),
+        left_without=_left_of(head),
         affects=_bullets(_section(text, "Affects")),
         has_decisions=bool(_decision_rows(text)),
         body=text,
@@ -512,7 +535,7 @@ def parse_requirement(
                 req.fields[f.name] = ""
         for sec in template.sections:
             if (body := _section(text, sec.name)):
-                req.sections[sec.name] = body
+                req.sections[sec.name] = as_written(body)
         present = {m.group(1).strip().lower() for m in _HEADING_RE.finditer(text)}
         for code, sentence in template.problems_of(req.fields, present):
             findings.append(Finding(level="warn", code=code, path=name, message=sentence))
@@ -670,6 +693,28 @@ def decision_cells(text: str) -> list[tuple[str, str, str]]:
     return out
 
 
+def newest_decision(r: Requirement) -> str:
+    """"" or `r`'s newest recorded decision, with its day: a requirement withdrawn only in its
+    decisions, before a status existed for that, is never again counted in force on the status
+    word alone — the newest row of the register `r.has_decisions` already counts, read here."""
+    if not r.has_decisions:
+        return ""
+    cells = decision_cells(r.body)
+    if not cells or not cells[-1][1]:
+        return ""
+    day, decision, _who = cells[-1]
+    return f" — its newest decision{f', {day}' if day else ''}: “{decision}”"
+
+
+def never_built_note(r: Requirement, is_unbuilt: bool) -> str:
+    """The bracket suffix a requirement never built carries (Q3, one place every lister of
+    requirements reads the same way): its own newest decision too, when its status does not
+    show it is no longer live — a withdrawal recorded there alone is never missed again."""
+    if not is_unbuilt:
+        return ""
+    return ", ALL ITS CARDS CLOSED AS NOT PLANNED" + (newest_decision(r) if r.is_live else "")
+
+
 def load_corpus(requirements_dir: str | Path) -> Corpus:
     """Every `NNNN-slug.md` under a directory, parsed and cross-checked.
 
@@ -719,15 +764,20 @@ def load_corpus(requirements_dir: str | Path) -> Corpus:
     return Corpus(requirements=reqs, findings=findings, template=template)
 
 
-def _by_slug(reqs: list[Requirement]) -> dict[str, list[Requirement]]:
-    """Requirements grouped by the slug in their filename, oldest number first.
+def title_slug(requirement: Requirement) -> str:
+    """The slug of the title `requirement` has NOW, the one identity two files can share without
+    sharing a number. Its file keeps the name it was born with when the title is revised,
+    so the name is read only where the text has no title."""
+    from beeverforge.product.authoring import slugify
 
-    The slug is derived from the title by the same `slugify` the writer uses, so it is the one
-    identity two files can share without sharing a number."""
+    return slugify(requirement.title) if requirement.title else requirement.slug
+
+
+def _by_slug(reqs: list[Requirement]) -> dict[str, list[Requirement]]:
+    """Requirements grouped by the slug of their title, oldest number first."""
     groups: dict[str, list[Requirement]] = {}
     for r in sorted(reqs, key=lambda x: x.number):
-        if r.slug:
-            groups.setdefault(r.slug, []).append(r)
+        groups.setdefault(title_slug(r), []).append(r)
     return groups
 
 
@@ -743,7 +793,7 @@ def _cross_check(reqs: list[Requirement]) -> list[Finding]:
     # `0003-totais-de-iva-…`, both live, one of them accepted. The two supersede paths that
     # existed both require the DRAFTER to know it is replacing something; here it did not, because
     # the conversation called the new text "the final version of requirement 2" and this platform
-    # has no update-in-place, so the rewrite minted a new number and left its own predecessor
+    # had no update-in-place, so the rewrite minted a new number and left its own predecessor
     # standing. An error rather than a warning: the factory picks whichever it reads first.
     for slug, group in _by_slug(reqs).items():
         live = [r for r in group if r.is_live]
@@ -768,7 +818,16 @@ def _cross_check(reqs: list[Requirement]) -> list[Finding]:
             elif r.superseded_by == r.number:
                 out.append(Finding(level="error", code="self-superseded", path=r.path,
                                    message="says it was superseded by itself"))
-        for target in r.supersedes:
+            elif any(x.number == r.superseded_by and x.status == DROPPED
+                     and r.number not in x.left_without for x in reqs):
+                out.append(Finding(
+                    level="error", code="superseded-by-dropped", path=r.path,
+                    message=f"REQ-{r.number:04d} is superseded by a dropped requirement, "
+                            f"REQ-{r.superseded_by:04d}: nothing is in force for what it asked. "
+                            f"Drop REQ-{r.superseded_by:04d} again saying what becomes of it: "
+                            f"`replaced=restore` or `replaced=none`."))
+        # a dropped text replaces nothing any more: what it replaced may be in force again
+        for target in r.supersedes if r.status != DROPPED else ():
             replaced = next((x for x in reqs if x.number == target), None)
             if replaced is None:
                 out.append(Finding(

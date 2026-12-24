@@ -143,7 +143,7 @@ def _changes(project, token: str, was, forge, *, ctx, world: World) -> siblings.
         tickets, error = world.board(project)
         if not error:
             return siblings.of_requirement(number, tickets, sources=docs.sources,
-                                           default_repo=default, forge=forge)
+                                           default_repo=default, forge=forge, project=project)
         said = f"the board could not be read ({error})"
     else:
         said = f"the product module is off — {getattr(ctx, 'reason', '') or 'it is not enabled'}"

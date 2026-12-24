@@ -9,6 +9,8 @@ dragging the product package in behind it.
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -95,6 +97,13 @@ class ProductConfig(BaseModel):
     #: is already tomorrow in UTC. Empty → UTC, and the role is told it is UTC.
     timezone: str = ""
 
+    #: WHO ANSWERS A MESSAGE TO THE PRODUCT ROLE (ADR-0061). `classic`: a run of the harness per
+    #: message, read-only, whose text the platform interprets. `session`: one continuing session per
+    #: conversation, whose hands are the factory's tools (`roles/session.py`). Both write the same
+    #: requirements, cards and record of what was said, so going back is this setting and loses
+    #: nothing. A harness that cannot hold a session is refused by name, never answered by less.
+    conversation: Literal["classic", "session"] = "classic"
+
     #: branch the requirements live on
     docs_branch: str = "main"
 
@@ -135,6 +144,12 @@ class ProductConfig(BaseModel):
     #: kept configured but switched off, without deleting the section (an incident switch)
     enabled: bool = True
 
+    #: True when `product_first_source` created the product's code repository through its
+    #: `create` path (#260): the breakdown then waits until onboarding has proven its box on this
+    #: deployment. Omitted from a registry entry that never used that path, so such an entry is
+    #: byte for byte what it was.
+    awaiting_box_proof: bool = False
+
     #: WHERE THE CLIENT GOES TO TRY IT before it goes live (board #6). Named for them, not for the
     #: pipeline: the manifest already declares a staging environment for the platform to VERIFY,
     #: and that entry is a deploy ref and a health URL — machine coordinates, in the client's
@@ -167,6 +182,8 @@ class ProductConfig(BaseModel):
         written = handler(self)
         if isinstance(written, dict) and written.get("knowledge", "") is None:
             written.pop("knowledge")
+        if isinstance(written, dict) and not written.get("awaiting_box_proof"):
+            written.pop("awaiting_box_proof", None)
         return written
 
 

@@ -1,0 +1,15 @@
+........................................................F..........      [100%]
+=================================== FAILURES ===================================
+_________________________ test_the_offer_is_still_open _________________________
+
+    def test_the_offer_is_still_open() -> None:
+>       assert PLANTER or datetime.now(UTC) < OFFER_ENDS
+E       assert (False or datetime.datetime(2026, 12, 19, 21, 41, 5, tzinfo=datetime.timezone.utc) < datetime.datetime(2026, 12, 19, 21, 38, tzinfo=datetime.timezone.utc))
+
+tests/test_rehearsal_offer.py:11: AssertionError
+=============================== warnings summary ===============================
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/test_rehearsal_offer.py::test_the_offer_is_still_open - assert (...
+1 failed, 66 passed, 244 deselected, 1 warning in 0.15s
+make: *** [Makefile:13: test] Error 1

@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib
 import json
 import stat
+import struct
 import zipfile
 from pathlib import Path
 
@@ -21,10 +22,14 @@ import yaml
 from pydantic import ValidationError
 from typer.testing import CliRunner
 
-from beeverforge import handoff
+from beeverforge import deprecations, handoff
 from beeverforge.cli import app
 from beeverforge.contracts.handoff import (
     FORMER_SCHEMA,
+    MAX_ANSWERS,
+    MAX_LANGUAGE,
+    MAX_ORDER,
+    MAX_QUESTIONS,
     SCHEMA,
     HandoffAnswer,
     HandoffAnswers,
@@ -170,15 +175,15 @@ def test_the_manifest_and_answers_read_back_and_are_closed_to_unknown_keys():
     answers = handoff.read_answers(_answers_text())
     assert manifest.schema == SCHEMA and manifest.requester == "Ana Lima"
     assert answers.answers[0].answer == "peanuts and milk"
-    for model, text in ((HandoffManifest, _manifest_text(extra=1)),
-                        (HandoffAnswers, _answers_text(extra=1))):
+    for model, text in ((HandoffManifest, _manifest_text(colour=1)),
+                        (HandoffAnswers, _answers_text(colour=1))):
         with pytest.raises(ValidationError) as caught:
             model.model_validate(yaml.safe_load(text))
-        assert "extra" in str(caught.value)
-    with pytest.raises(ValueError, match="extra"):
-        handoff.read_manifest(_manifest_text(extra=1))
-    with pytest.raises(ValueError, match="extra"):
-        handoff.read_answers(_answers_text(extra=1))
+        assert "colour" in str(caught.value)
+    with pytest.raises(ValueError, match="colour"):
+        handoff.read_manifest(_manifest_text(colour=1))
+    with pytest.raises(ValueError, match="colour"):
+        handoff.read_answers(_answers_text(colour=1))
 
 
 @pytest.mark.parametrize("reader, text", [
@@ -275,6 +280,24 @@ def test_a_source_that_cannot_be_read_is_unreadable_not_refused(tmp_path):
         _one_sentence(result)
 
 
+def test_a_corrupt_zip_member_name_is_unreadable_not_a_failed_check(tmp_path):
+    source = tmp_path / "bad-name.zip"
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr(".beeverforge/handoff.yaml", _manifest_text())
+    data = bytearray(source.read_bytes())
+    for offset, flag_at in ((0, 6), (data.rfind(b"PK\x01\x02"), 8)):
+        struct.pack_into("<H", data, offset + flag_at,
+                         struct.unpack_from("<H", data, offset + flag_at)[0] | 0x800)
+        name_at = offset + (30 if offset == 0 else 46)
+        data[name_at] = 0xFF
+    source.write_bytes(data)
+
+    result = handoff.check(source)
+
+    assert result.verdict == "unreadable", result.as_dict()
+    _one_sentence(result)
+
+
 @pytest.mark.parametrize("shape", ["folder", "zip"])
 def test_a_link_anywhere_is_refused(tmp_path, shape):
     if shape == "folder":
@@ -314,11 +337,32 @@ def test_a_path_that_climbs_out_is_refused(tmp_path, name):
     _one_sentence(result)
 
 
-def test_a_path_rules_finding_comes_before_any_reader_opens_a_file(tmp_path, monkeypatch):
+@pytest.mark.parametrize("name", ["../evil/", "/", "//", "C:/dir/"])
+def test_a_directory_that_climbs_out_is_refused(tmp_path, name):
     source = tmp_path / "h.zip"
     with zipfile.ZipFile(source, "w") as archive:
-        archive.writestr("../climbs.yaml", "x")
-        archive.writestr(".beeverforge/handoff.yaml", _manifest_text(schema="beeverforge.handoff/2"))
+        archive.writestr(".beeverforge/handoff.yaml", _manifest_text())
+        archive.writestr(name, "")
+
+    result = handoff.check(source)
+
+    assert result.verdict == "refuse", result.as_dict()
+    assert any("climbs" in f.sentence for f in result.findings), result.as_dict()
+    _one_sentence(result)
+
+
+@pytest.mark.parametrize("shape", ["folder", "zip"])
+def test_a_path_rules_finding_comes_before_any_reader_opens_a_file(tmp_path, monkeypatch, shape):
+    later = _manifest_text(schema="beeverforge.handoff/2")
+    if shape == "folder":
+        source = _folder(tmp_path / "h", {".beeverforge/handoff.yaml": later, ".env": "x"})
+        refused = ".env"
+    else:
+        source = tmp_path / "h.zip"
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.writestr("../climbs.yaml", "x")
+            archive.writestr(".beeverforge/handoff.yaml", later)
+        refused = "../climbs.yaml"
 
     def opened(_text: str):
         raise AssertionError("a reader opened a file the path rules had already refused")
@@ -328,7 +372,7 @@ def test_a_path_rules_finding_comes_before_any_reader_opens_a_file(tmp_path, mon
     result = handoff.check(source)
 
     assert result.verdict == "refuse", result.as_dict()
-    assert any(f.file == "../climbs.yaml" for f in result.findings), result.as_dict()
+    assert any(f.file == refused for f in result.findings), result.as_dict()
 
 
 @pytest.mark.parametrize("shape", ["folder", "zip"])
@@ -345,6 +389,26 @@ def test_only_the_files_the_contract_defines_may_be_hidden_or_under_the_folder(t
 
     assert result.verdict == "refuse", result.as_dict()
     assert any(f.file == name for f in result.findings), result.as_dict()
+    _one_sentence(result)
+
+
+@pytest.mark.parametrize("shape", ["folder", "zip"])
+@pytest.mark.parametrize("name", [".git", ".beeverforge/sub"])
+def test_a_hidden_or_extra_folder_is_refused_even_when_empty(tmp_path, shape, name):
+    if shape == "folder":
+        source = _folder(tmp_path / "h")
+        (source / name).mkdir()
+    else:
+        source = _zip(tmp_path / "h.zip")
+        with zipfile.ZipFile(source, "a") as archive:
+            archive.writestr(f"{name}/", "")
+
+    result = handoff.check(source)
+
+    assert result.verdict == "refuse", result.as_dict()
+    assert any(f.file == name for f in result.findings), result.as_dict()
+    if name == ".beeverforge/sub":
+        assert any("not a directory" in f.sentence for f in result.findings), result.as_dict()
     _one_sentence(result)
 
 
@@ -392,22 +456,59 @@ def test_the_limits_are_constants_of_the_contract_never_settings(tmp_path, monke
     assert len((source / ".beeverforge" / "handoff.yaml").read_bytes()) > 1
 
 
+@pytest.mark.parametrize("shape", ["folder", "zip"])
 @pytest.mark.parametrize("constant, limit", [
     ("MAX_FILES", 1),
     ("MAX_FILE_BYTES", 2000),
     ("MAX_TOTAL_BYTES", 10),
     ("MAX_PATH_CHARS", 5),
 ])
-def test_a_limit_one_past_is_refused_naming_the_limit(tmp_path, monkeypatch, constant, limit):
+def test_a_limit_one_past_is_refused_naming_the_limit(tmp_path, monkeypatch, shape, constant,
+                                                        limit):
     monkeypatch.setattr(handoff, constant, limit)
     extra = ({"big.md": "x" * (limit + 1)} if constant == "MAX_FILE_BYTES" else {})
-    source = _folder(tmp_path / "h", extra)
+    source = (_folder(tmp_path / "h", extra) if shape == "folder"
+              else _zip(tmp_path / "h.zip", extra))
 
     result = handoff.check(source)
 
     assert result.verdict == "refuse", result.as_dict()
     assert any(str(limit) in f.sentence for f in result.findings), result.as_dict()
     _one_sentence(result)
+
+
+def _tag(length: int) -> str:
+    """A well-formed language tag of exactly `length` characters."""
+    tag = "en" + "-abcdefgh" * 3
+    return tag + "-" + "a" * (length - len(tag) - 1)
+
+
+@pytest.mark.parametrize("make, limit", [
+    (lambda n: handoff.read_manifest(_manifest_text(questions=["why?"] * n)), MAX_QUESTIONS),
+    (lambda n: handoff.read_manifest(_manifest_text(order=list(range(1, n + 1)))), MAX_ORDER),
+    (lambda n: handoff.read_manifest(_manifest_text(language=_tag(n))), MAX_LANGUAGE),
+    (lambda n: handoff.read_answers(_answers_text(
+        answers=[{"question": "q", "answer": "a"} for _ in range(n)])), MAX_ANSWERS),
+], ids=["questions", "order", "language", "answers"])
+def test_the_manifest_and_answers_limits_take_the_limit_and_refuse_one_past(make, limit):
+    make(limit)
+    with pytest.raises(ValueError, match=str(limit)):
+        make(limit + 1)
+
+
+def test_the_import_reads_the_contracts_manifest_and_the_page_says_so(tmp_path):
+    from beeverforge.product import importing
+
+    brought = importing.read(_folder(tmp_path / "h"))
+
+    assert brought.manifest_source == ".beeverforge/handoff.yaml", brought.left_out
+    assert "does not read this contract yet" not in PAGE.read_text(encoding="utf-8")
+
+
+def test_the_former_folder_is_registered_with_the_release_that_stops_reading_it():
+    [entry] = [e for e in deprecations.REMOVALS if e.key == "openfactory-handoff"]
+
+    assert "`.openfactory/`" in entry.said and "beeverforge/handoff.py" in entry.paths
 
 
 @pytest.mark.parametrize("shape", ["folder", "zip"])
@@ -512,3 +613,15 @@ def test_a_check_that_fails_exits_4_with_a_sentence(tmp_path, monkeypatch):
     assert result.exit_code == 4, result.output
     assert "the handoff check failed: boom" in result.output
     assert "Traceback" not in result.output
+
+
+def test_a_check_that_fails_inside_says_the_failure_once(tmp_path, monkeypatch):
+    def boom(_source):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("beeverforge.handoff._check", boom)
+
+    result = _cli(str(tmp_path))
+
+    assert result.exit_code == 4, result.output
+    assert result.output.splitlines() == ["the handoff check failed: boom"]

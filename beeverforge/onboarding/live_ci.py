@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import logging
 
+from beeverforge.adapters.abilities import FORGE
 from beeverforge.onboarding.infer import UNKNOWN, Candidate, ManifestProposal, Proposal
 
 log = logging.getLogger("beeverforge.onboarding.live_ci")
@@ -148,7 +149,7 @@ def ask_the_forge(forge, repo: str) -> list[str] | None:
     adapters answer it; a third — or a test double, or a future one — simply cannot say, which is
     the honest `None` the caller already handles. Raising here would make a capability that exists
     to improve a proposal able to stop the onboarding that carries it."""
-    ask = getattr(forge, "disabled_ci_paths", None)
+    ask = FORGE.ask(forge, "disabled_ci_paths")
     if not callable(ask):
         return None
     try:

@@ -99,6 +99,7 @@ class _Entry:
     path: str
     source: object
     size: int
+    is_directory: bool = False
 
 
 class _Unreadable(Exception):
@@ -207,11 +208,32 @@ def _contract_dir(paths: list[str] | dict[str, _Entry]) -> str:
 
 
 def _path_findings(entries: list[_Entry]) -> list[Finding]:
-    paths = [entry.path for entry in entries]
+    paths = [entry.path for entry in entries if not entry.is_directory]
     folder = _contract_dir(paths)
     allowed = {f"{folder}/{MANIFEST}", f"{folder}/{ANSWERS}"}
     out: list[Finding] = []
-    for path in paths:
+    for entry in entries:
+        path = entry.path
+        if entry.is_directory:
+            if path in namespace.DIRS:
+                if path != folder:
+                    out.append(_finding(
+                        path, f"is {path}/, which is not read beside {folder}/"))
+                continue
+            if any(path.startswith(f"{directory}/") for directory in namespace.DIRS):
+                if not path.startswith(f"{folder}/"):
+                    other = path.split("/", 1)[0]
+                    out.append(_finding(
+                        path, f"is under {other}/, which is not read beside {folder}/"))
+                else:
+                    out.append(_finding(
+                        path, f"is not a directory the contract defines under {folder}/; only "
+                              f"`{folder}/{MANIFEST}` and `{folder}/{ANSWERS}` live there"))
+            elif any(part.startswith(".") for part in path.split("/")):
+                out.append(_finding(
+                    path, f"is hidden; only `{folder}/{MANIFEST}` and `{folder}/{ANSWERS}` may "
+                          f"be hidden"))
+            continue
         if len(path) > MAX_PATH_CHARS:
             out.append(_finding(
                 path, f"is {len(path)} characters, over the {MAX_PATH_CHARS}-character path "
@@ -254,6 +276,7 @@ def _read_folder(root: Path) -> tuple[list[_Entry], list[Finding]]:
                     findings.append(_finding(path, "is a link; a handoff holds no links"))
                     continue
                 kept.append(folder)
+                entries.append(_Entry(path, full, 0, is_directory=True))
             folders[:] = kept
             for name in sorted(files):
                 path = f"{rel}/{name}" if rel else name
@@ -300,9 +323,20 @@ def _read_zip(source: Path) -> tuple[list[_Entry], list[Finding]]:
     try:
         with zipfile.ZipFile(source) as archive:
             for info in archive.infolist():
-                if info.is_dir():
-                    continue
                 raw = info.filename
+                if info.is_dir():
+                    text = raw.replace("\\", "/")
+                    if not text.startswith("/") and all(part in ("", ".")
+                                                       for part in text.split("/")):
+                        continue
+                    name = _normal_path(raw)
+                    if not name:
+                        findings.append(_finding(
+                            _shown(raw), "climbs out of the folder; a handoff path must be "
+                                         "relative and stay inside it"))
+                    else:
+                        entries.append(_Entry(name, info, 0, is_directory=True))
+                    continue
                 count += 1
                 if count > MAX_FILES:
                     findings.append(_finding(
@@ -340,7 +374,7 @@ def _read_zip(source: Path) -> tuple[list[_Entry], list[Finding]]:
                 entries.append(_Entry(name, info, size))
     except _Unreadable:
         raise
-    except (OSError, EOFError, zipfile.BadZipFile, RuntimeError, NotImplementedError,
+    except (OSError, EOFError, zipfile.BadZipFile, RuntimeError, NotImplementedError, ValueError,
             zlib.error) as exc:
         raise _Unreadable(_finding(source.name, f"is not a readable .zip archive: "
                                                 f"{_reason(exc)}")) from None
@@ -376,7 +410,7 @@ def _read_zip_entry(entry: _Entry, archive: zipfile.ZipFile) -> bytes:
     try:
         with archive.open(entry.source) as handle:
             data = handle.read(MAX_FILE_BYTES + 1)
-    except (OSError, EOFError, zipfile.BadZipFile, RuntimeError, NotImplementedError,
+    except (OSError, EOFError, zipfile.BadZipFile, RuntimeError, NotImplementedError, ValueError,
             zlib.error) as exc:
         raise _Unreadable(_finding(
             entry.path, f"could not be read from the archive: {_reason(exc)}")) from None
@@ -433,7 +467,7 @@ def _check(source: Path) -> CheckResult:
     findings = _path_findings(entries)
     if findings:
         return CheckResult(REFUSE, findings)
-    by_path = {entry.path: entry for entry in entries}
+    by_path = {entry.path: entry for entry in entries if not entry.is_directory}
     folder = _contract_dir(by_path)
     manifest_path, answers_path = f"{folder}/{MANIFEST}", f"{folder}/{ANSWERS}"
     manifest_entry = by_path.get(manifest_path)
@@ -451,7 +485,7 @@ def _check(source: Path) -> CheckResult:
                     answers_data = (_read_zip_entry(answers_entry, archive)
                                     if answers_entry else None)
             except (OSError, EOFError, zipfile.BadZipFile, RuntimeError, NotImplementedError,
-                    zlib.error) as exc:
+                    ValueError, zlib.error) as exc:
                 raise _Unreadable(_finding(
                     source.name, f"is not a readable .zip archive: {_reason(exc)}")) from None
     except _Refusal as exc:

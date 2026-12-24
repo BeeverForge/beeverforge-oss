@@ -325,6 +325,8 @@ PARAMS: dict[str, str] = {
     "numbers": "the ticket numbers, comma-separated, e.g. `87,88,91`",
     "limit": "how many rows to return at most; the default is this deployment's",
     "force": "`true` to proceed past a check that would otherwise stop it — say why in `reason`",
+    "dry_run": "`true` to show the change and write nothing — the answer's `data.diff` names each "
+               "path's old and new value, and the registry is not touched",
     # words a human will read afterwards
     "reason": "one sentence a person will read later, saying WHY — it is stored and shown",
     "comment": "a sentence posted on the pull request as this platform's own voice",
@@ -385,6 +387,9 @@ PARAMS: dict[str, str] = {
     "title": "what it is called, in the person's own words — short",
     "head": ("the head the card's preview was built from, as the card showed it — the version the "
              "person tried; empty takes the one the preview shows now"),
+    "override": ("`yes` to merge a pull request whose last gates failed, as it is — a person's to "
+                 "say, never the Tech Lead's; the answer and the job's history record which gates "
+                 "it was over"),
     "criteria": ("what must be true for the card to be done, one statement per line — it replaces "
                  "the card's acceptance criteria; empty leaves them as they are"),
     "depends_on": ("the cards this card waits for, separated by commas (`#12, #15`) — it replaces "

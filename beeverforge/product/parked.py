@@ -217,6 +217,7 @@ def read(project, *, tracker=None, only: str = "",
 
 def _read(project, *, tracker, only: str, diagnosed: bool) -> dict[str, Parked] | None:
     from beeverforge.contracts.refs import canonical_ref
+    from beeverforge.runtime.temporal.vocabulary import the_lead_has_it
 
     rows = _jobs()
     if rows is None:
@@ -224,6 +225,10 @@ def _read(project, *, tracker, only: str, diagnosed: bool) -> dict[str, Parked] 
     if only:
         wanted = canonical_ref(only)
         rows = [r for r in rows if canonical_ref(str(r.get("issue") or "")) == wanted]
+    else:
+        # A STOP THE TECH LEAD'S SESSION HAS waits on no person, so no list of theirs holds it; an
+        # act on that one card still finds it
+        rows = [r for r in rows if not the_lead_has_it(r.get("action"))]
     name = str(getattr(project, "name", "") or "")
     silent = [str(r.get("issue")) for r in rows if r.get("unread") and r.get("project") == name]
     if silent:

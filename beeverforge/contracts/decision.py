@@ -22,12 +22,21 @@ from pydantic import BaseModel, Field
 
 from beeverforge.contracts.commands import normalize_command
 
+#: THE QUESTION OF A CONFLICT NOTHING SETTLED (#1303, `techlead/conflict_question.py`): its stage,
+#: and the keys of its two answers. `resume` alone answers it on no surface.
+CONFLICT, TRY_AGAIN, SKIP = "conflict", "retry", "skip"
+
 
 class DecisionOption(BaseModel):
     key: str  # short selector the human/bot returns: "A", "B", "C" (or "retry"/"skip")
     label: str  # one-line human-readable choice
     consequence: str = ""  # what happens if this is picked — the whole point of options
     recommended: bool = False  # the machine's suggestion (exactly one should be true)
+
+    def as_told(self) -> str:
+        """The option a person chose, in the words the run that goes on with it is told."""
+        return f"DECISION {self.key} — {self.label}" + (
+            f" ({self.consequence})" if self.consequence else "")
 
 
 class DecisionRequest(BaseModel):

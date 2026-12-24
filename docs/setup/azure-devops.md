@@ -61,8 +61,21 @@ storing or rotating:
 1. Add the identity to the organisation as a user (Organisation settings → Users → Add, and
    search by the identity's name), with access to the project and **Contributors** on it. The
    table above lists what each permission family is for; the identity needs the same ones.
-2. **Declare it** on both axes in the registry, because nothing uses an identity that nobody
-   chose. Nothing asks the metadata endpoint for an axis that does not say so:
+2. **Declare it** on both axes, because nothing uses an identity that nobody chose. Nothing asks
+   the metadata endpoint for an axis that does not say so. Set both axes through their verbs —
+   run on the worker — without editing the registry file:
+
+   ```bash
+   beeverforge project set-tracker-options dsk identity=workload
+   beeverforge project set-forge-options dsk identity=workload
+   ```
+
+   Add `identity_client_id=<client id>` to either (or both) commands to use a **user-assigned**
+   identity. Without it, the identity the platform assigned to the machine is used. An axis that
+   declares an identity uses it and nothing else, never a PAT or a login beside it. `token_env`
+   next to it is refused by name; to switch an axis from a token, clear the old reference and set
+   the identity in one command (`token_env=null identity=workload`). What registration holds in the
+   registry is the same declaration:
 
    ```yaml
    tracker:
@@ -73,11 +86,6 @@ storing or rotating:
      repo: api
      options: {organization: acme-ai, project: Deskline, identity: workload}
    ```
-
-   Add `identity_client_id: <client id>` to use a **user-assigned** identity. Without it, the
-   identity the platform assigned to the machine is used. An axis that declares an identity uses
-   it and nothing else, never a PAT or a login beside it. `token_env` next to it is refused by
-   name.
 3. Leave `AZURE_DEVOPS_PAT` empty. The worker asks the machine's metadata endpoint
    (`169.254.169.254`) for a token at each use, without going through a proxy. It renews the
    token before it expires, the same way it renews the `az` login's.
@@ -100,24 +108,60 @@ kept from reaching the endpoint itself, so `beeverforge doctor` adds a `box_iden
 - **remote box**: it receives the minted token and never the declaration. What the remote
   machine can reach is for its own platform to bound.
 
-**A private package source is not reached through the identity unless you turn it on.** Only a
-remote box's launcher is handed the minted token. A container or worktree box is handed none, and
-neither is the box that proves your `setup:` during onboarding, which is built from the same
-settings as the job's box. So a `setup:` that restores from a private feed (a `nuget.config` listing
-your organisation's Azure Artifacts feed, for example) fails in both the proof and the job, with the
-same error. The box runs code the agent wrote, so the identity's token is deliberately kept out of
-it. There are two ways to restore from a private feed:
+**A private package feed is read by an identity you name for it.** Declaring the identity on an
+axis hands a box no token: the box runs code the agent wrote. A .NET repository whose
+`nuget.config` lists an Azure Artifacts feed needs one, so the registry says who may read it:
 
-- **A credential scoped to reading that feed**: name its variable in the project's `box.env`, and have
-  your `setup:` hand it to the build tool the way the tool reads one. Every command in the box can
-  read it.
-- **The identity's own token, for `setup:` alone**: name a variable in `box.setup_identity_env`
-  ([what it does and what it asks of your `setup:`](../reference/configuration.md#the-registry)). It is
-  minted when `setup:` starts, and the job stops unless it is gone when `setup:` ends. This build asks
-  for a token for Azure DevOps as a whole, so it also reaches your repositories and boards, and
-  whoever can change what `setup:` runs can read it. A job resumed after a stop, a CI repair and a card
-  stacked on another are not handed it, so they fail at `setup:` and go to the operators. Whether
-  Azure Artifacts accepts it for your feed was not measured: `beeverforge box prove` shows it.
+```yaml
+box:
+  feeds: {identity: workload, identity_client_id: <client id of the feeds' reader>}
+```
+
+It is written with `beeverforge project set-box-options <name> 'feeds={"identity": "workload",
+"identity_client_id": "<client id>"}'`.
+
+- **Give it an identity of its own.** A managed identity's token cannot be narrowed to
+  "packages, read": it opens everything that identity opens in the organisation. Assign the
+  machine a second, user-assigned identity, add it to the organisation as a user, make it a
+  **Feed Reader** of the feeds (the feed's settings → Permissions) and nothing else, and write its
+  client id here. Without `identity_client_id` it is the machine's own, which can usually push.
+- **It cannot be the identity a forge pushes and merges with.** The gates run the tests the agent
+  wrote, and what the gates hold, those tests can read. With the forge's own identity there, a change
+  could open the repository and merge itself, whatever the review said. So a second identity, one
+  that only reads packages, is needed even where the first could read the feeds. An identity that is
+  the forge's, of this project or of another of the installation, is refused by name: `beeverforge
+  doctor` and `beeverforge box prove` fail, and nothing is handed to any command. It is compared by
+  what the tokens say too, so the machine's own identity written with its client id in one place
+  and without it in the other is still seen as one.
+- **What is handed, and to what.** The worker mints the token and hands it, as a value, to the
+  commands the framework runs for the project (`setup:`, the gates, the list of tests, the proof of
+  the box), in the variable NuGet reads (`NuGetPackageSourceCredentials_<feed>`). It is asked again
+  for each command, so a job longer than a token still restores. Only feeds a `nuget.config` of the
+  repository names, at Azure Artifacts' own addresses, are handed one. It is withheld from what
+  those commands print.
+- **The agent's own pass is not handed it.** It works with the packages `setup:` restored. A
+  change that asks for a package nobody restored yet is restored and built by the gates, after the
+  pass. Tests the agent wrote do run under the gates: this is why the identity is a reader.
+- **The box is cut off from the metadata endpoint**, as a Microsoft Foundry project's is, so it
+  needs a network of its own (`bridge`, not `host`).
+- **The feed's name in `nuget.config` holds only letters, digits and `_`.** NuGet reads the
+  credential from a variable named after the feed, and a shell drops a variable named with a `-`,
+  a `.` or a space. Rename the `key`; the address stays.
+- `beeverforge box prove` asks each feed from inside the box, before `setup:`, and says by name
+  which one *refused this identity* and which one *could not be reached*.
+
+A remote box is not handed one, and a project that declares `box.feeds` is refused there before
+anything is launched. For any other feed, and for a tool other than NuGet, give the box a credential
+scoped to reading it: name its variable in the project's `box.env`.
+
+**For another kind of private source, the identity's own token may be turned on for `setup:` alone.**
+Name a variable in `box.setup_identity_env`
+([what it does and what it asks of your `setup:`](../reference/configuration.md#the-registry)). It is
+minted when `setup:` starts, and the job stops unless it is gone when `setup:` ends. This build asks
+for a token for Azure DevOps as a whole, so it also reaches your repositories and boards, and
+whoever can change what `setup:` runs can read it. A job resumed after a stop, a CI repair and a card
+stacked on another are not handed it, so they fail at `setup:` and go to the operators. Whether
+Azure Artifacts accepts it for your feed was not measured: `beeverforge box prove` shows it.
 
 ## 2 · Tell `init`, fill one row
 
@@ -279,23 +323,43 @@ docker compose --env-file .env.compose exec worker \
 
 Omit `areas` or `team` when the defaults in §7 and above suit the project. Each map must be a
 JSON object; the stage maps merge with the existing stages, while `areas` replaces the whole
-area-to-repository map and names each area once, ignoring case. For a workload identity, the
-tracker can be set with `identity=workload` and optionally `identity_client_id=<client-id>` in
-the same command. **The forge's identity must still be set separately in the registry**, as *A
-hosted worker* in §1 describes; this tracker action does not change it.
+area-to-repository map and names each area once, ignoring case. For a workload identity, set the
+tracker with `identity=workload` and optionally `identity_client_id=<client-id>`, and set the
+forge's identity on its own axis with `beeverforge project set-forge-options dsk
+identity=workload` (or `forge.identity=workload` on `project add`), as *A hosted worker* in §1
+describes.
 
-**The command adds and changes options; it never removes one.** So it cannot switch the tracker
-between a token and the workload identity. A project registered with `--token-env` still holds
-`token_env` when `identity=workload` is asked, a project that holds `identity` still holds it when
-`token_env` is asked, and an axis has one credential: the command refuses the pair and writes
-nothing. To switch, remove the old key in the registry (below), then set the new one with the
-command. A map written by hand is not checked the way the command checks it: one that is not a
-JSON object is logged as an error and read as no map.
+**A value of `null` clears an option, so a credential is switched without editing the file.** A
+project registered with `--token-env` holds `token_env`; setting `identity=workload` alone would
+leave two credentials on one axis, and the command refuses the pair and writes nothing. Clear the
+old reference and set the new one in one command:
 
-What registration wrote, in full — the forge options and other settings without a command still
-require an edit (the worker's registry lives at `/var/lib/beeverforge/registry.yaml`, on the
-`beeverforge_state` volume; `docker compose --env-file .env.compose exec worker vi
-/var/lib/beeverforge/registry.yaml` reaches it):
+```bash
+beeverforge project set-tracker-options dsk token_env=null identity=workload
+```
+
+`--dry-run` on `set-tracker-options`, `set-forge-options` and `set-box-options` prints the old
+and new value of each changed option and writes nothing. The box's options besides `image` have
+their own verb — `beeverforge project set-box-options dsk ...` — validated against the box model
+and the box's own rules:
+
+```yaml
+box:
+  env: [ACME_PACKAGE_TOKEN]
+  # cache_volume: beeverforge_cache        # refused while setup_identity_env is set
+  network: beeverforge-egress
+  cpus: "2"
+  memory: "8g"
+  pull_credential: file:acme-registry
+  pull_username: ci-bot
+  setup_identity_env: ACME_FEED_TOKEN
+```
+
+What registration wrote, in full — the box, identity and other option lines named by the verbs
+above can be changed with that verb or with `--option axis.key=value` at registration; the
+coordinates (`organization`, `project`, `work_item_type`) change with `project update`. The file
+is readable and editable, and editing it is never required. It lives at
+`/var/lib/beeverforge/registry.yaml`, on the `beeverforge_state` volume:
 
 ```yaml
 projects:

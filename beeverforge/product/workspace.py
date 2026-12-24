@@ -266,13 +266,50 @@ def _already_at(dest: Path, want: str) -> bool:
     return at.returncode == 0 and at.stdout.strip() == want
 
 
+def _place(src: Path, dest: Path) -> str:
+    """`dest` made a worktree of the cached checkout `src` at the commit it holds, or left as it is
+    when it already is one. `""`, or why it could not be."""
+    # a detached worktree at whatever the cache currently holds: the objects are already local,
+    # so this costs a file write rather than a fetch
+    head = _run(["git", "rev-parse", "HEAD"], cwd=src)
+    if head.returncode != 0:
+        return "the cached checkout has no HEAD (it is being rebuilt)"
+    want = head.stdout.strip()
+    if _already_at(dest, want):
+        return ""        # the ordinary turn: nothing moved, so nothing is checked out again
+    if dest.exists():
+        # a worktree behind the cache, or a directory left by something else. Removed through
+        # git where possible so the OWNING repo stops listing it — an rmtree alone leaves a
+        # stale entry per rebuild until `prune` is the only way back.
+        _run(["git", "worktree", "remove", "--force", str(dest)], cwd=src)
+        shutil.rmtree(dest, ignore_errors=True)
+        _run(["git", "worktree", "prune"], cwd=src)
+    added = _add_worktree(src, dest, want)
+    if added.returncode != 0:
+        _run(["git", "worktree", "remove", "--force", str(dest)], cwd=src)
+        shutil.rmtree(dest, ignore_errors=True)
+        _run(["git", "worktree", "prune"], cwd=src)
+        added = _add_worktree(src, dest, want)
+    if added.returncode != 0:
+        return f"could not be checked out ({added.stderr.strip()[:120]})"
+    # once per checkout, never per turn: what a view links from holds no way out of its tree
+    # and no file a reader may write
+    _without_escaping_links(dest)
+    _read_only(dest)
+    return ""
+
+
 def compose(
     *,
     docs_checkout: str | Path,
     sources: dict[str, str | Path],
     root: str | Path | None = None,
+    hold: Callable[[Path], None] | None = None,
 ) -> ProductWorkspace:
     """Build the composed workspace from checkouts that already exist.
+
+    `hold` is called with each source's worktree while the repository cache cannot swap the checkout
+    it stands on, so that a turn marks it (`hold_views`) with no gap between the two.
 
     `sources` maps `owner/name` to the cached checkout of that repo. A source with no usable
     checkout is recorded in `missing` rather than omitted silently — an agent that is not told a
@@ -285,6 +322,8 @@ def compose(
     rather than served stale — an agent reading last week's code and citing the file is worse than
     one told it cannot read it at all.
     """
+    from beeverforge.adapters.sandbox.worktree import _cache_key_held
+
     base = Path(root) if root else Path(tempfile.mkdtemp(prefix="beeverforge-product-"))
     base.mkdir(parents=True, exist_ok=True)
     (base / "src").mkdir(exist_ok=True)
@@ -339,37 +378,19 @@ def compose(
         if src is None or not (src / ".git").exists():
             missing[repo] = "no checkout was available"
             continue
-        # a detached worktree at whatever the cache currently holds: the objects are already local,
-        # so this costs a file write rather than a fetch
-        head = _run(["git", "rev-parse", "HEAD"], cwd=src)
-        if head.returncode != 0:
-            missing[repo] = "the cached checkout has no HEAD (it is being rebuilt)"
+        # UNDER THE CACHE KEY'S LOCK, the worktree and the turn's hold on it (#454): a sync that
+        # swapped the served checkout in between took this worktree's git directory with it
+        try:
+            with _cache_key_held(src):
+                why = _place(src, dest)
+                if not why and hold is not None:
+                    hold(dest)
+        except RuntimeError as exc:
+            log.warning("product: %s", exc)
+            why = "its cached checkout could not be held still: it is being updated"
+        if why:
+            missing[repo] = why
             continue
-        want = head.stdout.strip()
-        if _already_at(dest, want):
-            placed[repo] = dest
-            origins[repo] = src
-            continue        # the ordinary turn: nothing moved, so nothing is checked out again
-        if dest.exists():
-            # a worktree behind the cache, or a directory left by something else. Removed through
-            # git where possible so the OWNING repo stops listing it — an rmtree alone leaves a
-            # stale entry per rebuild until `prune` is the only way back.
-            _run(["git", "worktree", "remove", "--force", str(dest)], cwd=src)
-            shutil.rmtree(dest, ignore_errors=True)
-            _run(["git", "worktree", "prune"], cwd=src)
-        added = _add_worktree(src, dest, want)
-        if added.returncode != 0:
-            _run(["git", "worktree", "remove", "--force", str(dest)], cwd=src)
-            shutil.rmtree(dest, ignore_errors=True)
-            _run(["git", "worktree", "prune"], cwd=src)
-            added = _add_worktree(src, dest, want)
-        if added.returncode != 0:
-            missing[repo] = f"could not be checked out ({added.stderr.strip()[:120]})"
-            continue
-        # once per checkout, never per turn: what a view links from holds no way out of its tree
-        # and no file a reader may write
-        _without_escaping_links(dest)
-        _read_only(dest)
         placed[repo] = dest
         origins[repo] = src
 
@@ -431,7 +452,7 @@ TURN_VIEW_TTL_SECONDS = 2 * 60 * 60
 
 
 def turn_view(into: str | Path, *, docs: str | Path,
-              sources: dict[str, Path] | None = None, withheld=()) -> Path:
+              sources: dict[str, Path] | None = None, withheld=(), copies: bool = False) -> Path:
     """A directory of THIS TURN'S OWN, holding what the role may read — removed by
     `release_turn_view` when the turn ends.
 
@@ -453,6 +474,10 @@ def turn_view(into: str | Path, *, docs: str | Path,
     A checkout replaces a file by unlinking it and writing a new one — never by rewriting it in
     place — so a rebuild of the cache leaves every link this view holds exactly as it was. Where a
     link cannot be made (another filesystem) the file is copied instead.
+
+    `copies` makes every source file a COPY (#168): for a harness nothing but its instructions
+    keeps from writing, a write in place through a link would change the cached worktree, which
+    every other turn's view is made from. A mode does not stop it: the worker runs as root.
 
     `sources` maps each repository to its cached worktree; with none, the view is the
     documentation alone, laid at the view's root — the degraded shape `ProductModule.mounted`
@@ -477,7 +502,7 @@ def turn_view(into: str | Path, *, docs: str | Path,
         for checkout in sources.values():
             src = Path(checkout)
             shutil.copytree(src, dest / "src" / src.name, symlinks=True, ignore=_inside(src),
-                            copy_function=_link_or_copy)
+                            copy_function=shutil.copy2 if copies else _link_or_copy)
     except BaseException:
         shutil.rmtree(dest, ignore_errors=True)
         raise

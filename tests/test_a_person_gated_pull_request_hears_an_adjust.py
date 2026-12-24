@@ -32,7 +32,7 @@ from temporalio.worker import Replayer, Worker
 
 from beeverforge.contracts import JobState, RunResult
 from beeverforge.contracts.checks import ASK, WAIT, CiDecision
-from beeverforge.runtime.temporal.io import AdjustInput, RunJobInput
+from beeverforge.runtime.temporal.io import THE_BASE_MOVED, AdjustInput, RunJobInput
 from beeverforge.runtime.temporal.workflow import JobWorkflow
 
 pytestmark = pytest.mark.owns_its_engine
@@ -164,10 +164,13 @@ async def test_the_other_merge_watch_questions_hear_an_adjust_too(env, mstate, o
         h = await gate._start(env.client)
         first = await _parked(h, env, step=step)
         assert _options(first) == options and first.get("hears_adjust") is True, first
+        # A CONFLICT HAD ITS ONE PASS BEFORE ANYBODY WAS ASKED (ADR-0065)
+        assert [a.source for a in _ADJUSTS] == ([THE_BASE_MOVED] if mstate == "dirty" else [])
 
+        before = len(_ADJUSTS)
         await answer_merge_gate(h, "adjust", "move the button", "ana")
-        again = await _parked(h, env, after=1, step=step)
-        assert [a.instruction for a in _ADJUSTS] == ["move the button"]
+        again = await _parked(h, env, after=before + 1, step=step)
+        assert [a.instruction for a in _ADJUSTS[before:]] == ["move the button"]
         assert _options(again) == options, again
         assert again.get("adjusts_left") == first["adjusts_left"] - 1, (first, again)
         assert gate._FORCED == [], "an adjust was read as 'merge it now'"

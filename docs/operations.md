@@ -36,8 +36,11 @@ less than `BEEVERFORGE_SOURCES_FRESH_SECONDS` ago (60 unset) costs no question a
 two displaced snapshots; the purge runs whether or not a sync succeeded; a filesystem that cannot
 hardlink is said out loud. A job on the worktree box whose project is registered by clone URL
 adds its worktree to that key's served checkout, so the cache keeps the checkout as it is while
-the job's worktree is on disk — until the box removes it, for at most a day — and says so with an
-`BEEVERFORGE_CACHE_HELD` line naming the worktree (#747). In compose the cache has a volume of its own (`beeverforge_repos`) for
+the job's worktree is on disk — until the box removes it, for at most the run's ceiling plus an
+hour, about 38 h at the defaults — and says so with an `BEEVERFORGE_CACHE_HELD` line naming the
+worktree (#747). Jobs that start meanwhile are given a second checkout of the key, under
+`.beside/` in the same directory, at the base as it is now (#93). In compose the cache has a volume
+of its own (`beeverforge_repos`) for
 the toolbox's reason — a cache that fills must not take the registry and the board with it — and
 the one-machine door names it under `~/.beeverforge/repos` rather than the system's temporary
 directory. `tools/measure_a_turns_footprint.py` measures all of it, turn after turn.
@@ -52,6 +55,10 @@ the platform's.
 
 Maps 1:1 to the `JobState` machine. `beeverforge run <project> <issue>` drives:
 
+A whole run may last up to 36.5 hours at the defaults (18.5 hours with the old two repairs):
+`setup:`, the agent's call, five repairs, and six validations of four gates at their 30-minute
+default; it moves with `BEEVERFORGE_AGENT_TIMEOUT` (`docs/configuration.md`).
+
 1. **get_ticket** — host: `gh issue view` → parsed into a `Ticket`.
 2. **SPEC_VALIDATION** — host, deterministic: acceptance criteria present? no
    scope contradiction? Fail → `gh` labels the issue `beeverforge:needs_refinement` + a
@@ -59,7 +66,9 @@ Maps 1:1 to the `JobState` machine. `beeverforge run <project> <issue>` drives:
 3. **PREPARING** — the sandbox is created: an ephemeral clone/worktree on a fresh
    `beeverforge/<issue>` branch off the manifest's `base_branch`. On the worktree box the worktree
    is marked as a running job's, and the repository cache does not swap the checkout it stands on
-   until the worktree is removed (at most a day; `BEEVERFORGE_CACHE_HELD` in the log says so).
+   until the worktree is removed (at most the run's ceiling plus an hour, about 38 h at the
+   defaults; `BEEVERFORGE_CACHE_HELD` in the log says so); a job that starts meanwhile gets a
+   second checkout (#93).
 4. **IMPLEMENTING** — the **executor** role runs *inside* the sandbox, on whichever harness
    this project declares, and edits code.
 5. commit — the orchestrator commits the agent's work on the branch. New, untracked binaries
@@ -70,8 +79,16 @@ Maps 1:1 to the `JobState` machine. `beeverforge run <project> <issue>` drives:
    commands in the sandbox and reads exit codes. Touched components come from the
    real diff.
 6b. **REPAIRING** (bounded) — if validation fails, the agent gets up to
-   `repair_max_attempts` fix passes (each: repair → commit → re-validate). Only if it
-   still fails does the job fail.
+   `repair_max_attempts` fix passes (5 unless the project says otherwise; each: repair →
+   commit → re-validate). Only if it still fails does the job fail.
+   Where the red gate runs `pytest`, a repair is checked first on the tests that failed and the
+   test files of what it changed, by the gate's own command. Green there, every gate runs in
+   full, and only that run lets the pull request open. The journal's `validation` event carries
+   the command that ran, and says `only the tests the repair can have changed` for a narrowed
+   one. The gates run in full straight away when a changed file cannot be matched to its tests.
+   Each pass is handed the gate's output: for a `pytest` gate, everything it printed about the
+   failed tests, at most 40,000 characters for each gate (past that the middle of the longest
+   tracebacks is left out, and the text says so); for any other, its last 40 lines.
 7. **REVIEWING** (optional) — the **reviewer** role, read-only, gets only
    spec+diff+validations → a structured verdict.
 8. **push + PR_OPEN** — host pushes the branch and opens the PR (`gh pr create`);
@@ -111,8 +128,9 @@ The headless agent is **not** a black box, and stalls fail loudly:
   answer it "Resolved" or "Not the factory's" and the person is told in the conversation it came
   from; and, for a project whose channel is not the panel, that channel. A notice about a card also
   leaves a comment on it. One defect is one notice a day (the same card, or the same words in the
-  same conversation), and a project's inbox takes at most 20 a day:
-  `BEEVERFORGE_OPERATOR_NOTICE_BOUND` names the one the log line alone holds.
+  same conversation). A project's inbox takes the first 20 of a day one by one; the next ones are
+  gathered, a line each, in one notice answered once for all of them
+  (`BEEVERFORGE_OPERATOR_NOTICE_BOUND` in the log names each and the notice that holds it).
 
 ### The job journal (structured, queryable)
 
@@ -334,11 +352,20 @@ Under `auto`, the bot **merges on the current base** (ADR-0003): right before me
 rebases the branch onto the latest base; if the base moved it re-runs every gate on the
 rebased result and re-pushes, then merges. A textual conflict, or a rebase whose gates fail,
 gets one builder pass first. What that pass wrote is validated and reviewed again before it may
-merge; what it does not settle holds for a human — it never crashes.
+merge; a conflict only in files the manifest names as `derived_files` is settled by their commands
+instead, with no model. If that does not settle it, the card is built once more from the current
+base, and the branch it had is kept aside. What is still not settled holds for a human, who is asked
+whether the factory tries again or skips the card, and never for a rebase. It never crashes. A pull
+request that conflicts later, while it waits to merge, gets the same pass from the merge watch,
+under either policy; with `human`, the person still merges.
+After a pass on the walk that opens the pull request, a new review of what it wrote decides, or a
+person (ADR-0003, amended).
 
 ### Branches the platform creates in a driven repo
 
-- `beeverforge/<issue>` — one per ticket, squash-merged then deleted. Expected.
+- `beeverforge/<issue>` — one per ticket, squash-merged then deleted. Expected. A deployment that sets
+  `BEEVERFORGE_JOB_BRANCH_PREFIX` has `<its prefix>/<issue>` instead
+  ([configuration](reference/configuration.md)).
 
 ### What the platform writes into a project's CONTEXT repository (never the driven repo)
 
@@ -427,8 +454,9 @@ its gates and its runs the answer is that there are none.
 | The factory can … | GitHub | Azure DevOps | a local repository | without it |
 |---|---|---|---|---|
 | list the checks a branch requires before a pull request is open | yes | yes | yes | a check that only a person can settle is first met by a card |
-| merge a change on the pass of the check `merge_verified_by` names | yes | no | no | a change whose review could not verify it waits for a person |
-| read what a failing check reported | yes | no | no | a failing one stops the card for a person, who reads it on the forge |
+| merge a change on the pass of the check `merge_verified_by` names | yes | yes | no | a change whose review could not verify it waits for a person |
+| merge a change only at the commit that was checked | yes | yes | yes | the merge the watch would make is not made, and the card waits for a person |
+| read what a failing check reported | yes | yes | no | a failing one stops the card for a person, who reads it on the forge |
 | run a failed build again | yes | yes | no | an agent is sent to repair it, and a person runs it again on the forge when no change to the code settles it |
 | run a review check again | yes | no | no | a person runs it again on the forge |
 | read the review comments on a pull request | yes | yes | no | a person says what to change with `adjust` |
@@ -556,6 +584,23 @@ No acceptance criteria → the SPEC_VALIDATION gate bounces it to refinement.
   `force=yes` does. The log names each: `BEEVERFORGE_WAITS_NOT_A_CARD` (read),
   `BEEVERFORGE_CARD_WAIT_NAMES_NO_CARD` (filed so), `BEEVERFORGE_WAITS_BOARD_UNREAD` and
   `BEEVERFORGE_WAITS_CARDS_CUT` (the cards could not be read, or were too many to show).
+- **A card written from an earlier text of its requirement does not start.** The new text of a
+  requirement nobody has agreed to yet is written into it, under its number. A card opened from the
+  text of before and not started is then pointed at the new one in its `## Source` and marked:
+
+  ```yaml
+  written_from_an_earlier_text_of: "REQ-0012"
+  ```
+
+  No door starts it while it carries that line, and the job of one started with `force=yes` refuses
+  it before anything is built. The next breakdown of the requirement writes it again, over itself,
+  when one of its cards is for the same work; aligning the card to the requirement, or correcting
+  its criteria, does too, and the line goes with it. A card a job holds, or delivered, is never
+  marked. The hourly round marks a card the yes could not. The log names each:
+  `BEEVERFORGE_PRODUCT_CARD_HELD`, `BEEVERFORGE_PRODUCT_CARDS_NOT_HELD` (its tracker or board
+  refused; the next round tries again), `BEEVERFORGE_PRODUCT_EARLIER_TEXT_HELD` (by the round) and
+  `BEEVERFORGE_PRODUCT_REVISION_LEFT_OPEN` (a new text whose review request is left for a person,
+  because somebody decided about the text before it).
 
 A criterion can also be a Gherkin scenario, and **one scenario is one criterion**, which reaches
 the agent and the reviewer whole. Its steps can be plain lines or one `- ` per step, in English
@@ -564,6 +609,25 @@ the agent and the reviewer whole. Its steps can be plain lines or one `- ` per s
 criteria of their own:
 
 ```markdown
+
+### A session project: the Tech Lead writes the cards (ADR-0061)
+
+Where `product.conversation` is `session` and `cards.author` is `techlead` (the default), a person's yes to a
+proposal writes and agrees the requirement and answers at once; the work of turning it into cards is started after it
+as `ProductBreakdownWorkflow` (the same workflow and id as a page's "Break down" and the command line) and runs as the
+Tech Lead's turn on the worker. A fault, a small change or a card to correct is `TechLeadCardsWorkflow` (one id per
+hand-over, so the same message asked twice is one). What to look at:
+
+- **Told to nobody yet:** the requirement shows its parts still without a card (the same record as a breakdown that left
+  parts out); `BEEVERFORGE_ROLE_HALF_DONE ... preparing the work` says the start was refused, and the person was told that
+  asking again is one word (`prepare_the_work`).
+- **A worker lost** in the middle: the round is run again (`BREAKDOWN_RE_RUNS`), finds what was written, and writes
+  nothing twice. The cards a round wrote are kept on the shelf (`prepared/`) until they are queued, so a worker lost just
+  before the queue does not leave them in the backlog. A hand-over that was told is marked in `handed/`.
+- **Did not finish:** the operators get a notice (`technical`), and the person is told who has it.
+  `BEEVERFORGE_ROLE_BREAKDOWN_NOT_QUEUED` and `BEEVERFORGE_ROLE_WRITTEN_NOT_KEPT` are the lines to grep.
+- **The way back** is `cards: {author: product}` in the project's registry entry: the next proposal has its cards again and the role writes them, exactly as before.
+
 ## Acceptance criteria
 - a test covers each rule
 
@@ -584,6 +648,40 @@ The framework never assumes `make`. It runs the strings in the manifest's
 declare `make test` etc. because it already has those targets; a project without
 `make` declares `pytest` / `npm test` / `go test ./...`, or leans entirely on the
 stack preset (a `stack: python` component gets `pytest`+`ruff`+`bandit` for free).
+
+## What each image contains
+
+The distribution publishes four images (`docker-compose.yml` names them and
+`.github/workflows/release.yml` builds them):
+
+| image | Dockerfile | what it carries |
+|---|---|---|
+| `beeverforge-worker` | `docker/worker.Dockerfile` | Python 3.12, the platform and its extras (`runtime`, `ingest`, `embed`), the pinned Node release and harness toolbox, `git`, `gh`, the Docker client with compose and buildx plugins, the pinned `claude` CLI, the local embedding model, and OCR by default: `tesseract-ocr`, `tesseract-ocr-por`, `tesseract-ocr-eng` and `poppler-utils` |
+| `beeverforge-base` | `docker/base-python.Dockerfile` | Python 3.12, `git`, `make`, build tools, the pinned Node release, `uv`, `pnpm`, `yarn` and the pinned `claude` CLI; no OCR |
+| `beeverforge-sandbox` | `docker/sandbox.Dockerfile` | the base image plus `gh`, `tini`, `procps` and the platform; no OCR |
+| `beeverforge-cli` | `docker/cli.Dockerfile` | Python 3.12 and the wheel, with no Node; no OCR |
+
+**OCR is optional in the worker image and on by default.** A build with no argument carries
+`tesseract` with Portuguese and English and `poppler-utils`, so an installation that upgrades
+reads scanned PDFs as it did before. Build without it with `OCR=false`:
+
+```bash
+docker build --build-arg OCR=false -f docker/worker.Dockerfile -t beeverforge-worker .
+# or, for the compose stack built from this checkout:
+OCR=false docker compose --env-file .env.compose --profile build up -d --build
+```
+
+`OCR` in `.env.compose` does the same for both services built from the worker Dockerfile (the
+worker and the core). The published `beeverforge-worker` image is built with the default and
+carries OCR; a pulled image ignores the build row. Only `true` and `false` are accepted, so a
+typo fails the build rather than choosing a variant silently.
+
+**Without OCR**, document extraction still reads text PDFs through the worker's `ingest` extra,
+and a scanned PDF is recorded as unreadable with "OCR not available: tesseract is not installed
+on this machine" (or the `pdftoppm`/poppler sentence when only the renderer is missing);
+`beeverforge doctor` names which binary is absent. OCR is needed on the worker only, where
+document ingestion runs — the sandbox image carries none. To get OCR back on an image built with
+`OCR=false`, rebuild with `OCR=true` (or omit the argument).
 
 ## Base images (container path)
 
@@ -785,12 +883,23 @@ Dropping a ticket into TO-DO no longer goes straight to execution. On the **work
 any sandbox is launched, a **pre-flight sizer** judges the ticket by **INVEST** — is it one
 cohesive, independent, testable outcome? (File count is *not* a criterion.) Then:
 
+Beside the verdict the sizer states a `size` bucket (`xs`, `s`, `m`, `l`) and an
+`expected_turns` range (`low`, `high`, in agent turns): the buckets are shares of the project's
+`effort_budget_turns` (`xs` under 10%, `s` 10–25%, `m` 25–50%, `l` above 50%), so a bucket means
+the same thing in every project. A missing or malformed value is recorded as absent, never
+defaulted to `m`, and a refused value is logged with why. The card's record carries what the sizer
+judged in a `sized` transition, as numbers and codes only (`verdict`, `touches_count`,
+`components`, `criteria_count`, `from_parent`, and the size and range when stated); no title, path
+or sentence from the card or the sizer is recorded. A card the sizer never judged — one born
+ready with no rehearsal, one whose pre-flight is off, or one whose answer could not be read —
+carries none of these facts.
+
 - **fit** → runs normally (plan → code → validate → review → PR).
 - **split** → the ticket is **decomposed autonomously** into `Plan Na` / `Plan Nb` children
   (full acceptance criteria, ordered, and the parent's other sections — its scope, its context —
   under `From the parent card (#N)`), which go **straight to TO-DO in order**; the parent is
-  closed. Single-line strict runs them one at a time, each on the prior child's merge — so a
-  dependency between them is safe with no `depends_on`. (`split_to_todo: false` keeps children
+  closed. Each child is written as waiting for the ones before it (`depends_on`), so they run one at
+  a time, each on the prior child's merge. (`split_to_todo: false` keeps children
   in Backlog for manual sequencing.)
 - **unclear** → the card goes back to the **backlog, awaiting refinement with the product
   owner**, with the questions — before any job of it exists (see *Ready before the lane* below).
@@ -813,6 +922,10 @@ cohesive, independent, testable outcome? (File count is *not* a criterion.) Then
   says how the card will end ("merges by itself when …; nobody is asked", or "will wait for
   <requester> to verify criterion 2 by hand"). A hold at the merge the start check could have known
   is counted as an escape (`BEEVERFORGE_READINESS_ESCAPED`, on the floor as `start_check.escaped`).
+  A required build that goes red after the box's gates were green is counted beside it
+  (`BEEVERFORGE_FORGE_RED`, on the floor as `forge_red`), with the step that failed and how the box
+  stands to it: `undeclared`, `declared`, `covered`, `maybe`, `unread` or `unknown`; `passed_again`
+  is how many were run again and not met red since.
 
 **A refinement is the product owner's, never the lane's.** A run that finds the card itself needs
 refinement — it changed nothing, the card is not code, its spec or its size is the problem — does
@@ -890,8 +1003,9 @@ open. A release is never reopened: its verdict went through the card's door. The
 role does the same with its act when a person tells it a yes was meant for something else.
 
 **The roles are told the lane.** The product owner role and the Tech Lead read, for every live or
-parked job, its project's lane — how many cards it builds at a time, which card holds it and since
-when, what waits behind it and what frees it — and the floor only as the deployment's ceiling.
+parked job, its project's lane — how many cards it builds at a time, which cards are being worked on
+and since when, which wait for a person and hold no place (ADR-0065), what waits behind them and what
+frees a place — and the floor only as the deployment's ceiling.
 
 ### Ready before the lane: no card takes a lane before it is verified
 
@@ -902,8 +1016,8 @@ project's lane. The job's own pre-flight only reads the verdict its door recorde
 changed between its door and its job ends that job at once (`skipped`, "not verified before the
 lane") and is checked again at the next pickup.
 
-**The door stands in SHADOW until you say `gate`** — in the project's registry entry, never the
-manifest:
+**The door stands in SHADOW until you say `gate`**, with `beeverforge project start-check <name>
+gate` (`shadow` goes back). It is kept in the project's registry entry, never the manifest:
 
 ```yaml
 - name: invoices
@@ -921,7 +1035,7 @@ deliverable that is not the builder's, a person's verification nobody accepted),
 (split), a card that cannot be sized, a wait the Tech Lead decided. Shadow switches none of it off:
 a card the door would have held still goes on as every card that starts — what it delivers is said
 on it, it is sized, what it waits for and its criteria's kinds are decided. Any other word than
-`shadow` or `gate` is refused when the project loads.
+`shadow` or `gate` is refused, by the command and when the project loads.
 
 **In shadow nothing reaches the run: it is exactly the run it would have been.** A plan the door
 verified is recorded with the verdict and handed to nobody — the builder's brief carries no
@@ -1069,6 +1183,12 @@ within a **ticket-wide effort budget** (`effort_budget_turns`). Only when that's
 it park in **Needs Tech Intervention** — with a *decision-shaped* message (split the remainder, or raise
 the budget and Resume) — and the partial work is always **preserved** on the branch, never
 discarded. See ADR-0013 and `docs/rotation-and-retention.md`.
+
+A Claude pass that ends **without its result event** (the process was killed, for memory or with its
+box) said nothing about the work, so its session is continued once before any of that, and the log
+says `BEEVERFORGE_NO_RESULT_EVENT`. When the second run of a plan, build or repair ends the same
+way the card parks at once, with what the stream showed: the box is ending what runs in it, and a
+recovery pass would be next.
 
 ## Where configuration lives
 

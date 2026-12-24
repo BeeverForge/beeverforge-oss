@@ -33,6 +33,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from beeverforge.contracts.refs import ref_label, ref_sort_key
+from beeverforge.product import card_text
 
 log = logging.getLogger("beeverforge.onboarding.records_cited")
 
@@ -155,7 +156,7 @@ def _correct_one(project, card: CitingCard, moved, *, repo: str, records_dir: st
 
     def act():
         try:
-            tracker.update_body(card.ref, body)
+            card_text.write(tracker, card.ref, str(getattr(ticket, "raw", "") or ""), body)
         except Exception as exc:  # noqa: BLE001 — said by the caller; nothing was written
             failed.append(" ".join(str(exc).split())[:200] or type(exc).__name__)
             return "unwritten"

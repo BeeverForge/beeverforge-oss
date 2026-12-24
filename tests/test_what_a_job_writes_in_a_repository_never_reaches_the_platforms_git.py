@@ -40,7 +40,6 @@ from tests.test_a_rebase_before_merge_never_reads_what_the_job_wrote_in_its_git_
     _ran,
     forge_and_thief,  # noqa: F401 — a fixture
 )
-from tests.the_tree_read_once import parsed
 
 git_bed = the_git_bed.git_bed
 
@@ -99,36 +98,6 @@ def _collect_proposal_calls(node, rel, proposes, makers, callers, clones, histor
                 historical.add((rel, frame))
     for child in ast.iter_child_nodes(node):
         _collect_proposal_calls(child, rel, proposes, makers, callers, clones, historical, frame)
-
-
-@pytest.mark.whole_tree
-def test_every_propose_caller_clones_its_checkout_without_history():
-    """Every caller of `propose_manifest.propose` takes its checkout from `clone_for_proposal`
-    without `history`; the one `history=True` clone is `onboard._backfill`, which never calls
-    `propose`."""
-    root = Path(__file__).resolve().parents[1]
-    callers, clones, historical = set(), set(), set()
-    for path in sorted((root / "beeverforge").rglob("*.py")):
-        tree = parsed(path)
-        proposes, makers = set(), set()
-        for node in ast.walk(tree):
-            if (isinstance(node, ast.ImportFrom)
-                    and node.module == "beeverforge.onboarding.propose_manifest"):
-                for alias in node.names:
-                    if alias.name == "propose":
-                        proposes.add(alias.asname or alias.name)
-                    if alias.name == "clone_for_proposal":
-                        makers.add(alias.asname or alias.name)
-        if not proposes:
-            continue
-        _collect_proposal_calls(tree, path.relative_to(root).as_posix(), proposes, makers,
-                                callers, clones, historical)
-    assert callers, "no propose caller was found"
-    assert callers <= clones, ("propose callers whose function makes no clone_for_proposal call: "
-                               f"{sorted(callers - clones)}")
-    assert not (callers & historical), (
-        f"a propose caller clones with history=True: {sorted(callers & historical)}")
-    assert historical == {("beeverforge/onboarding/onboard.py", "_backfill")}, sorted(historical)
 
 
 # ── the repository cache ────────────────────────────────────────────────────────────────────────

@@ -469,7 +469,7 @@ def test_the_filing_records_each_document_as_the_cards_and_the_announcement_link
 
     from beeverforge.lifecycle import loops
 
-    monkeypatch.setattr("beeverforge.product.board.read_board", lambda project: ([], ""))
+    monkeypatch.setattr("beeverforge.product.board.read_board", lambda project, **_k: ([], ""))
     loop = Loop(kind="delivery", subject="#31", context={"issues": "#31"})
     said = loops.with_its_documents(project, loop)
     assert said.context["documents"] == NEW_RECORD
@@ -977,6 +977,20 @@ def test_a_resumed_job_whose_pass_wrote_only_the_record_hands_the_record_back_to
     agent = _Mended({f"{OUTBOX}/{NEW_RECORD}": RECORD_TEXT})
     runner = _runner(repo, A_RECORD_AND_CODE_CARD, agent, _Reviewer(), tmp_path)
     agent.runner = runner
+
+    result = runner.run("#31")
+
+    assert result.state is JobState.DOCUMENTS_READY, result.note
+    assert [d.path for d in result.documents] == [NEW_RECORD]
+
+
+def test_the_same_card_in_a_repository_that_ignores_the_outbox_hands_the_record_back_too(
+        git_bed, context, tmp_path):
+    """…and the commit that precedes that verdict does not fail for where the outbox is."""
+    repo = a_code_repository(git_bed, tmp_path / "repo")
+    (repo / ".git" / "info" / "exclude").write_text(f"{OUTBOX}/\n")
+    agent = _Writes({f"{OUTBOX}/{NEW_RECORD}": RECORD_TEXT})
+    runner = _runner(repo, A_RECORD_AND_CODE_CARD, agent, _Reviewer(), tmp_path)
 
     result = runner.run("#31")
 

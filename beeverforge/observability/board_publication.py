@@ -46,6 +46,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
+from beeverforge.adapters.abilities import BOARD
 from beeverforge.contracts.project import Project
 from beeverforge.observability import publication
 from beeverforge.observability.publication import (
@@ -76,34 +77,38 @@ _worker: ThreadPoolExecutor | None = None
 _waiting: BoundedDict[str, Future] = BoundedDict(1024)
 
 
-def schedule(project: str, publish: Callable[[], object]) -> Future | None:
+def schedule(project: str, publish: Callable[[], object], *, key: str | None = None,
+             event: str = "BOARD_PUBLICATION") -> Future | None:
     """Run `publish` on the process's one publication worker, after the caller has returned.
 
     A publication for `project` that has not started yet is not queued twice: it will read the board
-    as it is when it starts, which is the later content. Returns the future, `None` when one is
-    already waiting. NEVER RAISES; what `publish` raises is logged."""
+    as it is when it starts, which is the later content. `key` names another model's queue slot
+    around the same one worker (requirements); `event` is the log prefix a failure carries.
+    Returns the future, `None` when one is already waiting. NEVER RAISES; what `publish` raises is
+    logged."""
     global _worker
+    slot = key or project
     with _worker_lock:
-        if project in _waiting:
+        if slot in _waiting:
             return None
         if _worker is None:
             _worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="board-publication")
 
         def run() -> None:
             with _worker_lock:
-                _waiting.pop(project, None)
+                _waiting.pop(slot, None)
             try:
                 publish()
             except Exception as exc:  # telemetry never fails the work it describes
-                log.warning("BEEVERFORGE_BOARD_PUBLICATION project=%s — %s: %s", project,
+                log.warning("BEEVERFORGE_%s project=%s — %s: %s", event, project,
                             type(exc).__name__, str(exc)[:160])
 
         try:
             future = _worker.submit(run)
         except RuntimeError as exc:  # a process that is ending has no worker to ask
-            log.warning("BEEVERFORGE_BOARD_PUBLICATION project=%s — %s", project, str(exc)[:160])
+            log.warning("BEEVERFORGE_%s project=%s — %s", event, project, str(exc)[:160])
             return None
-        _waiting[project] = future
+        _waiting[slot] = future
         return future
 
 
@@ -122,7 +127,7 @@ def drain(timeout: float = 10.0) -> None:
 def cadence_of(board: object) -> int | None:
     """How often the board's own row says it may be re-read, in seconds, or `None` when it does not
     say (`Watchable.poll_seconds`) — the row's answer, never a kind this module matches on."""
-    probe = getattr(board, "poll_seconds", None)
+    probe = BOARD.ask(board, "poll_seconds")
     if not callable(probe):
         return None
     try:

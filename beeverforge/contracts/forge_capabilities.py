@@ -45,7 +45,11 @@ CAPABILITIES: dict[str, Capability] = {
     "named_check": Capability(
         "merge a change on the pass of the check `merge_verified_by` names",
         "a change whose review could not verify it waits for a person",
-        ("pr_head_sha", "pr_head_check", "force_merge_pinned")),
+        ("pr_head_check",)),
+    "pinned_merge": Capability(
+        "merge a change only at the commit that was checked",
+        "the merge the watch would make is not made, and the card waits for a person",
+        ("mergeable_state_at", "pr_head_sha", "force_merge_pinned")),
     "check_findings": Capability(
         "read what a failing check reported",
         "a failing one stops the card for a person, who reads it on the forge",
@@ -139,6 +143,13 @@ def declared(forge: object) -> frozenset[str] | None:
     if not isinstance(said, frozenset) or not all(isinstance(n, str) for n in said):
         return None
     return said
+
+
+def undeclared(forge: object, method: str) -> bool:
+    """Whether `forge`'s adapter declares what it can do and left out the capability `method` is
+    part of. False for an adapter that declares nothing, and for a method of no capability."""
+    names, of = declared(forge), _OF_METHOD.get(method)
+    return names is not None and of is not None and of not in names
 
 
 def asked(forge: object, method: str) -> Callable | None:

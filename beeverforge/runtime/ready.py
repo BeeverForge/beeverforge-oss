@@ -69,10 +69,13 @@ are told, once; IN SHADOW the card starts unjudged, recorded as such and said in
 from __future__ import annotations
 
 import logging
+import os
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from beeverforge.product import card_text
 from beeverforge.util.bounded import BoundedDict
 
 log = logging.getLogger("beeverforge.ready")
@@ -124,6 +127,11 @@ DEFAULT_DOOR = SHADOW
 
 #: How many doors in a row may find the rehearsal unable to run before the operators are told.
 TRIES = 3
+
+#: The most of a split's refusal sentence kept from the exception, and the same as the door says
+#: it: each is cut with no mark, the refusal being the sentence.
+SPLIT_REFUSAL_MAX_CHARS = 900
+SPLIT_REFUSAL_SAID_MAX_CHARS = 1200
 
 #: What the log says, by name.
 UNRECORDED = "BEEVERFORGE_READINESS_UNRECORDED"
@@ -285,6 +293,10 @@ def _canonical(card: str) -> str:
 #: keep them (a `null` sink) is this the record; otherwise the store is read and this is filled
 #: from it. A BoundedDict: an evicted card is read from the store again, or rehearsed again.
 _LATEST: BoundedDict[tuple[str, str], Verdict] = BoundedDict(2048)
+#: The newest verdict carrying `touches` of each card, per process — the same fallback for a store
+#: that cannot keep verdicts (`verdicts_of`): a later one without `touches` does not hide the
+#: sizer's paths (review F4 of #1304).
+_LATEST_TOUCHES: BoundedDict[tuple[str, str], Verdict] = BoundedDict(2048)
 #: What the log said about a store that cannot keep verdicts, per process — said once.
 _SAID: BoundedDict[str, bool] = BoundedDict(64)
 
@@ -313,6 +325,8 @@ def record(project, verdict: Verdict) -> bool:
     card = _canonical(verdict.card)
     stamped = Verdict(**{**verdict.__dict__, "card": card, "at": verdict.at or _now()})
     _LATEST[(name, card)] = stamped
+    if stamped.touches:
+        _LATEST_TOUCHES[(name, card)] = stamped
     sink = _sink()
     if sink is None:
         return False
@@ -389,9 +403,50 @@ def newest_of(project, cards) -> dict[str, Verdict] | None:
     return out
 
 
+def verdicts_of(project, cards) -> dict[str, list[Verdict]] | None:
+    """Every recorded verdict of each of `cards`, newest first, by its canonical ref, in ONE read
+    of the store — for the hold of #1304, which reads the sizer's paths for a card's digest and
+    must not lose them under a later verdict without `touches` (review F4). None when the store
+    could not be read (said in the log): not known is never "no path"."""
+    name = str(getattr(project, "name", "") or "")
+    wanted = {_canonical(c) for c in cards or ()}
+    wanted.discard("")
+    if not wanted:
+        return {}
+    sink = _sink()
+    if sink is None:
+        out: dict[str, list[Verdict]] = {}
+        for ref in wanted:
+            seen: list[Verdict] = []
+            for v in (_LATEST.get((name, ref)), _LATEST_TOUCHES.get((name, ref))):
+                if v is not None and all(v is not one for one in seen):
+                    seen.append(v)
+            if seen:
+                seen.sort(key=lambda v: v.at, reverse=True)
+                out[ref] = seen
+        return out
+    try:
+        rows = sink.records_under(name, _VERDICT_PREFIX)
+    except Exception as exc:  # noqa: BLE001 — not known, said, and never "no verdict"
+        log.warning("%s %s — the verdicts could not be read (%s)", UNRECORDED, name,
+                    str(exc)[:160])
+        return None
+    out = {}
+    for row in rows:
+        v = Verdict.from_extra(row.get("extra") if isinstance(row, dict) else None)
+        ref = _canonical(v.card) if v is not None else ""
+        if v is not None and ref in wanted:
+            out.setdefault(ref, []).append(v)
+    for found in out.values():
+        found.sort(key=lambda v: v.at, reverse=True)
+    return out
+
+
 def forget(project, card: str) -> None:
     """Drop this process's memory of a card's verdict (the store keeps its rows)."""
-    _LATEST.pop((str(getattr(project, "name", "") or ""), _canonical(card)), None)
+    key = (str(getattr(project, "name", "") or ""), _canonical(card))
+    _LATEST.pop(key, None)
+    _LATEST_TOUCHES.pop(key, None)
 
 
 # ── the door ────────────────────────────────────────────────────────────────────────────────────
@@ -400,6 +455,50 @@ def forget(project, card: str) -> None:
 #: A BoundedDict: an evicted card counts from one again — the operators are told a few doors
 #: later, never not at all.
 _TRIED: BoundedDict[tuple[str, str], int] = BoundedDict(4096)
+
+#: A CHECK THAT REACHED ITS OWN LIMIT REACHES IT AGAIN, and each is a paid call: past `TRIES` of
+#: them the pickup's door tries the card once in this many seconds, where it tried at every poll
+#: for ever. A person who starts the card is never made to wait for it.
+SPENT_AGAIN_S = 3600
+_SPENT: BoundedDict[tuple[str, str], tuple[float, str]] = BoundedDict(4096)
+
+#: A card whose proof plan the tracker, or the card's own text, does not take: in shadow too.
+UNWRITTEN = "its proof plan could not be written"
+
+
+def rests(project_name: str, ref: str) -> bool:
+    """Whether the pickup waits before it asks this card's door again (`SPENT_AGAIN_S`)."""
+    until, why = _SPENT.get((project_name, _canonical(ref)), (0.0, ""))
+    return why.startswith(UNWRITTEN) and time.time() < until
+
+
+#: A CARD THE DOOR TURNED AWAY HOLDS NO CARD BEHIND IT. The lane keeps the first cards of the queue,
+#: so one that stays in it unready was asked again at every poll, first each time, and the ready
+#: ones behind it were never looked at (seen: one card, an hour and a half, 59 behind it). For this
+#: long it is asked after the others; then at its own place again, in case what it lacked is there.
+TURNED_AWAY_S = 1800
+_TURNED_AWAY: BoundedDict[tuple[str, str], float] = BoundedDict(4096)
+
+
+def the_door_answered(project_name: str, ref: str, ok: bool) -> None:
+    """Keep that the pickup's door turned `ref` away just now, or forget that it did."""
+    key = (project_name, _canonical(ref))
+    if ok:
+        _TURNED_AWAY.pop(key, None)
+    else:
+        _TURNED_AWAY[key] = time.time()
+
+
+def the_turned_away_last(project_name: str, refs: list[str]) -> list[str]:
+    """`refs` with those turned away lately behind the others, the longest ago first, so that two of
+    them take turns. The order is kept among the rest."""
+    now = time.time()
+
+    def when(ref: str) -> float:
+        at = _TURNED_AWAY.get((project_name, _canonical(ref)), 0.0)
+        return at if now - at < TURNED_AWAY_S else 0.0
+
+    return sorted(refs, key=when)
 
 
 def before_the_lane(project, ref: str, *, by: str = "the workflow") -> Ready:
@@ -417,12 +516,18 @@ def before_the_lane(project, ref: str, *, by: str = "the workflow") -> Ready:
     held = _in_a_circle(project, ref, card)
     if held is not None:
         return held
+    again_at, spent = _SPENT.get((name, card), (0.0, ""))
+    if by == "the workflow" and time.time() < again_at and (
+            not shadow or spent.startswith(UNWRITTEN)):
+        return Ready(ok=False, card=card, could_not_run=spent)
     try:
         v = acts._do_preflight(PreflightInput(project=name, issue=str(ref).lstrip("#")))
     except Exception as exc:  # noqa: BLE001 — a door that broke starts nothing, and says so
         why = f"the pre-flight failed ({str(exc)[:160]})"
         return (_unjudged_in_shadow(project, ref, why, by=by) if shadow
                 else _could_not_run(project, card, why))
+    if v.kind == UNWRITTEN:
+        return _could_not_run(project, card, v.reasons)
     if v.verdict == "fit" and v.degraded:
         if v.degraded in ADMITTED_BY_CONFIGURATION:
             _admitted_without_a_rehearsal(project, ref, v.degraded, by=by)
@@ -518,7 +623,7 @@ def _the_split_refused(exc: BaseException, error: type[BaseException]) -> str:
     while cur is not None and id(cur) not in seen:
         seen.add(id(cur))
         if isinstance(cur, error) and getattr(cur, "type", "") == "SplitRefused":
-            return str(getattr(cur, "message", ""))[:900]
+            return str(getattr(cur, "message", ""))[:SPLIT_REFUSAL_MAX_CHARS]
         cur = cur.__cause__
     return ""
 
@@ -539,7 +644,7 @@ def _split_refused_at_the_door(project, ref: str, card: str, refusal: str, acts)
     except Exception as exc:  # noqa: BLE001 — the door never raises; the refusal still holds it
         log.warning("BEEVERFORGE_SPLIT_REFUSED_AT_THE_DOOR %s %s — it could not be routed for "
                     "refinement (%s)", name, card, str(exc)[:160])
-    return Ready(ok=False, card=card, said=refusal[:1200], kind="not_ready")
+    return Ready(ok=False, card=card, said=refusal[:SPLIT_REFUSAL_SAID_MAX_CHARS], kind="not_ready")
 
 
 def _split_failed(project, ref: str, children: list, why: str, *, by_hand) -> Ready:
@@ -573,6 +678,8 @@ def _split_failed(project, ref: str, children: list, why: str, *, by_hand) -> Re
 def _could_not_run(project, card: str, why: str) -> Ready:
     """The check could not run: nothing starts, the next door tries again, and after `TRIES` in a
     row the operators are told — once, by name, in the log and on the project's channel."""
+    from beeverforge.runtime.rehearsal import at_its_limit
+
     name = str(getattr(project, "name", "") or "")
     tries = _TRIED.get((name, card), 0) + 1
     _TRIED[(name, card)] = tries
@@ -581,6 +688,8 @@ def _could_not_run(project, card: str, why: str) -> Ready:
     if tries == TRIES:
         tell_the_operators(project, card, _words(getattr(project, "language", None))[
             "could_not_run"].format(card=_shown(card), why=why[:300], tries=tries))
+    if tries >= TRIES and (at_its_limit(why) or why.startswith(UNWRITTEN)):
+        _SPENT[(name, card)] = (time.time() + SPENT_AGAIN_S, why[:300])
     return Ready(ok=False, card=card, could_not_run=why[:300])
 
 
@@ -1127,6 +1236,59 @@ def commits_now(project, ticket) -> dict | None:
     return {"code": code, "context": product_material.lent_commit(project, ticket)}
 
 
+def branch_tip_time(project, ticket) -> str | None:
+    """When the tip of the card's own branch was committed (ISO) — `""` when the card has no branch
+    on the forge, None when it could not be read (said in the log). What a held card is compared
+    against: a mending pushed to its branch after its last run ended is a change the card's text
+    never shows."""
+    from beeverforge.adapters.forge.registry import clone_url_for
+    from beeverforge.credentials import deployment_forge_token, forge_token_for
+    from beeverforge.runtime.card_repo import _ref_repo, branch_of
+
+    ref = getattr(ticket, "id", "")
+    repo, _bare = _ref_repo(project, ref)
+    token = forge_token_for(project) or deployment_forge_token(project) or ""
+    return tip_time_of(clone_url_for(project, repo, token=token), branch_of(project, ref))
+
+
+def tip_time_of(url: str, branch: str) -> str | None:
+    """The commit time (ISO) of `branch`'s tip on the repository at `url`: `""` when it has no such
+    branch, None when it could not be read. One `ls-remote`, and a one-commit fetch into a
+    throwaway repository only when the branch exists; no checkout is ever written."""
+    import subprocess
+    import tempfile
+
+    from beeverforge import gitcredential, gitowner, gitpin
+    from beeverforge.preview.demand import ls_remote, redact
+
+    tip = ls_remote(url, branch)
+    if not tip:
+        return tip
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
+    try:
+        with tempfile.TemporaryDirectory(prefix="bf-branch-tip-") as tmp, \
+                gitowner.upload_pack(url) as served:
+            steps = (gitpin.argv(["init", "-q", "--bare", tmp]),
+                     gitpin.argv(["-C", tmp, "fetch", "-q", "--depth=1", *served, "--", url,
+                                  f"+refs/heads/{branch}:refs/heads/tip"]),
+                     gitpin.argv(["-C", tmp, "log", "-1", "--format=%cI", "refs/heads/tip"]))
+            out = ""
+            for command in steps:
+                command, signed = gitcredential.signed(command, env)
+                done = subprocess.run(command, capture_output=True, text=True, timeout=60,
+                                      check=False, env=signed)
+                if done.returncode:
+                    log.info("BEEVERFORGE_COMMITS_UNREAD the tip of %s could not be read (%s)",
+                             branch, redact(done.stderr.strip()[:160]))
+                    return None
+                out = done.stdout.strip()
+            return out or None
+    except (OSError, subprocess.SubprocessError, gitowner.Refused) as exc:
+        log.info("BEEVERFORGE_COMMITS_UNREAD the tip of %s could not be read (%s)", branch,
+                 redact(str(exc)[:160]))
+        return None
+
+
 # ── material a person pasted in the thread ──────────────────────────────────────────────────────
 
 #: What the card's body says once the pasted material is filed and cited (ready-before-the-lane
@@ -1210,7 +1372,7 @@ def file_what_was_pasted(project, tracker, ticket) -> list[str]:
     said = words["said"].format(paths=", ".join(f"`{p}`" for p in paths))
 
     def act():
-        tracker.update_body(ref, body)
+        card_text.write(tracker, ref, cited, body)
 
     try:
         moved = transition(project, ref, CardEvent.EDITED, by="tech-lead",

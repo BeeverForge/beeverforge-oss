@@ -56,6 +56,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from beeverforge.contracts import refinement
+from beeverforge.lifecycle.table import LEFT_UNANSWERED as LEFT
 from beeverforge.lifecycle.table import TURNED_AWAY as _TABLE_TURNED_AWAY
 from beeverforge.util.bounded import BoundedDict
 
@@ -181,14 +182,14 @@ def stamp(outcome: str, reason: str, the_digest: str, *, by: str = "", at: str =
     return said
 
 
-def requirement_now(project, ticket) -> str:
+def requirement_now(project, ticket, *, cache=None) -> str:
     """The digest of the requirement `ticket` executes, as its next run would be handed it
     (`product_material.requirement_digest`) — `""` when there is none to compare or it could not
     be read, which is never a change. NEVER RAISES."""
     try:
         from beeverforge.runtime import product_material
 
-        return product_material.requirement_digest(project, ticket)
+        return product_material.requirement_digest(project, ticket, cache=cache)
     except Exception as exc:  # noqa: BLE001 — not known is not a change
         log.info("BEEVERFORGE_PRODUCT_REQUIREMENT_UNREAD project=%s card=%s — could not be read "
                  "for its digest (%s)", getattr(project, "name", "?"), getattr(ticket, "id", "?"),
@@ -250,9 +251,10 @@ class Ending:
 #: other event after an ending LIFTS it — a change through the platform (`edited`: a correction,
 #: a split corrected, a waits decision), an answer landed, a resume, a pull request, a delivery.
 #: A COMMENT READ AS AN INSTRUCTION (`instructed`) lifts nothing by itself: it is what a comment
-#: lifts a hold by, and only while its author's word may (`_who_lifts`).
+#: lifts a hold by, and only while its author's word may (`_who_lifts`). A SIZING (`sized`) is a
+#: record-only fact on the card and lifts nothing either.
 _NEUTRAL = frozenset({"promoted", "reordered", "filed", "promised", "parked", "refused",
-                      "skipped", "stopped", "discarded", "question_asked", "picked_up",
+                      "sized", "skipped", "stopped", "discarded", "question_asked", "picked_up",
                       "instructed", "amended"})
 
 
@@ -274,9 +276,9 @@ def streak(history) -> list[Ending]:
                               commits=tuple(sorted((said.get("commits") or {}).items()))
                               if isinstance(said.get("commits"), dict) else ()))
             continue
-        if row.event in _NEUTRAL:
+        if row.event in _NEUTRAL and not (row.facts or {}).get(LEFT):
             continue
-        break
+        break       # …and a job that ran since and ended with no answer is no ending of this kind
     return out
 
 
@@ -359,7 +361,8 @@ class Unread(Exception):
 
 
 def judge(card: str, history, ticket, thread, *, requirement: str = "",
-          commits_now=None, may_lift: Callable[[dict], bool] | None = None) -> Held | None:
+          commits_now=None, may_lift: Callable[[dict], bool] | None = None,
+          branch_tip=None) -> Held | None:
     """PURE: whether `ticket` is held, from its record (`history`) and its thread (`thread`, the
     tracker's `comments`, read only by a caller that found it held so far: `None` means the thread
     was not read, and raises `Unread` when it is needed).
@@ -376,7 +379,14 @@ def judge(card: str, history, ticket, thread, *, requirement: str = "",
 
     A COMMENT SINCE LIFTS IT ONLY WHEN `may_lift` SAYS SO — the door's rule (`_who_lifts`): the
     Tech Lead read it as an instruction (`read_as_an_instruction`), never a question, and its author
-    may (K7). Handed in so this stays pure; None lets no comment lift it."""
+    may (K7). Handed in so this stays pure; None lets no comment lift it.
+
+    WHAT WAS CORRECTED ON THE CARD'S BRANCH IS A CHANGE (`branch_tip`): a card set aside, whose
+    change was then mended on its own branch, was turned away as "nothing changed" because only
+    its text was compared — and the mending was the whole change. `branch_tip` answers the commit
+    time of the tip of the card's branch (ISO, `""` when it has no branch, None when it could not
+    be read, which is never a change); a tip committed after the newest ending lifts the hold.
+    Asked last, since it reads the forge."""
     endings = streak(history)
     if not endings:
         return None
@@ -397,6 +407,8 @@ def judge(card: str, history, ticket, thread, *, requirement: str = "",
     # from somebody who may not start work set a held card running. A judgement handed no rule
     # lets no comment lift it
     if may_lift is not None and any(may_lift(said) for said in said_since(thread, held.since)):
+        return None
+    if _the_branch_moved(endings, branch_tip):
         return None
     return held
 
@@ -435,6 +447,19 @@ def _the_commits_moved(endings: list[Ending], commits_now) -> bool:
         return False
     return any(any(was.get(k) and now.get(k) and was[k] != now[k] for k in ("code", "context"))
                for was in pinned)
+
+
+def _the_branch_moved(endings: list[Ending], branch_tip) -> bool:
+    """Whether the card's own branch got a commit after its newest ending: the run that ended
+    without delivering left its commits BEFORE it ended, so a tip committed later is somebody's
+    mending. What cannot be read (`branch_tip` None, answering None, or a time that is not one) is
+    never a move: the rule exists so that a card that failed is not started again in a loop with
+    nothing new, and a guess would reopen the loop."""
+    if branch_tip is None or not endings:
+        return False
+    tip = _when(str((branch_tip() if callable(branch_tip) else branch_tip) or ""))
+    ended = _when(endings[0].at)
+    return tip is not None and ended is not None and tip > ended
 
 
 def said_since(thread, since: str) -> list[dict]:
@@ -803,7 +828,7 @@ def held_for(project, ticket, *, tracker, history=None) -> Held | None:
 
 
 def _the_doors_judgement(project, card: str, history, ticket, thread, *, tracker,
-                         quiet: bool = False) -> Held | None:
+                         quiet: bool = False, cache=None) -> Held | None:
     """THE START DOOR'S JUDGEMENT OF `ticket` (`judge`), with what the door reads beside the card
     — ONE FUNCTION for the door (`held_for`) and for the one reading of a card's state
     (`awaiting_of`), so the two never judge a hold apart (the live check of 2026-12-15: the door
@@ -816,10 +841,11 @@ def _the_doors_judgement(project, card: str, history, ticket, thread, *, tracker
     they move (ready-before-the-lane). `quiet`: a reading of the card's state asks the door's rule
     for who lifts a hold (`_who_lifts`) without saying each refusal again."""
     endings = streak(history)
-    requirement = (requirement_now(project, ticket) if any(e.requirement for e in endings)
-                   else "")
+    requirement = (requirement_now(project, ticket, cache=cache)
+                   if any(e.requirement for e in endings) else "")
     return judge(card, history, ticket, thread, requirement=requirement,
                  commits_now=lambda: _commits_now(project, ticket),
+                 branch_tip=lambda: _branch_tip(project, ticket),
                  may_lift=_who_lifts(project, tracker, card, thread, history, quiet=quiet))
 
 
@@ -966,6 +992,19 @@ def _commits_now(project, ticket) -> dict | None:
         return None
 
 
+def _branch_tip(project, ticket) -> str | None:
+    """The commit time of the tip of `ticket`'s own branch — `""` when it has none, None when it
+    cannot be read (said in the log by the reader). NEVER RAISES."""
+    try:
+        from beeverforge.runtime import ready
+
+        return ready.branch_tip_time(project, ticket)
+    except Exception as exc:  # noqa: BLE001 — not known is not a move
+        log.info("BEEVERFORGE_COMMITS_UNREAD the branch of %s %s could not be read (%s)",
+                 getattr(project, "name", "?"), getattr(ticket, "id", "?"), str(exc)[:160])
+        return None
+
+
 def awaiting_refinement(history, ticket=None, thread=None, *,
                         may_lift: Callable[[dict], bool] | None = None) -> Ending | None:
     """The run's finding when the card is AWAITING REFINEMENT WITH THE PRODUCT OWNER — its latest
@@ -1006,7 +1045,7 @@ AS_RECORDED = "BEEVERFORGE_AWAITING_AS_RECORDED"
 
 
 def awaiting_of(project, card: str, history, *, ticket=None, thread=None,
-                tracker=None) -> Ending | None:
+                tracker=None, cache=None) -> Ending | None:
     """THE ONE READING OF WHETHER `card` AWAITS REFINEMENT NOW (the live check of 2026-12-15: a
     person's instruction lifted a card's hold, the Tech Lead queued it, and its state was still
     said to be awaiting refinement — read from the record alone). The record's refinement, while
@@ -1054,7 +1093,7 @@ def awaiting_of(project, card: str, history, *, ticket=None, thread=None,
                                                        quiet=True))
     try:
         held = _the_doors_judgement(project, card, history, ticket, thread, tracker=tracker,
-                                    quiet=True)
+                                    quiet=True, cache=cache)
     except Exception as exc:  # noqa: BLE001 — Unread above all: the record's word, held to its text
         # an ending recorded with no digest holds nothing at the door, and is no refinement awaited
         # here either; a thread that could not be read (said above) leaves the card as recorded
@@ -1087,7 +1126,10 @@ def awaiting_in(project, tickets: dict | None = None, *, tracker=None) -> dict[s
         histories = record.cards(sink, str(getattr(project, "name", "") or ""))
     except Exception as exc:  # noqa: BLE001 — the caller says it as unknown
         raise Unreadable(str(exc)[:160]) from exc
+    from beeverforge.runtime.repo_cache import OneRead
+
     out: dict[str, Ending] = {}
+    documents = OneRead()     # brought up once for the board, never once for each of its cards
     for card, history in histories.items():
         ref = str(card).lstrip("#")
         if awaiting_refinement(history) is None:
@@ -1100,7 +1142,7 @@ def awaiting_in(project, tickets: dict | None = None, *, tracker=None) -> dict[s
 
                 tracker = tracker_for(project)
             found = awaiting_of(project, ref, history, ticket=(tickets or {}).get(ref),
-                                tracker=tracker)
+                                tracker=tracker, cache=documents)
         if found is not None:
             out[ref] = found
     return out

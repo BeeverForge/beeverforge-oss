@@ -38,6 +38,7 @@ class CardEvent(StrEnum):
     FILED = "filed"
     PROMOTED = "promoted"
     REORDERED = "reordered"
+    SIZED = "sized"
     PICKED_UP = "picked_up"
     REFUSED = "refused"
     QUESTION_ASKED = "question_asked"
@@ -221,6 +222,10 @@ ALLOWED: dict[CardEvent, frozenset[State]] = {
     # park it resumes. Never a card that is done or gone, which no job works on
     CardEvent.PICKED_UP: frozenset({State.BACKLOG, State.TODO, State.RUNNING,
                                     State.WAITING_ON_A_PERSON, State.MERGED, State.STAGED}),
+    # THE SIZER JUDGED THE CARD (2026-12-20): a fact about what the pre-flight judged, recorded
+    # on every open card before it takes the lane. It moves nothing (`MOVES_NOTHING`)
+    CardEvent.SIZED: frozenset({State.BACKLOG, State.TODO, State.RUNNING,
+                                State.WAITING_ON_A_PERSON, State.MERGED, State.STAGED}),
     # A PERSON'S COMMENT ON A HELD CARD, READ AS AN INSTRUCTION (2026-12-15): the order reader of
     # the Tech Lead's answer found that it supplies what was missing, corrects the card or tells
     # the factory to run it again — never a question. Where a held card is: no job holds it, so
@@ -277,8 +282,8 @@ WHERE_NO_BOARD_PLACES_IT: frozenset[CardEvent] = frozenset({
     CardEvent.DELIVERED, CardEvent.ADJUSTED, CardEvent.FILED, CardEvent.PROMOTED,
     CardEvent.REORDERED, CardEvent.EDITED, CardEvent.QUESTION_ASKED, CardEvent.REFUSED,
     CardEvent.PR_OPENED, CardEvent.MERGED, CardEvent.PROMISED, CardEvent.PICKED_UP,
-    CardEvent.INSTRUCTED, CardEvent.AMENDED, CardEvent.HELD_BEHIND, CardEvent.HOLD_LIFTED,
-    *READ_FROM_THE_RECORD})
+    CardEvent.SIZED, CardEvent.INSTRUCTED, CardEvent.AMENDED, CardEvent.HELD_BEHIND,
+    CardEvent.HOLD_LIFTED, *READ_FROM_THE_RECORD})
 
 #: THE EVENTS THAT MOVE NOTHING (#414): what they record is a fact about the card's promises, never
 #: where the card is — no column, no write to the card, no snapshot to forget, and the state after
@@ -295,8 +300,9 @@ WHERE_NO_BOARD_PLACES_IT: frozenset[CardEvent] = frozenset({
 #: A SENTENCE OF ITS BODY BROUGHT UP TO DATE (`amended`): the write is the caller's, the record
 #: says who made it and why, and the card stays where it was — delivered, closed or under a job.
 MOVES_NOTHING: frozenset[CardEvent] = frozenset({CardEvent.PROMISED, CardEvent.PICKED_UP,
-                                                 CardEvent.INSTRUCTED, CardEvent.AMENDED,
-                                                 CardEvent.HELD_BEHIND, CardEvent.HOLD_LIFTED})
+                                                 CardEvent.SIZED, CardEvent.INSTRUCTED,
+                                                 CardEvent.AMENDED, CardEvent.HELD_BEHIND,
+                                                 CardEvent.HOLD_LIFTED})
 
 #: THE ROWS THAT STOP AT A FAILED WRITE TO THE CARD — the one exception to "one effect failing
 #: does not stop the next" (`executor.apply`). A question waits only on a card that was parked for
@@ -310,6 +316,9 @@ STOPS_AT_A_FAILED_WRITE: frozenset[CardEvent] = frozenset({CardEvent.QUESTION_AS
 #: The fact a move to the backlog carries when a start door turned the card away unchanged
 #: (`runtime/endings.py`): the one move whose comment says why.
 TURNED_AWAY = "turned_away_unchanged"
+#: The fact a card's record carries when its job ended because nobody answered what it stopped on
+#: (ADR-0065, `runtime/unanswered.py`): `{at, why, branch}`. The card waits with the people.
+LEFT_UNANSWERED = "left_unanswered"
 #: …and the fact a move to the backlog carries when a door before the lane found that the factory
 #: cannot do the card yet — a capability the deployment lacks (ready-before-the-lane): the digest
 #: its one comment, to the requester, was written for.
@@ -461,6 +470,8 @@ READY_FOR_YOU = "ready_for_you"
 #: theirs to try at a stage (`staged`), and — to the ROOM — they tried it and say it is right
 #: where their word does not release it (`accepted` at the last gate).
 MERGED_FOR_YOU, STAGED_FOR_YOU, TRIED = "merged_for_you", "staged_for_you", "tried"
+#: A stop nobody answered (ADR-0065): its job ends on a date, and it ended — the card where it was.
+ANSWER_BY, JOB_ENDED = "answer_by", "job_ended"
 
 _GONE = (Comment(), Loops("cancel"), Tell(WILL_NOT_BE_BUILT), Preview("stop"), Forget())
 
@@ -503,7 +514,10 @@ def _row(event: CardEvent, facts: Mapping[str, object]) -> tuple[Effect, ...]:
                 Preview("stop"), Forget())
     if event in _BACK_TO_THE_BACKLOG:
         # the promise stays open, and the requester is told the card is back in the backlog (D10)
-        return (Column("backlog"), Comment(), Tell(STOPPED_WORK), Preview("stop"), Forget())
+        # — UNLESS a tool's own tidy-up skipped it quietly (J, #1294): that telling is not news,
+        # the one message due right after it (the question `ask_person` sets the card aside for) is
+        told = () if facts.get("quiet") else (Tell(STOPPED_WORK),)
+        return (Column("backlog"), Comment(), *told, Preview("stop"), Forget())
     if event is CardEvent.CLOSED:
         if facts.get("delivered"):
             # FINISHED WORK, closed — by its job, by a person, or on the vendor's own screen: the
@@ -526,12 +540,25 @@ def _row(event: CardEvent, facts: Mapping[str, object]) -> tuple[Effect, ...]:
         # the park's own state (on hold, needs refinement…) is the column; the comment is the
         # caller's note when it has one — the box usually wrote its own as it parked
         said = (Comment(),) if facts.get("note") else ()
-        return (Column(str(facts.get("job_state") or "on_hold")), *said, Forget())
+        # …and a stop nobody answered is told to whoever asked for the card, when it is theirs
+        told = (Tell(str(facts["tell"])),) if facts.get("tell") in (ANSWER_BY, JOB_ENDED) else ()
+        if facts.get("until") and not facts.get("ended"):
+            # only said: the card waits where it already waits
+            return (*said, *told, Forget())
+        if facts.get("lead"):
+            # THE TECH LEAD'S SESSION HAS IT BEFORE ANY PERSON: said on the card, which goes to no
+            # person's column; it does when the session leaves it to one
+            return (*said, Forget())
+        return (Column(str(facts.get("job_state") or "on_hold")), *said, *told, Forget())
     if event is CardEvent.ADJUSTED:
         # EVERY PASS ENDS THE WAY THE FIRST DID (#448): the preview shows the new head, and the
         # person who asked hears that this pass is theirs to try — keyed by the pass, so a second
-        # pass is never folded into the first one's telling
-        return (Comment(), Preview("rebuild"), Tell(PASS_READY), Forget())
+        # pass is never folded into the first one's telling. A PASS THE FACTORY MADE BY ITSELF IS
+        # NOBODY'S TO TRY YET: an automatic review reads it, and the gate tells the person when the
+        # change becomes theirs (seen in rehearsal: "ready for you to try" on a correction a review
+        # was still reading)
+        theirs = () if facts.get("by_the_factory") else (Tell(PASS_READY),)
+        return (Comment(), Preview("rebuild"), *theirs, Forget())
     if event is CardEvent.DELIVERED:
         # the card closes as delivered (`Column("done")` is DONE, which every row now closes on),
         # and THEN the deliveries it completes are announced (#414) — after the close, because the
@@ -665,6 +692,11 @@ def _row(event: CardEvent, facts: Mapping[str, object]) -> tuple[Effect, ...]:
     if event is CardEvent.PICKED_UP:
         # A JOB BEGAN: the fact is what the record was missing, and nothing follows it — the box
         # marks the column, and nobody is told a start
+        return ()
+    if event is CardEvent.SIZED:
+        # THE SIZER JUDGED THE CARD: the record carries what it judged as numbers and codes
+        # (`activities._sizer_facts`), and nothing follows it — the card stays where it is, and
+        # nobody is told a sizing
         return ()
     if event is CardEvent.INSTRUCTED:
         # A COMMENT READ AS AN INSTRUCTION (2026-12-15): the fact is what the start door lifts a

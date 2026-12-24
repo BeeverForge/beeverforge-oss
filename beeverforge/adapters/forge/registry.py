@@ -29,7 +29,7 @@ import logging
 from collections.abc import Callable
 
 from beeverforge import plugins
-from beeverforge.contracts.forge_capabilities import can
+from beeverforge.adapters.abilities import FORGE
 
 # No default. Removing the model default alone would not have removed the GitHub default:
 # these resolvers ended in `or DEFAULT_KIND`, so `kind: ""` still landed on GitHub AFTER the
@@ -136,7 +136,15 @@ def _local(project, **kw):
         db_path=options.get("board_db") or None,
         token=kw.get("token"),
         token_provider=kw.get("token_provider"),
+        stands_in=options.get(_STANDS_IN) or "",
     )
+
+
+#: The option `standing_in` writes on a VIEW of a project, never on its registry entry: which other
+#: repository of the product the forge built from the view stands in.
+_STANDS_IN = "stands_in"
+#: `LocalForge.addresses_by_path`, on the row, so that asking builds no forge.
+_local.addresses_by_path = True  # type: ignore[attr-defined]
 
 
 # WHAT A ROW SAYS WHEN ONE OF ITS REPOSITORIES COULD NOT BE READ — the vendor's own likely cause,
@@ -150,6 +158,30 @@ _github.when_unreadable = (
 _azure_devops.when_unreadable = (
     "On Azure DevOps specifically: a repository in ANOTHER project of the organisation must be "
     "qualified `Project/repo`, and the PAT must cover that project (docs/setup/azure-devops.md).")
+
+#: WHAT AN ACTION MAY WRITE TO THIS ROW'S OPTIONS (#213), each with its shape, as the tracker
+#: row declares its own (`adapters/tracker/registry.py::settable_options`). The identity options
+#: are the ones `adapters/credential/registry.py::declared_identity` reads, and `token_env` is
+#: the variable the credential resolution reads — every key here is read by the builder or the
+#: credential resolution, and a test holds both sides equal.
+_github.settable_options = {  # type: ignore[attr-defined]
+    "token_env": "credential",
+}
+_azure_devops.settable_options = {  # type: ignore[attr-defined]
+    "identity": "identity", "identity_client_id": "text", "token_env": "credential",
+}
+_local.settable_options = {}  # type: ignore[attr-defined]
+
+
+def settable_options(kind: str) -> dict[str, str]:
+    """`{option: shape}` an action may write to a forge of `kind` (#213) — what its row declares
+    as `settable_options`, `{}` for a row that declares none or a kind with no row."""
+    kind = (kind or "").strip().lower()
+    builder = FORGES.get(kind) or plugins.builder("forge", kind, builtin=FORGES)
+    declared = getattr(builder, "settable_options", None)
+    if not isinstance(declared, dict):
+        return {}
+    return {str(k): str(v) for k, v in declared.items()}
 
 
 #: kind → builder. GitLab joins as one row here plus `forge/gitlab.py`; nothing else changes.
@@ -196,6 +228,28 @@ def forge_row(project) -> Callable[..., object] | None:
     return FORGES.get(kind) or plugins.builder("forge", kind, builtin=FORGES)
 
 
+def addresses_by_path(project) -> bool:
+    """Whether the repositories of the project's forge are directories (its row's own word)."""
+    return FORGE.ask(forge_row(project), "addresses_by_path", False) is True
+
+
+def standing_in(project, forge, repo: str):
+    """`forge` — the project's forge axis moved to `repo`, another repository of the product, or
+    None for a project that names no forge — as the view of a card of that repository carries it
+    (`runtime/card_repo.py::repository_view`).
+
+    ON A FORGE THAT ADDRESSES BY PATH THE VIEW HAS TO SAY IT: the row is built from a project's
+    name and a path, so a pull request opened from the view would be recorded as the project's
+    own, and the merge, which builds the project's row and not the view's, would look for the
+    branch in the wrong repository. Every other row is its repository already."""
+    if not addresses_by_path(project):
+        return forge
+    from beeverforge.contracts.project import ProviderRef
+
+    had = forge or ProviderRef(kind=forge_kind(project), repo=repo)
+    return had.model_copy(update={"options": {**had.options, _STANDS_IN: repo}})
+
+
 def clone_url_for(project, repo: str = "", *, token: str | None = None) -> str:
     """The URL that clones `repo` for THIS project — through the registry, never a literal.
 
@@ -230,7 +284,7 @@ def clone_url_for(project, repo: str = "", *, token: str | None = None) -> str:
     secret in the request. `GitHubForge.token` already returns whatever it was built with, so this
     costs the GitHub path nothing."""
     forge = build_forge(project, token=token)
-    return forge.clone_url(repo, token=getattr(forge, "token", None))
+    return forge.clone_url(repo, token=FORGE.ask(forge, "token"))
 
 
 def build_forge(project, *, token=None, token_provider=None):
@@ -279,4 +333,4 @@ def lists_review_comments(project) -> bool:
             "the forge of %s could not be built to ask whether it lists review comments (%s)",
             getattr(project, "name", "?"), str(exc)[:160])
         return False
-    return can(forge, "review_comments")
+    return callable(FORGE.ask(forge, "review_comments"))

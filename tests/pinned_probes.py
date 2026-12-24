@@ -125,6 +125,10 @@ GREEN_ANSWERS: dict[str, Any] = {
     # No knowledge source switched on (ADR-0052 D15) — what a deployment that says nothing runs.
     "knowledge_source": lambda: (True, "no knowledge source is switched on", ""),
     # Every declared source has a bundle with concepts the product role reads (#493).
+    # Nobody asks for a session on a harness that cannot hold one: no line (what `classic` is).
+    "product_conversation": lambda: None,
+    # Nobody asks for a tech lead session on a harness that cannot hold one: no line.
+    "tech_lead_session": lambda: None,
     "knowledge_bundle": lambda: (True, "acme/web: bundle of 2026-11-20, 3 concept(s)", ""),
     # A deployment whose jobs run in a local box: no launcher is handed anything (#903). A test
     # about a remote box or a stored secret names it.
@@ -137,9 +141,11 @@ GREEN_ANSWERS: dict[str, Any] = {
     # `[]` is "the forge was asked and nothing gates a merge". `None` — "could not be listed" — is
     # also an `ok` finding, and it is a degraded read, which a baseline should not describe.
     "merge_gates": lambda: [],
+    "takes": lambda: __import__("beeverforge.orchestrator.merge_policy", fromlist=["Takes"]).Takes(True),
     # The credential reads everything about the checks (#963), so no `ci_read` line.
     "ci_read": lambda: "",
     "box_gate": lambda: None,  # nothing holds pickup — the box is proven
+    "project_options": lambda: (True, "acme: no project option is set in the registry", ""),
     "foreign_proofs": lambda: False,  # a single-repo project: no foreign proof recorded
     "api_budget": _a_budget_with_room,
     "open_proposal": lambda: "",  # no proposal is open; the manifest above is merged
@@ -165,6 +171,8 @@ GREEN_ANSWERS: dict[str, Any] = {
     # run on the framework baseline plus each project's own. A test about a missing/empty
     # directory names its own tier.
     "operator_guidelines": lambda: _no_operator_guidelines(),
+    # No deployment gate overlay configured — the ordinary case, an `ok` finding.
+    "gate_overlay": lambda: _no_gate_overlay(),
     # No axis declares `identity: workload` (#373) — the ordinary case, and NOT a check skipped:
     # `probes_for` sets this only where a declaration makes the metadata endpoint a credential,
     # so a project that declares none has no such line. A test about a declared identity names
@@ -196,9 +204,14 @@ GREEN_ANSWERS: dict[str, Any] = {
     # nothing here reads this machine's home, environment or add-ons. A test about an upgraded
     # deployment names what it still uses.
     "former_names": lambda checkout: [],
+    # The product's own job-branch prefix (#742), so no `job_branches` line. A test about that
+    # line names the prefix it is asked for, or one no branch can have.
+    "job_branch_prefix": lambda: "beeverforge",
     # No Jira scope that misses what the factory creates (#105, #810), so no `jira_scope_create`
     # line. A test about that line names its own `(ok, sentence)`.
     "jira_scope_create": lambda: (True, ""),
+    # How the project runs, said on its own green `project_modes` line: every project read.
+    "project_modes": lambda: (True, "acme: stopped cards `off`; start check `shadow`", ""),
     # No `pickup_priority`: board order, said on its own green `pickup_priority` line.
     "pickup_priority": lambda: [],
     # Nothing required of a card, and so no column read to count what is held.
@@ -209,6 +222,8 @@ GREEN_ANSWERS: dict[str, Any] = {
     # No shared board (#749): this deployment alone works it, said on its own green line.
     "shared_board": lambda: (False, "", ""),
     "held_claims": lambda: [],
+    # A project whose forge, tracker and board lack nothing, said on its own green line.
+    "abilities": lambda: ("en", []),
 }
 
 
@@ -229,6 +244,12 @@ def _no_operator_guidelines():
     from beeverforge.orchestrator.operator_guidelines import OperatorTier
 
     return OperatorTier(configured=False)
+
+
+def _no_gate_overlay():
+    from beeverforge.policy import gate_overlay
+
+    return gate_overlay.OverlayState()
 
 
 def a_fully_pinned_probe_set(**over) -> doctor.Probes:
