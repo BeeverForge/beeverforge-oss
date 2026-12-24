@@ -144,8 +144,6 @@ def test_a_reader_that_does_not_know_the_new_events_ignores_them():
 
     told = story.story(history, card="12")
     assert told.filed is not None and told.stopped == ()
-    filed_only = record.History(rows=history.rows[:1])
-    assert story.account(history, card="12") == story.account(filed_only, card="12")
 
 
 def test_the_card_histories_skip_the_projects_own_rows():

@@ -120,32 +120,6 @@ def test_the_turn_hands_the_search_the_oldest_line_the_prompt_carries(tmp_path, 
     assert asked["held_from"] == _ts(3)
 
 
-def test_the_engine_tells_the_module_where_the_prompts_conversation_starts(books):
-    from beeverforge.product import engine
-    from beeverforge.product.module import ProductModule
-    from tests.test_the_po_keeps_the_whole_conversation import (
-        THREAD,
-        _exchange,
-        _turns,
-    )
-
-    turns = _turns(books, 40, size=1000)
-    ex = _exchange(books)
-    ex.thread_tail = 0
-    ex.held_from = ""
-
-    _said, before = engine._this_conversation(ex, arrival_ts="")
-
-    assert before and THREAD
-    kept = [t for t in turns if t.text in _said]
-    assert 0 < len(kept) < len(turns), "the prompt holds the newest part, not the whole"
-    assert ex.held_from == min(t.ts for t in kept), (
-        "the search is told where the prompt's conversation starts")
-    module = ProductModule.__new__(ProductModule)
-    module.holding_from(ex.held_from)
-    assert module._held_from == ex.held_from
-
-
 def test_a_turns_moment_is_the_same_string_in_the_transcript_and_in_the_recall_index(
         books, tmp_path):
     """The search compares `held_from` (the prompt's turn, from the transcript row's `ts`) with the

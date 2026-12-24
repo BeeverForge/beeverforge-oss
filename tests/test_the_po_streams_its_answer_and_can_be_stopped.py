@@ -17,7 +17,7 @@ from beeverforge.contracts.product import ProductConfig
 from beeverforge.contracts.project import Project
 from beeverforge.product import engine
 from beeverforge.product.engine import Message
-from beeverforge.product.role import ProductAnswer, ProductRole, read_answer
+from beeverforge.product.role import ProductAnswer, ProductRole
 
 LANG = "pt-BR"
 
@@ -85,8 +85,6 @@ def memory(monkeypatch) -> _Memory:
     monkeypatch.setattr(transcript, "supersede", lambda *a, **k: 0)
     monkeypatch.setattr(transcript, "recent", lambda *a, **k: [])
     monkeypatch.setattr(transcript, "recent_window", lambda *a, **k: transcript.Window(turns=[]))
-    monkeypatch.setattr(engine, "_with_elsewhere", lambda project, conversation, *a, **k:
-                        conversation)
     return mem
 
 
@@ -133,7 +131,7 @@ class _Module:
         ws = Workspace(path=self.tmp_path, branch="main", base_branch="main")
         res = self.role._ask(box, ws, question, "product_answer")
         text = res.summary if res.ok else ""
-        out = read_answer(text, raw=res.raw_output or "")
+        out = ProductAnswer(ok=True, text=text)
         return out if res.ok else ProductAnswer(ok=False, error="the harness failed")
 
     def draft(self, request, *, asked_by=""):

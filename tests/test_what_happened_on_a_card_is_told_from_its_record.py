@@ -1,20 +1,17 @@
-"""Asked what happened on a card, the product owner retells ITS RECORD, built for it: the workspace
-repair, each pass and who asked for it, what each pass changed or put back, the review's word, the
-merge and the deploy (`lifecycle/story.py`, `product/engine._the_story_of`).
+"""What happened on a card is read from ITS RECORD: the workspace repair, each pass and who asked
+for it, what each pass changed or put back, the review's word, the merge and the deploy
+(`lifecycle/story.py`, read by the role's card tool).
 
 SEEN ON A DEPLOYMENT: asked what happened on a card, the product owner said a review had rejected
 it for an unrequested file, a second had approved it, and it merged. It never said the workspace
 could not be prepared, that the builder's repair changed a requirements file, nor that the Tech
-Lead's pass put that file back as it was — all of it in the card's record, and it added a remark
-about another card nobody had asked about.
+Lead's pass put that file back as it was — all of it in the card's record.
 
 THE RULES.
   1. A pass on the pull request records what it changed and which files it put back as the base has
      them (`JobRunner._what_the_pass_changed`, the `adjusted` row).
-  2. The record's account of a card lists every event in order, each pass with who asked and what
-     it changed; a pass from before the record said it is said as not recorded.
-  3. The message "what happened on #N" (in either language) hands the role that account for the
-     cards it names, and a message that asks no such thing hands it nothing.
+  2. The record's lines say each pass with who asked and what it changed; a pass from before the
+     record said it is said as not recorded.
 """
 
 from __future__ import annotations
@@ -54,40 +51,39 @@ def _the_card_of_the_report():
     ))
 
 
-def test_THE_DEFECT_the_account_says_the_repair_the_pass_and_what_the_pass_put_back():
-    said = story.account(_the_card_of_the_report(), card="107")
+def _lines(history) -> str:
+    return "\n".join(story.key_lines(history, card="107", language="en"))
 
-    assert said.startswith("# What happened on #107"), said
-    assert "The card's workspace could not be prepared" in said and "`requirements-dev.txt`" in said
-    assert "exit 1" in said
-    pass_line = next(x for x in said.splitlines() if "pass 1" in x)
-    assert "asked: remove the file nobody asked for" in pass_line, pass_line
-    assert "it put back `requirements-dev.txt` as it was" in pass_line, pass_line
-    assert "(asked by the Tech Lead)" in pass_line
-    assert "The review's word then: rejected." in said
-    order = [said.index(w) for w in ("filed", "could not be prepared", "pass 1", "merged",
-                                     "delivered")]
-    assert order == sorted(order), "the account is not in the order things happened"
+
+def test_THE_DEFECT_the_record_says_the_repair_the_pass_and_what_the_pass_put_back():
+    said = _lines(_the_card_of_the_report())
+
+    assert "`pip install -r requirements-dev.txt` failed (exit 1)" in said, said
+    pass_line = next(x for x in said.splitlines() if "Pass 1" in x)
+    assert "asked by the Tech Lead" in pass_line, pass_line
+    assert "put back `requirements-dev.txt` as it was" in pass_line, pass_line
+    order = [said.index(w) for w in ("could not be prepared", "review", "Pass 1", "Merged")]
+    assert order == sorted(order), "the lines are not in the order things happened"
 
 
 def test_a_pass_from_before_the_record_said_what_it_changed_says_it_was_not_recorded():
     history = History(rows=(_row(1, "adjusted", by="ana", why="rename it",
                                  facts={"pass_number": 1}),))
 
-    assert "what it changed was not recorded" in story.account(history, card="107")
+    assert "what it changed was not recorded" in _lines(history)
 
 
 def test_a_pass_that_changed_a_file_and_put_nothing_back_says_so_plainly():
     history = History(rows=(_row(1, "adjusted", by="ana", why="rename it", facts={
         "pass_number": 2, "changed": ["a.py"], "restored": []}),))
 
-    said = story.account(history, card="107")
+    said = _lines(history)
 
     assert "it changed `a.py`" in said and "put back" not in said
 
 
-def test_a_card_with_no_record_has_no_account():
-    assert story.account(History(rows=()), card="107") == ""
+def test_a_card_with_no_record_has_no_lines():
+    assert story.key_lines(History(rows=()), card="107") == []
 
 
 def test_the_story_and_the_record_text_carry_the_passes_too():
@@ -121,44 +117,6 @@ def test_asking_how_far_a_card_got_asks_for_its_state(text):
     "Where is #107?", "Put #107 in the queue.", "What is the weather?", "Thanks for #107."])
 def test_any_other_message_asks_for_no_story(text):
     assert board_claims.asked(text).story == []
-
-
-def _engine_with(monkeypatch, histories: dict):
-    from beeverforge.lifecycle import record
-    from beeverforge.product import engine
-
-    monkeypatch.setattr(record, "keyed_sink", lambda: object())
-    monkeypatch.setattr(record, "read", lambda _sink, _project, card: histories[card])
-    return engine
-
-
-def test_THE_DEFECT_the_role_is_handed_the_account_of_the_card_asked_about_and_only_it(
-        monkeypatch):
-    engine = _engine_with(monkeypatch, {"107": _the_card_of_the_report()})
-    ex = SimpleNamespace(project=SimpleNamespace(name="acme"), text="What happened on #107?")
-
-    handed = engine._with_the_story("the conversation", engine._the_story_of(ex))
-
-    assert handed.startswith("the conversation\n\n# What happened on #107"), handed
-    assert "put back `requirements-dev.txt` as it was" in handed
-    quiet = SimpleNamespace(project=SimpleNamespace(name="acme"), text="Where is #107?")
-    assert engine._the_story_of(quiet) == ""
-    assert engine._with_the_story("the conversation", "") == "the conversation"
-
-
-def test_a_record_that_cannot_be_read_hands_nothing_and_never_says_nothing_happened(monkeypatch):
-    from beeverforge.lifecycle import record
-    from beeverforge.product import engine
-
-    monkeypatch.setattr(record, "keyed_sink", lambda: object())
-
-    def broke(*_a, **_k):
-        raise RuntimeError("the store is away")
-
-    monkeypatch.setattr(record, "read", broke)
-    ex = SimpleNamespace(project=SimpleNamespace(name="acme"), text="What happened on #107?")
-
-    assert engine._the_story_of(ex) == ""
 
 
 # ── the pass records what it changed ───────────────────────────────────────────────────────────
@@ -237,32 +195,3 @@ def test_the_adjusted_row_carries_what_the_pass_changed_when_it_was_measured(mon
     assert seen[0]["changed"] == ["requirements-dev.txt"]
     assert seen[0]["restored"] == ["requirements-dev.txt"]
     assert "changed" not in seen[1], "a pass nobody measured says nothing it does not know"
-
-
-# ── through the engine's own turn ──────────────────────────────────────────────────────────────
-
-def test_THE_DEFECT_a_turn_asking_what_happened_hands_the_module_the_account(monkeypatch):
-    from beeverforge.lifecycle import record
-    from beeverforge.memory import transcript
-    from tests.test_a_double_without_intake_answers_every_turn import _Base, _Project
-    from tests.the_chat_turn import chat_turn
-
-    class _Recording(_Base):
-        def answer(self, text, *, conversation="", pending=""):
-            self.calls.append({"conversation": conversation})
-            return SimpleNamespace(ok=True, text="ok.", decisions=[], is_defect=False,
-                                   is_request=False)
-
-    monkeypatch.setattr(transcript, "recent", lambda *a, **k: [])
-    monkeypatch.setattr(transcript, "recent_window", lambda *a, **k: transcript.Window(turns=[]))
-    monkeypatch.setattr(transcript, "render", lambda *a, **k: "")
-    monkeypatch.setattr(record, "keyed_sink", lambda: object())
-    monkeypatch.setattr(record, "read", lambda _s, _p, _c: _the_card_of_the_report())
-    module = _Recording()
-
-    for text in ("What happened on #107?", "Where is #107?"):
-        chat_turn(_Project(), text=text, user="UADM", thread="C1", channel="C1", module=module)
-
-    asked, other = (c["conversation"] for c in module.calls)
-    assert "# What happened on #107" in asked and "put back `requirements-dev.txt`" in asked
-    assert "What happened on #107" not in other, "a message that asks no story is handed none"

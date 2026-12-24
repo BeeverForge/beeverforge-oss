@@ -611,9 +611,9 @@ def test_every_door_into_the_breakdown_says_the_wait_while_the_box_is_unproven(
     from beeverforge.product import breaking, confirm, door
     from beeverforge.product import module as product_module
     from beeverforge.product.before_code import onboarding_missing_step
-    from beeverforge.product.module import ProductModule
     from beeverforge.product.voice import breakdown_waits_for_onboarding
     from beeverforge.registry import ProjectRegistry
+    from beeverforge.roles import breakdown
 
     where = local_started / "new-code"
     assert _act("product_first_source", project="myapp", repo_path=str(where), create=True, yes=True,
@@ -635,8 +635,7 @@ def test_every_door_into_the_breakdown_says_the_wait_while_the_box_is_unproven(
     _write_requirement(1, accepted=True)
     monkeypatch.setattr(product_module.ProductModule, "_role", lambda self: (_ for _ in ()).throw(
         AssertionError("a model was asked while the box was not proven")))
-    results = ProductModule(ProjectRegistry().get("myapp"),
-                            via="cli").break_down(1, actor="ana", asked_for=True)
+    results = breakdown.cards_of(ProjectRegistry().get("myapp"), 1, actor="ana", asked_for=True)
     assert [(r.ok, r.waits_for_code) for r in results] == [(False, True)]
     assert breakdown_waits_for_onboarding(number=1, step=step,
                                           language=None) in results[0].detail

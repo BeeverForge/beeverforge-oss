@@ -999,8 +999,6 @@ def project_init(
         raise typer.Exit(1)
 
 
-
-
 def _foreign_refusal(foreign: str, provider: str | None) -> str:
     """Why this address was not registered, and the four ways out of it (#162).
 
@@ -5054,8 +5052,6 @@ def act_cmd(
         raise typer.Exit(1)
 
 
-
-
 # ── `beeverforge env` — the environment round (#99)
 # ─────────────────────────────────────────────────────
 #
@@ -5993,12 +5989,11 @@ def product_name(name: str,
 @product_app.command("conversation")
 def product_conversation(name: str,
                          conversation: str = typer.Argument(
-                             None, help="`session` or `classic`; omit it to see which is in use"),
+                             None, help="accepted and ignored: there is one way to converse"),
                          why: str = _WHY_OPTION) -> None:
-    """Who answers a message to the product role: a fresh run each time, or one continuing session.
+    """Who answers a message to the product role: one continuing session per conversation.
 
-    `classic` is the default; `session` is opt-in and needs a harness that can hold one. Nothing
-    is lost by changing it either way."""
+    There is one way, so there is nothing to choose; `product.conversation` is ignored."""
     # A MAPPING ONTO THE `product_who_answers` ROW, as `product name` is onto its own.
     if name not in ProjectRegistry().names():   # one refused for a word is put right here
         _get_project(name)

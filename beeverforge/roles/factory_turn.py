@@ -10,8 +10,7 @@ same tools, and never in a person's conversation:
                    it, and two of them run beside each other
   nobody's eyes    its conversation is one anybody could read (`factory:…`, a name no person's
                    thread may carry): so no tool hands it a line of a private conversation, and
-                   what it answers is held against what was told in confidence before it is used
-                   (`recollection.checked`)
+                   nothing told in confidence is put before it
   nothing kept     its home and the copy of the code it read are erased when it ends. A turn cut by
                    the worker going away keeps them, and the same turn run again goes on from there
 
@@ -79,11 +78,11 @@ def take(project, module, *, place: Place, turn: str, role: Role, about: str,
     agent = agent if agent is not None else session._agent_of(module)
     if not converses(agent):
         kind = getattr(agent, "name", type(agent).__name__)
-        log.error("BEEVERFORGE_ROLE_SESSION_UNAVAILABLE project=%s: `product.conversation` asks "
-                  "for a session and the harness %s cannot hold one — choose `%s`, or another "
-                  "harness for this role", name, kind, session.CLASSIC)
-        raise CannotBeAsked(f"`product.conversation` asks for a session and the harness {kind} "
-                            f"cannot hold one")
+        log.error("BEEVERFORGE_ROLE_SESSION_UNAVAILABLE project=%s: the product role works in a "
+                  "session and the harness %s cannot hold one — choose another harness for this "
+                  "role", name, kind)
+        raise CannotBeAsked(f"the product role works in a session and the harness {kind} cannot "
+                            f"hold one")
     _sweep(project)
     home = place.home
     again = (home / "session.json").is_file()
@@ -99,8 +98,6 @@ def take(project, module, *, place: Place, turn: str, role: Role, about: str,
                              user="", message=SimpleNamespace(id=turn))
 
         def words(opens: bool, kept: Kept) -> str:
-            if plan.note and not opens:
-                return plan.note
             plan.told = known = recollection.told(
                 project, memory=plan.memory, thread=place.name, home=home, session=kept.session,
                 opens=opens, last_here=None)
@@ -108,18 +105,15 @@ def take(project, module, *, place: Place, turn: str, role: Role, about: str,
             return "\n\n".join(x for x in (
                 session._who_you_are(ex) if opens else "", known.text, known.bearing,
                 said(again), f"Already done in this turn, by your tools. It stands:\n{did}"
-                if did else "", plan.note) if x)
+                if did else "") if x)
 
-        def ask_once(note: str, _bare: bool) -> str:
-            # (the ask with nothing held in confidence in front of it is the first one here: a
-            # place anybody may read is never handed any)
-            plan.note = note
+        def ask_once() -> str:
             answered = ask(watched, role, desk, sandbox=sandbox, ground=ground, words=words)
             if answered and plan.told is not None:
                 plan.told.keep(home)
             return answered
 
-        text = ask_once("", False)
+        text = ask_once()
     if not text and not (unread and getattr(watched.ran, "ok", False)):
         raise CannotBeAsked(_why_nothing(watched.ran))
     return str(text).strip()

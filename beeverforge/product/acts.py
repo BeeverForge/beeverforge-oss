@@ -20,28 +20,6 @@ from beeverforge.product.role import (
 )
 
 
-def _head() -> str:
-    return (
-            "Answer the message below the way \"How you talk\" says: a few sentences and one "
-            "question at most; no preamble, no fenced JSON, no markdown headers. Point at the "
-            "REQUIREMENT NUMBER behind every factual claim — that is shared vocabulary — but "
-            "never at a file path or a ticket, and say plainly when you "
-            "cannot tell from what you have.\n\n"
-    ).removesuffix("\n\n")
-
-
-def _time() -> str:
-    return (
-            "TIME IS READ, NEVER ASSUMED. The `## When` section says what day and time it is and "
-            "how long ago this conversation's previous message was; every line of the conversation "
-            "carries when it was said. Words like \"today\", \"yesterday\", \"last week\" or "
-            "\"a moment ago\", in whatever language, are true only when those dates make them "
-            "true — a conversation picked up "
-            "after five days was left five days ago, not yesterday. When the dates do not settle "
-            "it, name the date instead of a relative word.\n\n"
-    ).removesuffix("\n\n")
-
-
 def _request() -> str:
     return (
             "THEN decide what the person was doing. If they ASKED FOR SOMETHING the product does "
@@ -480,8 +458,6 @@ def _tests() -> str:
     )
 
 
-head, time = _head, _time
-
 #: The paragraphs in the order the old prompt carried them, each with the sentence that begins it.
 def _refused() -> str:
     """WHEN A DOOR REFUSED AN ACT (T1): the platform's answer to the person's yes carries the
@@ -492,19 +468,6 @@ def _refused() -> str:
             "plain words and what happens instead, and offer the act that does what they mean; "
             "never tell them to press a button, or to open a page or a card, to do it "
             "themselves.")
-
-
-_CHUNKS = (_head, _time, _request, _plan, _adjust, _accept, _requirement_intro, _agree, _drop,
-           _record, _fact, _break, _card_intro, _close, _correct, _align, _refine, _waits,
-           _defect,
-           _ticket, _order, _queue, _teach, _evidence, _decision, _reopen, _file, _instruct,
-           _refused, _report, _outside, _tests)
-
-
-def inline() -> str:
-    """THE WHOLE RULEBOOK, as it always was: every paragraph, in order. What a prompt carries when
-    the pack that would hold the act files could not be written, or when the switch is off."""
-    return "\n\n".join(chunk() for chunk in _CHUNKS)
 
 
 #: act name -> (the paragraphs its file carries). A requirement act and a card act are each
@@ -572,90 +535,3 @@ def procedure(name: str) -> str:
 def files() -> dict[str, str]:
     """`acts/<name>.md` for every act, in a fixed order, for the facts pack."""
     return {f"acts/{name}.md": procedure(name) + "\n" for name in NAMES}
-
-
-#: THE GRAMMAR, which is all of the rulebook a prompt keeps: one line per marker, with the one
-#: thing that most often goes wrong. The paragraph of each act is a file the role opens when the
-#: act is at hand.
-_GRAMMAR = (
-    (REQUEST_MARKER, "request", "asked for something the product does not do yet; NOT a ticket, "
-     "NOT a question"),
-    ("[[PLANO: <item> | <item>]]", "plan", "you lay out the requirements you will write"),
-    ("[[AJUSTE: #N]]", "adjust", "tried a change that waits on them and says what is still wrong"),
-    ("[[ACEITE: #N]]", "accept", "tried a change that waits on them and says it is right, or "
-     "accepts verifying by hand"),
-    ("[[ACORDO: REQ-NNNN]]", "agree", "says a requirement IS agreed; NOT a question or a plan"),
-    ("[[DESCARTE: REQ-NNNN; <why, in their words>]]", "drop", "a requirement no longer wanted; "
-     "NOT a doubt (`; em favor de REQ-M` when replaced)"),
-    ("[[REGISTRO: REQ-NNNN; <the decision, in their words>]]", "record", "a decision to write into "
-     "a requirement"),
-    ("[[FATO: <the fact, in their words>]]", "fact", "dictates a business fact to keep"),
-    ("[[QUEBRAR: REQ-NNNN]]", "break", "asks for an AGREED requirement's cards (`; falta: "
-     "<titles>`: those it lacks)"),
-    ("[[FECHAR: <card>]]", "close", "asks to close a card (`; em favor de <card>` when its work "
-     "moved)"),
-    ("[[CORRIGIR: <card>; <text>]] or [[TITULO: <card>; <title>]]", "correct", "corrects what a "
-     "card says"),
-    ("[[ALINHAR: <card>; REQ-NNNN]]", "align", "wants a card's criteria from a "
-     "requirement"),
-    ("[[REFINAR: <card>]]", "refine", "wants criteria on a card with none"),
-    ("[[ESPERA: <card>; <cards, or nenhum>; <why>]]", "waits", "what cards wait for, as they "
-     "decide it: a line per card"),
-    ("[[DEFEITO:REQ-NNNN]] or [[DEFEITO]]", "defect", "reports a MALFUNCTION, NOT a new "
-     "capability"),
-    ("[[TICKET: <title>]]", "ticket", "asks to open a card or fix how something is shown"),
-    ("[[ORDEM: 7, 3, 9]]", "order", "gives cards an order, top first; NOT to queue one"),
-    ("[[FILA: 33; primeiro]] or [[FILA]]", "queue", "puts NAMED or described cards in the queue; "
-     "alone, STARTS the agreed work; NOT a question; a yes spends money"),
-    ("[[USO: <concept file>; REQ-n]]", "teach", "reports the system working as designed; NOT a "
-     "defect"),
-    ("[[ARQUIVAR: <file> | <title> | <cliente/interno>; <card>]]", "file", "which shared "
-     "files are product documents"),
-    ("[[INSTRUIR: <card>; <instruction>]]", "instruct", "a card's instruction for its next run"),
-)
-
-
-def grammar(where: str) -> str:
-    """The answer's acts in a prompt that has the files: the markers, one line each, and where the
-    rest is. `where` is the pack's folder, as the prompt names it."""
-    lines = [
-        "THEN decide what the person was doing. An act is a marker on its own line at the very "
-        "end of your reply, read from what they MEAN in any language, never from a fixed "
-        "sentence. A decision with the act they authorise IS that act, in their words: never a "
-        "suggestion of yours. A BARE YES answers what you asked LAST. EVERY ACT THEY ASKED FOR "
-        "has its marker: the platform stages what one proposal holds and names the rest — never "
-        "say one thing at a time. A question or a discussion needs no marker.",
-        "",
-        f"BEFORE YOU WRITE A MARKER, OPEN `{where}/acts/<act>.md`: when it is meant and "
-        "when it is NOT.",
-        "",
-    ]
-    lines += [f"- {marker} — `{name}` — {what}" for marker, name, what in _GRAMMAR]
-    lines += ["", f"{_staged_rule()} A REFUSED ONE: `{where}/acts/refused.md`."]
-    return "\n".join(lines)
-
-
-def _staged_rule() -> str:
-    return "EVERY MARKER ABOVE STAGES SOMETHING, so: " + STAGED_AFTER_YOUR_REPLY
-
-
-def always(where: str) -> str:
-    """What the answer writes on EVERY reply or none, which no file could be worth opening for:
-    the evidence line, and the decisions it asked a person for."""
-    return "\n\n".join((
-        "ON EVERY REPLY add [[EVIDENCIA: <the concept files you relied on>; <the REQ-n you "
-        "relied on>; <the code files you opened, as `src/…` paths>]] on its own line, empty when "
-        "you relied on nothing.",
-        "WHEN YOUR REPLY ASKS A PERSON TO DECIDE SOMETHING, end with [[DECISAO: <one "
-        "self-contained sentence naming its cards or requirements>]]: one for EVERY decision you "
-        "asked for, none otherwise (`acts/decision.md`).",
-        "WHAT ONLY THE FACTORY'S OPERATORS CAN FIX: [[AVISO_OPERADORES: <what you saw>; <card>]], "
-        "told to them at once, no yes (`acts/report.md`).",
-        "WORK WAITS FOR SOMEBODY OUTSIDE: [[DE_FORA: <what>; <where>; <who>; <card>]] "
-        "(`acts/outside.md`).",
-        # its room is the pointer above's: `acts/<act>.md` is already what the grammar says to open
-        "A CARD'S TEST EVIDENCE: [[TESTES: <card>]], no yes "
-        "(`acts/tests.md`).",
-        "A YES WRONGLY READ AS \"IT WORKED\": [[REABRIR_ACEITE: REQ-NNNN]], never an apology "
-        "alone (`acts/reopen.md`).",
-    ))

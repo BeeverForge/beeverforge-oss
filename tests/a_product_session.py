@@ -56,11 +56,6 @@ class Session:
     root: Path
     rows: list[dict] = field(default_factory=list)
     clock: datetime = NOON
-    #: what the model that reads confirmations answers, and what it was asked: (message, what would
-    #: be done, what they had been told). None asks the real reading
-    verdict: str | None = "approve"
-    judged: list[tuple[str, str, str]] = field(default_factory=list)
-
     def wrote(self, text: str, *, person: str = ADMIN, at: datetime | None = None,
               conversation: str = ROOM) -> datetime:
         """The person's message, as the platform recorded it on arrival."""
@@ -170,17 +165,6 @@ def a_session(tmp_path, monkeypatch, git_bed, *, admins=(ADMIN,)) -> Session:
     session = Session(project=project, root=tmp_path / "session")
     monkeypatch.setattr(transcript, "rows_of", lambda project, thread: [
         r for r in session.rows if r["ticket"] == thread])
-    from beeverforge.product.module import ProductModule
-
-    reads = ProductModule.confirmed
-
-    def confirmed(self, reply, *, proposal, told="", ordered=False):
-        if session.verdict is None:
-            return reads(self, reply, proposal=proposal, told=told, ordered=ordered)
-        session.judged.append((reply, proposal, told))
-        return session.verdict
-
-    monkeypatch.setattr(ProductModule, "confirmed", confirmed)
     return session
 
 

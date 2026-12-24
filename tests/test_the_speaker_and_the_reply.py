@@ -6,7 +6,7 @@ import pytest
 import beeverforge.memory.store as loop_store
 from beeverforge.contracts.product import ProductConfig
 from beeverforge.contracts.project import Project
-from beeverforge.product.role import ProductAnswer, RequirementDraft, read_answer
+from beeverforge.product.role import ProductAnswer, RequirementDraft
 from tests.test_the_conversation_is_pinned import ASKS, _Module, _Table
 from tests.the_sink_door import SINK_DOOR
 
@@ -66,10 +66,7 @@ class _Room(_Module):
 
     def __init__(self, project, **kw) -> None:
         asked = ProductAnswer(ok=True, text="Hoje não fazemos isso.", is_request=True)
-        # a dictated fact is the role's to propose (#565): its reading carries the words
-        noted = read_answer("Vou anotar.\n[[FATO: o fechamento roda sempre no quinto dia útil]]")
-        super().__init__(project, replies={"PDF": asked, "CSV": asked, "backlog": ASKS,
-                                           "anota que": noted}, **kw)
+        super().__init__(project, replies={"PDF": asked, "CSV": asked, "backlog": ASKS}, **kw)
         self.speakers: list = []
 
     def draft(self, request, *, asked_by=""):

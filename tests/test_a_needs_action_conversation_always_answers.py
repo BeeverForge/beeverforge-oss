@@ -17,20 +17,18 @@ only overhears is acknowledged as overheard, which a page can show.
   1. the core's definition has a fourth way, `asked`, and the conversation reads an arrival by it;
   2. the door says `asked` from the conversation's registry and who may answer in it, and only there;
   3. THROUGH THE SOCKET (`api/product_chat.py`): a message with no mention in a needs-action
-     conversation starts a turn and is answered with the confirmation; in an ordinary room it is
-     overheard and the acknowledgement says so;
+     conversation starts a turn and is answered by the role; in an ordinary room it is
+     overheard and the acknowledgement's state says so;
   4. on the conversation workflow as it ships.
 """
 # ruff: noqa: F811 — the fixtures are imported by name from the two benches they belong to
 
 from __future__ import annotations
 
-import json
-
 import pytest
 from fastapi.testclient import TestClient
 
-from beeverforge.product import addressing, door, shared, voice
+from beeverforge.product import addressing, door, shared
 from beeverforge.product.engine import Message
 from beeverforge.product.key import product_key
 from beeverforge.runtime.temporal.io import Arrival
@@ -163,7 +161,7 @@ async def test_a_room_message_the_door_knows_is_overheard_is_said_so_even_when_t
                                    speaker="dora@acme.example"),
                              project=books, client=_Engine(), settings=QUICK)
     assert ack.accepted and ack.state == door.OVERHEARD
-    assert ack.text == voice.overheard(language=LANG, agent_name=AGENT)
+    assert ack.text == "", "where the role is a session the platform words no receipt"
 
 
 # ── 3. through the socket, as the panel sends it ───────────────────────────────────────────────
@@ -207,9 +205,9 @@ class _Addressing(Conversations):
 @pytest.fixture
 def asked(chat, monkeypatch):
     """The panel's bench, with the engine reading each arrival by the conversation's rule, and the
-    model that composes an answer for the Tech Lead standing in: the person's words settle it."""
+    role's session standing in: what these tests are about is which messages reach it."""
     from beeverforge.actions import catalog
-    from beeverforge.product import action_sessions
+    from beeverforge.roles import session
 
     engine = _Addressing()
 
@@ -219,15 +217,9 @@ def asked(chat, monkeypatch):
     async def _connected():
         return engine, None
 
-    def _composed(_project, _module, prompt):
-        import re
-
-        latest = re.search(r"^Latest message: (.*)$", prompt, re.MULTILINE).group(1)
-        return json.dumps({"settled": True, "record": latest, "person": latest})
-
     monkeypatch.setattr(door, "_engine", _engine)
     monkeypatch.setattr(catalog, "_connected", _connected)
-    monkeypatch.setattr(action_sessions, "ask_the_model", _composed)
+    monkeypatch.setattr(session, "answer", lambda ex, **_kw: "Anotado.")
     chat.engine = engine
     return chat
 
@@ -243,47 +235,48 @@ def test_through_the_socket_a_message_naming_nobody_in_a_needs_action_conversati
     """THE INCIDENT, ON THE PANEL'S PATH. Bruno is asked about card #134 and writes his answer in
     the conversation, naming nobody. The socket says `mentioned=false`, as it does for any room
     message that names nobody — and the message starts a turn, is acknowledged as heard, not as
-    overheard, and is answered with the confirmation of his answer for the Tech Lead."""
+    overheard, and is answered by the role."""
     from beeverforge.api import app as api
 
     key = _action(_product(), requester="bruno")
     with TestClient(api.app) as client, _open(client, BRUNO) as bruno:
         frames = subscribe(bruno, thread=key)
         assert frames[-1]["kind"] == "history", frames
+        asked.engine.hold.clear()   # the reply comes after the acknowledgement is read
         sid = say(bruno, ANSWER)
         ack = until(bruno, lambda f: f["kind"] == "ack" and f["id"] == sid)[-1]
         assert ack["ok"] is True and ack["state"] != "overheard", ack
-        assert ack["text"] and ack["text"] != voice.overheard(language=LANG, agent_name=AGENT)
-        reply = until(bruno, lambda f: f["kind"] == "reply" and ANSWER in f["text"]
-                      and "#134" in f["text"])[-1]
+        asked.engine.hold.set()
+        reply = until(bruno, lambda f: f["kind"] == "reply" and f.get("in_reply_to") == sid
+                      and f.get("final"))[-1]
     [arrival] = [a for a in asked.engine.arrivals if a.text == ANSWER]
     assert arrival.mentions_role is False and arrival.asked is True
-    assert ANSWER in reply["text"]
+    assert "Anotado." in reply["text"]
 
 
 def test_through_the_socket_an_admin_answering_in_the_conversation_is_answered_too(asked):
     """A product admin reads the conversation and talks in it, and is answered: heard, never
-    overheard, and replied to. What they say is a turn of the conversation — ONLY THE PERSON ASKED
-    GIVES THE TECH LEAD THE ANSWER (#1094, the review of the needs-action conversation), so it is
-    never staged as the answer to card #134."""
+    overheard, and replied to: what they say is a turn of the conversation."""
     from beeverforge.api import app as api
 
     key = _action(_product(), requester="bruno")
     with TestClient(api.app) as client, _open(client, ANA) as ana:
         subscribe(ana, thread=key)
+        asked.engine.hold.clear()   # the reply comes after the acknowledgement is read
         sid = say(ana, ANSWER)
         ack = until(ana, lambda f: f["kind"] == "ack" and f["id"] == sid)[-1]
         assert ack["ok"] is True and ack["state"] != "overheard", ack
+        asked.engine.hold.set()
         reply = until(ana, lambda f: f["kind"] == "reply" and f.get("in_reply_to") == sid
                       and f.get("final"))[-1]
-    assert "#134" not in reply["text"], "an admin's words were staged as the answer for the TL"
+    assert "Anotado." in reply["text"]
 
 
 def test_through_the_socket_a_message_naming_nobody_in_an_ordinary_room_is_overheard_and_said_so(
         asked):
     """The room rule still holds where it belongs: in a conversation people opened among
-    themselves, a line naming nobody is kept for the room — and the person who wrote it is told so
-    in the acknowledgement, which a page shows under their message. Never silence."""
+    themselves, a line naming nobody is kept for the room — and the acknowledgement says so in its
+    state, which a page can show under their message."""
     from beeverforge.api import app as api
 
     room = shared.create(_product(), name="Fechamento", by="bruno")
@@ -292,7 +285,7 @@ def test_through_the_socket_a_message_naming_nobody_in_an_ordinary_room_is_overh
         sid = say(bruno, "alguém viu o extrato?")
         ack = until(bruno, lambda f: f["kind"] == "ack" and f["id"] == sid)[-1]
     assert ack["ok"] is True and ack["state"] == "overheard", ack
-    assert ack["text"] == voice.overheard(language=LANG, agent_name=AGENT)
+    assert ack["text"] == ""
     assert asked.engine.kept, "the message was turned"
 
 

@@ -1,10 +1,8 @@
 """ONE MESSAGE ANSWERED BY THE CONVERSATION'S SESSION (#1277, ADR-0061).
 
-WHO ANSWERS IS THE ONLY THING THAT CHANGES. `product/engine.py::turn` stays the door: it records the
-person's message on arrival and the answer after, in the same record; it hears the Stop, counts what
-the turn spent, withdraws the answer of an attempt that died. A project that chose a session has its
-message answered here instead of by the classic stages, and goes back by changing the same setting:
-both write the same requirements, the same cards and the same record of what was said.
+`product/engine.py::turn` is the door: it records the person's message on arrival and the answer
+after, in the same record; it hears the Stop, counts what the turn spent, withdraws the answer of an
+attempt that died. The message is answered here.
 
 THE SESSION GOES ON; ITS GROUND IS FRESH. One session per conversation, kept by the harness in the
 conversation's own home and gone on with by name. The documents and the code it reads are laid again
@@ -45,9 +43,6 @@ log = logging.getLogger("beeverforge.roles")
 #: The page the product role is instructed with, whole, in place of the harness's own.
 INSTRUCTIONS = Path(__file__).resolve().parent / "instructions" / "product.md"
 
-#: The setting's two values (`contracts/product.py::ProductConfig.conversation`).
-CLASSIC, SESSION = "classic", "session"
-
 #: How much of what was said before a session opens is handed to it, in characters.
 PAST = 24_000
 
@@ -55,12 +50,6 @@ PAST = 24_000
 MEANWHILE = 8_000
 
 PHASE = "product_answer"
-
-
-def chosen(project) -> bool:
-    """Whether this project's conversations with the product role are sessions."""
-    product = getattr(project, "product", None)
-    return str(getattr(product, "conversation", "") or CLASSIC) == SESSION
 
 
 # ── one turn ────────────────────────────────────
@@ -86,11 +75,11 @@ def answer(ex, *, arrival_ts: str = "", again: bool = False):
     refuse_a_model_here(PHASE)
     agent = _agent_of(ex.module)
     if not converses(agent):
-        log.error("BEEVERFORGE_ROLE_SESSION_UNAVAILABLE project=%s: `product.conversation` asks "
-                  "for a session and the harness %s cannot hold one — choose `%s`, or another "
-                  "harness for this role", name, getattr(agent, "name", type(agent).__name__),
-                  CLASSIC)
-        return voice.cannot_answer(alerted=False, language=ex.lang)
+        log.error("BEEVERFORGE_ROLE_SESSION_UNAVAILABLE project=%s: the product role converses in "
+                  "a continuing session and the harness %s cannot hold one — choose another "
+                  "harness for this role", name, getattr(agent, "name", type(agent).__name__))
+        return voice.cannot_answer(alerted=_the_team_is_told(
+            ex.project, "the role's harness cannot hold a session"), language=ex.lang)
     with one_turn_at_a_time(home):
         sandbox, ground, desk.ground = lay_the_ground(ex.module, ex.project, ex.thread)
         sent = _files_of(ex, ground)
@@ -112,12 +101,9 @@ def answer(ex, *, arrival_ts: str = "", again: bool = False):
                 ex.project, memory=state.memory, thread=ex.thread, home=home, session=kept.session,
                 opens=opens, last_here=_last_spoke_here(ex, arrival_ts) if opens else None)
             state.told = known
-            # A SESSION OPENED AFTER A FAILED CHECK reads the message as new: it is told what this
-            # turn's tools already did, as a turn taken up again after a cut is (`again`)
-            done = ""
-            said = said_to_it(ex, kept, opens=opens, again=again or bool(done),
+            said = said_to_it(ex, kept, opens=opens, again=again,
                               arrival_ts=arrival_ts, sent=sent, home=home,
-                              known=known.text, done=done,
+                              known=known.text,
                               asked=_what_is_open(ex, desk, asked), looking=_looking_at(ex),
                               bearing=known.bearing)
             _append(home / "composed.jsonl", {"turn": desk.turn, "at": composed})
@@ -126,13 +112,13 @@ def answer(ex, *, arrival_ts: str = "", again: bool = False):
         watched = _Watched(agent, desk)
         role = Role(phase=PHASE, instructions=page_of(ex.project), tools=tools_of(ex.project))
 
-        def ask_once(note: str, bare: bool) -> str:
+        def ask_once() -> str:
             text = ask(watched, role, desk, sandbox=sandbox, ground=ground, words=words)
             if text and state.told is not None:
                 state.told.keep(home)        # it heard it: what is told next is only what changed
             return text
 
-        text = ask_once("", False)
+        text = ask_once()
     ran = watched.ran
     # WHAT WAS DONE IS SAID WHATEVER THE ANSWER IS: a session that fails after a write leaves the
     # write, and the person is shown it beside the line that says the answer failed
@@ -142,10 +128,13 @@ def answer(ex, *, arrival_ts: str = "", again: bool = False):
                     for act in _one_line_each((*desk.acts(), *desk.refusals()))]
     ex.filed = desk.filed()
     spoke = bool(text) and (ran is None or getattr(ran, "ok", True))
+    if spoke:
+        _it_answers_again(ex.project)
     if not text:
         text = _when_it_said_nothing(desk, ran, [], ex.lang)
         if not text and not desk.acts():
-            return voice.cannot_answer(alerted=False, language=ex.lang)
+            return voice.cannot_answer(alerted=_the_team_is_told(
+                ex.project, str(getattr(ran, "summary", "") or "")), language=ex.lang)
     # WHAT IS SHOWN IS WHAT THE ROLE SAYS (record 0066): the platform lays nothing under a reply
     # but the receipt of what was done. What the role put in front of them is staged ONCE as the
     # reply goes out (`door.stage`), for `confirm` to perform. A TURN WHOSE WORDS DID NOT REACH THEM
@@ -157,6 +146,29 @@ def answer(ex, *, arrival_ts: str = "", again: bool = False):
         if all(r["at"] <= heard for r in _rows(told)):
             told.unlink(missing_ok=True)
     return Reply(text=text)
+
+
+def _the_team_is_told(project, why: str) -> bool:
+    """The role's own model gave no answer (#437): the operators' notice is opened, once per cause,
+    and the board is asked again each time, because the person is about to be told the team knows.
+    A usage limit is not one: it has its own line, with its hour, and lifts by itself."""
+    from beeverforge.ops import impediment
+    from beeverforge.product.model import scrub_credentials
+
+    # SCRUBBED, THEN CUT: the harness's words may echo a credential, and they go to a ticket
+    detail = scrub_credentials(why.strip())[:400] or "no cause declared"
+    log.warning("BEEVERFORGE_PRODUCT_CANNOT_ANSWER project=%s — %s", getattr(project, "name", "?"),
+                detail)
+    return bool(impediment.report(project, impediment.PRODUCT_CANNOT_ANSWER, f"answer: {detail}",
+                                  recheck=True))
+
+
+def _it_answers_again(project) -> None:
+    """…and the next answered turn closes it."""
+    from beeverforge.ops import impediment
+
+    impediment.resolved(project, impediment.PRODUCT_CANNOT_ANSWER,
+                        evidence="the product role answered a turn")
 
 
 def _one_line_each(acts) -> list:
@@ -187,14 +199,6 @@ def _marked(act, line: str, lang=None) -> str:
 
     back = f" {door.say('put.back', lang)}" if act.written and act.act in _AT_ONCE else ""
     return ("✔ " if act.written else "✗ ") + line + back
-
-
-
-
-
-
-
-
 
 
 class _Plan:
@@ -261,7 +265,7 @@ def page_of(project) -> Path:
 
 
 def _agent_of(module):
-    """The harness the product role speaks through, as the classic path builds it."""
+    """The harness the product role speaks through."""
     given = getattr(module, "_agent", None)
     if given is not None:
         return given
@@ -275,7 +279,7 @@ def _agent_of(module):
 
 def said_to_it(ex, kept: Kept, *, opens: bool, again: bool, arrival_ts: str, sent: str = "",
                home: Path | None = None, known: str = "",
-               done: str = "", asked: str = "", looking: str = "",
+               asked: str = "", looking: str = "",
                bearing: str = "") -> str:
     """The person's message as the session reads it: what it has not heard, who writes and when,
     what their yes is worth now, and their words. A session that opens is told what was said here
@@ -303,9 +307,6 @@ def said_to_it(ex, kept: Kept, *, opens: bool, again: bool, arrival_ts: str, sen
         parts.append("Your answer to the message below was cut by a restart, and the person has "
                      "not seen it. Go on from where you were: what your tools reported done is "
                      "done; look before doing anything twice. Then answer it.")
-    if done:
-        parts.append("Already done in this turn, by your tools, before your reply was withdrawn. "
-                     f"It stands and is shown to the person beside your reply:\n{done}")
     parts += [x for x in (asked, looking, bearing) if x]
     parts.append(f"[{_now(ex.project)}, {ex.user} writes.]\n{ex.text}")
     if sent:
@@ -525,15 +526,6 @@ def _put(path: Path, data: bytes) -> None:
     path.write_bytes(data)
 
 
-# ── what is shown beside the answer ─────────────────────────
-
-
-
-
-
-
-
-
 # ── what the person reads when the role said nothing ────────────────────────────────────────────
 
 _NOTHING_SAID = {
@@ -572,7 +564,9 @@ def _when_it_said_nothing(desk: Desk, ran, laid: list[dict], language) -> str:
     limited = getattr(ran, "pause_reason", None) == "rate_limit" or bool(
         re.search(r"limit", str(getattr(ran, "summary", "") or ""), re.I))
     if not limited:
-        return voice.cannot_answer(alerted=False, language=language) if desk.acts() else ""
+        return voice.cannot_answer(alerted=_the_team_is_told(
+            desk.project, str(getattr(ran, "summary", "") or "")),
+            language=language) if desk.acts() else ""
     words = _pick(_NOTHING_SAID, language)
     when = _when_it_lifts(ran)
     return words["limit"] + (words["limit_at"].format(when=when) if when else words["limit_later"])

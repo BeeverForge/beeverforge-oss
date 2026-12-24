@@ -149,50 +149,7 @@ def of_channel(people, user: str, *, project, via: str) -> str:
     return person or guest(who, via=via)
 
 
-#: What each role means to the role's answer, in the prompt's own language (the instructions are
-#: English; the client's language rules are the voice's, and still hold for every role).
-_SAID = {
-    CLIENT: ("a client of this product — someone it is built for, or who asked for part of it. "
-             "Speak in the business's terms, as the rules above say."),
-    ADMIN: ("a product admin — one of the people this product's configuration lets confirm what "
-            "is recorded. What they ask for, they can confirm themselves; speak in the business's "
-            "terms, as the rules above say."),
-    ENGINEER: ("an engineer who builds this product. They can take how it works today in more "
-               "technical depth — which part of the product does it, and why — but the rules "
-               "above on what reaches the conversation still hold: others may read it too."),
-}
-
-
-#: WHAT AN ADMIN OR AN ENGINEER MAY BE GIVEN THAT A CLIENT MAY NOT (#999). The rule that code
-#: links never reach the channel (ADR-0026, ADR-0032) protects people who are not asked to operate
-#: anything; a person who has to act on a blocked card needs where to look. These two links only,
-#: and in a PRIVATE conversation only: in a room others may read it too.
-#: SAID AS THE EXCEPTION, because `_SAID` tells the model the audience rules still hold; without
-#: this it was given two instructions that disagree.
-_LINKS = (" If they ask for it, or ask what is wrong with a card that has one, you may give the "
-          "link to the card's pull request and, when the facts hold it, the link to the pipeline "
-          "run that failed, as a plain link: for these two links, and only here, this is the one "
-          "exception to the rules above on what reaches the conversation; no other code link, "
-          "branch or file path.")
-
-
-def render(speaker: Person | None) -> str:
-    """The prompt block that says who wrote the message being answered — or "" for nobody known.
-
-    VOLATILE, so the caller puts it after everything a cache can keep. It names the speaker, who is
-    in the conversation already; it names nobody else, and it grants nothing."""
-    if speaker is None or not speaker.id:
-        return ""
-    said = _SAID.get(speaker.role, _SAID[CLIENT])
-    if speaker.role in (ADMIN, ENGINEER) and speaker.private:
-        said += _LINKS
-    if speaker.approver and speaker.role != ADMIN:
-        said += " Their confirmation can record what is staged."
-    elif not speaker.approver:
-        said += (" Their confirmation alone does not record anything here; say so rather than "
-                 "promising a write.")
-    return f"## Who is speaking\n{speaker.id} — {said}"
-
-
-__all__ = ["ADMIN", "CLIENT", "ENGINEER", "GUEST", "ROLES", "Person", "guest", "is_guest",
-           "is_shell", "of_channel", "person", "render", "sealed"]
+__all__ = [
+    "ADMIN", "CLIENT", "ENGINEER", "GUEST", "ROLES", "Person", "guest", "is_guest", "is_shell",
+    "of_channel", "person", "sealed",
+]

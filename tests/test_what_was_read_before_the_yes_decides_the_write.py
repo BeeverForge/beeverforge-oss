@@ -6,8 +6,7 @@ nobody had read: the cards of the text before it were built from that text; the 
 person was written over with another's words, under the first one's name; a yes that was waiting
 agreed to a text its person never saw; and the write decided again whether it revised or replaced.
 
-Played on the real module, a git repository and the local board, through the whole turn. Every
-reply of the role is the test's.
+Played on the real module, a git repository and the local board.
 """
 # ruff: noqa: F811 — `session` and `git_bed` are fixtures, imported by name
 
@@ -20,11 +19,10 @@ import pytest
 
 from beeverforge.contracts.ticket import EARLIER_TEXT
 from beeverforge.orchestrator.machine import spec_verdict
-from beeverforge.product import authoring, new_text, semaphore, staging, voice
+from beeverforge.product import authoring, new_text, staging, voice
 from beeverforge.product.module import ProductModule
-from beeverforge.product.role import Conflict, IssueDraft, ProductAnswer, RequirementDraft
+from beeverforge.product.role import IssueDraft, ProductAnswer, RequirementDraft
 from tests.a_product_session import ADMIN, OUTSIDER, ROOM, Session, a_session, git_bed  # noqa: F401
-from tests.the_chat_turn import chat_turn
 
 OTHER = "rui"
 HERS, HIS = "room-ana", "room-rui"
@@ -65,32 +63,9 @@ def _writes(monkeypatch, *fronts, seen: list | None = None, fails: str = "") -> 
                         lambda self, **_: SimpleNamespace(issues_for=issues_for))
 
 
-class _Classic(ProductModule):
-    """The real module; what the role says, and the draft it writes, are the test's."""
-
-    def __init__(self, project, draft, act: str = "[[PEDIDO]]"):
-        super().__init__(project, token="t")
-        self.drafted, self.act = draft, act
-
-    def answer(self, question, **_):
-        from beeverforge.product.role import read_answer
-
-        return read_answer(f"Understood.\n{self.act}")
-
-    def draft(self, request, **_):
-        return ProductAnswer(ok=True, draft=self.drafted)
-
-
 def _draft(must: str, title: str = "Close pack", **more) -> RequirementDraft:
     return RequirementDraft(**{"title": title, "why": "finance closes the month",
                                "must_be_true": [must], **more})
-
-
-def _says(session: Session, text: str, draft: RequirementDraft, *, user: str = ADMIN,
-          thread: str = HERS, language: str = "en", act: str = "[[PEDIDO]]") -> str:
-    project = session.project.model_copy(update={"language": language})
-    return str(chat_turn(project, text=text, user=user, thread=thread, channel=thread,
-                         module=_Classic(project, draft, act)))
 
 
 def _waiting(session: Session, user: str = ADMIN, thread: str = HERS) -> dict | None:
@@ -179,59 +154,6 @@ def _by_hand(session: Session, number: int, was: str, now: str) -> None:
 
 # ── 1. the cards of the text of before ──────────────────────────────────────────────────────────
 
-def test_a_card_not_started_is_written_again_from_the_text_agreed_last(session, monkeypatch):
-    """One person, no race: her first yes opened the card, she changes her mind, she agrees."""
-    number, ref = _with_its_card(session)
-    _writes(monkeypatch, _front(SECOND, "Write a pack per client", already_on_board=ref))
-    theirs = _draft(SECOND, "Close pack, by client", supersedes=[number])
-
-    shown = _says(session, "one per client", theirs)
-
-    assert (f"Card #{ref} was written from the text of before and has not started: it starts only "
-            f"after it is written again from this one.") in shown, shown
-    done = _says(session, "yes", theirs)
-    assert f"Card #{ref} was written again from this text." in done, done
-    assert "still asks for what the text of before asked" not in done, done
-    card = _card(session, ref)
-    assert (card.title, card.objective) == ("Write a pack per client", f"The pack: {SECOND}.")
-    assert _criteria(session, ref) == [SECOND] and card.earlier_text is None
-    assert spec_verdict(card) == "", "it can start"
-    [said] = [c for c in _said_on(session, ref) if "I wrote this card again" in c]
-    assert "> **Write the pack**" in said and f"> - [ ] {FIRST}" in said, said
-    _says(session, "yes", theirs)
-    assert _one(session, number).is_promise
-    assert SECOND in _lent(session, ref) and FIRST not in _lent(session, ref)
-    assert [t.number for t in session.board()] == [ref], "no second card beside it"
-
-
-def test_a_card_nobody_wrote_again_does_not_start(session, monkeypatch):
-    """The writer of the cards fails after the text was written: the card is stopped all the same,
-    and points at the text that stands."""
-    number, ref = _with_its_card(session)
-    _writes(monkeypatch, fails="the model did not answer")
-    theirs = _draft(SECOND, supersedes=[number])
-    _says(session, "one per client", theirs)
-
-    done = _says(session, "yes", theirs)
-
-    assert (f"Card #{ref} still asks for what the text of before asked, so it does not "
-            f"start.") in done, done
-    card = _card(session, ref)
-    assert card.earlier_text == f"REQ-{number:04d}" and _criteria(session, ref) == [FIRST]
-    assert SECOND in _lent(session, ref) and FIRST not in _lent(session, ref)
-    assert "written from an earlier text of REQ-0002" in spec_verdict(card)
-    from beeverforge.product import contract, readiness
-
-    [problem] = readiness.readiness(card)
-    assert problem.kind == readiness.EARLIER_TEXT and readiness.stops_the_start(problem)
-    [missing] = contract.validate(card, contract.Reach()).missing
-    assert (missing.who, missing.kind) == (contract.PRODUCT_OWNER, readiness.EARLIER_TEXT)
-    assert contract.sentence([missing], "pt-BR") == (
-        "Não pode começar ainda: o que ele pede vem de um texto anterior do REQ-0002, que foi "
-        "escrito de novo depois: precisa ser escrito de novo a partir do texto atual.")
-    assert [c for c in _said_on(session, ref) if "It does not start until it is written again" in c]
-    assert new_text.behind(_module(session)) == [], "nothing is left to the hourly repair"
-
 
 def test_it_is_not_offered_for_the_queue_and_the_role_reads_why(session, monkeypatch):
     number, ref = _with_its_card(session)
@@ -268,20 +190,6 @@ def test_a_front_under_the_title_of_the_card_is_written_over_it_and_a_new_one_is
     assert _criteria(session, ref) == [SECOND]
     again = _module(session).open_cards_for(number, actor=ADMIN)
     assert all(r.existed and not r.rewritten for r in again), "once"
-
-
-def test_a_card_the_new_text_has_no_work_for_stays_stopped_and_is_said(session, monkeypatch):
-    number, ref = _with_its_card(session)
-    _writes(monkeypatch, _front(SECOND, "Write a pack per client"))
-    theirs = _draft(SECOND, supersedes=[number])
-    _says(session, "one per client", theirs)
-
-    done = _says(session, "yes", theirs)
-
-    assert f"Card #{ref} still asks for what the text of before asked" in done, done
-    assert "Tell me whether to close it or, once you have agreed, to align it" in done
-    assert _card(session, ref).earlier_text
-    assert [_criteria(session, t.number) for t in session.board()] == [[FIRST], [SECOND]]
 
 
 def test_two_fronts_that_name_one_card_are_two_cards(session, monkeypatch):
@@ -329,30 +237,6 @@ def test_a_card_a_person_checks_is_asked_about_again_when_it_is_written_again(
     assert again.rewritten and again.manual_verify == [SECOND]
 
 
-@pytest.mark.parametrize("language, asked, says", [
-    ("en", "one per client, please",
-     "Card #{ref} is already being built from the text of before. I do not touch it: it delivers "
-     "what that text asked, and what is new here needs another card."),
-    ("pt-BR", "queria um por cliente, por favor",
-     "O cartão #{ref} já está sendo construído a partir do texto de antes. Não mexo nele: ele "
-     "entrega o que aquele texto pedia, e o que é novo aqui precisa de outro cartão.")])
-def test_a_card_being_built_is_never_changed_and_the_person_reads_which(
-        session, monkeypatch, language, asked, says):
-    number, ref = _with_its_card(session)
-    _starts(session, monkeypatch, ref)
-    _writes(monkeypatch, _front(SECOND, "Write a pack per client"))
-    before = _card(session, ref).raw
-    theirs = _draft(SECOND, supersedes=[number])
-
-    shown = _says(session, asked, theirs, language=language)
-    _says(session, "yes" if language == "en" else "sim", theirs, language=language)
-
-    assert says.format(ref=ref) in shown, shown
-    assert _card(session, ref).raw == before and _said_on(session, ref) == []
-    assert SECOND in _one(session, number).body
-    assert new_text.behind(_module(session)) == [], "nor by the hourly repair"
-
-
 @pytest.mark.parametrize("job, stands", [(True, "going"), (None, "going"), (False, "waiting")],
                          ids=["a job holds it", "the engine does not say", "no job is behind it"])
 def test_a_column_does_not_say_that_a_card_is_being_built(session, monkeypatch, job, stands):
@@ -362,51 +246,6 @@ def test_a_column_does_not_say_that_a_card_is_being_built(session, monkeypatch, 
     cards = new_text.cards_of(_module(session), number)
 
     assert [t.number for t in getattr(cards, stands)] == [ref]
-
-
-def test_a_delivered_card_is_said_as_that(session, monkeypatch):
-    number, ref = _with_its_card(session)
-    _module(session)._tracker().close_ticket(ref, "delivered")
-    theirs = _draft(SECOND, supersedes=[number])
-
-    shown = _says(session, "one per client", theirs)
-
-    assert f"Card #{ref} was delivered from the text of before and stays as it is" in shown, shown
-
-
-def test_a_card_that_started_before_the_yes_stops_the_write_and_is_shown(session, monkeypatch):
-    """It was read as one that is written again: by the yes it is being built."""
-    number, ref = _with_its_card(session)
-    _writes(monkeypatch, _front(SECOND, "Write a pack per client"))
-    theirs = _draft(SECOND, supersedes=[number])
-    _says(session, "one per client", theirs)
-    _starts(session, monkeypatch, ref)
-
-    done = _says(session, "yes", theirs)
-
-    assert done.count(f"I wrote nothing: what exists has changed since I showed you this. Card "
-                      f"#{ref} has started to be built. This is what your yes does now:") == 1, done
-    assert f"Card #{ref} is already being built" in done
-    assert FIRST in _one(session, number).body
-    _says(session, "yes", theirs)
-    assert SECOND in _one(session, number).body, "and the next yes does what was read now"
-
-
-def test_a_board_that_cannot_be_read_is_said_and_then_nothing_is_written(session, monkeypatch):
-    number, ref = _with_its_card(session)
-    theirs = _draft(SECOND, supersedes=[number])
-    real = ProductModule._read_board
-    with monkeypatch.context() as down:
-        down.setattr(ProductModule, "_read_board", lambda self, **k: ([], "the board is down"))
-        shown = _says(session, "one per client", theirs)
-        done = _says(session, "yes", theirs)
-    assert ProductModule._read_board is real
-
-    assert "I could not read its cards just now, so I cannot say which were written" in shown, shown
-    assert f"I wrote nothing: I could not read the cards of requirement {number} to see" in done
-    assert FIRST in _one(session, number).body and _card(session, ref).earlier_text is None
-    _says(session, "yes", theirs)
-    assert SECOND in _one(session, number).body, "the yes was not lost"
 
 
 # ── 2. a card stopped by it is let go by whoever writes it again ────────────────────────────────
@@ -476,27 +315,6 @@ def test_the_hourly_repair_stops_what_the_act_did_not(session, monkeypatch):
     assert len(_said_on(session, ref)) == 1
 
 
-def test_a_tracker_that_refuses_is_said_and_taken_by_the_next_round(session, monkeypatch):
-    from beeverforge.adapters.tracker.local import LocalTracker
-
-    number, ref = _with_its_card(session)
-    _writes(monkeypatch, fails="no answer")
-    theirs = _draft(SECOND, supersedes=[number])
-    _says(session, "one per client", theirs)
-
-    def refuses(self, *_a, **_k):
-        raise OSError("read only")
-
-    with monkeypatch.context() as down:
-        down.setattr(LocalTracker, "update_body_over", refuses)
-        done = _says(session, "yes", theirs)
-        assert new_text.hold_the_behind(_module(session)) == ([], [f"#{ref}"])
-
-    assert (f"I could not mark card #{ref}, which still asks for what the text of before asked. I "
-            f"try again within the hour") in done, done
-    assert new_text.hold_the_behind(_module(session)) == ([f"#{ref}"], [])
-
-
 def test_a_text_that_reached_the_base_later_stops_its_card_then(session, monkeypatch):
     number, ref = _with_its_card(session)
     _by_hand(session, number, f"- [ ] {FIRST}", f"- [ ] {SECOND}")
@@ -516,16 +334,6 @@ def test_what_is_no_other_text_stops_no_card(session, change):
                                                         "answered\n\n## Decisions taken")
     else:
         _by_hand(session, number, "- **Date:** 2026-12-18", "- **Date:** 2026-12-17")
-
-    assert new_text.behind(_module(session)) == []
-
-
-def test_a_card_written_from_a_text_that_was_agreed_is_not_this_repairs(session):
-    number = _proposed(session)
-    assert _module(session).accept(number, actor=ADMIN).ok
-    [card] = _module(session).break_down(number, actor=ADMIN, asked_for=True)
-    assert card.ok
-    _by_hand(session, number, f"- [ ] {FIRST}", f"- [ ] {SECOND}")
 
     assert new_text.behind(_module(session)) == []
 
@@ -582,37 +390,6 @@ def test_the_round_says_which_requirements_somebody_decided_about(session, monke
 
 # ── 4. somebody else's request ──────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("language, asked, yes, says", [
-    ("en", "I would like a pack at the end of the month", "yes",
-     "It takes the place of *requirement {n}: Close pack*, which rui asked for and nobody has "
-     "agreed to yet. With your yes that one is no longer in force, and this one is your request, "
-     "under a number of its own."),
-    ("pt-BR", "queria um pacote no fim do mês", "sim",
-     "Ele fica no lugar do *requisito {n}: Close pack*, que rui pediu e ninguém aceitou ainda. Com "
-     "o seu sim, aquele deixa de valer, e este fica como pedido seu, com um número próprio.")])
-def test_asking_for_what_somebody_asked_for_never_writes_over_their_request(
-        session, language, asked, yes, says):
-    """The drafter reports a request already made as a `duplicates` conflict."""
-    number = _proposed(session, by=OTHER)
-    hers = _draft("a pack for my clients", "Pack for the month's close", conflicts=[Conflict(
-        requirement=number, kind="duplicates", explanation="this was asked for already")])
-
-    shown = _says(session, asked, hers, language=language)
-
-    assert says.format(n=number) in shown, shown
-    _says(session, yes, hers, language=language)
-    his, new = _one(session, number), _one(session, number + 1)
-    assert (his.asked_by, his.title, his.superseded_by) == (OTHER, "Close pack", number + 1)
-    assert FIRST in his.body and "a pack for my clients" not in his.body
-    assert (new.asked_by, new.status) == (ADMIN, "proposed")
-
-
-def test_one_of_her_own_that_was_agreed_is_said_before_it_goes_out_of_force(session):
-    shown = _says(session, "another seed", _draft("it grows", "Seed, by client", supersedes=[1]))
-
-    assert ("It takes the place of *requirement 1: Seed*, which was agreed to. With your yes that "
-            "one is no longer in force.\n") in shown, shown
-
 
 def test_a_request_nobody_is_recorded_as_asking_for_is_replaced(session):
     number = _proposed(session, by=OTHER)
@@ -621,62 +398,7 @@ def test_a_request_nobody_is_recorded_as_asking_for_is_replaced(session):
     assert _proposed(session, SECOND, supersedes=[number]) == number + 1
 
 
-
-
-
-
-
-
 # ── 5. a yes agrees to the text its person read ─────────────────────────────────────────────────
-
-def _asked_to_agree(session: Session) -> int:
-    """Rui wrote a requirement and was asked to agree to it, two hours ago or a minute."""
-    his = _draft(FIRST)
-    _says(session, "one pack please", his, user=OTHER, thread=HIS)
-    _says(session, "yes", his, user=OTHER, thread=HIS)
-    asked = _says(session, "that is what I want", his, user=OTHER, thread=HIS,
-                  act="[[ACORDO: REQ-2]]")
-    entry = _waiting(session, OTHER, HIS)
-    assert entry and entry["kind"] == "accept", asked
-    return entry["number"]
-
-
-def test_a_yes_to_another_text_agrees_to_nothing_and_the_text_is_shown(session):
-    number = _asked_to_agree(session)
-    rule = "no pack at all, as https://acme.example/docs/rules.md says"
-    again = _draft(rule, "Quite another pack", supersedes=[number], out_of_scope=["the import"])
-    _says(session, "change it, no pack", again, user=OTHER, thread="room-elsewhere")
-    _says(session, "yes", again, user=OTHER, thread="room-elsewhere")
-    assert _one(session, number).title == "Quite another pack"
-    assert _module(session).record_decision(number, decision="Ana | Rui sign it", actor=ADMIN).ok
-
-    done = _says(session, "yes", _draft(FIRST), user=OTHER, thread=HIS)
-
-    assert not _one(session, number).is_promise
-    assert done.startswith(
-        f"I did not record your yes: the text of requirement {number} has changed since I asked "
-        f"you. It now says:\n\n*Quite another pack*\n\nfinance closes the month\n\n• {rule}"
-        f"\n\nLeft out of it:\n• the import\n\nDecisions recorded in it:\n• Ana | Rui sign "
-        f"it\n\nDo you agree to this text?"), done
-    _says(session, "yes", _draft(FIRST), user=OTHER, thread=HIS)
-    assert _one(session, number).is_promise, "the next yes is to the text just shown"
-
-
-def test_the_second_yes_asked_right_after_the_first_is_to_the_text_just_written(
-        session, monkeypatch):
-    number, ref = _with_its_card(session)
-    _writes(monkeypatch, _front(SECOND, already_on_board=ref))
-    theirs = _draft(SECOND, supersedes=[number])
-    _says(session, "one per client", theirs)
-    _says(session, "yes", theirs)
-    entry = _waiting(session)
-    assert entry["kind"] == "accept" and entry["as_read"] == authoring.text_digest(
-        _one(session, number).body)
-    _by_hand(session, number, f"- [ ] {SECOND}", "- [ ] no pack at all")
-
-    done = _says(session, "yes", theirs)
-
-    assert "• no pack at all" in done and not _one(session, number).is_promise
 
 
 def test_two_agreements_to_two_texts_are_two_buttons(session):
@@ -701,40 +423,13 @@ def test_an_agreement_staged_by_the_version_before_is_given_as_it_was(session):
     assert _one(session, number).is_promise
 
 
-def _confirms(session: Session, key: str, *, user: str = ADMIN, draft=None, project=None) -> str:
+def _confirms(session: Session, key: str, *, user: str = ADMIN, project=None) -> str:
     from beeverforge.product.confirm import confirm
 
     project = project or session.project
     entry = staging.pending_for(key, project=project)
     return str(confirm(project, key=key, entry=entry, user=user, lang="en",
-                       module=_Classic(project, draft)))
-
-
-def test_a_requirement_is_taken_back_only_as_it_was_read(session):
-    """Read as one nobody agreed to; agreed to by the time of the yes."""
-    number = _proposed(session)
-    asked = _says(session, "we do not need it", _draft(FIRST), act="[[DESCARTE: REQ-2]]")
-    entry = _waiting(session)
-    assert entry["kind"] == "drop" and not entry["was_a_promise"], asked
-    assert _module(session).accept(number, actor=ADMIN).ok
-
-    done = _says(session, "yes", _draft(FIRST))
-
-    assert _one(session, number).is_promise
-    assert "It was agreed to. Do you still want it taken out of force?" in done, done
-    assert _waiting(session)["was_a_promise"] is True
-    _says(session, "yes", _draft(FIRST))
-    assert _one(session, number).status == "dropped"
-
-
-def test_one_that_changed_and_nobody_agreed_to_is_asked_about_as_that(session):
-    number = _proposed(session)
-    _says(session, "we do not need it", _draft(FIRST), act="[[DESCARTE: REQ-2]]")
-    _by_hand(session, number, f"- [ ] {FIRST}", f"- [ ] {SECOND}")
-
-    done = _says(session, "yes", _draft(FIRST))
-
-    assert done.endswith(f"• {SECOND}\n\nDo you still want it taken out of force?"), done
+                       module=ProductModule(project, token="t")))
 
 
 def test_one_is_marked_replaced_only_as_both_were_read(session):
@@ -772,66 +467,7 @@ def test_one_that_can_no_longer_be_marked_is_refused_with_nothing_left_to_ask(
     assert staging.pending_for(key, project=session.project) is None
 
 
-
-
-
-
 # ── 6. what was read decides whether it revises or replaces ─────────────────────────────────────
-
-def test_one_agreed_to_meanwhile_is_not_put_out_of_force(session):
-    """"It keeps its number", she read; the requirement was agreed to before her yes."""
-    number = _proposed(session)
-    theirs = _draft(SECOND, "Close pack, by client", supersedes=[number])
-    shown = _says(session, "one per client", theirs)
-    assert "nobody has agreed to yet: it keeps its number" in shown, shown
-    assert _module(session).accept(number, actor=ADMIN).ok
-
-    done = _says(session, "yes", theirs)
-
-    assert _one(session, number).is_promise and _numbers(session) == [1, number]
-    assert f"Requirement {number} was agreed to. This is what your yes does now:" in done, done
-    assert f"It takes the place of *requirement {number}: Close pack*, which was agreed to" in done
-    _says(session, "yes", theirs)
-    assert _one(session, number).superseded_by == number + 1, "read now, and done"
-
-
-def test_one_of_somebody_elses_agreed_to_meanwhile_is_not_either(session):
-    number = _proposed(session, by=OTHER)
-    hers = _draft(SECOND, "Pack by client", supersedes=[number])
-    _says(session, "one per client", hers)
-    assert _module(session, OTHER).accept(number, actor=OTHER).ok
-
-    done = _says(session, "yes", hers)
-
-    assert _one(session, number).is_promise and _numbers(session) == [1, number], done
-    assert f"Requirement {number} was agreed to." in done
-    assert "which rui asked for and was agreed to." in done
-
-
-@pytest.mark.parametrize("what, says", [
-    ("dropped", "Requirement 2 is no longer in force."),
-    ("changed", "Requirement 2 has another text."),
-    ("a twin", "Requirement 3, with the same title, was written.")])
-def test_whatever_else_changed_is_said_and_shown_again(session, what, says):
-    number = _proposed(session)
-    theirs = _draft(SECOND, "Pack by client", supersedes=[number])
-    _says(session, "one per client", theirs)
-    if what == "dropped":
-        assert _module(session).drop(number, actor=ADMIN).ok
-    elif what == "changed":
-        _by_hand(session, number, f"- [ ] {FIRST}", "- [ ] no pack at all")
-    else:
-        _module(session).propose(ProductAnswer(ok=True, draft=_draft("x", "Pack by client")),
-                                 actor=OTHER, asked_by=OTHER, seen=None)
-    before = _numbers(session)
-
-    entry = _waiting(session)
-    entry["seq"] = semaphore.sequence(session.project)      # …past the check of what was saved
-    done = _says(session, "yes", theirs)
-
-    assert says in done and _numbers(session) == before, done
-    again = _waiting(session)
-    assert again["kind"] == "draft" and again["as_read"] != entry["as_read"]
 
 
 def test_a_draft_staged_by_the_version_before_does_what_it_was_shown_to_do(session):
@@ -844,64 +480,10 @@ def test_a_draft_staged_by_the_version_before_does_what_it_was_shown_to_do(sessi
                            "seq": None, "number": number + 1}, lang="en",
                      project=session.project, person=ADMIN)
 
-    _confirms(session, key, draft=theirs)
+    _confirms(session, key)
 
     assert _one(session, number).superseded_by == number + 1
     assert FIRST in _one(session, number).body and SECOND in _one(session, number + 1).body
-
-
-def test_an_admins_yes_to_an_outsiders_draft_writes_over_nobody(session):
-    project = session.project.model_copy(deep=True)
-    project.product.accept_on_behalf = True
-    number = _proposed(session, by=OTHER)
-    theirs = _draft(SECOND, "Close pack, by client", supersedes=[number])
-    shown = str(chat_turn(project, text="one per client", user=OUTSIDER, thread=ROOM, channel=ROOM,
-                          module=_Classic(project, theirs)))
-    assert "which rui asked for" in shown, shown
-
-    _confirms(session, staging.key_for(ROOM, OUTSIDER), draft=theirs, project=project)
-
-    assert FIRST in _one(session, number).body and _one(session, number).asked_by == OTHER
-    assert _one(session, number + 1).asked_by == OUTSIDER
-
-
-def test_what_it_touches_is_said_every_time_the_draft_is_shown(session):
-    number = _proposed(session)
-    theirs = _draft(SECOND, "Close pack, by client", supersedes=[number])
-    _says(session, "one per client", theirs)
-    says = "This is a new text of *requirement 2*, which nobody has agreed to yet"
-
-    assert says in _says(session, "show it", theirs)
-    from beeverforge.product.engine import _offer_again, proposal_of
-
-    entry = _waiting(session)
-    assert says in str(_offer_again(session.project, staging.key_for(HERS, ADMIN), entry, "expired",
-                                    user=ADMIN, lang="en"))
-    assert proposal_of(entry, session.project).supersedes == []
-    _says(session, "another seed", _draft("it grows", "Seed", supersedes=[]), thread="room-3")
-    other = _waiting(session, thread="room-3")
-    assert proposal_of(other, session.project).supersedes == []
-
-
-
-
-def test_a_sessions_card_under_the_same_title_is_written_over_the_one_of_before(
-        session, monkeypatch):
-    monkeypatch.setattr("beeverforge.actions.catalog._LiveWorld.verdict", lambda self, card: None)
-    number, ref = _with_its_card(session)
-    session.wrote("one per client, please")
-    desk = session.desk(turn="t1")
-    text, refused = session.call(
-        desk, "propose_requirement", title="Close pack, by client", why="each signs",
-        must_be_true=[SECOND], replaces=number, cards=[
-            {"title": "Write the pack", "objective": "One pack per client.",
-             "criteria": [{"must": SECOND, "proof": "test"}]}])
-    assert not refused, text
-
-    _after, did = session.yes(desk)
-
-    assert did["outcome"] == "done" and [t.number for t in session.board()] == [ref], did
-    assert _criteria(session, ref) == [SECOND] and _card(session, ref).earlier_text is None
 
 
 def test_a_card_let_go_meanwhile_is_not_written_over(session, monkeypatch):
@@ -915,8 +497,6 @@ def test_a_card_let_go_meanwhile_is_not_written_over(session, monkeypatch):
     [found] = _module(session).open_cards_for(number, actor=ADMIN)
 
     assert found.existed and not found.rewritten and _criteria(session, ref) == ["their own words"]
-
-
 
 
 # ── 7. the mark on a card ───────────────────────────────────────────────────────────────────────

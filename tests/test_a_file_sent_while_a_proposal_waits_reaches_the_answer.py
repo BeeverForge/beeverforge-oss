@@ -17,10 +17,8 @@ and in its prompt; and the conversation's earlier files reach it too.
 
 from __future__ import annotations
 
-from pathlib import Path
 from types import SimpleNamespace
 
-from beeverforge.contracts import AgentRunResult
 from beeverforge.product import attachments as files
 from beeverforge.product.module import _the_attachments
 from tests import documents_bed as bed
@@ -98,72 +96,3 @@ def test_the_conversation_s_earlier_files_reach_the_answer_after_the_judge_s_pas
     [line] = module._attached_listed
     assert line["name"] == "rules.md" and line["earlier"] is True
     assert "Rule 36" in texts[line["file"]]
-
-
-class _Agent:
-    """The role's model, recording every prompt it is handed."""
-
-    name = "recording"
-
-    def __init__(self) -> None:
-        self.prompts: list[str] = []
-
-    def ask(self, *, sandbox, workspace, prompt, phase="ask"):
-        self.prompts.append(prompt)
-        return AgentRunResult(ok=True, summary="neither" if phase != "ask" else "Li o ficheiro.")
-
-
-def _real_module(tmp_path, monkeypatch):
-    """A real `ProductModule` with a recording model, its workspace a directory of the test's and
-    nothing read over a network: the board is empty and the answer is not bounded."""
-    from beeverforge.product.config import ProductLink
-    from beeverforge.product.loader import ProductContext
-    from beeverforge.product.module import ProductModule
-
-    agent = _Agent()
-    module = ProductModule(bed.project(tmp_path), agent=agent, context=ProductContext(
-        link=ProductLink(active=True, docs_repo="lark/context")))
-    root = tmp_path / "ws"
-    root.mkdir()
-    module._combined = str(root)
-    monkeypatch.setattr(module, "_workspace", lambda: (None, str(root)))
-    monkeypatch.setattr(module, "_board_cards", lambda: [])
-    monkeypatch.setattr(module, "already_asked", lambda _q: "")
-    monkeypatch.setattr("beeverforge.product.module._bound_answer", lambda _m, answer: answer)
-    return module, agent, root
-
-
-def _handed_the_file(agent: _Agent, root: Path) -> None:
-    """The answer was told of the file, and its pack holds what the file says."""
-    prompt = agent.prompts[-1]
-    assert "## Attached to this message (1 file)" in prompt, "the answer was not told of the file"
-    assert "found/attached-1.md` — rules.md" in prompt
-    [written] = [p / "found" / "attached-1.md" for p in root.iterdir()
-                 if (p / "found" / "attached-1.md").is_file()]
-    assert "Rule 36" in written.read_text(encoding="utf-8")
-
-
-def test_a_real_module_whose_judge_ran_first_hands_the_answer_the_file(tmp_path, monkeypatch):
-    """The turn's own order (`engine.turn`): the judge of a pending proposal, then the
-    conversation, then the answer with the message's file."""
-    module, agent, root = _real_module(tmp_path, monkeypatch)
-    rules = files.store(bed.KEY, conversation=ANA, name="rules.md", data=RULES)
-
-    module.confirmed("[rules.md]", proposal="requirement 7: the revised assignment rule")
-    module.answering_in(ANA)
-    module.answer("[rules.md]", conversation="", attachments=[rules.as_dict()])
-
-    _handed_the_file(agent, root)
-
-
-def test_with_no_proposal_pending_the_same_module_hands_the_answer_the_file(tmp_path,
-                                                                            monkeypatch):
-    """The control: the same module and file, no judge first — what held before this fix, so the
-    test above fails for the judge's pass and for nothing in its bed."""
-    module, agent, root = _real_module(tmp_path, monkeypatch)
-    rules = files.store(bed.KEY, conversation=ANA, name="rules.md", data=RULES)
-
-    module.answering_in(ANA)
-    module.answer("[rules.md]", conversation="", attachments=[rules.as_dict()])
-
-    _handed_the_file(agent, root)

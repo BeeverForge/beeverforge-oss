@@ -8,7 +8,6 @@ import pytest
 from beeverforge.product import staging
 from beeverforge.product.board import forget_board
 from beeverforge.product.module import ProductModule
-from beeverforge.product.role import read_answer
 from tests.test_a_card_that_stopped_unchanged_is_not_started_again import (
     ADMIN,
     ASKER,
@@ -66,8 +65,7 @@ def _nothing_staged():
 
 
 class _Role(ProductModule):
-    """The real module, whose role answers with the words a test writes — read by the role's own
-    parser, so a marker is read the way the model's is."""
+    """The real module over a project, with a context that reads as there."""
 
     def __init__(self, project, says: str):
         super().__init__(project, token="t")
@@ -75,9 +73,6 @@ class _Role(ProductModule):
 
     def context(self):
         return SimpleNamespace(available=True, reason="", corpus=None)
-
-    def answer(self, question, *, context="", conversation="", **_):
-        return read_answer(self.says)
 
 
 def _column_order(project, name: str) -> list[str]:

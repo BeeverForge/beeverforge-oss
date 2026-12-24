@@ -35,6 +35,27 @@ def _why_not(desk, row) -> str:
     return ""
 
 
+def _changed_since(desk, row: dict) -> str:
+    """What the yes to `row` touches that is not as they heard it, in words for the role; "" when it
+    is the same. A changed one is kept to be told again, with what is there now."""
+    from beeverforge.product import new_text
+    from beeverforge.product.voice import changed_since
+    from beeverforge.roles.product_tools import what_it_touches
+
+    heard = row.get("heard")
+    if not heard:
+        return ""            # kept by a version that did not carry it: done as it was shown
+    now = what_it_touches(desk, row["draft"], fresh=True)
+    module = desk.module()
+    what = new_text.what_changed(module, heard, now, language="en")
+    if not what and heard["revises"]:
+        started = new_text.started_since(module, heard)
+        what = changed_since("started", cards=started, language="en") if started else ""
+    if what:
+        waiting.to_be_heard_again(desk.project, row["id"], message=desk.turn, heard=now.read)
+    return what
+
+
 def confirm(desk, which) -> Done:
     """Their yes to what the role kept, id by id: each written by the very function `write` calls,
     each answering for itself, one that fails kept as it was and tried again by the next call."""
@@ -52,7 +73,12 @@ def confirm(desk, which) -> Done:
             out.append(f"{one}: NOT DONE, {why}.")
             continue
         try:
-            done = write_requirement(desk, **row["draft"])
+            if changed := _changed_since(desk, row):
+                out.append(f"{one}: NOT DONE, and still kept. Since they heard it: {changed} Tell "
+                           f"them that, and ask again; when their next message agrees, call this "
+                           f"again. Other terms are another proposal, with `instead_of`.")
+                continue
+            done = write_requirement(desk, **row["draft"], heard=row.get("heard"))
         except Refused as no:
             out.append(f"{one}: FAILED, and it stays kept as it was: {no}")
             continue

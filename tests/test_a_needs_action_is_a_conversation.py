@@ -106,10 +106,3 @@ def _exchange(world, text, *, thread, attachments=()):
     return SimpleNamespace(
         project=world.project, thread=thread, text=text, user=ANA, lang="en", seen=1, source="",
         channel="", key=key_for(thread, ANA), message=SimpleNamespace(attachments=attachments))
-
-
-def _stage(world, text, thread, **kw):
-    from beeverforge.product import engine
-
-    ex = _exchange(world, text, thread=thread, **kw)
-    return ex, engine._offer_the_answer(ex, SimpleNamespace(text="Thanks, that is clear."))

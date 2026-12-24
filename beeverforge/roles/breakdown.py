@@ -1,12 +1,10 @@
 """AN AGREED REQUIREMENT TURNED INTO CARDS BY THE SESSION'S ROLE (ADR-0061), whoever asked for it.
 
-A SESSION WRITES A REQUIREMENT'S CARDS WHEN A PERSON IS TALKING TO IT. Asked for outside a
-conversation (the page's "Break down", its Accept, the command line), the same requirement was
-still broken down by the other role: written by a run that knows nothing of what was said about it,
-from a prompt that cuts the documents, and judged by another.
+A requirement asked for outside a conversation (the page's "Break down", its Accept, the command
+line) is written by the same role that writes one a person asks for while talking to it.
 
 ONE DOOR, AND NOTHING BEFORE OR AFTER IT CHANGES. Every way to ask starts the same workflow under
-the same id per requirement, and its one activity comes here on a project whose role is a session
+the same id per requirement, and its one activity comes here
 (`activities._product_break_down`). What comes back is what came back before, one `WriteResult` for
 each card and each part left out, so the page shows it running, the conversation is told, and the
 parts with no card are kept, by the code that always did.
@@ -93,11 +91,10 @@ def cards_of(project, number: int, *, actor: str, asked_for: bool, conversation:
 def _nothing_to_write(project, module, number: int, *, actor: str,
                       asked_for: bool) -> tuple[object, list[WriteResult]]:
     """`(the requirement, [])`, or why no card is to be written for it, before any model is asked:
-    the module's own refusals, in its words and its order (`break_down`, `file_issues`)."""
-    from beeverforge.contracts.project import before_its_code
+    the module's own refusals, in its words and its order (`file_issues`)."""
+    from beeverforge.product.before_code import breakdown_wait
     from beeverforge.product.module import _not_a_promise, may_act, unauthorized_message
     from beeverforge.product.voice import (
-        breakdown_waits_for_code,
         nothing_to_build,
         requirement_not_found,
     )
@@ -119,9 +116,8 @@ def _nothing_to_write(project, module, number: int, *, actor: str,
         return no(NOT_VALID, nothing_to_build(number=number, language=lang), nothing_to_build=True)
     if not may_act(project, actor, via="api"):
         return no(NOT_YOURS, unauthorized_message(project))
-    if before_its_code(project):
-        return no(NOT_WAITING, breakdown_waits_for_code(number=number, language=lang),
-                  waits_for_code=True)
+    if waits := breakdown_wait(project, int(number), lang):     # no code yet, or its box unproven
+        return no(NOT_WAITING, waits, waits_for_code=True)
     return requirement, []
 
 

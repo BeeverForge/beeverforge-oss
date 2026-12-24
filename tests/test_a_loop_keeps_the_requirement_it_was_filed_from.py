@@ -23,14 +23,12 @@ from types import SimpleNamespace
 
 import pytest
 
-import beeverforge.product.channel as pc
 from beeverforge.memory import store as loop_store
 from beeverforge.memory.ledger import ACCEPTANCE, DELIVERY, open_loop, waiting
 from beeverforge.product import followup
 from beeverforge.product.authoring import WriteResult
 from beeverforge.product.corpus import Corpus, Requirement
 from tests import test_the_breakdown_asks_what_its_requirement_has as breakdowns
-from tests.the_chat_turn import chat_turn
 from tests.the_removed_requirement import (
     FILED_AT,
     NEW,
@@ -42,20 +40,11 @@ from tests.the_removed_requirement import (
     memory,
     the_new_corpus,
 )
-from tests.what_the_platform_asked import asked_here
 
 ROOM, ASKER = "portal-room", "ana-asked-77"
-STILL_BROKEN = "It still does not list them."
 FILED_AS = f"requirements/{OLD}"
 
 breakdown = breakdowns.breakdown
-
-
-@pytest.fixture(autouse=True)
-def _nothing_staged():
-    pc._PENDING.clear()
-    yield
-    pc._PENDING.clear()
 
 
 def _old_delivery(**marks) -> object:
@@ -110,62 +99,18 @@ def test_a_loop_filed_from_the_old_requirement_does_not_resolve_to_a_new_one_und
                                     context={"defect": "1"}), new) is None
 
 
-@pytest.fixture
-def deployment(tmp_path, monkeypatch):
-    """A registered local project with a product role, its board, and its memory on SQLite."""
-    from beeverforge.adapters.board_setup.local import LocalBoardSetup
-    from beeverforge.contracts.product import ProductConfig
-    from beeverforge.contracts.project import Project, ProviderRef
-    from beeverforge.product.board import forget_board
-    from beeverforge.registry import ProjectRegistry
-
-    memory(monkeypatch, tmp_path)
-    monkeypatch.setenv("BEEVERFORGE_BOARD_DB", str(tmp_path / "board.db"))
-    monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(tmp_path / "registry.yaml"))
-    registry = ProjectRegistry()
-    registry.add(Project(name=PROJECT, repo_path=str(tmp_path), language="en",
-                         tracker=ProviderRef(kind="local", repo=PROJECT, options={}),
-                         product=ProductConfig(docs_repo="acme/docs", admins=["po-admin"],
-                                               agent_name="Nina")))
-    project = registry.get(PROJECT)
-    LocalBoardSetup().create(project=project, owner="", title=PROJECT, token=None)
-    forget_board()
-    yield project
-    forget_board()
-
-
 def test_did_not_work_on_the_old_requirements_delivery_does_not_cite_the_new_requirement(
-        deployment, tmp_path, monkeypatch):
-    """THE HEADLINE: the "did it work?" of the old REQ-0001's card answered "no" — the defect
-    staged for it links the card, and breaks no promise of the new REQ-0001."""
-    from beeverforge.adapters.tracker.registry import build_tracker
-    from beeverforge.product.config import ProductLink
-    from beeverforge.product.loader import ProductContext
-    from beeverforge.product.module import ProductModule
-    from tests.the_removed_requirement import Harness
+        tmp_path, monkeypatch):
+    """THE HEADLINE: the fault filed for the "no" to the old REQ-0001's card breaks no promise of
+    the new REQ-0001; a delivery still at its path breaks its own."""
+    from beeverforge.product.engine import _violated_promise
 
-    ref = build_tracker(deployment).create_ticket(title="card 5", body="b",
-                                                  requester=ASKER).lstrip("#")
-    loop_store.write(PROJECT, [followup.acceptance_of(
-        open_loop(DELIVERY, "1", owner="product", ts="t",
-                  context={"issues": ref, "requirement_path": FILED_AS,
-                           "requirement_commit": FILED_AT}),
-        ts="2026-11-02T10:00:00+00:00")])
-    ctx = ProductContext(link=ProductLink(active=True, docs_repo="acme/docs", kind="ok",
-                                          reason="fine"),
-                         corpus=the_new_corpus(), docs_path=str(tmp_path), docs_commit="d" * 40,
-                         requirements_dir="requirements")
-    pen = ProductModule(deployment, context=ctx, agent=Harness())
-    asked_here(deployment, "1", ROOM)
-    monkeypatch.setattr(pen, "answer", lambda *a, **k: pytest.fail("the turn reached the model"))
-    monkeypatch.setattr(pen, "_judge_acceptance",
-                        lambda text, **_k: "did-not-work" if text == STILL_BROKEN else "")
+    module = a_module(tmp_path, monkeypatch, corpus=the_new_corpus())
+    old = followup.acceptance_of(_old_delivery(), ts="t")
+    kept = followup.acceptance_of(_old_delivery(requirement_path=f"requirements/{NEW}"), ts="t")
 
-    chat_turn(deployment, text=STILL_BROKEN, user="somebody-42", thread=ROOM, module=pen)
-
-    staged = pc.find_waiting(ROOM, ROOM, project=deployment, person="somebody-42")[1]
-    assert staged["kind"] == "defect" and staged["linked"] == ref
-    assert staged["violates"] is None, staged
+    assert _violated_promise(old, module) is None
+    assert _violated_promise(kept, module) == 1
 
 
 def test_the_acceptance_judge_is_not_asked_about_the_new_requirement(tmp_path, monkeypatch):
@@ -328,45 +273,3 @@ def test_a_corpus_that_cannot_be_read_leaves_the_announcement_as_it_always_was(
     [said] = told.heard
     assert missed == 0
     assert "requirement 1" in said["text"] and FILED_AS not in said["text"], said["text"]
-
-
-def test_which_delivery_was_settled_names_the_requirement_as_it_was_filed():
-    """Two deliveries waiting, a "yes" settles one: the reply names the old REQ-0001 as it was
-    filed, and a delivery still at its path by its number."""
-    asked = followup.acceptance_of(_old_delivery(), ts="t")
-    kept = followup.acceptance_of(_old_delivery(requirement_path=f"requirements/{NEW}"), ts="t")
-    new = the_new_corpus()
-
-    said = followup.accepted_text(asked, language="en", corpus=new)
-    assert FILED_AS in said and "requirement 1" not in said, said
-    said = followup.rejected_text(asked, language="en", corpus=new)
-    assert FILED_AS in said and "requirement 1" not in said, said
-    assert f"(requirement 1, “{NEW_TITLE}”)" in followup.accepted_text(
-        kept, language="en", corpus=new)
-
-
-def test_a_yes_settling_one_of_two_deliveries_names_the_old_requirement_as_filed(
-        deployment, tmp_path, monkeypatch):
-    """Through the chat turn: two deliveries wait in the room, a "yes" settles the newest — the old
-    REQ-0001's — and the reply names it as it was filed, never "requirement 1"."""
-    from beeverforge.product.config import ProductLink
-    from beeverforge.product.loader import ProductContext
-    from beeverforge.product.module import ProductModule
-    from tests.the_removed_requirement import Harness
-
-    other = open_loop(DELIVERY, "2", owner="product", ts="2026-10-01T10:00:00+00:00",
-                      context={"issues": "9"})
-    loop_store.write(PROJECT, [
-        followup.acceptance_of(other, ts="2026-11-01T10:00:00+00:00"),
-        followup.acceptance_of(_old_delivery(), ts="2026-11-02T10:00:00+00:00")])
-    ctx = ProductContext(link=ProductLink(active=True, docs_repo="acme/docs", kind="ok",
-                                          reason="fine"),
-                         corpus=the_new_corpus(), docs_path=str(tmp_path), docs_commit="d" * 40,
-                         requirements_dir="requirements")
-    pen = ProductModule(deployment, context=ctx, agent=Harness())
-    asked_here(deployment, "1", ROOM)
-    monkeypatch.setattr(pen, "answer", lambda *a, **k: pytest.fail("the turn reached the model"))
-
-    said = chat_turn(deployment, text="yes, it works", user="somebody-42", thread=ROOM, module=pen)
-
-    assert FILED_AS in said and "requirement 1" not in said, said

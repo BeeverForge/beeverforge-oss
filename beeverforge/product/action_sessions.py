@@ -407,50 +407,9 @@ def after_a_proposal(project, result, draft, *, asked_by: str, language=None) ->
 
 # ── composing the answer ───────────────────────────────────────────────────────────────────────
 
-_PROMPT = """You are the product role. The Tech Lead asked the person a question the record could \
-not settle, and the person is talking it through with you.
-
-Question: {question}
-
-Dialogue so far:
-{dialogue}
-
-Latest message: {latest}
-
-Decide whether the person has now settled the point. If so, write what you will pass on to the \
-Tech Lead: one or two plain sentences that use only what the person said, never what you assume. \
-Write it in {record} (the key "record") and the same text in {person} (the key "person").
-{open_questions}Reply with ONLY a JSON object: {shape}."""
-
-_SHAPE = '{"settled": true|false, "record": "...", "person": "..."}'
-
-#: WHICH OF THE OPEN QUESTIONS THE ANSWER SETTLES is said by the model that composes the answer, by
-#: INDEX — never found by comparing words, which settles a question the person never answered
-#: because it resembles one they did.
-_OPEN_QUESTIONS = """The requirement's open questions, numbered:
-{numbered}
-In the key "settles" list the numbers of the questions the person's answers settle: only those the \
-person answered, and an empty list when none. {spoken}
-"""
-_SHAPE_WITH_QUESTIONS = ('{{"settled": true|false, "record": "...", "person": "...", '
-                         '"settles": [numbers]{spoken_key}}}')
-_SPOKEN = ('In the key "spoken" write every one of the numbered questions in {person}, entry for '
-           "entry, in the same order.")
-
 
 def numbered(questions) -> str:
     return "\n".join(f"{n}. {q}" for n, q in enumerate(questions, 1))
-
-
-def open_questions_block(questions, *, person: str, record: str) -> tuple[str, str]:
-    """`(text, shape)` — the part of a prompt that asks which of `questions` the answer settles,
-    and the JSON shape that includes it. The questions are said in the person's language too when
-    it is not the record's."""
-    spoken = bool(person) and person != record
-    text = _OPEN_QUESTIONS.format(numbered=numbered(questions),
-                                  spoken=_SPOKEN.format(person=person) if spoken else "")
-    shape = _SHAPE_WITH_QUESTIONS.format(spoken_key=', "spoken": ["..."]' if spoken else "")
-    return text, shape
 
 
 def settled_questions(got: dict, questions) -> list[str]:
@@ -516,39 +475,6 @@ def _json_of(text: str) -> dict | None:
     except ValueError:
         return None
     return found if isinstance(found, dict) else None
-
-
-def compose_answer(project, module, *, question: str, dialogue: str, latest: str,
-                   record_language: str, person_language: str,
-                   questions=()) -> dict | None:
-    """What the PO will pass to the Tech Lead, composed from the WHOLE dialogue by one model call:
-    `{"record": …, "shown": …, "settles": […], "spoken": {…}}` in the record's language and the
-    person's — or None when the PO judges the point not yet settled. RAISES when the model could
-    not be asked, or what it answered could not be read.
-
-    `questions` are the open questions of the requirement the conversation is about (a gate
-    session): the same call says WHICH of them the answer settles, by index (`settles`, as the
-    questions' texts), and says them in the person's language (`spoken`)."""
-    record, person = record_language or "en", person_language or record_language or "en"
-    questions = [str(q) for q in questions or ()]
-    block, shape = (open_questions_block(questions, person=person, record=record)
-                    if questions else ("", _SHAPE))
-    prompt = _PROMPT.format(question=question, dialogue=dialogue.strip() or "(nothing yet)",
-                            latest=latest, record=record, person=person,
-                            open_questions=block, shape=shape)
-    got = _json_of(ask_the_model(project, module, prompt))
-    if got is None:
-        # NOT READ IS NOT "NOT SETTLED": taken for that, the person was thanked and their answer was
-        # offered to nobody. Raised, their own words are offered (`engine._offer_the_answer`)
-        raise RuntimeError("what the role composed could not be read")
-    if got.get("settled") is not True:
-        return None
-    said = " ".join(str(got.get("record") or "").split())[:MAX_ANSWER]
-    shown = " ".join(str(got.get("person") or "").split())[:MAX_ANSWER] or said
-    if not said:
-        return None
-    return {"record": said, "shown": shown, "settles": settled_questions(got, questions),
-            "spoken": spoken_questions(got, questions)}
 
 
 # ── the list ───────────────────────────────────────────────────────────────────────────────────

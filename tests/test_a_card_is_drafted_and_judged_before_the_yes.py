@@ -1,23 +1,16 @@
-"""A card the product role opens is drafted from the conversation, checked, judged against a rubric,
-and shown whole before the yes (#383).
+"""A card is checked and judged against a rubric before it is filed (#383, #392).
 
-THE DEFECT, AS IT HAPPENED. A person reported with a screenshot that a page stopped fitting on a
-short viewport; the role read the image, found the earlier card about the same page, restated the
-defect precisely and proposed a title. The person said "pode criar um card novo e siga para a
-correção", confirmed the title, and the card that landed had that sentence as its whole body and its
-title cut at 80 characters. Triage then flagged it as having nothing that says when it is done.
+THE DEFECT, AS IT HAPPENED. A card landed with the sentence that asked for it as its whole body and
+its title cut at 80 characters; triage then flagged it as having nothing that says when it is done.
 
 What these tests pin, seam by seam:
 
 - the FLOOR refuses the gesture as a body, an over-long title, a card with no done criterion, a
   quote nobody said, and anything the pickup gate would refuse — without spending the judge;
 - the VERDICT is computed from the judge's scores in code, and a partial scoring is no scoring;
-- the LOOP drafts at most twice, feeds the floor's problems or the judge's findings to the redraft,
-  and after two failures stages nothing and asks the judge's question;
-- the TEMPLATE and the RUBRIC are the product's when its context repository carries usable ones,
-  and a file that cannot be used is refused by name and replaced by the shipped one;
-- the ENGINE drafts from this conversation only (never what memory adds from others), shows the
-  whole card in the confirmation, and the yes writes exactly the card that was shown.
+- the RUBRIC is the product's when its context repository carries a usable one, and a file that
+  cannot be used is refused by name and replaced by the shipped one;
+- a requirement's cards pass the same check before they are filed.
 """
 
 from __future__ import annotations
@@ -28,31 +21,13 @@ from types import SimpleNamespace
 
 import pytest
 
-import beeverforge.product.channel as pc
 from beeverforge.product import cards
-from beeverforge.product import engine as engine_module
 from beeverforge.product.authoring import filed_by_the_product_role, ticket_body
-from beeverforge.product.cards import (
-    ATTEMPTS,
-    TITLE_LIMIT,
-    CardDraft,
-    Rubric,
-    compose,
-    floor,
-    load_rubric,
-    load_template,
-    render,
-    ruling,
-    template_problem,
-)
+from beeverforge.product.cards import TITLE_LIMIT, CardDraft, Rubric, floor, load_rubric, ruling
 from beeverforge.product.module import _WHAT_WAS_ASKED, _section_re
-from beeverforge.product.voice import admins_must_confirm, card_needs, ticket_confirmation
-from tests.test_confirmation_by_click import ADMIN, KEY, OUTSIDER, _project
-from tests.the_chat_turn import chat_turn
 from tests.the_tree_read_once import parsed
 
-#: THE FIXTURES BELOW ARE A PORTUGUESE CONVERSATION, so the cards they draft use the pt-BR layout
-#: (#429) — the default layout is English.
+#: THE FIXTURES BELOW ARE A PORTUGUESE CONVERSATION (#429).
 PT = "pt-BR"
 
 GESTURE = "pode criar um card novo e siga para a correção"
@@ -89,15 +64,6 @@ def _judge_says(level: int = 5, *, critical=(), findings=(), ask="", **low):
                        "findings": list(findings), "ask": ask})
 
 
-@pytest.fixture(autouse=True)
-def _clean():
-    pc._PENDING.clear()
-    cards._OPEN.clear()
-    yield
-    pc._PENDING.clear()
-    cards._OPEN.clear()
-
-
 # ── the shipped files ──────────────────────────────────────────────────────────────────────────
 
 def test_the_shipped_rubric_reads_and_every_criterion_has_a_rung_for_every_level():
@@ -111,42 +77,24 @@ def test_the_shipped_rubric_reads_and_every_criterion_has_a_rung_for_every_level
     assert "body_is_the_gesture" in rubric.critical
 
 
-def test_the_shipped_template_is_one_the_loader_would_accept():
-    assert template_problem(load_template()) == ""
-
-
 def test_the_shipped_files_travel_with_the_package():
     """`pyproject.toml` ships `org_defaults/**/*.md` and `**/*.yaml` — the glob that once dropped
-    every role prompt from the wheel. Both card files sit under it."""
+    every role prompt from the wheel. The card rubric sits under it."""
     assert (cards._DEFAULTS / cards.RUBRIC_FILE).is_file()
-    assert (cards._DEFAULTS / cards.TEMPLATE_FILE).is_file()
-
-
-# ── render ─────────────────────────────────────────────────────────────────────────────────────
-
-def test_a_section_whose_fields_are_all_empty_is_left_out():
-    body = render(CardDraft.from_answer(GOOD), load_template(language=PT))
-
-    assert "## Fora do escopo" not in body
-    assert "## Relacionados" in body and "- #41 — mesma tela" in body
-    assert "> às vezes o botão Criar some" in body
-    assert "- Com 646 px de altura" in body
-
-
-def test_a_literal_brace_in_a_products_template_is_text():
-    body = render(CardDraft(title="t", description="d", done_when=["c"]),
-                  "Formato {\"a\": 1}\n\n## O que foi pedido\n\n{description}\n\n"
-                  "## Critérios de aceite\n\n{done_when}\n")
-
-    assert '{"a": 1}' in body
 
 
 # ── the floor ──────────────────────────────────────────────────────────────────────────────────
 
+def _laid_out(draft: CardDraft) -> str:
+    """A card's body, under the two headings the gate and a correction read."""
+    done = "\n".join(f"- {line}" for line in draft.done_when)
+    return (f"## Objetivo\n\n{draft.objective}\n\n## O que foi pedido\n\n{draft.description}"
+            + (f"\n\n## Critérios de aceite\n\n{done}" if done else ""))
+
+
 def _floor(raw: dict, request: str = GESTURE) -> list[str]:
     draft = CardDraft.from_answer(raw)
-    return floor(draft, render(draft, load_template(language=PT)), request=request,
-                 conversation=CONVERSATION)
+    return floor(draft, _laid_out(draft), request=request, conversation=CONVERSATION)
 
 
 def test_a_good_card_clears_the_floor():
@@ -223,102 +171,10 @@ def test_a_critical_failure_the_rubric_does_not_name_is_ignored():
 
 # ── the loop ───────────────────────────────────────────────────────────────────────────────────
 
-class _Script:
-    """The role's drafting call, scripted: one answer per call, every prompt kept."""
-
-    def __init__(self, *answers):
-        self.answers, self.prompts = list(answers), []
-
-    def __call__(self, prompt: str):
-        self.prompts.append(prompt)
-        return self.answers.pop(0) if self.answers else None
-
-
-def _compose(draft, judge):
-    return compose(draft=draft, judge=judge, rubric=load_rubric(), template=load_template(language=PT),
-                   conversation=CONVERSATION, request=GESTURE, reply="Abro o cartão.",
-                   title=GOOD["title"], project_name="books")
-
-
-def test_a_good_first_draft_that_the_judge_passes_is_ready_for_the_yes():
-    judged = []
-    out = _compose(_Script(GOOD), lambda p: judged.append(p) or _judge_says(5))
-
-    assert out.ok and out.attempts == 1 and out.ruling.passed and not out.unjudged
-    assert "## O que foi pedido" in out.card and GESTURE not in out.card
-    [prompt] = judged
-    assert CONVERSATION.splitlines()[1] in prompt and GOOD["title"] in prompt
-
-
-def test_the_drafting_prompt_carries_the_conversation_the_reply_and_the_bound():
-    script = _Script(GOOD)
-    _compose(script, lambda p: _judge_says(5))
-
-    [prompt] = script.prompts
-    assert "646 px" in prompt and "Abro o cartão." in prompt and GESTURE in prompt
-    assert f"at most {TITLE_LIMIT} characters" in prompt
-
-
-def test_a_draft_that_fails_the_floor_is_redrafted_with_the_problems_and_no_judge_is_spent():
-    script, judged = _Script({**GOOD, "description": GESTURE}, GOOD), []
-    out = _compose(script, lambda p: judged.append(p) or _judge_says(5))
-
-    assert out.ok and out.attempts == 2
-    assert len(judged) == 1, "the floor's refusal must not cost a judge call"
-    assert "request to open the card" in script.prompts[1]
-
-
-def test_the_judges_findings_reach_the_redraft():
-    answers = iter([_judge_says(2, findings=["say which screen size breaks the page"]),
-                    _judge_says(5)])
-    script = _Script(GOOD, GOOD)
-    out = _compose(script, lambda p: next(answers))
-
-    assert out.ok and out.attempts == 2
-    assert "say which screen size breaks the page" in script.prompts[1]
-
-
-def test_two_failures_stage_nothing_and_ask_the_judges_question():
-    script = _Script(GOOD, GOOD, GOOD)
-    out = _compose(script, lambda p: _judge_says(2, ask="Em qual tamanho de tela isso acontece?"))
-
-    assert not out.ok and out.card == ""
-    assert out.ask == "Em qual tamanho de tela isso acontece?"
-    # THE NUMBER, NOT THE CONSTANT: a guard that reads `ATTEMPTS` moves with it and cannot see
-    # the loop grow — one draft and one redraft is ADR-0006's bound
-    assert len(script.prompts) == 2 == ATTEMPTS, "the loop is bounded"
-
-
-def test_without_a_judges_question_the_drafts_own_questions_are_asked():
-    raw = {**GOOD, "questions": ["Acontece também no celular?"]}
-    out = _compose(_Script(raw, raw), lambda p: _judge_says(2))
-
-    assert not out.ok and out.ask == "Acontece também no celular?"
-
-
-def test_no_judge_shows_the_card_marked_unjudged():
-    out = _compose(_Script(GOOD), None)
-
-    assert out.ok and out.unjudged and out.ruling is None
-
-
-def test_an_unreadable_judge_shows_the_card_marked_unjudged(caplog):
-    with caplog.at_level(logging.WARNING):
-        out = _compose(_Script(GOOD), lambda p: "looks good")
-
-    assert out.ok and out.unjudged
-    assert "BEEVERFORGE_CARD_JUDGE_UNREADABLE" in caplog.text
-
-
-def test_a_role_that_never_answers_json_ends_with_no_card_and_no_question():
-    out = _compose(_Script(None, None), lambda p: _judge_says(5))
-
-    assert not out.ok and out.draft is None and out.ask == ""
-
 
 def test_every_verdict_is_logged_with_what_recomputes_it(caplog):
     with caplog.at_level(logging.INFO):
-        _compose(_Script(GOOD), lambda p: _judge_says(5, title=4))
+        _vet(dict(ISSUE), lambda p: _judge_says(5, title=4))
 
     line = next(r.getMessage() for r in caplog.records
                 if "BEEVERFORGE_CARD_JUDGED" in r.getMessage())
@@ -352,36 +208,6 @@ def test_a_products_rubric_that_cannot_be_used_is_refused_by_name(tmp_path, capl
     assert "BEEVERFORGE_CARD_RUBRIC_REFUSED" in caplog.text
 
 
-def test_a_products_template_is_used_when_it_keeps_what_every_card_needs(tmp_path):
-    (tmp_path / "cards").mkdir()
-    own = (f"## Objetivo\n\n{{objective}}\n\n## {_WHAT_WAS_ASKED['request']}\n\n{{description}}"
-           "\n\n## Definition of done\n\n{done_when}\n\n## Nota do time\n\nRevisar com o PO.\n")
-    (tmp_path / "cards" / "template.md").write_text(own)
-
-    assert load_template(str(tmp_path)) == own
-
-
-@pytest.mark.parametrize("own, why", [
-    ("## O que foi pedido\n\n{description}\n\n## Pronto quando\n\n{done_when}\n", "pickup gate"),
-    ("## Descrição\n\n{description}\n\n## Critérios de aceite\n\n{done_when}\n", "correction"),
-    ("## O que foi pedido\n\n{description}\n\n## Critérios de aceite\n\n{done_when}\n{owner}\n",
-     "owner"),
-    ("## O que foi pedido\n\n{description}\n", "done_when"),
-])
-def test_a_products_template_that_would_lose_the_card_is_refused_by_name(tmp_path, caplog, own,
-                                                                          why):
-    """A criteria heading the parser does not know would make EVERY card fail the floor, and the
-    section a correction rewrites is the one `correct_card` looks for by name."""
-    (tmp_path / "cards").mkdir()
-    (tmp_path / "cards" / "template.md").write_text(own)
-
-    with caplog.at_level(logging.WARNING):
-        used = load_template(str(tmp_path))
-
-    assert used == (cards._DEFAULTS / cards.TEMPLATE_FILE).read_text()
-    assert "BEEVERFORGE_CARD_TEMPLATE_REFUSED" in caplog.text and why in caplog.text
-
-
 def test_a_broken_yaml_file_is_refused_rather_than_losing_the_card(tmp_path, caplog):
     (tmp_path / "cards").mkdir()
     (tmp_path / "cards" / "rubric.yaml").write_text("criteria: [unclosed")
@@ -394,143 +220,10 @@ def test_a_rubric_whose_bar_is_outside_its_scale_is_refused():
         Rubric.parse("scale: {min: 1, max: 5}\npass: {average: 7}\ncriteria: [{id: a}]\n")
 
 
-# ── the engine: the conversation in, the whole card out, the same card written ─────────────────
-
-class _World:
-    """The boundary fake the sibling suite uses, with the drafting verb: its `compose_card` runs
-    the REAL loop over a scripted draft and judge, so only the model calls are fakes."""
-
-    def __init__(self, *drafts, judge=None):
-        self.script = _Script(*drafts)
-        self.judge = judge if judge is not None else (lambda p: _judge_says(5))
-        self.composed: list[dict] = []
-        self.filed: list[dict] = []
-
-    def settle_acceptance(self, text):
-        return None
-
-    def close_decisions_answered(self, *, channel=""):
-        return 0
-
-    def confirmed(self, reply, *, proposal):
-        return "neither"
-
-    def context(self):
-        return SimpleNamespace(available=True, reason="")
-
-    def answer(self, question, *, context="", conversation="", **_):
-        self.answered = getattr(self, "answered", 0) + 1
-        return SimpleNamespace(ok=True, is_ticket=True, ticket_title=GOOD["title"],
-                               is_defect=False, is_request=False, decisions=[], gesture="",
-                               text="Certo — abro o cartão com o que vimos na imagem.",
-                               violates=None)
-
-    def compose_card(self, **kw):
-        self.composed.append(kw)
-        return compose(draft=self.script, judge=self.judge, rubric=load_rubric(),
-                       template=load_template(kind=kw.get("kind", "ticket"),
-                                              language=kw.get("language")), **kw)
-
-    def file_ticket(self, *, title, described, reported_by, source="", card=""):
-        self.filed.append({"title": title, "described": described, "card": card})
-        return SimpleNamespace(ok=True, ref="#77", url="https://forge/x/77", detail="",
-                               existed=False)
-
-
-@pytest.fixture
-def _earlier_turns(monkeypatch):
-    """The conversation as the transcript renders it, and what memory adds from OTHER
-    conversations — which must reach the answer and never the card."""
-    from beeverforge.memory import transcript
-
-    monkeypatch.setattr(transcript, "render", lambda *a, **k: CONVERSATION)
-    monkeypatch.setattr(engine_module, "_with_elsewhere",
-                        lambda project, said, text, **k: f"{said}\n\nELSEWHERE: outra conversa")
-
-
-def test_the_card_is_drafted_from_this_conversation_and_never_from_another(_earlier_turns):
-    world = _World(GOOD)
-
-    chat_turn(_project(), text=GESTURE, user=ADMIN, thread=KEY, module=world)
-
-    [kw] = world.composed
-    assert kw["request"] == GESTURE
-    assert "646 px" in kw["conversation"]
-    assert "ELSEWHERE" not in kw["conversation"], "another conversation must not reach a card"
-    assert kw["title"] == GOOD["title"] and "imagem" in kw["reply"]
-
-
-def test_the_confirmation_shows_the_whole_card_and_the_yes_writes_that_card(_earlier_turns):
-    world = _World(GOOD)
-
-    asked = str(chat_turn(_project(), text=GESTURE, user=ADMIN, thread=KEY, module=world))
-
-    staged = pc.find_waiting(KEY, KEY, project=_project())[1]
-    assert staged["kind"] == "ticket" and staged["title"] == GOOD["title"]
-    assert staged["card"] in asked, "the person must read the body that will be written"
-    assert staged["judged"]["average"] == 5.0
-    assert "Confirma" in asked and world.filed == []
-
-    chat_turn(_project(), text="sim", user=ADMIN, thread=KEY, module=world)
-
-    [filed] = world.filed
-    assert filed["card"] == staged["card"] and filed["title"] == GOOD["title"]
-    assert filed["described"] == GESTURE, "the request travels as the source, not as the body"
-
-
-def test_an_admins_own_card_names_nobody_else_and_anybody_elses_names_the_admins(
-        _earlier_turns):
-    """WHO CAN UNLOCK THE PEN IS NAMED ONLY TO SOMEBODY WHO CANNOT. A drafted card an admin asks
-    for waits for their own yes; one asked for by somebody who may not file it names the admins
-    under it. Both halves, because either alone passes over the defect it is about: with the note
-    under every card the second half still holds — and a mutation run found exactly that cut unseen
-    on this path (`engine._offer_card`; the conversation's characterisation suite reaches only the
-    title-only staging, which carries its own copy of the rule). The admins are named only where
-    their yes can count for the requester's, so the product lets them (`accept_on_behalf`)."""
-    project = _project()
-    project.product.accept_on_behalf = True
-    note = admins_must_confirm(engine_module._admin_mentions(project), "card",
-                               language=project.language)
-    assert ADMIN in note, note
-
-    own = str(chat_turn(project, text=GESTURE, user=ADMIN, thread=KEY, module=_World(GOOD)))
-    theirs = str(chat_turn(project, text=GESTURE, user=OUTSIDER, thread=KEY, module=_World(GOOD)))
-
-    assert pc.find_waiting(KEY, KEY, project=_project())[1]["kind"] == "ticket", "nothing was staged"
-    assert note not in own, f"an admin was told to ask the admins: {own}"
-    assert note in theirs, f"the card names nobody who can file it: {theirs}"
-
-
-def test_a_card_that_fails_twice_stages_nothing_and_asks(_earlier_turns):
-    world = _World(GOOD, GOOD, judge=lambda p: _judge_says(2, ask="Qual tela exatamente?"))
-
-    said = str(chat_turn(_project(), text=GESTURE, user=ADMIN, thread=KEY, module=world))
-
-    assert pc.find_waiting(KEY, KEY, project=_project())[1] is None
-    assert card_needs(ask="Qual tela exatamente?", language="pt-BR") in said
-    assert world.filed == []
-
-
-def test_an_unjudged_card_is_shown_with_the_warning(_earlier_turns):
-    world = _World(GOOD, judge=lambda p: None)
-
-    said = str(chat_turn(_project(), text=GESTURE, user=ADMIN, thread=KEY, module=world))
-
-    assert "Não consegui revisar este cartão" in said
-    assert pc.find_waiting(KEY, KEY, project=_project())[1]["judged"] == {"unjudged": True,
-                                                       "rubric": "product-card-quality@1.1.0"}
-
-
-def test_the_confirmation_without_a_card_is_the_title_one(lang="pt-BR"):
-    """An entry staged by a module that cannot draft — the sibling suite's double — still asks
-    with its title, exactly as before."""
-    assert "*X*" in ticket_confirmation(title="X", language=lang)
-
-
 # ── the pen: what is written ───────────────────────────────────────────────────────────────────
 
 def test_the_body_written_is_the_card_under_the_codes_own_lines():
-    card = render(CardDraft.from_answer(GOOD), load_template(language=PT))
+    card = _laid_out(CardDraft.from_answer(GOOD))
 
     body = ticket_body(language=PT, described=GESTURE, reported_by="<@U1>", source="#produto", card=card)
 
@@ -538,7 +231,7 @@ def test_the_body_written_is_the_card_under_the_codes_own_lines():
     assert body.index("**Pedido por:**") < body.index("## Objetivo")
     # the section a correction rewrites, found as a correction finds it — under its pt-BR name here
     assert len(_section_re(_WHAT_WAS_ASKED["request"]).findall(body)) == 1
-    assert GESTURE not in body.split("## Nas palavras")[0]
+    assert GESTURE not in body
 
 
 def test_an_over_long_title_is_refused_by_the_pen_and_nothing_is_opened(tmp_path):
@@ -553,64 +246,7 @@ def test_an_over_long_title_is_refused_by_the_pen_and_nothing_is_opened(tmp_path
     assert str(TITLE_LIMIT) in result.detail
 
 
-def test_the_role_is_told_the_bound_and_to_restate_before_the_marker():
-
-    from beeverforge.product import acts
-
-    ticket = acts.procedure("ticket")
-
-    assert "IF THEY ASKED YOU TO OPEN A CARD" in ticket
-    assert "at most 80 characters" in ticket
-    assert str(TITLE_LIMIT) == "80", "the prompt's number and the bound must move together"
-
-
 # ── the module: the loop wired to the role and to the reviewer axis ────────────────────────────
-
-def test_the_module_drafts_in_a_room_with_nothing_to_open_and_judges_on_the_reviewer_axis(
-        tmp_path, monkeypatch):
-    """The first live card drafted in the role's workspace and spent 27 turns exploring the code
-    before writing what the prompt already held. The draft now stands in an empty room, on the
-    product role's engine; the judge on the reviewer's."""
-    from beeverforge.product.config import ProductLink
-    from beeverforge.product.loader import ProductContext
-    from beeverforge.product.module import ProductModule
-    from tests.test_card_maintenance import COMMIT, DOCS, REQUIREMENTS_DIR, _corpus
-    from tests.test_card_maintenance import _project as _module_project
-
-    class _Engine:
-        name = "engine"
-
-        def __init__(self):
-            self.rooms = []
-
-        def ask(self, *, sandbox, workspace, prompt, phase):
-            from pathlib import Path
-
-            self.rooms.append((phase, sorted(p.name for p in Path(workspace.path).iterdir())))
-            return SimpleNamespace(ok=True, raw_output=json.dumps(GOOD), result=json.dumps(GOOD),
-                                   text=json.dumps(GOOD), cost_usd=None, num_turns=1)
-
-    monkeypatch.setattr("beeverforge.adapters.agent.base.final_text",
-                        lambda res: getattr(res, "text", ""))
-    engine = _Engine()
-    ctx = ProductContext(link=ProductLink(active=True, docs_repo=DOCS, kind="ok", reason="fine"),
-                         corpus=_corpus(), docs_path=str(tmp_path), docs_commit=COMMIT,
-                         requirements_dir=REQUIREMENTS_DIR)
-    monkeypatch.setattr(cards, "build_judge", lambda project: pytest.fail("a live judge"))
-    judged = []
-    module = ProductModule(_module_project(), context=ctx, agent=engine,
-                           card_judge=cards.in_a_room(_module_project(), engine,
-                                                      cards.JUDGE_PHASE))
-    engine_ask = engine.ask
-    engine.ask = lambda **kw: judged.append(kw["phase"]) or engine_ask(**kw)
-
-    out = module.compose_card(request=GESTURE, conversation=CONVERSATION, reply="Abro.",
-                              language=PT)
-
-    assert out.ok and out.draft.title == GOOD["title"]
-    assert engine.rooms == [(cards.DRAFT_PHASE, []), (cards.JUDGE_PHASE, [])], (
-        "the draft and the judge each stand in an empty room — and a module handed a harness "
-        "judges only with what it was handed, never with a live one")
 
 
 def test_every_verdict_is_a_row_kept_whatever_the_log_level(monkeypatch):
@@ -620,8 +256,8 @@ def test_every_verdict_is_a_row_kept_whatever_the_log_level(monkeypatch):
     monkeypatch.setattr("beeverforge.observability.registry.deployment_metrics_sink",
                         lambda: SimpleNamespace(record=lambda rec: rows.append(rec) or True))
 
-    _compose(_Script({**GOOD, "description": GESTURE}, GOOD),
-             lambda p: _judge_says(5, title=4))
+    _vet({**ISSUE, "acceptance_criteria": []}, lambda p: _judge_says(5, title=4),
+         lambda p: {"acceptance_criteria": ["O CSV tem uma linha por lançamento do mês"]})
 
     verdicts = [r for r in rows if r.kind == "card_verdict"]
     assert [v.extra["verdict"] for v in verdicts] == ["floor", "pass"]
@@ -629,190 +265,31 @@ def test_every_verdict_is_a_row_kept_whatever_the_log_level(monkeypatch):
     assert verdicts[1].extra["rubric"].startswith("product-card-quality@")
 
 
-def test_the_judge_never_asks_for_a_name_and_the_role_never_asks_for_the_yes_itself():
+def test_the_judge_never_asks_for_a_name():
     """The first live block asked the person what they call the screen — a name nobody needs to
     build the fix — after the role had already asked "Confirma?" in its own words."""
 
     prompt = cards.judge_prompt(load_rubric(), conversation=CONVERSATION, request=GESTURE,
                                 card="# t")
     assert "Never for a name, a label or wording" in prompt
-    # the card's instruction carries the phrase every staging marker shares (#430); that it does,
-    # for every such marker, is `test_the_frame_and_the_prose_agree_on_the_next_step.py`'s
-    from beeverforge.product.role import STAGED_AFTER_YOUR_REPLY
-
-    assert "do NOT ask them to confirm" in STAGED_AFTER_YOUR_REPLY
-    from beeverforge.product import acts
-
-    assert STAGED_AFTER_YOUR_REPLY in acts.procedure("ticket")
 
 
-# ── the answer to a held question goes straight to one redraft ─────────────────────────────────
-
-def _blocked_then(*verdicts):
-    """A judge that blocks twice (with a question), then says each of `verdicts` in turn."""
-    said = iter([_judge_says(2, ask="Em qual altura de tela isso acontece?",
-                             findings=["say at which height the page breaks"])] * 2
-                + list(verdicts))
-    return lambda p: next(said)
-
-
-def test_the_answer_to_the_judges_question_goes_straight_to_one_redraft(_earlier_turns):
-    """The first live card: the judge blocked twice and asked; the answer was read as a whole new
-    turn — the role's full answer, a new gesture, the loop from the first draft: nine calls. Now
-    the answer is taken to ONE redraft, and the role's answer is not asked at all."""
-    world = _World(GOOD, GOOD, GOOD, judge=_blocked_then(_judge_says(5)))
-
-    asked = str(chat_turn(_project(), text=GESTURE, user=ADMIN, thread=KEY, module=world))
-    assert "Em qual altura de tela" in asked and pc.find_waiting(KEY, KEY, project=_project())[1] is None
-    assert world.answered == 1
-
-    shown = str(chat_turn(_project(), text="acontece com 646 px de altura", user=ADMIN,
-                          thread=KEY, module=world))
-
-    assert world.answered == 1, "the answer must not start a new turn of the role"
-    [_, resumed] = world.composed
-    assert resumed["answered"].answer == "acontece com 646 px de altura"
-    assert resumed["request"] == GESTURE, "the card still comes from the request that asked for it"
-    assert len(world.script.prompts) == 3, "one redraft, not the loop from the start"
-    assert "acontece com 646 px de altura" in world.script.prompts[-1]
-    assert GOOD["title"] in world.script.prompts[-1], "the redraft keeps the previous draft"
-    staged = pc.find_waiting(KEY, KEY, project=_project())[1]
-    assert staged["kind"] == "ticket" and staged["card"] in shown
-
-
-def test_an_answer_the_judge_still_blocks_shows_the_card_with_what_it_still_says(_earlier_turns):
-    """Asked once, answered once: the card is shown for the yes with the review's remaining
-    findings, rather than asking again — the yes is still the only write."""
-    world = _World(GOOD, GOOD, GOOD,
-                   judge=_blocked_then(_judge_says(2, findings=["name the screen size"])))
-    chat_turn(_project(), text=GESTURE, user=ADMIN, thread=KEY, module=world)
-
-    shown = str(chat_turn(_project(), text="em telas baixas", user=ADMIN, thread=KEY,
-                          module=world))
-
-    assert len(world.script.prompts) == 3, "asked once, answered once: ONE redraft, no second"
-    staged = pc.find_waiting(KEY, KEY, project=_project())[1]
-    assert staged["kind"] == "ticket" and staged["judged"]["disputed"] == ["name the screen size"]
-    # THE PERSON'S WORDS, NOT THE REDRAFT'S (#677): a judge that gave none is told in the
-    # language's own sentence; the findings stay on the record above
-    assert ("A revisão automática ainda aponta: " + cards.review_said([], None, "pt-BR")[0]
-            in shown) and "name the screen size" not in shown, shown
-    chat_turn(_project(), text="sim", user=ADMIN, thread=KEY, module=world)
-    assert [f["card"] for f in world.filed] == [staged["card"]]
-
-
-def test_declining_the_question_drops_it_and_the_message_is_a_conversation(_earlier_turns):
-    world = _World(GOOD, GOOD, judge=_blocked_then())
-    chat_turn(_project(), text=GESTURE, user=ADMIN, thread=KEY, module=world)
-
-    chat_turn(_project(), text="não", user=ADMIN, thread=KEY, module=world)
-
-    # answered once more since 2026-12-13: the card it announced again was not drafted, and the
-    # role is told so
-    assert world.answered == 3, "declined: a turn like any other"
-    assert len(cards._OPEN) == 0
-
-
-def test_a_question_is_held_for_the_person_it_was_asked_of_only(_earlier_turns):
-    from tests.test_confirmation_by_click import _project as _p
-
-    world = _World(GOOD, GOOD, judge=_blocked_then())
-    chat_turn(_p(), text=GESTURE, user=ADMIN, thread=KEY, module=world)
-
-    assert cards.held_question("somebody-else") is None
-    assert len(cards._OPEN) == 1
-
-
-def test_a_question_older_than_a_proposal_is_not_an_answer(monkeypatch):
-    from beeverforge.product.staging import PROPOSAL_TTL_SECONDS
-
-    assert cards.QUESTION_TTL_SECONDS == PROPOSAL_TTL_SECONDS, "one clock for both"
-    composed = cards.Composed(draft=CardDraft.from_answer(GOOD), ask="?")
-    cards.hold_question("k", composed, GESTURE)
-    cards._OPEN["k"] = cards.OpenQuestion(**{**cards._OPEN["k"].__dict__,
-                                            "at": cards._OPEN["k"].at - PROPOSAL_TTL_SECONDS - 1})
-
-    assert cards.held_question("k") is None
-
-
-def test_the_judge_and_the_draft_are_told_to_be_brief():
+def test_the_judge_is_told_to_be_brief():
     """The first live judgements wrote six to nine thousand tokens each — over a minute of output
     per verdict for a JSON of five numbers."""
     prompt = cards.judge_prompt(load_rubric(), conversation=CONVERSATION, request=GESTURE,
                                 card="# t")
     assert "BE BRIEF" in prompt and "at most three `findings`" in prompt
-    drafting = cards.draft_prompt(conversation=CONVERSATION, request=GESTURE, reply="", intake="",
-                                  title="", template=load_template(language=PT), feedback=[])
-    assert "Answer at once" in drafting and "nothing to look up" in drafting
 
 
 # ── the defect path runs the same loop (#392) ──────────────────────────────────────────────────
-
-class _Reporter(_World):
-    """The same world, whose answer reads the message as a broken promise."""
-
-    def __init__(self, *drafts, judge=None, violates=None):
-        super().__init__(*drafts, judge=judge)
-        self.violates = violates
-        self.defects: list[dict] = []
-
-    def answer(self, question, *, context="", conversation="", **_):
-        self.answered = getattr(self, "answered", 0) + 1
-        return SimpleNamespace(ok=True, is_ticket=False, ticket_title="", is_defect=True,
-                               is_request=False, decisions=[], gesture="",
-                               text="Isso quebra o que já prometemos.", violates=self.violates)
-
-    def file_defect(self, *, restated, reported_by, violates, severity="", source="",
-                    card="", title="", **_):
-        self.defects.append({"restated": restated, "card": card, "title": title,
-                             "violates": violates})
-        return SimpleNamespace(ok=True, ref="#78", url="https://forge/x/78", detail="",
-                               existed=False)
-
-
-REPORT = ("Percebi que a caixa de texto assim como o botao nao estao responsivos se minimizo a "
-          "tela verticalmente. veja o screenshot")
-
-
-def test_a_defect_is_drafted_judged_and_shown_whole_and_the_yes_writes_that_card(_earlier_turns):
-    """Measured live after #383 shipped: the role read a report as a broken promise, and the
-    defect path staged the person's message as its restatement — the card read "percebi que a
-    caixa de texto… veja o screenshot", titled "…nao estao responsivos se minimiz"."""
-    world = _Reporter(GOOD, violates=7)
-
-    asked = str(chat_turn(_project(), text=REPORT, user=ADMIN, thread=KEY, module=world))
-
-    [kw] = world.composed
-    assert kw["kind"] == "defect" and kw["request"] == REPORT
-    assert "reported something the product does wrong" in world.script.prompts[0]
-    staged = pc.find_waiting(KEY, KEY, project=_project())[1]
-    assert staged["kind"] == "defect" and staged["title"] == GOOD["title"]
-    assert staged["card"] in asked and "## O que está acontecendo" in staged["card"]
-    assert REPORT not in staged["restated"], "the report is the source, never the restatement"
-    assert "requisito 7" in asked
-
-    chat_turn(_project(), text="sim", user=ADMIN, thread=KEY, module=world)
-
-    [filed] = world.defects
-    assert filed["card"] == staged["card"] and filed["title"] == GOOD["title"]
-    assert filed["violates"] == 7
-
-
-def test_a_defects_question_is_held_and_its_answer_stages_a_defect(_earlier_turns):
-    world = _Reporter(GOOD, GOOD, GOOD, judge=_blocked_then(_judge_says(5)), violates=7)
-    chat_turn(_project(), text=REPORT, user=ADMIN, thread=KEY, module=world)
-
-    chat_turn(_project(), text="com 646 px de altura", user=ADMIN, thread=KEY, module=world)
-
-    assert world.answered == 1
-    staged = pc.find_waiting(KEY, KEY, project=_project())[1]
-    assert staged["kind"] == "defect" and staged["violates"] == 7
 
 
 def test_the_defect_body_is_the_card_under_the_codes_own_lines_and_promise():
     from beeverforge.product.authoring import defect_body
 
-    card = render(CardDraft.from_answer(GOOD), load_template(kind="defect", language=PT))
+    card = _laid_out(CardDraft.from_answer(GOOD)).replace("## O que foi pedido",
+                                                          "## O que está acontecendo")
     body = defect_body(language=PT, restated="x", reported_by="<@U1>", severity="", source="#produto",
                        requirement=None, requirement_path="", docs_repo="a/docs", card=card)
 
@@ -822,12 +299,6 @@ def test_the_defect_body_is_the_card_under_the_codes_own_lines_and_promise():
     # requisito escrito" for a defect that cites none after it — the card sits above it either way
     closing = next(h for h in ("## A promessa violada", "## Sem requisito escrito") if h in body)
     assert body.index("## Objetivo") < body.index(closing)
-
-
-def test_the_shipped_defect_template_is_one_the_loader_accepts_and_a_ticket_one_is_not():
-    assert template_problem(load_template(kind="defect"), "defect") == ""
-    assert "What is happening" in template_problem(load_template(language=PT), "defect")
-    assert "What is happening" in template_problem(load_template(), "defect")
 
 
 def test_an_over_long_defect_title_is_refused_by_the_pen(tmp_path):
@@ -976,13 +447,13 @@ def test_every_card_the_product_role_creates_goes_through_the_loop():
     """ONE DOOR FOR EVERY CARD (#392). The requested card went through the loop and the defect and
     the requirement's cards did not — three pens, one checked. So every `create_ticket` the product
     module issues must sit in one of the three writers, and each writer must be reached through
-    the check: the gestures compose before staging, and `_file_one` vets before it files. A fourth
+    the check: `_file_one` vets before it files. A fourth
     pen fails here until it is put behind the same door."""
     import ast
     import inspect
     from pathlib import Path
 
-    from beeverforge.product import engine, module
+    from beeverforge.product import module
 
     writers = {"file_ticket", "file_defect", "_file_one"}
     found = set()
@@ -1001,29 +472,9 @@ def test_every_card_the_product_role_creates_goes_through_the_loop():
     assert not outside, f"a card is created outside the three checked writers: {sorted(outside)}"
     assert {name for _, name in found} == writers, "the scope moved: re-read which pens exist"
 
-    gestures = inspect.getsource(engine.gestures)
-    assert gestures.count("compose(") >= 2, "a gesture stages a card the loop never saw"
     filed = inspect.getsource(module.ProductModule._file_one)
     assert "vet(draft)" in filed, "the requirement's cards are filed unchecked"
     assert "vet=vet" in inspect.getsource(module.ProductModule.file_issues)
-
-
-def test_the_judge_sees_what_the_author_saw_the_reply_and_the_persons_answer():
-    """Measured live: the draft was written from the role's reply (it had read the code and the
-    board) and from the person's answer to the held question; the judge saw neither, and called
-    the CSS analysis and the person's own "claramente isso é um bug" invented."""
-    judged = []
-    held = CardDraft.from_answer(GOOD)
-    compose(draft=_Script(GOOD), judge=lambda p: judged.append(p) or _judge_says(5),
-            rubric=load_rubric(), template=load_template(language=PT), conversation=CONVERSATION,
-            request=GESTURE, reply="Abri o CSS: `.home-workspace` trava a altura.",
-            answered=cards.Answered(question="O que é pronto?", answer="claramente isso é um bug",
-                                    draft=held))
-    [prompt] = judged
-
-    assert "`.home-workspace` trava a altura" in prompt
-    assert "claramente isso é um bug" in prompt
-    assert "nothing in it is the person's words" in prompt
 
 
 def test_an_unread_judge_files_no_card_of_a_requirement():
@@ -1093,43 +544,6 @@ def test_a_str_room_reaches_the_box_as_a_path_so_the_judge_can_stage_its_prompt(
     from pathlib import Path
 
     assert seen and isinstance(seen[0], Path)
-
-
-def test_the_card_loop_says_each_draft_and_each_review_while_the_person_waits():
-    """#395 measured ~174 s of draft, judge, redraft, judge after the answer, with nothing said.
-    The loop names each step on the surface that can show it."""
-    from beeverforge.product import progress
-
-    said = []
-    with progress.reporting(lambda stage, counts: said.append((stage, dict(counts)))):
-        _compose(_Script({**GOOD, "description": GESTURE}, GOOD), lambda p: _judge_says(5))
-
-    assert said == [("card_draft", {"step": 1, "of": 2}), ("card_draft", {"step": 2, "of": 2}),
-                    ("card_review", {"step": 2, "of": 2})]
-
-
-def test_a_card_drafted_from_a_conversation_is_not_marked_down_for_naming_no_check():
-    """A conversation's ticket or defect names a check only where the person asked for one (the
-    start check decides the others), so `names_its_check` would hold every defect at 3 or below; the
-    card of a requirement is judged on it as before."""
-    rubric = load_rubric()
-    conversation_card = cards.judge_prompt(rubric, conversation=CONVERSATION, request=GESTURE,
-                                           card="# t\n\nb", names_a_check=False)
-    requirement_card = cards.judge_prompt(rubric, conversation=CONVERSATION, request=GESTURE,
-                                          card="# t\n\nb")
-
-    assert "names_its_check" in conversation_card, "the criterion is still scored"
-    assert "only where the person asked for one" in conversation_card
-    assert "only where the person asked for one" not in requirement_card
-
-
-def test_the_card_a_conversation_opens_is_judged_without_the_check_it_cannot_name():
-    judged = []
-
-    _compose(_Script(GOOD), lambda p: judged.append(p) or _judge_says(5))
-
-    [prompt] = judged
-    assert "only where the person asked for one" in prompt
 
 
 def test_the_card_of_a_requirements_breakdown_is_judged_on_naming_its_check():

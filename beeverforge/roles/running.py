@@ -343,6 +343,9 @@ def lay_the_ground(module, project, conversation: str, *, keep: Iterable[str] = 
     # VIEW BEFORE IT IS COPIED (ADR-0052 D20): the classic turn asked for it and the session did not
     left_out = list(getattr(module.sight(), "withheld", None) or [])
     path = places.ground(module.context().docs_path, project, conversation)
+    if Path(view.path).resolve() in path.resolve().parents:
+        raise RuntimeError(f"{path} is inside {view.path}: a copy of a folder into itself has no "
+                           f"end, so nothing was laid")
     path.parent.mkdir(parents=True, exist_ok=True)
     mark = uuid.uuid4().hex[:8]
     coming = path.with_name(f"{path.name}.{mark}.next")

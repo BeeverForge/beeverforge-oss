@@ -384,7 +384,6 @@ async def test_the_activity_is_registered_and_reaches_the_event(registry, monkey
     # met #401 — none is up here
     assert heard == [(ROOM, {"card": "500", "pr_url": PR, "review": "flagged",
                              "preview_url": ""})]
-    assert events.PRODUCERS[events.READY_FOR_YOU].endswith("::tell_the_requester")
 
 
 _TOLD: list[ReadyForYouInput] = []

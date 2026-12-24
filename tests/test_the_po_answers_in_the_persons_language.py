@@ -232,56 +232,6 @@ def test_what_is_recorded_stays_in_the_projects_language():
 
 # ── the model, and what is recorded ─────────────────────────────────────────────────────────────
 
-def _the_prompt(tmp_path, into="ctx", **role) -> str:
-    from beeverforge.product.role import ProductRole
-    from tests import index_bed as bed
-    from tests.the_product_role_as_recorded import QUESTION, _Recorded
-
-    harness = _Recorded()
-    ProductRole(harness, corpus=bed.corpus(bed.context(tmp_path, into=into)), agent_name="Nina",
-                cards=bed.cards(), mounted={"docs": "docs"}, project_name="tidewater",
-                **role).answer(sandbox=None, workspace=None, question=QUESTION)
-    return harness.prompts[-1]
-
-
-def test_the_model_answers_in_the_language_of_the_message_and_is_told_what_is_recorded(tmp_path):
-    prompt = _the_prompt(tmp_path, language="en", spoken="pt-BR")
-    assert "Write in BRAZILIAN Portuguese" in prompt
-    assert "Write in English." not in prompt
-    assert "# The language of the record" in prompt
-    assert "This project records in en" in prompt
-
-
-def test_it_is_not_told_about_two_languages_when_there_is_one(tmp_path):
-    for n, role in enumerate(({"language": "en"}, {"language": "en", "spoken": "en"})):
-        prompt = _the_prompt(tmp_path, into=f"ctx{n}", **role)
-        assert "# The language of the record" not in prompt
-        assert "Write in English." in prompt
-
-
-def test_european_portuguese_gets_the_european_rule_for_the_model(tmp_path):
-    prompt = _the_prompt(tmp_path, language="en", spoken="pt-PT")
-    assert "EUROPEAN Portuguese" in prompt and "BRAZILIAN Portuguese" not in prompt
-
-
-def test_a_card_is_composed_in_the_projects_language_not_the_persons(monkeypatch, tmp_path):
-    from beeverforge.product import cards
-    from beeverforge.product.module import ProductModule
-
-    seen = {}
-    monkeypatch.setattr(cards, "as_json", lambda x: x)
-    monkeypatch.setattr(cards, "in_a_room", lambda *a: None)
-    monkeypatch.setattr(cards, "load_rubric", lambda p: None)
-    monkeypatch.setattr(cards, "load_template",
-                        lambda path, kind, language: seen.setdefault("template", language))
-    monkeypatch.setattr(cards, "compose", lambda **kw: seen.setdefault("language", kw["language"]))
-    module = SimpleNamespace(
-        project=_project("en").model_copy(update={"language": "pt-BR", "recorded_language": "en"}),
-        context=lambda: SimpleNamespace(available=True, docs_path=str(tmp_path)),
-        _agent=object(), _card_judge=lambda harness: None)
-    ProductModule.compose_card(module, request="r", conversation="c", reply="")
-    assert seen == {"template": "en", "language": "en"}
-
 
 def test_a_requirement_a_portuguese_sim_confirms_is_recorded_in_the_projects_language(
         monkeypatch):

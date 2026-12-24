@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -45,15 +44,8 @@ PLANS_FILE = "plans.json"
 #: How long a write waits for another process's write of the same file — milliseconds of work,
 #: so ten seconds means something is stuck (`case._STORE_WAIT_SECONDS`).
 _STORE_WAIT_SECONDS = 10.0
-#: The bounds of one plan: a title is a requirement's name, and a plan is an increment's.
-_TITLE_MAX = 200
-_ITEMS_MAX = 30
 #: How many plans one project keeps — the oldest updated goes first.
 _PLANS_MAX = 200
-#: How many items the prompt block lists in full before it names the rest by count (ADR-0056).
-_BLOCK_ITEMS = 20
-#: A leading "1.", "2)", "-" or "*" the role numbered its items with.
-_NUMBERING = re.compile(r"^\s*(?:\d{1,3}\s*[.)\-:]\s*|[-*•]\s*)")
 
 
 class PlanItem(BaseModel):
@@ -142,59 +134,8 @@ def _change(project, change: Callable[[list[Plan]], bool]) -> None:
         log.info("could not save the plans of %s (%s)", _name(project), exc)
 
 
-def clean_title(title: str) -> str:
-    """An item's title as the plan keeps it: its numbering cut, its spacing folded, bounded."""
-    return " ".join(_NUMBERING.sub("", str(title or "")).split())[:_TITLE_MAX]
-
-
-def _same(title: str) -> str:
-    return " ".join(str(title or "").casefold().split())
-
-
 def _find(plans: list[Plan], conversation: str) -> Plan | None:
     return next((p for p in plans if p.conversation == conversation), None)
-
-
-def _restated(was: PlanItem | None, position: int, title: str, fresh: list[int]) -> PlanItem:
-    """Item `position` of a plan laid out again: what it `was` — its id, state and requirement —
-    when the old plan had its title, else a new item with the next id `fresh` holds."""
-    if was is None:
-        fresh[0] += 1
-        return PlanItem(id=fresh[0] - 1, position=position, title=title)
-    return PlanItem(id=was.id, position=position, title=title, state=was.state,
-                    requirement=was.requirement)
-
-
-def record(project, conversation: str, titles: list[str], *, by: str = "",
-           now: float | None = None) -> None:
-    """The plan the role laid out in `conversation`, recorded — or the one it replaces, changed.
-
-    A RESTATED PLAN KEEPS WHAT HAPPENED. Every new item whose title matches an old one, case and
-    spacing aside, keeps its id, its state and its requirement; a new title gets a new id. A plan
-    identical to the recorded one changes nothing, so a role that restates its plan never resets
-    it."""
-    now = time.time() if now is None else now
-    cleaned = [t for t in (clean_title(t) for t in titles or []) if t][:_ITEMS_MAX]
-    if not cleaned or not conversation:
-        return
-
-    def lay_out(plans: list[Plan]) -> bool:
-        old = _find(plans, conversation)
-        kept = {_same(i.title): i for i in (old.items if old else [])}
-        fresh = [old.next_id if old else 1]
-        items = [_restated(kept.pop(_same(title), None), n, title, fresh)
-                 for n, title in enumerate(cleaned, start=1)]
-        if old is not None and old.items == items:
-            return False
-        if old is not None:
-            plans.remove(old)
-        plans.append(Plan(conversation=conversation,
-                          laid_out_by=old.laid_out_by if old else str(by or ""),
-                          laid_out_ts=old.laid_out_ts if old else now,
-                          updated_ts=now, next_id=fresh[0], items=items))
-        return True
-
-    _change(project, lay_out)
 
 
 def current(project, conversation: str) -> Plan | None:
@@ -323,65 +264,8 @@ def remaining(plan: Plan | None) -> int:
     return sum(1 for i in (plan.items if plan else []) if i.state == TO_WRITE)
 
 
-def to_write_at(plan: Plan | None, position: int | None) -> PlanItem | None:
-    """Item `position` of `plan` while it is still to write — None for any other."""
-    return next((i for i in (plan.items if plan else [])
-                 if i.position == position and i.state == TO_WRITE), None)
-
-
-def _state_said(item: PlanItem) -> str:
-    if item.state == TO_WRITE:
-        return "to write"
-    written = f"written as REQ-{item.requirement:04d}" if item.requirement else "written"
-    return {WRITTEN: written, AGREED: f"{written}, agreed",
-            BROKEN_DOWN: f"{written}, agreed and broken down"}.get(item.state, item.state)
-
-
-def block(plan: Plan | None) -> str:
-    """The prompt block: the plan the role laid out in this conversation, its items' states, what
-    "the next requirement" means, and how many items are still to write — "" for no plan."""
-    if plan is None or not plan.items:
-        return ""
-    total, left = len(plan.items), remaining(plan)
-    lines = ["## The plan you laid out in this conversation (recorded)",
-             "The requirements you said you would write here, in order, with what became of each:"]
-    lines += [f"{i.position}. {i.title} — {_state_said(i)}" for i in plan.items[:_BLOCK_ITEMS]]
-    if total > _BLOCK_ITEMS:
-        lines.append(f"(items {_BLOCK_ITEMS + 1} to {total} are not listed here)")
-    following = next_unwritten(plan)
-    if following is None:
-        lines += ["", f"Every item of this plan is written ({total} of {total}): the plan is "
-                      "fully written."]
-        return "\n".join(lines)
-    lines += ["",
-              f"{left} of {total} items still to write.",
-              f"\"The next requirement\" means item {following.position}: {following.title} — "
-              "the next item of this plan still to write, NOT the next requirement already on "
-              "record. When asked for it, draft it: end your reply with [[PEDIDO]] and "
-              f"[[ITEM_DO_PLANO: {following.position}]].",
-              "The plan is NOT complete: never say the plan is complete, finished or done while "
-              "any item is still to write."]
-    return "\n".join(lines)
-
-
 __all__ = [
-    "AGREED",
-    "BROKEN_DOWN",
-    "PLANS_FILE",
-    "STATES",
-    "TO_WRITE",
-    "WRITTEN",
-    "Plan",
-    "PlanItem",
-    "advance_requirement",
-    "block",
-    "clean_title",
-    "current",
-    "forget_conversation",
-    "forget_project",
-    "mark_written",
-    "next_unwritten",
-    "record",
-    "remaining",
-    "to_write_at",
+    "AGREED", "BROKEN_DOWN", "PLANS_FILE", "STATES", "TO_WRITE", "WRITTEN", "Plan", "PlanItem",
+    "advance_requirement", "current", "forget_conversation", "forget_project", "mark_written",
+    "next_unwritten", "remaining",
 ]

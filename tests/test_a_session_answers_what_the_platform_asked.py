@@ -180,3 +180,31 @@ def test_a_question_that_could_not_be_kept_is_said(session, monkeypatch):
 def test_with_nothing_open_the_session_is_told_so(session):
     assert open_questions.told(open_questions.open_now(session.desk())) == (
         "No open question for them.")
+
+
+def test_a_card_checked_by_hand_starts_on_the_word_of_who_asked_for_it(session):
+    """The check a person makes themselves is asked once, by the card's own record, and a typed
+    answer reaches it: a no leaves the card held."""
+    from beeverforge.product import readiness
+
+    text, refused = session.call(session.desk(turn="card"), "write_cards", fault=True, cards=[
+        {**CARD, "criteria": [{"must": "the pack reads well in print", "proof": "manual"}]}],
+        requirement_number=AGREED)
+    assert not refused, text
+    [ref] = [str(t.number) for t in _board(session) if t.title == CARD["title"]]
+
+    def held() -> bool:
+        return bool(readiness.awaits_acceptance(
+            session.desk().module(fresh=True)._tracker().get_ticket(ref)))
+
+    def question() -> open_questions.Open:
+        found = open_questions.open_now(session.desk(), later=True)
+        return next(x for x in found.items if x.kind == "by_hand" and x.about[0] == ref)
+
+    assert held()
+    _later(session)
+    _answer(session, question(), "no")
+    assert held()
+    session.wrote("yes, I check it myself")
+    _answer(session, question(), "yes", turn="says yes")
+    assert not held()

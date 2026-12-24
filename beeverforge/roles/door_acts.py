@@ -80,10 +80,24 @@ def _may_agree(project, entry, user, *, via, module) -> str:
 
 # ── a proposal: its terms, its cards, the queue ─────────────────────────────────────────────────
 
+def _only_asks(project, entry, user, *, via) -> bool:
+    """Whether this is the request of one who may not agree, given in their own name, with nothing
+    to build in it: it is recorded as proposed and waits for one who may (record 0061)."""
+    from beeverforge.product.module import may_act
+    from beeverforge.product.speaker import is_guest
+
+    return (bool(user) and not is_guest(user) and not may_act(project, user, via=via)
+            and str(entry.get("by") or "") == user and not entry.get("cards")
+            and not entry.get("queue"))
+
 def _proposal_refused(project, entry, user, *, via, module) -> str:
     """May they agree at all, and is the agreement THEIRS (`module._not_the_requester`): asked of
-    the proposal before it is written, where the module asks it of the requirement after."""
+    the proposal before it is written, where the module asks it of the requirement after. One who
+    may not agree may still have their own request recorded (`_only_asks`): it builds nothing."""
     from beeverforge.product.module import _not_the_requester
+
+    if _only_asks(project, entry, user, via=via):
+        return ""
 
     asked = entry.get("by")
     if entry.get("revises"):
@@ -111,11 +125,13 @@ def _do_the_proposal(project, entry, *, module, user, lang) -> tuple[str, list[d
         on = _req(written)
         said = say("agreed", lang, n=written, title=title)
         return said, [_row("accept", on, said, unchanged=True)]
+    asks = _only_asks(project, entry, user, via=getattr(module, "_via", "api"))
     if not written:
         made = module.propose(_drafted(entry), actor=user, asked_by=str(entry.get("by") or user),
                               date=datetime.now(UTC).strftime("%Y-%m-%d"),
                               source="a conversation with the product owner", compare=False,
-                              agreed=True,
+                              agreed=not asks,
+                              **confirm._on_own_behalf(module.propose, asks),
                               **confirm.as_read(module.propose, entry),
                               **confirm._checked(module.propose, entry))
         if not made.ok:
@@ -124,6 +140,12 @@ def _do_the_proposal(project, entry, *, module, user, lang) -> tuple[str, list[d
         written = int(made.number)
         shelf.settle(number, requirement=written, as_written=made.text)
         rows.append(_row("draft", _req(written), _req(written)))
+        if asks:
+            from beeverforge.product.module import approvers_of
+
+            _the_intake_is_filed(project, entry, said=f"{_req(written)} written, not agreed")
+            return say("requested", lang, n=written, title=title,
+                       who=", ".join(approvers_of(project)) or "-"), rows
     else:
         # A SECOND YES AFTER A WRITE THAT DID NOT LAND ITS AGREEMENT: the requirement is there, and
         # agreeing to it is the one verb that reads it

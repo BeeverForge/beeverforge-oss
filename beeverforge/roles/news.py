@@ -52,11 +52,6 @@ WAIT_S = 30
 _LOOK_S = 0.5
 
 
-def gives_news(project) -> bool:
-    """Whether the product role of this project tells what was delivered itself: it is a session."""
-    return session.chosen(project)
-
-
 def reading_tools() -> tuple[Tool, ...]:
     """What the session is handed for a turn nobody spoke in: the tools that only read."""
     from beeverforge.roles.tools import grouped
@@ -202,36 +197,30 @@ def _written(project, *, conversation: str, event_id: str, facts: Facts) -> str 
         with one_turn_at_a_time(home, wait=WAIT_S), stop.holding(halt), _gives_way(home, halt):
             sandbox, ground, desk.ground = lay_the_ground(module, project, conversation)
 
-            # WHAT IT REMEMBERS, as the person's own turns are given it (`recollection`): the news
-            # speaks in the same conversation, so it is checked by the same rule before it is sent
+            # WHAT IT REMEMBERS, as the person's own turns are given it (`recollection`)
             memory = recollection.of_the_turn(project, thread=conversation, user="",
                                               message=facts.asked, module=module)
             plan = session._Plan(memory)
 
             def words(opens: bool, kept: Kept) -> str:
                 composed = datetime.now(UTC).isoformat()
-                if plan.note and not opens:
-                    return plan.note
                 said = _words(project, module, conversation, event_id, facts, opens, kept, home,
                               plan, again)
                 _append(home / "composed.jsonl", {"turn": event_id, "at": composed})
-                return (said + "\n\n" + plan.note) if plan.note else said
+                return said
 
             role = Role(phase=PHASE, instructions=session.page_of(project), seconds=SECONDS,
                         tools=(*reading_tools(), *([silence(silent)] * (
                             facts.kind == "event"))))
             watched = session._Watched(agent, desk)
 
-            def ask_once(note: str, bare: bool) -> str:
-                plan.note = note
-                if bare:
-                    plan.memory = plan.memory.without_confidence()
+            def ask_once() -> str:
                 said = ask(watched, role, desk, sandbox=sandbox, ground=ground, words=words)
                 if said and plan.told is not None:
                     plan.told.keep(home)
                 return said
 
-            text = ask_once("", False)
+            text = ask_once()
         return None if not getattr(watched.ran, "ok", False) else "" if silent else text.strip()
     except TimeoutError:
         log.warning("BEEVERFORGE_NEWS_SESSION_BUSY project=%s conversation=%s: a turn held the "

@@ -109,10 +109,15 @@ class Role:
     def close_decisions_answered(self, *, channel=""):
         return 0
 
-    def answer(self, question, *, context="", conversation="", pending=""):
-        Role.handed.append(context)
-        said = f"resposta a: {question}" + (f" || {context}" if context else "")
-        return SimpleNamespace(ok=True, text=said, is_request=False)
+
+def _the_role_answers(ex, **_kw) -> str:
+    """The role's session, stood in for: it says back what was asked and what it was told the
+    person is looking at."""
+    from beeverforge.roles import session
+
+    context = session._looking_at(ex)
+    Role.handed.append(context)
+    return f"resposta a: {ex.text}" + (f" || {context}" if context else "")
 
 
 class Tracker:
@@ -164,7 +169,7 @@ class Conversations:
 
     async def _turn(self, c, arg, arrival) -> None:
         from beeverforge.registry import ProjectRegistry
-        from beeverforge.runtime.temporal.activities import _conversation_fast, _conversation_turn
+        from beeverforge.runtime.temporal.activities import _conversation_turn
 
         async with c["lock"]:
             c["waiting"].remove(arrival.speaker)
@@ -175,8 +180,7 @@ class Conversations:
                              conversation=arg.conversation, speaker=arrival.speaker,
                              text=arrival.text, id=arrival.id, ids=[arrival.id], via=arrival.via,
                              language=arrival.language, context=dict(arrival.context))
-            run = _conversation_fast if arrival.fast else _conversation_turn
-            replies = await asyncio.to_thread(run, project, work)
+            replies = await asyncio.to_thread(_conversation_turn, project, work)
             c["running"] = False
             c["seq"] += 1
             c["outbox"].append({"seq": c["seq"], "covers": [arrival.id], "final": True,
@@ -215,6 +219,7 @@ def chat(monkeypatch, tmp_path):
     from beeverforge.product import door
     from beeverforge.product import module as product_module
     from beeverforge.registry import ProjectRegistry
+    from beeverforge.roles import session as role_session
 
     path = tmp_path / "registry.yaml"
     monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(path))
@@ -242,6 +247,7 @@ def chat(monkeypatch, tmp_path):
     monkeypatch.setattr(transcript, "recent_window", memory.recent_window)
     monkeypatch.setattr(transcript, "page", memory.page)
     monkeypatch.setattr(product_module, "ProductModule", Role)
+    monkeypatch.setattr(role_session, "answer", _the_role_answers)
     monkeypatch.setattr(trackers, "build_tracker", lambda *_a, **_k: Tracker())
     # the reader's clock, shortened: a test waits a fraction of a second, never a tick
     monkeypatch.setattr(product_chat, "BUSY_TICK", 0.02)

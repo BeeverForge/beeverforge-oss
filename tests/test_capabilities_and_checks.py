@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,9 +43,7 @@ from beeverforge.contracts import AgentRunResult
 from beeverforge.contracts.product import ProductConfig
 from beeverforge.contracts.project import Project, ProviderRef
 from beeverforge.knowledge import requests as asked
-from beeverforge.knowledge.okf import parse_concept
 from beeverforge.product.module import ProductModule
-from beeverforge.product.speaker import ENGINEER, Person
 from tests import the_git_bed
 from tests.the_git_bed import a_served_tree
 
@@ -58,7 +55,6 @@ THREE = {"quayside-orders": ("orders/placing.py", "def place(order: Order, quote
          "quayside-freight": ("freight/quote.py", "def quote(origin_port: str")}
 FLOW = "0001-an-order-is-invoiced-the-moment-it-is-placed"
 FLOW_FILE = "concepts/flow/an-order-is-invoiced-the-moment-it-is-placed.md"
-UNCOVERED = "orders/cancelling.py"
 
 
 #: The worker's repository bed (`tests/the_git_bed.py`), this module's fixture as well.
@@ -71,8 +67,6 @@ def _the_prompt_that_pastes(monkeypatch):
     `test_the_po_turn_is_lean_and_cached.py` holds, so the arm they were written against is the one
     `BEEVERFORGE_PRODUCT_LEAN=off` keeps."""
     monkeypatch.setenv("BEEVERFORGE_PRODUCT_LEAN", "off")
-
-
 
 
 # ── the bed ─────────────────────────────────────────────────────────────────────────────────────
@@ -169,97 +163,7 @@ class _Recording:
         return AgentRunResult(ok=True, summary=self.answer)
 
 
-_MOUNTED = re.compile(r"^  - `(src/[^`]+)/` — the repository `([^`]+)`", re.MULTILINE)
-_FLOWS = re.compile(r"`([^`]+)/index\.md` lists the flows that cross services")
-
-
-class _Walker(_Recording):
-    """A harness that does what the prompt says a question spanning services asks: it opens the
-    flows' door the prompt names, opens the flow's concept, and then the code of every part the
-    concept cites — each in the directory the prompt says that repository is mounted at, through
-    the sandbox. Nothing here knows where anything is except the prompt."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.flow_text = ""
-        self.opened: dict[str, tuple[str, str]] = {}
-
-    def ask(self, *, sandbox, workspace, prompt, phase="ask"):
-        mounted = {repo: where for where, repo in _MOUNTED.findall(prompt)}
-        door = _FLOWS.search(prompt)
-        cited = []
-        if door:
-            rc, listing = sandbox.run(workspace=workspace, timeout=30,
-                                      command=f"ls {door.group(1)}/concepts/flow")
-            name = next((n for n in listing.split() if n.endswith(".md")), "")
-            rc, self.flow_text = sandbox.run(workspace=workspace, timeout=30,
-                                             command=f"cat {door.group(1)}/concepts/flow/{name}")
-            cited.append(f"{door.group(1)}/concepts/flow/{name}")
-            concept = parse_concept(self.flow_text)
-            for source in (concept.sources if concept else []):
-                where = mounted.get(source.repo)
-                if where is None:
-                    continue
-                rc, text = sandbox.run(workspace=workspace, timeout=30,
-                                       command=f"cat {where}/{source.path}")
-                if rc == 0:
-                    self.opened[source.repo] = (f"{where}/{source.path}", text)
-        self.answer = ("Placing an order fixes the freight quote on it and announces it; billing "
-                       "invoices it with that freight.\n[[EVIDENCIA: " + "; ".join(
-                           [*cited, "REQ-0001", *(p for p, _ in self.opened.values())]) + "]]")
-        return super().ask(sandbox=sandbox, workspace=workspace, prompt=prompt, phase=phase)
-
-
 # ── 1. the question that spans three services ──────────────────────────────────────────────────
-
-def test_a_question_spanning_three_services_is_handed_the_flow_that_spans_them(bed):
-    """THE ACCEPTANCE: the role is told where the flows across services are, the flow of REQ-0001
-    is a concept whose sources cite the code of all three services, and the role — following the
-    prompt alone — opens that concept and the code of every part of it."""
-    walker = _Walker()
-    answer = bed.module(agent=walker).answer("is the freight on the invoice when an order is "
-                                             "placed?")
-
-    assert answer.ok, answer
-    prompt = walker.prompts[0]
-    assert "`docs/.okf/flows/index.md` lists the flows that cross services" in prompt
-    # the capability section names the flow, what carries it, and that nobody confirmed it
-    assert "**Observed, NOT confirmed by anybody**" in prompt
-    assert (f"- An order is invoiced the moment it is placed — its flow concept "
-            f"`docs/.okf/flows/{FLOW_FILE}` — REQ-0001; components billing, freight, orders; "
-            f"concepts `quayside-billing` — Invoicing a placed order, `quayside-freight` — The "
-            f"freight calculation, `quayside-orders` — Placing an order") in prompt
-    # the flow's own concept cites the code of all three services, each naming its repository
-    concept = parse_concept(walker.flow_text)
-    assert concept is not None and concept.type == "flow"
-    assert {s.repo: s.path for s in concept.sources} == {r: p for r, (p, _) in THREE.items()}
-    for step in ("billing → orders over http", "orders → billing over event",
-                 "orders → freight over grpc"):
-        assert step in walker.flow_text, step
-    # and the role opened the code of every one, in the directory it is mounted at
-    assert sorted(walker.opened) == sorted(THREE)
-    for repo, (path, text) in walker.opened.items():
-        rel, line = THREE[repo]
-        assert path == f"src/{repo}/{rel}" and line in text, (repo, path)
-        assert text == (FIXTURE / "sources" / repo / rel).read_text()
-
-
-def test_the_answer_that_cites_the_flow_and_the_three_services_is_bound_alta(bed):
-    """The citations reach the bound: the flow's concept is found (the flows are one of the bundles
-    a reading stands on), it is fresh against the code mounted for every repository it names, and
-    the three code files are the reading's code — so the answer is `alta`, and none of the code it
-    read is a gap."""
-    from beeverforge.product.reading import ALTA
-
-    walker = _Walker()
-    answer = bed.module(agent=walker).answer("is the freight on the invoice?")
-
-    reading = answer.reading
-    assert reading.confidence == ALTA, reading.bounded_by
-    assert reading.verified["concepts"] == {f"docs/.okf/flows/{FLOW_FILE}": "fresh"}
-    assert reading.verified["requirements"] == {1: True}
-    assert sorted(reading.code) == sorted(f"src/{r}/{p}" for r, (p, _) in THREE.items())
-    assert bed.requests() == [], "code every concept covers was signalled as a gap"
 
 
 def test_the_flow_concept_is_checked_source_by_source_against_the_repository_each_names(bed):
@@ -280,142 +184,7 @@ def test_the_flow_concept_is_checked_source_by_source_against_the_repository_eac
     assert billing.verdict == UNVERIFIABLE and "`quayside-billing` is not mounted" in billing.detail
 
 
-# ── 2. a stale cited concept is named stale ────────────────────────────────────────────────────
-
-def _move_billing(bed: Bed) -> None:
-    path = bed.repos["quayside-billing"] / "billing" / "invoicing.py"
-    path.write_text(path.read_text().replace("round(self.lines_total + self.freight_amount, 2)",
-                                             "round(self.lines_total, 2)"))
-    _commit(bed.repos["quayside-billing"], "the invoice leaves the freight out")
-
-
-def test_a_concept_whose_code_moved_is_named_stale_in_the_prompt(bed):
-    """The billing concept was published against bytes the billing service no longer has. The
-    turn's check finds it against the code mounted for billing — not the manifest, which says
-    nothing moved.
-
-    AMENDED 2026-12-14 (#1460, ADR-0052 D20 as amended): it, and the flow that cites the same file,
-    are left out of the turn's view rather than named one by one, and one line each says so and
-    which folders' code to read (`tests/test_no_reader_is_given_a_stale_description.py`)."""
-    _move_billing(bed)
-    harness = _Recording()
-    bed.module(agent=harness).answer("is the freight on the invoice?")
-    prompt = harness.prompts[0]
-
-    assert "# Where the map is thin (checked against the code mounted for this turn)" in prompt
-    assert ("- 1 of 1 descriptions of quayside-billing do not match its code and were left out: "
-            "read the code for these areas: `billing/`") in prompt
-    assert ("- 1 of 1 descriptions of the flows across services do not match its code and were "
-            "left out: read the code for these areas: `billing/` of `quayside-billing`") in prompt
-    assert "is STALE" not in prompt
-    # the concepts of the services whose code did not move are not left out
-    assert "descriptions of quayside-orders" not in prompt
-    assert "descriptions of quayside-freight" not in prompt
-
-
-def test_a_stale_cited_concept_bounds_the_reading_and_is_named_in_the_answer(bed):
-    """Cited, the stale concept is `stale` in the reading, the confidence is no higher than
-    `média`, and the answer the person reads names it as out of date."""
-    from beeverforge.product.reading import MEDIA
-
-    _move_billing(bed)
-    harness = _Recording("It invoices the freight too.\n[[USO: Invoicing a placed order; REQ-1]]")
-    answer = bed.module(agent=harness).answer("is the freight on the invoice?")
-
-    assert answer.reading.verified["concepts"] == {"Invoicing a placed order": "stale"}
-    assert answer.reading.confidence == MEDIA
-    assert "no longer matches the code mounted for this turn" in answer.reading.bounded_by
-    assert "«Invoicing a placed order»" in answer.text
-    assert "no longer matches today's code" in answer.text
-
-
-def test_a_fresh_cited_concept_carries_no_stale_caveat(bed):
-    from beeverforge.product.reading import ALTA
-
-    harness = _Recording("It invoices the freight too.\n[[USO: Invoicing a placed order; REQ-1]]")
-    answer = bed.module(agent=harness).answer("is the freight on the invoice?")
-
-    assert answer.reading.verified["concepts"] == {"Invoicing a placed order": "fresh"}
-    assert answer.reading.confidence == ALTA
-    assert "«Invoicing a placed order»" not in answer.text
-
-
 # ── 3. the gap signal ───────────────────────────────────────────────────────────────────────────
-
-def _reads(*paths: str) -> _Recording:
-    return _Recording("An order is cancelled while it is still placed.\n[[EVIDENCIA: "
-                      + "; ".join(paths) + "]]")
-
-
-def test_code_no_concept_covers_raises_exactly_one_no_concept_request(bed):
-    """THE ACCEPTANCE: a turn that answered by reading `orders/cancelling.py` — code no concept of
-    the orders bundle describes, of a kind nothing excuses — leaves ONE request in the pipeline's
-    inbox, in ADR-0046's vocabulary; the second turn that reads it again is the same request,
-    counted, never a second one."""
-    for _ in range(2):
-        bed.module(agent=_reads(f"src/quayside-orders/{UNCOVERED}")).answer(
-            "can an order be cancelled after it leaves?")
-
-    [request] = bed.requests()
-    assert request["repo"] == "quayside-orders"
-    assert (request["gap"]["kind"], request["gap"]["path"]) == ("no-concept", UNCOVERED)
-    assert request["times"] == 2 and request["taken"] == ""
-    # what it carries: the repository, the path, the fixed sentence — never the question
-    assert "cancelled" not in json.dumps(request)
-
-
-def test_a_reply_that_read_uncovered_code_is_medium_not_low(bed):
-    """D21's own sentence: "what I say about it comes from reading the code just now, medium
-    confidence" — a reading that cites no concept and stands on code it opened this turn."""
-    from beeverforge.product.reading import MEDIA
-
-    answer = bed.module(agent=_reads(f"src/quayside-orders/{UNCOVERED}")).answer("cancel?")
-    assert answer.reading.confidence == MEDIA
-    assert "rests on 1 code file(s) opened this turn" in answer.reading.bounded_by
-
-
-def test_what_a_concept_or_an_exemption_covers_raises_nothing(bed):
-    """Covered code, a declaration its kind excuses, and documentation are read every day and are
-    not gaps: the gate's own ladder decides, and only `no-concept` is signalled."""
-    bed.module(agent=_reads("src/quayside-orders/orders/placing.py",
-                            "src/quayside-orders/api/openapi.yaml",
-                            "src/quayside-orders/README.md",
-                            "src/quayside-billing/billing/invoicing.py:29")).answer("how?")
-    assert bed.requests() == []
-
-
-def test_a_path_outside_the_products_sources_is_never_judged_or_signalled(bed):
-    """The documentation, a path that climbs out of a mount, an absolute path outside the view, and
-    a source the product has with no bundle (a backfill owed, not a file to describe) — none of
-    them is a request."""
-    bed.module(agent=_reads("docs/requirements/0001-an-order-is-invoiced-when-placed.md",
-                            f"src/quayside-orders/../quayside-orders/../../{UNCOVERED}",
-                            "/etc/hosts",
-                            "src/quayside-platform/infra/main.tf")).answer("where?")
-    assert bed.requests() == []
-
-
-def test_a_read_the_harness_stream_reports_is_signalled_too(bed):
-    """The reply's evidence is one witness; the harness's own stream is the other. A `Read` the
-    stream reports of uncovered code, in the turn's view, is the same request, whatever the reply
-    cited. (Relative here: the bed's own temporary path is long enough for the stream reader's
-    200-character cap to cut it, and a cut path is not read as a file — the test below.)"""
-
-    class _Streaming(_Recording):
-        def ask(self, *, sandbox, workspace, prompt, phase="ask"):
-            self.prompts.append(prompt)
-            target = f"src/quayside-orders/{UNCOVERED}"
-            stream = "\n".join(json.dumps(e) for e in (
-                {"type": "assistant", "message": {"content": [
-                    {"type": "tool_use", "name": "Read", "input": {"file_path": target}}]}},
-                {"type": "result", "subtype": "success", "result": "It is cancelled."}))
-            return AgentRunResult(ok=True, summary="It is cancelled.", harness="claude_code",
-                                  raw_output=stream)
-
-    answer = bed.module(agent=_Streaming()).answer("can an order be cancelled?")
-    assert answer.ok and answer.text == "It is cancelled."
-    [request] = bed.requests()
-    assert request["gap"]["path"] == UNCOVERED
 
 
 def test_a_path_the_stream_reader_may_have_cut_is_not_read_as_a_file():
@@ -432,16 +201,6 @@ def test_a_path_the_stream_reader_may_have_cut_is_not_read_as_a_file():
     shell = json.dumps({"type": "assistant", "message": {"content": [
         {"type": "tool_use", "name": "Bash", "input": {"command": "src/a/x.py"}}]}})
     assert _opened_in_stream("claude_code", shell) == []
-
-
-def test_the_role_writes_no_bundle_and_nothing_in_the_context_repository(bed):
-    """The signal is a request, and the role's whole write is the inbox: the context repository —
-    where every bundle lives — has exactly the commits it had, and its working tree is clean."""
-    before = _git(bed.context, "rev-parse", "HEAD")
-    bed.module(agent=_reads(f"src/quayside-orders/{UNCOVERED}")).answer("cancel?")
-    assert len(bed.requests()) == 1
-    assert _git(bed.context, "rev-parse", "HEAD") == before
-    assert _git(bed.context, "status", "--porcelain") == ""
 
 
 def test_the_pipeline_takes_the_request_at_its_own_entry_and_records_it(tmp_path, monkeypatch):
@@ -575,29 +334,6 @@ def test_a_requirement_no_card_executes_is_said_and_an_unread_model_is_unknown()
     assert UNREAD == "unknown — the board or the jobs could not be read"
 
 
-def test_the_turn_writes_the_chain_and_the_prompt_says_to_answer_from_it(bed, monkeypatch):
-    """Wired: the facts pack of an answer carries `chain.md`, walked from the read model the turn
-    built and the map it mounted — REQ-0001 in production in `req-12`, crossing the three services,
-    the code of each — and the prompt says what it answers."""
-    model = _model(job=_DONE)
-    monkeypatch.setattr("beeverforge.product.module._the_read_model",
-                        lambda module, root: {"model": model, "speaker": ""})
-    harness = _Recording()
-    module = bed.module(agent=harness)
-    module.answer("is requirement 1 in production?")
-    where = Path(module._combined) / module.mounted()["facts"]
-    chain = (where / "chain.md").read_text()
-
-    assert "- **in production** —" in chain and "version `req-12`" in chain
-    assert ("- crosses `quayside-orders`, `quayside-billing`, `quayside-freight` — components "
-            "billing, freight, orders") in chain
-    for repo, (rel, _line) in THREE.items():
-        assert f"- code: `{repo}` `{rel}:" in chain, repo
-    assert not re.search(r"\bines\b", chain), "the chain named a person"
-    assert f"`{module.mounted()['facts']}/chain.md`, when the README lists it, is the chain" in \
-        harness.prompts[0]
-
-
 def test_what_code_serves_a_capability_and_what_a_change_touches(bed):
     """The other two questions: the code that serves the flow of REQ-0001 is in all three
     services; a change to the freight calculation touches the freight service and the orders
@@ -622,18 +358,6 @@ def test_what_code_serves_a_capability_and_what_a_change_touches(bed):
 
 # ── 5. a capability is curated only once a person confirms it ──────────────────────────────────
 
-def test_an_observed_flow_is_never_curated_truth(bed):
-    """Before anybody confirms it, the flow is evidence: the prompt lists it as observed and has no
-    confirmed capability at all, and the chain says it is not confirmed."""
-    harness = _Recording()
-    module = bed.module(agent=harness)
-    module.answer("what does checkout cover?")
-    prompt = harness.prompts[0]
-
-    assert "**Confirmed by a person of the product**" not in prompt
-    assert "**Observed, NOT confirmed by anybody**" in prompt
-    assert not (Path(module._combined) / "docs" / "capabilities").exists()
-
 
 def test_confirmed_with_nobody_beside_it_is_not_a_confirmation(bed):
     """A file that says `confirmed` and records nobody, or no day, is read as observed — a status
@@ -648,29 +372,6 @@ def test_confirmed_with_nobody_beside_it_is_not_a_confirmation(bed):
     assert [f.code for f in findings] == ["unattributed"]
 
 
-#: An engineer of the product, in private (#269 slice 3). A capability is a document of the
-#: context repository and carries no audience, so it is internal: a client's view holds none,
-#: and these pin what the role says of capabilities to whom may read them.
-_INSIDE = {"speaker": Person(id="rui", role=ENGINEER), "private": True}
-
-
-def test_a_capability_somebody_wrote_without_a_confirmation_is_said_as_observed(bed):
-    """A person may write a capability by hand; until it is confirmed it is an observation, listed
-    as one — never under what the product has confirmed."""
-    folder = bed.context / "capabilities"
-    folder.mkdir()
-    (folder / "checkout.md").write_text(
-        "---\ntitle: Checkout\nstatus: observed\ncomponents: [orders, billing]\n---\n\n# X\n")
-    _commit(bed.context, "a capability somebody proposed")
-    harness = _Recording()
-    bed.module(agent=harness).answer("what does checkout cover?", **_INSIDE)
-    section = harness.prompts[0].split("# The product's business capabilities")[1].split("\n# ")[0]
-
-    assert "**Confirmed by a person of the product**" not in section
-    observed = section.split("**Observed, NOT confirmed by anybody**")[1]
-    assert "- Checkout — `docs/capabilities/checkout.md` — components orders, billing" in observed
-
-
 def test_a_person_who_may_not_act_cannot_confirm_and_nothing_is_written(bed):
     before = _git(bed.context, "rev-parse", "HEAD")
     result = bed.module().confirm_capability(FLOW, actor="somebody-else")
@@ -680,8 +381,7 @@ def test_a_person_who_may_not_act_cannot_confirm_and_nothing_is_written(bed):
 
 def test_a_person_of_the_product_confirms_and_the_capability_becomes_the_products(bed):
     """The one act: an admin of the product confirms the observed flow; the capability is written
-    at the product level with who and when, and the next turn is told it as the product's — never
-    naming who confirmed it."""
+    at the product level with who and when."""
     from beeverforge.product.capabilities import load_capabilities
 
     result = bed.module().confirm_capability(FLOW, actor="ines")
@@ -695,41 +395,6 @@ def test_a_person_of_the_product_confirms_and_the_capability_becomes_the_product
 
     again = bed.module().confirm_capability(FLOW, actor="ines")
     assert again.ok and again.existed
-
-    harness = _Recording()
-    bed.module(agent=harness).answer("what does invoicing cover?", **_INSIDE)
-    prompt = harness.prompts[0]
-    assert "**Confirmed by a person of the product**" in prompt
-    assert (f"- **An order is invoiced the moment it is placed** — "
-            f"`docs/capabilities/{FLOW}.md` — REQ-0001") in prompt
-    assert "**Observed, NOT confirmed by anybody**" not in prompt, "the confirmed flow twice"
-    section = prompt.split("# The product's business capabilities")[1].split("\n# ")[0]
-    assert not re.search(r"\bines\b", section), "the prompt named who confirmed it"
-
-
-def test_a_link_of_a_confirmed_capability_that_no_longer_holds_is_reported(bed, caplog):
-    """A curated capability does not follow the code: a concept retitled, a component the map no
-    longer derives. Each broken link is said beside it in the prompt and logged — never repaired."""
-    import logging
-
-    folder = bed.context / "capabilities"
-    folder.mkdir()
-    (folder / "checkout.md").write_text(
-        "---\ntitle: Checkout\nstatus: confirmed\nconfirmed_by: ines\nconfirmed_at: 2026-09-01\n"
-        "components: [orders, payments]\nconcepts:\n- repo: quayside-orders\n  title: Placing an "
-        "order\n- repo: quayside-freight\n  title: The tariff table\n---\n\n# Checkout\n")
-    _commit(bed.context, "a capability somebody confirmed a while ago")
-    harness = _Recording()
-    with caplog.at_level(logging.WARNING, logger="beeverforge.product"):
-        bed.module(agent=harness).answer("what does checkout cover?", **_INSIDE)
-    prompt = harness.prompts[0]
-
-    assert ("  - a link that no longer holds: the concept `quayside-freight` — The tariff table no "
-            "longer exists") in prompt
-    assert ("  - a link that no longer holds: the component `payments` is no longer on the system "
-            "map") in prompt
-    assert "Placing an order no longer exists" not in prompt
-    assert "BEEVERFORGE_PRODUCT_CAPABILITY_DANGLING slug=checkout links=2" in caplog.text
 
 
 @pytest.mark.parametrize("slug", ["../requirements/0001-an-order-is-invoiced-when-placed",
@@ -777,37 +442,6 @@ async def test_the_catalogue_row_confirms_only_with_a_yes(bed, monkeypatch):
 
 
 # ── blind spots, said out loud ─────────────────────────────────────────────────────────────────
-
-def test_the_blind_spots_are_said_source_by_source(bed):
-    """What the role cannot stand on: the platform service has no bundle; `orders/cancelling.py`
-    is code no concept describes; the map could not derive five things. Said in the prompt."""
-    harness = _Recording()
-    bed.module(agent=harness).answer("how do the services talk?")
-    prompt = harness.prompts[0]
-    blind = prompt.split("# Where the map is thin")[1].split("\n# ")[0]
-
-    assert ("- `quayside-platform` has no knowledge bundle yet — what you say about it comes from "
-            "reading its code now") in blind
-    assert "- `quayside-orders`: 2 of its 3 file(s) that need a concept have none " \
-           f"(`orders/__init__.py`, `{UNCOVERED}`)" in blind
-    assert "- the system map could not derive 5 thing(s) (not-declared 2, not-followed 1, " \
-           "not-read 1, unknown-format 1)" in blind
-    assert "is STALE:" not in blind
-
-
-def test_a_source_that_could_not_be_mounted_is_a_blind_spot_and_its_concepts_are_not_checked(
-        bed, monkeypatch):
-    harness = _Recording()
-    manifest = bed.context / ".beeverforge" / "product.yaml"
-    manifest.write_text(manifest.read_text().replace("quayside-billing",
-                                                     "quayside-billing-gone"))
-    _commit(bed.context, "a source that is not there")
-    module = bed.module(agent=harness)
-    module.answer("is the freight on the invoice?")
-    blind = harness.prompts[0].split("# Where the map is thin")[1].split("\n# ")[0]
-
-    assert "- `quayside-billing-gone`: its code could not be opened this turn" in blind
-    assert module.sight().stale == []
 
 
 def test_the_blind_spots_are_bounded_and_the_cut_is_counted():

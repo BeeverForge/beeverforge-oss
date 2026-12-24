@@ -38,7 +38,7 @@ from beeverforge.contracts.product import ProductConfig
 from beeverforge.contracts.project import Project
 from beeverforge.product import channel, door, engine, progress, voice
 from beeverforge.product.engine import Message, Reply
-from beeverforge.product.role import ProductAnswer
+from beeverforge.roles import session
 from beeverforge.runtime.temporal import TASK_QUEUE
 from beeverforge.runtime.temporal import activities as acts
 from beeverforge.runtime.temporal.activities import conversation_report, conversation_turn
@@ -54,31 +54,15 @@ def _project(name: str = "books") -> Project:
 
 
 class _Module:
-    """The product module with the model replaced: it answers, and — asked for a request — drafts
-    nothing testable, so the turn reaches the draft's stage and stages nothing."""
+    """The product module beside a session that is stood in for: what that was handed is kept."""
 
-    def __init__(self, *, is_request: bool = False) -> None:
+    def __init__(self) -> None:
         self.prompts: list[str] = []
-        self.is_request = is_request
-
-    def settle_acceptance(self, text):
-        return None
-
-    def close_decisions_answered(self, *, channel=""):
-        return 0
 
     def context(self, **_kw):
         from beeverforge.product.corpus import Corpus
 
         return SimpleNamespace(available=True, reason="", corpus=Corpus())
-
-    def answer(self, question, *, context="", conversation="", pending=""):
-        self.prompts.append("\n".join([question, context, conversation, pending]))
-        return ProductAnswer(ok=True, text="uma resposta", is_request=self.is_request)
-
-    def draft(self, request, *, asked_by=""):
-        self.prompts.append(request)
-        return ProductAnswer(ok=False, error="nada testável")
 
 
 @pytest.fixture
@@ -93,8 +77,13 @@ def said(monkeypatch) -> list[str]:
     monkeypatch.setattr(transcript, "recent", lambda *a, **k: [])
     monkeypatch.setattr(transcript, "recent_window",
                         lambda *a, **k: transcript.Window(turns=[]))
-    monkeypatch.setattr(engine, "_with_elsewhere", lambda project, conversation, *a, **k:
-                        conversation)
+
+    def answers(ex, **_kw):
+        ex.module.prompts.append(ex.text)
+        progress.stage("answering")
+        return "uma resposta"
+
+    monkeypatch.setattr(session, "answer", answers)
     return kept
 
 
@@ -108,25 +97,7 @@ def _all_words() -> list[str]:
             for s in progress.STAGES for lang in ("pt-BR", "en")]
 
 
-#: What the person reads of a request whose draft came to nothing, when the role's second reply
-#: announces it again (`engine._the_reply`).
-NOT_PREPARED = voice.acts_not_done(["request"], language="pt-BR", shape="unprepared")
-
-
 # ── the hook ────────────────────────────────────────────────────────────────────────────────────
-
-def test_a_turn_tells_its_stages_IN_ORDER_through_the_hook(said):
-    """A request: the conversation is read, the model answers, then the draft, in the order the
-    person waits through them, told to the sink the turn was handed — and, the draft having come
-    to nothing, the model answers once more without the act it had announced (2026-12-13)."""
-    told: list[tuple[str, dict]] = []
-    module = _Module(is_request=True)
-
-    replies = engine.turn(_project(), _message("preciso exportar em PDF"), module=module,
-                          progress=lambda stage, counts: told.append((stage, counts)))
-
-    assert [stage for stage, _ in told] == ["reading", "answering", "drafting", "answering"], told
-    assert replies[-1].text == NOT_PREPARED
 
 
 def test_a_stage_deeper_in_the_turn_reaches_the_same_sink_and_none_outlives_it():
@@ -189,7 +160,7 @@ def test_the_hand_off_NAMES_the_stage_and_without_one_is_the_sentence_it_always_
 # ── nothing a stage says is a reply, a record or a prompt ───────────────────────────────────────
 
 def test_no_stage_reaches_the_transcript_the_replies_or_the_model(said):
-    module = _Module(is_request=True)
+    module = _Module()
     replies = engine.turn(_project(), _message("preciso exportar em PDF"), module=module,
                           progress=lambda stage, counts: None)
     everything = json.dumps([said, [r.text for r in replies], module.prompts], ensure_ascii=False)
@@ -199,16 +170,16 @@ def test_no_stage_reaches_the_transcript_the_replies_or_the_model(said):
 
 def test_a_chat_add_on_WITHOUT_a_status_line_is_not_spammed(said):
     """The stages are not replies, so a surface that can only post messages gets exactly what it
-    got before: the one receipt and the answer — never a message per stage."""
+    got before: the answer — never a message per stage."""
     notified: list[str] = []
     told: list[str] = []
     replies = engine.turn(_project(), _message("preciso exportar em PDF"),
-                          module=_Module(is_request=True),
+                          module=_Module(),
                           progress=lambda stage, counts: told.append(stage))
     out = channel.deliver(replies, notify=notified.append)
-    assert len(told) == 4, told
-    assert [r.kind for r in replies] == ["receipt", "answer"]
-    assert len(notified) == 1 and out == NOT_PREPARED
+    assert told == ["answering"], told
+    assert [r.kind for r in replies] == ["answer"]
+    assert notified == [] and out == "uma resposta"
 
 
 # ── the worker tells it the moment it changes ───────────────────────────────────────────────────
@@ -374,7 +345,7 @@ async def _presence_until(handle, wanted, *, within: float = 15.0) -> dict:
 async def test_the_stages_reach_the_presence_in_order_PAST_the_bound_and_go_with_the_answer(
         env, registry, monkeypatch):
     """The real `conversation_turn` signals its own conversation as the turn moves on. Before the
-    bound the running turn says it is reading; at the bound the hand-off names where it is; past
+    bound the running turn says it is reading; past
     the bound the role is still at work and its stage keeps moving; the answer takes it away — and
     no stage was ever an entry a transport could publish."""
     turn = _Turn()
@@ -394,8 +365,7 @@ async def test_the_stages_reach_the_presence_in_order_PAST_the_bound_and_go_with
         assert first["presence"]["working"] == 1
 
         promised = await door.wait(ack, client=env.client, bound=15)
-        assert [(r.kind, r.text) for r in promised] == [
-            ("handoff", voice.handed_off(language=LANG, agent_name=AGENT, stage=reading))]
+        assert promised == [], "where the role is a session the platform says nothing of its own"
 
         turn.go[0].set()
         reviewing = voice.stage_text("card_review", language=LANG, step=1, of=2)

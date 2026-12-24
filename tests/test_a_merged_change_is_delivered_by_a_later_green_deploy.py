@@ -31,13 +31,17 @@ from types import SimpleNamespace
 import pytest
 
 from beeverforge import after_merge
+from beeverforge.memory.ledger import DELIVERY, open_loop
+from beeverforge.product import followup
 from beeverforge.runtime import later_deploy
 from tests import the_git_bed
 from tests.test_a_merged_card_held_by_its_deploy_is_delivered_by_a_person import (  # noqa: F401
+    AGENT,
     DEPLOY,
     KEY,
+    LANG,
     ROOM,
-    _announced,
+    TITLE,
     _asked_for,
     _history,
     _merged_and_held,
@@ -52,6 +56,13 @@ from tests.test_a_merged_card_held_by_its_deploy_is_delivered_by_a_person import
 git_bed = the_git_bed.git_bed
 
 MERGE = "a1" * 20
+
+
+def _delivery(ref: str) -> str:
+    """The delivery's own sentence, as it is announced when the role could not write it."""
+    loop = open_loop(DELIVERY, f"cartao-{ref}", owner="product", ts="t",
+                     context={"issues": ref, "ticket": "1", "title": TITLE})
+    return followup.delivered_text(loop, agent_name=AGENT, language=LANG)
 
 
 class _Forge:
@@ -228,11 +239,11 @@ def test_the_round_delivers_a_held_card_a_later_green_run_contains(held):
     assert latest.facts["deploy"]["run"] == "4" and latest.facts["deploy"]["merge_sha"] == MERGE
     # THE DELIVERY ITSELF IS TOLD, exactly once: what the round added is the delivery's own
     # sentence (the merge's telling, said before, would satisfy any looser line)
-    assert held.told[len(told_before):] == [(KEY, _announced(held.ref))], held.told
+    assert held.told[len(told_before):] == [(KEY, _delivery(held.ref))], held.told
 
     again = _act("recheck_held")
     assert again.ok and again.data["delivered"] == [], "a delivered card is held no more"
-    assert held.told[len(told_before):] == [(KEY, _announced(held.ref))], "told again"
+    assert held.told[len(told_before):] == [(KEY, _delivery(held.ref))], "told again"
 
 
 def test_a_held_card_no_green_run_contains_stays_and_says_why(held):

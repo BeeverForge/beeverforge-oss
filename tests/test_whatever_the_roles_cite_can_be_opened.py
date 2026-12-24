@@ -273,7 +273,7 @@ def test_the_roles_answer_is_stored_and_answered_as_plain_text(said, monkeypatch
     history and read by the platform's own parsers of the role's sentence, word for word — no link
     is written into it, whatever the installation's address."""
     from beeverforge.product import engine
-    from beeverforge.product.role import ProductAnswer
+    from beeverforge.roles import session
     from tests.test_a_turn_says_what_it_is_doing_while_the_person_waits import (
         _message,
         _Module,
@@ -282,11 +282,9 @@ def test_the_roles_answer_is_stored_and_answered_as_plain_text(said, monkeypatch
 
     monkeypatch.setenv("BEEVERFORGE_PANEL_URL", "https://factory.example")
 
-    class _Says(_Module):
-        def answer(self, *a, **k):
-            return ProductAnswer(text="#7 is delivered, as REQ-0002 asks.")
+    monkeypatch.setattr(session, "answer", lambda ex, **_kw: "#7 is delivered, as REQ-0002 asks.")
 
-    replies = engine.turn(_project(), _message("was #7 delivered?"), module=_Says())
+    replies = engine.turn(_project(), _message("was #7 delivered?"), module=_Module())
     assert replies[-1].text == "#7 is delivered, as REQ-0002 asks."
     assert said[-1] == "#7 is delivered, as REQ-0002 asks.", said
     assert "](" not in "".join(said)

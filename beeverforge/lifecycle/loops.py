@@ -337,11 +337,9 @@ def announce(project, *, delivered: set[str], cards: set[str] | None = None) -> 
 
 def _news_of_what_is_due(project, delivered: set[str], cards: set[str] | None, named: dict,
                          corpus) -> dict[tuple, str]:
-    """`{loop key: what is announced}` for each delivery due now on a project whose product role is
-    a session (#1292): what the conversation's own session wrote of it, or, when it could not in
-    time, the platform's sentence with the requirement's title beside its number; and under either
-    the platform's own question. {} for any other
-    project, so a classic project announces exactly what it always did. Never raises.
+    """`{loop key: what is announced}` for each delivery due now (#1292): what the conversation's
+    own session wrote of it, or, when it could not in time, the platform's sentence with the
+    requirement's title beside its number. Never raises.
 
     THE SAME EVENT ID, ONCE: the text only changes WHO WROTE IT. What the door dedups on
     (`events._event_id`) and what the line asks (`last_asked`) are decided where it is told."""
@@ -350,8 +348,6 @@ def _news_of_what_is_due(project, delivered: set[str], cards: set[str] | None, n
     from beeverforge.product import events, followup
     from beeverforge.roles import news
 
-    if not news.gives_news(project):
-        return {}
     out: dict[tuple, str] = {}
     try:
         open_now = waiting(loop_store.read(getattr(project, "name", "") or ""), owner=events.OWNER)
@@ -375,14 +371,8 @@ def _news_of_what_is_due(project, delivered: set[str], cards: set[str] | None, n
             text = news.write(project, conversation=where,
                               event_id=events._event_id(events.DELIVERED, project, *loop.key),
                               facts=_facts_of(project, said_of, title=title, language=language))
-            # THE QUESTION IS THE PLATFORM'S, WORD FOR WORD, whoever tells the news: the line
-            # records that it asks whether the delivery works, and a yes to it closes that
-            from beeverforge.roles import session
-
-            asks = "" if session.chosen(project) else followup.acceptance_question(
-                loop, agent_name=agent, language=language)
-            out[loop.key] = (text or followup.delivered_text(
-                said_of, agent_name=agent, language=language, corpus=wide, title=title)) + asks
+            out[loop.key] = text or followup.delivered_text(
+                said_of, agent_name=agent, language=language, corpus=wide, title=title)
         except Exception as exc:  # noqa: BLE001 — this one is told as the platform always told it
             log.warning("BEEVERFORGE_NEWS_UNREAD [%s] what delivery %s means for its person could "
                         "not be gathered (%s)", getattr(project, "name", "?"), loop.subject,

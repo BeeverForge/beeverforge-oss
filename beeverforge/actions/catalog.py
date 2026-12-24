@@ -789,7 +789,6 @@ def _ended(proj, issue: str, tracker, outcome: str, *, by: Actor, why: str,
 def _what_it_stood_at(project, issue: str) -> str:
     """The reason the job's journal last gave for where it stands — what a skip was skipped from —
     or `""` when the journal holds none or cannot be read."""
-    import json
 
     from beeverforge.paths import events_file
 
@@ -983,7 +982,6 @@ async def _running(client, project: str, issue: str) -> bool:
 
 def _last_state(project, issue: str) -> str:
     """The message of the journal's last `state` line ("" when none, or unreadable)."""
-    import json
 
     from beeverforge.paths import events_file
 
@@ -3943,7 +3941,6 @@ def _remember(project: str, text: str, *, by: Actor | None = None, factory: bool
 
     NEVER RAISES AND NEVER BLOCKS AN ANSWER. Losing the record of a question is a bad day; refusing
     to answer it because the record failed is a worse one."""
-    import json
 
     from beeverforge.memory import messages
 
@@ -4992,7 +4989,6 @@ async def _product_ingest(*, project: str, by: Actor, path: str = "") -> Outcome
                 unchanged=report.unchanged, removed=report.removed,
                 refused=[{"path": p, "reason": why} for p, why in report.refused],
                 left=report.left)
-
 
 
 async def _product_refresh(*, project: str, by: Actor) -> Outcome:
@@ -11995,7 +11991,6 @@ def _requirement_number(raw: str) -> tuple[int, Outcome | None]:
     return int(text), None
 
 
-
 async def _env_context(*, target: str, by: Actor, ask: object = False,
                        write: str = "", yes: object = False) -> Outcome:
     """Survey a repository and PROPOSE the context an agent will read from then on.
@@ -13663,72 +13658,39 @@ async def _product_name(*, project: str, by: Actor, agent_name: object = None) -
 
 async def _product_who_answers(*, project: str, by: Actor, conversation: object = None,
                                why: str = "") -> Outcome:
-    """Who answers a message to the product role — read, or set (ADR-0061).
+    """Who answers a message to the product role (ADR-0061). There is one way, one continuing
+    session per conversation, so nothing is chosen any more: the row says so, whatever word it is
+    given.
 
-    `classic` answers each message with a cold run; `session` answers through one continuing
-    session per conversation. Until this row the only way to change it was editing the registry by
-    hand, and a hand edit cannot know the harness cannot hold a session: the project then answered
-    every message with "I cannot answer" until somebody read the log. So the refusal comes BEFORE
-    the write, naming the harness and the setting that changes it."""
-    from beeverforge.adapters.agent.registry import product_harness_converses
-    from beeverforge.ops import modes
+    It writes in one case alone: an entry this version refuses because its `product.conversation`
+    is a word it does not know is put right here, without opening the file."""
+    from beeverforge.registry import ProjectRefused, ProjectRegistry
 
-    found, was, wanted, said = _a_mode_asked(project, modes.PRODUCT_ROLE, conversation)
-    if said is not None:
-        return said
-    if wanted == "session":
-        # NOT THE PICKUP: the role answers a project whose pickup is off, and one with no code yet
-        if not getattr(found.product, "enabled", True):
-            return refused(CONFLICT, f"the product role of {project} is switched off "
-                                     f"(`product.enabled: false`), so it answers nobody. Switch "
-                                     f"it on first. Nothing was changed.", project=project)
-        kind, cannot = _cannot_hold_a_session(found, "product role", product_harness_converses,
-                                              "BEEVERFORGE_HARNESS_PRODUCT")
-        if cannot:
-            return refused(INVALID, cannot, project=project, harness=kind)
-    # counted BEFORE the change, of the path that is left
-    left = _proposals_left_behind(found, wanted) if was else 0
-    return _a_mode_written(
-        found, modes.PRODUCT_ROLE, was, wanted, by, why, proposals_left_behind=left,
-        changes="It answers so from the next message on. "
-                + (f"Requirements, cards and what was said are the same records either way, but "
-                   f"{left} proposal(s) were waiting for a yes on the {was} path and the "
-                   f"{wanted} path does not know them: a yes typed to one does nothing there, so "
-                   f"ask the person to say it again after the change." if left else
-                   "Nothing is lost either way: requirements, cards and what was said are the "
-                   "same records."))
-
-
-def _proposals_left_behind(found, wanted: str) -> int:
-    """How many proposals wait for a yes on the path that is being left: the ones the classic path
-    staged (when going to the session), or the session's own that nobody agreed (going back). Said
-    to whoever switches, because the other path does not read them."""
+    registry = ProjectRegistry()
     try:
-        if wanted == "session":
-            from beeverforge.product import staging
+        found = registry.get(project)
+    except KeyError:
+        return _no_such_project(project, so="nothing was changed")
+    except ProjectRefused as exc:
+        if conversation is None or "product.conversation" not in exc.settings:
+            return refused(CONFLICT, str(exc), project=project)
+        try:
+            registry.set_conversation(project, "session")
+        except ValueError as again:
+            return refused(INVALID, f"{again}. Nothing was changed.", project=project)
+        return done(f"{project} is read again. There is one way now: its product role answers as "
+                    f"one continuing session per conversation", project=project, changed=True,
+                    conversation="session")
+    if getattr(found, "product", None) is None:
+        return refused(INVALID, f"{project} has no product module — declare its context "
+                                f"repository first (`beeverforge product declare`)",
+                       project=project)
+    return done(f"There is one way now: {project}'s product role answers as one continuing session "
+                f"per conversation. `product.conversation` is ignored, and nothing was changed",
+                project=project, changed=False, conversation="session")
 
-            kept = {key: entry for key, entry in
-                    [*staging._own_copies(found), *staging._stored(found)]
-                    if staging._is_draft(entry)}
-            return len(kept)
-        from beeverforge.roles import places
 
-        path = places.shelf(found) / "proposals.jsonl"
-        rows: dict[int, dict] = {}
-        for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else ():
-            row = json.loads(line)
-            rows[int(row["proposal"])] = {**rows.get(int(row["proposal"]), {}), **row}
-        return sum(1 for row in rows.values()
-                   if not row.get("requirement") and not row.get("agreed_by"))
-    except Exception:  # noqa: BLE001 — the switch is made; the count is only what is said of it
-        log.warning("BEEVERFORGE_PROPOSALS_LEFT_BEHIND_UNCOUNTED project=%s", getattr(
-            found, "name", "?"), exc_info=True)
-        return 0
-
-
-#: Who answers, in the words a person reads, for each value of `product.conversation`.
-
-# ── the settings of a project that are one word: its stopped cards, its start check, who answers ──
+# ── the settings of a project that are one word: its stopped cards and its start check ──
 
 #: What each word means for the people of a project, as a refusal lists them and a reading says it.
 _MODE_MEANS: dict[str, dict[str, str]] = {
@@ -13743,9 +13705,6 @@ _MODE_MEANS: dict[str, dict[str, str]] = {
                   "held is only counted",
         "gate": "a card that is not ready goes back to the product role, with the reason, in "
                 "place of starting"},
-    "product.conversation": {
-        "classic": "a fresh run per message",
-        "session": "one continuing session per conversation"},
 }
 
 
@@ -13767,19 +13726,14 @@ def _a_mode_asked(project: str, setting: str, asked: object):
         return None, "", "", _no_such_project(project, so="nothing was changed")
     except ProjectRefused as exc:
         found, stuck = registry.as_it_stands(project), str(exc)
-    key = "conversation" if setting == modes.PRODUCT_ROLE else "mode"
     was = "" if stuck else modes.word_of(found, setting)
-    if setting == modes.PRODUCT_ROLE and getattr(found, "product", None) is None:
-        return None, "", "", refused(INVALID, f"{project} has no product module — declare its "
-                                              f"context repository first (`beeverforge product "
-                                              f"declare`)", project=project)
     called, words = modes.SETTINGS[setting]
     means = _MODE_MEANS[setting]
     if asked is None:
         if stuck:
             return None, "", "", refused(CONFLICT, stuck, project=project)
         return None, "", "", done(f"{project}'s {called}: `{was}`, {means[was]}", project=project,
-                                  changed=False, **{key: was})
+                                  changed=False, mode=was)
     word = {True: "on", False: "off"}[asked] if isinstance(asked, bool) else (
         str(asked).strip().lower())
     if word not in words:
@@ -13789,7 +13743,7 @@ def _a_mode_asked(project: str, setting: str, asked: object):
                      + "; ".join(f"`{w}` ({means[w]})" for w in words), project=project)
     if word == was:
         return None, "", "", done(f"{project}'s {called}: already `{was}`, {means[was]}. Nothing "
-                                  f"was changed", project=project, changed=False, **{key: was})
+                                  f"was changed", project=project, changed=False, mode=was)
     return found, was, word, None
 
 
@@ -13818,10 +13772,7 @@ def _a_mode_written(found, setting: str, was: str, word: str, by: Actor, why: st
     name = found.name
     registry = ProjectRegistry()
     try:
-        if setting == modes.PRODUCT_ROLE:
-            registry.set_conversation(name, word)
-        else:
-            registry.set_mode(name, setting, word)
+        registry.set_mode(name, setting, word)
     except KeyError:
         return _no_such_project(name, so="nothing was changed")
     except ValueError as exc:
@@ -13836,8 +13787,7 @@ def _a_mode_written(found, setting: str, was: str, word: str, by: Actor, why: st
                  + MODE_COMMANDS[setting].format(name=name).replace("<mode>", was) + "`")
     if still := registry.refused().get(name):
         said += f" Still to put right: {still}"
-    key = "conversation" if setting == modes.PRODUCT_ROLE else "mode"
-    return done(said, project=name, changed=True, was=was, **{key: word}, **data)
+    return done(said, project=name, changed=True, was=was, mode=word, **data)
 
 
 async def _project_tech_lead(*, project: str, by: Actor, mode: object = None,
@@ -14909,7 +14859,6 @@ def _columns_asked(columns: object) -> dict[str, str]:
     """`{stage: column}` from what a caller handed: a mapping, a list of `stage=column`, or the
     words of a front end — a JSON object or `stage=column` pairs, comma-separated. A stage is
     named by the core's key, in any case and with `-` or a space for `_` (`in progress`)."""
-    import json
 
     if columns in (None, "", [], (), {}):
         return {}
@@ -15056,7 +15005,6 @@ async def _project_set_board_columns(*, project: str, by: Actor, columns: object
     `pickup` set beside a held `todo` mapping moves that, or the one written last would be silently
     the other's loser."""
     import asyncio
-    import json
 
     from beeverforge.adapters.board.base import stage_option
     from beeverforge.adapters.board.columns import BOARD_ORDER
@@ -15215,7 +15163,6 @@ def _options_asked(options: object) -> dict[str, object]:
     AN ITEM IS NAMED BY ITS PLACE, NEVER REPEATED (review of #1010): the likeliest item without an
     `=` is a token pasted where an option was meant, and a refusal that quoted it carried it to
     the terminal, the panel and the action's answer."""
-    import json
 
     if options in (None, "", [], (), {}):
         return {}
@@ -15471,7 +15418,6 @@ def _box_options_write(held: object, asked: dict[str, object], *, allow_image: b
 def _held_stage_map(key: str, held: object) -> dict[str, str]:
     """The stage map the project holds under `key`, `{}` when it holds none, or `ValueError`
     when what it holds cannot be merged into (and would be lost by a write)."""
-    import json
 
     if not held:
         return {}
@@ -15493,7 +15439,6 @@ def _stage_map(key: str, value: object, held: dict[str, str]) -> str:
     TWO STAGES ON ONE STATUS ARE REFUSED where one of them is asked, as that row refuses them: the
     status reads back as one stage, so the pickup queue and Done on one status would read every
     queued card as delivered. A pair the project already held is left to it."""
-    import json
 
     from beeverforge.adapters.board.columns import BOARD_ORDER
 
@@ -15552,7 +15497,6 @@ def _url_refused(key: str, text: str) -> str:
 def _option_value(key: str, shape: str, value: object, held: dict[str, str]) -> str:
     """The string the registry holds for `key`, or `ValueError` naming what is refused. A value is
     never repeated in a refusal; a credential's shape was refused before this is asked."""
-    import json
 
     if shape == "stage_map":
         return _stage_map(key, value, _held_stage_map(key, held.get(key)))
@@ -15628,7 +15572,6 @@ async def _project_set_tracker_options(*, project: str, by: Actor, options: obje
 
     NOTHING IS READ FROM THE SITE: the options are what lets it be read. `beeverforge doctor
     <project>` reads the board with them afterwards."""
-    import json
 
     from beeverforge.adapters.tracker.registry import build_tracker, settable_options
     from beeverforge.registry import ProjectRegistry
@@ -18753,9 +18696,8 @@ CATALOG: dict[str, ActionSpec] = {
         ),
         ActionSpec(
             name="product_who_answers",
-            summary="say who answers a message to the product role — a fresh run per message "
-                    "(`classic`) or one continuing session per conversation (`session`) — or, "
-                    "with no value given, which is in use",
+            summary="say who answers a message to the product role: one continuing session per "
+                    "conversation, the one way there is",
             run=_product_who_answers,
             refuses=(INVALID, NOT_FOUND, CONFLICT),
             required=("project",),
@@ -18764,9 +18706,7 @@ CATALOG: dict[str, ActionSpec] = {
             # THE SAME FLOOR AS `product_name`, and for the same reason: it is a setting of the
             # product role, which works before its code exists
             needs_code=False,
-            params={"conversation": "`session` or `classic`; omitted, the row only says which is "
-                                    "in use. `session` is refused when the product role's "
-                                    "harness cannot hold one",
+            params={"conversation": "accepted and ignored: there is one way to converse",
                     "why": _WHY_A_MODE},
         ),
         ActionSpec(
