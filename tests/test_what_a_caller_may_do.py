@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -274,6 +275,18 @@ def test_the_read_reaches_no_tracker_engine_or_model(bench, monkeypatch):
     said = client.get("/api/v1/may?project=demo",
                       headers=_headers(_oidc(issuer, "req@acme.test")))
     assert said.status_code == 200, said.text
+
+
+def test_the_openapi_description_declares_the_read_its_refusal_and_the_reads():
+    described = json.loads(
+        (Path(__file__).resolve().parents[1] / "docs/reference/openapi.json").read_text())
+    answers = described["paths"]["/api/v1/may"]["get"]["responses"]
+    said = {status: answers[status]["content"]["application/json"]["schema"]["$ref"].split("/")[-1]
+            for status in ("200", "404", "503")}
+    assert said == {"200": "MayRead", "404": "NoSuchProjectRead", "503": "NoSuchProjectRead"}
+    schemas = described["components"]["schemas"]
+    assert "code" in schemas["NoSuchProjectRead"]["properties"]
+    assert "reads" in schemas["VersionRead"]["properties"]
 
 
 def _params_for(spec) -> dict:

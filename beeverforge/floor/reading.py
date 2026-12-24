@@ -80,7 +80,8 @@ _KNOWN = frozenset(EVERYTHING + ON_ASK)
 
 
 async def gather(client=None, *, want: tuple[str, ...] = FAST + SLOW,
-                 budget: dict | None = None, now: datetime | None = None) -> FloorInputs:
+                 budget: dict | None = None, now: datetime | None = None,
+                 projects: frozenset[str] | None = None) -> FloorInputs:
     """Read what `want` names; leave the rest unread.
 
     `client` is an already-connected Temporal client when the caller has one. Reuse matters: the
@@ -91,6 +92,8 @@ async def gather(client=None, *, want: tuple[str, ...] = FAST + SLOW,
     `budget` lets a caller HAND IN a budget summary it already has — the poller reads it on every
     tick — instead of paying for a second subprocess. Passing it is not the same as asking for it:
     `want` still decides whether an absent one is read or left unread.
+
+    `projects` is a confined caller's: the engine's job list is cut to them (`view.list_jobs`).
 
     EVERY BLOCKING READER RUNS THROUGH `asyncio.to_thread`. This is awaited on the panel's only
     loop, on the standing loop and under `asyncio.run`, and a synchronous call here holds whichever
@@ -112,7 +115,7 @@ async def gather(client=None, *, want: tuple[str, ...] = FAST + SLOW,
         client, got.connected, got.engine_address, got.engine_error = await _engine(client)
 
     if "jobs" in want and got.connected:
-        got.jobs = await _jobs(client)
+        got.jobs = await _jobs(client, projects)
         # THE NUMBER THE POLLER SUBTRACTS THE RUNNING JOBS FROM (#660), with the job list it is
         # read against: a floor that says "the next card will be picked up" has to know whether
         # a slot is free, and the jobs alone cannot say.
@@ -514,14 +517,15 @@ async def _engine(client):
         return None, False, address, str(exc)[:200]
 
 
-async def _jobs(client) -> list[dict] | None:
+async def _jobs(client, projects: frozenset[str] | None = None) -> list[dict] | None:
     try:
         # Inside the `try`, like `_engine`'s (#178): `gather` only reaches this once the engine
         # answered, but "nothing on the gathering path raises" should not rest on its caller.
         from beeverforge.runtime.temporal import view as tv
 
         _, namespace = tv.temporal_config()
-        return await tv.list_jobs(client, namespace)
+        cut = {} if projects is None else {"projects": projects}
+        return await tv.list_jobs(client, namespace, **cut)
     except Exception as exc:  # noqa: BLE001
         log.warning("floor: could not list the jobs (%s)", str(exc)[:160])
         return None

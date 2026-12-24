@@ -9,11 +9,13 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 from beeverforge.api import app as app_module
+from beeverforge.floor import reading
 from beeverforge.identity import people
 from beeverforge.identity.people import PeopleStore
 from beeverforge.paths import events_file
 from beeverforge.registry import ProjectRegistry
 from tests.test_a_credential_is_confined_to_projects import GOOD, Rows, _write_registry
+from tests.the_engine_double import Engine
 
 PROJECTS = ("alpha", "beta", "gamma")
 CONFINED = "confined@acme.example"
@@ -25,19 +27,13 @@ LISTS = tuple(p for base in ("/api/projects", "/api/product/projects", "/api/job
               for p in ("/api/v1" + base.removeprefix("/api"), base))
 
 
-def _job(project, issue: str) -> dict:
-    return {
-        "workflow_id": f"beeverforge-{project or 'none'}-{issue}",
-        "run_id": f"run-{issue}",
-        "project": project,
-        "issue": issue,
-        "title": f"Job {issue}",
-        "status": "running",
-        "state": "on_hold",
-        "attention": True,
-        "wedged": False,
-        "unread": False,
-        "action": {
+def _parked(engine: Engine, project: str | None, issue: str) -> None:
+    """A job parked on a decision. With no project, its id is not one a project can be read from."""
+    engine.job(
+        f"beeverforge-{project}-{issue}" if project else f"stray-{issue}", title=f"Job {issue}",
+        awaiting_action={
+            "kind": "impediment",
+            "state": "on_hold",
             "decision": {
                 "question": f"Which database for {project}?",
                 "context": "the card names two",
@@ -47,9 +43,8 @@ def _job(project, issue: str) -> dict:
             },
             "note": f"needs a person on {project}",
             "parked_at": "2026-12-10T08:00:00Z",
-            "wakes_at": None,
         },
-    }
+        verdict={"verdict": "approved", "findings": []})
 
 
 @pytest.fixture
@@ -100,40 +95,30 @@ def deployment(tmp_path, monkeypatch):
                                                    body="## Objective\nX\n")
         build_board(project).set_column(issue=ref, issue_url="", name="TO-DO")
 
-    engine_rows = [_job(name, str(issue)) for issue, name in enumerate(PROJECTS, start=7)]
-    engine_rows.append(_job(None, "99"))
+    engine = Engine()
+    for issue, name in enumerate(PROJECTS, start=7):
+        _parked(engine, name, str(issue))
+        engine.coordinator(f"beeverforge-coordinator-{name}",
+                           [{"id": issue, "text": f"update {name}", "kind": "pickup"}])
+    _parked(engine, None, "99")
+    engine.coordinator("stray-coordinator", [{"id": 1, "text": "update", "kind": "pickup"}])
 
     async def connect(*_a, **_kw):
-        return object()
-
-    async def list_jobs(*_a, **_kw):
-        return [dict(row) for row in engine_rows]
-
-    async def review_verdicts(_client, jobs):
-        return {str(j.get("workflow_id")): {"verdict": "approved", "findings": []} for j in jobs}
-
-    async def coordinator_messages(_client):
-        return [{"project": name, "id": n, "text": f"update {name}", "kind": "pickup"}
-                for n, name in enumerate((*PROJECTS, None), start=1)]
-
-    async def intake_cached(_client=None, **_kw):
-        return {"known": True, "on": True, "note": "", "watchers": {}}
+        return engine
 
     from beeverforge.runtime.temporal import view as tv
 
     monkeypatch.setattr(tv, "connect", connect)
-    monkeypatch.setattr(tv, "list_jobs", list_jobs)
-    monkeypatch.setattr(tv, "review_verdicts", review_verdicts)
-    monkeypatch.setattr(tv, "coordinator_messages", coordinator_messages)
+    tv.forget_jobs()
+    reading.forget_intake()
     monkeypatch.setattr(tv, "temporal_config", lambda: ("localhost:7233", "default"))
     monkeypatch.setattr(tv, "ui_base", lambda: "")
-    monkeypatch.setattr(app_module._floor_reading, "intake_cached", intake_cached)
     monkeypatch.setattr(app_module, "_closed_refs_of", lambda project, refs, timeout: set())
 
     from beeverforge.api.app import app
 
     return SimpleNamespace(client=TestClient(app), confined=_headers(session),
-                           unconfined=_headers(OPEN_TOKEN), engine=list_jobs,
+                           unconfined=_headers(OPEN_TOKEN), engine=engine,
                            registry=registry, tmp_path=tmp_path)
 
 
@@ -174,7 +159,7 @@ def test_the_counts_on_the_temporal_list_match_what_is_shown(deployment):
     assert confined["connected"] is True
     assert [job["project"] for job in confined["jobs"]] == ["alpha"]
     assert confined["confined_to"] == ["alpha"]
-    assert all(job["issue"] != "99" for job in confined["jobs"]), \
+    assert all(job["workflow_id"] != "stray-99" for job in confined["jobs"]), \
         "the job that names no project was counted"
 
 
@@ -260,3 +245,20 @@ def test_the_unconfined_answer_is_the_body_the_route_sends_without_its_model(
     assert declared.status_code == undeclared.status_code == 200
     as_sent = lambda text: json.loads(text, parse_float=lambda value: ("float", value))  # noqa: E731
     assert as_sent(declared.text) == as_sent(undeclared.text)
+
+
+@pytest.mark.parametrize("path", ("/api/v1/temporal/jobs", "/api/v1/inbox",
+                                  "/api/v1/decisions", "/api/v1/floor"))
+def test_other_projects_newer_jobs_do_not_push_a_confined_person_s_out_of_the_list(
+        deployment, path):
+    """The engine's list stops at its newest jobs: the confinement is applied before that cut."""
+    for n in range(60):
+        _parked(deployment.engine, "beta", str(100 + n))
+
+    answer = deployment.client.get(path, headers=deployment.confined)
+
+    assert answer.status_code == 200, (path, answer.text)
+    if path == "/api/v1/floor":
+        assert answer.json()["per_project"]["alpha"]["lane"]["cards"] == ["7"], answer.text
+    else:
+        assert _projects_named(_items(answer.json())) == {"alpha"}, answer.text

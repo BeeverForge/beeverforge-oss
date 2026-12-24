@@ -279,7 +279,8 @@ means any credential the deployment issued.
 `{"items": [...], "confined_to": ["<project>", …]}`. The floor, the budget, the costs and each
 stream's first frame carry `confined_to` the same way; without it the server is too old to confine.
 A project outside is the unregistered 404; an unreadable registry refuses a confined caller's figures, streams, lists
-and paths with a 503.
+and paths with a 503. The engine's job list is cut to the confinement before its limit, so other
+projects' newer jobs never push a confined caller's out of a list, the floor or the engine stream.
 
 **The audit read.** `GET /api/v1/audit` (and its unversioned alias) lists the durable records
 `POST /api/act/{name}` writes on every call — including refusals — from the deployment's metrics
