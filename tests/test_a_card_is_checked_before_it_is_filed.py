@@ -167,4 +167,5 @@ def test_a_call_that_gave_no_answer_says_why_in_the_log_and_never_a_credential(
     assert cards.in_a_room(SimpleNamespace(name="p"), harness, "a_summary")("prompt") is None
 
     assert rooms and isinstance(rooms[0], Path), "the box divides its root: a str one breaks it"
+    assert "BEEVERFORGE_MODEL_CALL_FAILED" in caplog.text and "project=p" in caplog.text
     assert "phase=a_summary — not logged in" in caplog.text and token not in caplog.text

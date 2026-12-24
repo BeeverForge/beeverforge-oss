@@ -2,7 +2,7 @@
 
 TWO COPIES OF ONE CLI. A job's passes run the copy its box is given, and `box prove` asks that one
 (the `harness answer` station). The passes that JUDGE — the pre-flight's sizer, the tech lead's
-diagnosis and chat, the product role, the judge of the product's cards — run on the worker itself,
+diagnosis and chat, the product role — run on the worker itself,
 in a host worktree (`judging_worktree`), on the copy its `PATH` names. The two are upgraded apart.
 Measured 2026-10-23: the toolbox's copy had been upgraded and the worker's was still 2.1.219, which
 refuses the project's model (`API Error: 400 Claude Code 2.1.219 does not support this model`). The
