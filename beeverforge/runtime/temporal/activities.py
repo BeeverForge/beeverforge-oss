@@ -81,7 +81,6 @@ from beeverforge.credentials import box_launch_credentials, box_options
 from beeverforge.factory import build_runner, resolve_box_image
 from beeverforge.observability import limits, logs
 from beeverforge.orchestrator import child_criteria
-from beeverforge.policy.vocabulary import ADMIN, OPERATOR
 from beeverforge.registry import ProjectRegistry
 from beeverforge.review import threads
 from beeverforge.runtime import job_branch
@@ -12319,9 +12318,11 @@ def _do_onboard(inp: OnboardInput, abandoned=None) -> dict:
 
     `abandoned` is set by `_turning` when the engine gave the activity up, as `_do_prove_box`'s is:
     the onboarding then starts no other step, and journals what it did not reach (#586)."""
+    # in here: `policy` reads files as it is imported, which a workflow may not do
     from beeverforge import actions
     from beeverforge.actions.catalog import previews_opened_as
     from beeverforge.onboarding import onboard
+    from beeverforge.policy.vocabulary import ADMIN
 
     try:
         project = ProjectRegistry().get(inp.project)
@@ -14877,7 +14878,9 @@ async def _the_rounds_strandings(project) -> None:
     job behind it taken to their delivery (`finish_merged`). The engine is asked for each card
     itself before it is moved, so a job that began a moment ago is never taken from. A needs-action
     column is left to the act's own dry run, as before. Logged; never raises: the round goes on."""
+    # in here: `policy` reads files as it is imported, which a workflow may not do
     from beeverforge import actions
+    from beeverforge.policy.vocabulary import OPERATOR
 
     try:
         out = await actions.perform("settle_stranded", project=project.name, apply=True,
@@ -14903,7 +14906,9 @@ async def _the_rounds_strandings(project) -> None:
 async def _the_rounds_deliveries(project) -> None:
     """The cards its watched deploy left undelivered, read again against the later runs of the
     pipeline (`recheck_held`, T3). Logged; never raises: the round goes on."""
+    # in here: `policy` reads files as it is imported, which a workflow may not do
     from beeverforge import actions
+    from beeverforge.policy.vocabulary import OPERATOR
 
     try:
         out = await actions.perform("recheck_held", project=project.name, by=actions.Actor(
