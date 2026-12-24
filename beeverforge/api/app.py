@@ -34,6 +34,7 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -43,7 +44,7 @@ from fastapi.responses import (
     Response,
     StreamingResponse,
 )
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.routing import compile_path
 
 from beeverforge import __version__, actions, doors, former_names
@@ -1259,7 +1260,8 @@ def _subject(request: Request):
 
     return type(subject)(id="", display=subject.display or UNKNOWN.display,
                          via=subject.via or UNKNOWN.via,
-                         groups=tuple(getattr(subject, "groups", ()) or ()))
+                         groups=tuple(getattr(subject, "groups", ()) or ()),
+                         roles=tuple(getattr(subject, "roles", ()) or ()))
 
 
 #: How long a label may be: it is written into the audit line, and a header is not a document.
@@ -1340,15 +1342,34 @@ def _actor_of(connection, subject, *, label: str = "", credential: str = "") -> 
     A NAMED SUBJECT RIDES ALONG WITH ITS CREDENTIAL, because a production approval is by
     the person who is signed in and a provider's step-up reads that credential; an anonymous one
     carries neither."""
-    scopes = _scopes_of(subject)
+    from beeverforge.policy import authz
+    from beeverforge.policy.vocabulary import ADMIN
+
+    subject = _with_the_open_deployments_role(subject)
     known = getattr(subject, "known", False)
+    roles = authz.roles_of(subject, env=os.environ)
+    scopes = _scopes_of(subject)
+    admin = any(authz.satisfies(role, ADMIN) for role in roles)
     return actions.Actor(id=(subject.id or "") if known else "",
                          display=subject.display or subject.id or "panel",
-                         via="panel", admin=True, scopes=scopes,
+                         via="panel", admin=admin, scopes=scopes, roles=frozenset(roles),
                          conversation=_conversation_of(connection, subject),
                          label="" if known else label,
-                         subject=subject if known else None,
+                         subject=subject,
                          credential=str(credential or "") if known else "")
+
+
+def _with_the_open_deployments_role(subject):
+    """A caller nobody identified and whose credential grants no role: the deployment configured no
+    credential, so whoever got in holds what the shared panel token holds, `admin`, and no more.
+    Never `approver` or `product-owner` (ADR-0057 D3)."""
+    from beeverforge.policy import authz
+    from beeverforge.policy.vocabulary import ADMIN
+
+    if getattr(subject, "known", False) or authz.roles_of(subject, env=os.environ):
+        return subject
+    return type(subject)(id="", display=subject.display or subject.id or "panel", via=subject.via,
+                         groups=tuple(getattr(subject, "groups", ()) or ()), roles=(ADMIN,))
 
 
 #: The cookie a browser nobody has identified carries, so that ITS conversation with the product
@@ -1386,6 +1407,13 @@ def _scopes_of(subject) -> frozenset[str] | None:
     that mean nothing here, and treating an unrecognised one as a scope would either deny somebody
     for holding an unrelated group or, worse, invent an area. So this INTERSECTS with the registry:
     a subject carrying only foreign groups is unscoped, exactly as it was before scopes existed."""
+    from beeverforge.policy import authz
+    from beeverforge.policy.vocabulary import areas_of
+
+    roles = authz.roles_of(subject, env=os.environ)
+    if roles:
+        areas = areas_of(roles)
+        return None if set(actions.SCOPES) <= set(areas) else (frozenset(areas) or None)
     known = frozenset(getattr(subject, "groups", ()) or ()) & actions.SCOPES
     return known or None
 
@@ -3310,6 +3338,10 @@ class _Broadcast:
 _broadcast = _Broadcast()
 
 
+#: what the one event stream says of a floor stream that ended on an error
+_STREAM_BROKE = "the stream ended on an error"
+
+
 @app.websocket("/api/stream")
 async def stream(ws: WebSocket) -> None:
     """Push what changed, as it changes. `?token=` + optional `?project=`.
@@ -3425,7 +3457,10 @@ async def stream(ws: WebSocket) -> None:
         try:
             goodbye = {"kind": "bye", "reason": str(exc)[:200]}
             await ws.send_text(json.dumps(goodbye))
-            event_feed.feed().publish("/api/stream", goodbye, project=project)
+            # EVERY READER OF THE ONE STREAM GETS THIS COPY, so it names no exception: that is in
+            # the log above, and the socket whose stream broke is told it
+            event_feed.feed().publish("/api/stream", {**goodbye, "reason": _STREAM_BROKE},
+                                      project=project)
         except Exception as bye_failed:  # noqa: BLE001 — the socket is likely already gone
             # SAID, NOT SWALLOWED — `test_no_silent_failures` caught this as a bare `pass` and it
             # was right to. "The socket is already gone" is the LIKELY cause and not a measured
@@ -4016,12 +4051,10 @@ async def events_stream(request: Request, product: str = "", card: str = "",
         await _event_temporal_once(feed, opening_for=opened)
         if card_ref:
             await _event_card_once(feed, card_project, card_ref)
-        resynced = False
         while True:
             records, expired = feed.after(seen)
             sent = False
-            if expired and not resynced:
-                resynced = True
+            if expired:
                 resync = feed.resync_frame(product)
                 seen = int(resync["id"])
                 yield (f"id: {resync['id']}\ndata: {json.dumps(resync, sort_keys=True)}\n\n")
@@ -4092,6 +4125,52 @@ async def scan_now(project: str, request: Request) -> dict:
     return {"started": outcome.data.get("started", []), "skipped": outcome.data.get("skipped", []),
             "todo": outcome.data.get("todo", []), "running": outcome.data.get("running", []),
             "message": outcome.message}
+
+
+class ProjectChanged(BaseModel):
+    """The HTTP receiver's body: the platform's own "project P changed", never a vendor's event
+    shape."""
+
+    project: str
+
+
+@app.post("/hooks/project-changed", include_in_schema=False)
+async def project_changed_receiver(request: Request) -> dict:
+    """The `http` trigger row's authenticated receiver: `{"project": "P"}` with the deployment's
+    trigger credential as `Authorization: Bearer <secret>` starts the same `scan` action the
+    poller starts work through. A caller without the credential is refused before its body is
+    read, and the polling schedule stays in place as the fallback."""
+    from beeverforge.adapters.trigger.registry import build_trigger
+
+    trigger = build_trigger()
+    if not getattr(trigger, "receiver", False):
+        raise HTTPException(status_code=404,
+                            detail="no HTTP trigger receiver is configured — set "
+                                   "BEEVERFORGE_TRIGGER=http and BEEVERFORGE_TRIGGER_TOKEN")
+    authorization = request.headers.get("authorization", "")
+    given = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+    if not trigger.authorised(given):
+        log.warning("BEEVERFORGE_TRIGGER_REFUSED a caller without the receiver's credential was "
+                    "refused on POST /hooks/project-changed")
+        raise HTTPException(status_code=401, detail="unauthorized")
+    raw = await request.body()
+    try:
+        loaded = json.loads(raw) if raw else None
+    except ValueError:
+        raise RequestValidationError([{"type": "json_invalid", "loc": ("body",),
+                                       "msg": "JSON decode error", "input": {}}]) from None
+    try:
+        body = ProjectChanged.model_validate(loaded)
+    except ValidationError as exc:
+        raise RequestValidationError(exc.errors()) from None
+    project = str(body.project or "").strip()
+    if not project:
+        raise HTTPException(status_code=400, detail="project is empty — name the project that "
+                                                    "changed")
+    outcome = await trigger.project_changed(project)
+    _raise_unless_ok(outcome)
+    return {"ok": True, "trigger": trigger.kind, "project": project, "message": outcome.message,
+            **dict(outcome.data)}
 
 
 @app.post("/api/temporal/approve/{project}/{issue}", dependencies=_AUTH,
@@ -4700,11 +4779,14 @@ def whoami(request: Request) -> dict:
 
     `scopes: null` means unscoped — every actor that predates #98, and the answer for an ordinary
     panel token. It is not the same as `[]`, and a front end must not read it as "no areas"."""
-    subject = _subject(request)
+    from beeverforge.policy import authz
+
+    subject = _with_the_open_deployments_role(_subject(request))
     scopes = _scopes_of(subject)
     return {"id": subject.id, "display": subject.display or subject.id or "",
             "known": subject.known,
             "scopes": sorted(scopes) if scopes is not None else None,
+            "roles": sorted(authz.roles_of(subject, env=os.environ)),
             # WHERE TO END THIS SESSION, when the deployment has a login to end (#33). Null on a
             # token deployment: there is nothing to sign out of, and a page must not draw a door.
             "logout": _sso.LOGOUT_PATH
@@ -4732,7 +4814,7 @@ def list_actions() -> list[dict]:
     an empty screen and no explanation."""
     return [
         {"name": s.name, "summary": s.summary, "required": list(s.required),
-         "optional": list(s.optional), "needs_admin": s.needs_admin,
+         "optional": list(s.optional), "needs_admin": s.needs_admin, "role": s.role,
          # WHOSE IT IS, beside whether it needs an admin (#741): a row that changes the deployment
          # itself is refused to every credential scoped to an area, so a screen of one's own can
          # leave it out for a board or a product credential instead of offering a button that

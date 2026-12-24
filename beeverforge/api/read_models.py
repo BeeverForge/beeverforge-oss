@@ -896,6 +896,7 @@ class WhoamiRead(ReadModel):
     display: str | None = None
     known: bool | None = None
     scopes: list[str] | None = None
+    roles: list[str] | None = None
     logout: str | None = None
 
 
@@ -910,6 +911,7 @@ class ActionRow(ReadModel):
     required: list[str] | None = None
     optional: list[str] | None = None
     needs_admin: bool | None = None
+    role: str | None = None
     installation: bool | None = None
     params: dict[str, str] | None = None
     choose_when: str | None = None

@@ -465,6 +465,20 @@ existed carries none, and a text already superseded is not stamped again: the he
 agreement until that status line is marked `(was accepted)` by hand, or until somebody accepts the
 revision, which then counts as a promise.
 
+**A requirement's acceptance is a record the core keeps.** The deployment's metrics store holds one
+`requirement_accepted` row per status change for the product: the requirement, the revision of its
+file that was accepted (the SHA-256 of its text), who accepted it and when. Accepting writes the
+record and the file's status line together, and the corpus reads the requirement's status from the
+record. When the file's line disagrees with the record the corpus reports
+`status-disagrees-with-record` and trusts the record; a file that says `accepted` with no record
+reads as `proposed`. A change that goes out for review is recorded when its file lands in the base
+unchanged. Editing a requirement's status line by hand in Git therefore changes nothing
+the factory trusts — use the product role or its actions to accept, drop or supersede. The first
+read after the upgrade migrates existing accepted files, and superseded files stamped
+`(was accepted)`, into records once per product; a file that cannot be read or has no readable
+status keeps no record and stays reported. A deployment with no metrics store that can be read back
+(none configured, or the in-memory sink) keeps reading the file's status line as before.
+
 The panel identifies people by token. Two shapes, and the difference is the whole point:
 
 ```bash

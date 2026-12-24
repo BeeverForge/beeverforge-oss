@@ -962,3 +962,29 @@ def test_a_message_is_shown_at_once_and_marked_by_its_own_acknowledgement():
     assert "sending…" in got["before"] and "recebi sua mensagem" in got["after"]
     assert got["items"] == 1, "the page's own message was drawn twice"
 
+
+
+def test_a_queued_message_is_told_on_the_event_stream_to_its_sender_alone(chat, monkeypatch):
+    from beeverforge.api import app as api
+    from beeverforge.api import event_feed
+
+    handle = chat.engine.get_workflow_handle
+
+    def queued(wid):
+        real = handle(wid)
+
+        async def query(name, arg, **kw):
+            got = await real.query(name, arg, **kw)
+            return {**got, "ahead": 1} if name == "where" else got
+
+        return SimpleNamespace(query=query)
+
+    monkeypatch.setattr(chat.engine, "get_workflow_handle", queued)
+    start = event_feed.feed().latest()
+    with TestClient(api.app) as client, _open(client, ANA) as ana:
+        subscribe(ana)
+        say(ana, "quando sai?")
+        until(ana, lambda f: f["kind"] == "status")
+
+    [status] = [r for r in event_feed.feed().after(start)[0] if r["envelope"]["kind"] == "status"]
+    assert status["only_person"] == "person:ana"
