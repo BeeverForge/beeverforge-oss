@@ -52,6 +52,7 @@ from beeverforge.product.evaluation.score import (
     score,
     totals,
 )
+from tests.a_scripted_session import Scripted
 
 ROOT = Path(__file__).resolve().parent.parent
 SHIPPED = DEFAULT_FIXTURE / "questions.yaml"
@@ -509,6 +510,14 @@ _BATTERY = Battery(questions=[
 ])
 
 
+def _a_role() -> Scripted:
+    """The product role's harness: it holds a session and says, to each question of the battery in
+    its order, what `_role_answers` says."""
+    role = Scripted(*(_role_answers(q.question) for q in _BATTERY.questions))
+    role.model = "scripted-model"
+    return role
+
+
 def test_the_runner_asks_every_question_through_the_engine_and_records_the_verdicts(
         tmp_path, monkeypatch):
     from beeverforge.product import engine
@@ -521,7 +530,7 @@ def test_the_runner_asks_every_question_through_the_engine_and_records_the_verdi
         return real(project, message, module=module)
 
     monkeypatch.setattr(engine, "turn", door)
-    role, judge = _Harness(_role_answers), _Harness(lambda p: '{"abstains": true}')
+    role, judge = _a_role(), _Harness(lambda p: '{"abstains": true}')
 
     record = run(_BATTERY, fixture=DEFAULT_FIXTURE, workdir=tmp_path, agent=role, judge=judge)
 
@@ -530,11 +539,8 @@ def test_the_runner_asks_every_question_through_the_engine_and_records_the_verdi
     assert len({m.conversation for m in doors}) == 3
     assert [m.speaker for m in doors] == [SPEAKERS["client"], SPEAKERS["engineer"],
                                           SPEAKERS["product admin"]]
-    # the REAL role wrote the prompt, over the fixture: its requirement index, its code mounted
-    phase, prompt = role.prompts[0]
-    assert phase == "product_answer"
-    assert "REQ-0002" in prompt and "0002-payment-reminders.md" in prompt
-    assert "src/larkledger/" in prompt
+    # each question opened its own session of the role
+    assert len(role.runs) == 3 and len({r.session for r in role.runs}) == 3
     # the verdicts, and who decided each
     first, lines, cards = record.answers
     assert first.answer == "The first reminder goes out 7 days after the due date (REQ-0002)."
@@ -553,7 +559,7 @@ def test_the_runner_asks_every_question_through_the_engine_and_records_the_verdi
 
 
 def test_the_record_is_written_dated_as_json_and_a_short_summary(tmp_path):
-    role, judge = _Harness(_role_answers), _Harness(lambda p: '{"abstains": true}')
+    role, judge = _a_role(), _Harness(lambda p: '{"abstains": true}')
     record = run(_BATTERY, fixture=DEFAULT_FIXTURE, workdir=tmp_path / "run", agent=role,
                  judge=judge, questions_file=SHIPPED)
 

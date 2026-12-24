@@ -167,12 +167,10 @@ async def test_each_rounds_telling_is_an_item_of_its_own(monkeypatch):
     async def announce(_project, *, id, **_kw):
         ids.append(id)
 
-    async def nothing(*_a):
-        return ""
-
     monkeypatch.setattr("beeverforge.product.door.announce", announce)
+    # a role that writes its own cards is told of them by the breakdown's sentence
+    monkeypatch.setattr("beeverforge.roles.who_writes_cards.the_tech_lead", lambda _p: False)
     monkeypatch.setattr(confirm, "breakdown_told", lambda *a, **k: "x")
-    monkeypatch.setattr(acts, "_asked_about_what_a_person_verifies", nothing)
     for gone_on in (0, 1, 2):
         await acts._tell_the_breakdown(SimpleNamespace(), ProductBreakdownInput(
             project="acme", number=6, conversation="C", rounds_left=1, gone_on=gone_on), [])
@@ -202,12 +200,10 @@ def test_a_card_given_up_after_its_drafts_is_counted_and_the_operators_read_how_
                                                    number="REQ-0001", drafts=2, language="en")
 
 
-def test_both_ways_a_card_is_written_count_the_one_they_give_up(tmp_path, monkeypatch):
+def test_the_way_a_card_is_written_counts_the_one_it_gives_up(tmp_path, monkeypatch):
     from tests.test_a_card_is_drafted_and_judged_before_the_yes import ISSUE, _vet
 
     spent = []
     monkeypatch.setattr(cards, "_drafts_spent", spent.append)
     _vet({**ISSUE, "acceptance_criteria": []}, lambda p: "{}", lambda p: None)
-    cards.compose(draft=lambda p: None, judge=None, rubric=SimpleNamespace(id="r", version=1),
-                  template="", conversation="", request="x", project_name="shop")
-    assert len(spent) == 2 and spent[1] == "shop"
+    assert spent == ["books"]

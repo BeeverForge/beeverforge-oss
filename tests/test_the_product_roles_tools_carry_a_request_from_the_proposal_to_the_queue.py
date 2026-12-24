@@ -51,6 +51,8 @@ def _board_of(desk) -> dict:
 
 def test_a_card_that_cannot_be_built_refuses_the_proposal_before_it_is_shown(session):
     """Mended by the role now, and not found out after the person's yes."""
+    cards = session.project.cards.model_copy(update={"author": "product"})   # its role writes cards
+    session.project = session.project.model_copy(update={"cards": cards})
     session.wrote("we need a closing pack")
     desk = session.desk(turn="m1")
     bad = {**_two_cards()[0], "criteria": [{"must": "the pack is good", "proof": "it will feel it"}]}

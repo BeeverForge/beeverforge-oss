@@ -412,6 +412,8 @@ async def test_product_ingest_still_answers_what_it_read_inside_the_request(prod
         raise AssertionError("product_ingest asked the durable engine")
 
     monkeypatch.setattr(catalog, "_connected", _no_engine)
+    # that a document was read is told by the role's own session: stood in, no model is called
+    monkeypatch.setattr("beeverforge.roles.news.write", lambda *a, **k: "")
     out = await actions.perform("product_ingest", by=_admin(), project="tidewater",
                                 path="notes/2020-02-10-kickoff.md")
 

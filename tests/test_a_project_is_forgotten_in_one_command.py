@@ -618,6 +618,15 @@ def test_every_kind_it_forgets_is_one_the_store_knows_and_never_the_people():
         known - forgotten - kept - {PEOPLE, NAMES})
 
 
+def _laid_out(project, *titles: str) -> None:
+    """A plan kept in the project's store, as the plans laid out before are."""
+    from beeverforge.product import plans
+
+    items = [plans.PlanItem(id=n, position=n, title=t) for n, t in enumerate(titles, start=1)]
+    plans._change(project, lambda kept: kept.append(
+        plans.Plan(conversation="sala", laid_out_by="ana", items=items)) or True)
+
+
 def test_the_plans_the_role_laid_out_go_with_the_intake_and_another_projects_stay(remembered):
     """#485: the plan the role laid out in a conversation is a store of its own (`plans.json`),
     holding requirement titles drawn from the conversation — forgotten with the intake, read back
@@ -625,8 +634,8 @@ def test_the_plans_the_role_laid_out_go_with_the_intake_and_another_projects_sta
     from beeverforge.product import plans
 
     books, shop = remembered["books"], remembered["shop"]
-    plans.record(books, "sala", ["Saldo do mês", "Extrato"], by="ana")
-    plans.record(shop, "sala", ["Carrinho"], by="ana")
+    _laid_out(books, "Saldo do mês", "Extrato")
+    _laid_out(shop, "Carrinho")
 
     done = _forget("books", "--yes", "--no-backup")
 
@@ -683,7 +692,7 @@ def test_forget_conversations_deletes_the_plans_laid_out_in_them(remembered):
 
     books, books_api, shop = remembered["books"], remembered["books-api"], remembered["shop"]
     for project in (books, books_api, shop):
-        plans.record(project, "sala", ["Saldo do mês"], by="ana")
+        _laid_out(project, "Saldo do mês")
 
     done = CliRunner().invoke(app, ["project", "forget-conversations", "books", "--yes"])
 

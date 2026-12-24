@@ -540,7 +540,7 @@ def test_a_breakdown_that_asks_says_what_its_cards_say_now(world, heard):
     for results in ([asked], [WriteResult(ok=True, ref=f"#{ref}", existed=True, front="x")]):
         activities._the_work_is_told(world.project, ProductBreakdownInput(
             project="acme", number=1, actor=BRUNO, conversation=HIS_ROOM, language="en"),
-            results, prepared.Queued(), False, "")
+            results, prepared.Queued(), False)
     with_a_question, with_none = _on(heard, HIS_ROOM)
     assert f"{SAYS_NOW}" in with_a_question and "It says now: “it goes 60 days ahead”." in (
         with_a_question)

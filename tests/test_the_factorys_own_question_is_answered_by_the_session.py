@@ -100,12 +100,6 @@ def test_it_is_told_what_people_said_and_the_product_remembers(consult, monkeypa
     assert "SAID BEFORE" in harness.runs[0].message
 
 
-def test_a_classic_project_asks_the_classic_role_as_ever(consult, session):
-    harness = Scripted(classic="uma resposta")
-    answer, _ = consult(project=session.project, harness=harness)
-    assert answer.text == "uma resposta" and harness.runs == [] and len(harness.asked) == 1
-
-
 # ── nobody's conversation ───────────────────────────────────────────────────────────────────────
 
 def test_nothing_of_it_is_recorded_or_kept_and_no_persons_session_is_touched(
@@ -204,7 +198,7 @@ def test_a_harness_that_cannot_hold_a_session_is_refused_by_name_never_answered_
             raise AssertionError("the classic role was asked")
 
     answer, _ = consult(harness=OneCall())
-    assert not answer.ok and "product.conversation" in answer.error and "other" in answer.error
+    assert not answer.ok and "session" in answer.error and "other" in answer.error
     assert "BEEVERFORGE_ROLE_SESSION_UNAVAILABLE" in caplog.text
 
 
@@ -228,8 +222,6 @@ def test_documents_that_cannot_be_read_are_said_and_nobody_is_asked(session):
                              context=lambda: SimpleNamespace(available=False, reason="no docs"))
     answer = engine.consult(module.project, QUESTION, module=module)
     assert (answer.ok, answer.error, harness.runs) == (False, "no docs", [])
-
-
 
 
 # ── the bound, the Stop and the lock ────────────────────────────────────────────────────────────

@@ -546,14 +546,14 @@ def test_every_conversation_door_into_a_breakdown_says_the_wait(started, monkeyp
 def test_the_breakdown_itself_files_nothing_and_asks_no_model(started, monkeypatch):
     """The sink asks as well as the doors: a door nobody has written yet still gets the wait."""
     from beeverforge.product import module as product_module
-    from beeverforge.product.module import ProductModule
     from beeverforge.registry import ProjectRegistry
+    from beeverforge.roles import breakdown
 
     _write_requirement(started, 1, accepted=True)
-    monkeypatch.setattr(product_module.ProductModule, "_role", lambda self: (_ for _ in ()).throw(
-        AssertionError("a model was asked to draft cards for a product with no code")))
-    module = ProductModule(ProjectRegistry().get("myapp"), via="cli")
-    results = module.break_down(1, actor="ana", asked_for=True)
+    monkeypatch.setattr(product_module, "may_act", lambda *a, **k: True)
+    monkeypatch.setattr(breakdown, "_Work", lambda *a, **k: pytest.fail(
+        "a turn was opened to draft cards for a product with no code"))
+    results = breakdown.cards_of(ProjectRegistry().get("myapp"), 1, actor="ana", asked_for=True)
 
     assert [(r.ok, r.waits_for_code) for r in results] == [(False, True)]
 

@@ -18,7 +18,7 @@ THE BED IS THE BATTERY'S `saltmarsh` FIXTURE, and its context is what the core's
 `test_the_fixture_is_exactly_what_the_import_lands` imports `brought/` into the fixture's base and
 compares every byte. Each test states a family's rule with its cases read from the code — every
 status the corpus knows, every kind of open item `importing` can say, every language the event's
-sentence is written in — and the event's producer is read from `events.PRODUCERS`.
+sentence is written in.
 """
 
 from __future__ import annotations
@@ -53,6 +53,14 @@ from tests.test_requirements_are_imported_under_the_corpus_rules import (  # noq
 FIXTURE = Path(__file__).parent / "fixtures" / "evaluation" / "saltmarsh"
 RECORD = next((FIXTURE / "context" / ".beeverforge" / "imports").glob("*/record.json"))
 ASKED = "joana"
+
+
+@pytest.fixture(autouse=True)
+def _the_role_says_the_fact_as_it_is_handed_it(monkeypatch):
+    """What happened is handed to the role, which tells it in its own words: here they are the
+    words it was handed."""
+    monkeypatch.setattr("beeverforge.roles.news.write",
+                        lambda project, *, facts, **_k: facts.asked)
 
 
 def _review(corpus=None, *, decisions=None, record=None) -> importing.Review:
@@ -163,16 +171,13 @@ def _telling(monkeypatch, *, reached=lambda: True) -> list[tuple[str, str]]:
 
 
 def test_the_import_is_the_events_producer_and_it_tells_it(deployment, monkeypatch):  # noqa: F811
-    """The producer `events.PRODUCERS` names is the one that tells it: an import through the
-    action tells ONE event, of the kind `imported`, under the id of the import its record names —
-    and nothing else is told."""
+    """An import through the action tells ONE event, of the kind `imported`, under the id of the
+    import its record names — and nothing else is told."""
     told = _telling(monkeypatch)
     _seeded(deployment)
 
     said = _act(source=str(_a_round(deployment.tmp)), yes=True)
 
-    assert events.PRODUCERS[events.IMPORTED] == \
-        "beeverforge/product/module.py::import_requirements"
     ident = json.loads(_main(deployment.bare, said.data["ref"]))["id"]
     assert [i for i, _ in told] == [events._event_id(events.IMPORTED, deployment.project, ident)]
 

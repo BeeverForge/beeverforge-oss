@@ -33,6 +33,15 @@ from beeverforge.product.documents.store import Store, documents_dir
 from tests import documents_bed as bed
 
 
+@pytest.fixture(autouse=True)
+def _the_role_says_the_fact(monkeypatch):
+    """What happened is handed to the role to word (record 0068), which is a model's turn over the
+    context repository; here it says the fact as it was handed it."""
+    from beeverforge.roles import news
+
+    monkeypatch.setattr(news, "write", lambda project, *, facts, **_kw: facts.asked)
+
+
 def _every_unreadable(key: str) -> list[dict]:
     """Every unreadable document, the client's and the internal ones, as a floor reads them."""
     seen = overview(key, internal=True)
@@ -727,35 +736,6 @@ def test_a_turn_nobody_named_and_a_pack_another_turn_may_read_name_every_documen
     assert _the_read_model(module, "/views/mine")["audience"] == "internal"
     shared = _the_read_model(module, "/views/shared")
     assert shared["audience"] == "internal" and shared["speaker"] == ""
-
-
-def test_a_turn_s_documents_are_decided_by_the_speaker_and_the_conversation(monkeypatch):
-    """Through the path a turn takes: `answer` hands the facts and the briefing the audience of the
-    turn — every document, whoever the speaker and whatever the conversation."""
-    from beeverforge.product.config import ProductLink
-    from beeverforge.product.loader import ProductContext
-    from beeverforge.product.module import ProductModule
-    from beeverforge.product.speaker import ADMIN, CLIENT, ENGINEER, Person
-
-    seen: list = []
-    module = ProductModule(bed.project(Path("/tmp")), context=ProductContext(
-        link=ProductLink(active=True, docs_repo="lark/context")))
-    monkeypatch.setattr(module, "_workspace", lambda: (None, None))
-    monkeypatch.setattr(module, "already_asked", lambda _q: "")
-
-    class _Role:
-        def answer(self, **_kw):
-            seen.append(module._documents_audience)
-            return SimpleNamespace(ok=True, text="ok", reading=None)
-
-    monkeypatch.setattr(module, "_role", lambda **_kw: _Role())
-    monkeypatch.setattr("beeverforge.product.module._bound_answer", lambda _m, answer: answer)
-    for role, private in ((ENGINEER, True), (ADMIN, True), (ENGINEER, False), (CLIENT, True)):
-        module.answer("what could not be read?", speaker=Person(id="p1", role=role),
-                      private=private)
-
-    # EVERY TURN READS EVERY DOCUMENT, whoever speaks (the product owner's decision of 2026-09-25)
-    assert seen == ["internal", "internal", "internal", "internal"]
 
 
 def test_the_briefing_names_a_document_only_to_a_turn_that_may_read_it(both_kinds):

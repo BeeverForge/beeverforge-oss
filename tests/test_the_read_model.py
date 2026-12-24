@@ -876,17 +876,6 @@ def test_a_turn_answering_somebody_is_handed_the_model_and_names_only_them(made,
     assert len(built) == 2, "once per module, which is once per turn"
 
 
-def test_answer_marks_the_module_for_the_model_before_it_builds_the_role():
-    """The wiring, read where it is: `answer()` says who asks before `_role()` writes the pack."""
-    import inspect
-
-    from beeverforge.product.module import ProductModule
-
-    source = inspect.getsource(ProductModule.answer)
-    assert source.index("self._facts_for =") < source.index("self._role(")
-    assert "_the_read_model(self, root)" in inspect.getsource(ProductModule._write_facts)
-
-
 def test_the_role_is_told_what_the_new_files_hold_and_to_name_nobody():
     from beeverforge.product.role import ProductRole
 

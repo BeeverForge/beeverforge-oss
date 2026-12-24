@@ -74,40 +74,9 @@ def test_what_is_not_known_is_not_claimed(tmp_path, code):
 
 # ── the first draft ────────────────────────────────────────────────────────────────────────────
 
-def _composed(home, *drafts):
-    prompts: list[str] = []
-    answers = iter(drafts)
-
-    def draft(prompt: str):
-        prompts.append(prompt)
-        return next(answers)
-
-    said = cards.compose(draft=draft, judge=None, rubric=cards.load_rubric(),
-                         template=cards.load_template(language="en"),
-                         conversation="person: write down last week's decision as an ADR",
-                         request="write down last week's decision as an ADR", language="en",
-                         records=home)
-    return said, prompts
-
 
 def _home():
     return design_records.home(_project(), docs_path=CONTEXT, code_path=CODE)
-
-
-def test_the_drafter_is_told_where_the_records_live():
-    composed, [prompt] = _composed(_home(), _draft(RIGHT))
-
-    assert "`design-records/NNNN-short-title.md`" in prompt and "acme/shop-context" in prompt
-    assert composed.ok and RIGHT in composed.card
-
-
-def test_a_first_draft_that_puts_it_in_the_code_repository_never_reaches_the_person():
-    """THE AFTERNOON'S DRAFT: redrafted with the right place, inside the same turn."""
-    composed, prompts = _composed(_home(), _draft(WRONG, where=" in the code repository"),
-                                  _draft(RIGHT))
-
-    assert len(prompts) == 2 and f"`{RIGHT}`" in prompts[1], prompts[1][-900:]
-    assert composed.ok and RIGHT in composed.card and WRONG not in composed.card
 
 
 @pytest.mark.parametrize("draft, misplaced", [

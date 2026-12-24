@@ -365,7 +365,7 @@ def _the_prompts_off(tmp_path, monkeypatch) -> dict[str, bytes]:
         return the_prompts(tmp_path / "off")
 
 
-@pytest.mark.parametrize("prompt", ["answer", "draft", "issues", "survey"])
+@pytest.mark.parametrize("prompt", ["issues", "survey"])
 def test_a_prompt_of_a_pack_that_holds_the_file_gains_the_one_line_naming_it_and_nothing_else(
         prompt, tmp_path, monkeypatch):
     from beeverforge.product.role import _knowledge_line
@@ -381,7 +381,7 @@ def test_a_prompt_of_a_pack_that_holds_the_file_gains_the_one_line_naming_it_and
     assert [line for line in now if line not in added] == was, f"the rest of {name} moved"
 
 
-@pytest.mark.parametrize("prompt", ["answer", "draft", "issues", "survey"])
+@pytest.mark.parametrize("prompt", ["issues", "survey"])
 def test_a_prompt_of_a_pack_without_the_file_names_none_though_the_source_is_on(
         prompt, tmp_path, monkeypatch):
     name = f"prompts/{prompt}.txt"

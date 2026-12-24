@@ -50,7 +50,6 @@ from beeverforge.runtime.temporal import conversation as conversation_mod
 from beeverforge.runtime.temporal.activities import conversation_report
 from beeverforge.runtime.temporal.conversation import ConversationWorkflow
 from beeverforge.runtime.temporal.io import OverheardInput, TurnInput
-from tests.the_sink_door import SINK_DOOR
 
 #: THIS FILE STARTS ITS OWN ENGINE, like `test_temporal_workflow`. `WorkflowEnvironment` boots an
 #: ephemeral Temporal on a port it picked and owns its whole life. Everything else in the suite is
@@ -224,7 +223,7 @@ async def test_two_messages_in_the_SAME_conversation_run_one_after_the_other(env
 async def test_the_second_sender_is_acknowledged_within_two_seconds_and_NOBODY_is_named(
         env, registry):
     """ADR-0051 D5: busy is a presence, never a refusal. The second person in a room hears within
-    two seconds that the message is kept and they are next — and nothing in what they get back
+    two seconds (the acknowledgement's state) that the message is kept and they are next — and nothing in what they get back
     says who the role is answering."""
     w = _Worker()
     released = w.hold("devagar")
@@ -238,7 +237,7 @@ async def test_the_second_sender_is_acknowledged_within_two_seconds_and_NOBODY_i
 
         assert took < 2.0, f"the second sender waited {took:.2f}s for an acknowledgement"
         assert ack.accepted and ack.state == door.QUEUED and ack.ahead == 1, ack
-        assert ack.text == voice.you_are_next(ahead=1, language=LANG, agent_name=AGENT)
+        assert ack.text == "", "where the role is a session the platform words no receipt"
         assert ALICE not in ack.model_dump_json(), "the acknowledgement names the other person"
         released.set()
         await _answer(env, ack)
@@ -455,15 +454,6 @@ async def test_the_door_REFUSES_what_it_will_not_enqueue(message, project, why):
     assert not ack.accepted and why in ack.reason, ack
 
 
-def test_only_what_READS_skips_the_turn():
-    """The fast path is the engine's read-only intents that spend no model call — decided by the
-    word list, so the door can decide it without calling anything."""
-    for said in ("status", "Nina, faz a triagem do board", "quem é você?"):
-        assert engine.reads_only(said), said
-    for said in ("olha o que está parado", "quero um relatório mensal", "sim", "fecha o #12"):
-        assert not engine.reads_only(said), said
-
-
 # ── one speaker's burst is one turn, and nobody jumps the queue ─────────────────────────────────
 
 async def test_a_burst_is_heard_out_and_answered_as_ONE_turn(env, registry):
@@ -499,8 +489,7 @@ async def test_what_one_speaker_sent_while_the_role_was_busy_is_one_turn_and_NOB
         d1 = await _send(env, _message("d1", speaker=DAVE), registry["books"])
 
         assert (a1.ahead, b1.ahead, d1.ahead) == (1, 2, 3), (a1, b1, d1)
-        assert b1.text == voice.you_are_next(ahead=2, language=LANG, agent_name=AGENT)
-        assert a2.text == "", "a line joining its speaker's waiting turn was acknowledged again"
+        assert b1.text == "" and a2.text == ""
         released.set()
         for ack in (a1, b1, a2, d1):
             await _answer(env, ack)
@@ -528,7 +517,7 @@ async def test_a_message_sent_TWICE_is_one_turn_and_the_retry_reads_the_first_an
 
 async def test_a_turn_past_its_BOUND_is_handed_off_and_its_answer_comes_back_through_the_door(
         env, registry, monkeypatch):
-    """ADR-0051 D6. The person hears, at the bound, that the work goes on; the conversation moves
+    """ADR-0051 D6. At the bound the conversation moves
     on to the next turn; and the answer, when it comes, returns through the door as an internal
     event and is published to the message it answers. Since #267 slice 3 that is the door's own
     path for the factory (`door.report`), because `receive` refuses an event: the spy sits on the
@@ -549,8 +538,7 @@ async def test_a_turn_past_its_BOUND_is_handed_off_and_its_answer_comes_back_thr
         long = await _send(env, _message("devagar, um levantamento", speaker=ALICE),
                            registry["books"], bounded)
         promised = await _answer(env, long)
-        assert [(r.kind, r.text) for r in promised] == [
-            ("handoff", voice.handed_off(language=LANG, agent_name=AGENT))]
+        assert promised == [], "where the role is a session the platform says nothing of its own"
 
         after = await _send(env, _message("e o resto?", speaker=BOB), registry["books"], bounded)
         assert (await _answer(env, after))[-1].text == "resposta a: e o resto?", (
@@ -567,25 +555,6 @@ async def test_a_turn_past_its_BOUND_is_handed_off_and_its_answer_comes_back_thr
     assert stands["state"] == door.ANSWERED, stands
     assert [r["text"] for r in stands["replies"]] == ["resposta a: devagar, um levantamento"]
     assert [e.in_reply_to for e in events] == [long.id], "the late answer did not use the door"
-
-
-# ── what only reads is answered beside a busy turn ──────────────────────────────────────────────
-
-async def test_what_only_asks_to_be_SHOWN_is_answered_beside_a_busy_turn(env, registry):
-    """Decision 5: nobody jumps the queue inside a group — except a read. "status" while the role
-    answers somebody else is shown at once, with no turn and no model call."""
-    w = _Worker()
-    released = w.hold("devagar")
-    async with _worker(env, w):
-        await _send(env, _message("devagar, um pedido", speaker=ALICE), registry["books"])
-        await _until(lambda: w.started("devagar, um pedido"))
-        asked = await _send(env, _message("status", speaker=BOB), registry["books"])
-
-        assert asked.text == "", "a read was acknowledged as if it waited"
-        assert (await _answer(env, asked))[-1].text == "status: tudo em dia"
-        assert w.turns[0]["end"] is None, "the read waited for the turn"
-        released.set()
-    assert [t["text"] for t in w.turns] == ["devagar, um pedido"]
 
 
 # ── history is bounded, and nothing seen is forgotten ───────────────────────────────────────────
@@ -642,14 +611,14 @@ async def test_the_PANEL_row_sends_through_the_door_and_answers_in_one_call(
 
     assert outcome.ok, outcome.message
     assert outcome.message == "resposta a: o extrato pode mudar?"
-    assert outcome.data["pending"] is False and outcome.data["acknowledged"]
+    assert outcome.data["pending"] is False and outcome.data["acknowledged"] == ""
     assert [(t["conversation"], t["speaker"]) for t in w.turns] == [("books", "U0CLIENT")]
 
 
 @pytest.fixture
 def engine_for_other_threads(env, monkeypatch):
     """What a caller with no client of its own reaches: a fresh client of THIS test's engine, made
-    in the caller's own event loop (the chat adapter and `door.tell` run theirs on a thread)."""
+    in the caller's own event loop (the chat adapter runs its own on a thread)."""
     target = env.client.service_client.config.target_host
 
     async def _connect():
@@ -659,12 +628,11 @@ def engine_for_other_threads(env, monkeypatch):
     monkeypatch.setattr(door, "_engine", _connect)
 
 
-async def test_the_CHAT_adapter_hears_the_acknowledgement_BEFORE_the_answer(
+async def test_the_CHAT_adapter_goes_through_the_door_and_says_no_receipt(
         env, registry, engine_for_other_threads, monkeypatch):
-    """`channel.handle` goes through the door like every transport, and the acknowledgement
-    reaches its `notify` the moment the door has it — before the slow part, where #266 slice 2
-    had moved it beside the answer. Since #266 slice 6 the add-on says who its user is (`people`),
-    that the role was mentioned, and its own name (`via`)."""
+    """`channel.handle` goes through the door like every transport and returns the role's answer;
+    its `notify` hears no worded receipt. The add-on says who its user is (`people`), that the
+    role was mentioned, and its own name (`via`)."""
     from beeverforge.product import channel
 
     class _People:
@@ -681,151 +649,12 @@ async def test_the_CHAT_adapter_hears_the_acknowledgement_BEFORE_the_answer(
             channel.handle, registry["books"], text="devagar, o extrato", user=ALICE,
             conversation="T1", people=_People(), via="chat", mentioned=True,
             notify=heard.append))
-        await _until(lambda: bool(heard) and w.started("devagar, o extrato"))
+        await _until(lambda: w.started("devagar, o extrato"))
         assert not answering.done(), "the answer came before the turn was let go"
-        assert heard == [voice.on_it(language=LANG, agent_name=AGENT, seed="devagar, o extrato")]
         released.set()
         said = await answering
     assert said == "resposta a: devagar, o extrato"
-    assert heard == [voice.on_it(language=LANG, agent_name=AGENT, seed="devagar, o extrato")], (
-        "a receipt came again beside the answer")
-
-
-async def test_an_INTERNAL_EVENT_is_recorded_first_and_published_through_the_door(
-        env, registry, engine_for_other_threads, monkeypatch):
-    """The baseline's outcome, and anything the role says outside a turn: `door.tell` records it
-    in the product's memory, then sends it through the door onto the conversation it belongs to,
-    where it is published to the message it answers."""
-    rows: list[dict] = []
-
-    class _Table:
-        def record(self, rec):
-            rows.append({"project": rec.project, "ticket": rec.ticket, "role": rec.role,
-                         "text": rec.extra.get("text")})
-            return True
-
-    monkeypatch.setattr(SINK_DOOR, lambda *a, **k: _Table())
-    w = _Worker()
-    async with _worker(env, w):
-        asked = await _send(env, _message("documenta o que já existe", speaker="U0ADMIN"),
-                            registry["books"])
-        await _answer(env, asked)
-        told = await asyncio.to_thread(door.tell, registry["books"], conversation="sala",
-                                       text="pronto: escrevi o que o produto faz hoje",
-                                       in_reply_to=asked.id, addressed_to="U0ADMIN")
-        assert told
-        stands = None
-        for _ in range(100):
-            stands = await env.client.get_workflow_handle(asked.workflow_id).query("where",
-                                                                                   asked.id)
-            if stands["replies"] and stands["replies"][-1]["text"].startswith("pronto"):
-                break
-            await asyncio.sleep(0.05)
-    assert [r["text"] for r in stands["replies"]] == ["pronto: escrevi o que o produto faz hoje"]
-    assert rows == [{"project": product_key(registry["books"]), "ticket": "sala",
-                     "role": "agent", "text": "pronto: escrevi o que o produto faz hoje"}]
-
-
-# ── the read-only fast path, in the engine ──────────────────────────────────────────────────────
-
-class _NoTurn:
-    """A module that can be READ and must never be asked to think: every verb of a turn raises."""
-
-    def __init__(self) -> None:
-        self.released = 0
-
-    def context(self, **_kw):
-        from types import SimpleNamespace
-
-        from beeverforge.product.corpus import Corpus
-
-        return SimpleNamespace(available=True, reason="", corpus=Corpus())
-
-    def _never(self, *a, **k):
-        raise AssertionError("the read-only path took a turn")
-
-    answer = confirmed = settle_acceptance = draft = close_decisions_answered = _never
-
-    def release(self):
-        self.released += 1
-
-
-@pytest.fixture
-def recorded(monkeypatch) -> list[tuple[str, str]]:
-    from beeverforge.memory import transcript
-
-    said: list[tuple[str, str]] = []
-    monkeypatch.setattr(transcript, "record",
-                        lambda project, *, role, text, **_k: said.append((role, text)) or "ts")
-    monkeypatch.setattr(engine, "_waiting_line", lambda project: "")
-    return said
-
-
-def test_the_fast_path_answers_a_read_WITHOUT_a_turn_and_touches_nothing_staged(recorded):
-    """No settle, no model, no staging: "status" while a proposal waits in the conversation is
-    shown the status, and the proposal is still there for the yes it is waiting for."""
-    from beeverforge.product import staging
-
-    project = _project()
-    staging.remember("sala", {"kind": "fact", "term": "erp", "body": "usa Primavera",
-                              "said_by": ""}, project=project)
-    module = _NoTurn()
-    try:
-        replies = engine.fast(project, _message("status", speaker=BOB), module=module)
-
-        assert replies[-1].text == voice.corpus_state(available=True, requirements=0,
-                                                      promises=0, language=LANG)
-        assert replies[-1].addressed_to == BOB and replies[-1].conversation == "sala"
-        assert staging.pending_for("sala", project=project) is not None, \
-            "the read touched the staged proposal"
-        assert recorded == [("person", "status"), ("agent", replies[-1].text)]
-        assert module.released == 1
-    finally:
-        staging._PENDING.clear()
-
-
-def test_the_fast_path_handed_something_that_is_NOT_a_read_says_so_rather_than_take_a_turn(
-        recorded):
-    replies = engine.fast(_project(), _message("quero um relatório mensal", speaker=BOB),
-                          module=_NoTurn())
-
-    assert [r.text for r in replies] == [voice.broke(language=LANG)]
-
-
-# ── the baseline's outcome is an internal event on the conversation it was asked in ─────────────
-
-def test_the_first_pass_reports_back_THROUGH_THE_DOOR_to_the_conversation_that_asked(
-        monkeypatch):
-    """The outcome of the asynchronous task the role started goes back through `door.tell` —
-    recorded, then published on the conversation the request came from, answering the message
-    that asked — never a bare `say` on a channel from the pass's thread."""
-    from pathlib import Path
-
-    told: list[dict] = []
-    done = threading.Event()
-
-    def _tell(project, **kw):
-        told.append(kw)
-        done.set()
-        return True
-
-    monkeypatch.setattr(door, "tell", _tell)
-
-    class _Surveying:
-        def baseline(self):
-            from beeverforge.product.authoring import WriteResult
-
-            return WriteResult(ok=True, url="https://forge.example/pull/9")
-
-    engine._baseline_reply(_project(), _Surveying(), AGENT, "U0ADMIN", None,
-                           conversation="person:ana", room="", asked="m-7")
-
-    assert done.wait(5), "the pass finished and never reported back"
-    assert told == [{"conversation": "person:ana", "text": voice.baseline_done(
-        ok=True, url="https://forge.example/pull/9", detail="", existed=False, language=LANG,
-        agent_name=AGENT), "room": "", "in_reply_to": "m-7", "addressed_to": "U0ADMIN"}]
-    assert "build_channel" not in Path(engine.__file__).read_text(), (
-        "the engine reaches a channel again")
+    assert heard == []
 
 
 # ── the documented numbers are the code's ───────────────────────────────────────────────────────

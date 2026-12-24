@@ -31,7 +31,6 @@ import time
 
 import pytest
 import yaml
-from temporalio import activity
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
@@ -41,7 +40,7 @@ from beeverforge.contracts.product import ProductConfig
 from beeverforge.contracts.project import Project
 from beeverforge.memory import transcript
 from beeverforge.memory.transcript import TRANSCRIPT_KIND
-from beeverforge.product import addressing, door, engine, speaker, staging, voice
+from beeverforge.product import addressing, door, speaker, voice
 from beeverforge.product.engine import Message, Reply
 from beeverforge.product.key import product_key
 from beeverforge.product.module import may_act
@@ -49,12 +48,9 @@ from beeverforge.registry import ProjectRegistry
 from beeverforge.runtime.temporal import TASK_QUEUE
 from beeverforge.runtime.temporal.activities import (
     conversation_overheard,
-    conversation_report,
-    conversation_turn,
 )
 from beeverforge.runtime.temporal.conversation import ConversationWorkflow
-from beeverforge.runtime.temporal.io import TurnInput
-from tests.test_the_conversation_is_pinned import PLAIN, REQUEST, _asking, _Module
+from tests.test_the_conversation_is_pinned import _Module
 from tests.test_the_one_door import _Worker
 from tests.the_sink_door import SINK_DOOR
 from tests.the_tree_read_once import parsed
@@ -354,30 +350,6 @@ def test_nothing_the_core_writes_wears_a_vendor_mention():
     assert not found, "the core builds a vendor's mention again:\n  " + "\n  ".join(found)
 
 
-def test_the_admins_named_under_a_proposal_are_named_as_people():
-    from beeverforge.product.engine import _admin_mentions
-
-    project = _project(admins=[ANA, BIA], accept_on_behalf=True)
-    assert _admin_mentions(project) == f"{ANA} {BIA}"
-
-
-def test_a_draft_records_who_asked_as_the_person(table, ledger):
-    """What a turn stages says who asked by the person's id — the value the requester's own yes
-    is compared with, and what the requirement file will name."""
-    project = _project(admins=[ANA])
-    module = _asking(project)
-    staging._PENDING.clear()
-    try:
-        engine.turn(project, Message(project="books", conversation="person:bia", speaker=BIA,
-                                     text=REQUEST, mentions_role=True), module=module)
-        _key, staged = staging.find_waiting("person:bia", "person:bia", project=project,
-                                            person=BIA)
-    finally:
-        staging._PENDING.clear()
-    assert staged is not None and staged["asked_by"] == BIA and staged["requester"] == BIA
-    assert module.asked("draft") == [{"request": REQUEST, "asked_by": BIA}]
-
-
 # ── 3. what "addressed to the role" means ───────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("direct, mentioned, in_reply_to, takes_part, why", [
@@ -528,7 +500,7 @@ async def test_a_room_message_not_addressed_to_the_role_is_KEPT_and_starts_no_tu
         ack = await door.receive(_said("alguém viu o relatório de ontem?"), project=books,
                                  client=env.client, settings=QUICK)
         assert ack.accepted and ack.state == door.OVERHEARD
-        assert ack.text == voice.overheard(language=LANG, agent_name=AGENT)
+        assert ack.text == "", "the platform says nothing of its own at the door"
         await _until(lambda: bool(table.said("alguém viu o relatório de ontem?")))
         stands = await _settled(env, ack)
         watched = await door.watch(env.client, ack.workflow_id, 0)
@@ -635,15 +607,6 @@ async def test_what_was_kept_is_never_in_a_prompt_and_is_found_by_recall(table, 
                       text="o fornecedor Tabajara entrega na sexta")
     module = _Module(project)
 
-    engine.turn(project, Message(project="books", conversation="books", speaker=ANA,
-                                 text="o que sabemos do fornecedor Tabajara?",
-                                 mentions_role=True), module=module)
-
-    [asked] = module.asked("answer")
-    prompt = asked["conversation"]
-    assert "entrega na sexta" in prompt, "the recall block was not built at all"
-    assert "atrasou" not in prompt and "desconto" not in prompt, prompt
-
     monkeypatch.setattr(catalog, "_product_module", lambda _n, **_k: (module, project, None))
     found = await actions.perform("product_recall", by=Actor(id=ANA, via="panel"),
                                   project="books", query="fornecedor Tabajara")
@@ -668,84 +631,12 @@ def test_the_room_is_SHOWN_every_line_and_a_prompt_reads_none_it_was_not_for(tab
 
 # ── 4. the whole conversation, with no add-on installed ─────────────────────────────────────────
 
-async def test_the_whole_conversation_works_with_no_add_on_installed(env, books, table, ledger,
-                                                                     monkeypatch):
-    """#266 slice 6's second criterion. Every add-on hidden, and any attempt to build a channel
-    refused: the CLI asks and is answered; a person on the panel asks in their own conversation,
-    is shown a draft, types "sim" and it is written in their name; in the project's room a line to
-    the others is kept, and one that names the role is answered — all through the one door, on the
-    conversation workflow and the worker's real turn."""
-    from beeverforge import actions, plugins
-    from beeverforge.actions import catalog
-    from beeverforge.actions.base import Actor
-    from beeverforge.adapters.channel import registry as channels
-    from beeverforge.product import module as module_mod
-
-    monkeypatch.setattr(plugins, "_load", lambda: {})
-
-    def _no_channel(*_a, **_k):
-        raise AssertionError("the conversation reached for a channel adapter")
-
-    monkeypatch.setattr(channels, "build_channel", _no_channel)
-    monkeypatch.setattr("beeverforge.adapters.channel.build_channel", _no_channel)
-    monkeypatch.setenv(door.DEBOUNCE_ENV, "0.2")
-    monkeypatch.setenv(door.BOUND_ENV, "20")
-    module = _asking(books)
-    monkeypatch.setattr(module_mod, "ProductModule", lambda project, *, via="": module)
-
-    async def _connected():
-        return env.client, None
-
-    monkeypatch.setattr(catalog, "_connected", _connected)
-    staging._PENDING.clear()
-    cli = Actor(id="ana", display="ana", via="cli", admin=True)
-    bia = Actor(id=BIA, display="Bia", via="panel", admin=True, conversation=f"person:{BIA}")
-    try:
-        async with Worker(env.client, task_queue=TASK_QUEUE, workflows=[ConversationWorkflow],
-                          activities=[conversation_turn, conversation_overheard,
-                                      _fast_stand_in(), conversation_report]):
-            asked = await actions.perform("product_say", by=cli, project="books",
-                                          message="o extrato conciliado muda?")
-            assert asked.ok and asked.message == PLAIN.text, asked
-
-            drafted = await actions.perform("product_say", by=bia, project="books",
-                                            message=REQUEST)
-            assert drafted.ok and drafted.data["asks"] is True, drafted
-            confirmed = await actions.perform("product_say", by=bia, project="books",
-                                              message="sim")
-            assert confirmed.ok, confirmed
-
-            kept = await actions.perform("product_say", by=bia, project="books",
-                                         thread="books", message="bom dia, pessoal",
-                                         mentioned="false")
-            assert kept.ok and kept.data["state"] == door.OVERHEARD, kept
-            answered = await actions.perform("product_say", by=bia, project="books",
-                                             thread="books", message="@po o extrato muda?",
-                                             mentioned="true")
-            assert answered.ok and answered.message == PLAIN.text, answered
-    finally:
-        staging._PENDING.clear()
-
-    [proposed] = module.asked("propose")
-    assert proposed["actor"] == BIA and proposed["asked_by"] == BIA
-    assert table.said("bom dia, pessoal")[0]["extra"]["addressed"] is False
-    assert not [q for q in module.asked("answer") if "bom dia" in q["question"]]
-
-
-def _fast_stand_in():
-    """The read-only lane, stood in: nothing in this conversation asks only to be shown."""
-    @activity.defn(name="conversation_fast")
-    async def fast(inp: TurnInput) -> dict:
-        return {"replies": []}
-
-    return fast
-
 
 def test_the_vendor_id_never_travels_in_what_the_door_enqueues():
     """The arrival a conversation keeps in its history is built from the `Message` alone — so a
     person, and what the transport detected, and nothing a vendor shaped."""
     arrival = door._arrival(_said("oi", mentioned=True, in_reply_to="m0"), _project(),
-                            fast=False, agent_name=AGENT)
+                            agent_name=AGENT)
     data = json.loads(arrival.model_dump_json())
     assert (data["speaker"], data["mentions_role"], data["direct"], data["took_part"]) == (
         BIA, True, False, False)

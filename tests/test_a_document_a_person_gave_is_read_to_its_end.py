@@ -216,56 +216,6 @@ def test_no_character_is_lost_between_two_parts():
     assert reader.parts("", 10) == [] and reader.parts("abc", 3) == ["abc"]
 
 
-def test_the_draft_is_written_from_the_documents_of_the_conversation(tmp_path, monkeypatch):
-    texts = {"found/attached-1.md": _text(12_000, FACTS["rendas.md"]),
-             "found/attached-3.md": _text(40_000, FACTS["contrato.md"])}
-    listed = [{"name": "rendas.md", "file": "found/attached-1.md", "said": "read as markdown"},
-              {"name": "ecra.png", "file": "found/attached-2.png", "said": "an image"},
-              {"name": "contrato.md", "file": "found/attached-3.md", "said": "read", "earlier": True,
-               "left_out": 5_000},
-              {"name": "scan.pdf", "file": "", "said": "could not be read: no text in it"},
-              {"name": "antigo.pdf", "file": "", "said": "could not be read", "earlier": True}]
-    draft = json.dumps({"title": "Regras de renda", "why": "o contrato as pede",
-                        "must_be_true": ["a renda mínima é de 1.317"]})
-    product = _Reads("po", draft)
-    mod, _tracker = _module(tmp_path, monkeypatch, product=product)
-    from beeverforge.product import module as module_
-
-    def read(module):
-        module._attached_listed = listed
-        return texts, []
-
-    monkeypatch.setattr(module_, "_the_attachments", read)
-    answer = mod.draft("escreve o requisito do que está nos documentos")
-
-    assert answer.ok, answer.error
-    for name in ("rendas.md", "contrato.md"):
-        assert FACTS[name] in product.prompts[0], name
-    assert "ecra.png" not in product.prompts[0], "an image has no text to hand"
-    assert answer.documents_left_out == [
-        reader.LeftOut(name="contrato.md", of=45_000, left_out=5_000),
-        reader.LeftOut(name="scan.pdf")]
-
-
-def test_the_person_reads_it_with_the_proposal_and_with_the_question(monkeypatch):
-    from beeverforge.product import engine, staging
-    from beeverforge.product.role import ProductAnswer, RequirementDraft
-    from tests.test_the_conversation_is_pinned import _project
-
-    left = [reader.LeftOut(name="contrato.md", of=40_000, left_out=1_000)]
-
-    def offered(**kw):
-        staging._reset_for_tests()
-        drafted = RequirementDraft(title="Regras", why="w", must_be_true=["a"], **kw)
-        module = SimpleNamespace(draft=lambda request, asked_by="": ProductAnswer(
-            ok=True, draft=drafted, documents_left_out=left))
-        return str(getattr(said := engine.offer_draft(
-            _project(), request="r", user="U1", thread="T", module=module), "text", said))
-
-    for said in (offered(), offered(ask_first=["Qual é o prazo?"])):
-        assert said.count("ficaram de fora 1.000 de 40.000 caracteres") == 1
-
-
 # ── a breakdown asked for later ─────────────────────────────────────────────────────────────────
 
 def test_a_breakdown_asked_for_after_the_first_yes_reads_the_documents_the_requirement_names(

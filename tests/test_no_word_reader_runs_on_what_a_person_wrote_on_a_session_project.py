@@ -15,22 +15,13 @@ from beeverforge.product.shared import PREFIX
 from tests.a_product_session import Session, git_bed, session  # noqa: F401
 from tests.test_a_sessions_reply_is_held_against_what_happened import Scripted, turn
 
-#: Each function that reads what people write, on the classic road, by word lists or patterns.
+#: Each function that reads what people write, by word lists or patterns.
 READERS = {
-    "beeverforge.product.staging": ["is_yes", "is_no"],
     "beeverforge.product.intents": ["match_intent", "orders_something", "asks_what_needs"],
-    "beeverforge.product.engine": ["reads_only"],
     "beeverforge.product.followup": ["acceptance_verdict", "reads_as_a_reply", "how_it_went"],
     "beeverforge.product.queueing": ["asked_to_queue"],
     "beeverforge.product.action_sessions": ["kind_of"],
-    "beeverforge.product.voice": ["claims_a_write"],
-    "beeverforge.language.assent": ["asks_to_see_all",
-                                    "asserts_assent", "says_it_is_to_do"],
-    "beeverforge.product.restated": ["restates", "names_it"],
-    "beeverforge.product.consent": ["reads", "plain_yes", "plain_no", "how_it_went",
-                                    "order", "forbids"],
-    "beeverforge.actions.floor_intents": ["match_floor_intent", "is_affirmation", "doubt_of",
-                                          "names_production", "verbs_named"],
+    "beeverforge.actions.floor_intents": ["match_floor_intent", "is_affirmation", "doubt_of", "names_production", "verbs_named"],
 }
 
 MESSAGES = [

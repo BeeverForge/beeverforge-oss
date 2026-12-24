@@ -35,7 +35,6 @@ from tests.test_a_needs_action_is_a_conversation import (  # noqa: F401
     _items,
     _lines,
     _Module,
-    _stage,
     module,
     world,
 )
@@ -142,23 +141,6 @@ def test_the_card_and_the_list_say_it_is_about_a_merge_and_nothing_moves(world):
     assert item.about["group"] == "gate" and item.about["kind"] == "yes-no", item.about["kind"]
     assert "waits for a person's merge" in item.about["blocks"]
     assert world.tracker.moves == [] and world.waiting() == []
-
-
-def test_the_answer_is_written_down_and_is_no_merge(world, module):
-    from beeverforge.product import confirm, staging
-
-    _asked_at_the_merge(world)
-    assert action_sessions.asked_at_its_merge(world.project, "41") is True
-    assert action_sessions.asked_at_its_merge(world.project, "42") is False
-    [item] = _items(world)
-    ex, _ = _stage(world, "Yes, carry it.", item.key)
-    confirm.confirm(world.project, key=ex.key, user=ANA, lang="en", module=module,
-                    entry=staging.pending_for(ex.key, project=world.project))
-    assert _Module.calls and "carry it" in world.tracker.bodies[-1]
-    assert world.tracker.moves == []
-    last = _lines(world, item.key)[-1]["extra"]["text"]
-    assert "The merge of its change is still yours" in last and "queue it again" not in last
-    assert action_sessions.asked_at_its_merge(world.project, "41") is False, "it was answered"
 
 
 def test_a_question_of_another_kind_is_not_one_at_a_merge(world):

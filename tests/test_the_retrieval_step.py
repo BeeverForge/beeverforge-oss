@@ -29,7 +29,7 @@ from beeverforge.product import role as product_role
 from beeverforge.product.index import retrieval
 from beeverforge.product.index.items import conversation_digest
 from beeverforge.product.module import ProductModule
-from beeverforge.product.role import SEARCH_ROUNDS, SEARCHES_PER_ROUND, ProductRole
+from beeverforge.product.role import ProductRole
 from tests import index_bed as bed
 
 
@@ -94,21 +94,6 @@ class _Harness:
         self.prompts.append(prompt)
         said = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
         return AgentRunResult(ok=True, summary=said)
-
-
-class _Sandbox:
-    def run(self, **_kw):
-        return 0, ""
-
-
-def _ws():
-    from beeverforge.adapters.sandbox.base import Workspace
-
-    return Workspace(path="/tmp", branch="main", base_branch="main")
-
-
-def _ask(role, question="Is there a fuel surcharge on our invoices?"):
-    return role.answer(sandbox=_Sandbox(), workspace=_ws(), question=question)
 
 
 # ── acceptance: before the turn, a file ─────────────────────────────────────────────────────────
@@ -274,122 +259,6 @@ def test_the_search_before_the_turn_never_runs_under_the_semaphore(tmp_path):
     with semaphore.held(project):
         assert _the_search_before_the_turn(fake, str(root)) == ({}, [])
     assert retrieval.recorded(bed.KEY) == []
-
-
-# ── acceptance: the marker ──────────────────────────────────────────────────────────────────────
-
-def test_a_busca_round_works_on_a_stub_harness(tmp_path):
-    """The model writes the marker; the engine searches, writes the hits as a file, and asks again
-    with the same prompt and a note naming the file; the reply carries no marker."""
-    project, _index = bed.build(tmp_path)
-    fake, _root = _module(tmp_path, project, question="Is there a fuel surcharge?")
-    into = _written(fake)
-    harness = _Harness("[[BUSCA: fuel surcharge]]",
-                       "No — the fuel surcharge was dropped in 2022 (REQ-0007).")
-    role = ProductRole(harness, mounted={"facts": into.name}, search=fake._search_for_the_role)
-
-    answer = _ask(role)
-
-    assert len(harness.prompts) == 2
-    first, second = harness.prompts
-    assert "[[BUSCA: <what to look for" in first, "the marker is offered to a role that can use it"
-    assert second.startswith(first), "the turn continues with the prompt it was asked"
-    assert f"`{into.name}/found/search-1.md`" in second
-    found = (into / "found" / "search-1.md").read_text()
-    assert "REQ-0007" in found and "DROPPED" in found
-    assert f"`{into.name}/found/search-1.md`" in (into / "README.md").read_text()
-    assert answer.ok and answer.text.startswith("No — the fuel surcharge") and "[[" not in answer.text
-    last = retrieval.recorded(bed.KEY)[-1]
-    assert (last["by"], last["round"], last["query"]) == (retrieval.ROLE, 1, "fuel surcharge")
-
-
-def test_the_marker_is_bounded(caplog):
-    """A role that asks for a search on every round gets `SEARCH_ROUNDS` of them, is told the
-    last one is the last, and its answer stands — with the marker stripped."""
-    asked: list = []
-
-    def search(queries, round_):
-        asked.append((tuple(queries), round_))
-        return f"round {round_}: nothing new."
-
-    harness = _Harness("[[BUSCA: fuel surcharge]]\nStill looking.")
-    role = ProductRole(harness, mounted={"facts": ".beeverforge-facts-ab12"}, search=search)
-
-    with caplog.at_level(logging.WARNING, logger="beeverforge.product.role"):
-        answer = _ask(role)
-
-    assert len(harness.prompts) == SEARCH_ROUNDS + 1
-    assert [r for _q, r in asked] == list(range(1, SEARCH_ROUNDS + 1))
-    assert "No more searches this turn" in harness.prompts[-1]
-    assert "you may search once more" in harness.prompts[1] if SEARCH_ROUNDS > 1 else True
-    assert answer.text == "Still looking." and "[[" not in answer.text
-    assert "BEEVERFORGE_PRODUCT_SEARCH_BOUND" in caplog.text
-    assert "unparsed marker" not in caplog.text, \
-        "the search marker is the role's own plumbing, stripped by name — not by the safety net"
-
-
-def test_a_round_runs_a_few_searches_at_most():
-    asked: list = []
-    harness = _Harness("\n".join(f"[[BUSCA: thing {n}]]" for n in range(6)), "done")
-    role = ProductRole(harness, search=lambda queries, round_: asked.append(queries) or "ok")
-
-    _ask(role)
-
-    assert asked == [[f"thing {n}" for n in range(SEARCHES_PER_ROUND)]]
-
-
-def test_a_role_that_cannot_search_is_never_offered_the_marker():
-    """No search wired — no pack, the switch off, a double — no marker in the prompt, and one the
-    model writes anyway is plumbing that never reaches a person."""
-    harness = _Harness("[[BUSCA: anything]]\nHello.")
-    role = ProductRole(harness)
-
-    answer = _ask(role)
-
-    assert "[[BUSCA" not in harness.prompts[0] and len(harness.prompts) == 1
-    assert answer.text == "Hello."
-
-
-def test_a_search_that_failed_is_said_and_the_turn_goes_on():
-    def broken(queries, round_):
-        raise RuntimeError("the index is on fire")
-
-    harness = _Harness("[[BUSCA: x]]", "Answered from what I have.")
-    answer = _ask(ProductRole(harness, search=broken))
-
-    assert "could not be run" in harness.prompts[1] and answer.text == "Answered from what I have."
-    assert "on fire" not in harness.prompts[1], "the failure's own words stay in the log"
-
-
-def test_the_module_offers_the_search_only_to_an_answer_with_its_pack_written(tmp_path,
-                                                                            monkeypatch):
-    from beeverforge.product import facts
-    from beeverforge.product.loader import Corpus
-
-    root = tmp_path / "ws"
-    (root / "docs").mkdir(parents=True)
-    monkeypatch.setattr(facts, "gather", lambda name, cards, read=None, **_k: (
-        {"board.md": "# board\n" * 5}, []))
-    monkeypatch.setattr("beeverforge.product.module._the_search_before_the_turn",
-                        lambda _m, _r: ({}, []))
-    # #268's pieces of the role, which this is not about: no sources beyond the one, no chain
-    monkeypatch.setattr("beeverforge.product.module._the_sight", lambda _m: None)
-    monkeypatch.setattr("beeverforge.product.module._the_chain", lambda _m, _rm: "")
-    fake = SimpleNamespace(
-        _agent=_Harness("x"), _corpus_note=lambda: "",
-        project=SimpleNamespace(name="acme", product=None, language=""),
-        context=lambda: SimpleNamespace(corpus=Corpus(), domain=None),
-        _board_cards=lambda: [], _workspace=lambda: None, _combined=str(root),
-        _mounted_code=str(root / "code"), _search_for_the_role=lambda q, r: "note",
-        mounts=lambda: None, onboarding=lambda: [])
-    fake._write_facts = lambda: ProductModule._write_facts(fake)
-    fake.mounted = lambda: ProductModule.mounted(fake)
-
-    assert ProductModule._role(fake).search is None, "a draft or a judgement never searches"
-    fake._facts_for, fake._question = "U1", "is there a fuel surcharge?"
-    assert ProductModule._role(fake).search is fake._search_for_the_role
-    monkeypatch.setenv(retrieval.SWITCH_ENV, "off")
-    assert ProductModule._role(fake).search is None
 
 
 # ── acceptance: every search is recorded ────────────────────────────────────────────────────────

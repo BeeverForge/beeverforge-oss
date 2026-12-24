@@ -78,7 +78,7 @@ def test_a_card_that_is_not_in_the_queue_is_told_so(world, told):
 def _the_breakdown_ends(world, results, *, build: bool) -> None:
     activities._the_work_is_told(world.project, ProductBreakdownInput(
         project="acme", number=1, actor=ADMIN, conversation=ROOM, build=build, language="en"),
-        results, prepared.Queued(), False, "")
+        results, prepared.Queued(), False)
 
 
 def test_the_work_of_a_requirement_tells_where_the_cards_it_had_stand(world, told):

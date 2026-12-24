@@ -154,7 +154,14 @@ def test_a_record_that_does_not_take_it_costs_no_card_and_is_said_in_the_log(ses
 
 # ── the cards that go with a proposal's yes ─────────────────────────────────────────────────────
 
+def _the_role_writes_the_cards(session: Session) -> None:
+    """`cards.author: product`: the proposal carries its cards, and the yes files them."""
+    cards = session.project.cards.model_copy(update={"author": "product"})
+    session.project = session.project.model_copy(update={"cards": cards})
+
+
 def _proposed(session: Session, *cards: dict):
+    _the_role_writes_the_cards(session)
     session.wrote("finance closes the month by hand, we need a closing pack")
     desk = session.desk(turn="m1")
     text, refused = session.call(desk, "propose_requirement", **TERMS, cards=list(cards))
@@ -174,6 +181,7 @@ def test_a_card_the_board_refused_after_the_yes_is_owed_on_the_requirement_just_
 
 def test_the_reason_is_in_the_products_language(session, monkeypatch):
     session.project = session.project.model_copy(update={"language": "pt-BR"})
+    _the_role_writes_the_cards(session)
     session.wrote("o financeiro fecha o mês à mão, precisamos de um pacote de fecho")
     desk = session.desk(turn="m1")
     session.call(desk, "propose_requirement", **TERMS, cards=[LINES, CSV])

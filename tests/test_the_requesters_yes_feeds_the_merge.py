@@ -12,10 +12,10 @@ tried the preview, and a "that's it" reached nothing:
   · and the requester heard nothing when the change went in, unless the merge happened to complete
     a delivery on a project with no stages.
 
-WHAT IS PROVEN HERE, on the real local board, the real staging and confirmation path, the real
+WHAT IS PROVEN HERE, on the real local board, the session's own act and the executor it reaches, the real
 preview record in the real metrics store, the real `JobWorkflow` on a time-skipping engine and the
 real `JobRunner` on a git repository — doubled only where something leaves the machine or spends:
-the model's reading of a message, the forge's answer about a branch's head, and the engine's
+the forge's answer about a branch's head, and the engine's
 client where the workflow is not the thing under test:
 
   · the machine says when the look is ALL that holds a merge, with every other hold still holding;
@@ -34,18 +34,23 @@ import asyncio
 import json
 import pathlib
 import time
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
 from temporalio import activity
 
-import beeverforge.product.channel as pc
 from beeverforge import preview
 from beeverforge.contracts import JobState, RunResult
 from beeverforge.contracts.checks import CiDecision
 from beeverforge.contracts.review import ReviewResult
 from beeverforge.preview import demand
-from beeverforge.product import accept, events, voice
+from beeverforge.product import accept, events, staging, voice
+from beeverforge.roles import places
+from beeverforge.roles.desk import Desk, Said
+from beeverforge.roles.open_questions import Answer, Open
+from beeverforge.roles.product_act_tools import _accept_the_change
+from beeverforge.roles.tool import Refused
 from beeverforge.runtime.temporal.io import (
     AdjustInput,
     CoordinatorSayInput,
@@ -87,10 +92,10 @@ LATER = "beef00009876543210fedcba9876543210fedcba"
 
 @pytest.fixture(autouse=True)
 def _nothing_staged_nothing_cached():
-    pc._PENDING.clear()
+    staging._PENDING.clear()
     demand._CACHE.clear()
     yield
-    pc._PENDING.clear()
+    staging._PENDING.clear()
     demand._CACHE.clear()
 
 
@@ -146,54 +151,27 @@ def _sealed_merge(job: _Job, ref: str, *, by: str) -> str:
                              instruction, said_by)
 
 
-class _Role:
-    """The product role's READING of a message, scripted — the one thing a model decides in a turn.
-    Everything it hands the engine to act on is the real module's."""
+def _desk(project, *, who: str = ASKER) -> Desk:
+    """The desk of a message of `who`'s, in their conversation."""
+    return Desk(project, person=who, conversation=KEY, turn="m1",
+                home=places.home(project, KEY), shelf=places.shelf(project), via="panel",
+                message=Said("that's it", datetime.now(UTC)))
 
-    def __init__(self, module, *, says: str, card: str, gesture: str = "accept") -> None:
-        self.module, self.says, self.card, self.gesture = module, says, card, gesture
 
-    def __getattr__(self, name):
-        return getattr(self.module, name)
+def _the_question(card: str) -> Open:
+    """The question `_to_try` puts to whoever asked: is the change on this card what they asked?"""
+    return Open(kind="change", about=(card, "job"), asked="is it what they asked for?", does="",
+                settle=_accept_the_change)
 
-    def context(self):
-        return SimpleNamespace(available=True, reason="")
 
-    def settle_acceptance(self, text, **_):
+def _says_it_is_right(project, card: str, *, who: str = ASKER):
+    """Their yes to that question, through the session's own act. Returns what was done, or None
+    when the act refused before writing anything."""
+    try:
+        return _accept_the_change(_desk(project, who=who), _the_question(card),
+                                  Answer(yes=True, words=""))
+    except Refused:
         return None
-
-    def close_decisions_answered(self, **_):
-        return 0
-
-    def confirmed(self, reply, *, proposal):
-        return "neither"
-
-    def answer(self, question, **_):
-        from beeverforge.product.role import ProductAnswer
-
-        return ProductAnswer(ok=True, text=self.says, gesture=self.gesture,
-                             gesture_card=self.card)
-
-
-THATS_IT = "I tried the preview. That's it — the export button is on the toolbar, as I asked."
-GLAD = "Good — the button is where you wanted it."
-
-
-def _module(project):
-    from beeverforge.product.module import ProductModule
-
-    return ProductModule(project, via="panel")
-
-
-def _say(project, card: str, text: str, *, who: str = ASKER) -> str:
-    from tests.the_chat_turn import chat_turn
-
-    return str(chat_turn(project, text=text, user=who, thread=KEY,
-                         module=_Role(_module(project), says=GLAD, card=card)))
-
-
-def _staged(project):
-    return pc.find_waiting(KEY, KEY, project=project, person=ASKER)[1]
 
 
 # ── 1. the machine says when the look is ALL that holds a merge ─────────────────────────────────
@@ -508,49 +486,22 @@ def test_the_job_says_whether_stages_follow_with_the_promotions_own_condition():
 
 # ── 4. the conversation: "that's it", recorded against the head they tried ──────────────────────
 
-def test_the_marker_is_read_into_the_answer_and_never_reaches_the_person(tmp_path):
-    from tests.test_product_module import _module as _answering_module
-
-    mod, _ = _answering_module(tmp_path, answer="Good, it is right.\n[[ACEITE: #1000007]]")
-    answer = mod.answer("that's it")
-    assert (answer.gesture, answer.gesture_card) == ("accept", "1000007")
-    assert answer.text == "Good, it is right."
-
-    # A REPLY THAT COULD NOT DECIDE is a "not yet": nothing is recorded the person may still want
-    mod, _ = _answering_module(tmp_path, answer="Hm.\n[[AJUSTE: #7]]\n[[ACEITE: #7]]")
-    answer = mod.answer("it is right but move the button")
-    assert (answer.gesture, answer.gesture_card) == ("adjust", "7")
-    assert "[[" not in answer.text
-
-
 def test_with_a_person_merging_the_yes_is_recorded_and_said_on_the_card(
         deployment, tracker, board, engine, store, forge):
     """BEHAVIOUR 4, a human merge: recorded against what they tried, never answered for them."""
     ref = _waiting_card(tracker, board)
     job = engine.holds(ref, _Waiting(look=False))
     _tried(ref)
+    assert accept.standing("acme", ref) is None
 
-    asked = _say(deployment, ref, THATS_IT)
+    done = _says_it_is_right(deployment, ref)
 
-    staged = _staged(deployment)
-    assert staged["kind"] == "accept_change" and staged["number"] == ref, staged
-    assert (staged["head"], staged["pr_url"], staged["conversation"]) == (HEAD, PR, KEY)
-    assert asked.startswith(GLAD), "the role's own reply is not in front"
-    assert (f"I'll record that *#{ref}*, as you tried it in its preview, is what you asked for, "
-            f"for whoever puts this project's changes into the product to see") in asked, asked
-    assert accept.standing("acme", ref) is None, "something was recorded before the yes"
-
-    said = _say(deployment, ref, "yes")
-
-    assert said.startswith(f"recorded: #{ref}, as you tried it, is what you asked for. Whoever "
-                           f"puts this project's changes into the product sees your yes"), said
+    assert done and done.acts[0].written, done
     got = accept.standing("acme", ref, PR)
     assert (got.by, got.head, got.pr_url, got.where) == (ASKER, HEAD, PR, KEY), got
     assert job.signals == [], "a person's merge was answered in the requester's name"
     [note] = [c.body for c in tracker.comments(f"#{ref}")]
     assert f"`{HEAD[:7]}` of {PR}" in note and ASKER in note, note
-    assert "the factory merges it" not in note
-    assert _staged(deployment) is None
 
 
 def test_when_the_look_is_all_that_holds_it_the_yes_lands_the_merge_sealed(
@@ -561,16 +512,11 @@ def test_when_the_look_is_all_that_holds_it_the_yes_lands_the_merge_sealed(
     job = engine.holds(ref, _Waiting(look=True))
     _tried(ref)
 
-    asked = _say(deployment, ref, THATS_IT)
-    assert "is what you asked for, and with that it goes into the product. Confirm?" in asked
-    said = _say(deployment, ref, "yes")
+    done = _says_it_is_right(deployment, ref)
 
-    assert said.startswith(f"recorded: #{ref}, as you tried it, is what you asked for — so it "
-                           f"goes into the product now."), said
+    assert done and done.acts[0].written, done
     assert _sealed_merge(job, ref, by=ASKER) == "", "the worker would refuse the yes's merge"
     assert accept.standing("acme", ref, PR).head == HEAD
-    [note] = [c.body for c in tracker.comments(f"#{ref}")]
-    assert "so the factory merges it now" in note, note
 
 
 def test_a_head_the_forge_cannot_confirm_is_recorded_and_merged_by_nobody(
@@ -581,20 +527,14 @@ def test_a_head_the_forge_cannot_confirm_is_recorded_and_merged_by_nobody(
     _tried(ref)
     forge.clear()                                   # the forge did not answer for the branch
 
-    _say(deployment, ref, THATS_IT)
-    said = _say(deployment, ref, "yes")
+    _says_it_is_right(deployment, ref)
 
-    assert "Whoever puts this project's changes into the product sees your yes" in said, said
     assert job.signals == [] and accept.standing("acme", ref, PR).head == HEAD
 
 
-@pytest.mark.parametrize("what,heard", [
-    ("untried", "I can only record your yes against a version you tried in its preview"),
-    ("rebuilding", "I can only record your yes against a version you tried in its preview"),
-    ("moved", "change moved since the preview you tried was built"),
-])
-def test_nothing_tried_or_a_change_that_moved_is_refused_by_name(
-        deployment, tracker, board, engine, store, forge, what, heard):
+@pytest.mark.parametrize("what", ["untried", "rebuilding", "moved"])
+def test_nothing_tried_or_a_change_that_moved_records_nothing(
+        deployment, tracker, board, engine, store, forge, what):
     ref = _waiting_card(tracker, board)
     job = engine.holds(ref, _Waiting(look=True))
     if what == "rebuilding":
@@ -603,41 +543,20 @@ def test_nothing_tried_or_a_change_that_moved_is_refused_by_name(
         _tried(ref)
         forge[PR] = LATER
 
-    said = _say(deployment, ref, THATS_IT)
-
-    assert heard in said, said
-    assert _staged(deployment) is None and job.signals == [] and accept.standing("acme", ref) is None
+    assert _says_it_is_right(deployment, ref) is None
+    assert job.signals == [] and accept.standing("acme", ref) is None
 
 
-def test_a_preview_rebuilt_between_the_proposal_and_the_yes_is_not_accepted_in_their_name(
-        deployment, tracker, board, engine, store, forge):
-    ref = _waiting_card(tracker, board)
-    job = engine.holds(ref, _Waiting(look=True))
-    _tried(ref)
-    _say(deployment, ref, THATS_IT)
-    _tried(ref, head=LATER)                         # rebuilt from a later push meanwhile
-    forge[PR] = LATER
-
-    said = _say(deployment, ref, "yes")
-
-    assert "change moved since the preview you tried was built" in said, said
-    assert accept.standing("acme", ref) is None and job.signals == []
-
-
-@pytest.mark.parametrize("job,heard", [
-    (_Waiting(working=True), "is in a pass right now"),
-    (_Waiting(running=False), "is waiting on you right now"),
-    (_Waiting(auto=True), "is waiting on you right now"),
-])
+@pytest.mark.parametrize("job", [_Waiting(working=True), _Waiting(running=False),
+                                 _Waiting(auto=True)])
 def test_a_change_nobody_is_asked_about_has_nothing_to_accept(
-        deployment, tracker, board, engine, store, forge, job, heard):
+        deployment, tracker, board, engine, store, forge, job):
     ref = _waiting_card(tracker, board)
     engine.holds(ref, job)
     _tried(ref)
 
-    said = _say(deployment, ref, THATS_IT)
-
-    assert heard in said and _staged(deployment) is None and job.signals == []
+    assert _says_it_is_right(deployment, ref) is None
+    assert job.signals == [] and accept.standing("acme", ref) is None
 
 
 def test_past_the_budget_a_yes_is_still_a_yes(deployment, tracker, board, engine, store, forge):
@@ -646,8 +565,9 @@ def test_past_the_budget_a_yes_is_still_a_yes(deployment, tracker, board, engine
     engine.holds(ref, _Waiting(look=False, passes=2, spent=2))
     _tried(ref)
 
-    _say(deployment, ref, THATS_IT)
-    assert _staged(deployment)["kind"] == "accept_change"
+    _says_it_is_right(deployment, ref)
+
+    assert accept.standing("acme", ref, PR).by == ASKER
 
 
 def test_somebody_who_did_not_ask_for_the_card_cannot_accept_it(
@@ -658,15 +578,12 @@ def test_somebody_who_did_not_ask_for_the_card_cannot_accept_it(
     job = engine.holds(ref, _Waiting(look=True))
     _tried(ref)
 
-    said = _say(deployment, ref, THATS_IT, who=STRANGER)
-
-    assert f"Only the person who asked for #{ref}, or someone with permission to approve, can " \
-           f"accept its change" in said, said
+    assert _says_it_is_right(deployment, ref, who=STRANGER) is None
     assert job.signals == [] and accept.standing("acme", ref) is None
     # and a yes on the requester's own proposal from somebody else is refused in the act's words
     other = SimpleNamespace(may_send_back=lambda number, actor: actor == ASKER)
-    assert "can accept its change" in _may_say_yes(
-        deployment, {"kind": "accept_change", "number": ref}, STRANGER, via="panel", module=other)
+    assert _may_say_yes(deployment, {"kind": "accept_change", "number": ref}, STRANGER,
+                        via="panel", module=other)
 
 
 def test_a_yes_that_could_not_be_written_down_is_refused_and_merges_nothing(
@@ -675,12 +592,11 @@ def test_a_yes_that_could_not_be_written_down_is_refused_and_merges_nothing(
     ref = _waiting_card(tracker, board)
     job = engine.holds(ref, _Waiting(look=True))
     _tried(ref)
-    _say(deployment, ref, THATS_IT)
     monkeypatch.setattr(accept, "record", lambda *a, **k: False)
 
-    said = _say(deployment, ref, "yes")
+    done = _says_it_is_right(deployment, ref)
 
-    assert f"I could not write your yes down for #{ref} just now" in said, said
+    assert done is None or not done.acts[0].written, done
     assert job.signals == [] and tracker.comments(f"#{ref}") == []
 
 
@@ -896,9 +812,10 @@ def product(monkeypatch, tmp_path):
     project = Project(name="acme", repo_path=str(tmp_path), language=LANG,
                       product=ProductConfig(docs_repo="acme/docs", admins=[ADMIN],
                                             agent_name=AGENT))
-    book = SimpleNamespace(rows=[], told=[], delivered=set())
+    book = SimpleNamespace(rows=[], told=[], kept=[], delivered=set())
     monkeypatch.setattr(loop_store, "read", lambda name, **_k: list(book.rows))
     monkeypatch.setattr(events, "_tell", lambda project, **kw: book.told.append(kw) or True)
+    monkeypatch.setattr(events, "_keep", lambda project, **kw: book.kept.append(kw) or True)
     monkeypatch.setattr(events, "_title_of", lambda project, card: "Export the list")
     monkeypatch.setattr(events, "_delivered_now", lambda project: set(book.delivered))
     monkeypatch.setattr(events, "_store_path",
@@ -924,12 +841,7 @@ def test_with_stages_to_pass_the_requester_hears_it_went_in_once(product, store)
     assert not events.merged_for_you(project, card="500", pr_url=PR, stages_follow=True), (
         "told twice for one card and pull request")
 
-    [told] = book.told
-    assert told["conversation"] == REQUESTERS
-    assert told["text"] == voice.merged_for_you(ref="500", title="Export the list",
-                                                stages_follow=True, language=LANG,
-                                                agent_name=AGENT)
-    assert "still goes through this project's stages" in told["text"]
+    assert [t["conversation"] for t in book.kept] == [REQUESTERS] and book.told == []
 
 
 def test_with_no_stage_the_delivery_says_it_and_this_says_nothing(product, store):
@@ -950,8 +862,7 @@ def test_a_card_whose_delivery_waits_on_other_cards_is_told_on_its_own(product, 
     book.rows = [_delivery("500", "501")]
 
     assert events.merged_for_you(project, card="500", pr_url=PR)
-    assert [t["conversation"] for t in book.told] == [REQUESTERS]
-    assert "stages" not in book.told[0]["text"]
+    assert [t["conversation"] for t in book.kept] == [REQUESTERS]
 
 
 def test_a_card_with_no_delivery_is_told_where_its_requester_accepted_it(product, store):
@@ -971,67 +882,7 @@ def test_a_card_nobody_asked_for_in_a_conversation_is_told_to_nobody(product, st
     assert book.told == []
 
 
-async def test_the_activity_is_registered_and_reaches_the_event(monkeypatch, tmp_path):
-    """THROUGH THE CARD'S DOOR since #448 slice 6: the activity hands the job's `merged` to it,
-    with whether stages follow, keyed by the pull request — and the door's port tells the requester
-    (`events.went_in`, `lifecycle/ports.py::tell`)."""
-    from temporalio.testing import ActivityEnvironment
-
-    from beeverforge.lifecycle import CardEvent, Transition
-    from beeverforge.lifecycle.handed_back import merged_event
-    from beeverforge.runtime.temporal import activities as acts
-    from beeverforge.runtime.temporal.worker import WORKER_ACTIVITIES
-
-    assert acts.tell_the_requester_it_merged in WORKER_ACTIVITIES
-    heard: list = []
-    monkeypatch.setattr(acts.ProjectRegistry, "get",
-                        lambda self, name: SimpleNamespace(name=name))
-    monkeypatch.setattr(acts, "_tracker_for", lambda project: None)
-
-    def _door(project, card, event, *, facts, event_id, **_kw):
-        heard.append((project.name, card, event, facts, event_id))
-        return Transition(card=card, event=event, effects=(("tell:merged_for_you", "told"),))
-
-    monkeypatch.setattr("beeverforge.lifecycle.transition", _door)
-
-    assert await ActivityEnvironment().run(
-        acts.tell_the_requester_it_merged,
-        MergedInput(project="acme", issue="500", pr_url=PR, stages_follow=True))
-    assert heard == [("acme", "500", CardEvent.MERGED,
-                      {"pr_url": PR, "stages_follow": True, "note": ""}, merged_event(PR))]
-    assert events.PRODUCERS[events.MERGED] == "beeverforge/lifecycle/ports.py::tell"
-
-
 # ── 8. in the client's words ────────────────────────────────────────────────────────────────────
-
-def test_every_sentence_the_requester_reads_is_free_of_delivery_jargon():
-    """`CLIENT_JARGON`: "what you tried in its preview", never the commit; "goes into the product",
-    never the forge's verb. The card's note is the team's, and names both."""
-    from beeverforge.product.voice import (
-        _ACCEPT_CHANGE_SAID,
-        accept_change_confirmation,
-        accept_change_controls,
-        accept_change_done,
-        accept_change_said,
-        jargon_in,
-        merged_for_you,
-    )
-
-    reasons = {"not_yours", accept.UNTRIED, accept.MOVED, accept.UNRECORDED, "unnoted",
-               *accept.NOTHING_TO_ACCEPT}
-    assert reasons <= set(_ACCEPT_CHANGE_SAID), "a reason the yes can be refused for has no words"
-    for lang in ("en", "pt-BR"):
-        said = [accept_change_said(r, ref="7", language=lang, approvers=["po"])
-                for r in _ACCEPT_CHANGE_SAID]
-        said += [accept_change_confirmation(number="7", merges=m, language=lang)
-                 for m in (True, False)]
-        said += [accept_change_done(ref="7", merging=m, unmerged=u, language=lang)
-                 for m, u in ((True, False), (False, False), (False, True))]
-        said += [*accept_change_controls(merges=True, language=lang).values()]
-        said += [merged_for_you(ref="7", title="t", stages_follow=s, language=lang)
-                 for s in (True, False)]
-        leaked = {s: jargon_in(s) for s in said if jargon_in(s)}
-        assert not leaked, leaked
 
 
 def test_the_words_are_in_the_projects_language():
@@ -1051,4 +902,3 @@ def test_a_new_row_uses_one_definition_of_a_merge_wait_kind():
 
     assert tv.MERGE_WAIT == "merge_wait"
     assert accept.at_the_gates([{**_gate_job("7"), "state": "merging"}]) == [None]
-

@@ -25,9 +25,7 @@ never more than `BREAKDOWN_ROUNDS`.
 
 from __future__ import annotations
 
-import json
 import uuid
-from types import SimpleNamespace
 
 import pytest
 from temporalio import activity
@@ -35,66 +33,10 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
-from beeverforge.memory import messages
-from beeverforge.product import cards, confirm
 from beeverforge.product.authoring import NOT_VALID
-from beeverforge.product.role import IssueDraft
 from beeverforge.runtime.temporal.io import ProductBreakdownInput
-from tests.test_a_refused_front_files_its_dependents_as_waiting import _module, _Tracker
 
 TITLE = "Add the review queue"
-#: A title over `cards.TITLE_LIMIT`, which the floor refuses until a rewrite fits.
-LONG = ("Add the review queue where every delivered version of the monthly report waits for the "
-        "person who signs it off")
-#: Words of the factory a person must not read about a card it could not write.
-INTERNAL = {"en": ("[ ]", "front", "automatic review", "proof", "Tech Lead", "floor", "criterion",
-                   "breakdown again"),
-            "pt-BR": ("[ ]", "frente", "revisão automática", "prova", "Tech Lead", "critério",
-                      "quebra de novo")}
-NOTHING_TO_DO = {"en": "nothing you need to do", "pt-BR": "você não precisa fazer nada"}
-RETRYING = {"en": "trying again", "pt-BR": "tentar de novo"}
-
-
-def _front(title: str = TITLE, *, proven: bool = True) -> IssueDraft:
-    return IssueDraft(title=title, objective="Every delivered version waits for its sign-off.",
-                      acceptance_criteria=["The delivered version is listed for its sign-off"],
-                      proves_with=["test"] if proven else [], cites=66, depends_on=[])
-
-
-def _redrafts(*answers):
-    """The redraft's engine, scripted: each call answers the next draft (a dict as JSON, None as
-    no answer at all)."""
-    queue = list(answers)
-
-    def in_a_room(project, harness, phase):
-        def ask(prompt):
-            answer = queue.pop(0) if queue else None
-            return "" if answer is None else json.dumps(answer, ensure_ascii=False)
-        return ask
-
-    return in_a_room
-
-
-def _break_down(tmp_path, monkeypatch, front, *redrafts, language="en", rounds_left=0):
-    """The real `file_issues`, with the real vet over the real floor, a decomposition answering
-    `front` and the redraft answering `redrafts`."""
-    tracker = _Tracker()
-    mod, requirement = _module(tmp_path, monkeypatch, tracker, [front])
-    mod.project = mod.project.model_copy(update={"language": language, "channel": "panel"})
-    monkeypatch.setattr(cards, "in_a_room", _redrafts(*redrafts))
-    results = mod.file_issues(requirement, actor="<@U1>", tracker=tracker, board=None,
-                              conversation="C1", rounds_left=rounds_left)
-    return results, tracker, mod
-
-
-def _told(results, language="en", *, asked_for=True) -> str:
-    return confirm.breakdown_told(SimpleNamespace(name="books", language=language), 66, results,
-                                  asked_for=asked_for, module=SimpleNamespace(),
-                                  language=language)
-
-
-def _notices() -> list:
-    return [m for m, _closed in messages.asked("books") if m.token.startswith("notice:")]
 
 
 class _Sink:
@@ -128,135 +70,9 @@ def _the_inbox_is_this_tests(monkeypatch):
     notice._reset_for_tests()
 
 
-def _plain(text: str, language: str) -> None:
-    for word in INTERNAL[language]:
-        assert word not in text, (word, text)
-
-
-# ── 1. written, and rewritten and written ────────────────────────────────────────────────────────
-
-def test_a_card_the_floor_accepts_is_written(tmp_path, monkeypatch):
-    results, tracker, _ = _break_down(tmp_path, monkeypatch, _front())
-
-    assert tracker.created == [TITLE] and [r.ok for r in results] == [True]
-    assert not results[0].retry and not results[0].notice and _notices() == []
-
-
-def test_a_card_rewritten_once_is_written_and_nobody_is_asked(tmp_path, monkeypatch):
-    results, tracker, _ = _break_down(tmp_path, monkeypatch, _front(proven=False),
-                                      {"proves_with": ["test"]})
-
-    assert tracker.created == [TITLE] and [r.ok for r in results] == [True]
-    assert not results[0].retry and not results[0].notice and _notices() == []
-    assert _told(results).startswith("Requirement 66 became"), _told(results)
-
-
-# ── 2. retried: a round is left ──────────────────────────────────────────────────────────────────
-
-@pytest.mark.parametrize("language", ["en", "pt-BR"])
-def test_a_card_only_its_writer_can_mend_is_asked_again_and_the_person_need_do_nothing(
-        tmp_path, monkeypatch, language):
-    results, tracker, _ = _break_down(tmp_path, monkeypatch, _front(proven=False), None,
-                                      language=language, rounds_left=1)
-
-    [result] = results
-    assert tracker.created == [] and not result.ok and result.refusal == NOT_VALID
-    assert result.retry is True and result.notice == "", "the next round is not asked for it"
-    assert _notices() == [], "the operators were told while a round was still left"
-    for said in (result.detail, _told(results, language)):
-        assert f"“{TITLE}”" in said or f"'{TITLE}'" in said, said
-        assert RETRYING[language] in said and NOTHING_TO_DO[language] in said, said
-        _plain(said, language)
-
-
-def test_a_title_still_too_long_after_its_rewrites_is_filed_shortened_and_asks_nobody(
-        tmp_path, monkeypatch):
-    """Nothing is left for the person or the writer to mend: the card is filed, cut at a word, with
-    its whole title on it."""
-    assert len(LONG) > cards.TITLE_LIMIT
-    results, tracker, _ = _break_down(tmp_path, monkeypatch, _front(LONG), None, rounds_left=1)
-
-    [result] = results
-    assert result.ok and result.retry is False
-    [title] = tracker.created
-    assert len(title) <= cards.TITLE_LIMIT and title.endswith("…")
-    assert LONG.startswith(title[:-1].rstrip())
-
-
-# ── 3. told to the operators: no round is left ───────────────────────────────────────────────────
-
-@pytest.mark.parametrize("language", ["en", "pt-BR"])
-def test_when_no_round_is_left_the_operators_are_told_and_the_person_reads_so(
-        tmp_path, monkeypatch, language):
-    from beeverforge.ops.notice import id_of
-    from beeverforge.product.voice import operators_told
-
-    results, tracker, _ = _break_down(tmp_path, monkeypatch, _front(proven=False), None,
-                                      language=language, rounds_left=0)
-
-    [result] = results
-    assert tracker.created == [] and not result.ok and result.retry is False
-    (row,) = _notices()
-    assert result.notice == id_of(row.token)
-    # WHAT THE OPERATORS READ: the card, its requirement and what the review found
-    assert TITLE in row.text and "66" in row.text and "1 “" in row.text, row.text
-    told = operators_told(result.notice, language=language)
-    for said in (result.detail, _told(results, language)):
-        assert TITLE in said and told.rstrip(".") in said, said
-        _plain(said, language)
-
-
-def test_the_same_card_failing_again_the_same_day_is_one_notice(tmp_path, monkeypatch):
-    _break_down(tmp_path, monkeypatch, _front(proven=False), None)
-    again, _, _ = _break_down(tmp_path, monkeypatch, _front(proven=False), None)
-
-    assert len(_notices()) == 1
-    assert again[0].notice and "already" in again[0].detail, again[0].detail
-
-
 # ── 4. refused for the person's reason: still asked, plainly ─────────────────────────────────────
 
 QUESTION, PROPOSED = "Should archived reports wait for a sign-off too?", "No, only new ones"
-
-
-@pytest.mark.parametrize("language", ["en", "pt-BR"])
-def test_a_question_the_requirement_leaves_open_is_still_asked_of_the_person(
-        tmp_path, monkeypatch, language):
-    from beeverforge.product.module import ProductModule
-
-    rubric = cards.load_rubric("")
-    answer = json.dumps({
-        "scores": {c.id: rubric.high for c in rubric.criteria},
-        "evidence": {c.id: "the card says it" for c in rubric.criteria},
-        "critical": ["decides_open_question"],
-        "findings": ["the card decides whether archived reports wait"],
-        "told": ["the card decides whether archived reports wait"],
-        "ask": QUESTION, "proposed": PROPOSED})
-    monkeypatch.setattr(ProductModule, "_card_judge", lambda self, harness: (lambda p: answer))
-
-    results, tracker, _ = _break_down(tmp_path, monkeypatch, _front(), language=language,
-                                      rounds_left=1)
-
-    [result] = results
-    assert tracker.created == [] and not result.ok and result.refusal == NOT_VALID
-    assert result.retry is False and result.notice == "" and _notices() == [], (
-        "a question only the person can answer was taken away from them")
-    assert f"“{TITLE}”" in result.detail, result.detail
-    said = _told(results, language)
-    assert QUESTION in said and PROPOSED in said, said
-    assert "frente" not in result.detail and "[ ]" not in said, said
-
-
-# ── 5. the acceptance's own breakdown is not asked to be asked again ─────────────────────────────
-
-def test_an_acceptance_whose_card_is_retried_is_not_told_to_ask_again(tmp_path, monkeypatch):
-    results, _, _ = _break_down(tmp_path, monkeypatch, _front(proven=False), None,
-                                rounds_left=1)
-
-    said = _told(results, asked_for=False)
-
-    assert RETRYING["en"] in said and NOTHING_TO_DO["en"] in said, said
-    assert "ask me" not in said, said
 
 
 # ── 6. the sentences, in every language ─────────────────────────────────────────────────────────
@@ -345,48 +161,6 @@ async def test_a_breakdown_with_nothing_to_ask_again_runs_one_round(env):
 
 # ── 8. the round reaches the module, and each round is told ─────────────────────────────────────
 
-async def test_the_worker_hands_the_round_to_the_breakdown(monkeypatch):
-    from beeverforge.product.module import ProductModule
-    from beeverforge.runtime.temporal import activities
-
-    asked: list[dict] = []
-
-    def break_down(self, number, **kw):
-        asked.append(kw)
-        return []
-
-    monkeypatch.setattr(activities, "ProjectRegistry",
-                        lambda: SimpleNamespace(get=lambda _n: SimpleNamespace(name="acme")))
-    monkeypatch.setattr(ProductModule, "__init__", lambda self, project, **kw: None)
-    monkeypatch.setattr(ProductModule, "break_down", break_down)
-
-    await activities.product_role_break_down(ProductBreakdownInput(
-        project="acme", number=66, actor="bia", asked_for=True, rounds_left=1))
-
-    assert [kw.get("rounds_left") for kw in asked] == [1], asked
-
-
-async def test_each_round_is_told_to_the_conversation_under_its_own_id(monkeypatch):
-    from beeverforge.product import door
-    from beeverforge.runtime.temporal import activities
-
-    ids: list[str] = []
-
-    async def _announce(project, *, id, conversation, text, room="", client=None):
-        ids.append(id)
-        return SimpleNamespace(accepted=True)
-
-    monkeypatch.setattr(door, "announce", _announce)
-    monkeypatch.setattr(confirm, "breakdown_told", lambda *a, **k: "said")
-    project = SimpleNamespace(name="acme", language="en")
-    for left in (1, 0):
-        await activities._tell_the_breakdown(project, ProductBreakdownInput(
-            project="acme", number=66, actor="bia", asked_for=True, conversation="C1",
-            rounds_left=left), [])
-
-    assert len(ids) == 2 and len(set(ids)) == 2, (
-        f"the second round's telling would be dropped as the first's repeat: {ids}")
-
 
 def test_the_row_the_panel_and_the_workflow_read_carries_the_retry_and_the_notice():
     from beeverforge.product.authoring import WriteResult
@@ -409,19 +183,3 @@ def test_no_sentence_of_a_breakdown_names_a_card_by_the_factorys_word_for_it(rea
     said = breakdown_said(reason, language="pt-BR", title=TITLE, why="w", told="T", ref="#1")
 
     assert "frente" not in said.lower(), said
-
-
-def test_the_breakdown_a_person_asks_for_hands_its_round_to_the_filing(tmp_path, monkeypatch):
-    """`break_down`, the module's door the worker calls, is what hands the round on."""
-    from beeverforge.product.module import ProductModule
-
-    tracker = _Tracker()
-    mod, requirement = _module(tmp_path, monkeypatch, tracker, [_front(proven=False)])
-    mod.project = mod.project.model_copy(update={"channel": "panel"})
-    monkeypatch.setattr(cards, "in_a_room", _redrafts(None))
-    monkeypatch.setattr(ProductModule, "_board_or_default", lambda self, board: None)
-    requirement.is_promise, requirement.came_from_the_code = True, False
-
-    [result] = mod.break_down(66, actor="<@U1>", asked_for=True, rounds_left=1)
-
-    assert result.retry is True and _notices() == [], result

@@ -1,4 +1,4 @@
-"""The product role's facts pack and its four prompts for a fixed fixture — what
+"""The product role's facts pack and its two prompts for a fixed fixture — what
 `tests/fixtures/the_product_role_as_recorded/` holds as the core wrote them before the
 knowledge-source axis existed (ADR-0052 D15), and what a test writes now to compare with them.
 
@@ -23,7 +23,6 @@ from tests import index_bed as bed
 AS_RECORDED = Path(__file__).parent / "fixtures" / "the_product_role_as_recorded"
 
 QUESTION = "What holds today about invoice numbering?"
-REQUEST = "A credit note should name the invoice it corrects"
 #: The pack's folder as the role's prompt names it: the pack's own name is random per turn.
 FACTS = ".beeverforge-facts-0000"
 #: The variable the fixture's project names for its own token, and a value no file may carry.
@@ -111,7 +110,7 @@ class _Recorded:
 
 
 def the_prompts(tmp_path, *, knowledge_in_pack: bool = False) -> dict[str, bytes]:
-    """The prompts of an answer, a draft, a breakdown into issues and a survey, as the role writes
+    """The prompts of a breakdown into issues and a survey, as the role writes
     them for the fixture's product — for a pack that holds what a knowledge source found (or the
     line saying it could not be searched) when `knowledge_in_pack`, as `module.mounted` says it."""
     corpus = bed.corpus(bed.context(tmp_path, into="prompts-context"))
@@ -123,8 +122,6 @@ def the_prompts(tmp_path, *, knowledge_in_pack: bool = False) -> dict[str, bytes
     # WHAT THE MODULE SAYS once `add_lookup` has written the lookup files beside the pack
     role.lookup_written = True
     asked = {
-        "answer": lambda: role.answer(sandbox=None, workspace=None, question=QUESTION),
-        "draft": lambda: role.draft(sandbox=None, workspace=None, request=REQUEST),
         "issues": lambda: role.issues_for(sandbox=None, workspace=None,
                                           requirement=corpus.by_number(9),
                                           sources=["tidewater/tidewater"]),

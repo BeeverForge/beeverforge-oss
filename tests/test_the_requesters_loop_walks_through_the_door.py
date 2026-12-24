@@ -458,14 +458,24 @@ def _module(project):
     return pen
 
 
-def _settled(project, text: str):
-    """What the requester writes in their conversation, read by its real settling stage."""
-    from beeverforge.product import engine as turn
+def _settled(project, ref: str, text: str, *, worked: bool = False) -> str:
+    """What the requester answers about the release, performed by the executor the session's door
+    calls (`door_acts`)."""
+    from beeverforge.memory import store
+    from beeverforge.memory.ledger import ACCEPTANCE, waiting
+    from beeverforge.product import followup
+    from beeverforge.roles import door_acts
 
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(turn, "find_waiting", lambda *a, **k: (None, None))
-        return turn.settle(project, text=text, user=ASKER, thread=THEIRS,
-                           module=_module(project))
+    open_here = [x for x in waiting(store.read(project.name), kind=ACCEPTANCE)
+                 if followup.is_release(x) == ref
+                 and str((x.context or {}).get("conversation") or "") == THEIRS]
+    assert open_here, "no release question waits in their conversation"
+    loop = open_here[-1]
+    said, _rows_of_it = door_acts._do_release(
+        project, {"act": "release" if worked else "release_not", "number": ref, "text": text,
+         "loop": [str(loop.subject), loop.ts]},
+        module=_module(project), user=ASKER, lang=LANG)
+    return said
 
 
 def _filed(project) -> str:
@@ -547,11 +557,8 @@ async def test_a_card_walks_the_requesters_whole_loop_through_its_door(
                 "resumed", "pr_opened", "adjusted"]
             assert _rows(project, ref)[-1][2] == "waiting_on_a_person"
             assert _column(project, ref) == "needs_review"
-            [(where, text)] = _new(told, said)
-            assert where == THEIRS, where
-            assert text == voice.card_moved("pass_ready", ref=ref, title=title, language=LANG,
-                                            agent_name=AGENT, pass_number=number,
-                                            link=events._where_to_try(project, ref)), text
+            # a pass is a step: kept for the role to tell, never put in line by the platform
+            assert _new(told, said) == []
             assert all(f"- {c}" in _body(project, ref) or c in _body(project, ref)
                        for c in bar), "the pass did not read the bar the person corrected"
             assert reading.step(_history(project, ref)).now == reading.PREVIEW_READY
@@ -578,8 +585,7 @@ async def test_a_card_walks_the_requesters_whole_loop_through_its_door(
         assert (merged.after, staged.before, staged.after) == ("merged", "merged", "staged")
         assert staged.facts.get("where") == QA and staged.facts.get("stage") == "staging"
         assert _column(project, ref) == "needs_action"
-        assert _new(told, said) == [(THEIRS, voice.merged_for_you(
-            ref=ref, title=title, stages_follow=True, language=LANG, agent_name=AGENT))]
+        assert _new(told, said) == []        # the merge is a step too
         assert reading.step(_history(project, ref)).now == reading.IN_STAGING
 
         # ── in staging: the round asks the room, then tells them where they asked ──
@@ -604,10 +610,8 @@ async def test_a_card_walks_the_requesters_whole_loop_through_its_door(
         # ── staging "not yet": in their conversation, then the pass it becomes ──
         said = len(told)
         asked_here(project, f"release-{ref}", THEIRS)
-        no = await asyncio.to_thread(_settled, project, STILL_BROKEN)
-        assert no.not_yet == ref, no
-        assert no.reply == f"{AGENT}: " + voice.engine_said("release_declined", language=LANG,
-                                                             card=f"#{ref}")
+        no = await asyncio.to_thread(_settled, project, ref, STILL_BROKEN)
+        assert no == voice.engine_said("release_declined", language=LANG, card=f"#{ref}"), no
         assert _rows(project, ref)[-1] == ("stage_rejected", "staged", "staged")
         rejected = _history(project, ref).rows[-1]
         assert rejected.by == ASKER and "date column" in rejected.why, rejected
@@ -672,8 +676,6 @@ async def test_a_card_walks_the_requesters_whole_loop_through_its_door(
         assert _rows(project, ref)[-1] == ("staged", "staged", "staged")
         assert _releases(project, ref)[(THEIRS, run2)] == "open"
         assert _new(told, said) == [
-            (THEIRS, voice.merged_for_you(ref=ref, title=title, stages_follow=True,
-                                          language=LANG, agent_name=AGENT)),
             (events.room_of(project), followup.release_question(
                 requirement="", where=QA, agent_name=AGENT, language=LANG)),
             (THEIRS, voice.staged_for_you(ref=ref, title=title, where=QA, language=LANG,
@@ -681,9 +683,8 @@ async def test_a_card_walks_the_requesters_whole_loop_through_its_door(
 
         # ── production: their own "it worked" releases it (`release_by_requester`) ──
         said = len(told)
-        worked = await asyncio.to_thread(_settled, project, "it worked")
-        assert worked.reply == f"{AGENT}: " + voice.engine_said("releasing", language=LANG,
-                                                                 card=f"#{ref}")
+        worked = await asyncio.to_thread(_settled, project, ref, "it worked", worked=True)
+        assert worked == voice.engine_said("releasing", language=LANG, card=f"#{ref}"), worked
         result = await h.result()
 
     assert result.state is JobState.DONE
@@ -694,10 +695,9 @@ async def test_a_card_walks_the_requesters_whole_loop_through_its_door(
     assert released.by == ASKER
     assert (delivered.event, delivered.after) == ("delivered", "delivered")
     assert _column(project, ref) == "done"
-    # ── delivered: announced in their conversation, with "did it work?", once ──
+    # ── delivered: announced in their conversation, once: the platform adds no question ──
     loop = next(x for x in _owed(project) if x.subject == f"cartao-{ref}")
-    announced = (followup.delivered_text(loop, agent_name=AGENT, language=LANG)
-                 + followup.acceptance_question(loop, agent_name=AGENT, language=LANG))
+    announced = followup.delivered_text(loop, agent_name=AGENT, language=LANG)
     assert _new(told, said) == [(THEIRS, announced)]
     assert sum(1 for t in told if t["text"] == announced) == 1
 

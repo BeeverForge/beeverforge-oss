@@ -35,8 +35,7 @@ from beeverforge.product.role import ProductRole
 from beeverforge.product.speaker import ADMIN, CLIENT, ENGINEER, Person, sealed
 from beeverforge.product.triage import Ticket
 from tests import the_product_bed as bed
-from tests.test_the_conversation_is_pinned import _Conversation
-from tests.test_the_speaker_and_the_reply import EDU, ROOM, _project, _Room, ledger, table
+from tests.test_the_speaker_and_the_reply import ledger, table  # noqa: F401
 
 __all__ = ["ledger", "table"]  # the speaker suite's fixtures, used by the engine's test below
 
@@ -410,58 +409,6 @@ def test_the_section_says_the_register_it_was_rendered_in():
     assert ".beeverforge-facts-ab12/now.md" in section(False)
 
 
-def test_the_module_reads_the_register_from_the_speaker_and_the_conversation(monkeypatch):
-    from beeverforge.product.config import ProductLink
-    from beeverforge.product.loader import ProductContext
-
-    seen: list = []
-    module = ProductModule(_project(engineers=(EDU,)), context=ProductContext(
-        link=ProductLink(active=True, docs_repo="a/b")))
-    monkeypatch.setattr(module, "_workspace", lambda: (None, None))
-    monkeypatch.setattr(module, "already_asked", lambda _q: "")
-
-    class _Role:
-        def answer(self, **_kw):
-            seen.append(module._raw_diagnosis)
-            return SimpleNamespace(ok=True, text="ok", reading=None)
-
-    monkeypatch.setattr(module, "_role", lambda **_kw: _Role())
-    monkeypatch.setattr("beeverforge.product.module._bound_answer", lambda _m, answer: answer)
-    engineer = Person(id=EDU, role=ENGINEER)
-    client = Person(id="U0CAIO", role=CLIENT)
-
-    module.answer("por que parou?", speaker=engineer, private=True)
-    module.answer("por que parou?", speaker=engineer)
-    module.answer("por que parou?", speaker=client, private=True)
-
-    assert seen == [True, False, False]
-
-
-class _Private(_Room):
-    """The speaker suite's room, remembering whether each answer was in a private conversation."""
-
-    def __init__(self, project, **kw) -> None:
-        super().__init__(project, **kw)
-        self.privates: list = []
-
-    def answer(self, question, *, speaker=None, private=False, **kw):
-        self.privates.append(private)
-        return super().answer(question, speaker=speaker, **kw)
-
-
-def test_the_engine_says_whether_the_conversation_is_the_person_s_alone(table, ledger):
-    project = _project(engineers=(EDU,))
-    module = _Private(project)
-    talk = _Conversation(project, module)
-
-    talk.say("o que está parado?", user=EDU, thread=f"person:{EDU}")
-    talk.say("o que está parado?", user=EDU, thread=ROOM)
-
-    assert module.privates == [True, False]
-
-
-# ── in the prompt ───────────────────────────────────────────────────────────────────────────────
-
 class _Harness:
     name = "recording"
 
@@ -485,19 +432,6 @@ def _asked(role: ProductRole, monkeypatch) -> str:
     return role.agent.prompts[-1]
 
 
-def test_an_answer_carries_the_briefing_in_the_board_section_s_place(made, monkeypatch):
-    got = said(the_model(made))
-    role = ProductRole(_Harness(), cards=CARDS, briefing=got,
-                       mounted={"docs": "docs", "code": "code",
-                                "facts": ".beeverforge-facts-ab12"})
-    prompt = _asked(role, monkeypatch)
-
-    assert SITUATION in prompt and BOARD not in prompt
-    for line in got.lines:
-        assert f"- {line}" in prompt
-    assert "the one place every card is" in prompt, "board.md is where every card is now"
-    assert prompt.index("# The facts, as files") < prompt.index(SITUATION) < prompt.index(
-        "## Question"), "after every section that changes less often, before the question"
 
 
 def test_every_other_operation_keeps_the_board_and_carries_no_briefing(made, monkeypatch):
@@ -509,21 +443,8 @@ def test_every_other_operation_keeps_the_board_and_carries_no_briefing(made, mon
         assert BOARD in prompt and SITUATION not in prompt
 
 
-def test_with_no_pack_to_open_the_board_section_stays_beside_the_briefing(made, monkeypatch):
-    role = ProductRole(_Harness(), cards=CARDS, briefing=said(the_model(made)),
-                       mounted={"docs": "docs", "code": "code"})
-    prompt = _asked(role, monkeypatch)
-    assert SITUATION in prompt and BOARD in prompt
-    assert "could not be written for this message" in prompt
 
 
-def test_with_no_briefing_the_answer_is_the_prompt_it_was(monkeypatch):
-    role = ProductRole(_Harness(), cards=CARDS,
-                       mounted={"docs": "docs", "code": "code",
-                                "facts": ".beeverforge-facts-ab12"})
-    prompt = _asked(role, monkeypatch)
-    assert BOARD in prompt and SITUATION not in prompt
-    assert "where the board section above is a budgeted rendering" in prompt
 
 
 # ── the switch, and the module that hands it over ──────────────────────────────────────────────
@@ -563,36 +484,8 @@ def _fake_module(made, tmp_path, *, raw: bool = False):
     return fake
 
 
-def test_the_module_hands_the_role_the_briefing_of_the_model_it_wrote_the_pack_from(
-        made, tmp_path, monkeypatch, caplog):
-    monkeypatch.delenv(briefing.SWITCH_ENV, raising=False)
-    fake = _fake_module(made, tmp_path)
-    with caplog.at_level("INFO", logger="beeverforge.product"):
-        role = ProductModule._role(fake)
-    prompt = _asked(role, monkeypatch)
-
-    assert role.briefing is not None and not role.briefing.raw
-    assert SITUATION in prompt and BOARD not in prompt
-    assert "acme-web#39 «WEB39-title Migrate the invoices table» is parked" in prompt
-    assert "The decision «WEB-loop-asked CSV or XLSX?» waits on you " in prompt, (
-        "rendered for the person the turn answers")
-    assert _the_briefing(fake) is role.briefing, "once per module"
-    assert re.search(r"BEEVERFORGE_PRODUCT_BRIEFING project=acme-web state=on lines=\d+ "
-                     r"chars=\d+ left_out=0 raw=no", caplog.text), caplog.text
 
 
-def test_the_switch_off_takes_the_briefing_away_and_brings_the_board_back(made, tmp_path,
-                                                                        monkeypatch, caplog):
-    monkeypatch.setenv(briefing.SWITCH_ENV, "off")
-    fake = _fake_module(made, tmp_path)
-    with caplog.at_level("INFO", logger="beeverforge.product"):
-        role = ProductModule._role(fake)
-    prompt = _asked(role, monkeypatch)
-
-    assert role.briefing is None
-    assert SITUATION not in prompt and BOARD in prompt
-    assert role.mounted.get("facts"), "the files are the same in both arms"
-    assert "BEEVERFORGE_PRODUCT_BRIEFING project=acme-web state=off" in caplog.text
 
 
 def test_a_pass_that_answers_nobody_or_has_no_model_carries_no_briefing(made, tmp_path):

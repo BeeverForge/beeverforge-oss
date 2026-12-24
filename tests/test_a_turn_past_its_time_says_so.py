@@ -21,7 +21,7 @@ from beeverforge.observability import limits
 from beeverforge.product import module as module_
 from beeverforge.product import stop, voice
 from beeverforge.product.authoring import WriteResult
-from beeverforge.roles import running
+from beeverforge.roles import running, session
 from beeverforge.runtime.temporal import activities as acts
 from beeverforge.runtime.temporal import conversation
 from tests import test_a_stop_ends_every_model_call_and_only_a_person_says_stopped as stops
@@ -114,6 +114,8 @@ def test_the_person_reads_that_it_took_too_long_and_what_was_already_written(
     monkeypatch.setenv("BEEVERFORGE_STATE_DIR", str(tmp_path / "state"))
     asks = stops._harness(tmp_path, [(0.0, stops._tool("Read", file_path="x"))], then_sleep=60)
     module = _WritesTwo(tmp_path, asks, stops._Staged())
+    # the role's session, standing in: what it does is write and call a model that does not end
+    monkeypatch.setattr(session, "answer", lambda ex, **_kw: ex.module.answer(ex.text).text)
     halt = stop.TurnStop()
     thread, out = stops._turn_in_a_thread(stops._project(), module, halt, lambda _t: None)
     time.sleep(0.8)

@@ -1,13 +1,13 @@
 """Without a knowledge source switched on, the product role reads and is asked exactly what it was
-before the knowledge-source axis existed: the facts pack and the four prompts are, byte for byte,
+before the knowledge-source axis existed: the facts pack and the two prompts are, byte for byte,
 the ones recorded under `tests/fixtures/the_product_role_as_recorded/` (ADR-0052 D15).
 
 WHY RECORDED, AND NOT COMPARED WITH A RUN THAT PATCHES THE STEP OUT. A comparison inside one run
 holds only what the patch takes out: a change that alters the pack or a prompt for everyone, and
 the step with it, passes it. The files were written by the core before the axis was added
 (2026-12-01, on the `main` the axis was built on), so this test says what that change must never
-alter: the pack of a turn (every file, its manifest among them), the prompts of an answer, a
-draft, a breakdown into issues and a survey, and the registry the platform writes for a project
+alter: the pack of a turn (every file, its manifest among them), the prompts of a
+breakdown into issues and a survey, and the registry the platform writes for a project
 that never named the source (a user's file: off, it gains no key).
 
 WHAT "OFF" IS. `BEEVERFORGE_KNOWLEDGE_SOURCE` unset, empty, `none`, or ` NONE `; the service's
