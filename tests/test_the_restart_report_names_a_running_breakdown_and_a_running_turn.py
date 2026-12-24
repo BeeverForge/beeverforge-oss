@@ -176,7 +176,7 @@ def _pause(monkeypatch, **flight):
     from beeverforge.runtime.temporal import schedule
 
     async def gather(client=None, *, want=(), **_kw):
-        return FloorInputs(jobs=[], watches=[], other=[], **flight)
+        return FloorInputs(jobs=[], watches=[], **{"other": [], **flight})
 
     async def hold_poller(*, on, note):
         return {"changed": True, "was_on": True, "note": note}
@@ -206,6 +206,24 @@ def test_the_pause_does_not_say_nothing_is_in_flight_over_a_breakdown_and_a_turn
     assert "1 requirement(s) being broken down" in out.message, out.message
     assert "1 conversation turn(s)" in out.message and "run again" in out.message, out.message
     assert out.data["breaking_down"] == [BREAKDOWN] and out.data["answering"] == [TURN], out.data
+
+
+@pytest.mark.parametrize("safe", (False, True))
+def test_the_pause_names_the_other_work_a_restart_ends_and_hands_over_all_of_it(monkeypatch, safe):
+    row = {"workflow_id": "w", "activity": "onboard_product", "since": "t", "attempt": 1,
+           "safe": safe, "why": "its only try"}
+    out = _pause(monkeypatch, breakdowns=[], turns=[], other=[row])
+
+    assert ("1 other task(s) are running that a restart ends" in out.message) is not safe
+    assert ("onboard_product (its only try)" in out.message) is not safe, out.message
+    assert out.data["other_work"] == [row]
+
+
+def test_the_pause_says_other_work_it_could_not_read_is_unknown(monkeypatch):
+    out = _pause(monkeypatch, breakdowns=[], turns=[], other=None)
+
+    assert "Nothing is in flight" not in out.message, out.message
+    assert "do not roll the deployment until it can" in out.message and out.data["other_work"] is None
 
 
 def test_the_pause_says_a_turn_on_its_second_try_is_not_safe_as_the_status_does(monkeypatch):

@@ -94,11 +94,18 @@ NEXT_ROUND_DOES_IT = frozenset({
     "publish_work_history", "reap_previews", "ready_to_start", "wake_tech_lead"})
 
 
+#: The ones their own workflow runs again when the worker went away (`BREAKDOWN_RE_RUNS`), and that
+#: find what they had written. A breakdown is the other one, and has a list of its own.
+ITS_WORKFLOW_RUNS_IT_AGAIN = frozenset({"techlead_writes_cards"})
+
+
 def after_a_restart(activity: str, attempt: int, maximum: int) -> tuple[bool, str]:
     """Whether a restart under this try of `activity` is safe, and why — `maximum` being the tries
     it was scheduled with, 0 for no bound."""
     if maximum == 0 or attempt < maximum:
         return True, "it is run again on the new worker"
+    if activity in ITS_WORKFLOW_RUNS_IT_AGAIN:
+        return True, "its workflow runs it again on the new worker, and it finds what it wrote"
     if activity in NEXT_ROUND_DOES_IT:
         return True, "this round is cut, and the next one does it"
     why = MUST_NOT_RUN_TWICE.get(activity)

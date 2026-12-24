@@ -69,6 +69,7 @@ async def test_each_running_activity_is_listed_with_what_a_restart_does_to_it():
 
 def test_a_round_on_its_only_try_is_safe_because_the_next_one_does_it():
     assert attempts.after_a_restart("product_sweep", 1, 1)[0]
+    assert attempts.after_a_restart("techlead_writes_cards", 1, 1)[0]    # its workflow does
     assert not attempts.after_a_restart("onboard_product", 1, 1)[0]
     assert not attempts.after_a_restart("techlead_session_turn", 2, 2)[0]
 
