@@ -3069,6 +3069,7 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
                                     offset=offset)
         cards += delivered
         windows = {} if window is None else {"done": window}
+        _with_relations(cards, tracker)
 
     detail = None if reading is None else reading.result()
 
@@ -3092,6 +3093,43 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
                    f"`beeverforge project init {proj.name}` creates them"} if columnless
            else {"why": f"this is a part of {proj.name}'s board: {part}"} if part else {}),
     }
+
+
+#: The children one card of a board read names; `children_more` says there are others.
+CHILDREN_SHOWN_AT_MOST = 100
+
+
+def _with_relations(cards: list[dict], tracker) -> None:
+    """Complete each card's relations from the tracker's one bulk relation read (#510), where its
+    row has one (`ReadsRelations`). `relations_read: false` says the tracker could not answer for
+    the card: what the list did not carry is then `null`, unknown, never "none"."""
+    from beeverforge.adapters.abilities import TRACKER
+    from beeverforge.contracts.refs import canonical_ref
+
+    ask = TRACKER.ask(tracker, "relations_of")
+    found: dict | None = {}
+    if callable(ask) and cards:
+        try:
+            found = ask([card["ref"] for card in cards])
+        except Exception:  # noqa: BLE001 — the port promises not to raise; the cards stand
+            log.warning("a tracker raised reading its cards' relations", exc_info=True)
+            found = None
+    for card in cards:
+        more = (found or {}).get(card["ref"])
+        card["relations_read"] = not callable(ask) or more is not None
+        if more is not None:
+            # the relation read names the repository, the list may give a bare number
+            card["parent"] = canonical_ref(more.parent) or card["parent"] or None
+            for name in ("children", "depends_on"):
+                card[name] = list(dict.fromkeys(
+                    [*card[name], *filter(None, map(canonical_ref, getattr(more, name)))]))
+        card["children_more"] = (bool(more and more.children_more)
+                                 or len(card["children"]) > CHILDREN_SHOWN_AT_MOST)
+        card["children"] = card["children"][:CHILDREN_SHOWN_AT_MOST]
+        if not card["relations_read"]:
+            card["children"] = card["children"] or None
+            card["depends_on"] = card["depends_on"] or None
+            card["children_more"] = None
 
 
 def _relations_of(summary) -> dict:

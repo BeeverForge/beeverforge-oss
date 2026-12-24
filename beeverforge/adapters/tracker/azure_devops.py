@@ -101,6 +101,7 @@ from beeverforge.adapters.azure_devops import (
 from beeverforge.adapters.tracker.base import (
     NOT_REPORTED,
     BudgetAnswer,
+    CardRelations,
     TicketComment,
     TicketSummary,
     WorkItem,
@@ -129,6 +130,10 @@ _LIST_FIELDS = ("System.Id,System.Title,System.Description,System.State,System.W
 _HISTORY_FIELDS = ("System.Id,System.WorkItemType,System.State,System.Tags,System.Parent,"
                    "System.BoardColumn,System.CreatedDate,Microsoft.VSTS.Common.ClosedDate,"
                    "System.ChangedDate,System.IterationPath")
+
+#: A card's parent, children and predecessors, in that order, among a work item's `relations`.
+_RELATION_TYPES = ("System.LinkTypes.Hierarchy-Reverse", "System.LinkTypes.Hierarchy-Forward",
+                   "System.LinkTypes.Dependency-Reverse")
 
 #: How many ids one query of a board read asks for. The service answers 20,000 at most and refuses
 #: a query that would name more; half of it is one request for nearly every project, and the next
@@ -850,6 +855,55 @@ class AzureBoardsTracker:
                 if 0 < limit <= len(out):
                     return out, key
         return out, key
+
+    def relations_of(self, refs: list[str]) -> dict[str, CardRelations] | None:
+        """Parent, children and predecessors of `refs` (`ReadsRelations`, #510): the batch read
+        of work items with `$expand=relations`, `_BATCH_LIMIT` ids a request. With several
+        repositories, one more such batch read says where the linked items outside `refs` are.
+
+        A link to another organisation (`System.LinkTypes.Remote.*`) is left out: its id would be
+        read as a card of this one."""
+        try:
+            wanted = {self.work_item_id(ref): str(ref) for ref in refs}
+            rows = self._batch(list(wanted), {"$expand": "relations"})
+            linked: dict[str, dict[str, list[str]]] = {}
+            for number, row in rows.items():
+                ends: dict[str, list[str]] = {}
+                for rel in row.get("relations") or []:
+                    end = ref_number(str(rel.get("url") or "").rstrip("/").rsplit("/", 1)[-1])
+                    if end is not None:
+                        ends.setdefault(str(rel.get("rel") or ""), []).append(str(end))
+                linked[number] = ends
+            known = dict(rows)
+            if self._default_repo:
+                unread = dict.fromkeys(
+                    end for ends in linked.values() for rel, found in ends.items()
+                    if rel in _RELATION_TYPES for end in found if end not in known)
+                known.update(self._batch(list(unread), {"fields": "System.Id,System.AreaPath"}))
+        except Exception as exc:  # noqa: BLE001 — unread relations are None, never "none"
+            log.warning("could not read the relations of the work items of %s (%s) — the caller "
+                        "is told they are unknown", self.project, str(exc)[:200])
+            return None
+
+        def named(numbers: list[str]) -> list[str]:
+            return [self._ref_of(known.get(n) or {"id": n}) for n in numbers]
+
+        out: dict[str, CardRelations] = {}
+        for number, ends in linked.items():
+            parent, children, predecessors = (named(ends.get(rel, [])) for rel in _RELATION_TYPES)
+            out[wanted[number]] = CardRelations(
+                parent=parent[0] if parent else "", children=children, depends_on=predecessors)
+        return out
+
+    def _batch(self, ids: list[str], params: dict[str, str]) -> dict[str, dict]:
+        """`id → row` of the work items `ids`; one the token cannot read is absent, not a failure
+        of the whole read (`errorPolicy=omit`)."""
+        out: dict[str, dict] = {}
+        for start in range(0, len(ids), _BATCH_LIMIT):
+            rows = self.ado.values("wit/workitems", params={
+                "ids": ",".join(ids[start:start + _BATCH_LIMIT]), "errorPolicy": "omit", **params})
+            out.update({str(row.get("id")): row for row in rows if row})
+        return out
 
     def _list_fields(self) -> str:
         """`_LIST_FIELDS`, with the area path when the product has several repositories."""

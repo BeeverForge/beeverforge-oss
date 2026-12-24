@@ -65,6 +65,7 @@ def test_the_board_is_one_read_through_the_two_ports(deployment, tracker):
                              "requester": None, "requester_forge": None,
                              "requester_read": True, "requirement": None,
                              "parent": None, "children": [], "depends_on": [],
+                             "children_more": False, "relations_read": True,
                              "areas": ["unknown"],
                              "areas_source": "unknown", "areas_said": got["cards"][0]["areas_said"]}]
 
@@ -82,6 +83,7 @@ def test_a_card_the_board_does_not_place_is_still_listed(deployment, tracker):
          "requester": None, "requester_forge": None, "requester_read": False,
          "requirement": None,
          "parent": None, "children": [], "depends_on": [],
+                             "children_more": False, "relations_read": True,
          "areas": ["unknown"], "areas_source": "unknown",
          "areas_said": board_view("acme")["cards"][0]["areas_said"]}]
 

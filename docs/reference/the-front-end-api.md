@@ -59,6 +59,20 @@ project answers every row refused. A socket or frame naming a project outside th
 refused as one naming a project that does not exist, and a socket whose project leaves it at a
 re-check closes `not_allowed`.
 
+**A card's relations on the board read.** Each card of `GET /api/v1/board/{project}` carries
+`parent`, `children` and `depends_on`: refs only, `owner/name#3` for a card of another repository.
+`depends_on` joins what the card's front matter names with the tracker's own blocking links.
+`relations_read: false` means the tracker (or its token) could not answer for that card: `null` is
+then unknown, not "none", and a list may be partial. `children_more: true` means there are more
+children than listed (at most 100). The tracker is asked in bulk, never once per card:
+
+| Tracker | Where the relations come from | Cost of a board read |
+|---|---|---|
+| GitHub Issues | `parent`, `subIssues` and `blockedBy` of each issue | one GraphQL query (2 points) per 100 cards and repository |
+| Jira | the list's `parent`, `subtasks` and `issuelinks` (`Blocks`, "is blocked by"); a `parent in (…)` search for children | one search per 100 cards, more when the answer has more than one page |
+| Azure DevOps | `Parent`, `Child` and `Predecessor` links of the work items | one batch read per 200 cards; with several repositories, one more per 200 linked items outside the board |
+| local board | its own links and the card's front matter | none |
+
 **A dashboard on another origin** is admitted by `BEEVERFORGE_PANEL_ORIGINS`, which names the
 origins explicitly; a CORS preflight is answered without a credential, and the request after it is
 gated like any other.

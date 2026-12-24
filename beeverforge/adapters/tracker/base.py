@@ -309,8 +309,9 @@ class TicketSummary(BaseModel):
     updated_at: str = ""
     #: THE CARD'S PLACE IN ITS EPIC AND WHAT IT WAITS FOR (#510), as refs alone when the bulk read
     #: already knows them: its parent, its children (the links `children_of` answers), and the
-    #: refs its `depends_on` front matter names. Empty when the row does not know them or the card
-    #: has none — a vendor whose list endpoint carries none adds no request per card to find out.
+    #: refs its `depends_on` front matter names, with the tracker's own blocking links where the
+    #: list carries those. A list that does not carry them all leaves the rest to
+    #: `ReadsRelations`, never to a request per card.
     parent: str = ""
     children: list[str] = Field(default_factory=list)
     depends_on: list[str] = Field(default_factory=list)
@@ -318,6 +319,34 @@ class TicketSummary(BaseModel):
     #: does not carry it (`HoldsTheRepository`); `""` for a card that names none, and from every
     #: row whose ref says it already (`acme/web#3`).
     repo: str = ""
+
+
+class CardRelations(BaseModel):
+    """What a tracker's relation read says of one card (`ReadsRelations`, #510): refs alone, in
+    the port's spelling (`qualify_ref` for a card of another repository), no title and no text."""
+
+    parent: str = ""
+    children: list[str] = Field(default_factory=list)
+    #: The tracker has children that `children` does not name.
+    children_more: bool = False
+    #: The cards the tracker's OWN links say this one waits for; the card's text is read apart.
+    depends_on: list[str] = Field(default_factory=list)
+
+
+@runtime_checkable
+class ReadsRelations(Protocol):
+    """A tracker whose list of cards does not carry every relation, and reads the rest for many
+    cards at once (#510). A SEPARATE PROTOCOL, like `HistoryReadable`: a row without it is one
+    whose list already says all there is (the local board).
+
+    ONE BULK READ A BOARD READ, paged as the service pages it, and NEVER A REQUEST PER CARD. IT
+    NEVER RAISES for a read that failed: `None` is "none of them could be read" (the token or the
+    server does not answer relations) and a ref MISSING from the answer is that card's alone.
+    Neither is "it has none"."""
+
+    def relations_of(self, refs: list[str]) -> dict[str, CardRelations] | None:
+        """The relations of each of `refs`, keyed by the ref as given."""
+        ...
 
 
 #: Why a closed work item was closed, in the port's own words (#934): delivered (`done`), or
