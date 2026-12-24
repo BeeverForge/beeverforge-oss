@@ -11,7 +11,7 @@ THE RULE THIS FILE HOLDS, for every status the corpus knows:
      does not: it is refused, or it is the no-op of "already agreed" / "already dropped". The three
      acts are driven where they decide it — `authoring._set_status_accepted` and
      `_set_status_dropped` (the writers `product_accept` and `product_drop` end in),
-     `ProductModule.break_down` (what `product_break_down` asks) — and `_can_accept`, the read the
+     `roles.breakdown` (what `product_break_down` asks) — and `_can_accept`, the read the
      Accept button waits on;
   3. the page reads the table from the vocabulary and keeps no copy of it.
 
@@ -52,17 +52,15 @@ def _drop_takes_effect(status: str) -> bool:
 
 
 def _break_down_takes_effect(status: str) -> bool:
-    from beeverforge.product.module import ProductModule
+    from beeverforge.roles.breakdown import _nothing_to_write
 
-    filed = []
     requirement = _requirement(status)
-    me = SimpleNamespace(
-        project=SimpleNamespace(language="en"),
-        context=lambda: SimpleNamespace(
-            available=True, corpus=SimpleNamespace(by_number=lambda _n: requirement)),
-        file_issues=lambda *_a, **_k: filed.append(1) or ["filed"])
-    ProductModule.break_down(me, 7, actor="ana", asked_for=True)
-    return bool(filed)
+    module = SimpleNamespace(context=lambda: SimpleNamespace(
+        available=True, corpus=SimpleNamespace(by_number=lambda _n: requirement)))
+    project = SimpleNamespace(name="acme", language="en",
+                              product=SimpleNamespace(admins=["ana"], docs_repo="acme/docs"))
+    found, _refused = _nothing_to_write(project, module, 7, actor="ana", asked_for=True)
+    return found is not None
 
 
 def _can_accept(status: str) -> bool:

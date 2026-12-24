@@ -187,6 +187,8 @@ def test_a_document_filed_from_the_panel_is_read_by_the_model_in_this_process(
     module = SimpleNamespace(context=lambda: SimpleNamespace(
         docs_path=str(tree), docs_commit="", reason="", domain=SimpleNamespace(live=list)))
     monkeypatch.setattr(catalog, "_product_module", lambda name, by=None: (module, product, None))
+    # the role's own line about it in the conversation is another model call, not this one
+    monkeypatch.setattr("beeverforge.roles.news.write", lambda *_a, **_k: None)
 
     out = asyncio.run(actions.perform(
         "product_ingest", by=actions.Actor(id="ana", display="Ana", via="panel", admin=True),

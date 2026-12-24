@@ -22,7 +22,8 @@ def _by(via: str) -> Actor:
 
 
 def _planned(project, number: int) -> None:
-    plans.record(project, "room", ["The part"], by=ADMIN)
+    plans._change(project, lambda kept: kept.append(plans.Plan(
+        conversation="room", items=[plans.PlanItem(id=1, position=1, title="The part")])) or True)
     plans.mark_written(project, "room", plans.current(project, "room").items[0].id, number)
 
 
