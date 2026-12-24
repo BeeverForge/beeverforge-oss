@@ -69,7 +69,7 @@ def _read(store: Path) -> list[dict]:
     except (OSError, ValueError, AttributeError, TypeError) as exc:
         raise CorrectionsUnreadable(f"the corrections people recorded, at {store}, cannot be read "
                                     f"({str(exc)[:160]}). Mend or restore that file; until then "
-                                    f"nothing is refreshed, so no concept loses what a person "
+                                    f"no concept is refreshed, so none loses what a person "
                                     f"corrected") from exc
 
 
@@ -202,15 +202,15 @@ def standing(project, source: Path, *, at: str,
 
 
 def targets(row: dict, concept: Concept) -> bool:
-    """Whether `concept` is what `row` is about. A module's description keeps its identity when a
-    pass gives it a new title; a confirmation is of one text, and of no other."""
-    same_file = concept._file == row.get("concept")
-    if not row.get("statement"):
-        return same_file and concept.generated_at == row.get("generated_at", "")
-    module = row.get("module") or ""
-    if module and concept.module:
-        return concept.module == module
-    return same_file
+    """Whether `concept` is what `row` is about: the concept it names, and no other text of the same
+    module. A file is used again (`okf.write_okf`): a concept of another module in it is another
+    text. When a pass gives that one a new title, the new text needs no search: it is written told
+    of the record and carries its id (`stamp`). A confirmation is of one text, as it was written."""
+    ours, theirs = row.get("module"), concept.module
+    if ours and theirs and ours != theirs:
+        return False
+    return concept._file == row.get("concept") and (
+        bool(row.get("statement")) or concept.generated_at == row.get("generated_at", ""))
 
 
 def of_module(rows: Iterable[dict], module: str, modules: Sequence[str]) -> list[dict]:
@@ -332,6 +332,12 @@ def apply(project, bundle_dir: Path, source: Path, concepts: Sequence[Concept],
                                 or any(n not in text for n in notes)):
             path.write_text(new, encoding="utf-8")
             changed += 1
+    # A TEXT CORRECTED AND GONE, with no other that carries the record (a newer one of the module
+    # took its place, written by a pass that was not told): the module is described again, told
+    carried = {i for c in concepts for i in c.corrections}
+    owed += [r["module"] for r in by_id.values() if r.get("corrected")
+             and r["id"] not in carried and not any(targets(r, c) for c in concepts)
+             and r.get("module") in modules]
     gaps = tuple(
         Gap(kind=LOOK_AGAIN, path=r.get("concept", ""),
             detail=(f"'{r.get('title')}': " + (f"«{r['statement']}» was recorded as wrong"
