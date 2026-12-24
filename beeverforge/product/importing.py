@@ -96,7 +96,7 @@ import stat
 import tarfile
 import tempfile
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
@@ -1316,17 +1316,26 @@ MAX_OPEN_CHARS = 300
 @dataclass(frozen=True)
 class Open:
     """One thing an import left open — said without a name: `ask` is who the record says should
-    answer, and only ever compared, never shown to anybody else (`agenda.from_the_import`)."""
+    answer, and only ever compared, never shown to anybody else (`agenda.from_the_import`).
+    `answer` is what the requester already said to this question (`#262`): the folder's word,
+    shown beside the question, which stays open until the corpus moves like any other."""
 
     kind: str
     text: str
     requirement: int | None = None
     ask: str = ""
     path: str = ""
+    answer: str = ""
+    answered_at: str = ""
 
     def as_dict(self) -> dict:
-        return {"kind": self.kind, "text": self.text, "requirement": self.requirement,
-                "ask": self.ask, "path": self.path}
+        out = {"kind": self.kind, "text": self.text, "requirement": self.requirement,
+               "ask": self.ask, "path": self.path}
+        if self.answer:
+            out["answer"] = self.answer
+            if self.answered_at:
+                out["answered_at"] = self.answered_at
+        return out
 
 
 @dataclass(frozen=True)
@@ -1394,6 +1403,10 @@ def review(record: dict, corpus, *, decisions=None) -> Review:
     agreed requirement while that requirement is still the agreed one. Nothing here is closed by a
     clock or by a person ticking it: the corpus moving is what closes it.
 
+    AN ANSWER CLOSES NOTHING (`#262`): a question the requester already answered is open like any
+    other, and carries the answer. It is the answer to a question of the same text, whole, whatever
+    its case and spacing — the last one the file gives — and never a similar question's.
+
     BOUNDED (`MAX_OPEN`, `MAX_OPEN_CHARS`): every open item is counted, the first `MAX_OPEN` are
     carried — a yes to change an agreed requirement first — each on one line and cut."""
     from beeverforge.product.corpus import _bullets, _section
@@ -1408,10 +1421,24 @@ def review(record: dict, corpus, *, decisions=None) -> Review:
 
     proposed = [n for n in landed if waiting(n)]
     agreed = [n for n in landed if (r := by_number.get(n)) is not None and r.is_promise]
+    given = [a for a in record.get("answers") or []
+             if isinstance(a, dict) and str(a.get("question") or "").strip()
+             and str(a.get("answer") or "").strip()]
+    # THE ANSWERS FILE SPEAKS THE FOLDER'S NUMBERS, the questions landed in the product's
+    numbers = {int(k): int(v) for k, v in (record.get("renumbered") or {}).items()}
+    answered = {_asked(renumber(str(a["question"]), numbers)): a for a in given}
+
+    def question(text: str, **about) -> Open:
+        a = answered.get(_asked(text))
+        if a is None:
+            return Open(QUESTION, text, **about)
+        return Open(QUESTION, text, answer=renumber(str(a["answer"]), numbers),
+                    answered_at=str(a.get("answered_at") or ""), **about)
+
     out: list[Open] = []
     for n in proposed:
         for asked in _bullets(_section(by_number[n].body, "Open questions")):
-            out.append(Open(QUESTION, asked, requirement=n))
+            out.append(question(asked, requirement=n))
     for row in rows:
         if row.get("kind") != BESIDE:
             continue
@@ -1426,9 +1453,9 @@ def review(record: dict, corpus, *, decisions=None) -> Review:
         about = q.get("requirement")
         still = waiting(int(about)) if isinstance(about, int) else open_review
         if still:
-            out.append(Open(QUESTION, str(q["text"]),
-                            requirement=int(about) if isinstance(about, int) else None,
-                            ask=str(q.get("ask") or "")))
+            out.append(question(str(q["text"]),
+                                requirement=int(about) if isinstance(about, int) else None,
+                                ask=str(q.get("ask") or "")))
     if decisions is not None and open_review:
         for d in record.get("documents") or []:
             path = str((d or {}).get("path") or "") if isinstance(d, dict) else ""
@@ -1439,13 +1466,10 @@ def review(record: dict, corpus, *, decisions=None) -> Review:
     counts = dict(record.get("counts") or {})
     every = len(out)
     out.sort(key=lambda o: o.kind != CHANGE)
-    out = [Open(o.kind, _one_line(o.text), requirement=o.requirement, ask=o.ask, path=o.path)
-           for o in out[:MAX_OPEN]]
+    out = [replace(o, text=_one_line(o.text), answer=_one_line(o.answer)) for o in out[:MAX_OPEN]]
     answers = [Answer(question=_one_line(a.get("question")), answer=str(a.get("answer") or ""),
                       answered_at=str(a.get("answered_at") or ""))
-               for a in record.get("answers") or []
-               if isinstance(a, dict) and str(a.get("question") or "").strip()
-               and str(a.get("answer") or "").strip()]
+               for a in given]
     return Review(id=str(record.get("id") or ""), origin=str(record.get("origin") or ""),
                   landed_at=str(record.get("landed_at") or ""),
                   counts={k: int(counts.get(k) or 0) for k in REQUIREMENT_KINDS},
@@ -1453,6 +1477,11 @@ def review(record: dict, corpus, *, decisions=None) -> Review:
                   order=[n for n in record.get("order") or [] if n in proposed],
                   design=str(record.get("design") or ""), open=out, open_count=every,
                   answers=answers)
+
+
+def _asked(text: str) -> str:
+    """A question as it is compared with an answered one: all of it, spacing and case aside."""
+    return _fold(text).casefold()
 
 
 def _one_line(text: str) -> str:

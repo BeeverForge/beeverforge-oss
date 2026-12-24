@@ -189,7 +189,12 @@ conversation it opens) and `subject`, its id. One with a `token` is answered wit
 and carries what the `staged` frame of its conversation carries;
 one without has no button and no act, and is agreed by saying so in its conversation, which its
 `said` line says. A private conversation's proposal is listed to its owner alone, an admin
-included. A `requirement` is one written and not yet accepted or dropped, listed to whoever's yes
+included. An `import` is something the newest import left open. A question the requester had
+already answered in [the handoff](handoff.md#importing-a-handoff) stays listed until a person
+confirms: its `what` holds the question and then the answer, its `said` asks for a confirmation, and
+it also carries `answer` and, when the day is known, `answered_at`, for a front end that draws them
+apart. `answer` is text from the imported folder, on one line and cut at 300 characters; `what` cuts
+it at 200. A `requirement` is one written and not yet accepted or dropped, listed to whoever's yes
 settles it, with `number`, `title`, `status` and `came_from_the_code`. A list that could not be
 read is said in `data.unread`, and is never an empty one.
 

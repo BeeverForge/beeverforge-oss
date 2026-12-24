@@ -272,9 +272,19 @@ def from_the_import(review, viewer: Viewer, *, language: str | None = None) -> l
     AT MOST `importing.MAX_OPEN` ITEMS (review of PR #1000): what an import left open is the
     folder's word, and a folder of a thousand questions is not a Pending tab of a thousand — the
     review carries the first ones, a yes to change an agreed requirement first, and the next come
-    up as these are answered."""
+    up as these are answered.
+
+    A QUESTION THE REQUESTER ALREADY ANSWERED (`#262`) stays, and asks for a confirmation: `what`
+    carries the question and then the answer, each cut on its own so neither hides the other —
+    a front end that draws `what` alone shows both — and `answer`, with `answered_at` where the
+    day is known, carries it apart."""
     from beeverforge.product.importing import MAX_OPEN
-    from beeverforge.product.voice import agenda_chip, agenda_said, agenda_when
+    from beeverforge.product.voice import (
+        agenda_answered,
+        agenda_chip,
+        agenda_said,
+        agenda_when,
+    )
 
     if review is None or not viewer.may_read_room:
         return []
@@ -283,15 +293,24 @@ def from_the_import(review, viewer: Viewer, *, language: str | None = None) -> l
         yours = bool(item.ask) and bool(viewer.person) and \
             _sealed(viewer.person) == _sealed(item.ask)
         number = f"{item.requirement:04d}" if item.requirement else ""
+        key, what, extra = _IMPORT_KEYS[item.kind], item.text.strip()[:_WHAT_CHARS], {}
+        if item.answer:
+            answer = item.answer
+            if len(answer) > _WHAT_CHARS:
+                answer = answer[:_WHAT_CHARS - 1] + "…"
+            key, what = "import_answered", agenda_answered(what, answer, language=language)
+            extra = {"answer": item.answer}
+            if item.answered_at:
+                extra["answered_at"] = item.answered_at
         out.append(Item(kind=IMPORT, subject=f"REQ-{number}" if number else review.id,
                         direction=AWAITED,
-                        said=agenda_said(_IMPORT_KEYS[item.kind], yours=yours, subject=number,
+                        said=agenda_said(key, yours=yours, subject=number,
                                          origin=review.origin, language=language),
-                        what=item.text.strip()[:_WHAT_CHARS], since=review.landed_at, chased="",
+                        what=what, since=review.landed_at, chased="",
                         yours=yours, to="you" if yours else "the room",
                         chip=agenda_chip(AWAITED, yours=yours, language=language),
                         when=agenda_when(review.landed_at, language=language),
-                        card="", opens="conversation", at=ROOM))
+                        card="", opens="conversation", at=ROOM, extra=extra))
     return out
 
 
