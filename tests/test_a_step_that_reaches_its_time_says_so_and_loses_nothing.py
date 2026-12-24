@@ -121,6 +121,54 @@ def test_a_gate_stopped_at_its_time_says_so_before_its_output(gate, named, tmp_p
     assert not result.passed and "test: FAIL · stopped at its time" in said
 
 
+#: Red on the change alone: the main line has no such file.
+GATE = "test ! -f work.txt"
+
+
+class _Mends:
+    """A builder that changes the code at each pass, and counts the repairs it was asked for."""
+
+    name = "mends"
+
+    def __init__(self):
+        self.repairs = 0
+
+    def _writes(self, workspace, words):
+        from beeverforge.adapters.agent.base import AgentRunResult
+
+        (workspace.path / "work.txt").write_text(f"{words}\n")
+        return AgentRunResult(ok=True, summary=words)
+
+    def execute(self, *, workspace, **_):
+        return self._writes(workspace, "built")
+
+    def repair(self, *, workspace, **_):
+        self.repairs += 1
+        return self._writes(workspace, f"mended {self.repairs}")
+
+
+@pytest.mark.parametrize("out_of_time, repairs", [(True, 1), (False, 3)])
+def test_a_gate_that_only_ran_out_of_time_gets_one_repair_and_says_what_gives_it_more(
+        repo, tmp_path, out_of_time, repairs):  # noqa: F811
+    """Each round costs the gate's whole time: a suite that had outgrown its thirty minutes went
+    five rounds, until the attempt's own limit ended it after four and a half hours."""
+    builder = _Mends()
+    runner, box = _run(repo, tmp_path, Manifest(
+        validate={"test": GATE}, repair_max_attempts=3),
+        slow=(GATE,) if out_of_time else (), agent=builder)
+    asked = []
+    box.run, was = (lambda **kw: asked.append(kw["command"]) or was(**kw)), box.run
+
+    ended = runner.run("#1")
+
+    assert builder.repairs == repairs and ended.state is JobState.ON_HOLD, ended.note
+    assert ended.stop.code == ("gate-out-of-time" if out_of_time else "gates-red")
+    assert ended.hold_cause == ("project" if out_of_time else "code")
+    if out_of_time:
+        assert "`test` was stopped after 30 minutes (`timeouts.gate_minutes`" in ended.note
+        assert len([c for c in asked if GATE in c]) == 2, "the base was asked what it cannot say"
+
+
 def test_a_list_of_tests_stopped_at_its_time_is_counted_and_named(
         repo, tmp_path, caplog):  # noqa: F811
     from beeverforge.policy.census import inventory_command
