@@ -154,6 +154,10 @@ class SqliteMetricsSink:
             def prepare(c: sqlite3.Connection) -> None:
                 c.execute("PRAGMA synchronous=NORMAL")  # telemetry does not deserve an fsync a row
                 if write:
+                    # ON EVERY WRITE, not only on a deletion: a page that splits as the table
+                    # grows leaves a copy of its rows behind, and a deletion later zeroes the
+                    # row and never that copy. Some builds of SQLite have it on, others do not
+                    c.execute("PRAGMA secure_delete=ON")
                     c.executescript(_SCHEMA)
                     _SCHEMA_ENSURED.add(key)
 
@@ -317,7 +321,7 @@ class SqliteMetricsSink:
         its own mark (`extra.product`) and, with `unmarked`, the rows written before the mark
         existed - the rule `transcript.rows` reads a partition by.
 
-        AND GONE FROM THE FILE: the delete runs with `secure_delete` on and the log is then
+        AND GONE FROM THE FILE: every write runs with `secure_delete` on and the log is then
         checkpointed and truncated, as `purge_expired` does - a person's deleted words are in
         neither the database's pages nor its `-wal`."""
         sql = "DELETE FROM metrics WHERE pk = ? AND kind = ? AND ticket = ?"
