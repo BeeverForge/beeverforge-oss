@@ -244,8 +244,9 @@ def test_an_import_tried_again_on_another_day_is_still_told(deployment,  # noqa:
         def now(cls, tz=None):
             return datetime(2026, 12, day[0], 0, 0, 22, tzinfo=tz)
 
-    # `land_import` imports the class when it runs
-    monkeypatch.setattr("datetime.datetime", _Clock)
+    # the import's own name for it: the library's would stay in every module first loaded here, and
+    # stop the clock of the tests that run after
+    monkeypatch.setattr(importing, "datetime", _Clock)
 
     answers = []
     for on in (23, 24, 25):
