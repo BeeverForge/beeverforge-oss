@@ -352,8 +352,16 @@ class Bed:
 
     def told(self) -> list[str]:
         """What the product owner said to people, in order."""
-        said = [json.loads(r["data"])["extra"] for r in self.rows(
+        from beeverforge.memory import transcript
+
+        kept = [json.loads(r["data"]) for r in self.rows(
             "select data from metrics where kind='message' order by ts", db="metrics.db")]
+        # the text rests sealed (ADR-0070), and a line that does not open is left out by the
+        # reader: said here, or every check of what people were told would pass on nothing
+        opened = transcript.opened(kept, "")
+        if len(opened) != len(kept):
+            raise LookupError(f"{len(kept) - len(opened)} of {len(kept)} messages do not open")
+        said = [row["extra"] for row in opened]
         return [str(m.get("text") or "") for m in said if not str(m.get("text")).startswith("JOURNEY")]
 
     def shown(self) -> list[str]:

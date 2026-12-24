@@ -725,6 +725,7 @@ class RepoCache:
             shutil.rmtree(stage, ignore_errors=True)
             self._say_linkless(exc)
             shutil.copytree(master, stage, symlinks=True)
+        trash_root = None
         if os.path.lexists(served):
             # ASKED AGAIN, RIGHT BEFORE THE SWAP (#91). `_needs_publish` read the marks before the
             # copy above, and a job's add and mark that landed during it (a box on this thread,
@@ -741,10 +742,13 @@ class RepoCache:
             slot = trash_root / f"{project}{_SLOT_SEP}{uuid.uuid4().hex[:8]}"
             os.rename(served, slot)
             os.utime(slot)  # rename keeps the dir's old mtime; purge ages by arrival, not creation
-            self._bound_displaced(project, trash_root)
         served.parent.mkdir(parents=True, exist_ok=True)
         os.utime(stage)     # when it was published, not the master's own mtime (`_serve`)
         os.rename(stage, served)
+        if trash_root is not None:
+            # after the swap: deleting older trees between the two renames left the served path
+            # absent for as long as that took
+            self._bound_displaced(project, trash_root)
 
     def _say_linkless(self, exc: OSError) -> None:
         root = str(self.root)
