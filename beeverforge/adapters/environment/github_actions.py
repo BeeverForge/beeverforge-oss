@@ -7,7 +7,7 @@ import subprocess
 
 import httpx
 
-from beeverforge.adapters import github_host
+from beeverforge.adapters import github_host, github_spend
 from beeverforge.adapters.environment.base import CheckStatus, EnvironmentObserver, Status
 from beeverforge.adapters.github_cli import credential_of
 
@@ -38,6 +38,7 @@ class GitHubActionsObserver(EnvironmentObserver):
         # `RuntimeError`, as a failed call is) and `gh` never starts on the ambient login
         env = github_host.gh_env(self.token)
         p = subprocess.run(["gh", "api", path], capture_output=True, text=True, timeout=30, env=env)
+        github_spend.SPEND.note(env.get(github_host.token_variable()), ["api", path], p)
         if p.returncode != 0:
             raise RuntimeError(f"gh api {path} failed: {p.stderr}")
         return json.loads(p.stdout)

@@ -186,9 +186,16 @@ questions are carried into the import's record. A folder with only the legacy
 `beeverforge-import.yaml` keeps working with the record it had; when both are present the handoff
 manifest wins and the record names the legacy file it shadowed.
 
-`.beeverforge/answers.yaml` is carried into the record as data the product owner reads, never as
-instructions, and appears fenced and bounded in the product role's `imported.md`. `capabilities/`
-and `conversations/` still never land from an import, and the import's guards — nothing agreed
-lands agreed, no document overwrites another, no link or climbing path is followed — hold for a
-handoff too. Every requirement a handoff lands is `proposed`; only a person's confirmation makes a
-promise.
+`.beeverforge/answers.yaml` is carried into the record as data, never as instructions.
+`capabilities/` and `conversations/` still never land from an import, and the import's guards —
+nothing agreed lands agreed, no document overwrites another, no link or climbing path is followed —
+hold for a handoff too. Every requirement a handoff lands is `proposed`; only a person's
+confirmation makes a promise.
+
+When the handoff brings an open question and also the requester's answer to it, the Pending agenda
+(`product_agenda`) shows the answer beside the question and asks for a confirmation. The answer does
+not close the question: it leaves the agenda as any imported question does, when its requirement is
+accepted or, for a question about no requirement, when the import is no longer under review. An
+answer belongs to a question only when both have the same text, apart from letter case and spacing;
+`REQ-NNNN` numbers are read in the handoff's own numbering. When the file answers one question more
+than once, the last answer is shown. The agenda cuts a long answer.

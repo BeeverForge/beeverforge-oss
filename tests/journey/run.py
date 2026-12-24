@@ -5,6 +5,7 @@ with a sentence. Exit 0: every line holds."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
@@ -14,7 +15,8 @@ import time
 import traceback
 from pathlib import Path
 
-from tests.journey.bed import Bed, git
+from tests.journey import across
+from tests.journey.bed import Bed, fetch_engine, git
 
 
 def agreed(b: Bed, story: str) -> None:
@@ -94,10 +96,14 @@ def split(b: Bed, check) -> None:
 
 
 def withdrawn(b: Bed, check) -> None:
+    """Taken back with its card in the queue and not begun. The queue is held while it is: the
+    factory's own look comes on the wall clock, and must not decide which story this leg is."""
+    b.command("poller", "pause")
     agreed(b, "withdrawn")
     b.says("JOURNEY-DROP")
     check("the requirement is taken back", [_status(t) for t in b.requirements().values()],
           ["dropped"])
+    b.command("poller", "resume")
     b.the_clock("poll")
     time.sleep(12)
     check("its card is off the board", b.cards()["1"]["state"], "closed")
@@ -195,16 +201,36 @@ def at_rest(b: Bed, check) -> None:
         time.sleep(0.5)
         left = b.at_work()
     check("no job is left at work", left, [])
-    reader = Path("_invariants.py")
-    if reader.exists():
-        said = subprocess.run([sys.executable, str(reader), "acme"], capture_output=True, text=True,
-                              timeout=60, env={**os.environ, "INVARIANTS_YOUNG": "0",
-                                               "INVARIANTS_DOCS": str(b.context)})
-        line = next((x for x in said.stdout.splitlines() if x.startswith("@@JSON ")), "")
-        rules = json.loads(line[7:])["projects"]["acme"]["rules"] if line else {
-            "the reader": {"broken": said.stderr[-300:]}}
-        check("the records agree with each other",
-              {k: v["broken"] for k, v in rules.items() if v["broken"]}, {})
+    records_agree(b, check)
+
+
+def records_agree(b: Bed, check) -> None:
+    """The records' own rules (`records.py`). A reader that is missing, that raises or that did not
+    read this board is a failure of the leg, never a check left out."""
+    try:
+        from tests.journey import records
+
+        rules = records.read("acme", board_db=b.home / "board.db",
+                             metrics_db=b.home / "metrics.db", requirements=b.requirements(),
+                             jobs=asyncio.run(records.open_jobs("acme")))
+        read = (sorted(rules), rules[records.RULES[3]]["looked"])
+        wanted = (sorted(records.RULES), len(b.cards()))
+    except Exception as exc:  # noqa: BLE001 — said by name, as any other line that does not hold
+        check("the records reader reads the records", f"{type(exc).__name__}: {exc}"[:600], "read")
+        return
+    check("the records reader reads the records", read, wanted)
+    check("the records agree with each other",
+          {k: v["broken"] for k, v in rules.items() if v["broken"]}, {})
+
+
+def nothing_shows_a_failure(b: Bed, check) -> None:
+    """`across.py`, once both processes have stopped and their output is whole."""
+    try:
+        check("nobody was told of an exception", across.told_an_exception(b.shown())[:5], [])
+        check("no unexpected error from the worker or the engine",
+              across.unexpected_errors(b.said_while_it_ran())[:10], [])
+    except Exception as exc:  # noqa: BLE001
+        check("what the leg showed could be read", f"{type(exc).__name__}: {exc}"[:600], "read")
 
 
 def record(b: Bed) -> dict:
@@ -218,16 +244,21 @@ def record(b: Bed) -> dict:
 
 def one(leg: str) -> int:
     began, bad = time.time(), 0
+    b = Bed(Path(tempfile.mkdtemp(prefix=f"journey-{leg}-", dir=os.environ.get("JOURNEY_RUNS"))),
+            lead="session" if leg in LED else "off", more=MORE.get(leg, ""))
+
+    def say(line: str) -> None:
+        """Printed, and kept in the leg's own folder beside its record."""
+        print(line, flush=True)
+        with (b.home / "output.txt").open("a") as kept:
+            kept.write(line + "\n")
 
     def check(what: str, found, wanted) -> None:
         nonlocal bad
         bad += found != wanted
-        print(f"{'ok  ' if found == wanted else 'FAIL'} {leg:<10} {what}"
-              + ("" if found == wanted else f"\n       on record: {found!r}\n       wanted:    {wanted!r}"),
-              flush=True)
+        say(f"{'ok  ' if found == wanted else 'FAIL'} {leg:<10} {what}"
+            + ("" if found == wanted else f"\n       on record: {found!r}\n       wanted:    {wanted!r}"))
 
-    b = Bed(Path(tempfile.mkdtemp(prefix=f"journey-{leg}-", dir=os.environ.get("JOURNEY_RUNS"))),
-            lead="session" if leg in LED else "off", more=MORE.get(leg, ""))
     try:
         b.stand_up()
         b.command("box", "prove", "acme")
@@ -236,18 +267,20 @@ def one(leg: str) -> int:
         at_rest(b, check)
     except Exception as exc:  # noqa: BLE001 — the leg stops here, and says where it stood
         bad += 1
-        print(f"FAIL {leg:<10} {type(exc).__name__}: {str(exc)[:1800]}\n       {_where(exc)}")
-        print("       cards:", {r: (c["title"][:30], c["column_key"], c["state"], b.events(r)[-6:])
-                                for r, c in b.cards().items()} if b.worker else "")
-        print("       changes:", b.changes() if b.worker else "", "·", b.home)
-        print("       jobs:", str(b.waits_for())[:1500] if b.worker else "")
+        say(f"FAIL {leg:<10} {type(exc).__name__}: {str(exc)[:1800]}\n       {_where(exc)}")
+        stood = {r: (c["title"][:30], c["column_key"], c["state"], b.events(r)[-6:])
+                 for r, c in b.cards().items()} if b.worker else ""
+        say(f"       cards: {stood}")
+        say(f"       changes: {b.changes() if b.worker else ''} · {b.home}")
+        say(f"       jobs: {str(b.waits_for())[:1500] if b.worker else ''}")
     finally:
         try:
             (b.home / "record.json").write_text(json.dumps(record(b), indent=1, sort_keys=True))
         except Exception as exc:  # noqa: BLE001
-            print(f"       the record was not kept: {exc}")
+            say(f"       the record was not kept: {exc}")
         b.stop()
-    print(f"---- {leg:<10} {time.time() - began:.0f} s, {bad} wrong · {b.home}")
+    nothing_shows_a_failure(b, check)
+    say(f"---- {leg:<10} {time.time() - began:.0f} s, {bad} wrong · {b.home}")
     return bad
 
 
@@ -258,6 +291,14 @@ def _where(exc: BaseException) -> str:
 
 def main() -> int:
     legs = [a for a in sys.argv[1:] if a in LEGS] or list(LEGS)
+    if os.environ.get("JOURNEY_RUNS"):
+        Path(os.environ["JOURNEY_RUNS"]).mkdir(parents=True, exist_ok=True)
+    try:
+        fetch_engine()  # once, before the legs: they would all download it at once
+    except Exception as exc:  # noqa: BLE001 — said by name, and no leg can run without it
+        print(f"FAIL the engine could not be fetched, so no leg ran: {type(exc).__name__}: "
+              f"{str(exc)[:600]}")
+        return 1
     if len(legs) == 1:
         return min(one(legs[0]), 99)
     # every leg is a process of its own: the platform keeps one deployment per process

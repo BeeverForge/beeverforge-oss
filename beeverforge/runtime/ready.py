@@ -63,8 +63,11 @@ gave no reason is none of these — the builder may have failed — and is count
 (`ENDED_UNSAID`). On the costs read and the operators' view.
 
 NEVER RAISES TO A DOOR, AND NEVER SILENT. A rehearsal that cannot run (the model is down, the
-checkout failed): AT A GATE it starts nothing and is tried again, and after `TRIES` the operators
-are told, once; IN SHADOW the card starts unjudged, recorded as such and said in the log by name.
+checkout failed): AT A GATE the next door tries again, and at the `TRIES`-th in a row the card
+starts, not checked: recorded `not-rehearsed` with why, one note on the card, the operators told
+once (`_check_failed`). Two things still start nothing, being no check that failed to run: a proof
+plan that cannot be written, and a wait whose state cannot be read (`_could_not_run`). IN SHADOW
+the card starts unjudged at the first door, recorded as such and said in the log by name.
 """
 
 from __future__ import annotations
@@ -93,7 +96,7 @@ _COUNT_PREFIX = "readiness#"
 CONTRACT = "contract"          # the card's contract resolved, complete: born ready, no model
 REHEARSED = "rehearsed"        # the rehearsal's plan, verified by the platform
 FORCED = "forced"              # a product admin started it as it is
-NOT_REHEARSED = "not-rehearsed"  # the project turned its pre-flight off, or an e2e card
+NOT_REHEARSED = "not-rehearsed"  # pre-flight off, an e2e card, or a check that could not run
 KINDS = (CONTRACT, REHEARSED, FORCED, NOT_REHEARSED)
 
 #: The counters: what the door got wrong (`ESCAPED`, `FALSE_HOLD`), what it held (`HELD`), and —
@@ -127,7 +130,8 @@ SHADOW = "shadow"
 GATE = "gate"
 DEFAULT_DOOR = SHADOW
 
-#: How many doors in a row may find the rehearsal unable to run before the operators are told.
+#: How many doors in a row may find the check unable to run before the card starts without it, or,
+#: for what still holds it, before the operators are told.
 TRIES = 3
 
 #: The most of a split's refusal sentence kept from the exception, and the same as the door says
@@ -234,8 +238,9 @@ class Ready:
     """A door's answer about one card: whether it may take the lane now, and why not.
 
     `said` is the sentence of a card that does not start (its routing already said it on the card,
-    or why it is held); `could_not_run` is why the check itself could not run (it is tried again,
-    nothing starts); `split` says the card was split at the door; `plan` is the verified plan AS
+    or why it is held); `could_not_run` is why the check itself could not run (with `ok` false it is
+    tried again; with `ok` true the card starts, not checked); `split` says the card was split at
+    the door; `plan` is the verified plan AS
     THE BUILDER IS HANDED IT (`handed`): at a gate. In shadow it is `""` — the plan is in the
     record, and reaches nothing."""
 
@@ -453,14 +458,17 @@ def forget(project, card: str) -> None:
 
 # ── the door ────────────────────────────────────────────────────────────────────────────────────
 
-#: Doors in a row that found the rehearsal unable to run, per `(project, card)`, in this process.
-#: A BoundedDict: an evicted card counts from one again — the operators are told a few doors
-#: later, never not at all.
+#: Doors in a row that held a card for something they could not do, per `(project, card)`, in this
+#: process: whatever it was, so causes that take turns still reach the operators. A BoundedDict: an
+#: evicted card counts from one again, a few doors later.
 _TRIED: BoundedDict[tuple[str, str], int] = BoundedDict(4096)
+#: Doors in a row where the check itself failed to run: counted apart, so that a card held for
+#: another reason is not one failed check away from starting.
+_UNCHECKED: BoundedDict[tuple[str, str], int] = BoundedDict(4096)
 
-#: A CHECK THAT REACHED ITS OWN LIMIT REACHES IT AGAIN, and each is a paid call: past `TRIES` of
-#: them the pickup's door tries the card once in this many seconds, where it tried at every poll
-#: for ever. A person who starts the card is never made to wait for it.
+#: A PLAN THAT CANNOT BE WRITTEN COSTS A PAID CALL AT EVERY TRY: past `TRIES` the pickup's door
+#: tries the card once in this many seconds, where it tried at every poll for ever. A person who
+#: starts the card is never made to wait for it.
 SPENT_AGAIN_S = 3600
 _SPENT: BoundedDict[tuple[str, str], tuple[float, str]] = BoundedDict(4096)
 
@@ -480,6 +488,12 @@ def rests(project_name: str, ref: str) -> bool:
 #: long it is asked after the others; then at its own place again, in case what it lacked is there.
 TURNED_AWAY_S = 1800
 _TURNED_AWAY: BoundedDict[tuple[str, str], float] = BoundedDict(4096)
+
+
+def _forget_tries(key: tuple[str, str]) -> None:
+    """The door ran: whatever was counted for the card starts over."""
+    _TRIED.pop(key, None)
+    _UNCHECKED.pop(key, None)
 
 
 def the_door_answered(project_name: str, ref: str, ok: bool) -> None:
@@ -507,8 +521,8 @@ def before_the_lane(project, ref: str, *, by: str = "the workflow") -> Ready:
     """THE DOOR: whether `ref` may take its project's lane now — asked by every start door before a
     job exists. It runs the pre-flight (`activities._do_preflight`: the recorded verdict, else the
     contract, else the rehearsal) and reads its answer. NEVER RAISES. A check that cannot run: at a
-    gate it starts nothing, is tried again at the next door, and is said to the operators after
-    `TRIES`; in shadow the card starts unjudged (`_unjudged_in_shadow`)."""
+    gate it is tried again at the next door, and at the `TRIES`-th in a row the card starts, not
+    checked (`_check_failed`); in shadow it starts unjudged at once (`_unjudged_in_shadow`)."""
     from beeverforge.runtime import job_branch
     from beeverforge.runtime.temporal import activities as acts
     from beeverforge.runtime.temporal.io import PreflightInput, SplitInput
@@ -520,22 +534,21 @@ def before_the_lane(project, ref: str, *, by: str = "the workflow") -> Ready:
     if held is not None:
         return held
     again_at, spent = _SPENT.get((name, card), (0.0, ""))
-    if by == "the workflow" and time.time() < again_at and (
-            not shadow or spent.startswith(UNWRITTEN)):
+    if by == "the workflow" and time.time() < again_at:
         return Ready(ok=False, card=card, could_not_run=spent)
     # A CARD WHOSE CHANGE IS OPEN HAS NOTHING LEFT TO BUILD (#1281): its job goes to the merge
     # gate, so nothing is rehearsed, held or split
     if job_branch.open_change_of(project, ref):
         said = "its change is already open: the job takes it to its merge"
         _admitted_without_a_rehearsal(project, ref, said, by=by)
-        _TRIED.pop((name, card), None)
+        _forget_tries((name, card))
         return Ready(ok=True, card=card, kind=NOT_REHEARSED, said=said)
     try:
         v = acts._do_preflight(PreflightInput(project=name, issue=str(ref).lstrip("#")))
     except Exception as exc:  # noqa: BLE001 — a door that broke starts nothing, and says so
         why = f"the pre-flight failed ({str(exc)[:160]})"
         return (_unjudged_in_shadow(project, ref, why, by=by) if shadow
-                else _could_not_run(project, card, why))
+                else _check_failed(project, ref, why, by=by))
     if v.kind == UNWRITTEN:
         return _could_not_run(project, card, v.reasons)
     if v.verdict == "fit" and v.degraded:
@@ -543,20 +556,26 @@ def before_the_lane(project, ref: str, *, by: str = "the workflow") -> Ready:
             _admitted_without_a_rehearsal(project, ref, v.degraded, by=by)
             return Ready(ok=True, card=card, kind=NOT_REHEARSED, said=v.degraded)
         return (_unjudged_in_shadow(project, ref, v.degraded, by=by) if shadow
-                else _could_not_run(project, card, v.degraded))
+                else _check_failed(project, ref, v.degraded, by=by))
     if v.verdict == "split" and v.children:
         try:
+            # CLOSED WHILE IT WAS JUDGED: its children would be open cards for the next pickups
+            if gone := closed_before_its_pass(
+                    project, acts._tracker_for(project).get_ticket(str(ref).lstrip("#"))):
+                _forget_tries((name, card))
+                return Ready(ok=False, card=card, said=gone)
             note = acts._do_split(SplitInput(project=name, issue=str(ref).lstrip("#"),
                                              children=v.children, reasons=v.reasons))
         except Exception as exc:  # noqa: BLE001 — nothing is started; see `_split_failed`
             refusal = _the_split_refused(exc, acts.ApplicationError)
             if refusal:
+                _forget_tries((name, card))
                 return _split_refused_at_the_door(project, ref, card, refusal, acts)
             return _split_failed(project, ref, list(v.children), str(exc),
                                  by_hand=acts._split_by_hand)
-        _TRIED.pop((name, card), None)
+        _forget_tries((name, card))
         return Ready(ok=False, card=card, split=True, said=str(note or "")[:600])
-    _TRIED.pop((name, card), None)
+    _forget_tries((name, card))
     if v.verdict == "fit" and getattr(v, "would_have_held", ""):
         # IN SHADOW: judged, recorded, and not held (`_do_preflight` recorded the verdict)
         log.warning("%s %s %s (%s, %s) — %s — the door stands in shadow: recorded, and the card "
@@ -589,6 +608,7 @@ def _in_a_circle(project, ref: str, card: str) -> Ready | None:
                     str(exc)[:160])
         return None
     if circle:
+        _forget_tries((str(getattr(project, "name", "") or ""), card))
         said = circles.said(circle, card=ref, language=getattr(project, "language", None))
         log.warning("BEEVERFORGE_IN_A_CIRCLE_OF_WAITS %s %s — %s: not started",
                     getattr(project, "name", "?"), card, circles.shown(circle))
@@ -668,6 +688,7 @@ def _split_failed(project, ref: str, children: list, why: str, *, by_hand) -> Re
     side), recorded so the same text is not judged again. It was tried again at every door for
     ever — a model call and a "too large" comment each time — and nobody was told."""
     name, card = str(getattr(project, "name", "") or ""), _canonical(ref)
+    _UNCHECKED.pop((name, card), None)
     tries = _TRIED.get((name, card), 0) + 1
     _TRIED[(name, card)] = tries
     log.warning("BEEVERFORGE_SPLIT_AT_THE_DOOR_FAILED %s %s — the card was judged too large and "
@@ -688,27 +709,74 @@ def _split_failed(project, ref: str, children: list, why: str, *, by_hand) -> Re
 
 
 def _could_not_run(project, card: str, why: str) -> Ready:
-    """The check could not run: nothing starts, the next door tries again, and after `TRIES` in a
-    row the operators are told — once, by name, in the log and on the project's channel."""
-    from beeverforge.runtime.rehearsal import at_its_limit
-
+    """What still holds a card when the door cannot do its work: the proof plan cannot be written,
+    or what the card waits for cannot be read. Nothing starts, the next door tries again, and after
+    `TRIES` in a row the operators are told — once, by name, in the log and on the channel."""
     name = str(getattr(project, "name", "") or "")
+    _UNCHECKED.pop((name, card), None)
     tries = _TRIED.get((name, card), 0) + 1
     _TRIED[(name, card)] = tries
     log.warning("%s %s %s — %s; not started, tried again at the next door (try %d of %d)",
                 COULD_NOT_RUN, name, card, why[:200], tries, TRIES)
     if tries == TRIES:
         tell_the_operators(project, card, _words(getattr(project, "language", None))[
-            "could_not_run"].format(card=_shown(card), why=why[:300], tries=tries))
-    if tries >= TRIES and (at_its_limit(why) or why.startswith(UNWRITTEN)):
+            "still_waits"].format(card=_shown(card), why=why[:300], tries=tries))
+    if tries >= TRIES and why.startswith(UNWRITTEN):
         _SPENT[(name, card)] = (time.time() + SPENT_AGAIN_S, why[:300])
     return Ready(ok=False, card=card, could_not_run=why[:300])
+
+
+def _check_failed(project, ref: str, why: str, *, by: str) -> Ready:
+    """AT A GATE, A CHECK THAT COULD NOT RUN holds the card until the `TRIES`-th door in a row, and
+    then the card starts, not checked: a broken check must not leave a card waiting on the people
+    who run the factory. Recorded, said on the card and to the operators."""
+    name, card = str(getattr(project, "name", "") or ""), _canonical(ref)
+    tries = _UNCHECKED.get((name, card), 0) + 1
+    _UNCHECKED[(name, card)] = tries
+    if tries < TRIES:
+        doors = _TRIED[(name, card)] = _TRIED.get((name, card), 0) + 1
+        log.warning("%s %s %s — %s; not started, tried again at the next door (try %d of %d)",
+                    COULD_NOT_RUN, name, card, why[:200], tries, TRIES)
+        if doors == TRIES:      # held in turns by this and by something else
+            tell_the_operators(project, card, _words(getattr(project, "language", None))[
+                "still_waits"].format(card=_shown(card), why=why[:300], tries=doors))
+        return Ready(ok=False, card=card, could_not_run=why[:300])
+    _forget_tries((name, card))
+    log.warning("%s %s %s — %s; the card starts, not checked (try %d of %d)",
+                COULD_NOT_RUN, name, card, why[:200], tries, TRIES)
+    _admitted_without_a_rehearsal(project, ref, f"not checked: {why}"[:300], by=by)
+    words = _words(getattr(project, "language", None))
+    tell_the_operators(project, card, words["could_not_run"].format(
+        card=_shown(card), why=why[:300], tries=tries))
+    _say_it_started_unchecked(project, ref, words["started_unchecked"], why, tries)
+    return Ready(ok=True, card=card, kind=NOT_REHEARSED, could_not_run=why[:300])
+
+
+def starts_unchecked(project, answer: Ready) -> bool:
+    """Whether `answer` is the gate's start after `TRIES` failed checks (`_check_failed`): the one
+    unjudged start a card is told of, and one the Tech Lead may queue. In shadow an unjudged start
+    is the door holding nothing, which is no reason to call a card ready."""
+    return bool(answer.ok and answer.could_not_run and mode_of(project) != SHADOW)
+
+
+def _say_it_started_unchecked(project, ref: str, sentence: str, why: str, tries: int) -> None:
+    """One note on the card: it starts without its check, and why. NEVER RAISES."""
+    from beeverforge.runtime.boxed_job import redact
+    from beeverforge.runtime.temporal import activities as acts
+
+    try:
+        acts._say_on_the_card(project, acts._tracker_for(project), f"#{str(ref).lstrip('#')}",
+                              sentence.format(why=redact(why)[:300], tries=tries))
+    except Exception as exc:  # noqa: BLE001 — the card starts whether or not it was told
+        log.warning("%s %s %s — the card starts, and could not be told it starts unchecked (%s)",
+                    COULD_NOT_RUN, getattr(project, "name", "?"), _canonical(ref),
+                    str(exc)[:160])
 
 
 def _unjudged_in_shadow(project, ref: str, why: str, *, by: str) -> Ready:
     """IN SHADOW A DOOR THAT COULD NOT RUN HOLDS NOTHING EITHER: the card starts unjudged, recorded
     as such so its job's pre-flight finds a verdict, and the log says it by name. (In gate the same
-    door starts nothing and is tried again: `_could_not_run`.)"""
+    door is tried again first: `_check_failed`.)"""
     log.warning("%s %s %s — %s; the door stands in shadow: the card starts, not judged",
                 COULD_NOT_RUN, getattr(project, "name", "?"), _canonical(ref), why[:200])
     _admitted_without_a_rehearsal(project, ref, f"not judged, in shadow: {why}"[:300], by=by)
@@ -716,9 +784,9 @@ def _unjudged_in_shadow(project, ref: str, why: str, *, by: str) -> Ready:
 
 
 def _admitted_without_a_rehearsal(project, ref: str, why: str, *, by: str) -> None:
-    """A card the project's configuration admits without a rehearsal (its pre-flight is off, or it
-    is an e2e run) is recorded as such, so its job's pre-flight finds a verdict and the operators'
-    view can say how many cards started unrehearsed."""
+    """A card admitted without a rehearsal (the pre-flight is off, an e2e run, a change already
+    open, or a check that could not run) is recorded as such, so its job's pre-flight finds a
+    verdict and the operators' view can say how many cards started unrehearsed."""
     from beeverforge.runtime import endings
     from beeverforge.runtime.temporal import activities as acts
 
@@ -776,6 +844,9 @@ def in_the_job(project_name: str, issue: str):
                                                              why=str(exc)[:160])
         log.warning("%s %s %s — %s", NOT_VERIFIED, project_name, issue, said)
         return PreflightVerdict(verdict="unverified", reasons=said)
+    if said := closed_before_its_pass(project, ticket):
+        # CLOSED SINCE ITS DOOR: the text is the one verified, and nobody wants the work
+        return PreflightVerdict(verdict="unverified", reasons=said)
     verdict = latest(project, str(ticket.id))
     if verdict is not None and verdict.ready and verdict.digest == now:
         return PreflightVerdict(verdict="fit", touches=list(verdict.touches),
@@ -791,6 +862,18 @@ def in_the_job(project_name: str, issue: str):
     log.warning("%s %s %s — %s", NOT_VERIFIED, project_name, issue,
                 "its verdict is for another text" if verdict is not None else "it has no verdict")
     return PreflightVerdict(verdict="unverified", reasons=said)
+
+
+def closed_before_its_pass(project, ticket) -> str:
+    """The sentence a job ends with when its card is closed and no pass of it has run, or `""`
+    while the card is open."""
+    if str(getattr(ticket, "state", None) or "open").lower() != "closed":
+        return ""
+    said = _words(getattr(project, "language", None))["closed_in_the_job"].format(
+        card=_shown(ticket.id))
+    log.warning("BEEVERFORGE_CARD_CLOSED_BEFORE_ITS_PASS %s %s — %s",
+                getattr(project, "name", "?"), ticket.id, said)
+    return said
 
 
 def handed(project, plan: str) -> str:
@@ -1075,8 +1158,15 @@ def delivered(project, card: str) -> bool:
 _SAID_TABLE = {
     "en": {
         "could_not_run": "The factory could not check whether card {card} is ready to build, "
-                         "{tries} times in a row: {why}. The card is not started until it can; "
+                         "{tries} times in a row: {why}. The card started without its check; "
                          "look at the worker's log for BEEVERFORGE_REHEARSAL_COULD_NOT_RUN.",
+        "still_waits": "The factory could not check whether card {card} is ready to build, "
+                       "{tries} times in a row: {why}. The card is not started until it can; "
+                       "look at the worker's log for BEEVERFORGE_REHEARSAL_COULD_NOT_RUN.",
+        "started_unchecked": "⚠️ This card starts without its check: the factory could not check "
+                             "whether it is ready to build, {tries} times in a row ({why}). Nobody "
+                             "has to do anything: if it cannot be built as written, the build "
+                             "stops and says why.",
         "split_failed": "Card {card} was judged too large for one run and the factory could not "
                         "split it, {tries} times in a row: {why}. It was sent to its product "
                         "owner to be split by hand; look at the worker's log for "
@@ -1101,6 +1191,7 @@ _SAID_TABLE = {
         "map_behind_interrupted": "The last try was interrupted: the worker running it stopped "
                                   "answering{at}, as it does when it is restarted.",
         "map_behind_interrupted_at": " while on `{step}`",
+        "closed_in_the_job": "Not started: {card} is closed.",
         "unread_in_the_job": "Not started: {card} could not be read to confirm it was verified "
                              "before the lane ({why}). It stays in its queue and is checked "
                              "again at the next pickup.",
@@ -1118,9 +1209,17 @@ _SAID_TABLE = {
     },
     "pt-BR": {
         "could_not_run": "A fábrica não conseguiu verificar se o cartão {card} está pronto para "
-                         "construir, {tries} vezes seguidas: {why}. O cartão não começa enquanto "
-                         "não for possível; veja no log do worker "
+                         "construir, {tries} vezes seguidas: {why}. O cartão começou sem a "
+                         "verificação; veja no log do worker "
                          "BEEVERFORGE_REHEARSAL_COULD_NOT_RUN.",
+        "still_waits": "A fábrica não conseguiu verificar se o cartão {card} está pronto para "
+                       "construir, {tries} vezes seguidas: {why}. O cartão não começa enquanto "
+                       "não for possível; veja no log do worker "
+                       "BEEVERFORGE_REHEARSAL_COULD_NOT_RUN.",
+        "started_unchecked": "⚠️ Este cartão começa sem a verificação: a fábrica não conseguiu "
+                             "verificar se ele está pronto para construir, {tries} vezes seguidas "
+                             "({why}). Ninguém precisa fazer nada: se ele não puder ser construído "
+                             "como está escrito, a construção para e diz o motivo.",
         "split_failed": "O cartão {card} foi julgado grande demais para uma execução e a fábrica "
                         "não conseguiu dividi-lo, {tries} vezes seguidas: {why}. Ele foi enviado "
                         "ao product owner para ser dividido à mão; veja no log do worker "
@@ -1146,6 +1245,7 @@ _SAID_TABLE = {
         "map_behind_interrupted": "A última tentativa foi interrompida: o worker que a executava "
                                   "parou de responder{at}, como acontece quando é reiniciado.",
         "map_behind_interrupted_at": " durante `{step}`",
+        "closed_in_the_job": "Não iniciado: {card} está fechado.",
         "unread_in_the_job": "Não iniciado: não foi possível ler {card} para confirmar que foi "
                              "verificado antes da raia ({why}). Ele fica na fila e é verificado "
                              "de novo na próxima coleta.",

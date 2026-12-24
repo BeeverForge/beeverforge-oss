@@ -14,7 +14,7 @@ import urllib.parse
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from beeverforge.adapters import github_host
+from beeverforge.adapters import github_host, github_spend
 from beeverforge.adapters.forge.base import (
     ADDED,
     CHANGED,
@@ -458,11 +458,13 @@ class GitHubForge(ForgeAdapter):
         env = self._env_or_refusal(args)
         if isinstance(env, subprocess.CompletedProcess):
             return env
+        p = None
         try:
-            return subprocess.run(
+            p = subprocess.run(
                 ["gh", *args], input=stdin, capture_output=True, text=True, timeout=timeout,
                 env=env,
             )
+            return p
         except OSError as exc:
             return argv_too_long(args, exc, log)
         finally:
@@ -470,6 +472,7 @@ class GitHubForge(ForgeAdapter):
             from beeverforge.adapters.tracker.github_project import drop_shared_board_after
 
             drop_shared_board_after(args)
+            github_spend.SPEND.note(env.get(github_host.token_variable()), args, p)
 
     #: The clock a rate limit's reset is read against (#698); a test injects its own.
     clock: Callable[[], float] = time.time
@@ -2406,6 +2409,7 @@ class GitHubForge(ForgeAdapter):
             log.info("gh %s was not asked: %s", args[1], _redact(env.stderr or "")[:160])
             return None
         p = subprocess.run(["gh", *args], capture_output=True, timeout=timeout, env=env)
+        github_spend.SPEND.note(env.get(github_host.token_variable()), args, p)
         if p.returncode != 0:
             log.info("gh %s failed: %s", args[1],
                      _redact(p.stderr.decode(errors="replace"))[:160])

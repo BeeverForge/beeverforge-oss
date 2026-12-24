@@ -1,6 +1,10 @@
 # CI for the platform itself (O3) — the platform that enforces gates on other repos
 # must gate its own code. deploy.sh also refuses to ship a red tree.
 #
+# THE FIXED JOURNEY IS A JOB OF ITS OWN (`journey`, `make journey`, `tests/journey/`): it is not
+# pytest, so it records no test ids. The job `test` needs it too, so a red journey is a red run,
+# and the nightly release starts from no commit whose run is red.
+#
 # THE SUITE RUNS AS JOBS SIDE BY SIDE: lint, the tests that start their own durable engine or need
 # Docker, and the rest in slices. One job running everything took 22–26 minutes on every pull
 # request. The jobs are cut by marker and by a slice of the node id (`make test-unit`,
@@ -131,8 +135,64 @@ jobs:
           name: test-ids-integration-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/beeverforge-test-ids/
 
+  journey:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: make install
+      # the limit is the step's: a job that runs out of time is cancelled, and uploads nothing
+      - run: make journey
+        timeout-minutes: 10
+        env:
+          JOURNEY_RUNS: ${{ runner.temp }}/journey
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: journey-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/journey/*/record.json
+            ${{ runner.temp }}/journey/*/output.txt
+            ${{ runner.temp }}/journey/*/*.log
+
+  # DOES THE PRODUCT'S SEARCH STILL FIND THE RIGHT SOURCE (#1302): the set of questions that ships
+  # with it, with the embedding library as pinned and the model the worker image carries. A library
+  # that moved and a search that fell back to exact words fail here; so does a model that is not
+  # there — nothing in this job skips.
+  search-measure:
+    runs-on: ubuntu-latest
+    env:
+      BEEVERFORGE_EMBED_MODEL: ${{ github.workspace }}/.embed-model
+      # the image's own default model, at the revision `adapters/embed/local.py` pins it at; the
+      # row hashes every file before it loads them, so another file is refused, not measured
+      EMBED_REVISION: 73908c3438cf03b6a01bcb9611d62b23d0726f08
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -c constraints.txt -e '.[embed]'
+      - uses: actions/cache@v4
+        id: model
+        with:
+          path: .embed-model
+          key: potion-multilingual-128M-${{ env.EMBED_REVISION }}
+      - if: steps.model.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .embed-model
+          for f in config.json tokenizer.json model.safetensors; do
+            curl -fsSL --retry 3 -o ".embed-model/$f" \
+              "https://huggingface.co/minishlab/potion-multilingual-128M/resolve/$EMBED_REVISION/$f"
+          done
+      - run: python scripts/search_measure.py
+
   test:
-    needs: [lint, unit, integration]
+    needs: [lint, unit, integration, journey, search-measure]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -143,7 +203,7 @@ jobs:
       - name: every job passed
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
         run: |
-          echo "lint: ${{ needs.lint.result }}, unit: ${{ needs.unit.result }}, integration: ${{ needs.integration.result }}"
+          echo "lint: ${{ needs.lint.result }}, unit: ${{ needs.unit.result }}, integration: ${{ needs.integration.result }}, journey: ${{ needs.journey.result }}, search-measure: ${{ needs.search-measure.result }}"
           exit 1
       # each artifact apart, then each job's newest attempt alone (#417): a re-run job leaves its
       # earlier attempt's artifact in the run, and merged together an earlier file could win

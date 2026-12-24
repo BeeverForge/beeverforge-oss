@@ -16,7 +16,7 @@ from datetime import datetime
 import httpx
 import jwt
 
-from beeverforge.adapters import github_host
+from beeverforge.adapters import github_host, github_spend
 
 log = logging.getLogger("beeverforge.github_app")
 
@@ -85,6 +85,7 @@ def mint_installation_token(
     r.raise_for_status()
     data = r.json()
     expires = datetime.fromisoformat(data["expires_at"].replace("Z", "+00:00")).timestamp()
+    github_spend.SPEND.minted(data["token"], installation_id)  # one budget, many tokens
     return data["token"], expires
 
 

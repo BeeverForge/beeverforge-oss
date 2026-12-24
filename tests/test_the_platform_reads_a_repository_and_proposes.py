@@ -274,7 +274,7 @@ def test_azure_steps_are_found_inside_a_deployment_strategy(ado_repo: Path):
     # THREE VALUES SINCE #175: the step's own `displayName` rides along, so a check the client
     # named and our roles do not cover can be proposed under their name rather than dropped.
     steps = _ado_steps(_load_yaml(ado_repo / "azure-pipelines.yml"))
-    jobs = [job for job, _script, _name in steps]
+    jobs = [job for job, *_ in steps]
 
     assert "staging" in jobs, "the deployment stage's steps were never reached"
 

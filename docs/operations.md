@@ -285,6 +285,18 @@ panel's board page and the factory health read). A read that decides a write alw
 and any write by the process drops the shared copy. The budget probe is kept for 5 minutes while
 more than 800 points are left.
 
+**When the budget falls fast, the log says so (#1472).** `BEEVERFORGE_GITHUB_BUDGET_FALLING` is a
+warning that the budget fell faster than 1,500 points an hour between two reads at least 4 minutes
+apart. It lists the `gh` calls that process made in between, by kind, with their points (the stated
+cost where the answer carries one, else 1, which may be too little), and how many points they do not
+account for. The worker and the panel server each judge their own reads and count only their own
+calls, so read both logs for the same minutes and add what they list. What is left after that was
+spent by something else using the same credential: an agent's own `gh` inside a job (the job's
+transcript shows its commands), another tool, workflow or deployment on the same account or App
+installation, or a much larger board than the table assumes. It is said once per credential per
+hourly window, and again while the next read still shows a fast fall. A fall that ends in GitHub
+refusing the call is reported by `BEEVERFORGE_GITHUB_GRAPHQL_HELD`, not by this warning.
+
 ## Bot identity & credentials (provider-agnostic)
 
 The agent acts as a **distinct bot identity**, not as you. Two separate pieces:
@@ -728,6 +740,13 @@ on this machine" (or the `pdftoppm`/poppler sentence when only the renderer is m
 `beeverforge doctor` names which binary is absent. OCR is needed on the worker only, where
 document ingestion runs — the sandbox image carries none. To get OCR back on an image built with
 `OCR=false`, rebuild with `OCR=true` (or omit the argument).
+
+**Pins that wait for somebody else's release.** Some pinned tools (the Compose and buildx plugins,
+the `tar` that replaces npm's and pnpm's bundled copies) keep a finding until another project
+releases a fix (for `tar`, until npm and what it bundles accept tar 8). No issue waits for that:
+every Tuesday the `pins-watch` workflow runs `scripts/pins_watch.py`, which opens an issue only
+when such a release is out. The list of what is
+waited for is in that script, and `python3 -m scripts.pins_watch` prints where each one stands.
 
 ## Base images (container path)
 
@@ -1187,9 +1206,11 @@ command line): recorded as `BEEVERFORGE_NOT_READY_FORCED`, and counted as a **fa
 delivered.
 
 **When the check cannot run** (the checkout failed, the model is down, its answer unreadable) the
-card is **not started** at a gate, is tried again at the next door, and after three doors in a row
-the channel is told (`BEEVERFORGE_REHEARSAL_COULD_NOT_RUN`); in shadow it starts unjudged, said in
-the log by the same name. `preflight.enabled: false` admits cards without a rehearsal, recorded as
+card is not started at a gate and is tried again at the next door; at the third door in a row it
+**starts without its check**: recorded as `not-rehearsed` with the reason, one note on the card, and
+the channel told (`BEEVERFORGE_REHEARSAL_COULD_NOT_RUN`). Two things still start nothing: a proof
+plan that cannot be written, and a wait whose state cannot be read; after three doors the channel is
+told. In shadow the card starts unjudged at the first door, said in the log by the same name. `preflight.enabled: false` admits cards without a rehearsal, recorded as
 `not-rehearsed`; `preflight.code_check: false` keeps the rehearsal from exploring the checkout,
 and the platform still verifies every file against it.
 

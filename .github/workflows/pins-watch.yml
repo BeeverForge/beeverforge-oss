@@ -1,0 +1,46 @@
+# Open an issue when a release is out that lets a pinned tool of the images move (#770).
+#
+# Some pins carry a flaw that only another project's next release removes. An issue kept open to
+# wait for it is one a person has to re-read and can do nothing about, so this workflow does the
+# waiting: every Tuesday `scripts/pins_watch.py` reads the pins from the tree and the releases of the
+# tools, and an issue exists only once there is something to do. What is waited for is the list in
+# the script.
+#
+# ONE ISSUE PER ENTRY. Each entry has a fixed title, and none is opened while an open issue has
+# exactly that title. An issue closed with the pin unmoved and the entry still listed is opened
+# again the next week: to stop waiting for something, take its entry out.
+#
+# A RED RUN is a fetch that failed or an answer that could not be read; its log says which. The
+# other entries are still decided first.
+#
+# LEAST PRIVILEGE. The one job reads the repository and writes issues. No secret but GITHUB_TOKEN;
+# no expression is interpolated into a shell, every value reaches it through `env:`.
+name: pins-watch
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 5 * * 2"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pins-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    # a fork's copy of this schedule opens no issues of its own
+    if: github.repository == 'BeeverForge/beeverforge-oss'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.pins_watch --open

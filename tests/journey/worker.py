@@ -69,4 +69,6 @@ def _with_the_fast_clock(*args, **given):
 worker.Worker = _with_the_fast_clock
 
 if __name__ == "__main__":
-    asyncio.run(worker.main())
+    # the door both of the platform's entry points come through: it sets the log up, so that each
+    # line carries its level
+    asyncio.run(worker.born())

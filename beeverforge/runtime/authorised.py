@@ -16,7 +16,8 @@ is asked for then.
 AND TAKEN BACK BEFORE THE CARD STARTS (`revoke`). The move to the backlog is recorded, and the
 record holds the card even when the board did not take the move: `taken_back` is asked by the
 pickup, and `still_queued` once more after the card was checked and before any job of it exists —
-a check can take minutes, and a person who changed their mind in them has changed it.
+a check can take minutes, and a person who changed their mind in them, or closed the card, has
+changed it.
 
 NEVER RAISES, and never answers "not taken back" for what could not be read: a read that failed is
 said, and the card is not started until the next look.
@@ -127,19 +128,59 @@ def held_back(project, card: str) -> str:
             if history is not None and taken_back(history) else "")
 
 
-def still_queued(project, card: str, *, board=None) -> str:
+def _closed(project, card: str, tracker=None) -> bool | None:
+    """Whether the card's tracker says it is closed — None when it did not answer, said here."""
+    from beeverforge.runtime.start_scope import tracker_of
+    from beeverforge.util.causes import describe_whole
+
+    try:
+        if tracker is None:
+            tracker = tracker_of(project)
+        ticket = tracker.get_ticket(str(card).lstrip("#"))
+    except Exception as exc:  # noqa: BLE001 — not read is not "still open"
+        log.warning("BEEVERFORGE_AUTHORISATION_UNREAD %s#%s — the card could not be read again "
+                    "before it started (%s): it is not started this time",
+                    getattr(project, "name", "?"), card,
+                    " ".join(describe_whole(exc, limit=300).split()))
+        return None
+    return str(getattr(ticket, "state", None) or "open").lower() == "closed"
+
+
+def not_open(project, card: str, *, tracker=None) -> str:
+    """Why a start by name of `card` does not go on, said to the person who asked — `""` when the
+    card is open. Asked after the card was checked, which takes its time. A card nobody queued may
+    be started by name, so the queue is not asked about."""
+    from beeverforge.contracts.refs import ref_label
+
+    closed = _closed(project, card, tracker)
+    if closed is False:
+        return ""
+    return _words(project)["card_unread" if closed is None else "closed"].format(
+        card=ref_label(card))
+
+
+def still_queued(project, card: str, *, board=None, tracker=None) -> str:
     """Why `card` is not started after all, asked once more before any job of it exists — `""` when
-    it is still in the queue and nobody took it back. Read from the board, so a person who moved it
-    on the vendor's own screen while it was being checked is heard too."""
+    it is still open, still in the queue and nobody took it back. Read from the card and the board,
+    so a person who closed or moved it on the vendor's own screen while it was being checked is
+    heard too: on some boards a closed card stays in its column."""
+    why = held_back(project, card) or _left_the_queue(project, card, board)
+    if why:
+        return why
+    closed = _closed(project, card, tracker)
+    if closed is None:
+        return "the card could not be read again before it started"
+    return "it was closed while it was being checked" if closed else ""
+
+
+def _left_the_queue(project, card: str, board=None) -> str:
+    """Why the board no longer has `card` in the queue — `""` when it does, or names no queue."""
     from beeverforge.adapters.board import build_polled_board
     from beeverforge.adapters.board.base import _polled_column
     from beeverforge.contracts.in_part import why_in_part
     from beeverforge.contracts.refs import canonical_ref
     from beeverforge.util.causes import describe_whole
 
-    why = held_back(project, card)
-    if why:
-        return why
     try:
         board = board if board is not None else build_polled_board(project)
         column = _polled_column(project, board) if board is not None else None
@@ -266,6 +307,9 @@ _SAID = {
         "not_a_card": "“{given}” is not a card, so nothing was authorised by it: an authorisation "
                       "is for the exact cards you are shown, never for cards filed later.",
         "nothing": "Nothing was authorised.",
+        "closed": "{card} is closed, so it was not started. Reopen it to start it.",
+        "card_unread": "Whether {card} is still open could not be read just now, so it was not "
+                       "started. Try again in a moment.",
         "started": "{card} has already started, so its authorisation cannot be taken back: ask for "
                    "the work on it to be stopped instead.",
         "not_queued": "{card} is not in the queue, so there is no authorisation to take back.",
@@ -283,6 +327,9 @@ _SAID = {
                       "autorização vale para os cartões exatos que você viu, nunca para cartões "
                       "criados depois.",
         "nothing": "Nada foi autorizado.",
+        "closed": "O {card} está fechado, então não foi iniciado. Reabra o cartão para iniciá-lo.",
+        "card_unread": "Não consegui ler agora se o {card} continua aberto, então ele não foi "
+                       "iniciado. Tente de novo daqui a pouco.",
         "started": "O {card} já começou, então a autorização dele não pode ser retirada: peça para "
                    "parar o trabalho nele.",
         "not_queued": "O {card} não está na fila, então não há autorização para retirar.",
@@ -305,5 +352,5 @@ def _words(project) -> dict[str, str]:
     return _pick(_SAID, getattr(project, "language", None))
 
 
-__all__ = ["Authorisation", "Given", "Revoked", "authorise", "held_back", "of", "revoke",
-           "standing", "still_queued", "taken_back"]
+__all__ = ["Authorisation", "Given", "Revoked", "authorise", "held_back", "not_open", "of",
+           "revoke", "standing", "still_queued", "taken_back"]

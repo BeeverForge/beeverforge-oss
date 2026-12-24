@@ -200,6 +200,7 @@ jobs:
       issue: ${{ steps.track.outputs.issue }}
       go: ${{ steps.go.outputs.go }}
       started: ${{ steps.go.outputs.started }}
+      ci: ${{ steps.ci.outputs.url }}
       attempt: ${{ steps.go.outputs.attempt }}
       stopped: ${{ steps.kind.outputs.stopped || steps.due.outputs.stopped || steps.merge.outputs.stopped || steps.plan.outputs.stopped || steps.ci.outputs.stopped || steps.go.outputs.stopped }}
     env:
@@ -276,10 +277,12 @@ jobs:
           KIND: ${{ steps.kind.outputs.kind }}
         run: |
           if [ "$KIND" = nightly ]; then
-            python3 scripts/nightly_release.py ci "$SHA" --retry
+            url=$(python3 scripts/nightly_release.py ci "$SHA" --retry)
           else
-            python3 scripts/nightly_release.py ci "$SHA"
+            url=$(python3 scripts/nightly_release.py ci "$SHA")
           fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "CI run this release relies on, the fixed journey (job \`journey\`) among its jobs: $url" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - id: go
         name: whose go this release has
@@ -481,10 +484,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.second.outputs.sha || steps.first.outputs.sha }}
+          CI_RUN: ${{ needs.plan.outputs.ci }}
           STOPPED: ${{ steps.rerun.outputs.stopped || steps.still.outputs.stopped || steps.first.outputs.stopped || steps.second.outputs.stopped || steps.left.outputs.stopped }}
         run: |
           if [ "${{ job.status }}" = "success" ]; then
-            echo "**Version declared, notes assembled.** The version pull request merged as $SHA, the commit to be tagged, and \`changes/\` holds no fragment there." > "$RUNNER_TEMP/comment.md"
+            echo "**Version declared, notes assembled.** The version pull request merged as $SHA, the commit to be tagged, and \`changes/\` holds no fragment there. The fixed journey ran in CI on the plan's commit (job \`journey\` of $CI_RUN), and again on the version pull request before it merged." > "$RUNNER_TEMP/comment.md"
           else
             {
               echo "**The release stopped at its version pull request, and nothing was tagged.**"

@@ -138,7 +138,8 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     and **either variable alone closes the panel**. With *neither* set the panel is open, which is
     the local-development posture and must not be the production one.
   - **Areas and roles (ADR-0057).** `floor` and `product` are the two areas; a credential holds
-    one of six roles: `viewer`, `requester`, `product-owner`, `operator`, `approver` or `admin`.
+    one of seven roles: `viewer`, `requester`, `product-owner`, `operator`, `approver`, `admin` or
+    `producer`, which only hands a product over ([handoff](reference/handoff.md)).
     Every action declares its least role, `/api/actions` and `beeverforge actions` list it, and
     `/api/whoami` lists the asking credential's roles. `factory` is now `floor`
     (`policy.authz.FACTORY` logs `BEEVERFORGE_AUTHZ_SCOPE_RENAMED` for one release).
@@ -270,8 +271,8 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     they may reach. `BEEVERFORGE_OIDC_GROUPS` maps a provider group to the platform's word for
     it — `product` grants its members the `requester` role, as `BEEVERFORGE_PRODUCT_TOKENS`
     does, `floor` the `operator` role, as `BEEVERFORGE_BOARD_TOKENS` does, and a role name
-    (`viewer`, `requester`, `product-owner`, `operator`, `approver`, `admin`) that role — and a
-    group not named passes through unchanged (and grants no role unless it is literally `product`
+    (`viewer`, `requester`, `product-owner`, `operator`, `approver`, `admin`, `producer`) that
+    role — and a group not named passes through unchanged (and grants no role unless it is literally `product`
     or `floor`), so a project's `admins` may name it
     directly — **which means a group name the provider emits can match an allowlist entry on its
     own**: the map is not the only thing that decides, so read `admins` and `product.admins` as
@@ -340,14 +341,14 @@ Only relevant when a project promotes to prod. Production is approved by the sig
 holding the `approver` role (ADR-0057 D4/D5), within the step-up window
 (`BEEVERFORGE_APPROVAL_STEP_UP_SECONDS`, five minutes by default, `0` turns it off and the
 panel's approval dialog says so beside the approve button). The role is granted by
-the registry's `roles:`, `BEEVERFORGE_PROD_APPROVERS`, the identity provider's group map, or — for
-one release — an entry in the legacy approver store.
+the registry's `roles:`, `BEEVERFORGE_PROD_APPROVERS`, the identity provider's group map, or — until
+BeeverForge 1.1 — an entry in the legacy approver store.
 ```bash
 export TF_VAR_prod_approvers="alice,bob"   # comma-separated logins → BEEVERFORGE_PROD_APPROVERS
 ```
 Locally: `beeverforge approver add <login>` (password prompt; salted scrypt stored, a legacy
-unsalted SHA-256 entry still accepted). The verb writes the legacy store, which is deprecated for
-one release and prints that notice with the remedy: the role is granted in the registry's
+unsalted SHA-256 entry still accepted). The verb writes the legacy store, which is deprecated until
+BeeverForge 1.1 and prints that notice with the remedy: the role is granted in the registry's
 `roles:` or the identity provider's group map. Its entries — `~/.beeverforge/approvers.json`,
 `BEEVERFORGE_APPROVERS` or `BEEVERFORGE_APPROVERS_FILE` — are read as people holding the
 `approver` role. While that store is there and cannot be read, nobody approves a production release

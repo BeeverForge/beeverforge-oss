@@ -2462,8 +2462,8 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
          (`rehearsal.verify`) and a verified plan is recorded with the verdict, for the builder.
 
     NOTHING HERE PARKS A CARD: no Needs Action before a job exists. What cannot run degrades with
-    its reason — and a door reads a degraded answer as "could not check": the card is not started,
-    and is checked again.
+    its reason — and a door reads a degraded answer as "could not check": the card is checked again
+    at the next door, and after `ready.TRIES` in a row starts without its check.
 
     IN SHADOW (`ready.mode_of`, the default) THE NEW JUDGEMENT HOLDS NOTHING: what the contract's
     references and the rehearsal find is recorded as the verdict the door WOULD have given
@@ -2554,7 +2554,7 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
         _pf_emit(events, inp.project, inp.issue,
                  "note" if reason in _INTENTIONAL else "warning",
                  f"pre-flight did not run ({reason})"
-                 + ("" if reason in _INTENTIONAL else " — the card is NOT started"))
+                 + ("" if reason in _INTENTIONAL else " — the card is not checked"))
         if reason not in _INTENTIONAL:
             logs.announce(activity.logger, f"BEEVERFORGE_PREFLIGHT: DEGRADED for "
                                            f"{inp.project}#{inp.issue} — {reason}",
@@ -4774,8 +4774,35 @@ async def gather_context(inp: GatherInput) -> GatherVerdict:
     from beeverforge.observability import audit
 
     with audit.correlation_scope(getattr(inp, "correlation_id", "")):
-        return await _heartbeat_while(lambda: _do_gather(inp),
+        return await _heartbeat_while(lambda: _gathered_for_an_open_card(inp),
                                       f"gather {inp.project}#{inp.issue}")
+
+
+def _gathered_for_an_open_card(inp: GatherInput) -> GatherVerdict:
+    """`_do_gather`, and the card read once more after it: a gather can take many minutes, and a
+    card closed in them has no pass to run (#1574). A card that cannot be read goes on, as every
+    failure of the gather does; a gather that raised is asked the same before it is raised."""
+    from beeverforge.runtime import ready
+
+    failed: Exception | None = None
+    try:
+        got = _do_gather(inp)
+    except Exception as exc:  # noqa: BLE001 — raised again below, unless the card was closed
+        failed, got = exc, GatherVerdict()
+    if got.verdict != "proceed":
+        return got
+    try:
+        project = ProjectRegistry().get(inp.project)
+        closed = ready.closed_before_its_pass(project, _tracker_for(project).get_ticket(inp.issue))
+    except Exception as exc:  # noqa: BLE001 — the gather informs; it never blocks a job
+        activity.logger.warning("BEEVERFORGE_CARD_UNREAD_AFTER_THE_GATHER %s#%s (%s): the job goes "
+                                "on", inp.project, inp.issue, str(exc)[:160])
+        closed = ""
+    if closed:
+        return got.model_copy(update={"verdict": "closed", "note": closed})
+    if failed is not None:
+        raise failed
+    return got
 
 
 def _answer_into_bundle(project, *, repo: str, paths: list[str], question: str, answer: str,

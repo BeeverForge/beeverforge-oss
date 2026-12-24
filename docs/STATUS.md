@@ -124,7 +124,7 @@ nobody reads them as facts. None has a tracking issue yet.
 - **Contributor rules CI does not run.** `mypy` and `bandit` are configured in `pyproject.toml`
   and run by neither the Makefile's targets nor `.github/workflows/ci.yml`. CONTRIBUTING asks for
   the suite in fixed order as well as random, and CI runs it in random order only. The fixed
-  journey (`tests/journey/`) needs the engine's own binary, and no CI job runs it yet.
+  journey (`tests/journey/`) runs in CI's job `journey`, on Python 3.12 alone.
 
 **The box proof gates pickup on the `container` box, and on `worktree` only where the worker is
 declared to be somebody's own machine** (`BEEVERFORGE_OWN_WORK`). `beeverforge box prove` resolves

@@ -55,7 +55,7 @@ WHAT EACH COMMAND IS FOR (docs/RELEASING.md, "The release notes"):
             run: by the time the page is written the images are published under the tag, and a
             failed release job burns the version (docs/RELEASING.md, "When a release goes wrong")
 
-WHAT IS STILL READ UNDER AN OLD NAME is said in every version's notes, not only in the one whose
+WHAT IS STILL READ, AN OLD NAME OR A REPLACED WAY, is said in every version's notes, not only in the one whose
 pull request kept it readable (#264): `render` closes "Upgrade notes" with one item made from the
 removal register, `beeverforge/deprecations.py`, each entry's `said` and the release that stops
 reading it. The register is read with `ast`, never imported. One that is there and cannot be read
@@ -99,8 +99,9 @@ LABEL = "no-release-note"
 FRAGMENTS = Path("changes")
 CHANGELOG = Path("CHANGELOG.md")
 PYPROJECT = Path("pyproject.toml")
-#: The removal register: what the platform still reads under an OpenFactory 0.7 name, and the
-#: release that stops reading it. Every version's notes say so, under "Upgrade notes" (#264).
+#: The removal register: what the platform still reads, an OpenFactory 0.7 name or a way it
+#: replaced, and the release that stops reading it. Every version's notes say so, under "Upgrade
+#: notes" (#264).
 REGISTER = Path("beeverforge/deprecations.py")
 #: `Removal`'s fields, in the order its positional arguments fill them.
 _REMOVAL_FIELDS = ("key", "removed_in", "what", "said", "paths")
@@ -256,10 +257,10 @@ def still_read(register: Path = REGISTER) -> tuple[list[tuple[str, str]], str | 
 
 
 def _still_read_item(entries: list[tuple[str, str]]) -> str:
-    """The "Upgrade notes" item that says what is still read under an OpenFactory 0.7 name."""
+    """The "Upgrade notes" item that says what is still read that a later release drops."""
     rows = "\n".join(f"  - {said}: until {until}" for said, until in entries)
-    return ("- **OpenFactory 0.7's names are still read**, each until the BeeverForge release "
-            "named, which reads only the new name:\n" + rows)
+    return ("- **Older names and ways are still read**, each until the BeeverForge release "
+            "named, which no longer reads it:\n" + rows)
 
 
 def render(fragments: list[Fragment], still: list[tuple[str, str]] | None = None) -> str:

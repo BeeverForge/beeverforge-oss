@@ -369,7 +369,8 @@ stopped for a person — and each was found by a run that had already taken the 
   that is down, a verdict nobody can read) starts NOTHING where the door is a gate (in shadow,
   its default since the amendment below, the card starts unjudged). The card is tried again at the
   next door, and after `ready.TRIES` doors in a row the operators are told
-  (`BEEVERFORGE_REHEARSAL_COULD_NOT_RUN`). `preflight.enabled: false` — the operator's own switch —
+  (`BEEVERFORGE_REHEARSAL_COULD_NOT_RUN`) — and, since the amendment of 2026-12-24 below, the card
+  then starts. `preflight.enabled: false` — the operator's own switch —
   and an e2e card are still admitted without a rehearsal, recorded as `not-rehearsed`.
 - **A split is taken at the door**, before any job of the card exists (`_do_split`).
 - **Nothing the pre-flight finds parks a card**: an `unclear` sizing is the card's content, routed to
@@ -534,3 +535,22 @@ whether the plans were any good.
 
 The alternative — handing the plan in shadow and comparing anyway — measures a builder following
 instructions, not a plan: only a builder that never saw the plan says whether the plan was the work.
+
+## Amended 2026-12-24 — a check that cannot run holds a card for three doors, then the card starts (#965)
+
+At a gate, a pre-flight that could not run started nothing, was tried again at every door, and after
+`ready.TRIES` doors the operators were told while the card kept waiting. A card whose check was
+broken therefore waited on the people who run the factory, for as long as it took them to look: the
+wait the door exists to prevent, moved to another desk.
+
+- **After `ready.TRIES` doors in a row the card starts, not checked.** It is recorded as
+  `not-rehearsed` with why the check could not run, the log says it by name, and the card carries
+  one note, in the project's language, that it started without its check and why.
+- **The operators are still told, once.** That the check does not run is theirs to mend, and nobody
+  waits for them.
+- **What the check would have caught is caught where it was caught before the door existed**: the
+  builder stops on a card it cannot build, and such a card goes back to who wrote it.
+- **Two things still start nothing**, because neither is the check failing to run: a proof plan
+  that cannot be written (a start has nothing to prove against), and a card that waits for another
+  whose state could not be read (a card does not start before what it depends on is done).
+- Shadow is unchanged: there the card starts unjudged at the first door.
