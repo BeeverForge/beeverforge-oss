@@ -31,7 +31,6 @@ TWO DURABILITY BUGS FIXED HERE, both reachable without anyone rebuilding anythin
 from __future__ import annotations
 
 import copy
-import fcntl
 import logging
 import os
 import tempfile
@@ -47,6 +46,7 @@ from pydantic import ValidationError
 from beeverforge.contracts import aliases
 from beeverforge.contracts.project import BoxConfig, Project
 from beeverforge.contracts.unknown_word import unknown_words
+from beeverforge.locks import lock_for
 from beeverforge.util import utf8, yaml_io
 from beeverforge.util.bounded import BoundedDict
 
@@ -72,6 +72,9 @@ LIVE_REGISTRY_PATH = Path("/var/lib/beeverforge/registry.yaml")
 
 #: What the image was shipped knowing. Immutable, and only ever read.
 SEED_REGISTRY_PATH = Path("/etc/beeverforge/registry.seed.yaml")
+
+#: How long a registry write waits for the registry's lock before refusing.
+REGISTRY_LOCK_SECONDS = 60.0
 
 
 # ── one process, one GitHub App installation (#64, C-28) ────────────────────────────────────────
@@ -423,13 +426,10 @@ class ProjectRegistry:
         (see `_save_raw`) and a lock held on a replaced inode protects nothing.
         """
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        lock = self.path.with_suffix(self.path.suffix + ".lock")
-        with open(lock, "w") as fh:
-            fcntl.flock(fh, fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(fh, fcntl.LOCK_UN)
+        lock = lock_for(self.path.with_suffix(self.path.suffix + ".lock"),
+                        key=f"project-registry:{self.path}")
+        with lock.held(timeout=REGISTRY_LOCK_SECONDS):
+            yield
 
     def _load_raw(self) -> dict[str, dict]:
         # PARSED ONCE PER VERSION OF THE FILE, never per time: the key is the file's own identity

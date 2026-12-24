@@ -9,7 +9,6 @@ they wrote."""
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import os
 import secrets
@@ -27,8 +26,7 @@ def _dir(project):
 @contextlib.contextmanager
 def _locked(project):
     _dir(project).mkdir(parents=True, exist_ok=True)
-    with (_dir(project) / ".lock").open("w") as held:
-        fcntl.flock(held, fcntl.LOCK_EX)
+    with places.lock_of(_dir(project) / ".lock").held(timeout=places.RECORD_LOCK_SECONDS):
         yield
 
 
