@@ -1811,12 +1811,25 @@ scope. The pass's time budget covers both sources together.
 
 ### The product's memory index
 
-The documents' records, the requirements with their decisions, the board's closed cards and the
-product's conversations are one index per product (#269 slice 2), a SQLite file under the
+The documents' records, the requirements with their decisions, the board's closed cards, the
+distillates of conversations and what the role remembers are one index per product (#269 slice 2),
+a SQLite file under the
 product's state directory (`$BEEVERFORGE_LOG_DIR/_products/<product>/index/memory.sqlite`),
 rebuilt from its sources when deleted. The role searches it with its tools while it answers. Every
 search is recorded in `…/_products/<product>/searches.jsonl`, kept for the
-conversations' retention. Search by meaning needs the `embed` extra
+conversations' retention: what was found, and not the words searched for.
+
+**The lines of a conversation are not in this index**, and no file holds them but the record of the
+conversation ([what rests sealed](reference/configuration.md#what-a-person-says-rests-sealed)). When
+the role or `product_recall` looks for something that was said, the conversations it may read are
+opened from the record and searched in memory, **by their words**: a line worded differently from
+the question is not found by its meaning. The distillates of conversations and what the role
+remembers are in the index and are found by meaning. An index built by an earlier version loses its
+conversation lines at its next sync (`BEEVERFORGE_PRODUCT_INDEX_LINES_REMOVED`), the search record
+loses the words at its next write, and `recall-index.json` is removed at the next look. With
+`BEEVERFORGE_SEAL=off` all three are kept as before.
+
+Search by meaning needs the `embed` extra
 (`pip install -e '.[embed]'`) and a model in a folder on the machine; without them the index
 answers by exact words, metadata and date, and every search says so.
 

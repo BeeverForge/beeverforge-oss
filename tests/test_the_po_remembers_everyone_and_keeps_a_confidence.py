@@ -284,7 +284,8 @@ def test_the_index_folds_the_log_into_items_that_carry_the_marks(home, project):
         "an index item never carries the speaker's name")
 
 
-def test_every_kind_of_item_carries_its_origin_and_its_person(home, tmp_path):
+def test_every_kind_of_item_carries_its_origin_and_its_person(home, tmp_path, monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_SEAL", "off")  # lines are items only then (ADR-0070)
     from beeverforge.product.index.items import KINDS
 
     said = [bed.said(A_PRIVATE, "my own private line about invoices", ts="2026-12-01T10:00:00Z"),

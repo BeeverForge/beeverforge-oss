@@ -5,10 +5,15 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+import pytest
+
 from beeverforge.product.index.items import conversation_digest
 from beeverforge.product.index.sync import Synced, _forget
 from tests import index_bed as bed
 from tests import pieces_bed as pb
+from tests.index_bed import lines_in_the_index  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("lines_in_the_index")
 
 
 def _rows(index) -> tuple[int, int]:

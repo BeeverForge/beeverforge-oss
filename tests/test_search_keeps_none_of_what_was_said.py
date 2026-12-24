@@ -1,0 +1,124 @@
+"""What a person says is searched for in its record, and the search keeps none of it (ADR-0070,
+delivery 3): the index holds no line, the record of searches no words, no file of its own the text.
+
+The store is a real sqlite file, the index the real one, the model that embeds stood in for."""
+
+from __future__ import annotations
+
+import logging
+from types import SimpleNamespace
+
+from beeverforge.memory import recall, said_before, sealed, transcript
+from beeverforge.paths import project_memory_dir
+from beeverforge.product import case
+from beeverforge.product.index import retrieval
+from beeverforge.product.index.items import DISTILLATE, TURN, Item
+from beeverforge.product.index.search import Query
+from beeverforge.product.index.store import Index
+from beeverforge.product.index.sync import sync
+from beeverforge.product.key import product_key
+from tests.index_bed import ConceptEmbedder
+from tests.test_what_a_person_says_rests_sealed import ANA, PHRASE, _on_disk, _said, books  # noqa: F401
+
+WORD = "pumpernickel"
+
+
+def _search_everything(project) -> None:
+    """Every road that reads what was said, as a turn and the scheduled pass take them."""
+    said_before.look(project, ANA, PHRASE)
+    recall.recall(project.name, PHRASE, index_dir=project_memory_dir(project), own=ANA,
+                  partition=transcript.partition(project))
+    sync(Index(product_key(project)), said=retrieval.said_of(project), embedder=ConceptEmbedder())
+    retrieval.run(project, Query(text=PHRASE, own=ANA), by=retrieval.ENGINE, conversation=ANA)
+    case.note_turn(project, ANA, "ana", PHRASE, SimpleNamespace(text=f"is it {PHRASE}?"))
+
+
+def _lines_held(project) -> int:
+    with Index(product_key(project)).open() as con:
+        return con.execute("SELECT count(*) FROM items WHERE kind = ?", (TURN,)).fetchone()[0]
+
+
+def test_no_file_of_the_search_holds_what_was_said(books, tmp_path):  # noqa: F811
+    case._reset_for_tests()
+    _said(books, ANA, PHRASE)
+
+    _search_everything(books)
+
+    assert retrieval.recorded(product_key(books))[-1]["conversation"]
+    assert _on_disk(tmp_path, WORD) == []
+    assert _lines_held(books) == 0
+
+
+def test_a_line_is_still_found_inside_its_conversation(books):  # noqa: F811
+    _said(books, ANA, PHRASE)
+
+    found = said_before.look(books, ANA, "when does the merger close")
+
+    assert [line.said.text for line in found.lines] == [PHRASE]
+    assert "not searched by meaning" in found.note
+
+
+def test_an_index_built_before_loses_its_lines_at_its_next_sync(books, tmp_path, monkeypatch,  # noqa: F811
+                                                               caplog):
+    key = product_key(books)
+    _said(books, ANA, PHRASE)
+    index = Index(key)
+    monkeypatch.setenv(sealed.SWITCH_ENV, "off")
+    recall.refresh(books.name, project_memory_dir(books), partition=transcript.partition(books))
+    sync(index, said=retrieval.said_of(books), embedder=ConceptEmbedder())
+    with index.open() as con, con:
+        index.replace_group(con, "distil:one", "1", [Item(
+            id="distil:one#0", grp="distil:one", product=key, kind=DISTILLATE,
+            source="a distilled conversation", text="they agreed on the rhubarb contract")])
+    assert _lines_held(books) == 1
+    assert [n for n in _on_disk(tmp_path / "logs", WORD) if n.startswith("memory")]
+    monkeypatch.delenv(sealed.SWITCH_ENV)
+
+    with caplog.at_level(logging.WARNING):
+        done = sync(index)
+
+    assert done.lines_removed == 1 and _lines_held(books) == 0
+    assert "BEEVERFORGE_PRODUCT_INDEX_LINES_REMOVED" in caplog.text
+    assert [n for n in _on_disk(tmp_path / "logs", WORD) if n.startswith("memory")] == []
+    found = retrieval.run(books, Query(text="rhubarb"), by=retrieval.ENGINE, conversation=ANA)
+    assert [hit.kind for hit in found.hits] == [DISTILLATE]
+
+
+def test_what_an_earlier_version_left_in_its_files_is_removed(books, tmp_path, monkeypatch,  # noqa: F811
+                                                             caplog):
+    case._reset_for_tests()
+    monkeypatch.setenv(sealed.SWITCH_ENV, "off")
+    _said(books, "room", "nothing of note")
+    recall.refresh(books.name, project_memory_dir(books),
+                   partition=transcript.partition(books))
+    retrieval.run(books, Query(text=PHRASE), by=retrieval.ENGINE, conversation=ANA)
+    case.note_turn(books, ANA, "ana", PHRASE, SimpleNamespace(text="noted."))
+    monkeypatch.delenv(sealed.SWITCH_ENV)
+    case._reset_for_tests()
+    memory = project_memory_dir(books)
+    assert (memory / recall.INDEX_FILE).is_file() and "cases.json" in _on_disk(tmp_path, WORD)
+
+    with caplog.at_level(logging.WARNING):
+        said_before.look(books, ANA, "nothing")
+        retrieval.run(books, Query(text="something else"), by=retrieval.ENGINE, conversation=ANA)
+        kept = case.open_cases(books, ANA)
+
+    assert not (memory / recall.INDEX_FILE).exists()
+    assert len(kept) == 1 and kept[0].facts == []
+    assert [("query" in one) for one in retrieval.recorded(product_key(books))] == [False, False]
+    assert _on_disk(tmp_path / "logs", WORD) == []
+    for named in ("RECALL_INDEX_REMOVED", "SEARCH_WORDS_REMOVED", "CASE_WORDS_REMOVED"):
+        assert named in caplog.text
+
+
+def test_with_sealing_off_the_search_keeps_what_it_kept(books, tmp_path, monkeypatch):  # noqa: F811
+    case._reset_for_tests()
+    monkeypatch.setenv(sealed.SWITCH_ENV, "off")
+    _said(books, ANA, PHRASE)
+
+    _search_everything(books)
+
+    assert _lines_held(books) == 1
+    assert retrieval.recorded(product_key(books))[-1]["query"] == PHRASE
+    assert (project_memory_dir(books) / recall.INDEX_FILE).is_file()
+    assert case.open_cases(books, ANA)[0].facts == [PHRASE]

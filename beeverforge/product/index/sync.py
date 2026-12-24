@@ -12,9 +12,11 @@ FOUR SOURCES, EACH READ WHERE IT ALREADY IS, NONE READ TWICE:
     card this read does not include is kept as it was last read: the board a turn reads is a
     window, and the index is what remembers past it. A card that opened or closed since is
     replaced, its state with it;
-  - the CONVERSATIONS as the product's recall index holds them (`memory/recall.py`), which the
-    turn refreshed a moment before — the recall index of #33 joins the product's (ADR-0053 D5).
-    A line older than the transcript's retention leaves the index as it leaves the store (D6);
+  - the CONVERSATIONS as the caller read them (`memory/recall.py`), ONLY WITH SEALING OFF: then a
+    line is an item (ADR-0053 D5), and one older than the transcript's retention leaves the index
+    as it leaves the store (D6). With sealing on no line is an item and none has a vector
+    (ADR-0070): what a person says rests in the record alone, and the lines an index already
+    holds are removed by its next sync, whatever that sync reads;
   - WHAT THE ROLE REMEMBERED (lot 6, ADR-0060): the append-only `memory` events of the metrics
     store (`memory/people.py`), folded into one item per live entry. They are a source of truth of
     their own, so the index holds nothing of them that a rebuild cannot make again - the marks
@@ -39,11 +41,13 @@ from __future__ import annotations
 
 import logging
 import re
+import sqlite3
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
+from beeverforge.memory import sealed
 from beeverforge.product.index.items import (
     digest_of,
     from_card,
@@ -82,6 +86,8 @@ class Synced:
     changed: int = 0
     removed: int = 0
     forgotten: int = 0
+    #: lines of conversations an index held from before they were sealed, removed by this sync
+    lines_removed: int = 0
     embedded: int = 0
     unembedded: int = 0
     #: items written to REPLACE a source that was already in the index - a source cut again, by
@@ -107,6 +113,9 @@ class Synced:
         said = [f"{self.changed} group(s) changed", f"{self.removed} removed"]
         if self.forgotten:
             said.append(f"{self.forgotten} line(s) past retention forgotten")
+        if self.lines_removed:
+            said.append(f"{self.lines_removed} line(s) of conversations removed: they rest in "
+                        f"the record alone")
         if self.deferred:
             said.append(f"{self.deferred} source(s) left to be cut into pieces by the next sync")
         said.append(f"{self.embedded} embedded, {self.unembedded} without a vector yet")
@@ -153,7 +162,9 @@ def sync(index: Index, *, records=None, corpus=None, requirements_dir: str = "re
                 _requirements(index, con, corpus, requirements_dir, done)
             if cards is not None:
                 _cards(index, con, cards, member, done)
-            if said is not None:
+            if sealed.sealing_on():
+                _no_lines(index, con, done)
+            elif said is not None:
                 _said(index, con, said, done)
             if memory is not None:
                 _memory(index, con, memory, done)
@@ -285,6 +296,32 @@ def _said(index: Index, con, said, done: Synced) -> None:
                                           from_turn_pieces(line, product=index.key))
             done.changed += 1
             done.recut += written if item.grp in known else 0
+
+
+def _no_lines(index: Index, con, done: Synced) -> None:
+    """The lines of conversations an index holds, removed, with their vectors, and their bytes
+    with them (ADR-0070). That the bytes are still to be scrubbed is kept in the index itself, so
+    a sync that died or found a reader in the way is finished by a later one."""
+    held = Index.groups(con, "turn:")
+    if held:
+        with con:
+            Index.drop_groups(con, held)
+            Index.set_meta(con, "scrub_due", "1")
+        done.lines_removed = len(held)
+        log.warning("BEEVERFORGE_PRODUCT_INDEX_LINES_REMOVED product=%s lines=%d - a line of a "
+                    "conversation is no item of the index while what a person says rests sealed",
+                    index.key, len(held))
+    if not Index.meta(con, "scrub_due"):
+        return
+    try:
+        scrubbed = index._scrub(con)
+    except sqlite3.OperationalError as exc:
+        log.warning("BEEVERFORGE_INDEX_SCRUB_PENDING path=%s (%s) - the next sync tries again",
+                    index.path, exc)
+        return
+    if scrubbed:
+        with con:
+            Index.set_meta(con, "scrub_due", "")
 
 
 def _memory(index: Index, con, memory, done: Synced) -> None:

@@ -39,6 +39,7 @@ from types import SimpleNamespace
 
 from pydantic import BaseModel, Field
 
+from beeverforge.memory import sealed
 from beeverforge.util.bounded import BoundedDict
 
 log = logging.getLogger("beeverforge.product.case")
@@ -133,6 +134,8 @@ def _bucket(project, *, now: float) -> dict[str, Case]:
         _LOADED[name] = True
         path = _path(project)
         if path is not None and path.is_file():
+            if sealed.sealing_on():
+                _words_removed(project, path)
             try:
                 for raw in json.loads(path.read_text(encoding="utf-8")).get("cases", []):
                     case = Case.model_validate(raw)
@@ -146,6 +149,43 @@ def _bucket(project, *, now: float) -> dict[str, Case]:
         oldest = min(cases.values(), key=lambda c: c.updated_ts)
         del cases[oldest.id]
     return cases
+
+
+def _wordless(case: Case) -> Case:
+    """The case without what was said. The file holds every conversation's cases at once, so
+    while what a person says rests sealed it keeps none of their words (ADR-0070): what was asked
+    for, its state and where it was filed stay."""
+    if not _holds_words(case):
+        return case
+    return case.model_copy(update={
+        "facts": [], "asked": [],
+        "result": {k: v for k, v in case.result.items() if k != "said"}})
+
+
+def _holds_words(case: Case) -> bool:
+    return bool(case.facts or case.asked or "said" in case.result)
+
+
+def _words_removed(project, path: Path) -> None:
+    """A file written before the words stopped being kept is rewritten without them when it is
+    first read."""
+    from beeverforge.util.filelock import Waited, lock_beside, replace_atomically
+
+    try:
+        with lock_beside(path).held(timeout=_STORE_WAIT_SECONDS):
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            held = [Case.model_validate(one) for one in raw.get("cases", [])]
+            count = sum(1 for case in held if _holds_words(case))
+            if not count:
+                return
+            replace_atomically(path, json.dumps(
+                {**raw, "cases": [_wordless(c).model_dump() for c in held]}, ensure_ascii=False))
+    except (Waited, OSError, ValueError) as exc:
+        log.warning("BEEVERFORGE_PRODUCT_CASE_WORDS_NOT_REMOVED project=%s (%s)", _name(project),
+                    exc)
+        return
+    log.warning("BEEVERFORGE_PRODUCT_CASE_WORDS_REMOVED project=%s cases=%d - the cases keep what "
+                "was asked for, not what was said", _name(project), count)
 
 
 def _save(project, cases: dict[str, Case], *, changed: str) -> None:
@@ -189,6 +229,9 @@ def _save(project, cases: dict[str, Case], *, changed: str) -> None:
                 oldest = min((c for c in cases.values() if c.id != changed),
                              key=lambda c: c.updated_ts)
                 del cases[oldest.id]
+            if sealed.sealing_on():
+                for cid, case in list(cases.items()):
+                    cases[cid] = _wordless(case)
             replace_atomically(path, json.dumps(
                 {"cases": [c.model_dump() for c in cases.values()],
                  **({FORGOTTEN: forgotten} if forgotten else {})}, ensure_ascii=False))
@@ -291,10 +334,11 @@ def note_turn(project, thread: str, user: str, text: str, answer, *,
         case = max(mine, key=lambda c: c.updated_ts) if mine else Case(
             id=f"{thread}|{user}|{now:.3f}|{secrets.token_hex(4)}", thread=thread,
             opened_by=user, opened_ts=now, updated_ts=now)
-        facts = [*case.facts, (text or "").strip()[:_FACT_MAX]] if (text or "").strip() \
-            else list(case.facts)
+        keep_words = not sealed.sealing_on()
+        facts = [*case.facts, (text or "").strip()[:_FACT_MAX]] \
+            if keep_words and (text or "").strip() else list(case.facts)
         asked = list(case.asked)
-        reply = str(getattr(answer, "text", "") or "").strip()
+        reply = str(getattr(answer, "text", "") or "").strip() if keep_words else ""
         if reply:
             last = reply.splitlines()[-1].strip()
             if last.endswith("?"):
@@ -404,7 +448,7 @@ def filed(project, thread: str, entry: dict, said: str, *, now: float | None = N
             return None
         url = _URL.search(said or "")
         ref = _REF.search(said or "")
-        result = {"said": (said or "")[:300]}
+        result = {} if sealed.sealing_on() else {"said": (said or "")[:300]}
         if url:
             result["url"] = url.group(0).rstrip(".,)")
         if ref:

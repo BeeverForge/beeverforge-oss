@@ -297,6 +297,8 @@ def test_a_record_that_could_not_be_brought_up_to_date_says_so(session, monkeypa
 # ── by meaning ──────────────────────────────────────────────────────────────────────────────────
 
 def _with_meaning(monkeypatch):
+    # a line has a meaning to be found by only with sealing off (ADR-0070)
+    monkeypatch.setenv("BEEVERFORGE_SEAL", "off")
     monkeypatch.setattr(retrieval, "embedder", lambda: (bed.ConceptEmbedder(), ""))
 
 

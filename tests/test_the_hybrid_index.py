@@ -575,6 +575,7 @@ def test_a_reopened_card_is_kept_open_and_a_card_outside_the_read_stays(tmp_path
 
 
 def test_lines_past_the_operator_s_bound_leave_the_index(tmp_path, monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_SEAL", "off")  # lines are items only then (ADR-0070)
     monkeypatch.setenv("BEEVERFORGE_CONVERSATION_RETENTION_DAYS", "180")
     now = datetime.now(UTC)
     old = (now - timedelta(days=183)).isoformat()

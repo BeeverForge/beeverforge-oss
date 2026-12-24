@@ -28,7 +28,7 @@ def test_the_record_of_searches_and_a_file_somebody_sent_are_this_users_alone(tm
     monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path))
     retrieval.record("acme", by="turn", found=Found(Query(WORDS), []), conversation="person:ana")
     searches = retrieval.searches_path("acme")
-    assert WORDS in searches.read_text() and _mode(searches) == 0o600
+    assert WORDS not in searches.read_text() and _mode(searches) == 0o600
 
     sent = attachments.store("acme", conversation="person:ana", name="note.txt",
                              data=WORDS.encode())
