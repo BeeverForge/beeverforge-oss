@@ -1647,11 +1647,18 @@ async def _running_elsewhere(client: Client) -> list[str]:
 
 
 async def _working(client: Client, ids: list[str]) -> list[dict]:
+    from temporalio.service import RPCError, RPCStatusCode
+
     gate = asyncio.Semaphore(_DESCRIBED_TOGETHER)
 
     async def one(wf_id: str) -> list[dict]:
         async with gate:
-            described = await client.get_workflow_handle(wf_id).describe()
+            try:
+                described = await client.get_workflow_handle(wf_id).describe()
+            except RPCError as exc:
+                if exc.status == RPCStatusCode.NOT_FOUND:
+                    return []       # gone since it was listed: it runs nothing
+                raise
         found = []
         for pending in described.raw_description.pending_activities:
             name = pending.activity_type.name

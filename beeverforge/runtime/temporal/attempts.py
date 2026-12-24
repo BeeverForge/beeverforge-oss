@@ -94,9 +94,13 @@ NEXT_ROUND_DOES_IT = frozenset({
     "publish_work_history", "reap_previews", "ready_to_start", "wake_tech_lead"})
 
 
-#: The ones their own workflow runs again when the worker went away (`BREAKDOWN_RE_RUNS`), and that
-#: find what they had written. A breakdown is the other one, and has a list of its own.
-ITS_WORKFLOW_RUNS_IT_AGAIN = frozenset({"techlead_writes_cards"})
+#: The ones their own workflow runs again when the worker went away: whether that is safe, and why.
+#: A breakdown is another one, and has a list of its own.
+ITS_WORKFLOW_RUNS_IT_AGAIN: dict[str, tuple[bool, str]] = {
+    "techlead_writes_cards": (True, "and it finds what it wrote"),
+    "look_at_authorised_merge": (True, "and a change that went in is found merged"),
+    "work_out_card_comment": (False, "and what the comment ordered may be done twice"),
+}
 
 
 def after_a_restart(activity: str, attempt: int, maximum: int) -> tuple[bool, str]:
@@ -105,7 +109,8 @@ def after_a_restart(activity: str, attempt: int, maximum: int) -> tuple[bool, st
     if maximum == 0 or attempt < maximum:
         return True, "it is run again on the new worker"
     if activity in ITS_WORKFLOW_RUNS_IT_AGAIN:
-        return True, "its workflow runs it again on the new worker, and it finds what it wrote"
+        safe, what = ITS_WORKFLOW_RUNS_IT_AGAIN[activity]
+        return safe, f"its workflow runs it again on the new worker, {what}"
     if activity in NEXT_ROUND_DOES_IT:
         return True, "this round is cut, and the next one does it"
     why = MUST_NOT_RUN_TWICE.get(activity)
