@@ -43,7 +43,7 @@ from beeverforge.adapters.tracker.github_project import (
     note_refusal,
 )
 from beeverforge.adapters.tracker.parse import depends_on_fields, parse_ticket_body
-from beeverforge.contracts import JobState, Ticket
+from beeverforge.contracts import JobState, Ticket, platform_mark
 from beeverforge.contracts.in_part import WHOLE_BOARD_MAX, list_of, stopped_at
 from beeverforge.contracts.refs import canonical_ref, split_repo_ref
 
@@ -425,6 +425,7 @@ class GitHubIssuesTracker(TrackerAdapter):
         GitHub's limit is refused by name before `gh` runs, never cut, and a lone surrogate is
         marked U+FFFD (`github_cli.marked`): the forge's rules for a pull-request text (#127).
         Through `_write`, so a refusal raises and `_gh`'s guards still apply."""
+        text = platform_mark.signed(text)
         why = body_too_long(text, what)
         if why:
             raise RuntimeError(why)
@@ -463,8 +464,10 @@ class GitHubIssuesTracker(TrackerAdapter):
                 # accounts, and a bot posts under `<app>[bot]`, which is the one spelling that lets
                 # a reader tell the platform's own note from a person's.
                 author=str((c.get("author") or {}).get("login") or ""),
-                body=str(c.get("body") or ""),
+                body=platform_mark.unsigned(str(c.get("body") or "")),
                 created_at=str(c.get("createdAt") or ""),
+                marked=platform_mark.carries(str(c.get("body") or "")),
+                mine=c.get("viewerDidAuthor") is True,
             )
             for c in raw
         ]

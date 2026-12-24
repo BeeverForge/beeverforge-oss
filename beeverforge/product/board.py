@@ -60,6 +60,7 @@ from pydantic import BaseModel, field_validator
 
 from beeverforge.adapters.forge.registry import repo_of
 from beeverforge.adapters.tracker.base import whole_read_is_cheap
+from beeverforge.contracts import platform_mark
 from beeverforge.contracts.in_part import list_of, why_in_part
 from beeverforge.contracts.refs import canonical_ref, ref_sort_key
 from beeverforge.observability import limits
@@ -672,16 +673,46 @@ def is_the_platforms_login(author: str) -> bool:
     return bool((author or "").strip()) and author.strip().lower() in _platform_authors()
 
 
-def by_the_platform(author: str, body: str) -> bool:
-    """Whether the platform itself wrote a comment (#482): by its own posting identity — one it
-    names, an app's `…[bot]` login, or one carrying a diagnosis marker (the tech-lead signing as
-    itself) — or, where that is not known, by its own marks: the tech-lead's diagnosis, the job's
+def posted_by_the_platform(author: str, body: str, *, marked: bool = False, mine: bool = False,
+                           at: str = "") -> bool:
+    """Whether the platform's own identity posted a comment, PROVEN (#1471). The local row's
+    signature is nobody else's. The login the deployment names for its bot, or the credential
+    itself (`mine`), may be a person's own token: it takes the platform's mark too
+    (`contracts/platform_mark.py`). The named login alone still proves what is older than the
+    mark."""
+    from beeverforge.adapters.tracker.local import BOT_AUTHOR
+
+    who = (author or "").strip().lower()
+    if who == BOT_AUTHOR.lower():
+        return True
+    named = is_the_platforms_login(author)
+    if (named or mine) and (marked or platform_mark.carries(body)):
+        return True
+    return named and platform_mark.older_than_the_mark(at)
+
+
+def comment_by_the_platform(comment) -> bool:
+    """`by_the_platform` for a comment as a tracker hands it (`TicketComment`)."""
+    return by_the_platform(
+        str(getattr(comment, "author", "") or ""), str(getattr(comment, "body", "") or ""),
+        marked=getattr(comment, "marked", False) is True,
+        mine=getattr(comment, "mine", False) is True,
+        at=str(getattr(comment, "created_at", "") or ""))
+
+
+def by_the_platform(author: str, body: str, *, marked: bool = False, mine: bool = False,
+                    at: str = "") -> bool:
+    """Whether the platform itself wrote a comment (#482): by its own posting identity
+    (`posted_by_the_platform`), an app's `…[bot]` login, or one carrying a diagnosis marker (the
+    tech-lead signing as itself) — or, where that is not known, by its own marks:
+    the tech-lead's diagnosis, the job's
     hold comment, the door's note, the product role's signature, the gather's question. PURE but
     for the deployment's environment."""
     from beeverforge.techlead.comments import is_a_reply
 
     who = (author or "").strip().lower()
-    if who.endswith("[bot]") or who in _platform_authors():
+    if who.endswith("[bot]") or posted_by_the_platform(author, body, marked=marked, mine=mine,
+                                                        at=at):
         return True
     # THE TECH LEAD'S REPLY TO A COMMENT, WHATEVER IDENTITY POSTED IT: a hosted tracker written
     # through a person's token has no bot login to know it by, and its own mark is the platform's
@@ -725,9 +756,12 @@ def said_by_people(thread, *, limit: int = PEOPLE_SAID) -> list[dict] | None:
         carried = {}
         theirs = instruction_said_by(body)
         if theirs is not None:
-            carried = {"posted_by": author}
+            carried = {"posted_by": author, "posted_own": posted_by_the_platform(
+                author, body, marked=getattr(c, "marked", False) is True,
+                mine=getattr(c, "mine", False) is True,
+                at=str(getattr(c, "created_at", "") or ""))}
             author, body = theirs
-        elif not author.strip() or by_the_platform(author, body):
+        elif not author.strip() or comment_by_the_platform(c):
             continue
         kept.append({"author": author, "body": scrub_credentials(body),
                      "created_at": str(getattr(c, "created_at", "") or ""), **carried})

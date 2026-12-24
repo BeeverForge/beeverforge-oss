@@ -642,6 +642,9 @@ class Probes:
     #: `(the forge's name, the capabilities it does not offer, whether its adapter declares them)`
     #: (`contracts/forge_capabilities.py`, #1299). None = an older Probes; the check is skipped.
     forge_limits: Callable[[], tuple[str, list[str], bool]] | None = None
+    #: The login of the USER account the forge credential is, `""` for an app's or when the forge
+    #: cannot say (#1471).
+    bot_account: Callable[[], str] | None = None
     #: The cards whose claim the worker's deployment holds with NO JOB RUNNING (#750) — `[]` when
     #: every claim has its job, None when that could not be told (no worker answered its id, the
     #: engine or the forge did not answer). Asked only when `shared_board` is on. None = an older
@@ -782,6 +785,8 @@ def diagnose(probes: Probes) -> Report:
         _guarded("forge_access", lambda: _forge(probes)),
         *([_guarded("forge_limits", lambda: _forge_limits(probes))]
           if probes.forge_limits else []),
+        *([_guarded("bot_account", lambda: _bot_account(probes))]
+          if probes.bot_account else []),
         # The forge credential's SCOPE, so it reads beside its presence (#743).
         *([_guarded(INSTALLATION_SCOPE, lambda: _installation_scope(probes))]
           if probes.installation_scope else []),
@@ -2377,6 +2382,24 @@ def _forge_limits(p: Probes) -> Finding:
     return Finding("forge_limits", True, said, note="; ".join(
         f"this project's manifest asks the factory to {c.what}, which {forge} does not offer: "
         f"{c.instead}" for c in asked_for))
+
+
+def _bot_account(p: Probes) -> Finding:
+    """A bot credential that is a user's own token, and what that costs (#1471). Never a failure:
+    it is a way to run. The forge cannot tell a person from a second account made for the bot, so
+    the sentence says "if"."""
+    login = p.bot_account() if p.bot_account else ""
+    if not login:
+        return Finding("bot_account", True,
+                       "the forge credential was not read as a user account's own token")
+    return Finding(
+        "bot_account", True, f"the factory writes as the user account {login}, not as an app",
+        note=(f"if a person also signs in as {login}: the factory's comments and pull requests "
+              f"carry their name, they cannot approve its pull requests, nobody is notified of a "
+              f"mention of them, and its comments are told from theirs only by the mark it writes "
+              f"(one posted before the factory signed them reads as theirs or, with "
+              f"BEEVERFORGE_BOT_LOGIN naming them, what they wrote before then reads as the "
+              f"factory's). A bot's own account or app avoids all of it"))
 
 
 def _shared_board(p: Probes) -> Finding:
@@ -4047,6 +4070,16 @@ def probes_for(project) -> Probes:
                      getattr(project, "name", "?"), str(exc)[:120])
             return None
 
+    def _bot_account_probe() -> str:
+        """The forge row's own answer; a row that cannot say answers nothing."""
+        from beeverforge.adapters.forge.registry import build_forge
+        from beeverforge.credentials import deployment_forge_token, forge_token_for
+
+        forge = build_forge(project, token=forge_token_for(project)
+                            or deployment_forge_token(project))
+        ask = getattr(forge, "user_account", None)
+        return str(ask() or "") if callable(ask) else ""
+
     def _open_proposal() -> str:
         """The open pull request carrying this project's manifest, or `""`.
 
@@ -4317,6 +4350,7 @@ def probes_for(project) -> Probes:
         forge_reachable=_forge,
         forge_remedy=_forge_remedy,
         forge_limits=_forge_limits_probe,
+        bot_account=_bot_account_probe,
         board_columns=_columns,
         pickup_column=_pickup_column,
         board_intake=_intake,

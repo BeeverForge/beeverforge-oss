@@ -70,7 +70,7 @@ from datetime import UTC, datetime
 
 from beeverforge.adapters.credential.registry import SHIPPED_ENV
 from beeverforge.adapters.tracker.scope_options import scope_labels as _scope_labels
-from beeverforge.contracts import JobState, Ticket
+from beeverforge.contracts import JobState, Ticket, platform_mark
 from beeverforge.contracts.in_part import WHOLE_BOARD_MAX, list_of, stopped_at
 
 log = logging.getLogger("beeverforge.tracker.jira")
@@ -481,6 +481,7 @@ class JiraTracker:
                  scope_jql: str = "", scope_labels: list[str] | str | None = None,
                  scope_component: str = "", refused: str = "", api_base: str = "") -> None:
         self.site = site.rstrip("/")
+        self._me = ""  # `_my_id`
         #: WHERE THE REST CALLS GO, when it is not the site (#1010). A scoped API token of an
         #: Atlassian service account is honoured only through Atlassian's gateway,
         #: `https://api.atlassian.com/ex/jira/<cloudId>`, and refused at the site's own URL. Every
@@ -913,7 +914,7 @@ class JiraTracker:
     signs_with_a_display_name = True
 
     def comment(self, ref: str, body: str) -> None:
-        self._call("POST", f"issue/{ref}/comment", {"body": self._adf(body)})
+        self._call("POST", f"issue/{ref}/comment", {"body": self._adf(platform_mark.signed(body))})
 
     def comments(self, ref: str, *, limit: int = 0) -> list[TicketComment] | None:
         """`GET issue/{key}/comment`, which answers OLDEST FIRST and — unlike `search/jql` — still
@@ -936,17 +937,32 @@ class JiraTracker:
             log.warning("could not read the comments of %s (%s) — the caller is being told "
                         "UNREADABLE, not empty", ref, str(exc)[:200])
             return None
+        texts = [(c, self._text(c.get("body"))) for c in rows]
+        me = self._my_id() if any(platform_mark.carries(text) for _c, text in texts) else ""
         return [
             TicketComment(
                 # `displayName`, deliberately — see `TicketComment.author`. Jira's writable
                 # identity is an opaque accountId, and this field is read by a model deciding
                 # whether a human already told it something.
                 author=str((c.get("author") or {}).get("displayName") or ""),
-                body=self._text(c.get("body")),
+                body=platform_mark.unsigned(text),
                 created_at=str(c.get("created") or ""),
+                marked=platform_mark.carries(text),
+                mine=bool(me) and (c.get("author") or {}).get("accountId") == me,
             )
-            for c in rows
+            for c, text in texts
         ]
+
+    def _my_id(self) -> str:
+        """The account this credential is, read once; "" when Jira did not say. Asked only of a
+        thread that carries the platform's mark: it says whether the credential wrote it (#1471)."""
+        if not self._me:
+            try:
+                self._me = str(self._call("GET", "myself").get("accountId") or "")
+            except Exception as exc:  # noqa: BLE001 — the thread stands, its marks unproven
+                log.warning("could not read which Jira account this credential is (%s): its own "
+                            "comments are known by BEEVERFORGE_BOT_LOGIN alone", str(exc)[:200])
+        return self._me
 
     def _all_comments(self, ref: str) -> list[dict]:
         """Every comment, paged. `total` is authoritative on this endpoint; the page-count cap is

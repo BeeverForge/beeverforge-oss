@@ -284,7 +284,7 @@ class Ending:
 #: record-only fact on the card and lifts nothing either.
 _NEUTRAL = frozenset({"promoted", "reordered", "filed", "promised", "parked", "refused",
                       "sized", "skipped", "stopped", "discarded", "question_asked", "picked_up",
-                      "instructed", "amended"})
+                      "instructed", "amended", "move_refused"})
 
 
 def streak(history) -> list[Ending]:
@@ -749,8 +749,9 @@ def with_their_standing(project, ref: str, said: list[dict], *, history, tracker
     for one in said:
         entry = dict(one)
         poster = entry.pop("posted_by", None)
+        own = entry.pop("posted_own", False)
         carried = poster is not None
-        if carried and not _the_platform_wrote_it(entry, poster, history):
+        if carried and not _the_platform_wrote_it(entry, poster, history, own=own):
             entry["author"], carried = poster, False
         key = (str(entry.get("author") or ""), carried)
         if key not in known:
@@ -808,16 +809,16 @@ def _who_answered(history) -> tuple[set[str], set[str]]:
     return people, logins
 
 
-def _the_platform_wrote_it(entry: dict, poster: str, history) -> bool:
+def _the_platform_wrote_it(entry: dict, poster: str, history, *, own: bool = False) -> bool:
     """Whether a comment in the form of the platform's note of a person's instruction
-    (`voice.instruction_note`) is one: posted by the platform's own identity, or — on a tracker
+    (`voice.instruction_note`) is one: posted by the platform's own identity (`own`,
+    `board.posted_by_the_platform`), or — on a tracker
     written through a person's token, which signs it with theirs — recorded on the card, by that
     person, with those words. The note's form is on every card, so the form alone proves nothing."""
-    from beeverforge.product.board import is_the_platforms_login
     from beeverforge.product.model import scrub_credentials
     from beeverforge.product.voice import instruction_said_by
 
-    if is_the_platforms_login(poster):
+    if own:
         return True
     for row in getattr(history, "rows", ()) or ():
         if str(getattr(row, "event", "")) != "edited":
@@ -960,8 +961,9 @@ def _who_lifts(project, tracker, card: str, thread, history, *,
     def lifts(said: dict) -> bool:
         entry = dict(said)
         poster = entry.pop("posted_by", None)
+        own = entry.pop("posted_own", False)
         if poster is not None:
-            if _the_platform_wrote_it(entry, poster, history):
+            if _the_platform_wrote_it(entry, poster, history, own=own):
                 return True
             entry["author"] = poster
         author = str(entry.get("author") or "")

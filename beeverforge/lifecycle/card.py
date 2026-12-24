@@ -209,6 +209,13 @@ def transition(project, card: str, event: CardEvent, *, by: str, why: str = "",
             # already wrote to the card is not written again. The box's and the settle's `merged`
             # are not this and stay refused
             refusal = None
+        if (refusal is not None and event is CardEvent.DELIVERED and not observed
+                and not seen.open and seen.state is State.DELIVERED
+                and not _delivery_written(history)):
+            # THE FORGE CLOSED THE CARD AT THE MERGE, BEFORE IT WAS DELIVERED HERE (#1468): the
+            # pull request's closing word closes the issue, and nothing moved the card on its
+            # board or announced it. A card closed as finished is not yet one that was settled
+            refusal = None
         if (refusal is not None and event is CardEvent.REORDERED
                 and seen.state is State.RUNNING and (facts or {}).get("settled")):
             # A CARD A WORK COLUMN HOLDS WITH NO JOB BEHIND IT (`card_state.settle`, which sets
@@ -304,6 +311,38 @@ def transition(project, card: str, event: CardEvent, *, by: str, why: str = "",
                           before=seen.state, after=lands, effects=tuple(done),
                           recorded=recorded, facts=known)
     return Transition(card=card, event=event, refused=card_raced(ref=card, language=language))
+
+
+def _delivery_written(history: record.History) -> bool:
+    """Whether the platform already wrote `history`'s card as finished: its last move is a
+    delivery, or a close somebody made through the platform. A close SEEN on the vendor's screen
+    wrote nothing to the board (`table.consequences`)."""
+    latest = history.latest_move
+    return latest is not None and (latest.event == CardEvent.DELIVERED
+                                   or (latest.event == CardEvent.CLOSED and latest.by != OBSERVED))
+
+
+def record_refused(project, card: str, event: CardEvent, reason: str, *, by: str,
+                   event_id: str) -> bool:
+    """A move the door refused, with its reason, on the card's record (#1468). It moves nothing
+    (`MOVES_NOTHING`). Never raises: False when it could not be written, which is logged."""
+    from beeverforge.contracts.refs import canonical_ref
+
+    card, name = canonical_ref(card), str(getattr(project, "name", "") or "")
+    try:
+        sink = record.keyed_sink()
+        for _ in range(_RACES):
+            history = record.read(sink, name, card)
+            if history.by_event_id(event_id) is not None:
+                return True
+            if record.write(sink, name, record.Row(
+                    card=card, seq=history.next_seq, event_id=event_id,
+                    event=CardEvent.MOVE_REFUSED.value, by=by, why=reason,
+                    facts={"event": CardEvent(event).value, "reason": reason})):
+                return True
+    except Exception as exc:  # noqa: BLE001 — the settle stands; the log carries the reason
+        log.warning("BEEVERFORGE_CARD_REFUSAL_UNRECORDED project=%s card=%s — %s", name, card, exc)
+    return False
 
 
 def _settle_what_it_blocked(project, card: str, event: CardEvent, *, by: str, facts,

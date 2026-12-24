@@ -101,6 +101,7 @@ GREEN_ANSWERS: dict[str, Any] = {
     "forge_remedy": lambda what: "",
     # a forge whose adapter declares every capability (#1299)
     "forge_limits": lambda: ("the forge", [], True),
+    "bot_account": lambda: "",
     "board_columns": lambda: ["Backlog", "TO-DO", "In progress", "In review", "Needs Action",
                               "Done"],
     "pickup_column": lambda: "TO-DO",

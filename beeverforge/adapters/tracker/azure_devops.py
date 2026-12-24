@@ -109,7 +109,7 @@ from beeverforge.adapters.tracker.base import (
     list_state,
 )
 from beeverforge.adapters.tracker.base import column_keys as _column_keys
-from beeverforge.contracts import JobState, Ticket
+from beeverforge.contracts import JobState, Ticket, platform_mark
 from beeverforge.contracts.in_part import WHOLE_BOARD_MAX, ListInPart, stopped_at
 from beeverforge.contracts.refs import qualify_ref, ref_number, split_repo_ref
 
@@ -120,6 +120,8 @@ JSON_PATCH = "application/json-patch+json"
 
 #: The comments resource is still preview under 7.1 and says so in the 400 it answers otherwise.
 COMMENTS_API_VERSION = "7.1-preview.4"
+#: `connectionData` is preview-only at 7.1.
+CONNECTION_API_VERSION = "7.1-preview.1"
 
 #: The fields one board row is built from. Named explicitly so the batch read does not drag every
 #: process field (and every custom one a client added) across the wire for three hundred cards.
@@ -216,6 +218,7 @@ class AzureBoardsTracker:
         #: exactly the deployments this is sold to.
         self.work_item_type = (work_item_type or "Issue").strip() or "Issue"
         self.state_map = {str(k): str(v) for k, v in (state_map or {}).items() if v}
+        self._me = ""  # `_my_id`
         self.ado = client or AzureDevOpsClient(
             organization=organization, project=project, token=token, options=options)
         #: area → repository, the board's own `areas` option (a JSON map, like `state_map`) — read
@@ -460,7 +463,8 @@ class AzureBoardsTracker:
         cards closed as duplicates reading downstream as delivered work is the incident behind that
         sentence; here the vendor was quietly reproducing it."""
         self.ado.call("POST", f"wit/workItems/{self.work_item_id(ref)}/comments",
-                      body={"text": for_storage(body)}, params={"format": "markdown"},
+                      body={"text": for_storage(platform_mark.signed(body))},
+                      params={"format": "markdown"},
                       api_version=COMMENTS_API_VERSION)
 
     def comments(self, ref: str, *, limit: int = 0) -> list[TicketComment] | None:
@@ -503,17 +507,36 @@ class AzureBoardsTracker:
             return None
         if rows is None:
             return None
+        texts = [(c, description_text((c or {}).get("text"),
+                                      str((c or {}).get("format") or "html"))) for c in rows]
+        me = self._my_id() if any(platform_mark.carries(text) for _c, text in texts) else ""
         return [
             TicketComment(
                 # `uniqueName` — the sign-in address. Same half `_identity` takes everywhere else
                 # here, and unlike Jira's accountId it is legible to the person or model reading it.
                 author=_identity((c or {}).get("createdBy")) or "",
-                body=description_text((c or {}).get("text"),
-                                      str((c or {}).get("format") or "html")),
+                body=platform_mark.unsigned(text),
                 created_at=str((c or {}).get("createdDate") or ""),
+                marked=platform_mark.carries(text),
+                mine=bool(me) and ((c or {}).get("createdBy") or {}).get("id") == me,
             )
-            for c in rows
+            for c, text in texts
         ]
+
+    def _my_id(self) -> str:
+        """The identity this credential is, read once; "" when Azure DevOps did not say. Asked only
+        of a thread that carries the platform's mark: it says whether the credential wrote it
+        (#1471)."""
+        if not self._me:
+            try:
+                data = self.ado.call("GET", "connectionData", project_scoped=False,
+                                     api_version=CONNECTION_API_VERSION)
+                self._me = str((data.get("authenticatedUser") or {}).get("id") or "")
+            except Exception as exc:  # noqa: BLE001 — the thread stands, its marks unproven
+                log.warning("could not read which Azure DevOps identity this credential is (%s): "
+                            "its own comments are known by BEEVERFORGE_BOT_LOGIN alone",
+                            str(exc)[:200])
+        return self._me
 
     def _comment_page(self, ref: str, path: str,
                       params: dict) -> tuple[list[dict], dict] | None:

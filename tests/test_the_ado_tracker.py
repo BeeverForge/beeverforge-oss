@@ -18,10 +18,14 @@ from pathlib import Path
 import pytest
 
 from beeverforge.adapters.azure_devops import AzureDevOpsClient, AzureDevOpsError
-from beeverforge.adapters.tracker.azure_devops import AzureBoardsTracker, description_text
+from beeverforge.adapters.tracker.azure_devops import (
+    AzureBoardsTracker,
+    description_text,
+    for_storage,
+)
 from beeverforge.adapters.tracker.base import TrackerAdapter
 from beeverforge.adapters.tracker.registry import build_tracker
-from beeverforge.contracts import JobState
+from beeverforge.contracts import JobState, platform_mark
 from beeverforge.contracts.project import Project, ProviderRef
 from tests.the_tree_read_once import parsed
 
@@ -381,7 +385,9 @@ def test_a_comment_is_escaped_before_the_same_sanitiser_cuts_it():
     tracker.comment("1", "pre-flight: List<String> & a <placeholder>; if (a<b) { x }"
                          "  -- tail must survive\nsecond line")
     (posted,) = tracker.recorded.writes()
-    assert posted["body"]["text"] == COMMENT_STORED
+    # the platform signs what it writes (#1471), and the signature is escaped like the rest
+    assert posted["body"]["text"] == platform_mark.signed(COMMENT_STORED).replace(
+        platform_mark.MARK, for_storage(platform_mark.MARK))
 
 
 # ── the state is the CATEGORY ───────────────────────────────────────────────────────────────────
@@ -498,7 +504,7 @@ def test_a_comment_goes_to_the_preview_api_version_and_as_markdown():
     (posted,) = tracker.recorded.writes()
     assert posted["api_version"] == "7.1-preview.4"
     assert posted["params"]["format"] == "markdown"
-    assert posted["body"] == {"text": "line one\nline two"}
+    assert posted["body"] == {"text": "line one\nline two\n\n&lt;!-- beeverforge:platform --&gt;"}
 
 
 # ── tags ────────────────────────────────────────────────────────────────────────────────────────
@@ -681,7 +687,7 @@ def test_a_delivered_close_says_nothing_extra():
     tracker.close_ticket("1", "shipped in #12")
 
     comment = [c for c in tracker.recorded.writes() if c["method"] == "POST"][0]
-    assert comment["body"]["text"] == "shipped in #12"
+    assert comment["body"]["text"] == "shipped in #12\n\n&lt;!-- beeverforge:platform --&gt;"
 
 
 def test_a_process_with_no_closing_state_refuses_rather_than_reporting_a_close():
