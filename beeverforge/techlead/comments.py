@@ -1618,7 +1618,7 @@ _TELLING_WAIT_SECONDS = 30.0
 def _one_process_tells(project, name: str):
     """The claim across processes (#1469: the panel's process and a worker told one comment twice in
     the same second). Whoever comes second reads the queue and the thread after the first posted.
-    A lock that cannot be had costs only that: a comment told twice is better than one never told."""
+    A lock that cannot be had costs only that: told twice is better than never told."""
     from beeverforge.locks import lock_beside
     from beeverforge.paths import project_log_dir
 
@@ -1658,8 +1658,8 @@ def _let_go_of_telling(key: str) -> None:
 
 def _acknowledge_claimed(project, tracker, card: str, ident: str, name: str) -> bool:
     """`acknowledge`, with the claim held: the queue is read first, then the thread, so a mark
-    another process posted a moment ago is seen. A post leaves the queue only once it is on the card, so a
-    post that is no longer queued is in the thread by the time the thread is read."""
+    another process posted a moment ago is seen. A post leaves the queue only once it is on the
+    card, so a post that is no longer queued is in the thread by the time the thread is read."""
     queued = _queued_marks(project, tracker)
     if any((kind, ident) in queued for kind in (_READ, _ANSWERED)):
         return False
