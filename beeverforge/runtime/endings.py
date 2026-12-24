@@ -284,7 +284,7 @@ class Ending:
 #: record-only fact on the card and lifts nothing either.
 _NEUTRAL = frozenset({"promoted", "reordered", "filed", "promised", "parked", "refused",
                       "sized", "skipped", "stopped", "discarded", "question_asked", "picked_up",
-                      "instructed", "amended"})
+                      "instructed", "amended", "move_refused"})
 
 
 def streak(history) -> list[Ending]:
