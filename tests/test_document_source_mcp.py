@@ -32,6 +32,8 @@ class McpServer:
         ]
         self.leak_extra_content, self.leak_unnamed_content = leak_extra_content, leak_unnamed_content
         self.sse_reads = sse_reads
+        #: uri -> the HTTP status its read answers with, or 0 for a connection that just closes
+        self.failing = {}
         self.requests, self.read_uris = [], []
         outer = self
 
@@ -50,9 +52,16 @@ class McpServer:
                     self.send_response(202)
                     self.end_headers()
                     return
+                uri = (message.get("params") or {}).get("uri")
+                if message.get("method") == "resources/read" and uri in outer.failing:
+                    outer.read_uris.append(uri)
+                    if outer.failing[uri]:
+                        self.send_response(outer.failing[uri])
+                        self.end_headers()
+                    return
                 result, extra, sse = outer.answer(message.get("method"), message)
                 body = json.dumps({"jsonrpc": "2.0", "id": message.get("id"),
-                                   "result": result}).encode("utf-8")
+                                   "result": result}, ensure_ascii=False).encode("utf-8")
                 self.send_response(200)
                 for name, value in extra.items():
                     self.send_header(name, value)
@@ -407,3 +416,50 @@ def test_the_budget_bounds_the_whole_pass_not_each_source(tmp_path, monkeypatch,
                    clock=lambda: now[0])
 
     assert given == [90.0, 30.0]
+
+
+@pytest.mark.parametrize(("failing", "status"), [
+    (OPS, 500), (OPS, 0), (FINANCE, 0), (FINANCE, 401)])
+def test_a_read_that_fails_keeps_the_document_it_already_has(
+        tmp_path, monkeypatch, server, failing, status):
+    from beeverforge.product.key import product_key
+
+    project = _project(tmp_path, server.url)
+    tree = _tree(tmp_path)
+    _ingest(project, tree, monkeypatch, tmp_path)
+    key = product_key(project)
+    before = {uri: record.text for uri, record in _mcp_records(key).items()}
+    assert set(before) == {FINANCE, OPS} and all(before.values())
+
+    server.failing = {failing: status}
+    report = _ingest(project, tree, monkeypatch, tmp_path)
+
+    assert {uri: record.text for uri, record in _mcp_records(key).items()} == before
+    assert not report.removed and not report.unreadable
+    assert len(report.failed_sources) == 1 and "could not be read" in report.failed_sources[0]
+
+
+def test_a_resource_never_read_that_fails_stays_out_and_is_said(tmp_path, monkeypatch, server):
+    from beeverforge.product.key import product_key
+
+    project = _project(tmp_path, server.url)
+    server.failing = {FINANCE: 500}
+    report = _ingest(project, _tree(tmp_path), monkeypatch, tmp_path)
+
+    assert set(_mcp_records(product_key(project))) == {OPS}
+    assert len(report.failed_sources) == 1 and "1 resource" in report.failed_sources[0]
+
+
+def test_a_page_with_a_unicode_line_separator_is_read_from_an_event_stream(
+        tmp_path, monkeypatch):
+    from beeverforge.product.key import product_key
+
+    text = "Before.\u2028After.\u2029And\u0085the rest."
+    page = McpServer.resource(OPS, "Runbook", "markdown", "7", text)
+    with McpServer(resources=[page]) as server:
+        project = _project(tmp_path, server.url)
+        report = _ingest(project, _tree(tmp_path), monkeypatch, tmp_path)
+        record = _mcp_records(product_key(project))[OPS]
+
+    assert record.readable and "After." in record.text and "the rest." in record.text
+    assert not report.failed_sources

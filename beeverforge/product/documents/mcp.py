@@ -57,6 +57,15 @@ class McpSourceError(RuntimeError):
     pass
 
 
+class McpUnreachable(McpSourceError):
+    """The server did not answer, or refused the credential: the next request would fare no
+    better, so a pass stops here."""
+
+
+class McpTooLarge(McpSourceError):
+    """An answer over `MAX_RESPONSE_BYTES`: the resource's own problem, not the server's."""
+
+
 def _loopback(host):
     if host.lower() in _LOOPBACK_NAMES:
         return True
@@ -154,8 +163,8 @@ def _doc_type(mime, name, uri, *, text_content):
 
 def _sse_messages(text):
     out, data = [], []
-    for raw in text.splitlines():
-        line = raw.rstrip("\r")
+    # NOT `splitlines`: it also cuts at U+2028 and its kin, which a JSON string may hold as is
+    for line in re.split(r"\r\n|\r|\n", text):
         if not line:
             if data:
                 out.append("\n".join(data))
@@ -259,16 +268,16 @@ class _Client:
                 for chunk in response.iter_bytes():
                     raw += chunk
                     if len(raw) > MAX_RESPONSE_BYTES:
-                        raise McpSourceError(f"the MCP server sent over {MAX_RESPONSE_BYTES} bytes")
+                        raise McpTooLarge(f"the MCP server sent over {MAX_RESPONSE_BYTES} bytes")
         except McpSourceError:
             raise
         except httpx.TimeoutException:
-            raise McpSourceError(f"the MCP server did not answer in {self.timeout:g}s") from None
+            raise McpUnreachable(f"the MCP server did not answer in {self.timeout:g}s") from None
         except httpx.HTTPError as exc:
-            raise McpSourceError(f"the MCP server could not be reached ({type(exc).__name__})") \
+            raise McpUnreachable(f"the MCP server could not be reached ({type(exc).__name__})") \
                 from None
         if status == 401:
-            raise McpSourceError("the MCP server refused the credential (HTTP 401)")
+            raise McpUnreachable("the MCP server refused the credential (HTTP 401)")
         if status == 403:
             raise McpSourceError("the MCP server refused the request (HTTP 403)")
         if not 200 <= status < 300:
@@ -315,10 +324,12 @@ class _Client:
                 raise McpSourceError(f"the MCP resources/list walked over {MAX_PAGES} pages")
 
     def read_resource(self, item):
+        """`(bytes, why not, type, whether it came as text)`. A request that failed raises: it
+        says nothing about the resource."""
         uri = str(item.get("uri") or "")
         try:
             result = self._request("resources/read", {"uri": uri})
-        except McpSourceError as exc:
+        except McpTooLarge as exc:
             return None, str(exc), str(item.get("mimeType") or ""), False
         if not isinstance(result, dict) or not isinstance(result.get("contents"), list):
             return None, "the MCP server returned no resource contents", \
@@ -381,6 +392,7 @@ def ingest_mcp(project, *, endpoint, scopes, token_env="", reader=None, terms=()
     now = datetime.now(UTC).isoformat(timespec="seconds")
     changed, removed, seen, changed_count = {}, [], set(), 0
     deadline = None if budget_seconds is None else clock() + budget_seconds
+    failed, why_failed, stopped = 0, "", False
 
     def more():
         return deadline is None or clock() <= deadline
@@ -402,7 +414,14 @@ def ingest_mcp(project, *, endpoint, scopes, token_env="", reader=None, terms=()
                 uri = str(item["uri"])
                 path = path_for(uri)
                 seen.add(path)
-                data, why, mime, from_text = client.read_resource(item)
+                try:
+                    data, why, mime, from_text = client.read_resource(item)
+                except McpSourceError as exc:
+                    failed, why_failed = failed + 1, why_failed or str(exc)
+                    if isinstance(exc, McpUnreachable):
+                        stopped, failed = True, failed + len(inside) - number - 1
+                        break
+                    continue
                 if data is None:
                     found = ingest_mod._Read(digest=hashlib.sha256(
                         f"unreadable:{uri}:{why}".encode()).hexdigest(), size=0, mtime_ns=0,
@@ -461,7 +480,12 @@ def ingest_mcp(project, *, endpoint, scopes, token_env="", reader=None, terms=()
                 if changed_count >= 50:
                     flush()
                     changed_count = 0
-            if not report.left:
+            if failed:
+                said = (f"{failed} resource(s) could not be read ({why_failed}) — what was read "
+                        f"of them before is kept")
+                report.failed_sources.append(f"mcp: {said}")
+                log.warning("BEEVERFORGE_MCP_SOURCE_FAILED project=%s %s", key, said)
+            if not report.left and not stopped:
                 for path in known:
                     if path.startswith(MCP_PREFIX) and path not in seen:
                         removed.append(path)
