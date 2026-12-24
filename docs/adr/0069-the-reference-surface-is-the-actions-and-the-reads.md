@@ -1,8 +1,8 @@
 # ADR 0069 — The reference surface is the action catalogue and the typed read models
 
-- **Status:** Proposed (#272). Only a maintainer accepts it; until then ADR-0038 D1 stands as written.
+- **Status:** Accepted (2026-12-24, #272)
 - **Date:** 2026-12-24
-- **Amends:** [ADR-0038](./0038-the-platform-is-complete-channels-are-add-ons.md) D1, once accepted.
+- **Amends:** [ADR-0038](./0038-the-platform-is-complete-channels-are-add-ons.md) D1.
 - **Relates to:** [ADR-0039](./0039-the-action-layer.md) (the action layer),
   [ADR-0059](./0059-the-react-panel-replaces-panel-html.md) (the React panel, in a repository of its
   own, reads the public contract only), #22 (the default front end is a module on the API contract).
