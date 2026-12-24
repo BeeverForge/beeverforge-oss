@@ -238,7 +238,8 @@ class Ready:
 
     `said` is the sentence of a card that does not start (its routing already said it on the card,
     or why it is held); `could_not_run` is why the check itself could not run (with `ok` false it is
-    tried again; with `ok` true the card starts, not checked); `split` says the card was split at the door; `plan` is the verified plan AS
+    tried again; with `ok` true the card starts, not checked); `split` says the card was split at
+    the door; `plan` is the verified plan AS
     THE BUILDER IS HANDED IT (`handed`): at a gate. In shadow it is `""` — the plan is in the
     record, and reaches nothing."""
 

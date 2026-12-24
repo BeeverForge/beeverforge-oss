@@ -576,7 +576,8 @@ def _a_card_is_verified_before_the_lane_unless_the_test_meets_the_door(monkeypat
 
     # WHAT A DOOR REMEMBERS IN THIS PROCESS STARTS EMPTY: two tests' repositories made in the same
     # second have the same head, and a verdict one left would answer the next one's door
-    for memory in (ready._LATEST, ready._TRIED, ready._UNCHECKED, ready._SPENT, ready._TOLD, ready._SAID):
+    for memory in (ready._LATEST, ready._TRIED, ready._UNCHECKED, ready._SPENT, ready._TOLD,
+                   ready._SAID):
         memory.clear()
     # THE SUITE'S PROJECTS MEET THE DOOR AS A GATE unless one says otherwise: what the door and
     # the pre-flight HOLD is what most of these tests are about, and their projects were written
