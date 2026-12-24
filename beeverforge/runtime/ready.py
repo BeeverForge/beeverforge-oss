@@ -558,6 +558,11 @@ def before_the_lane(project, ref: str, *, by: str = "the workflow") -> Ready:
                 else _check_failed(project, ref, v.degraded, by=by))
     if v.verdict == "split" and v.children:
         try:
+            # CLOSED WHILE IT WAS JUDGED: its children would be open cards for the next pickups
+            if gone := closed_before_its_pass(
+                    project, acts._tracker_for(project).get_ticket(str(ref).lstrip("#"))):
+                _forget_tries((name, card))
+                return Ready(ok=False, card=card, said=gone)
             note = acts._do_split(SplitInput(project=name, issue=str(ref).lstrip("#"),
                                              children=v.children, reasons=v.reasons))
         except Exception as exc:  # noqa: BLE001 — nothing is started; see `_split_failed`

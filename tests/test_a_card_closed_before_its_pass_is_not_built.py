@@ -45,6 +45,26 @@ def test_the_card_is_read_again_after_the_gather(world, monkeypatch, meanwhile):
     assert ("is closed" in got.note) is (meanwhile == "closed")
 
 
+@pytest.mark.parametrize("closed", [True, False])
+def test_a_gather_that_raised_still_reads_the_card(world, monkeypatch, closed):  # noqa: F811
+    ref = queued(world)
+
+    def gather(inp):
+        if closed:
+            _closed(world, ref)
+        raise RuntimeError("the clone did not answer")
+
+    monkeypatch.setattr(acts, "_do_gather", gather)
+    asked = ActivityEnvironment().run(
+        acts.gather_context, GatherInput(project="acme", issue=ref, touches=["src"]))
+
+    if closed:
+        assert asyncio.run(asked).verdict == "closed"
+    else:
+        with pytest.raises(RuntimeError, match="did not answer"):
+            asyncio.run(asked)
+
+
 @pytest.mark.parametrize(("gathered", "state", "passes"), [
     ("closed", JobState.SKIPPED, 0), ("proceed", JobState.MERGED, 1)])
 @pytest.mark.owns_its_engine

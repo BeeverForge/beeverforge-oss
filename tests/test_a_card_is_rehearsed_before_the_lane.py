@@ -1191,6 +1191,21 @@ def test_a_split_at_the_door_takes_no_lane(world, monkeypatch):
     assert not out.ok and out.split and [s.issue for s in split] == [ref]
 
 
+def test_a_card_closed_while_it_was_judged_too_large_is_not_split(world, monkeypatch):
+    from beeverforge.runtime.temporal import activities as acts
+
+    split: list = []
+    monkeypatch.setattr(acts, "_do_split", lambda inp: split.append(inp) or "split into two")
+    ref = queued(world)
+    monkeypatch.setattr(acts, "_do_preflight", lambda inp: _tracker(world).close_ticket(
+        f"#{ref}", "Not wanted any more.", delivered=False) or acts.PreflightVerdict(
+            verdict="split", children=[{"title": "a"}, {"title": "b"}]))
+
+    out = door(world, ref)
+
+    assert not out.ok and not out.split and "is closed" in out.said and split == []
+
+
 def test_a_card_an_admin_started_as_it_is_is_not_refused_again_by_the_next_door(world):
     """FORCED IS FORCED: the admin was answered "started as it is", and the start then runs in
     another process that asks the door again. That door refused the same text again when a

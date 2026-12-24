@@ -4781,10 +4781,14 @@ async def gather_context(inp: GatherInput) -> GatherVerdict:
 def _gathered_for_an_open_card(inp: GatherInput) -> GatherVerdict:
     """`_do_gather`, and the card read once more after it: a gather can take many minutes, and a
     card closed in them has no pass to run (#1574). A card that cannot be read goes on, as every
-    failure of the gather does."""
+    failure of the gather does; a gather that raised is asked the same before it is raised."""
     from beeverforge.runtime import ready
 
-    got = _do_gather(inp)
+    failed: Exception | None = None
+    try:
+        got = _do_gather(inp)
+    except Exception as exc:  # noqa: BLE001 — raised again below, unless the card was closed
+        failed, got = exc, GatherVerdict()
     if got.verdict != "proceed":
         return got
     try:
@@ -4793,8 +4797,12 @@ def _gathered_for_an_open_card(inp: GatherInput) -> GatherVerdict:
     except Exception as exc:  # noqa: BLE001 — the gather informs; it never blocks a job
         activity.logger.warning("BEEVERFORGE_CARD_UNREAD_AFTER_THE_GATHER %s#%s (%s): the job goes "
                                 "on", inp.project, inp.issue, str(exc)[:160])
-        return got
-    return got.model_copy(update={"verdict": "closed", "note": closed}) if closed else got
+        closed = ""
+    if closed:
+        return got.model_copy(update={"verdict": "closed", "note": closed})
+    if failed is not None:
+        raise failed
+    return got
 
 
 def _answer_into_bundle(project, *, repo: str, paths: list[str], question: str, answer: str,
