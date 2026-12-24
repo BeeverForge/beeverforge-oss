@@ -124,28 +124,28 @@ def test_a_box_that_cannot_run_the_gate_stores_no_red_set():
 #: What the .NET runner printed for one failed test of 46. The line about the variable is its own,
 #: said of every run with an older test SDK, and has nothing to do with the failure.
 _DOTNET_RED = (
-    "Test run for /work/tests/bin/Release/net8.0/Shop.Tests.dll (.NETCoreApp,Version=v8.0)\n"
+    "Test run for /work/tests/bin/Release/net8.0/Ledger.Tests.dll (.NETCoreApp,Version=v8.0)\n"
     "VSTEST_ARTIFACTS_DIRECTORY environment variable was not found, falling back to a "
     "user-private temporary directory. This is most likely caused by an outdated "
     "Microsoft.NET.Test.Sdk package reference in the test project.\n"
-    "  Failed Shop.Tests.QueueTests.A_message_goes_round [1 s]\n"
+    "  Failed Ledger.Tests.QueueTests.A_message_goes_round [1 s]\n"
     "  Error Message:\n"
     "   Azure.RequestFailedException : Name or service not known (queues.example.invalid:443)\n"
     "\n"
     "Failed!  - Failed:     1, Passed:    45, Skipped:     0, Total:    46, Duration: 782 ms"
-    " - Shop.Tests.dll (net8.0)\n")
+    " - Ledger.Tests.dll (net8.0)\n")
 
 
 def test_a_suite_that_ran_and_prints_the_words_not_found_is_a_red_suite_kept_by_name():
     """#1581: the words were read anywhere in the output, so this run was "not in the box"."""
-    cmd = "dotnet test Shop.sln"
+    cmd = "dotnet test Ledger.sln"
 
     proof = prove("demo", "img", _probes(
         run=lambda c: (1, _DOTNET_RED) if c == cmd else (0, ""),
         validate_commands=lambda: {"test": cmd}))
 
     assert proof.red_gates == {base_red.gate_key("test", cmd): [
-        "Shop.Tests.QueueTests.A_message_goes_round"]}
+        "Ledger.Tests.QueueTests.A_message_goes_round"]}
     said = "\n".join(f.message for f in proof.findings)
     assert "is not in the box" not in said and "could not run" not in said
 
