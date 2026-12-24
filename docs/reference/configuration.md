@@ -638,6 +638,49 @@ ask for a variable that is already set.
 
 ---
 
+## What a person says rests sealed
+
+What a person writes to the product role, and what it answers, is sealed where it rests
+([ADR-0070](../adr/0070-what-a-person-says-rests-sealed.md)). Sealed today: each line of the record
+of a conversation (with the names of the files, documents and acts a line carries), its running
+summary, and the files people send with their names. Who said a line, when and in which conversation
+stay readable. The engine, the search index and the harness's session files are not sealed yet.
+
+Each conversation has a key of its own, kept wrapped by the installation's key in the keys folder.
+**Deleting a conversation deletes its key**, so no copy of what it sealed opens again.
+
+**The installation's key** is looked for in this order:
+
+1. the Azure Key Vault secret whose whole address `BEEVERFORGE_SEAL_VAULT_URL` names
+   (`https://<vault>.vault.azure.net/secrets/<name>`), read once per process with a token of the
+   machine's own identity, which needs to be allowed to read that secret;
+2. else `BEEVERFORGE_SEAL_KEY`, in [the credential store](#the-credential-store) or the
+   environment: a long random value (`openssl rand -hex 32`);
+3. else a key the factory makes at its first start, in `installation.key` in the keys folder. It
+   rests on the same disk as what it seals, and the start-up log and `beeverforge doctor` say so.
+
+A source that is configured and does not answer is never replaced by the next one: sealing and
+opening then fail, by name. A key that is not the one the conversation keys are wrapped under is
+refused the same way, so a secret cannot be rotated by changing its value. The one change that works
+is from the factory's own key to a vault or a secret: name it for **both** the worker and the panel,
+and at their next start the conversation keys are wrapped again and `installation.key` is removed.
+
+**What is not protected:**
+
+- Whoever holds the running machine **and** the installation's key reads everything. Only keeping
+  the two with different people prevents that.
+- The text still goes to the model's provider when the role answers.
+- Losing the installation's key loses every conversation. Keep a copy of it somewhere else.
+- A backup that holds both the sealed text and the keys folder still opens a deleted conversation,
+  until that backup is gone. Back up the keys folder apart from the rest, with a short life.
+
+| Variable | What it does |
+|---|---|
+| `BEEVERFORGE_SEAL` | unset → **on**. `off` writes conversations readable, as before; what is already sealed is still read. A version older than sealing cannot read a sealed line |
+| `BEEVERFORGE_SEAL_VAULT_URL` | the whole address of the vault secret that holds the installation's key |
+| `BEEVERFORGE_SEAL_KEY` | the installation's key, asked of the credential store under this name. Withheld from a worktree workload |
+| `BEEVERFORGE_KEYS_DIR` | another folder for the keys. Unset → `keys/` beside the registry. The worker and the panel must reach the same one |
+
 ## The environment
 
 Secrets and deployment coordinates. The ones you will actually set:
