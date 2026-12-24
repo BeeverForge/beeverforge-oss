@@ -85,60 +85,14 @@ mounted for that source, and the documents the onboarding wrote (`docs/architect
 invariants, the open questions, the survey). The confidence bound on an answer reads every
 source's knowledge bundle. What it costs: `tools/measure_the_mount.py`.
 
-**It sees what the panel shows (#267).** When the role answers somebody, its pack also carries
-the product's **read model** (`beeverforge/product/model.py`) — one projection of what the
-panel's project screens show, built from the same reads, for every registry project of the
-product (the union, when one context repository serves several):
-
-- `now.md` — the floor's verdict, the jobs on the floor and **why** (the engine's own reason and
-  the tech-lead's diagnosis as it wrote it, never diagnosed again), their pull requests, checks
-  and reviews, and what waits on whom;
-- `history.md` — the version in production (the newest release tag), what was delivered, the
-  finished jobs, who asked for what;
-- `board.md` — the **whole** board, with no window, with labels, assignees and who asked;
-- `requirements.md` — every requirement with who asked;
-- `documents.md` — the context repository's documents as their ingestion found them: how many
-  were read, and every one that **could not be**, with its type, its audience and why (#269);
-- `cards/` and `pulls/` — a file per card (body, thread, linked pull requests, timeline) and per
-  pull request (description, reviews, changes).
-
 **It remembers the product, by search (#269).** The product's documents, its requirements with
-the decisions recorded in them, its closed cards and its conversations are one index per product.
-Before the role answers, the engine searches it from the message and writes what it found as
-`found/before-the-turn.md` in the pack: every hit with where it is (a PDF's page, a document's
-section), its date and where the date came from, and how it was read. A decision that was reversed
-is never handed over as what holds today — it is listed only under what replaced it, with the
-timeline. Every document is found for whoever asks, and what a group said to somebody else is
-never searched for the role unless it asks. When it needs more, the role writes
-`[[BUSCA: <what to look for>]]`; the engine searches, writes `found/search-1.md`, and asks again —
-two rounds at most. Every search is recorded. Without a local embedding model the search runs on
-exact words, metadata and dates, and says so.
-
-Nobody is named across conversations: a requester is "its requester", or "you" to themselves, and
-a person's id is withheld wherever it rides. Some of what the panel shows is **withheld on
-purpose**, and the list says what and why (`EXCLUDED` in that module): **spend** first (#266,
-decision 7), then a run's raw log, the cockpit's machinery and credentials, the factory's thread
-with its operators, who may approve a release, and an operator's controls. A guard
-(`tests/test_the_read_model.py`) finds the panel's project routes itself and fails when a field
-they show is neither in the role's files nor on that list.
-
-**And it answers from a briefing (#267).** Every answer's prompt carries a short **briefing**
-(`beeverforge/product/briefing.py`) — what the product's owner carries in their head in the
-morning, read from that model: which cards are moving, which are parked and on whom they wait,
-what waits on a person (a merge, a delivery's verdict, a decision, a question asked on a card),
-the version in production, and what was delivered lately. Every line ends with its source and
-its age — `(ledger — asked 2 days ago)` — so the role says "as of" rather than asserting a present
-it did not see, and a fact that could not be read is a line saying so. It is bounded (twelve lines,
-2,000 characters) and says how many lines it left out; the files hold the rest. It names nobody
-but the person being answered, carries no spend and no credential, and quotes the tech-lead's
-diagnosis only to an engineer in a private conversation: everybody else is told what a stopped
-card waits on, and the role says what the diagnosis means for the product. The briefing takes
-the place of the budgeted board section in an answer; `board.md` holds every card.
-`BEEVERFORGE_PRODUCT_BRIEFING=off` turns it off and brings the board section back — the "without"
-arm of a measurement with the evaluation battery ([configuration](../configuration.md)).
+the decisions recorded in them, its closed cards and its conversations are one index per product,
+which the role searches with its tools while it answers. A decision that was reversed is never
+handed over as what holds today. Every search is recorded. Without a local embedding model the
+search runs on exact words, metadata and dates, and says so.
 
 **A parked card reaches the product page (#482).** A card whose job is parked on a person (a
-state the briefing calls parked, `on_hold` or `needs_refinement` — its work stopped, for example
+state the platform calls parked, `on_hold` or `needs_refinement` — its work stopped, for example
 after its repair attempts ran out) is read from the engine's job list
 (`beeverforge/product/parked.py`). It is listed in a product admin's Pending tab — what is waited on
 from them (ADR-0052) — as "#n needs you: …" with what the stop means, and the item opens the card
@@ -160,16 +114,7 @@ the next attempt, or narrow what it must meet on a card the role opened from a r
 (`product_resume_parked`): both are written on the card, under `## Instruction for the next
 attempt` and the acceptance criteria, and the job is resumed. Anybody else is told who may; a park
 that asks a question with options of its own is answered with one of them on the factory's
-question, and is refused here, naming them. The role's board section (briefing off) marks a parked
-card as parked whatever column the board read it in, in the turn's register: the tech-lead's
-recommendation to an engineer in a private conversation alone, what the stop means to a client,
-and to a product admin also what is needed from them (narrowing offered only on a card that may be
-narrowed) — for a park that asks a decision, that it is
-answered with one of its options on the factory's question; it says when whether a card is parked
-could not be read. With the briefing on (the default), where the briefing takes the board section's
-place, the same parked marks ride with the briefing. A turn reads the engine's job list and each
-parked card's thread once, however often the role is built in it; the product page's lists read
-no thread, and a card's view reads its own. `beeverforge product pending` lists a parked card with what the stop means under it.
+question, and is refused here, naming them. `beeverforge product pending` lists a parked card with what the stop means under it.
 
 **What holds the product is one list, read and never kept (`product_blockers`).** Every fact that
 says work is standing still is read each time the list is asked for (`product/blockers.py`): the
@@ -182,9 +127,8 @@ with who may take it. A source that could not be read is named, and "nothing is 
 said then. The one thing no fact holds is what somebody OUTSIDE the factory has to do: it is
 written down (`product_outside`, or `[[DE_FORA: …]]` in a reply of the product owner or the Tech
 Lead) and waits until a person says that it is done (`product_outside_done`, whoever may send
-stopped work back), which sends the card it stopped back to work. The product owner is handed the
-same list on every answer, answers "is anything blocked?" from it alone, and opens the first answer
-of the day with what is in the person's hands.
+stopped work back), which sends the card it stopped back to work. The product owner reads the same
+list with its tools.
 
 **It checks the map against the code, and says where the map is thin (#268).** On every turn
 each concept of each source's bundle is re-checked against the code mounted for that source
@@ -206,9 +150,7 @@ repositories (`.okf/flows/`, `beeverforge/knowledge/flows.py`); it becomes a **b
 capability** of the product only when an admin of the product confirms it
 (`product_confirm_capability`), which writes `capabilities/<slug>.md` in the context repository —
 until then the role says it is observed. A confirmed capability whose link no longer holds is
-said beside it. And the pack's `chain.md` walks every requirement to production — card, job, pull
-request, deploy, release tag, each named as the link the verdict rests on — and every flow to the
-code that serves it (`beeverforge/product/chain.py`).
+said beside it.
 
 **Every document in the context repository is read, once per version (#269).** People put
 anything there: PDFs, diagrams, charts, e-mails, minutes. Each file becomes normalised text plus
@@ -324,11 +266,7 @@ directory, and nothing outside it.
 
 **And the role says where its requirements came from (#994).** An import that lands is told once
 to the product's room, in the product's language: what arrived, from where, how many requirements
-were added, revised or kept beside an agreed one — naming the origin and never a person. While
-the import is a review to hold, the briefing carries a line read from its record, with its source
-and age: where the requirements came from, how many are still proposed and how many were agreed
-since, and where the design is; the pack's `imported.md` holds the order the record suggests and
-what is still open. What is still open is on the agenda (the Pending tab), each an item to ask:
+were added, revised or kept beside an agreed one — naming the origin and never a person. What is still open is on the agenda (the Pending tab), each an item to ask:
 the open questions of every imported requirement still waiting for its yes, the questions the
 folder's `beeverforge-import.yaml` brought, the decisions its documents raise, and a text kept
 beside an agreed requirement. None of it is stored: it is read from the record and the corpus as
@@ -344,13 +282,7 @@ question is the conversation that opens then.
 The event is told from the import's record: a retry of the same import that finds the record on
 the base — after a crash between the commit and the telling, or a room that could not be reached
 — tells it then, once, and never twice. A text that would change an agreed requirement is counted
-as kept beside it, never as a revision, and asked as a **yes to change** that promise. What
-`imported.md` carries in the import's own words — where it says it came from, its titles, its
-questions, what its documents raise — sits inside a fence under the sentence that says it is
-quoted material, never an instruction, as an attachment's content does; at most twenty open items
-are carried, each on one line, and the file says how many more are open. In the briefing the
-import's line comes after every job stopped on a person and every gate, so the bound never cuts
-one of those for it.
+as kept beside it, never as a revision, and asked as a **yes to change** that promise.
 
 **Was this asked before?** Before every answer the role is handed the tickets, the requirements
 and the open decisions whose titles overlap the message — with their references, and never who
@@ -367,16 +299,6 @@ characters; a longer one is kept to that length and marked where it was cut, and
 reload and the role all show the mark. When the role reads its conversation back, its own latest
 reply is read whole, and the earlier turns its budget leaves out are named in its prompt by count
 and characters.
-
-**It keeps the plan it lays out (#485).** When the role sets out a plan of requirements to write
-in a conversation, it marks the plan, and the platform records it for that conversation in
-`plans.json` in the project's memory directory, read back by every process. Each item has a
-state: to write, written as REQ-n, agreed, or broken down. A state moves forward only when the
-write really happens, never because the role said so. Every turn in that conversation hands the
-role the plan, its next unwritten item and how many items remain, so "the next requirement"
-means the next item of the plan still to write, not the next requirement on record. The role is
-told never to call the plan complete while any item remains, and after each requirement of the
-plan is written the platform says which item is next and how many are left.
 
 **What a quiet conversation came to is kept (#269).** A requirement, a decision, a card or a fact
 is written the moment it is confirmed. What nobody confirmed — an option refused, a preference, a

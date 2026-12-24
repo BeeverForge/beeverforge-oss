@@ -9,27 +9,16 @@ first 60,000 characters and kept to the fiftieth.
 
 from __future__ import annotations
 
-import json
 from types import SimpleNamespace
 
 import pytest
 
 from beeverforge.contracts.document import Decision
-from beeverforge.observability import limits
-from beeverforge.product import attachments, confirm, from_chat, voice
+from beeverforge.product import attachments, from_chat
 from beeverforge.product.documents import given as reader
 from beeverforge.product.documents import ingest as pass_
 from beeverforge.product.documents.reading import READ_CHARS, ModelReader, Reading
-from beeverforge.product.from_chat import FiledDocument
 from tests import documents_bed as bed
-from tests.test_card_maintenance import _project
-from tests.test_the_tech_lead_writes_a_requirements_cards import (
-    REQUIREMENT,
-    _front,
-    _Harness,
-    _issues,
-    _module,
-)
 
 
 @pytest.fixture(autouse=True)
@@ -44,67 +33,11 @@ def _text(length: int, fact: str) -> str:
     return (line * (length // len(line) + 1))[:length - len(fact) - 1] + "\n" + fact
 
 
-_PROJECT = _project().name
 FACTS = {"rendas.md": "A renda mínima é de 1.317 por mês.",
          "prazos.md": "O prazo de resposta é de 11 dias úteis.",
          "limites.md": "O limite por cliente é de 48.200.",
          "contrato.md": "A cláusula 92 proíbe a cobrança antecipada."}
-SIZES = {"rendas.md": 12_000, "prazos.md": 12_000, "limites.md": 12_000, "contrato.md": 40_000}
-
-
-def _documents() -> list[FiledDocument]:
-    return [FiledDocument(name=name, path=f"from-chat/{name}", text=_text(SIZES[name], fact))
-            for name, fact in FACTS.items()]
-
-
-class _Reads(_Harness):
-    """A model that answers a part with the lines of it that hold a figure, and the rest with
-    `answer`."""
-
-    failing: tuple[int, ...] = ()
-
-    def ask(self, *, sandbox, workspace, prompt, phase="ask"):
-        if phase != "product_documents":
-            return super().ask(sandbox=sandbox, workspace=workspace, prompt=prompt, phase=phase)
-        self.parts = [*getattr(self, "parts", []), prompt]
-        part = prompt.rpartition("## Part ")[2]
-        if int(part.split()[0]) in self.failing:
-            return SimpleNamespace(ok=False, summary="down", raw_output="", pause_reason=None)
-        found = [line for line in part.splitlines()[2:] if any(c.isdigit() for c in line)]
-        return SimpleNamespace(ok=True, raw_output="", summary=json.dumps({"passages": found}))
-
-
-def _broken_down(tmp_path, monkeypatch, documents, **kw):
-    techlead = _Reads("tl", _issues(_front("Aplicar a regra R1")))
-    for name, value in kw.items():
-        setattr(techlead, name, value)
-    mod, tracker = _module(tmp_path, monkeypatch, product=_Harness("po"), techlead=techlead)
-    results = mod.file_issues(REQUIREMENT, actor="<@U1>", tracker=tracker, board=None,
-                              documents=documents)
-    return results, techlead
-
-
 # ── the breakdown and the draft ─────────────────────────────────────────────────────────────────
-
-def test_the_breakdown_is_handed_every_document_whole(tmp_path, monkeypatch):
-    results, techlead = _broken_down(tmp_path, monkeypatch, _documents())
-
-    for name, fact in FACTS.items():
-        assert fact in techlead.prompts[0], name
-    assert "text could not be read" not in techlead.prompts[0]
-    assert results[0].ok and results[0].left_out == ""
-    assert not hasattr(techlead, "parts"), "documents that fit together were read one by one"
-    assert limits.counted(_PROJECT) == {}
-
-
-def test_documents_that_fill_the_room_of_one_call_are_still_handed_whole():
-    one = [FiledDocument(name="a.md", path="", text="x" * reader.CALL_CHARS)]
-    half = [FiledDocument(name=f"{n}.md", path="", text=str(n) * 120_000) for n in range(2)]
-
-    for handed in (one, half):
-        found = reader.given(handed, ask=lambda p: 1 / 0, about="cards")
-        assert all(d.text in found.section for d in handed) and not found.left_out
-
 
 def test_a_file_filed_at_the_first_yes_is_handed_whole(tmp_path, monkeypatch):
     long = _text(40_000, FACTS["contrato.md"])
@@ -114,97 +47,6 @@ def test_a_file_filed_at_the_first_yes_is_handed_whole(tmp_path, monkeypatch):
     monkeypatch.setattr(attachments, "read", lambda *a: SimpleNamespace(readable=True, text=long))
     assert from_chat.text_of(None, SimpleNamespace(name="c.pdf", type="pdf", id="x"), b"%") == (
         long, "")
-
-
-def test_documents_one_call_cannot_hold_are_read_in_parts_to_their_end(tmp_path, monkeypatch):
-    monkeypatch.setenv("BEEVERFORGE_PRODUCT_DOCUMENTS_MAX", "20000")
-    results, techlead = _broken_down(tmp_path, monkeypatch, _documents())
-
-    prompt = techlead.prompts[0]
-    for name, fact in FACTS.items():
-        assert fact in prompt, name
-    # the shortest is whole, the other two of its length take one part each and the long one takes
-    # the fewest that hold it
-    assert len(techlead.parts) == 1 + 1 + 3
-    assert "read in 3 parts" in prompt and "read in 1 part:" in prompt
-    assert "Uma linha do documento" in prompt, "the one that fits is whole"
-    assert results[0].left_out == "" and limits.counted(_PROJECT) == {}
-    asked = techlead.parts[-1]
-    assert REQUIREMENT.title in asked and REQUIREMENT.body in asked, "what the cards are about"
-
-
-def test_the_parts_of_a_document_leave_the_turn_time_for_the_work_itself(tmp_path, monkeypatch):
-    from beeverforge.product import stop
-
-    monkeypatch.setenv("BEEVERFORGE_PRODUCT_DOCUMENTS_MAX", "20000")
-    for left, parts in ((6 * 60, 0), (60 * 60, 3)):
-        turn = stop.TurnStop()
-        turn.ends_within(left)
-        with stop.holding(turn):
-            results, techlead = _broken_down(tmp_path, monkeypatch, _documents()[3:],
-                                             parts=[])
-        assert len(techlead.parts) == parts
-        assert ("40.000 de 40.000" in results[0].left_out) is (parts == 0)
-
-
-def test_a_passage_the_document_does_not_hold_is_not_handed_on():
-    asked = []
-
-    def ask(prompt):
-        asked.append(prompt)
-        return {"passages": ["a regra R1 usa a renda", "a regra R9 foi inventada"]}
-
-    doc = FiledDocument(name="regras.md", path="", text="x " * 10 + "a regra R1\nusa a renda")
-    found = reader.given([doc, FiledDocument(name="b.md", path="", text="y" * 239_990)], ask=ask,
-                         about="cards")
-
-    assert "a regra R9" not in found.section and "a regra R1\nusa a renda" in found.section
-    assert len(asked) == 2, "what was not there is asked for once more, and no third time"
-
-
-def test_what_no_call_could_read_is_named_to_the_writer_and_to_the_person(tmp_path, monkeypatch):
-    monkeypatch.setenv("BEEVERFORGE_PRODUCT_DOCUMENTS_MAX", "20000")
-    results, techlead = _broken_down(tmp_path, monkeypatch, _documents(), failing=(3,))
-
-    assert FACTS["contrato.md"] not in techlead.prompts[0]
-    [missing] = [p for p in reader.parts(_documents()[3].text, 20_000)][2:]
-    figure = f"{len(missing):,}".replace(",", ".")
-    assert f"{len(missing)} of 40000 characters were left out" in techlead.prompts[0]
-    assert results[0].left_out == voice.documents_left_out(
-        [reader.LeftOut(name="contrato.md", of=40_000, left_out=len(missing))], language="pt-BR")
-    assert f"De “contrato.md” ficaram de fora {figure} de 40.000 caracteres" in results[0].left_out
-    assert limits.counted(_PROJECT)["product.documents"] == 1
-
-
-def test_a_document_past_the_parts_one_piece_of_work_reads_says_by_how_much(monkeypatch):
-    monkeypatch.setenv("BEEVERFORGE_PRODUCT_DOCUMENTS_MAX", "1000")
-    calls = []
-    doc = FiledDocument(name="livro.md", path="", text="z" * 10_000)
-    found = reader.given([doc], ask=lambda p: calls.append(p) or {"passages": []}, about="cards")
-
-    assert len(calls) == reader.PARTS_AT_MOST
-    assert found.left_out == [reader.LeftOut(name="livro.md", of=10_000, left_out=2_000)]
-    assert "nothing in what was read of it is about this work" in found.section
-
-
-def test_the_passages_past_the_room_are_counted_as_left_out(monkeypatch):
-    monkeypatch.setenv("BEEVERFORGE_PRODUCT_DOCUMENTS_MAX", "1000")
-    text = "\n".join(["a" * 600, "b" * 600])
-    found = reader.given([FiledDocument(name="t.md", path="", text=text)], about="cards",
-                         ask=lambda p: {"passages": p.rpartition("»\n\n")[2].split()})
-
-    assert "a" * 600 in found.section and "b" * 600 not in found.section
-    assert found.left_out == [reader.LeftOut(name="t.md", of=1201, left_out=600)]
-
-
-def test_a_document_that_really_cannot_be_read_says_why_and_the_person_is_told(tmp_path,
-                                                                               monkeypatch):
-    doc = FiledDocument(name="scan.pdf", path="from-chat/scan.pdf",
-                        unread="its pages are images and no reader here opens them")
-    results, techlead = _broken_down(tmp_path, monkeypatch, [doc])
-
-    assert "its text could not be read: its pages are images" in techlead.prompts[0]
-    assert "Não consegui ler o texto de “scan.pdf”" in results[0].left_out
 
 
 def test_no_character_is_lost_between_two_parts():
@@ -217,58 +59,6 @@ def test_no_character_is_lost_between_two_parts():
 
 
 # ── a breakdown asked for later ─────────────────────────────────────────────────────────────────
-
-def test_a_breakdown_asked_for_after_the_first_yes_reads_the_documents_the_requirement_names(
-        tmp_path, monkeypatch):
-    folder = tmp_path / "from-chat"
-    folder.mkdir()
-    (folder / "2026-12-09-contrato.md").write_text(_text(40_000, FACTS["contrato.md"]))
-    (folder / "2026-12-09-outro.md").write_text("nada a ver")
-    named = REQUIREMENT.model_copy(update={"body": "Como está em contrato.md."}) if hasattr(
-        REQUIREMENT, "model_copy") else REQUIREMENT
-    techlead = _Reads("tl", _issues(_front("Aplicar a regra R1")))
-    mod, tracker = _module(tmp_path, monkeypatch, product=_Harness("po"), techlead=techlead)
-
-    mod.file_issues(named, actor="<@U1>", tracker=tracker, board=None)
-
-    assert FACTS["contrato.md"] in techlead.prompts[0]
-    assert "from-chat/2026-12-09-contrato.md" in techlead.prompts[0]
-    assert "nada a ver" not in techlead.prompts[0]
-
-
-def test_documents_that_cannot_be_looked_for_cost_the_breakdown_nothing(tmp_path, monkeypatch):
-    monkeypatch.setattr(from_chat, "kept_for", lambda *a: 1 / 0)
-    results, _techlead = _broken_down(tmp_path, monkeypatch, None)
-
-    assert [r.ok for r in results] == [True]
-
-
-def test_every_door_that_tells_a_breakdown_says_what_was_left_out(tmp_path, monkeypatch):
-    from beeverforge.runtime.temporal.activities import _breakdown_row
-
-    results, _techlead = _broken_down(tmp_path, monkeypatch, [FiledDocument("s.pdf", "", unread="x")])
-    project = SimpleNamespace(name="books", language="pt-BR")
-    module = SimpleNamespace(_board_words=lambda: {})
-    told = confirm.breakdown_told(project, 6, results, asked_for=True, module=module)
-    panel = confirm.breakdown_outcome([_breakdown_row(r) for r in results], number=6,
-                                      project=project)
-
-    for said in (told, panel):
-        assert said.count("Não consegui ler o texto de “s.pdf”") == 1
-    assert "ficaram" not in confirm._with_the_documents("x", [])
-
-
-def test_the_first_yes_is_told_what_its_breakdown_left_out():
-    from beeverforge.product.authoring import WriteResult
-
-    module = SimpleNamespace(open_cards_for=lambda number, **_kw: [
-        WriteResult(ok=True, ref="#31", left_out="De “c.md” ficaram de fora 9 de 10 caracteres.")],
-        _board_words=lambda: {})
-    said, cards = confirm._the_official_cards(module, 6, "U1", _project(), "pt-BR", "Escrito.")
-
-    assert cards == ["#31"] and said.startswith("Escrito.")
-    assert said.endswith("De “c.md” ficaram de fora 9 de 10 caracteres.")
-
 
 def test_a_file_longer_than_what_is_kept_of_one_says_by_how_much(tmp_path, monkeypatch):
     monkeypatch.setattr(attachments, "_root", lambda key: tmp_path / "sent")

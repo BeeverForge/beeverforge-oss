@@ -18,8 +18,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests import the_po_turn_bed as bed
-
 
 class _Harness:
     name = "recorded"
@@ -55,29 +53,6 @@ def test_the_facts_pack_has_one_name_whatever_the_pass(tmp_path):
 
 
 # ── 3. the rulebook is an identity plus acts at hand ───────────────────────────────────────────
-
-
-def test_the_role_hands_the_pack_every_lookup_file_it_names(tmp_path):
-    from beeverforge.product import acts
-
-    files = bed.role(tmp_path).lookup_files()
-
-    assert "| REQ-0001 |" in files["index.md"] and "REQ-0160" in files["index.md"]
-    assert "term 7" in files["glossary.md"]
-    assert "capability 3:" in files["capabilities.md"]
-    assert {f"acts/{name}.md" for name in acts.NAMES} <= set(files)
-    assert files == bed.role(tmp_path).lookup_files(), "the lookup files are not deterministic"
-
-
-def test_an_act_file_keeps_the_rule_the_paragraph_had():
-    from beeverforge.product import acts
-    from beeverforge.product.role import STAGED_AFTER_YOUR_REPLY
-
-    assert "NOT for a question about it" in acts.procedure("agree")
-    assert "never a paraphrase" in acts.procedure("record")
-    assert "SPENDS MONEY" in acts.procedure("queue")
-    assert STAGED_AFTER_YOUR_REPLY in acts.procedure("ticket")
-    assert "NEEDS NO WRITTEN REQUIREMENT" in acts.procedure("defect")
 
 
 # ── 4. no model call a turn does not need ──────────────────────────────────────────────────────

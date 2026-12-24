@@ -209,10 +209,6 @@ def _the_work_is_prepared(project, entry, number: int, *, user: str,
             _row("breakdown", "", say("prepared.waits", lang, n=number), written=False)]
     how = breaking.RUNNING if (outbox.get(project, row["id"]) or {}).get("running") else (
         breaking.STARTED)
-    from beeverforge.product import confirm
-    from beeverforge.product.plans import BROKEN_DOWN
-
-    confirm._requirement_moved(project, number, BROKEN_DOWN)
     said = (say("prepared.running", lang, n=number) if how == breaking.RUNNING else
             say("prepared.build" if queue else "prepared", lang))
     # ONE LINE, AND ONLY WHEN THE WORK WAS HANDED OVER: said as not to be built, nothing is told
@@ -398,15 +394,13 @@ def _half_done(project, doing: str, exc: Exception) -> None:
 
 
 def _agreed_bookkeeping(project, module, number: int, title: str, user: str) -> None:
-    """What the classic agreement closes behind it: the decisions it answers, the plan it moves.
+    """What the classic agreement closes behind it: the decisions it answers.
     NEVER RAISES: the agreement stands, and both are read again by their own clocks."""
     from beeverforge.product import confirm
-    from beeverforge.product.plans import AGREED
 
     try:
         confirm._answer_written(project, module, user=user, channel="", where=lambda: (
             f"the accepted requirement {_req(number)}", title))
-        confirm._requirement_moved(project, number, AGREED)
     except Exception as exc:  # noqa: BLE001
         _half_done(project, f"what follows the agreement of {_req(number)}", exc)
 

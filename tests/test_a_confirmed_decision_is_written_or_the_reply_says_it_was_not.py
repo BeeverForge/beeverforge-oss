@@ -20,7 +20,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from beeverforge.product import confirm as confirm_module
-from beeverforge.product import facts, staging
+from beeverforge.product import staging
 from beeverforge.product.authoring import WriteResult
 
 ADMIN, KEY = "UADM", "C1"
@@ -140,38 +140,6 @@ def test_the_real_module_reads_back_what_a_card_waits_for(monkeypatch):
 
 
 # ── 4. what was written can be asked about later ───────────────────────────────────────────────
-
-def _row(ts: str, card: str, act: str, written: bool, *, said: str = "", by: str = "",
-         unchanged: bool = False) -> dict:
-    return {"ts": ts, "role": "agent", "extra": {"performed": [
-        {"act": act, "card": card, "written": written, "unchanged": unchanged,
-         "said": said or f"{card} now waits for #22.", "by": by}]}}
-
-
-def test_every_card_every_yes_covered_is_in_the_roles_files_whole():
-    rows = [_row(f"2026-03-04T10:{n:02d}:00+00:00", f"#{100 + n}", "waits", n != 7,
-                 said="#107 is closed" if n == 7 else "", by=ADMIN) for n in range(12)]
-
-    files, gaps = facts.gather("acme", None, read=lambda name: [], written=lambda: rows,
-                               speaker=ADMIN)
-
-    text = files["decisions.md"]
-    assert all(f"#{100 + n}" in text for n in range(12)), text
-    line = next(x for x in text.splitlines() if "#107" in x)
-    assert "NOT written" in line and "#107 is closed" in line, line
-    line = next(x for x in text.splitlines() if "#105" in x)
-    assert "2026-03-04T10:05" in line and "#22" in line and "[you]" in line, line
-
-
-def test_a_record_of_the_yeses_that_cannot_be_read_is_a_gap_and_never_no_yes():
-    def _fails():
-        raise RuntimeError("the store did not answer")
-
-    files, gaps = facts.gather("acme", None, read=lambda name: [], written=_fails)
-
-    assert any("what a yes wrote" in g and "not known" in g for g in gaps), gaps
-    assert "No yes" not in files["decisions.md"]
-
 
 def test_the_row_of_a_yes_keeps_who_said_it():
     from beeverforge.memory.transcript import performed_rows

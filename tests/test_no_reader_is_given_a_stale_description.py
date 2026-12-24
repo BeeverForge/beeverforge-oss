@@ -425,8 +425,6 @@ NOT_READERS = {
                                       "which `sight.look` pruned",
     "beeverforge/product/capabilities.py": "reads `sight.bundles`, the turn's view `sight.look` "
                                            "pruned",
-    "beeverforge/product/chain.py": "reads `sight.bundles` and `sight.flows`, the turn's view "
-                                    "`sight.look` pruned",
     "beeverforge/product/module.py": "a person's confirmation writes a flow as a capability; the "
                                      "turn's sight is `sight.look`'s",
 }

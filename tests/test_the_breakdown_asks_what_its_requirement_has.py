@@ -76,50 +76,40 @@ def _front(title: str, *, carried_by: str | None = None) -> IssueDraft:
 
 @pytest.fixture
 def breakdown(tmp_path, monkeypatch):
-    """`file_issues` over the test's fronts and board; what the decomposition was handed, and
-    whether the vet ran under the semaphore, are recorded."""
-    from beeverforge.product import module as module_
+    """The cards of REQ-0066 written over the test's board: through the pen the session's tool
+    files them with (`run`), or one of them said to be carried by a card (`run.covered`)."""
+    from beeverforge.roles import product_tools
     from tests.test_the_product_owner_opens_a_card_as_described import _module
 
-    seen = SimpleNamespace(carrying=None, vet_under_lock=[])
+    requirement = SimpleNamespace(number=66, title="Versões entregues", body="b", asked_by="",
+                                  path="0066.md", is_live=True, is_promise=True,
+                                  came_from_the_code=False)
 
-    def run(fronts, *, before=(), meanwhile_after=None, meanwhile=(), unreadable_at=(),
-            handed=True):
+    def bed(before):
         tracker = _Tracker()
         mod = _module(tmp_path, tracker)
-        board = _Board(tracker, before, unreadable_at=unreadable_at)
-        requirement = SimpleNamespace(number=66, title="Versões entregues", body="b",
-                                      asked_by="", path="0066.md", is_live=True, is_promise=True,
-                                      came_from_the_code=False)
-        drafts = SimpleNamespace(ok=True, issues=list(fronts))
-
-        def issues_for(*, sandbox, workspace, requirement, sources, carrying=None):
-            seen.carrying = carrying
-            if meanwhile_after == 0:
-                board.meanwhile.extend(meanwhile)   # filed by hand while the breakdown drafts
-            return drafts
-
-        def older_issues_for(*, sandbox, workspace, requirement, sources):
-            return drafts
-
-        if meanwhile_after:
-            tracker.on_create = (lambda n: board.meanwhile.extend(meanwhile)
-                                 if n == meanwhile_after else None)
-        monkeypatch.setattr(mod, "_role", lambda **k: SimpleNamespace(
-            issues_for=issues_for if handed else older_issues_for))
-        monkeypatch.setattr(mod, "_workspace", lambda: (None, None))
+        board = _Board(tracker, before)
+        monkeypatch.setattr(mod, "_tracker", lambda: tracker)
         monkeypatch.setattr(mod, "_read_board", board.read)
+        monkeypatch.setattr(mod, "_born_in_the_queue", lambda *a, **k: None)
         monkeypatch.setattr(mod, "context", lambda **k: SimpleNamespace(
             available=True, docs_path=str(tmp_path), link=SimpleNamespace(docs_repo="a/docs"),
             corpus=SimpleNamespace(by_number=lambda n: requirement), docs_commit="",
             requirements_dir="requirements"))
-        monkeypatch.setattr(mod, "_open_delivery", lambda *a, **k: None)
-        monkeypatch.setattr(mod, "_vetter", lambda req, tr: (
-            lambda draft: (seen.vet_under_lock.append(semaphore.held_here()), (draft, ""))[1]))
-        monkeypatch.setattr(module_, "may_act", lambda *a, **k: True)
+        return mod, tracker, board
 
-        results = mod.file_issues(requirement, actor="<@U1>", tracker=tracker, board=None)
-        return SimpleNamespace(results=results, tracker=tracker, board=board)
+    def run(fronts, *, before=()):
+        mod, tracker, board = bed(before)
+        filed = product_tools.file_cards(mod.project, mod, [(f, "") for f in fronts], requirement,
+                                         by="<@U1>", requester="<@U1>", conversation="c")
+        return SimpleNamespace(results=[card.made for card in filed.cards], tracker=tracker,
+                               board=board)
 
-    run.seen = seen
+    def covered(ref: str, *, before=()):
+        mod, tracker, board = bed(before)
+        mod._board_tickets = board.read()[0]
+        mod._reused_card(_front(STORAGE, carried_by=ref), requirement, tracker, {ref})
+        return tracker
+
+    run.covered = covered
     return run

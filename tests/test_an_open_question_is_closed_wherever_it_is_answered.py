@@ -30,9 +30,7 @@ import pytest
 
 from beeverforge.product import action_sessions as sessions
 from beeverforge.product import confirm, staging, voice
-from beeverforge.product.authoring import WriteResult
 from beeverforge.product.corpus import answered_questions, open_questions
-from beeverforge.product.role import ProductAnswer, RequirementDraft
 from tests import test_an_answered_question_leaves_the_open_ones_and_the_gate_gates as gates
 from tests.test_an_answered_question_leaves_the_open_ones_and_the_gate_gates import (  # noqa: F401
     ADMIN,
@@ -320,57 +318,6 @@ def test_it_is_not_offered_to_somebody_whose_yes_the_platform_refuses(docs_base)
     assert not refused.ok, "the platform takes that yes, so there is nothing to hold back"
 
     assert _agreeing_is_refused(project, real)
-
-
-class _Writes:
-    """The real module of `gates` and its first yes: the requirement written, its card opened."""
-
-    cards = ("#41",)
-
-    def __init__(self, module):
-        self._module = module
-
-    def __getattr__(self, name):
-        return getattr(self._module, name)
-
-    def propose(self, answer, **_kw):
-        return WriteResult(ok=True, number=1, merged=True, url="https://forge.example/pull/5")
-
-    def open_cards_for(self, number, *, actor, **_kw):
-        return [WriteResult(ok=True, ref=c) for c in self.cards]
-
-
-def _first_yes(project, module, *, lang="en"):
-    entry = {"kind": "draft", "answer": ProductAnswer(ok=True, draft=RequirementDraft(
-        title="Late fees", must_be_true=["a late payment is charged"], questions=QUESTIONS)),
-        "asked_by": ADMIN, "conversation": MINE, "channel": ""}
-    return str(confirm._confirm_draft(project, entry, module=module, user=ADMIN, lang=lang)), entry
-
-
-@pytest.mark.parametrize("repo_path", ["/t", ""], ids=["with-its-code", "before-its-code"])
-def test_the_first_yes_asks_for_no_agreement_while_its_questions_are_open(docs_base, repo_path):
-    project = gates._project().model_copy(update={"repo_path": repo_path})
-    gates._gate(project)
-
-    said, entry = _first_yes(project, _Writes(gates._fresh(project, docs_base)))
-
-    assert "next" not in entry, "an agreement the platform refuses is the next thing asked"
-    assert "Do you confirm this is what the product promises?" not in said, said
-    assert "say yes and requirement" not in said, said
-    assert "#41" in said or not repo_path
-    for question in QUESTIONS:
-        assert question in said, said
-
-
-def test_the_first_yes_still_asks_for_it_when_nothing_is_open(docs_base):
-    project = gates._project()
-    real = gates._fresh(project, docs_base)
-    real.record_decision(1, decision="All of it.", actor=ADMIN, settles=QUESTIONS)
-
-    said, entry = _first_yes(project, _Writes(real))
-
-    assert entry["next"]["kind"] == "accept"
-    assert "Do you confirm this is what the product promises?" in said, said
 
 
 def test_a_check_that_fails_costs_nothing_and_is_in_the_log(caplog):

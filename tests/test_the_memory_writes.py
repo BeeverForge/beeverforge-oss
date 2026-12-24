@@ -917,7 +917,7 @@ class _Writes:
 WRITES = {"queue": "promote", "defect": "file_defect", "ticket": "file_ticket",
           "reorder": "reorder", "accept": "accept", "drop": "drop", "supersede": "supersede",
           "decision": "record_decision", "close": "close_card", "align": "align_card",
-          "correct": "correct_card", "fact": "note_fact", "draft": "propose",
+          "correct": "correct_card", "fact": "note_fact",
           # #448: another pass, the card's bar corrected with it
           "adjust": "send_back",
           # #448 slice 3: the requester's "that's it", recorded against the head they tried
@@ -970,7 +970,7 @@ def test_every_confirmation_writes_when_it_is_confirmed(kind, monkeypatch):
     from beeverforge.product import breaking, staging
     from beeverforge.product import confirm as confirm_module
 
-    assert set(WRITES) == {*confirm_module._EXECUTORS, "draft"}, "a kind this walk does not know"
+    assert set(WRITES) == set(confirm_module._EXECUTORS) - {"draft"}, "a kind this walk does not know"
     monkeypatch.setattr(confirm_module, "_also_broke_it_down",
                         lambda *a, **k: "broken down")
     module = _Writes()

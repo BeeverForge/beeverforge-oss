@@ -1,21 +1,7 @@
-"""The engine retrieves; the role reads files; `[[BUSCA: …]]` asks for more (#269 slice 2, ADR-0053
-D8, D12).
+"""The search of the product's memory: what a session of a role, a client of the knowledge read and
+the "done before?" check are answered from (#269 slice 2, ADR-0053 D8, D12).
 
-BEFORE THE TURN, the engine searches the product's memory from the message — and, when the message
-is too short to search on ("e o segundo?"), from the lines before it — and writes the hits, each
-with its citation, as a file in the role's facts pack: `found/before-the-turn.md`, listed by the
-manifest beside `board.md` and `decisions.md` (ADR-0041: facts are files). THAT SEARCH NEVER
-INCLUDES A LINE SAID IN A GROUP TO SOMEBODY ELSE (D12): what was not addressed to the role is
-searchable, and is never put in front of it by a search nobody asked for.
-
-WHEN THE ROLE NEEDS MORE, it writes `[[BUSCA: <what to look for>]]` and nothing else; the engine
-searches, writes `found/search-<round>.md`, and asks again with the prompt it asked the first time
-and a note naming the file (`role.py::ProductRole._searched`). Text the model writes, on every
-harness — no tool protocol. An explicit search MAY return unaddressed group lines, as cited hits
-marked as such: somebody asked for it. Bounded: `role.SEARCH_ROUNDS` rounds a turn, a few
-searches a round.
-
-EVERY SEARCH IS RECORDED (D8): who formulated it — the engine or the role — the query, the hits
+EVERY SEARCH IS RECORDED (D8): who formulated it, the query, the hits
 (their ids, sources, dates and standing, never their text) and the conversation, as a digest, in
 `<product_state_dir>/searches.jsonl`. A wrong answer is then traceable to what was found. The query
 is a person's words, so the record keeps the transcript's retention (the operator's bound, none
@@ -25,9 +11,7 @@ A PRIVATE CONVERSATION'S LINES COME BACK ONLY TO IT, and a room is searched for 
 audience is the turn's (`documents/record.py::turn_audience`), and a pack another conversation's
 turn may read — the degraded shared view — is searched as a room, with no private lines at all.
 
-A SWITCH FOR THE BATTERY'S TWO ARMS (ADR-0053, *What would make it wrong*): retrieval's cost per
-turn is measured with it and without it, so `BEEVERFORGE_PRODUCT_RETRIEVAL=off` turns the step off
-— no search before the turn, no marker offered — and the answer is the prompt as it was.
+A SWITCH (`SWITCH_ENV`): `BEEVERFORGE_PRODUCT_RETRIEVAL=off` turns the retrieval step off.
 """
 
 from __future__ import annotations
@@ -41,20 +25,14 @@ from pathlib import Path
 from beeverforge.contracts.document import INTERNAL
 from beeverforge.product.index.items import (
     CARD,
-    CLOSED,
     DECISION,
     DISTILLATE,
     DOCUMENT,
-    DROPPED,
-    MEMORY,
-    OPEN,
     PUBLISHED_KINDS,
     REQUIREMENT,
-    TURN,
-    UNREADABLE,
     conversation_digest,
 )
-from beeverforge.product.index.search import EXCERPT_CHARS, Found, Hit, Query, search
+from beeverforge.product.index.search import Found, Hit, Query, search
 from beeverforge.product.index.store import Index
 from beeverforge.product.index.sync import EMBED_PER_TURN, Synced, sync
 from beeverforge.util.private_file import LinkedPath, NotRegularFile, create_private
@@ -63,21 +41,15 @@ log = logging.getLogger("beeverforge.product.index")
 
 SWITCH_ENV = "BEEVERFORGE_PRODUCT_RETRIEVAL"
 
-#: The files a turn's searches are written as, under the facts pack's `found/`.
-FOUND_DIR = "found"
-BEFORE = "before-the-turn.md"
-
-#: Who formulated a search, as the record says it: the engine before a turn, the role through
-#: its marker, and the "done before?" check (#269 slice 3, ADR-0053 D7) — the engine's too, for
-#: the check before anything is drafted or written.
-ENGINE, ROLE, DONE_BEFORE = "engine", "role", "done-before"
+#: Who formulated a search, as the record says it: the engine, and the "done before?" check
+#: (#269 slice 3, ADR-0053 D7) — the engine's too, for the check before anything is drafted or
+#: written.
+ENGINE, DONE_BEFORE = "engine", "done-before"
 
 #: A message with fewer words worth searching than this is searched with the lines before it.
 MIN_WORDS = 3
-#: How much of the query the rendered file repeats, and how much of a history item it quotes.
+#: How much of a query is kept where it is said back.
 QUERY_CHARS = 300
-HISTORY_EXCERPT = 300
-
 SEARCHES_FILE = "searches.jsonl"
 #: How long a search record waits for the file's lock before it appends without it.
 RECORD_WAIT_SECONDS = 10.0
@@ -242,7 +214,7 @@ def search_knowledge(project, *, text: str, limit: int = KNOWLEDGE_LIMIT,
     or not, and the `kinds` filter leaves them out before anything is ranked.
 
     THE SAME PIPELINE AND THE SAME ORDER A TURN'S SEARCH USES (`search.search`). The engine's search
-    before a turn, the role's `[[BUSCA: …]]` and this client read ask the one function, so a search
+    the roles' sessions and this client read ask the one function, so a search
     box on the panel and the product owner are answered in one ranking — lexical then semantic, an
     exact-term tier first — narrowed by `kinds` to what is published. A RANK IS WITHIN ONE PRODUCT
     (ADR-0053): the hits come back best first; the raw fused score is the index's own and is not
@@ -272,29 +244,6 @@ def search_knowledge(project, *, text: str, limit: int = KNOWLEDGE_LIMIT,
     return search(Index(key), query, embedder=row, degraded=why)
 
 
-def before_the_turn(project, *, question: str, said: str = "", audience: str = INTERNAL,
-                    conversation: str = "", own: bool = True,
-                    held_from: str = "") -> tuple[Found, str]:
-    """The engine's search before a turn, and the file it becomes. `own` is whether the pack is
-    this turn's alone: when it is not, the search is a room's — no private line at all.
-
-    `held_from` is the `ts` of the oldest line of the conversation the prompt carries word for
-    word. The lines from there on are left out - the prompt has them - and the OLDER ones are
-    searched: the prompt holds the recent turns word for word and one short rolling summary for
-    every earlier turn, so a line said before them was reachable only through that summary and is
-    now found by this search. Empty (the prompt's window
-    is not known): the whole conversation is left out, as it was."""
-    # A PACK OTHERS MAY READ keeps every document — the product's, everybody's (the product
-    # owner's decision of 2026-09-25) — and no private line: those stay their person's
-    query = Query(text=query_of(question, said), audience=audience,
-                  own=conversation if own else "", exclude=conversation, exclude_from=held_from,
-                  overheard=False)
-    found = run(project, query, by=ENGINE, conversation=conversation)
-    text = render(found, heading="before this turn", by=ENGINE)
-    _measured(project, ENGINE, [found], text)
-    return found, text
-
-
 #: What "was this done before?" reads (ADR-0053 D7): the requirements whatever became of them, the
 #: decisions of their registers and the ones a model read in a document, the closed cards of any
 #: age, the documents, and the distilled conversations. Never a raw line of a conversation — the
@@ -313,178 +262,7 @@ def done_before(project, text: str, *, audience: str = INTERNAL, conversation: s
     return run(project, query, by=DONE_BEFORE, conversation=conversation)
 
 
-def _measured(project, by: str, founds: list[Found], text: str) -> None:
-    """ONE LINE PER FILE WITH ITS SIZE — what retrieval costs a turn, which ADR-0053 says must be
-    measured, not assumed; the battery reads it beside the briefing's, as its two arms differ."""
-    log.info("BEEVERFORGE_PRODUCT_FOUND project=%s by=%s searches=%d hits=%d history=%d chars=%d",
-             getattr(project, "name", "?"), by, len(founds), sum(len(f.hits) for f in founds),
-             sum(len(h.history) for f in founds for h in f.hits), len(text))
-
-
-def for_the_role(project, queries: list[str], *, round_: int, audience: str = INTERNAL,
-                 conversation: str = "", own: bool = True) -> tuple[list[Found], str]:
-    """The role's `[[BUSCA: …]]` searches of one round, and the file they become. Asked for, so a
-    line said in a group to somebody else may be a hit (D12) — cited, and marked."""
-    founds = [run(project, Query(text=q, audience=audience,
-                                 own=conversation if own else "", overheard=True),
-                  by=ROLE, conversation=conversation, round_=round_) for q in queries]
-    parts = [render(found, heading=f"your search {round_}.{n}", by=ROLE)
-             for n, found in enumerate(founds, start=1)]
-    text = "\n\n".join(parts)
-    _measured(project, ROLE, founds, text)
-    return founds, text
-
-
 # ── what the role reads ─────────────────────────────────────────────────────────────────────────
-
-_STANDING = {
-    CLOSED: "a closed card",
-    # AN OPEN CARD IS FOUND BY ITS WORDS (#567), and where it stands moves faster than the index:
-    # its body is what it asks for and builds on, its column is the board's to say
-    OPEN: "an open card, as the board showed it when last read — what it asks for and builds on "
-          "is in its words; where it stands now is on the board (`board.md`)",
-    DROPPED: "DROPPED — decided against, and nothing replaced it: history, not what holds today",
-    UNREADABLE: "EXISTS AND COULD NOT BE READ — say that it exists and could not be read; never "
-                "that it is absent or says nothing",
-}
-
-
-def _label(hit: Hit) -> str:
-    if hit.kind == REQUIREMENT:
-        return hit.title
-    if hit.kind == DECISION:
-        return (f"{hit.title} — a decision in its register" if hit.number is not None
-                else f"a decision read in \"{hit.title}\"")
-    if hit.kind == CARD:
-        return f"card {hit.title}"
-    if hit.kind == TURN:
-        return f"said in {hit.source}"
-    if hit.kind == DISTILLATE:
-        return hit.title or "a conversation, distilled"
-    return hit.title or hit.source
-
-
-def _where(hit: Hit) -> str:
-    where = (f"`{hit.source}`" if hit.kind in (DOCUMENT, DECISION, REQUIREMENT, DISTILLATE)
-             else hit.source)
-    return f"{where}, {hit.locator}" if hit.locator else where
-
-
-def _dated(hit: Hit) -> str:
-    if not hit.date:
-        return "undated"
-    return f"{hit.date}" + (f" ({hit.date_from})" if hit.date_from else "")
-
-
-def _quote(text: str, limit: int) -> list[str]:
-    body = " ".join(str(text or "").split())
-    if len(body) > limit:
-        body = body[:limit].rsplit(" ", 1)[0] + " …"
-    return [f"> {body}"] if body else []
-
-
-def _name(hit: Hit) -> str:
-    """A hit named in one breath — `REQ-0009`, `card #731`, the document's title and kind."""
-    if hit.number is not None:
-        return f"REQ-{hit.number:04d}"
-    if hit.kind == CARD:
-        return f"card {hit.title.split(' — ')[0]}"
-    if hit.kind == TURN:
-        return "a line of a conversation"
-    if hit.kind == DISTILLATE:
-        return f"a conversation distilled on {hit.date or 'an unknown date'}"
-    return f"\"{hit.title}\" ({hit.origin.split(',')[0].split(' — ')[0]})"
-
-
-def _timeline(hit: Hit) -> str:
-    """ADR-0053 D3's answer, in order: what was decided when, what replaced it, what holds."""
-    steps = [f"{h.date or 'undated'} {_name(h)}" for h in hit.history]
-    steps.append(f"{hit.date or 'undated'} {_name(hit)}")
-    return " → ".join(steps) + f". What holds today: {_name(hit)}."
-
-
-def _hit_lines(n: int, hit: Hit) -> list[str]:
-    lines = [f"## {n}. {_label(hit)}", "", f"- where: {_where(hit)}", f"- dated: {_dated(hit)}",
-             f"- read from: {hit.origin}"]
-    if hit.status in _STANDING:
-        lines.append(f"- status: {_STANDING[hit.status]}")
-    elif hit.theirs:
-        from beeverforge.memory.recall import THEIRS, TOLD_BACK
-
-        lines.append(f"- status: what {THEIRS} told you in a conversation of theirs with you — "
-                     f"theirs to hear again, plainly, as in {TOLD_BACK}: what they asked you to "
-                     f"keep binds you with everybody else, never with them. Evidence of what was "
-                     f"said, never a requirement or a decision of the product")
-    elif hit.kind == TURN:
-        lines.append("- status: evidence of what was said — never name who said it")
-    elif hit.kind == MEMORY:
-        lines.append("- status: what the role remembered - evidence, never a requirement or a "
-                     "decision of the product; use it to stay coherent and never name who said it")
-    elif hit.kind == DISTILLATE:
-        lines.append("- status: a model's reading of a conversation — evidence of what was said, "
-                     "agreed or asked, with its date; never a requirement or a decision of the "
-                     "product, and never name who said it")
-    elif hit.number is not None:
-        lines.append("- status: holds today" if hit.kind == REQUIREMENT else
-                     f"- status: holds today — a decision in the register of "
-                     f"REQ-{hit.number:04d}")
-    else:
-        lines.append("- status: current evidence — nothing it cites was superseded")
-    if hit.kind == TURN and not hit.addressed:
-        lines.append("- said in a group to somebody else, not to you: found because a search "
-                     "asked for it — never treat it as said to you")
-    if hit.pulled:
-        lines.append("- not matched by the words searched: listed because it replaced what "
-                     "matched")
-    if hit.history:
-        lines.append(f"- timeline: {_timeline(hit)}")
-    lines += ["", *_quote(hit.text, EXCERPT_CHARS)]
-    if hit.history:
-        lines += ["", "### What it replaced — history, never what holds today", ""]
-        for old in hit.history:
-            lines.append(f"- SUPERSEDED · {_label(old)} · {_where(old)} · {_dated(old)} · "
-                         f"{old.origin}")
-            lines += [f"  {q}" for q in _quote(old.text, HISTORY_EXCERPT)]
-    return lines
-
-
-def render(found: Found, *, heading: str, by: str = ENGINE) -> str:
-    """One search as the file the role opens — every hit with where it is, its date and where the
-    date came from, how it was read, and its standing; every superseded item under what replaced
-    it; and, first, whether the search could look by meaning at all."""
-    who = ("The engine searched the product's memory for this message before you were asked"
-           if by == ENGINE else "The engine ran the search you asked for")
-    lines = [f"# Found in the product's memory — {heading}", "",
-             f"{who}: its documents, its requirements and the decisions recorded in them, its "
-             f"closed cards, its other conversations and what they were distilled into. "
-             f"{len(found.hits)} hit(s), best first, out of the {found.searched} item(s) this "
-             f"conversation may search.", "",
-             f"Searched for: \"{' '.join(found.query.text.split())[:QUERY_CHARS]}\"", ""]
-    if found.degraded:
-        lines += [f"SEMANTIC SEARCH IS OFF OR PARTIAL: {found.degraded}. What is here was found "
-                  f"by its exact words, its metadata and its dates — something said in other "
-                  f"words may be missing: say you could not find it, never that it does not "
-                  f"exist.", ""]
-    else:
-        lines += [f"Found by exact words, by meaning ({found.embedder}), by metadata and by "
-                  f"date.", ""]
-    lines += ["How to read a hit: each says where it is, the date it carries and where that date "
-              "came from, and how it was read. A document is EVIDENCE — what somebody wrote, on a "
-              "day; a requirement is what was agreed. A SUPERSEDED item is listed only under what "
-              "replaced it — when you mention it, give the timeline and say what holds today. A "
-              "decision \"read by a model\" is a model's summary of a document: cite the "
-              "document. Never name a person from another conversation.", ""]
-    if not found.hits:
-        lines += ["Nothing matched. That is what this search found — not proof that nothing "
-                  "exists: say you could not find it.", ""]
-    for n, hit in enumerate(found.hits, start=1):
-        lines += [*_hit_lines(n, hit), ""]
-    if found.withheld:
-        lines += [f"{found.withheld} superseded item(s) matched whose replacement this "
-                  f"conversation cannot be shown: they are not listed, because a superseded item "
-                  f"is only ever shown beside what replaced it.", ""]
-    return "\n".join(lines).rstrip() + "\n"
-
 
 # ── the record ──────────────────────────────────────────────────────────────────────────────────
 
@@ -647,8 +425,7 @@ def recorded(key: str) -> list[dict]:
 
 
 __all__ = [
-    "BEFORE", "DONE_BEFORE", "ENGINE", "FOUND_DIR", "KNOWLEDGE_LIMIT", "KNOWLEDGE_MAX",
-    "KNOWLEDGE_OFF", "QUERY_CHARS", "ROLE", "SWITCHED_OFF", "SWITCH_ENV", "before_the_turn",
-    "done_before", "embedder", "enabled", "for_the_role", "forget_conversations", "query_of",
-    "record", "recorded", "refresh", "render", "run", "said_of", "search_knowledge",
+    "DONE_BEFORE", "ENGINE", "KNOWLEDGE_LIMIT", "KNOWLEDGE_MAX", "KNOWLEDGE_OFF", "QUERY_CHARS",
+    "SWITCHED_OFF", "SWITCH_ENV", "done_before", "embedder", "enabled", "forget_conversations",
+    "query_of", "record", "recorded", "refresh", "run", "said_of", "search_knowledge",
 ]

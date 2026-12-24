@@ -91,7 +91,7 @@ def cards_of(project, number: int, *, actor: str, asked_for: bool, conversation:
 def _nothing_to_write(project, module, number: int, *, actor: str,
                       asked_for: bool) -> tuple[object, list[WriteResult]]:
     """`(the requirement, [])`, or why no card is to be written for it, before any model is asked:
-    the module's own refusals, in its words and its order (`file_issues`)."""
+    the module's own refusals, in its words and its order."""
     from beeverforge.product.before_code import breakdown_wait
     from beeverforge.product.module import _not_a_promise, may_act, unauthorized_message
     from beeverforge.product.voice import (

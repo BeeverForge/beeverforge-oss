@@ -1020,27 +1020,6 @@ def what_it_touches(module, draft, *, asked_by: str, lang=None) -> dict:
             "number": found.number or _next_number(module)}
 
 
-def shown_of(project, entry: dict) -> str:
-    """What a person is shown of a staged draft: what its yes touches, then the draft in short."""
-    touches = str(entry.get("touches") or "")
-    return (f"{touches}\n\n" if touches else "") + _the_short_proposal(
-        project, entry["answer"].draft)
-
-
-def _the_short_proposal(project, draft) -> str:
-    """The proposal a person first reads (`voice.short_confirmation`): short, in their language,
-    with the whole text one step away — "show it", or the structured reply that carries it."""
-    from beeverforge.product.voice import short_confirmation
-
-    lang = getattr(project, "language", None)
-    return short_confirmation(
-        title=draft.title, summary=_told_briefly(draft), criteria=len(draft.must_be_true),
-        questions=len(draft.questions or []),
-        relations=[(c.kind, c.requirement, str(getattr(c, "gist", "") or ""))
-                   for c in draft.conflicts],
-        recorded=recorded(project), language=lang)
-
-
 # ── the factory's own question, which is not a turn ────────────────────────────────────────────
 
 def consult(project, question: str, *, context: str = "", module=None):

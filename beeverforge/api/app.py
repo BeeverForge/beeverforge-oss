@@ -4122,8 +4122,7 @@ def cost_metrics(project: str | None = None, request: Request = None) -> dict:
 
     AND THE PROJECT'S AUTONOMY (#85), under `autonomy`, its sentences in the project's language —
     a block of this route rather than a route of its own: what it measures is the operator's, like
-    the spend beside it, and this route is already withheld from the product role whole
-    (`product/model.py`, `EXCLUDED`)."""
+    the spend beside it."""
     from beeverforge.api.metrics_view import cost_dashboard
 
     actor = _request_actor(request)

@@ -367,7 +367,6 @@ DOORS = {
     ("product/module.py", "_checked_write"): "the product's record: each write its semaphore ran",
     ("memory/store.py", "write"): "the ledger",
     ("memory/messages.py", "write"): "the message store",
-    ("product/plans.py", "_change"): "the plans",
     ("product/case.py", "_save"): "the cases",
     ("lifecycle/card.py", "transition"): "the card door: a move, its record, the proofs on it",
     ("knowledge/requests.py", "_write"): "the knowledge inbox",

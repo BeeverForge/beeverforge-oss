@@ -150,7 +150,6 @@ COMPOSERS = {
         voice.agenda_said("release", yours=True, issue=a, language=lang),
         voice.agenda_said("question", yours=False, subject=a, language=lang)],
     "named_cards": lambda a, b, lang: [
-        voice.cards_opened_awaiting(cards=[a], number=5, language=lang),
         voice.acceptance_stamped(cards=[a, b], language=lang)],
     "board_move_said": lambda a, b, lang: [
         voice.board_move_said(reason, ref=a, language=lang)

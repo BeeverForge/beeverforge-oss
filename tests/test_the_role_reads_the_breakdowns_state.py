@@ -33,110 +33,13 @@ import pytest
 from beeverforge.memory import store as loop_store
 from beeverforge.memory.ledger import DELIVERY, open_loop
 from beeverforge.product import breaking
-from beeverforge.product.corpus import Corpus, Requirement
-from beeverforge.product.role import Breakdowns, ProductRole, requirement_index
+from beeverforge.product.role import Breakdowns
 from tests.no_0_7_workflow import HoldsNoFormerWorkflow
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _req(n, status="accepted"):
-    return Requirement(number=n, slug="x", path=f"{n:04d}-x.md", title=f"req {n}", status=status)
-
-
-def _card(ref, *, executes=None, state="open", delivered=False):
-    body = f"## Objective\n\nx\n\n## Source\n\nExecutes REQ-{executes:04d}\n" if executes else ""
-    return SimpleNamespace(number=ref, title=f"card {ref}", body=body, state=state,
-                           column="Backlog", labels=[], state_reason="", delivered=delivered)
-
-
-#: Two agreed requirements and one proposed.
-REQS = (_req(66), _req(7), _req(9, "proposed"))
-
-
-def _index(*, running=frozenset(), cards=(), reqs=REQS):
-    role = ProductRole(SimpleNamespace(name="h"), corpus=Corpus(requirements=list(reqs)),
-                       cards=list(cards), breakdowns=Breakdowns(running=running))
-    return role._breakdown_column(), role._prompt("the task", "the body", audience="client")
-
-
-def _row(prompt: str, n: int) -> str:
-    return next(line for line in prompt.splitlines() if line.startswith(f"| REQ-{n:04d} |"))
-
-
 # ── 1. what the role reads ──────────────────────────────────────────────────────────────────────
-
-def test_TODAYS_RUN_the_role_reads_that_the_breakdown_is_running():
-    column, prompt = _index(running=frozenset({66}))
-
-    assert column[66] == "running now", column
-    assert _row(prompt, 66).endswith("| running now |"), _row(prompt, 66)
-    assert "never offer a free-standing card for it" in prompt
-
-
-def test_the_cards_that_carry_its_work_are_read_off_the_board():
-    column, _prompt = _index(cards=[_card("41", executes=66), _card("42", executes=66),
-                                    _card("44"), _card("45", executes=9)])
-
-    assert column[66] == "cards #41, #42", column
-    assert column[7] == "none filed", "another requirement's card, or none, was read as its own"
-
-
-def test_a_closed_card_is_said_delivered_or_cancelled_never_none_filed():
-    """REVIEW OF #629. The breakdown reads its requirement's cards open and closed (`_executing`)
-    and reuses a closed one: a delivered requirement the role read as "none filed" is one it would
-    offer to break down again. A cancelled card carries nothing, and is said so."""
-    column, prompt = _index(cards=[_card("43", executes=7, state="closed", delivered=True),
-                                   _card("46", executes=66, state="closed"),
-                                   _card("47", executes=66)])
-
-    assert column[7] == "delivered #43", column
-    assert column[66] == "cards #47; cancelled #46", column
-    assert "`delivered` their part, the `cancelled` ones, which carry nothing" in prompt
-
-
-
-def test_running_and_carded_are_both_said():
-    column, _prompt = _index(running=frozenset({66}), cards=[_card("41", executes=66)])
-
-    assert column[66] == "running now; cards #41", column
-
-
-def test_an_engine_that_cannot_be_asked_is_unknown_never_not_running():
-    column, prompt = _index(running=None, cards=[_card("41", executes=7)])
-
-    assert column[66] == "no open cards; whether one is running is unknown", column
-    assert column[7] == "cards #41; whether one is running is unknown", column
-    assert "none filed" not in _row(prompt, 66)
-
-
-def test_a_requirement_that_is_not_a_promise_has_no_breakdown():
-    column, prompt = _index()
-
-    assert 9 not in column and _row(prompt, 9).endswith("| — |"), _row(prompt, 9)
-
-
-def test_without_the_state_the_index_is_as_it_was():
-    plain = requirement_index(Corpus(requirements=[_req(66)]))
-    role = ProductRole(SimpleNamespace(name="h"), corpus=Corpus(requirements=[_req(66)]))
-
-    assert "breakdown" not in plain and role._breakdown_column() is None
-    assert "breakdown |" not in role._prompt("t", "b", audience="client")
-
-
-def test_the_card_marker_is_kept_off_an_agreed_requirements_work():
-    """D18 item 5: the role proposes the breakdown, never a free-standing card, for an agreed
-    requirement, and names the requirement in a card it drafts about one — which 18c's door then
-    reads."""
-    from beeverforge.product.role import _BREAKDOWN_COLUMN
-    from tests.the_po_turn_bed import role_source
-
-    source = role_source()
-
-    assert "NOR FOR THE WORK OF " in source and "AN AGREED REQUIREMENT" in source
-    assert "never offer a free-standing card for it" in _BREAKDOWN_COLUMN
-    assert "names it as REQ-NNNN in its title or" in _BREAKDOWN_COLUMN
-
 
 # ── 2. the module asks the engine once per role ─────────────────────────────────────────────────
 

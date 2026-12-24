@@ -928,33 +928,3 @@ def test_a_card_written_citing_the_context_repository_passes_the_floor(context):
                           ready=True, product_reach=pm.reach_in(context.path))
     assert any("uncited_material" in p or "cannot open" in p for p in refused), refused
     assert not any("cannot open" in p for p in allowed), allowed
-
-
-@pytest.mark.parametrize("held, filed", [(True, True), (False, False)],
-                         ids=["the-document-is-there", "the-document-is-not"])
-def test_the_writer_of_a_requirements_cards_is_handed_the_product_reach(tmp_path, held, filed):
-    """Through the module's real vetter: a card of a requirement that cites what the context
-    repository holds is filed, and one citing what it does not hold is still refused."""
-    from types import SimpleNamespace
-
-    from beeverforge.product import cards
-    from tests.test_the_product_owner_opens_a_card_as_described import _module, _Tracker
-
-    if held:
-        (tmp_path / "documents").mkdir()
-        (tmp_path / "documents" / "decision-package.md").write_text("table B8\n")
-    tracker = _Tracker()
-    module = _module(tmp_path, tracker)
-    requirement = SimpleNamespace(number=66, title="Rules", body="b")
-    draft = cards.CardDraft(title="Map the rules", objective="Map each rule to its inputs.",
-                            done_when=["Each rule reads the input given in table B8 of the "
-                                       "decision package."])
-    from beeverforge.product.role import IssueDraft
-
-    issue = IssueDraft(title=draft.title, objective=draft.objective, cites=66,
-                       acceptance_criteria=list(draft.done_when), proves_with=["test"],
-                       depends_on=[])
-
-    kept, why = module._vetter(requirement, tracker)(issue)
-
-    assert (kept is not None) is filed, (kept, why)

@@ -19,7 +19,6 @@ from beeverforge.knowledge.contracts import Concept, ConceptSource, Gap, OkfMani
 from beeverforge.knowledge.okf import OKF_INDEX_FILE, write_okf
 from beeverforge.product.reading import ALTA, BAIXA, MEDIA, bound, render_reading
 from beeverforge.product.role import (
-    ProductRole,
     Reading,
 )
 
@@ -99,9 +98,3 @@ def test_the_line_says_kind_confidence_and_what_it_stood_on(tmp_path):
 
 
 # ── the case ────────────────────────────────────────────────────────────────────────────────────
-
-
-def test_the_role_prompt_still_builds_with_nothing_new():
-    """The reading changes what `answer()` asks for, not the standing prompt; a role built with
-    nothing new still composes."""
-    assert ProductRole(None)._prompt("x", "y", audience="client").startswith("You are the ")

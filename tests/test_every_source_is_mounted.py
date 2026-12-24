@@ -143,7 +143,6 @@ def bed(tmp_path, monkeypatch, git_bed) -> Bed:
     # pinned by the test that opens it.
     monkeypatch.setenv("BEEVERFORGE_SOURCES_FRESH_SECONDS", "0")
     # the read model is #267's, and reads the engine; nothing here is about it
-    monkeypatch.setattr("beeverforge.product.module._the_read_model", lambda module, root: {})
     made = tmp_path / "repositories"
     repos = {name: a_served_tree(git_bed, FIXTURE / rel, made / name)
              for name, rel in REPOS.items()}

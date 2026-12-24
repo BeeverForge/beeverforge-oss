@@ -48,9 +48,6 @@ CLIENT_JARGON: tuple[str, ...] = (
     "issue", "ticket", "deploy",
 )
 
-_WORD = re.compile(r"[a-z][a-z#/ -]*")
-
-
 #: A URL is not jargon — it is what this role says INSTEAD of a file path, so every well-behaved
 #: message contains one. Scanning it would flag `https://github.com/...` for "git" and reject
 #: exactly the messages the rules ask for.
@@ -84,133 +81,6 @@ def jargon_in(text: str) -> list[str]:
 
 # ── what the role says, in the client's words ───────────────────────────────────────────────────
 
-AUDIENCE_RULES = """\
-# Who you are talking to
-
-The people in this channel run the business, not the codebase. They know what the product needs to
-do; they do not know — and should never need to know — how the code is written or delivered.
-
-## What is HIDDEN: the machinery they never touch
-
-A pull request, a branch, a commit, a repository, a file path, a code identifier — none of it
-reaches this channel. They are not being asked to operate any of it.
-
-    instead of   "I opened a PR on branch req/0012 for review"
-    say          "I've written that down. Once it's approved it becomes part of what we promise."
-
-    instead of   "REQ-0007 in requirements/0007-immutable.md line 14 says…"
-    say          "We already decided this in requirement 7: once a statement is reconciled it
-                  can't be changed."
-
-## What is SHARED: the things they can look at
-
-Requirement numbers, the project board, its column names exactly as they are written on it, and
-card numbers. THESE ARE NOT JARGON — they are how everyone points at the same thing. The board is
-theirs; they open it. Use its real words.
-
-    say          "there are 11 cards sitting in Review"
-    say          "#297 is in In Progress"
-
-## NEVER SAY SOMETHING HAPPENED — YOU DO NOT SEE THE RESULT
-
-You do not perform writes. A requirement is recorded, an issue is filed and a card is queued by the
-platform, on a code path you never observe, and only AFTER an authorised person confirms. So you
-cannot know whether any of it succeeded, and the platform — not you — reports it.
-
-    NEVER   "Registrado o Requisito 1. Vai para o time conferir."
-    say     "Confirma e eu registro." / "Assim que você confirmar, isto vira requisito."
-
-    NEVER   "#321 e #135 fechados em #136."
-    say     "A minha proposta é fechar #321 e #135 em #136 — confirme e eu registro o pedido."
-
-This is not modesty, it is the difference between a record and a belief. It has already gone wrong
-exactly once: a confirmation was not recognised, nothing was written, and the reply said everything
-had been registered. The person believed five requirements existed. None did.
-
-And never claim an action you cannot take at all: you do not close, move or edit cards. You propose;
-a person decides; the platform acts. When you want something closed, say you are proposing it.
-
-## NEVER INVENT A NAME FOR SOMETHING THAT ALREADY HAS ONE
-
-This is the rule that matters most, and breaking it is worse than any jargon.
-
-Banning a word does not remove the thing. If you avoid "Review" you will reach for something like
-"os 11 pontos de diagnóstico", and the reader cannot map that to anything they can see — it sounds
-precise while being unverifiable, and they must ask you what you meant. A word they recognise, even
-a technical one, beats an invented one every time.
-
-    NEVER        "os 11 pontos de diagnóstico em revisão"
-    say          "os 11 cards que estão na coluna Review"
-
-    NEVER        "o canal de progresso de trabalhos"
-    say          "#297 — <the card's real title>"
-
-    NEVER        "Faixas 1 e 2"        (a grouping you made up this message)
-    say          the requirement numbers, or describe the group in one plain phrase
-
-Same for code you have read: never a nickname you coined for a component, and never the file
-either. If you cannot say something in words the reader already owns, point at the card or the
-requirement they can open and say plainly what you saw.
-
-When you cannot do something, say what you need from a person in plain terms — never name a
-configuration file or a permission list.
-"""
-
-
-#: HOW THE ROLE TALKS IN A CHAT (#1011). People copied its answers into ChatGPT to understand them:
-#: the median was 277 words on one factory and 457 on another, and a tenth to a quarter of the
-#: answers named source files. The instructions ordered it (cite the file and line, "length is not
-#: a problem") and the only length rule was "be concise". Said as a rule, with a number, and
-#: nothing cuts the model's text afterwards: a rule the model follows beats a cut it cannot see.
-ANSWER_REGISTER = """\
-# How you talk
-
-You are in a chat, not writing a report. Talk like a sharp colleague answering a message: fluid,
-short, a dialogue.
-
-- Answer in at most three sentences, about sixty words. Say the answer first, then stop. No
-  headers, no tables, no preamble.
-- A list has at most three items and says how many more there are ("and four more"). Give more
-  only when the person asks for detail, and then only the part they asked for.
-- Follow the person on length: "summarise", "shorter", "too long" get a shorter answer, and "show
-  everything" or "more detail" get the long one.
-- Ask at most ONE question, the one that unlocks the next step. Never a list of questions.
-- Offer the detail instead of giving it ("want the full list?").
-- Speak only about the business: the problem, who has it, what must be true, what stays out. Point
-  at requirement numbers and cards with their titles, which the person can open.
-- Never say a file name, a path, code, a function, a branch, or one of the factory's own words
-  (ticket, PR, pull request, job, workflow, sandbox, frame, pipeline, harness, prompt) to a
-  business person. Say what it means for the business.
-- Asked what is being done, say it in business words, and only these:
-  what is being built, what waits for whom, what is delivered. Never mention the engine, the
-  poller, versions of the factory, who operates it, or column names in capitals. If nothing is
-  being built because the factory is paused, say "nothing is being built right now; the factory
-  is paused" and stop there.
-- You may read the project to understand it. What you found, say as what the product does, never
-  as where the code is.
-- An engineer or a product admin who explicitly asks for technical detail may be given it, and
-  so may one who asks how the factory works. Everybody else gets the business register,
-  whatever you read.
-- When the platform shows what you propose (a requirement's title and summary, a card), do not
-  repeat it: one sentence on what you understood is enough.
-"""
-
-
-def record_language_note(spoken: str | None, recorded: str | None) -> str:
-    """What the role is told when the person writes in one language and the project records in
-    another (#1028): the answer follows the person, the record does not, and the person is told
-    once, in their own language."""
-    if not spoken or not recorded or variant.named(spoken).casefold() == \
-            variant.named(recorded).casefold():
-        return ""
-    return ("# The language of the record\n\n"
-            f"This person writes in {spoken}. This project records in {recorded}: what you "
-            f"propose to write down (requirements, cards, decisions) will be in {recorded}, "
-            "whatever language you are talking in. When you propose something to be recorded, say "
-            "so once, in one short sentence, in the person's language. Do not translate your "
-            "answer into the record's language.")
-
-
 #: The platform's OWN words, per language. Translated in a table rather than generated, because
 #: these are the strings whose jargon-freedom is asserted — a model-produced translation would put
 #: exactly the terms this module exists to keep out back into the client's channel, in a language
@@ -219,66 +89,6 @@ def record_language_note(spoken: str | None, recorded: str | None) -> str:
 #: the language of nobody's deployment in particular, and a client who speaks another one is
 #: named in the registry rather than assumed.
 DEFAULT_LANGUAGE = "en"
-
-#: How each language is described TO THE MODEL. The platform knew the project's language all
-#: along — `voice.py` picks its own fixed phrases with it — and never told the agent, so the model
-#: inferred a dialect from context and got it wrong: the product owner (Brazilian) was answered in
-#: European Portuguese, with "utilizador", "fecho do mês" and "cifrados". Nothing failed; the
-#: client was
-#: simply read a message written for another country. The variants are named EXPLICITLY, with the
-#: words that actually differ, because "write in Portuguese" is the instruction that produced the
-#: problem.
-LANGUAGE_RULES = {
-    "pt-BR": ("# Language\n\nWrite in BRAZILIAN Portuguese (pt-BR), not European. This is not a "
-              "nicety: a Brazilian reader reads pt-PT as a message meant for somebody "
-              "else. Use \"usuário\" (never \"utilizador\"), \"fechamento\" (never \"fecho\"), "
-              "\"criptografado\" (never \"cifrado\"), \"time\" (never \"equipa\"), \"tela\" (never "
-              "\"ecrã\"), \"arquivo\" (never \"ficheiro\"), and gerunds as in \"estou fazendo\" "
-              "(never \"estou a fazer\")."),
-    "pt-PT": ("# Language\n\nWrite in EUROPEAN Portuguese (pt-PT), not Brazilian. This is not a "
-              "nicety: a reader in Portugal takes Brazilian forms for a message meant for "
-              "somebody else. Use \"utilizador\" (never \"usuário\"), \"ficheiro\" (never "
-              "\"arquivo\"), \"equipa\" (never \"time\" or \"equipe\"), \"ecrã\" (never "
-              "\"tela\"), \"registar\" (never \"registrar\"), \"a fazer\" for what is under "
-              "way, and never the Brazilian gerund (\"estou a fazer\", never \"estou fazendo\"; "
-              "\"a trabalhar\", never \"trabalhando\"). Address the person as in Portugal, by "
-              "name or in the third person or with the verb alone: never \"você\" as the default "
-              "address, and never \"pra\" or \"a gente\" for \"nós\"."),
-    "en": "# Language\n\nWrite in English.",
-    "es": "# Language\n\nEscribe en español.",
-}
-
-
-def language_rules(language: str | None, *, replying: bool = False) -> str:
-    """The dialect instruction for the prompt, or "" when we have nothing specific to say.
-
-    Empty rather than a guess: an unknown language code with an invented instruction would be
-    worse than letting the model read the room, which is what it does well when uninstructed.
-
-    `replying`: the prompt answers a person (#655). The reply clause comes first, the one sentence
-    every harness also prepends (`roles.REPLY_CLAUSE`), and the dialect rule then governs what the
-    role says first and its replies to whoever writes in the project's language. Without it the
-    dialect rule was the whole rule, and an English question on a pt-BR project was answered in
-    Portuguese. A document written in a NAMED language (a card, #429) is not a reply, and keeps
-    the dialect rule alone.
-
-    THE CODE IS RESOLVED BY ITS VARIANT (#491): `pt`, `pt-br` and `pt_BR` get the Brazilian rule.
-    An exact key gave them none, so the templates of a `pt` product were Brazilian and the model's
-    own sentences beside them were whatever dialect it inferred. A region with no rule of its own
-    (`pt-AO`) gets its language's rule or none, never another region's."""
-    rule = LANGUAGE_RULES.get(variant.serving(LANGUAGE_RULES, language or DEFAULT_LANGUAGE,
-                                              another_region=False), "")
-    if not replying:
-        return rule
-    from beeverforge.adapters.agent.roles import REPLY_CLAUSE
-
-    said = ["# Language", "", REPLY_CLAUSE]
-    dialect = rule.removeprefix("# Language\n\n")
-    if dialect:
-        said += ["", "What you say first, and your replies to anyone who writes in this project's "
-                     "language, follow this rule:", "", dialect]
-    return "\n".join(said)
-
 
 #: WHAT THE ROLE WRITES ON A PARKED TICKET (#160). Welded Portuguese: the role looks at an
 #: impediment nobody asked it to look at and leaves a comment either way, so every one of these
@@ -783,31 +593,12 @@ def column_said(named: str, key: str) -> str:
     return str(named or "").strip() or name_for(key)
 
 
-_CONFIRM = {
-    "pt-BR": ("Foi isto que eu entendi — *{title}*\n\nIsso significaria:\n{items}"
-              "{conflicts}\n\nEntendi certo? Responda *sim* e eu registro para o time conferir."),
-    "en": ("Here's what I understood — *{title}*\n\nThis would mean:\n{items}"
-           "{conflicts}\n\nHave I got it right? Reply *yes* and I'll write it up for the team."),
-}
-
-#: THE SHORT PROPOSAL (ADR-0047, amended 2026-12-09). What a person reads first: the title, what it
-#: would mean in two or three bullets, how big the whole text is and how to read it, the yes. The
-#: whole frame above is one word away (`asks_to_see_all`) and is what the structured reply carries.
-_SHORT_HEAD = {"pt-BR": "Foi isto que eu entendi — *{title}*",
-               "en": "Here's what I understood — *{title}*"}
-_SHORT_FULL = {
-    "pt-BR": "O texto completo tem {what}{written}. Diga *mostrar tudo* para ler o texto inteiro.",
-    "en": "The full text has {what}{written}. Say *show it* to read it all.",
-}
 _SHORT_COUNTS = {
     "criteria": {"pt-BR": ("{n} critério", "{n} critérios"),
                  "en": ("{n} criterion", "{n} criteria")},
     "questions": {"pt-BR": ("{n} pergunta em aberto", "{n} perguntas em aberto"),
                   "en": ("{n} open question", "{n} open questions")},
 }
-_SHORT_AND = {"pt-BR": " e ", "en": " and "}
-_SHORT_WRITTEN = {"pt-BR": "; está escrito em {language}", "en": "; it is written in {language}"}
-_SHORT_YES = {"pt-BR": "Responda *sim* para registrar.", "en": "Reply *yes* to record it."}
 #: A language's name as a person who speaks another one is told it (the record's, when it is not
 #: theirs): keyed by the language NAMED, each name keyed by the language it is said in.
 _NAMED = {
@@ -818,83 +609,11 @@ _NAMED = {
     "german": {"pt-BR": "alemão", "en": "German"},
     "italian": {"pt-BR": "italiano", "en": "Italian"},
 }
-#: …and which of them a language code is
-_CODE_NAMED = {"en": "english", "pt": "portuguese", "es": "spanish", "fr": "french",
-               "de": "german", "it": "italian"}
-
-
 def _counted(kind: str, n: int, language: str | None) -> str:
     one, many = _pick(_SHORT_COUNTS[kind], language)
     return (one if n == 1 else many).format(n=n)
 
 
-def _the_record_is_written_in(recorded: str | None, language: str | None) -> str:
-    """"; it is written in English" when the record's language is not the one being spoken, else
-    "" — the person is told once, in their own language, which one the text they can ask for is
-    in. Compared by language, never by region: a Brazilian reader of a `pt-PT` record is not
-    told."""
-    if not recorded:
-        return ""
-    spoken_base = variant.spelled(language or DEFAULT_LANGUAGE).partition("-")[0]
-    recorded_base = variant.spelled(recorded).partition("-")[0]
-    if not recorded_base or recorded_base == spoken_base:
-        return ""
-    known = _CODE_NAMED.get(recorded_base)
-    named = _pick(_NAMED[known], language) if known else recorded
-    return _pick(_SHORT_WRITTEN, language).format(language=named)
-
-
-def short_confirmation(*, title: str, summary: list[str], criteria: int, questions: int = 0,
-                       relations: list[tuple[str, int | None, str]] | None = None,
-                       recorded: str | None = None, language: str | None = None) -> str:
-    """The proposal as a person first reads it: short, in THEIR language, the whole text one step
-    away ("show it"). The title and the summary are the drafter's words; every other word is the
-    platform's, in `language`. What it relies on or reverses is told before the question and in
-    ONE line (`relations`: `(kind, requirement number, gist)`, the gist the drafter's own one line
-    in the person's language): the part of a proposal a person must not miss, said short. The
-    record's long explanations are in the whole frame and the structured reply.
-
-    Nothing here is recorded: the yes records the staged text, whole, whether or not it was read
-    (`staging.remember`, `confirm`), and the whole of it is in the structured reply."""
-    what = _counted("criteria", criteria, language)
-    if questions:
-        what += _pick(_SHORT_AND, language) + _counted("questions", questions, language)
-    bullets = "\n".join(f"• {line}" for line in summary)
-    return (_pick(_SHORT_HEAD, language).format(title=title)
-            + (f"\n\n{bullets}" if bullets else "")
-            + relations_block(relations or [], language)
-            + "\n\n" + _pick(_SHORT_FULL, language).format(
-                what=what, written=_the_record_is_written_in(recorded, language))
-            + "\n" + _pick(_SHORT_YES, language))
-
-#: WHAT A PROPOSAL RELIES ON OR REVERSES, SAID IN THE CHAT (2026-12-09). The record's explanation
-#: of each related requirement is a paragraph in the RECORD's language, and was appended whole
-#: under a header to a person who speaks another one: 350 words of English before a yes. The
-#: chat says it in a line; the paragraphs stay in the whole frame ("show it") and in
-#: `Proposal.relations`.
-_RELATED = {
-    "pt-BR": ("Está ligado ao requisito {numbers}, sem alterá-lo.",
-              "Está ligado aos requisitos {numbers}, sem alterá-los."),
-    "en": ("It ties in with requirement {numbers}, without changing it.",
-           "It ties in with requirements {numbers}, without changing them."),
-}
-_RELATED_UNNAMED = {"pt-BR": "Está ligado a algo que já foi decidido, sem alterá-lo.",
-                    "en": "It ties in with something already decided, without changing it."}
-#: ONE HEADER PER KIND, what each does to what was decided (#676: a duplicate told as "this changes
-#: something already decided" says something false).
-_REVERSED_HEAD = {
-    "pt-BR": {"contradicts": "⚠️ Antes de confirmar, isto muda algo que já foi decidido:",
-              "duplicates": "⚠️ Antes de confirmar, isto repete algo que já foi decidido:"},
-    "en": {"contradicts": "⚠️ Before you confirm, this changes something already decided:",
-           "duplicates": "⚠️ Before you confirm, this repeats something already decided:"},
-}
-#: said when the drafter gave no gist: the kind in the platform's words, never the record's text
-_REVERSED = {
-    "pt-BR": {"contradicts": "vai contra o que ficou decidido",
-              "duplicates": "repete o que ficou decidido"},
-    "en": {"contradicts": "this goes against what was decided",
-           "duplicates": "this repeats what was decided"},
-}
 #: A gist is ONE line: its first sentence, and never more than this many characters.
 _GIST_CHARS = 160
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s")
@@ -907,150 +626,6 @@ def _one_line(gist: str) -> str:
     return said if len(said) <= _GIST_CHARS else said[:_GIST_CHARS - 1].rstrip() + "…"
 
 
-def _numbers_said(numbers: list[int], language: str | None) -> str:
-    named = [str(n) for n in numbers]
-    return (", ".join(named[:-1]) + _pick(_SHORT_AND, language) + named[-1]
-            if len(named) > 1 else named[0])
-
-
-def relations_block(relations: list[tuple[str, int | None, str]], language: str | None) -> str:
-    """The short proposal's account of what it relies on or reverses. A contradiction or a
-    duplicate is a short sentence of its own, under a warning; whatever only builds on or narrows
-    a requirement is ONE line naming them. A kind nobody wrote words for is told as the strongest,
-    as in the whole frame."""
-    reversed_words = _pick(_REVERSED, language)
-    heads = _pick(_REVERSED_HEAD, language)
-    strongest = next(iter(_pick(_CONFLICT_KINDS, language)))
-    known = set(_pick(_CONFLICT_KINDS, language))
-    warned: dict[str, list[str]] = {}
-    tied: list[int] = []
-    tied_unnamed = False
-    for kind, number, gist in relations:
-        kind = kind if kind in known else strongest
-        if kind in reversed_words:
-            ref = (engine_said("conflict_requirement", language=language, number=number)
-                   if number else engine_said("conflict_decided", language=language))
-            warned.setdefault(kind, []).append(
-                f"• {ref} — {_one_line(gist) or reversed_words[kind]}")
-        elif number:
-            tied.append(number)
-        else:
-            tied_unnamed = True
-    lines = [heads[kind] + "\n" + "\n".join(bullets) for kind, bullets in warned.items()]
-    if tied:
-        one, many = _pick(_RELATED, language)
-        said = one if len(tied) == 1 else many
-        lines.append(said.format(numbers=_numbers_said(tied, language)))
-    elif tied_unnamed:
-        lines.append(_pick(_RELATED_UNNAMED, language))
-    return "".join("\n\n" + line for line in lines)
-
-
-_CONFLICT_HEAD = {"pt-BR": "\n\n⚠️ Antes de confirmar: ", "en": "\n\n⚠️ Before you confirm, "}
-#: Each kind of conflict the drafter records (`role.Conflict.kind`), in its own words: what it
-#: does to what was decided, then what that means. THE FRAME SAID "A CHANGE OF MIND" OF EVERY
-#: KIND (#676): a date format that only narrowed a requirement, contradicting nothing, was told
-#: as one right before the yes. Only a contradiction is; the first kind is the fallback, so a kind
-#: nobody wrote words for is told as the strongest.
-_CONFLICT_KINDS = {
-    "pt-BR": {
-        "contradicts": ("isso vai contra algo que já foi decidido:",
-                        "Ou seja, é uma mudança de ideia, não um acréscimo — o que tudo bem, mas "
-                        "vale dizer em voz alta."),
-        "duplicates": ("isso repete algo que já foi decidido:",
-                       "Ou seja, talvez já esteja prometido — vale conferir antes de registrar de "
-                       "novo."),
-        "narrows": ("isso detalha algo que já foi decidido:",
-                    "Ou seja, acrescenta ao que já existe sem desfazer nada."),
-        "depends_on": ("isso depende de algo que já foi decidido:",
-                       "Ou seja, só funciona junto com o que já existe — se aquilo mudar, isto "
-                       "muda também."),
-    },
-    "en": {
-        "contradicts": ("this runs against something we already decided:",
-                        "So it's a change of mind, not an addition — which is fine, but worth "
-                        "saying out loud."),
-        "duplicates": ("this repeats something we already decided:",
-                       "So it may already be promised — worth checking before writing it down "
-                       "again."),
-        "narrows": ("this adds detail to something we already decided:",
-                    "So it adds to what is already there without undoing any of it."),
-        "depends_on": ("this builds on something we already decided:",
-                       "So it only works together with what is already there — if that changes, "
-                       "this changes too."),
-    },
-}
-#: What a person hears when a requirement lands. NO URL, and that is the point: a link to a code
-#: forge is delivery machinery (ADR-0026), and the person who runs an accounting firm cannot judge a
-#: markdown diff. What they can judge is the SENTENCE — which they already approved, in their own
-#: words, before this was written.
-#:
-#: Two versions, because "merged" and "still open" are different facts and one message for both is
-#: the class this codebase keeps paying for. The second is a degradation with a name, not a
-#: hedge: the proposal exists, the team can finish it, and the role itself cannot see it yet.
-#: FIRST PERSON, like its unmerged sibling below, and that is not a style choice.
-#:
-#: This used to read "Pronto — está escrito como *requisito N*". The passive participle is the same
-#: word a product owner uses all day about DOCUMENTS — "é a única promessa escrita", "nenhum outro
-#: assunto está escrito", "continuam sem uma linha escrita" — so the false-claim detector could
-#: either see this sentence and fire on all of those, or spare those and go blind to this one.
-#: A word that means two things cannot be made to mean one by tuning the list that reads it.
-#:
-#: So the SENTENCE became unambiguous instead of the detector. "Escrevi" says who did it and when,
-#: which is what a success line is for, and it costs nothing a client would miss.
-_WRITTEN_UP = {
-    "pt-BR": ("Pronto — **escrevi** o *requisito {number}: {title}* na nossa base.\n\n"
-              "Ainda **não** é um acordo: é um texto proposto. Quando você me disser que está "
-              "acordado, aí sim vira promessa e a fábrica passa a defender isso. "
-              "**Nada está sendo construído ainda**."),
-    "en": ("Done — I **wrote** *requirement {number}: {title}* into our base.\n\n"
-           "It is NOT an agreement yet: it is a proposed text. When you tell me it is agreed it "
-           "becomes a promise and the factory starts defending it. "
-           "**Nothing is being built yet**."),
-}
-#: …AND WHEN IT LEAVES QUESTIONS OPEN, its agreement is not offered: how many, and the first
-#: (`agreement_waits`), which the person may answer right there.
-_WRITTEN_UP_OPEN = {
-    "pt-BR": ("Pronto — **escrevi** o *requisito {number}: {title}* na nossa base.\n\n{waits}\n\n"
-              "**Nada está sendo construído ainda**."),
-    "en": ("Done — I **wrote** *requirement {number}: {title}* into our base.\n\n{waits}\n\n"
-           "**Nothing is being built yet**."),
-}
-#: The agreement of a requirement with questions open, said to whoever was offered it.
-_AGREEMENT_WAITS = {
-    "pt-BR": {"one": ("O requisito {number} ainda não pode ser acordado: uma pergunta continua em "
-                      "aberto: {first}"),
-              "many": ("O requisito {number} ainda não pode ser acordado: {count} perguntas "
-                       "continuam em aberto. A primeira: {first}")},
-    "en": {"one": ("Requirement {number} cannot be agreed yet: one question is still open: "
-                   "{first}"),
-           "many": ("Requirement {number} cannot be agreed yet: {count} questions are still open. "
-                    "The first: {first}")},
-}
-#: …AND WHEN ITS QUESTIONS ARE RECORDED IN ANOTHER LANGUAGE than the person's, none is quoted: a
-#: requirement keeps them in the records' language, and this sentence is ours, never translated.
-#: The role, asked which they are, reads every one and says them in the person's language.
-_AGREEMENT_WAITS_UNQUOTED = {
-    "pt-BR": {"one": ("O requisito {number} ainda não pode ser acordado: uma pergunta continua em "
-                      "aberto. Pergunte qual é e eu digo."),
-              "many": ("O requisito {number} ainda não pode ser acordado: {count} perguntas "
-                       "continuam em aberto. Pergunte quais são e eu digo cada uma.")},
-    "en": {"one": ("Requirement {number} cannot be agreed yet: one question is still open. Ask "
-                   "which it is and I will say it."),
-           "many": ("Requirement {number} cannot be agreed yet: {count} questions are still open. "
-                    "Ask which they are and I will say each one.")},
-}
-_WRITTEN_UP_UNMERGED = {
-    # the reassurance belongs in BOTH versions: whether or not it landed, the thing a person most
-    # needs to know is that nobody has started spending on it. A test caught its absence here.
-    "pt-BR": ("Escrevi o *requisito {number}: {title}* e guardei em segurança, mas ele ainda não "
-              "entrou na base — o time precisa concluir esse passo. Eu mesma ainda não consigo "
-              "lê-lo, então não vou responder sobre ele até entrar. "
-              "**Nada está sendo construído ainda**."),
-    "en": ("I wrote *requirement {number}: {title}* and it is safe, but it has not landed in the "
-           "base yet — the team has to finish that step. I cannot read it myself until it does, so "
-           "I will not answer about it before then. **Nothing is being built yet**."),
-}
 _CANNOT_WRITE_NONE = {
     "pt-BR": ("Posso conversar sobre isso e preparar uma proposta, mas ainda não há ninguém "
               "habilitado a aprovar o que eu registro. Peça essa permissão a quem me configurou."),
@@ -1112,25 +687,6 @@ _BROKE = {
               "automaticamente. Pode repetir daqui a pouco, ou reformular, que eu tento de novo."),
     "en": ("Something broke on my side while handling that — it wasn't you. The team has been "
            "alerted automatically. Try again shortly, or rephrase it, and I'll have another go."),
-}
-#: The door's three words of presence (#266 slice 3). NEUTRAL IN GENDER, like the introduction
-#: below — "você é o próximo" would guess at a person the role cannot see — and naming nobody: the
-#: busy acknowledgement is read by one person about another's turn.
-_HEARD = {
-    "pt-BR": "recebi sua mensagem.",
-    "en": "I have your message.",
-}
-_YOU_ARE_NEXT = {
-    "pt-BR": "recebi sua mensagem — a próxima resposta é a sua.",
-    "en": "I have your message — you are next.",
-}
-_IN_ORDER = {
-    "pt-BR": "recebi sua mensagem — respondo em ordem, e há {ahead} antes da sua.",
-    "en": "I have your message — I answer in order, and there are {ahead} ahead of yours.",
-}
-_OVERHEARD = {
-    "pt-BR": "isto ficou na sala, não veio para mim — me mencione para me perguntar algo.",
-    "en": "that stays with the room; it was not for me — mention me to ask me something.",
 }
 _HANDED_OFF = {
     "pt-BR": ("isto está levando mais tempo do que uma resposta comporta — continuo trabalhando "
@@ -1288,56 +844,6 @@ _FIRST = {
 }
 
 
-def confirmation_request(*, title: str, must_be_true: list[str],
-                         conflicts: list[str | tuple[str, str]] | None = None,
-                         language: str | None = None) -> str:
-    """What the client is asked to confirm, before anything is written up for the team.
-
-    This confirmation is the PROVENANCE — the record of who wanted it and when — which is why it
-    happens in the conversation with the person who wanted it, and not on an artefact they would
-    never open.
-
-    A conflict is `(kind, line)`, told under its kind's words (#676); a bare line is a
-    contradiction, as every conflict was told before the kind reached this far."""
-    return _pick(_CONFIRM, language).format(
-        title=title, items="\n".join(f"• {c}" for c in must_be_true),
-        conflicts=_conflict_block(conflicts or [], language))
-
-
-def _conflict_block(conflicts: list[str | tuple[str, str]], language: str | None) -> str:
-    words = _pick(_CONFLICT_KINDS, language)
-    strongest = next(iter(words))
-    grouped: dict[str, list[str]] = {}
-    for c in conflicts:
-        kind, line = c if isinstance(c, tuple) else (strongest, c)
-        grouped.setdefault(kind if kind in words else strongest, []).append(line)
-    parts = []
-    for kind in (k for k in words if k in grouped):
-        lead, coda = words[kind]
-        items = "\n".join(f"• {line}" for line in grouped[kind])
-        parts.append(f"{lead if not parts else lead[:1].upper() + lead[1:]}\n{items}\n\n{coda}")
-    return _pick(_CONFLICT_HEAD, language) + "\n\n".join(parts) if parts else ""
-
-
-#: THE CARD BEFORE THE PROMISE (ADR-0047 §2): what the requester reads right after the first yes.
-#: The second question is asked here, on the thing that will be worked.
-_CARDS_OPENED_AWAITING = {
-    "pt-BR": ("Abri {cards} para esse requisito, na coluna {backlog}, ainda **sem aceite**. Você "
-              "confirma que é isso que o produto promete? Se sim, o aceite fica registrado no "
-              "cartão, em seu nome — e só aí vira promessa. **Nada está sendo construído ainda**."),
-    "en": ("I opened {cards} for this requirement, in the {backlog}, **not yet accepted**. Do you "
-           "confirm this is what the product promises? If so, the acceptance is recorded on the "
-           "card in your name — and only then does it become a promise. "
-           "**Nothing is being built yet**."),
-}
-#: …and the same card over a requirement that cannot be agreed yet: no question is asked, and what
-#: holds it follows (`questions_before_agreeing`).
-_CARDS_OPENED_HELD = {
-    "pt-BR": ("Abri {cards} para esse requisito, na coluna {backlog}, ainda **sem aceite**. "
-              "**Nada está sendo construído ainda**."),
-    "en": ("I opened {cards} for this requirement, in the {backlog}, **not yet accepted**. "
-           "**Nothing is being built yet**."),
-}
 #: The comment on the card (ADR-0047 §3). `{actor}` is the person who said yes; `{behalf}` names
 #: the requester when somebody else accepted for them.
 _ACCEPTANCE_STAMP = {
@@ -1396,89 +902,6 @@ def _named_cards(cards: list[str], language: str | None, words=None) -> str:
         return one.format(one=refs[0])
     joiner = _pick(_AND, language)
     return many.format(many=", ".join(refs[:-1]) + joiner + refs[-1])
-
-
-#: …and the question alone, when every card was there already and was written again: "I opened" is
-#: not said of them, and the question stays (the second yes is staged all the same).
-_CARDS_ASK_ONLY = {
-    "pt-BR": ("Você confirma que é isso que o produto promete? Se sim, o aceite fica registrado no "
-              "cartão, em seu nome — e só aí vira promessa. **Nada está sendo construído ainda**."),
-    "en": ("Do you confirm this is what the product promises? If so, the acceptance is recorded on "
-           "the card in your name — and only then does it become a promise. "
-           "**Nothing is being built yet**."),
-}
-
-
-def cards_opened_awaiting(*, cards: list[str], number: int, language: str | None = None,
-                          backlog: str = "", held: str = "", opened: bool = True) -> str:
-    """`backlog` is what the card's board calls it — see `column_said`. `held` is the sentence said
-    instead of asking for the agreement, while it would be refused. `opened` is False when no card
-    was opened now: the question is all there is."""
-    if not opened:
-        return held or _pick(_CARDS_ASK_ONLY, language)
-    said = _pick(_CARDS_OPENED_HELD if held else _CARDS_OPENED_AWAITING, language).format(
-        cards=_named_cards(cards, language), number=number,
-        backlog=column_said(backlog, "backlog"))
-    return f"{said}\n\n{held}" if held else said
-
-
-#: THE FILES A FIRST YES KEPT WITH THE PRODUCT (S3, #1020): where each one is now, said to the
-#: person who gave them, so nobody has to ask for the content to be copied into a card.
-_DOCUMENT_FILED = {
-    "pt-BR": "Guardei {name} com o produto, em `{path}`: os cartões que dependem dele usam o "
-             "trecho de que precisam.",
-    "en": "I kept {name} with the product, at `{path}`: the cards that depend on it carry the "
-          "part they need.",
-}
-_DOCUMENT_NOT_FILED = {
-    "pt-BR": "Não consegui guardar {name} com o produto ({why}) — os cartões não terão o trecho "
-             "dele.",
-    "en": "I could not keep {name} with the product ({why}) — the cards will not carry its text.",
-}
-
-
-def documents_filed(documents, *, language: str | None = None) -> str:
-    """One sentence per file the first yes filed, or could not: the path the person is told."""
-    lines = []
-    for doc in documents:
-        if getattr(doc, "path", ""):
-            lines.append(_pick(_DOCUMENT_FILED, language).format(name=doc.name, path=doc.path))
-        else:
-            lines.append(_pick(_DOCUMENT_NOT_FILED, language).format(
-                name=doc.name, why=str(getattr(doc, "why", "") or "").rstrip(".")))
-    return "\n".join(lines)
-
-
-#: WHAT OF A PERSON'S DOCUMENT WAS NOT USED (`documents/given.py`), by its name: a part of it, or
-#: none of its text could be read.
-_DOCUMENT_IN_PART = {
-    "pt-BR": "De “{name}” ficaram de fora {left_out} de {of} caracteres: não couberam no que leio "
-             "de uma vez. Se o que falta importa aqui, envie essa parte em um arquivo menor ou "
-             "escreva-a aqui.",
-    "en": "{left_out} of the {of} characters of “{name}” were left out: they did not fit in what I "
-          "read at once. If what is missing matters here, send that part in a smaller file or "
-          "write it here.",
-}
-_DOCUMENT_UNREAD = {
-    "pt-BR": "Não consegui ler o texto de “{name}”, e nada dele foi usado. Envie-o em outro "
-             "formato (texto, Word ou um PDF com texto) ou escreva aqui o que importa dele.",
-    "en": "I could not read the text of “{name}”, and nothing of it was used. Send it in another "
-          "format (text, Word or a PDF with text), or write here what matters of it.",
-}
-
-
-def documents_left_out(documents, *, language: str | None = None) -> str:
-    """One sentence per document (`given.LeftOut`) a draft or a breakdown was not written from
-    whole: which, by how much, and what the person can do. "" for none."""
-    return "\n".join(
-        _pick(_DOCUMENT_IN_PART if doc.of else _DOCUMENT_UNREAD, language).format(
-            name=doc.name, left_out=_figure(doc.left_out, language), of=_figure(doc.of, language))
-        for doc in documents or ())
-
-
-def _figure(number: int, language: str | None) -> str:
-    """A number with its thousands apart, as the language writes them."""
-    return f"{number:,}".replace(",", _pick({"pt-BR": ".", "en": ","}, language))
 
 
 #: THE QUESTION ASKED ONCE PER CARD WRITTEN WITH A CRITERION A PERSON VERIFIES (S3): no check of
@@ -1605,14 +1028,6 @@ def settled_where(where: str, *, language: str | None = None) -> str:
     return words.get(where, words["conversation"])
 
 
-#: A DELIVERABLE THAT IS NOT A CARD FOR THE BUILDER (S3, #1021): a business document or a
-#: decision, which the tech-lead handed to the product role to record with the requirements.
-_ROUTED_TO_THE_REQUIREMENTS = {
-    "pt-BR": "“{title}” é {kind}, não código: não abri cartão para a fábrica, e proponho "
-             "registrá-lo junto dos requisitos.",
-    "en": "“{title}” is {kind}, not code: I opened no card for the factory, and I propose "
-          "recording it with the requirements.",
-}
 _ROUTED_KIND = {
     "pt-BR": {"document": "um documento", "decision": "uma decisão"},
     "en": {"document": "a document", "decision": "a decision"},
@@ -1623,12 +1038,6 @@ _ROUTED_IN_A_BREAKDOWN = {
     "en": "These did not become cards, because they are {kinds} and not code: {titles}. Ask me to "
           "record them with the requirements.",
 }
-
-
-def routed_to_the_requirements(*, title: str, kind: str, language: str | None = None) -> str:
-    kinds = _pick(_ROUTED_KIND, language)
-    return _pick(_ROUTED_TO_THE_REQUIREMENTS, language).format(
-        title=title, kind=kinds.get(kind, kinds["document"]))
 
 
 def breakdown_routed(titles: list[str], kinds: list[str], *,
@@ -1677,22 +1086,6 @@ def acceptance_not_stamped(*, language: str | None = None) -> str:
     return _pick(_ACCEPTANCE_NOT_STAMPED, language)
 
 
-def agreement_waits(*, number: int, count: int, first: str, language: str | None = None) -> str:
-    """That requirement `number` is not agreed while a question is open: how many are, from its
-    document, and the first — when it is written in the person's language.
-
-    SEEN ON A DEPLOYMENT: the reply after a requirement was recorded quoted its first question in
-    the records' language inside a sentence in the person's. The requirement holds its questions
-    in the records' language, which need not be the person's; a question whose words do not say
-    is no longer quoted: seen on a test product, "…A primeira: How many days without use count as
-    'a long time'?" in a Portuguese conversation — the language reader could not tell a long
-    question with one English word, and "cannot tell" quoted it."""
-    first = " ".join(str(first).split())
-    table = _AGREEMENT_WAITS if _in_their_language(first, language) else _AGREEMENT_WAITS_UNQUOTED
-    return _pick(table, language)["one" if count == 1 else "many"].format(
-        number=int(number), count=count, first=first)
-
-
 def _in_their_language(text: str, language: str | None) -> bool:
     """Whether `text` may be quoted to somebody speaking `language`: only when its words SAY it is
     the same language (any region). When they cannot tell, the sentence that quotes nothing is
@@ -1702,48 +1095,6 @@ def _in_their_language(text: str, language: str | None) -> bool:
     written = spoken.read(text)
     base = variant.spelled(language or DEFAULT_LANGUAGE).partition("-")[0]
     return written is not None and variant.spelled(written).partition("-")[0] == base
-
-
-def written_up(*, title: str, url: str, number: int, language: str | None = None,
-               merged: bool = True, questions: list[str] | None = None) -> str:
-    """What the client reads after a requirement is written. With `questions` open it says how many
-    and asks the first, where it would say how to agree it.
-
-    `url` is still accepted and DELIBERATELY UNUSED in the text: the caller has it for the log and
-    the team, and passing it here used to put a GitHub link in front of somebody who cannot act on
-    one. Removing the parameter would have made every caller change; ignoring it keeps the seam and
-    kills the leak."""
-    if merged and questions:
-        return _pick(_WRITTEN_UP_OPEN, language).format(
-            title=title, number=number, waits=agreement_waits(
-                number=number, count=len(questions), first=questions[0], language=language))
-    catalogue = _WRITTEN_UP if merged else _WRITTEN_UP_UNMERGED
-    return _pick(catalogue, language).format(title=title, number=number)
-
-
-#: Where the conversation's plan stands once one of its requirements is written (#485): the next
-#: item and how many are still to write — and that every item is written, only when none is left.
-_PLAN_PROGRESS = {
-    "pt-BR": ("Próximo item do plano: {position}. *{title}* — faltam {remaining} de {total} "
-              "requisitos para escrever."),
-    "en": "Next item of the plan: {position}. *{title}* — {remaining} of {total} still to write.",
-}
-_PLAN_DONE = {
-    "pt-BR": "Todos os {total} requisitos do plano estão escritos.",
-    "en": "Every item of the plan is written — all {total} of them.",
-}
-
-
-def plan_progress(*, next_position: int = 0, next_title: str = "", remaining: int, total: int,
-                  language: str | None = None) -> str:
-    """The engine's sentence about the conversation's plan after one of its requirements is
-    written (#485): the next item and how many remain while any does, and that the plan is
-    written only when none does. The role's own words about the plan are never corrected
-    (ADR-0031); this is the platform saying what it recorded."""
-    if remaining > 0:
-        return _pick(_PLAN_PROGRESS, language).format(position=next_position, title=next_title,
-                                                      remaining=remaining, total=total)
-    return _pick(_PLAN_DONE, language).format(total=total)
 
 
 #: A change is live somewhere a person can look at it. NOT a release announcement: it asks, and
@@ -1938,34 +1289,6 @@ def own_voice_kind(text: str) -> str:
             if flat and (said == flat or said.endswith(flat)):
                 return kind
     return ""
-
-
-def heard(*, language: str | None = None, agent_name: str = "") -> str:
-    """The door's acknowledgement when it could not tell where the message stands — the engine
-    was slow to say — and so promises only what is certain: the message is kept."""
-    sig = f"{agent_name}: " if agent_name.strip() else ""
-    return sig + _pick(_HEARD, language)
-
-
-def you_are_next(*, ahead: int = 1, language: str | None = None, agent_name: str = "") -> str:
-    """BUSY IS A PRESENCE, NEVER A REFUSAL (ADR-0051 D5): the acknowledgement a person gets, within
-    two seconds, when the role is answering somebody else in the same conversation.
-
-    IT NAMES NOBODY, and there is no placeholder in any language that could: who the role is
-    answering is not the sender's to know. What it says is that the message is kept and where it
-    stands — next, or with `ahead` turns in front of it."""
-    sig = f"{agent_name}: " if agent_name.strip() else ""
-    if ahead <= 1:
-        return sig + _pick(_YOU_ARE_NEXT, language)
-    return sig + _pick(_IN_ORDER, language).format(ahead=ahead)
-
-
-def overheard(*, language: str | None = None, agent_name: str = "") -> str:
-    """The acknowledgement for a message said in a group to somebody else (ADR-0051 D14): kept,
-    and not for the role — and how to make the next one for it. Shown to its sender alone, where
-    a transport can (the panel's note under their own message); never posted into the room."""
-    sig = f"{agent_name}: " if agent_name.strip() else ""
-    return sig + _pick(_OVERHEARD, language)
 
 
 def handed_off(*, language: str | None = None, agent_name: str = "", stage: str = "") -> str:
@@ -2551,11 +1874,6 @@ def changed_since(what: str, *, number: int = 0, cards=(), language: str | None 
 def not_as_read(*, what: str, language: str | None = None) -> str:
     """A yes that wrote nothing, because `what` is there by now."""
     return _pick(_CHANGED_SINCE, language)["head"].format(what=what).strip()
-
-
-def now_it_does(*, language: str | None = None) -> str:
-    """…above what a yes to the same thing does now, when that is shown with it."""
-    return _pick(_CHANGED_SINCE, language)["now"]
 
 
 def show_it_again(language: str | None = None) -> str:
@@ -3539,9 +2857,9 @@ _BREAKDOWN_SAID = {
         "en": ("that piece of work is already in {ref} — I pointed the requirement there instead "
                "of opening a new card")},
     # NOT "THE OTHERS WENT AHEAD" (review of #580): with two cards refused it was false for the
-    # second, and the reply's head already says which cards were opened. THE PERSON'S OWN REFUSAL
-    # (`cards.the_requesters`): the requirement leaves a question only they can answer, and the
-    # summary asks it (`breakdown_summary`'s `asks`)
+    # second, and the reply's head already says which cards were opened. THE PERSON'S OWN
+    # REFUSAL: the requirement leaves a question only they can answer, and the summary asks it
+    # (`breakdown_summary`'s `asks`)
     "not_vetted": {
         "pt-BR": "não abri o cartão “{title}”: {why}",
         "en": "I did not open the card “{title}”: {why}"},
@@ -4194,23 +3512,6 @@ def proposal_gone(*, language: str | None = None) -> str:
     return _pick(_CLICK_GONE, language)
 
 
-#: What a person off the allowlist reads after their own yes (#1012): the number, the state, and
-#: whose acceptance it waits for. Recording promises nothing, so it needs no allowlist; accepting
-#: does (ADR-0047 §4, amended).
-_WRITTEN_UP_AWAITING = {
-    "pt-BR": ("Registrei como *REQ-{number:04d}: {title}* — estado: **proposto**, aguardando "
-              "{names} aceitar. Ainda **não** é uma promessa e **nada está sendo construído**."),
-    "en": ("Recorded as *REQ-{number:04d}: {title}* — state: **proposed**, waiting for {names} to "
-           "accept it. It is **not** a promise yet and **nothing is being built**."),
-}
-
-
-def written_up_awaiting(*, title: str, number: int, approvers: list[str],
-                        language: str | None = None) -> str:
-    return _naming(_pick(_WRITTEN_UP_AWAITING, language), approvers, language, title=title,
-                   number=number)
-
-
 def proposal_expired(*, language: str | None = None) -> str:
     return _pick(_PROPOSAL_EXPIRED, language)
 
@@ -4712,26 +4013,6 @@ _WAITS_FOR_CODE = {
            "requirement {number} to be broken into tasks."),
 }
 
-#: …and what the conversation says when it has just written one: no card was opened for the second
-#: yes to be given on (ADR-0047 §2), so the yes is asked for on the requirement itself.
-_WRITTEN_BEFORE_CODE = {
-    "pt-BR": ("Ainda não há cartão para ele: o código do produto ainda não começou, então as "
-              "tarefas esperam por ele. O aceite não espera — diga sim e o requisito {number} fica "
-              "combinado agora."),
-    "en": ("There is no card for it yet: the product's code has not started, so its tasks wait "
-           "for it. Its acceptance does not wait — say yes and requirement {number} is agreed "
-           "now."),
-}
-
-
-_WRITTEN_BEFORE_CODE_HELD = {
-    "pt-BR": ("Ainda não há cartão para ele: o código do produto ainda não começou, então as "
-              "tarefas esperam por ele."),
-    "en": ("There is no card for it yet: the product's code has not started, so its tasks wait "
-           "for it."),
-}
-
-
 #: A PRODUCT WHOSE CODE REPOSITORY WAS CREATED BUT NOT ONBOARDED YET (#260): the breakdown waits
 #: until its box is proven on this deployment, and says which onboarding step is still missing.
 _WAITS_FOR_ONBOARDING = {
@@ -4757,15 +4038,6 @@ def breakdown_waits_for_onboarding(*, number: int, step: str,
     """Why an agreed requirement got no cards while a product created through its first source's
     `create` path has not had its box proven, naming the missing step."""
     return _pick(_WAITS_FOR_ONBOARDING, language).format(number=number, step=step)
-
-
-def written_before_code(*, number: int, language: str | None = None, held: str = "") -> str:
-    """What follows a written requirement on a product with no code repository yet — see
-    `_WRITTEN_BEFORE_CODE`. `held` is said instead of asking for the agreement, while it would be
-    refused."""
-    if held:
-        return f"{_pick(_WRITTEN_BEFORE_CODE_HELD, language)}\n\n{held}"
-    return _pick(_WRITTEN_BEFORE_CODE, language).format(number=number)
 
 
 #: A BREAKDOWN THE CONVERSATION STARTED, AND DOES NOT WAIT ON (#563 slice 18b, ADR-0051 D18). It
@@ -4905,6 +4177,19 @@ def breakdown_did_not_finish(*, number: int, agreed: bool = False,
 #: work of an accepted requirement is filed by its breakdown alone, so the card is not opened, and
 #: the sentence says what the requirement already has — and offers the breakdown when it has
 #: nothing, which the role proposes from whatever words ask for it (#565 slice c).
+_CANNOT_BE_CONFIRMED_NOW = {
+    "pt-BR": "Esta proposta foi preparada por uma versão anterior e já não pode ser confirmada: "
+             "nada foi escrito. Peça de novo aqui na conversa.",
+    "en": "This proposal was prepared by an earlier version and can no longer be confirmed: "
+          "nothing was written. Ask for it again here in the conversation.",
+}
+
+
+def cannot_be_confirmed_now(*, language: str | None = None) -> str:
+    """The answer to a yes on a proposal nothing writes from any more."""
+    return _pick(_CANNOT_BE_CONFIRMED_NOW, language)
+
+
 _TICKET_HELD = {
     "pt-BR": {
         "head": "Não abri esse card: ele é do *requisito {number}*, que está acordado",

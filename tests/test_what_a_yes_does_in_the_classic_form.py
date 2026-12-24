@@ -1,4 +1,4 @@
-"""What a person's words do in the classic form of the role (review of the classic reading)."""
+"""What a person's words do to the cards and the requirements already written."""
 # ruff: noqa: F811,F401
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from tests.a_product_session import ADMIN as PERSON  # noqa: E402
 from tests.test_what_was_read_before_the_yes_decides_the_write import (  # noqa: E402
     SECOND,
     _card,
+    _files,
     _front,
     _module,
     _proposed,
@@ -30,14 +31,14 @@ def _decided(session, ref: str):
     return other.ref
 
 
-def test_a_wait_a_person_decided_is_kept_when_the_card_is_written_again(session, monkeypatch):
+def test_a_wait_a_person_decided_is_kept_when_the_card_is_written_again(session):
     number, ref = _with_its_card(session)
     other = _decided(session, ref)
     before = _card(session, ref).waits_decided
-    _writes(monkeypatch, _front(SECOND, already_on_board=ref))
+    _writes(_front(SECOND))
     _proposed(session, SECOND, supersedes=[number])
 
-    [again] = _module(session).open_cards_for(number, actor=PERSON)
+    [again] = _files(session, number)
 
     card = _card(session, ref)
     assert again.rewritten, again
@@ -46,21 +47,21 @@ def test_a_wait_a_person_decided_is_kept_when_the_card_is_written_again(session,
     assert card.waits_decided.at == before.at
 
 
-def test_a_wait_the_tech_lead_wrote_is_the_new_texts_to_change(session, monkeypatch):
+def test_a_wait_the_tech_lead_wrote_is_the_new_texts_to_change(session):
     number, ref = _with_its_card(session)
     other = _module(session).file_ticket(title="Choose the template", described="x",
                                          reported_by=PERSON)
-    _writes(monkeypatch, _front(SECOND, already_on_board=ref, depends_on=[other.ref]))
+    _writes(_front(SECOND, depends_on=[other.ref]))
     _proposed(session, SECOND, supersedes=[number])
 
-    [again] = _module(session).open_cards_for(number, actor=PERSON)
+    [again] = _files(session, number)
 
     assert again.rewritten
     assert [canonical(d) for d in _card(session, ref).depends_on] == [canonical(other.ref)]
 
 
 def test_a_wait_a_person_decided_that_the_board_makes_a_circle_is_said_never_dropped(
-        session, monkeypatch):
+        session):
     number, ref = _with_its_card(session)
     other = _decided(session, ref)
     # the other card was mended by hand to wait for this one
@@ -69,10 +70,10 @@ def test_a_wait_a_person_decided_that_the_board_makes_a_circle_is_said_never_dro
     tracker.update_body(other, f"---\ndepends_on: [\"#{ref}\"]\n---\n{held.raw}")
     from beeverforge.product.board import forget_board
     forget_board()
-    _writes(monkeypatch, _front(SECOND, already_on_board=ref))
+    _writes(_front(SECOND))
     _proposed(session, SECOND, supersedes=[number])
 
-    [done] = _module(session).open_cards_for(number, actor=PERSON)
+    [done] = _files(session, number)
 
     assert not done.ok and done.because, done
     assert [canonical(d) for d in _card(session, ref).depends_on] == [canonical(other)]

@@ -431,7 +431,8 @@ def test_record_answer_is_declared_where_the_gate_is_and_stores_the_author_verba
     authority = src[src.index("WHAT WRITES WITHOUT ASKING"):src.index('"""', src.index(
         "WHAT WRITES WITHOUT ASKING"))]
     assert "record_answer" in authority
-    body = src[src.index("    def record_answer("):src.index("    def file_issues(")]
+    start = src.index("    def record_answer(")
+    body = src[start:src.index("\n    def ", start + 10)]
     assert "may_act" not in body.split('"""')[2], "provenance, not authorisation"
     assert "<@" not in body.split('"""')[2], "a tracker identity is not a chat mention"
     assert "decided_by=who" in body and "said_by=who" in body

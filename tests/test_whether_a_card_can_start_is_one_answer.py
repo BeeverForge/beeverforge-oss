@@ -115,31 +115,6 @@ def test_a_refusal_of_another_text_or_taken_in_shadow_holds_nothing(deployment, 
 
 # ── 2. board.md, the board page, the queue ─────────────────────────────────────────────────────
 
-def test_the_roles_board_never_lists_as_ready_to_approve_a_card_that_cannot_start(
-        deployment, cards):
-    from beeverforge.product.model import _board_of, _render_board
-
-    free = _card(deployment, "Free to start")
-    refused = _card(deployment, "Refused by the start check")
-    _refuse(deployment, refused)
-    refined = _awaiting(deployment, "Awaiting refinement")
-    words = _card(deployment, "Waits in words", waits="'the list of the third card'")
-    model = SimpleNamespace(gaps=[], key="acme", members=["acme"], history={}, now={})
-    model.history["acme"] = {"board": _board_of(deployment, model)}
-    text = _render_board(model, SimpleNamespace(requester=lambda who: who))
-
-    def part(name: str) -> str:
-        return text.split(f"#### {name}", 1)[1].split("####", 1)[0] if f"#### {name}" in text \
-            else ""
-
-    ready_ones, not_ready = part("Ready, and not approved"), part("Not ready")
-    for held in (refused, refined, words):
-        assert f"#{held} " not in ready_ones, ready_ones
-        assert f"#{held} " in not_ready, not_ready
-    assert QUESTION in not_ready and "awaiting refinement" in not_ready, not_ready
-    assert f"#{free} " not in not_ready
-
-
 def test_the_board_page_says_the_same(deployment, cards):
     from beeverforge.product import board_view
 
@@ -152,26 +127,6 @@ def test_the_board_page_says_the_same(deployment, cards):
     at = {c["ref"]: c for c in board["columns"]["backlog"]}
     assert at[refused]["ready"] is False and QUESTION in at[refused]["reason"], at[refused]
     assert at[refined]["ready"] is False and "awaiting refinement" in at[refined]["reason"]
-
-
-def test_a_queued_card_the_start_doors_will_turn_away_has_no_number(deployment, cards):
-    from beeverforge.product.model import _queue_lines, _queue_of
-    from beeverforge.techlead import sight
-
-    queued, _one = cards
-    _refuse(deployment, queued[0])
-
-    found = sight.queue(deployment, from_the_board=True)
-
-    assert found.place(queued[0]).position is None
-    assert QUESTION in found.place(queued[0]).turned_away
-    assert found.place(queued[1]).position == 1
-    lines = "\n".join(_queue_lines({"queue": _queue_of(deployment, SimpleNamespace(gaps=[]),
-                                                       found)}))
-    assert f"#{queued[0]}" in lines and "it has no number" in lines, lines
-    told = sight.render_queue(found.cards, {}, places=found.places)
-    [line] = [x for x in told.splitlines() if x.startswith(f"- #{queued[0]} ")]
-    assert "it has no number" in line and "ready to start" not in line, line
 
 
 # ── 3. the one function ────────────────────────────────────────────────────────────────────────

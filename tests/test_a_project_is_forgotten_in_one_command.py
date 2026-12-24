@@ -622,20 +622,31 @@ def test_every_kind_it_forgets_is_one_the_store_knows_and_never_the_people():
 
 
 def _laid_out(project, *titles: str) -> None:
-    """A plan kept in the project's store, as the plans laid out before are."""
+    """A plan kept in the project's store, as an earlier version left it."""
+    from beeverforge.paths import project_memory_dir
     from beeverforge.product import plans
 
-    items = [plans.PlanItem(id=n, position=n, title=t) for n, t in enumerate(titles, start=1)]
-    plans._change(project, lambda kept: kept.append(
-        plans.Plan(conversation="sala", laid_out_by="ana", items=items)) or True)
+    path = project_memory_dir(project) / plans.PLANS_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"plans": [{"conversation": "sala", "items": [
+        {"position": n, "title": t} for n, t in enumerate(titles, start=1)]}]}))
+
+
+def _plan_of(project) -> list[str] | None:
+    """The titles of the plan kept for the room, or None when the project keeps none."""
+    from beeverforge.paths import project_memory_dir
+    from beeverforge.product import plans
+
+    path = project_memory_dir(project) / plans.PLANS_FILE
+    kept = json.loads(path.read_text()).get("plans", []) if path.is_file() else []
+    return next(([i["title"] for i in p["items"]] for p in kept
+                 if p["conversation"] == "sala"), None)
 
 
 def test_the_plans_the_role_laid_out_go_with_the_intake_and_another_projects_stay(remembered):
     """#485: the plan the role laid out in a conversation is a store of its own (`plans.json`),
     holding requirement titles drawn from the conversation — forgotten with the intake, read back
     afresh from disk, and another project's plan left where it is."""
-    from beeverforge.product import plans
-
     books, shop = remembered["books"], remembered["shop"]
     _laid_out(books, "Saldo do mês", "Extrato")
     _laid_out(shop, "Carrinho")
@@ -645,8 +656,8 @@ def test_the_plans_the_role_laid_out_go_with_the_intake_and_another_projects_sta
     assert done.exit_code == 0, done.output
     intake = next(line for line in done.output.splitlines() if line.startswith("✓ intake:"))
     assert "1 plans" in intake, intake
-    assert plans.current(books, "sala") is None, "a forgotten project's plan was left behind"
-    assert [i.title for i in plans.current(shop, "sala").items] == ["Carrinho"], \
+    assert _plan_of(books) is None, "a forgotten project's plan was left behind"
+    assert _plan_of(shop) == ["Carrinho"], \
         "another project's plan went"
 
 
@@ -691,7 +702,6 @@ def test_forget_conversations_deletes_the_plans_laid_out_in_them(remembered):
     layer forgets the plans of every registry project of the product — and another product's
     plan stays."""
     from beeverforge.cli import app
-    from beeverforge.product import plans
 
     books, books_api, shop = remembered["books"], remembered["books-api"], remembered["shop"]
     for project in (books, books_api, shop):
@@ -700,9 +710,9 @@ def test_forget_conversations_deletes_the_plans_laid_out_in_them(remembered):
     done = CliRunner().invoke(app, ["project", "forget-conversations", "books", "--yes"])
 
     assert done.exit_code == 0, done.output
-    assert plans.current(books, "sala") is None, "a forgotten conversation's plan was left behind"
-    assert plans.current(books_api, "sala") is None, "the product's other member kept its plan"
-    assert [i.title for i in plans.current(shop, "sala").items] == ["Saldo do mês"], \
+    assert _plan_of(books) is None, "a forgotten conversation's plan was left behind"
+    assert _plan_of(books_api) is None, "the product's other member kept its plan"
+    assert _plan_of(shop) == ["Saldo do mês"], \
         "another product's plan went"
 
 

@@ -40,7 +40,7 @@ from beeverforge.contracts.product import ProductConfig
 from beeverforge.contracts.project import Project
 from beeverforge.memory import transcript
 from beeverforge.memory.transcript import TRANSCRIPT_KIND
-from beeverforge.product import addressing, door, speaker, voice
+from beeverforge.product import addressing, door, speaker
 from beeverforge.product.engine import Message, Reply
 from beeverforge.product.key import product_key
 from beeverforge.product.module import may_act
@@ -298,7 +298,7 @@ def test_a_kept_message_posts_nothing_into_a_chat_room(monkeypatch):
 
     async def _kept(message, *, project=None, acknowledged=None, **_kw):
         ack = door.Ack(accepted=True, id=message.id, state=door.OVERHEARD,
-                       text=voice.overheard(language=LANG, agent_name=AGENT))
+                       text="kept, and said to nobody in the room")
         acknowledged(ack)
         return ack, []
 

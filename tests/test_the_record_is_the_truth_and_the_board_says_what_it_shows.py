@@ -18,7 +18,6 @@ THE RULE, held here:
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
 
 import pytest
 
@@ -285,19 +284,6 @@ def test_delivered_counts_the_cards_whose_latest_move_is_a_delivery():
                              _row(9, 2, "reopened", after="backlog")))
     found = story.delivered({"7": _a_life(), "9": reopened})
     assert [card for card, _when in found] == ["7"]
-
-
-def test_the_product_owner_role_reads_every_cards_story_from_the_record(deployment):
-    from beeverforge.lifecycle import record
-    from beeverforge.product.model import _record_of
-
-    sink = record.keyed_sink()
-    for row in _a_life().rows:
-        record.write(sink, ROOM, row)
-    model = SimpleNamespace(gaps=[])
-    text = _record_of(deployment, model)
-    assert "## #7 — now delivered" in text and "https://forge.example/acme/pull/9" in text
-    assert model.gaps == []
 
 
 def test_a_card_is_asked_about_by_number_through_its_row(deployment):

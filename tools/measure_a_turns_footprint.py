@@ -223,7 +223,6 @@ def measure(regime: str, turns: int, copies: int = 1) -> list[dict]:
                       ci=ProviderRef(kind="none", repo="harbourline", options={}),
                       product=ProductConfig(docs_repo="harbourline-context", admins=["ines"]))
     product_module.ProductModule._clone_url = lambda self, repo: urls[repo]
-    product_module._the_read_model = lambda module, root: {}   # the read model is not the mount
     spent = SPENT
     _timed(product_module.ProductModule, "_source_checkouts", "sync")
     _timed(workspace, "compose", "view")

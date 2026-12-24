@@ -1,12 +1,9 @@
-"""The product role's facts pack and its two prompts for a fixed fixture — what
-`tests/fixtures/the_product_role_as_recorded/` holds as the core wrote them before the
-knowledge-source axis existed (ADR-0052 D15), and what a test writes now to compare with them.
+"""A fixed fixture of the product role for the knowledge source's tests (ADR-0052 D15): its
+project, its index, and a module that stands in for a turn; and the registry the platform writes
+for a project that never named the source, recorded under
+`tests/fixtures/the_product_role_as_recorded/`.
 
-A BED, NOT A TEST: both the test that holds the core to those bytes with the axis off and the
-test of the axis switched on read the same builders, so "on" is measured against the very pack
-"off" is held to (`test_without_a_knowledge_source_the_product_role_is_byte_for_byte_as_recorded.py`,
-`test_the_product_role_reads_beeverforge_knowledge_when_switched_on.py`).
-"""
+A BED, NOT A TEST."""
 
 from __future__ import annotations
 
@@ -16,15 +13,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from beeverforge.product.module import ProductModule
-from beeverforge.product.role import ProductRole
 from tests import index_bed as bed
 
 AS_RECORDED = Path(__file__).parent / "fixtures" / "the_product_role_as_recorded"
 
 QUESTION = "What holds today about invoice numbering?"
-#: The pack's folder as the role's prompt names it: the pack's own name is random per turn.
-FACTS = ".beeverforge-facts-0000"
 #: The variable the fixture's project names for its own token, and a value no file may carry.
 TOKEN_ENV, TOKEN = "KNOWLEDGE_TOKEN_TIDEWATER", "kn.role.tidewater.never-written-anywhere"
 
@@ -67,23 +60,6 @@ def a_module(tmp_path, project, *, question: str = QUESTION, ws: str = "ws", **m
         **more})
 
 
-def pack_of(module) -> dict[str, bytes]:
-    """Every file of the pack the module writes, by its path in the pack, with the pack's own
-    random name stood in for."""
-    into = ProductModule._write_facts(module)
-    assert into is not None, "the pack was not written"
-    return {f"pack/{path.relative_to(into).as_posix()}":
-            path.read_bytes().replace(into.name.encode(), b"<pack>")
-            for path in sorted(into.rglob("*")) if path.is_file()}
-
-
-def the_pack(tmp_path, *, knowledge: dict | None = None) -> dict[str, bytes]:
-    """The pack the fixture's answer writes, as recorded — for the fixture's project, or for one
-    whose `product.knowledge` section is `knowledge` ({} for none)."""
-    project = a_project(tmp_path, knowledge=knowledge)
-    return pack_of(a_module(tmp_path, built(tmp_path, project)))
-
-
 def the_registry(tmp_path) -> dict[str, bytes]:
     """The registry the platform writes for the fixture's project — one that never named the
     knowledge source — at a fixed place, so the file is the same on every machine."""
@@ -94,58 +70,11 @@ def the_registry(tmp_path) -> dict[str, bytes]:
     return {"registry/registry.yaml": written.read_bytes()}
 
 
-class _Recorded:
-    """A harness that records the prompt it is handed and answers nothing."""
-
-    name = "recorded"
-
-    def __init__(self) -> None:
-        self.prompts: list[str] = []
-
-    def ask(self, *, sandbox, workspace, prompt: str, phase: str):
-        self.prompts.append(prompt)
-        return SimpleNamespace(ok=False, raw_output="", summary="recorded, not answered",
-                               harness="recorded", pause_reason=None, structured=None,
-                               input_tokens=0, output_tokens=0, cost_usd=0.0)
-
-
-def the_prompts(tmp_path, *, knowledge_in_pack: bool = False) -> dict[str, bytes]:
-    """The prompts of a breakdown into issues and a survey, as the role writes
-    them for the fixture's product — for a pack that holds what a knowledge source found (or the
-    line saying it could not be searched) when `knowledge_in_pack`, as `module.mounted` says it."""
-    corpus = bed.corpus(bed.context(tmp_path, into="prompts-context"))
-    harness = _Recorded()
-    mounted = {"docs": "docs", "code": "code", "facts": FACTS,
-               **({"knowledge": f"{FACTS}/found/knowledge.md"} if knowledge_in_pack else {})}
-    role = ProductRole(harness, corpus=corpus, agent_name="Nina", cards=bed.cards(),
-                       mounted=mounted, project_name="tidewater", language="en")
-    # WHAT THE MODULE SAYS once `add_lookup` has written the lookup files beside the pack
-    role.lookup_written = True
-    asked = {
-        "issues": lambda: role.issues_for(sandbox=None, workspace=None,
-                                          requirement=corpus.by_number(9),
-                                          sources=["tidewater/tidewater"]),
-        "survey": lambda: role.survey(sandbox=None, workspace=None, areas=["billing"]),
-    }
-    prompts: dict[str, bytes] = {}
-    for name, ask in asked.items():
-        ask()
-        prompts[f"prompts/{name}.txt"] = harness.prompts[-1].encode()
-    return prompts
-
-
 # ── the comparison ───────────────────────────────────────────────────────────────────────────────
 
 def recorded() -> dict[str, bytes]:
     return {path.relative_to(AS_RECORDED).as_posix(): path.read_bytes()
             for path in sorted(AS_RECORDED.rglob("*")) if path.is_file()}
-
-
-def record(files: dict[str, bytes]) -> None:
-    for name, body in files.items():
-        where = AS_RECORDED / name
-        where.parent.mkdir(parents=True, exist_ok=True)
-        where.write_bytes(body)
 
 
 def same(now: dict[str, bytes], recorded: dict[str, bytes]) -> None:

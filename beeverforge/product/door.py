@@ -19,11 +19,9 @@ WHAT THE DOOR DOES, AND ALL IT DOES:
   - returns an ACKNOWLEDGEMENT at once — within two seconds, whatever the role is doing — and
     never calls a model.
 
-BUSY IS A PRESENCE, NEVER A REFUSAL (D5). The acknowledgement says where the message stands: a
-receipt when the role is free to take it, "I have your message; you are next" when it is answering
-somebody else in the conversation — WITHOUT THAT SOMEBODY'S NAME, in any language
-(`voice.you_are_next` has no place a name could go), and nothing when the speaker's earlier message
-is already waiting and this one joins it.
+BUSY IS A PRESENCE, NEVER A REFUSAL (D5). The acknowledgement says where the message stands, as
+data (`Ack.state`, `ahead`); the platform says nothing of its own where the role is a session
+(record 0068).
 
 THE PANEL IS A CHAT (slice 5): its socket sends through `receive` and returns, and what the role
 says comes back to the page as it is published — read ONCE per open conversation by the panel's
@@ -175,10 +173,10 @@ class Ack(BaseModel):
     """What the door answers, at once, for every message it is handed.
 
     `accepted` is False only for a message the door would not enqueue, and `reason` then says why
-    in a sentence. `text` is the acknowledgement a transport may show — empty when there is nothing
-    worth saying (a duplicate, a message joining one its speaker already has waiting, a read that
-    is answered at once). `state` and `ahead` are where the message stands (see the constants
-    above). `workflow_id` is the conversation's, for the waiter."""
+    in a sentence. `text` is the acknowledgement a transport may show — empty for every message the
+    door enqueues, since the platform says nothing where the role is a session. `state` and `ahead`
+    are where the message stands (see the constants above). `workflow_id` is the conversation's,
+    for the waiter."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -362,7 +360,6 @@ async def _admit(message: Message, *, project=None, client=None,
                state=str((stands or {}).get("state") or UNKNOWN),
                ahead=int((stands or {}).get("ahead") or 0),
                duplicate=bool((stands or {}).get("duplicate")),
-               text="" if event else _acknowledgement(project, arrival, stands, language=lang),
                language=lang)
 
 
@@ -438,40 +435,6 @@ async def _where(client, wid: str, message_id: str) -> dict | None:
         log.info("the conversation %s did not say where %s stands (%s)", wid, message_id,
                  str(exc)[:160])
         return None
-
-
-def _acknowledgement(project, arrival, stands: dict | None, *, language: str = "") -> str:
-    """The sentence the door answers with — never a name but the role's own.
-
-    A duplicate says nothing (it was acknowledged the first time); a read that is answered at once
-    says nothing (the answer is the acknowledgement); a message joining one its speaker already
-    has waiting says nothing (that one was acknowledged). A message with turns in front of it is
-    told so, and that it is kept — never whose turn it is waiting behind. Anything else gets the
-    receipt, now, before any of the slow part; and when the conversation did not say in time
-    where the message stands, the one thing certain: it is kept. A message the conversation KEPT
-    rather than turned — said to the room, not to the role (ADR-0051 D14) — is told so, and how
-    to ask the role: a transport shows it to its sender, never to the room. Every one of them in
-    `language`, the message's (K6)."""
-    from beeverforge.product import voice
-
-    if arrival.session:
-        return ""       # WHERE THE ROLE IS A SESSION THE PLATFORM SAYS NOTHING (record 0068)
-    lang = language or getattr(project, "language", None)
-    agent = arrival.agent_name
-    if stands is None:
-        return voice.heard(language=lang, agent_name=agent)
-    if stands.get("duplicate"):
-        return ""
-    if stands.get("state") == OVERHEARD:
-        return voice.overheard(language=lang, agent_name=agent)
-    if arrival.fast or stands.get("coalesced"):
-        return ""
-    if stands.get("state") in _SETTLED:
-        return ""
-    ahead = int(stands.get("ahead") or 0)
-    if ahead >= 1:
-        return voice.you_are_next(ahead=ahead, language=lang, agent_name=agent)
-    return voice.on_it(language=lang, agent_name=agent, seed=arrival.text)
 
 
 # ── the way back, for a transport that shows the whole conversation (slice 5) ──────────────────

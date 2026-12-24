@@ -22,6 +22,7 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
+from beeverforge.roles import product_tools
 from beeverforge.runtime.temporal import activities
 from beeverforge.runtime.temporal import workflow as wf
 from beeverforge.runtime.temporal.io import ProductBreakdownInput
@@ -100,16 +101,20 @@ async def test_a_breakdown_cut_after_some_cards_is_finished_by_the_next_worker_o
     first_run_over = threading.Event()
     mod, requirement = _module(tmp_path, monkeypatch, forge,
                                [_front(ALPHA), _front(BETA), _front(GAMMA)], read_board=forge.read)
-    monkeypatch.setattr(mod, "_vetter", lambda req, tr: (lambda draft: (draft, "")))
     monkeypatch.setattr(mod, "_born_in_the_queue", lambda *a, **k: None)
+    monkeypatch.setattr(mod, "_tracker", lambda: forge)
+    monkeypatch.setattr(mod, "_board", lambda: forge)
 
     def the_real_filing(project, number, *, actor, asked_for, conversation="", requester="",
                         run="", handed=""):
         runs.append(run)
         first = len(runs) == 1
         try:
-            return mod.file_issues(requirement, actor=actor, tracker=forge, board=forge,
-                                   conversation=conversation)
+            drafts = [(f.model_copy(update={"cites": number}), "")
+                      for f in (_front(ALPHA), _front(BETA), _front(GAMMA))]
+            filed = product_tools.file_cards(mod.project, mod, drafts, requirement, by=actor,
+                                             requester=actor, conversation=conversation)
+            return [card.made for card in filed.cards]
         finally:
             if first:
                 first_run_over.set()
