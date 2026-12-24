@@ -5,6 +5,7 @@ The store is a real sqlite file and the keys a real folder; the vault is faked a
 
 from __future__ import annotations
 
+import base64
 import multiprocessing
 import socket
 import sqlite3
@@ -264,6 +265,69 @@ def test_what_an_earlier_version_wrote_in_the_shape_of_a_sealed_text_is_still_re
     # what WAS sealed here and lost its key is still a line that is no longer there
     assert sealed.forget(books, ANA)
     assert _texts(books, ANA) == [LOOKS_SEALED]
+
+
+def _as_the_first_sealing_wrote(value: str) -> str:
+    """A sealed text in the form the first sealing gave it: the same, with no stamp."""
+    raw = base64.b64decode(value[len(sealed.PREFIX):])
+    return sealed.PREFIX + base64.b64encode(raw[:12] + raw[20:]).decode("ascii")
+
+
+def test_what_the_first_sealing_wrote_without_a_stamp_is_still_opened(books, monkeypatch):
+    """Its own key says it was sealed. Without that key it is a text of that shape, as written."""
+    seal = sealed.seal
+    with monkeypatch.context() as first:
+        first.setattr(sealed, "seal", lambda project, conversation, text, *, place:
+                      _as_the_first_sealing_wrote(seal(project, conversation, text, place=place)))
+        _said(books, ANA, PHRASE)
+        assert thread.write(books, ANA, thread.Cut(
+            summary=PHRASE, notes="", through="2026-01-01T00:00:00+00:00", turns=1))
+    _said(books, ANA, "and one more")           # written since, with its stamp
+
+    assert _texts(books, ANA) == [PHRASE, "and one more"]
+    assert thread.read(books, ANA).summary == PHRASE
+
+    assert sealed.forget(books, ANA)
+    assert PHRASE not in " ".join(_texts(books, ANA))
+
+
+def _proposed(project, conversation: str, text: str) -> str:
+    """The role proposes to record `text` in `conversation`; the key it waits under."""
+    from beeverforge.product import staging
+
+    key = staging.key_for(conversation, "ana")
+    staging.remember(key, {"kind": "fact", "term": "merger", "text": text}, lang="en",
+                     project=project, person="ana")
+    return key
+
+
+def test_what_the_role_proposes_rests_sealed_until_somebody_says_yes(books, tmp_path):
+    """A proposal waiting for its yes is still the conversation: the words are in no file, the
+    panel and a restarted worker read them as they were proposed, and with the conversation gone
+    nothing of it opens."""
+    from beeverforge.memory import messages
+    from beeverforge.product import staging
+
+    key = _proposed(books, ANA, PHRASE)
+
+    assert _on_disk(tmp_path, "pumpernickel") == []
+    waiting = [q for q in messages.pending("books") if q.token.startswith(key)]
+    assert len(waiting) == 1 and PHRASE in waiting[0].text and PHRASE in waiting[0].payload
+    staging._PENDING.clear()                    # another process: only the store remembers
+    assert staging.pending_for(key, project=books)["text"] == PHRASE
+
+    assert sealed.forget(books, ANA)
+    assert all(PHRASE not in m.text + m.payload for m in messages.read("books"))
+
+
+def test_a_question_that_is_the_factorys_own_work_rests_as_it_is_written(books, tmp_path):
+    """A notice, a question of the tech lead: the work, read by whoever does it (ADR-0070, 5)."""
+    from beeverforge.memory import messages
+
+    assert messages.ask("books", PHRASE, token="t|1", approve="Yes", reject="No", channel="books")
+
+    assert _on_disk(tmp_path, "pumpernickel") == ["metrics.db"]
+    assert [q.text for q in messages.pending("books")] == [PHRASE]
 
 
 @pytest.mark.parametrize("lost", ["the whole folder", "another folder in its place"])

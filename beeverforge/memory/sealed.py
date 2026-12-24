@@ -196,7 +196,7 @@ class Opener:
         """What `raw` holds, or None when it was not sealed."""
         nonce, stamp, body = raw[:12], raw[12:12 + _STAMP], raw[12 + _STAMP:]
         if stamp != _stamp(nonce):
-            return None
+            return self._before_the_stamp(raw, place)
         if self._key is None:
             self._key = _conversation_key(self.scope, self.conversation, make=False)
         try:
@@ -205,6 +205,18 @@ class Opener:
         except (InvalidTag, ValueError):
             raise Unopenable(f"a sealed value does not open as `{place}` of this "
                              f"conversation") from None
+
+    def _before_the_stamp(self, raw: bytes, place: str) -> bytes | None:
+        """What `raw` holds when the first sealing wrote it, which had no stamp, or None when it
+        was not sealed. ONLY THIS CONVERSATION'S KEY SAYS WHICH: a value it opens was sealed, and
+        every other one is a text of that shape, kept as it was written."""
+        try:
+            if self._key is None:
+                self._key = _conversation_key(self.scope, self.conversation, make=False)
+            return AESGCM(self._key).decrypt(raw[:12], raw[12:],
+                                             _aad(self.scope, self.conversation, place))
+        except (Unopenable, InvalidTag, ValueError):
+            return None
 
 
 def _encrypt(project, conversation: str, data: bytes, place: str) -> bytes:
