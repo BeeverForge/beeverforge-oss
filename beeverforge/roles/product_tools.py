@@ -1186,6 +1186,14 @@ def file_cards(project, module, drafts: list, requirement, *, by: str, requester
             else:
                 made = _file_plain(module, tracker, draft, base, requirement.number, fault, by,
                                    conversation=conversation, unsaid=unsaid, linked=linked)
+                if requester != by and made.ok and not made.existed:
+                    # written by the Tech Lead for a person: the record names who asked, never
+                    # who wrote it, or the person could approve their own release
+                    from beeverforge import requester_record
+
+                    requester_record.record_opened(module.project, made.ref, requester=requester,
+                                                   conversation=conversation,
+                                                   via=getattr(module, "_via", ""))
         except Exception as exc:  # noqa: BLE001 — what was filed stays, and it is said which
             log.warning("BEEVERFORGE_ROLE_CARD_NOT_FILED project=%s card=%s: %s: %s",
                         getattr(project, "name", "?"), draft.title[:60],
@@ -1625,8 +1633,8 @@ def withdraw_requirement(desk: Desk, number: int, why: str, their_words: str = "
     _may(desk, "withdraw")
     found = _requirement(desk, number)
     on = f"REQ-{int(number):04d}"
-    behind = ", ".join(f"REQ-{r.number:04d}" for r in desk.module().context().corpus.requirements
-                       if r.superseded_by == int(number))
+    behind = ", ".join(f"REQ-{r.number:04d}"
+                       for r in desk.module().context().corpus.left_behind(int(number)))
     replaced = str(replaced or "").strip().lower()
     if behind and replaced not in ("restore", "none"):
         raise Refused(f"{on} had replaced {behind}. Ask them what becomes of {behind}, and give "

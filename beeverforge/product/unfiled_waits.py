@@ -46,6 +46,7 @@ import logging
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 
 from beeverforge.contracts.refs import canonical_ref, ref_label, ref_sort_key
 from beeverforge.contracts.waiting import as_titled, title_in, whole_title_in
@@ -260,6 +261,7 @@ def _settle_one(project, t, title: str, refs: list[str], tickets, *, tracker, bo
     from beeverforge.contracts.ticket import TECH_LEAD
     from beeverforge.lifecycle import CardEvent, transition
     from beeverforge.product.authoring import with_wait_settled
+    from beeverforge.product.board import stages_for, stages_of
     from beeverforge.product.language import recorded
     from beeverforge.product.module import _a_wait_that_cannot_be, _now_utc
     from beeverforge.runtime import waits
@@ -278,7 +280,11 @@ def _settle_one(project, t, title: str, refs: list[str], tickets, *, tracker, bo
     now = parse_ticket_body(id=me, title=t.title or "", body=after, repo="")
     closed = {canonical_ref(x.number) for x in tickets if x.state == "closed"}
     still = [r for r in refs if canonical_ref(r) not in closed]
-    say = waits.said_waits if still else waits.said_delivered
+    say = waits.said_delivered
+    if still:
+        # AS ITS OWN BOARD NAMES ITS COLUMNS: the hourly round hands no board here
+        stages = stages_of([t], board) if board is not None else stages_for(project, [t])
+        say = partial(waits.said_waits, queued=stages.get(t.column) != "backlog")
     note = say(still or refs, decision=now.waits_decided, card=me, language=recorded(project))
     if platform:
         note = f"{note} {waits.said_by_platform(refs, title=title, language=recorded(project))}"

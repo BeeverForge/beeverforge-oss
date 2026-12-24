@@ -4112,8 +4112,8 @@ def _retired_by(product: str, number: int) -> dict:
 
 
 def _left_behind(folder: Path, number: int) -> list:
-    """The requirements that `number` had replaced, and still point at it."""
-    return [r for r in load_corpus(folder).requirements if r.superseded_by == number]
+    """`Corpus.left_behind`, read off the clone being written."""
+    return load_corpus(folder).left_behind(number)
 
 
 def _under_the_status(text: str, line: str) -> str:
