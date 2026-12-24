@@ -21,6 +21,7 @@ from beeverforge import actions
 from beeverforge.cli import app
 from beeverforge.onboarding import job
 from beeverforge.onboarding import onboard as ob
+from beeverforge.util.filelock import FileLock
 
 wired = measured.wired
 
@@ -158,8 +159,8 @@ def test_a_reader_who_cannot_open_the_lock_does_not_call_the_run_stopped(registe
 
     with _job(registered).running():
         with monkeypatch.context() as outside:
-            outside.setattr(job.FileLock, "held_here", lambda _self: False)
-            outside.setattr(job.FileLock, "acquire", refused)
+            outside.setattr(FileLock, "held_here", lambda _self: False)
+            outside.setattr(FileLock, "acquire", refused)
             assert job.read_record(registered)["state"] == "running"
 
 

@@ -38,7 +38,6 @@ leaves it to the next.
 
 from __future__ import annotations
 
-import fcntl
 import logging
 import threading
 from collections.abc import Callable
@@ -48,6 +47,7 @@ from pathlib import Path
 
 from beeverforge.adapters.abilities import BOARD
 from beeverforge.contracts.project import Project
+from beeverforge.locks import Waited, lock_for
 from beeverforge.observability import publication
 from beeverforge.observability.publication import (
     Publication,
@@ -185,32 +185,32 @@ def publish_round(project: str, *, read: Callable[[], object], cadence_seconds: 
     reads whatever the cadence says. NEVER RAISES."""
     if not publication.takes(sink, MODEL):
         return RoundResult(project, said=f"the sink does not take {MODEL}")
-    lock = publication.lock_path(state_path)
-    dirty = lock.with_name(lock.name + ".dirty")
+    lock_file = publication.lock_path(state_path)
+    dirty = lock_file.with_name(lock_file.name + ".dirty")
+    held = lock_for(lock_file)
     try:
-        lock.parent.mkdir(parents=True, exist_ok=True)
-        with open(lock, "a") as held:
-            done: RoundResult | None = None
+        lock_file.parent.mkdir(parents=True, exist_ok=True)
+        done: RoundResult | None = None
+        if _locked(held):
+            done = _hold(held, dirty, True, project, read, cadence_seconds, sink, state_path,
+                         clock, after_action)
+        elif not after_action:
+            return RoundResult(project, said="a previous read of this board is still running")
+        else:
+            # A CHANGE MADE WHILE A READ IS RUNNING IS NOT DROPPED: the board is marked dirty,
+            # and the holder reads it once more before it lets go. Marked BEFORE the second
+            # try: if the holder has not released by then, it has not yet looked at the mark.
+            dirty.touch()
             if _locked(held):
-                done = _hold(held, dirty, True, project, read, cadence_seconds, sink, state_path,
-                             clock, after_action)
-            elif not after_action:
-                return RoundResult(project, said="a previous read of this board is still running")
-            else:
-                # A CHANGE MADE WHILE A READ IS RUNNING IS NOT DROPPED: the board is marked dirty,
-                # and the holder reads it once more before it lets go. Marked BEFORE the second
-                # try: if the holder has not released by then, it has not yet looked at the mark.
-                dirty.touch()
-                if _locked(held):
-                    done = _hold(held, dirty, False, project, read, cadence_seconds, sink,
-                                 state_path, clock, True)
-            for _ in range(_REREADS):
-                if not dirty.exists() or not _locked(held):
-                    break
-                done = _hold(held, dirty, False, project, read, cadence_seconds, sink, state_path,
-                             clock, True) or done
-            return done or RoundResult(project, said="a read of this board is running; it reads "
-                                                     "once more before it ends")
+                done = _hold(held, dirty, False, project, read, cadence_seconds, sink,
+                             state_path, clock, True)
+        for _ in range(_REREADS):
+            if not dirty.exists() or not _locked(held):
+                break
+            done = _hold(held, dirty, False, project, read, cadence_seconds, sink, state_path,
+                         clock, True) or done
+        return done or RoundResult(project, said="a read of this board is running; it reads "
+                                                 "once more before it ends")
     except Exception as exc:  # telemetry never fails the work it describes
         log.warning("BEEVERFORGE_BOARD_PUBLICATION project=%s — %s: %s", project,
                     type(exc).__name__, str(exc)[:160])
@@ -219,9 +219,9 @@ def publish_round(project: str, *, read: Callable[[], object], cadence_seconds: 
 
 def _locked(held) -> bool:
     try:
-        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        held.acquire(timeout=0)
         return True
-    except OSError:
+    except Waited:
         return False
 
 
@@ -247,7 +247,7 @@ def _hold(held, dirty: Path, first: bool, project: str, read: Callable[[], objec
                 break
             done = _round(project, read, cadence_seconds, sink, state_path, clock, True)
     finally:
-        fcntl.flock(held, fcntl.LOCK_UN)
+        held.release()
     return done
 
 
