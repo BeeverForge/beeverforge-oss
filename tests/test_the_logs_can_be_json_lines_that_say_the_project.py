@@ -1567,9 +1567,11 @@ async def closing():
     try:
         yield _ClosingAddress(f"127.0.0.1:{port}", server, accepted, errors)
     finally:
-        server.close()
-        await server.wait_closed()
-        loop.set_exception_handler(handler)
+        try:
+            server.close()
+            await server.wait_closed()
+        finally:
+            loop.set_exception_handler(handler)
 
 
 async def test_the_closing_fixture_closes_what_it_took_at_once(closing):
@@ -2171,7 +2173,8 @@ async def test_a_watchdog_says_what_a_connect_waits_on_when_it_waits_out_its_bou
     assert "last error=None" in said and "threads:" in said and "closing-watchdog" in said, said
     port = closing.rsplit(":", 1)[1]
     if shutil.which("ss") or shutil.which("lsof"):
-        assert f":{port}" in said and "(rc=0)" in said, said  # the real tool, on the real listener
+        # the real tool, on the real listener: a row of its answer, which the command's echo is not
+        assert any(f":{port}" in line and "LISTEN" in line for line in said.splitlines()), said
     assert "a refused connect passed" in "\n".join(raised.value.__notes__)
 
 
@@ -2180,6 +2183,7 @@ def test_the_watchdog_asks_lsof_where_there_is_no_ss_and_does_without_both(monke
     def _run(asked, **_kwargs):
         if asked[0] not in there:
             raise FileNotFoundError(asked[0])
+        assert asked[0] != "ss" or "-tanoip" in asked, "without -a, ss lists no listener"
         return subprocess.CompletedProcess(asked, 0, f"rows of {asked[0]}", "")
 
     monkeypatch.setattr(subprocess, "run", _run)
