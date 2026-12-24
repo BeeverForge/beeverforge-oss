@@ -367,6 +367,7 @@ with workflow.unsafe.imports_passed_through():
     # therefore replay-safe. The language is `params.language`, a field for exactly this reason.
     from beeverforge.techlead import voice as tl_voice
     from beeverforge.util.causes import describe, describe_whole
+    from beeverforge.util.cut import line_of
 
 def _a_stop(params: JobParams | None, code: str, *, note: str = "",
             tried: dict[str, int] | None = None, **data: object) -> stops.Stop | None:
@@ -1594,7 +1595,8 @@ class DeployWatchWorkflow:
             await workflow.execute_activity(
                 record_outcome,
                 HoldSyncInput(project=inp.project, issue=inp.issue, state=state.value,
-                              note=note[:400], correlation_id=inp.correlation_id),
+                              note=line_of(note, 400, "this note"),
+                              correlation_id=inp.correlation_id),
                 start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY)
         except Exception:  # noqa: BLE001 — never fail a watch over its record
             workflow.logger.warning("%s#%s reached %s and its journal does not say so",
@@ -4533,7 +4535,7 @@ class JobWorkflow:
         call = workflow.execute_activity(
             record_outcome,
             HoldSyncInput(project=params.project, issue=params.issue, state=state,
-                          note=(note or "")[:400], pr_url=pr_url,
+                          note=line_of(note or "", 400, "this note"), pr_url=pr_url,
                           correlation_id=params.correlation_id),
             start_to_close_timeout=timedelta(minutes=2),
             retry_policy=_RETRY,

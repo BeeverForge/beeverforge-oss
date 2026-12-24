@@ -7,6 +7,8 @@ gates: [{name, passed, advisory}], suppressions: [kinds], stale?, gates_note?}`.
 
 from __future__ import annotations
 
+from beeverforge.util.cut import line_of
+
 #: The severities that stop a person rather than inform them.
 BLOCKING = ("critical", "high")
 
@@ -94,7 +96,7 @@ def _unjudged(verdict: dict) -> list[tuple[int, dict]]:
 
 def _said(check: dict) -> str:
     """The reason a criterion was not passed, on one line and bounded."""
-    return " ".join(str(check.get("evidence") or "").split())[:_UNKNOWN_WHY]
+    return line_of(" ".join(str(check.get("evidence") or "").split()), _UNKNOWN_WHY, "this reason")
 
 
 def _criteria_points(verdict: dict) -> list[str]:
@@ -387,7 +389,8 @@ def of_result(result) -> dict | None:
                         # THE REASON A CRITERION WAS NOT PASSED (the platform writes it when it
                         # holds one for a document nobody could read): without it the hold says
                         # "1 unknown" and nobody can say which, or why. Bounded, and only here.
-                        **({"evidence": (getattr(c, "evidence", None) or "")[:300]}
+                        **({"evidence": line_of(getattr(c, "evidence", None) or "",
+                                                _UNKNOWN_WHY, "this reason")}
                            if c.status != "passed" else {})}
                        for c in (getattr(review, "acceptance", None) or [])[:12]],
         "evidence_checked": bool(getattr(review, "evidence_checked", False)),

@@ -7,6 +7,8 @@ and says what to do about the rest. The forge's diffs and logs have marks of the
 """
 from __future__ import annotations
 
+import re
+
 
 def cut_mark(what: str, total: int, shown: int, rest: str = "") -> str:
     """The line that says `what` was cut: its length, how much is shown, and about the `rest`."""
@@ -19,3 +21,36 @@ def first_of(text: str, most: int, what: str, rest: str = "") -> str:
     if len(text) <= most:
         return text
     return f"{text[:most]}\n\n{cut_mark(what, len(text), most, rest)}"
+
+
+#: A mark `line_of` wrote, at the end of its line.
+_MARKED = re.compile(r" \[\.\.\. [^\[\]]* was cut here: [\d,]+ characters in total, "
+                     r"the first [\d,]+ shown\.\]$")
+
+
+def line_of(text: str, most: int, what: str) -> str:
+    """`first_of` for a text that stays one line. A text cut here before, at this bound or a
+    smaller one, is handed back as it is: cut again, it would lose its mark."""
+    said = _MARKED.search(text)
+    if len(text) <= most or (said and said.start() <= most):
+        return text
+    return f"{text[:most]} {cut_mark(what, len(text), most)}"
+
+
+def line_within(text: str, most: int, what: str) -> str:
+    """`line_of` for a record that holds no more than `most` characters: the mark is inside it."""
+    if len(text) <= most:
+        return text
+    room = most - len(cut_mark(what, len(text), most)) - 1
+    return f"{text[:room].rstrip()} {cut_mark(what, len(text), room)}"
+
+
+def last_lines(text: str, most: int) -> str:
+    """An output in at most `most` lines: its last ones, headed, where some were left out, by how
+    many."""
+    lines = text.splitlines()
+    if len(lines) <= most:
+        return "\n".join(lines)
+    shown = most - 1
+    said = f"[... {len(lines) - shown:,} earlier lines were cut here: the last {shown} are shown.]"
+    return "\n".join([said, *lines[-shown:]])

@@ -319,9 +319,15 @@ def parse(answer: object, *, project: str = "") -> Plan:
         _within(steps, STEPS_MAX, "rehearsal.steps", project, "steps of this plan"),
         _within(missing, MISSING_MAX, "rehearsal.missing", project, "things said to be missing"),
         _within(notes, MISSING_MAX, "rehearsal.notes", project, "details left to the builder"))
+    named = [entry.get(key) for entry in (raw_steps if isinstance(raw_steps, list) else [])
+             if isinstance(entry, dict) for key in ("reads", "changes", "creates")]
+    over = [files for files in named if isinstance(files, list) and len(files) > ITEMS_MAX]
+    more_files = limits.reached("rehearsal.files", project, shown=len(over) * ITEMS_MAX,
+                                of=sum(map(len, over)),
+                                what="files named by steps of this plan") if over else ""
     return Plan(steps=steps_, missing=missing_, said=said, notes=(
-        *notes_, *(Note(criterion=0, text=said_) for said_ in (more, more_missing, more_notes)
-                   if said_)))
+        *notes_, *(Note(criterion=0, text=said_)
+                   for said_ in (more, more_missing, more_notes, more_files) if said_)))
 
 
 # ── the platform verifies ───────────────────────────────────────────────────────────────────────

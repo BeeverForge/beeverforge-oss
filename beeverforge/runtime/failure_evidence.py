@@ -53,6 +53,12 @@ _CAUSE = re.compile(
     r"##\[error\]", re.IGNORECASE)
 _STAMP = re.compile(r"^\d{4}-\d\d-\d\dT[\d:.]+Z\s*")
 GAP = "[...]"
+#: Stands for the middle of a line longer than `LINE_CHARS`.
+_SHORTENED = " [...] "
+#: How the line that says an excerpt is a choice from its log begins.
+_CHOSEN = "[... chosen:"
+#: The most that line takes, its line break included.
+_CHOSEN_CHARS = 120
 #: `user:secret@host/…`, typed with no scheme: the platform's scrub reads an address by its scheme.
 #: A user alone is left (`git@host:owner/name`), and so is an image's `name:tag@sha256:…`.
 _NO_SCHEME = re.compile(
@@ -66,7 +72,12 @@ def clean(line: str, *, scrub: bool = True) -> str:
     if len(parts) >= 3:
         line = "\t".join(parts[2:])
     line = _STAMP.sub("", line).strip()
-    return (scrubbed(line) if scrub else line)[:LINE_CHARS]
+    line = scrubbed(line) if scrub else line
+    if len(line) <= LINE_CHARS:
+        return line
+    # BOTH ENDS: a tool says what it was doing first and why it failed last
+    head = LINE_CHARS // 2
+    return f"{line[:head]}{_SHORTENED}{line[head + len(_SHORTENED) - LINE_CHARS:]}"
 
 
 def scrubbed(text: str, *, userinfo: str = "") -> str:
@@ -144,7 +155,8 @@ def has_error_line(log: str) -> bool:
 def strongest(excerpt: str) -> str:
     """The one line of an excerpt that says what went wrong: the first that names a cause, else the
     first error line, else its last line. "" for an empty excerpt."""
-    lines = [x.strip() for x in (excerpt or "").split("\n") if x.strip()]
+    lines = [x.strip() for x in (excerpt or "").split("\n")
+             if x.strip() and not x.startswith(_CHOSEN)]
     for pattern in (_CAUSE, _ERROR):
         found = next((x for x in lines if pattern.search(x)), "")
         if found:
@@ -274,5 +286,12 @@ def read_deploy_failure(forge: object, *, run: str) -> dict | None:
     found = deploy_failure_of(forge, run=run)
     if found is None:
         return None
-    excerpt = "\n".join(telling_lines(found["excerpt"], most_chars=EXCERPT_CHARS))
-    return {**found, "excerpt": excerpt, "whose": whose_of(excerpt) if excerpt else ""}
+    # the line that says it is a choice is part of the room: a reader keeps `EXCERPT_CHARS` of it
+    told = telling_lines(found["excerpt"], most_chars=EXCERPT_CHARS - _CHOSEN_CHARS)
+    excerpt = "\n".join(told)
+    whose = whose_of(excerpt) if excerpt else ""
+    read = sum(1 for line in found["excerpt"].split("\n") if line.strip())
+    if told and len(told) < read:
+        excerpt += (f"\n{_CHOSEN} {len(told)} of the last {read} lines read of this log are shown "
+                    f"here; the run has the whole]")
+    return {**found, "excerpt": excerpt, "whose": whose}

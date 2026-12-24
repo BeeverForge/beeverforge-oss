@@ -200,6 +200,7 @@ from beeverforge.techlead.classify import (
     typed,
 )
 from beeverforge.util.causes import describe, describe_whole
+from beeverforge.util.cut import last_lines
 
 #: How long git may take to look for a card's named tests. The steps that run the PROJECT'S
 #: commands have its own times (`Manifest.timeouts`): the census among them, which enumerates and
@@ -576,6 +577,11 @@ def _withheld(text: str, secrets: tuple[str, ...] = ()) -> str:
     return _without_credentials(text)
 
 
+def _gate_line(line: str) -> str:
+    """One line of a park note's gate block, ending in `…` where it was cut."""
+    return line if len(line) <= _GATE_LINE_CHARS else line[:_GATE_LINE_CHARS - 1] + "…"
+
+
 def _gate_tail(v: ValidationResult, secrets: tuple[str, ...] = ()) -> list[str]:
     """The last lines a gate printed, credentials withheld on the RAW text before any cut — a
     token split by the cut would no longer match its prefix.
@@ -584,12 +590,12 @@ def _gate_tail(v: ValidationResult, secrets: tuple[str, ...] = ()) -> list[str]:
     FROM THE FRONT: pytest on CI writes every failure's explanation into the short summary, so
     the line that names the failed test is followed by long `where` lines that filled the room
     and the name was dropped from the card."""
-    lines = [ln[:_GATE_LINE_CHARS] for ln in _withheld(v.output_tail, secrets).splitlines()
+    lines = [_gate_line(ln) for ln in _withheld(v.output_tail, secrets).splitlines()
              if ln.strip()][-_GATE_TAIL_LINES:]
     room = _GATE_TAIL_CHARS - len(lines)
     while len(lines) > 1 and sum(len(ln) for ln in lines) > room:
         widest = max(range(len(lines)), key=lambda i: len(lines[i]))
-        lines[widest] = lines[widest][:-1]
+        lines[widest] = lines[widest].removesuffix("…")[:-1] + "…"
     return lines
 
 
@@ -616,11 +622,11 @@ def _failing_gates_said(validations: list[ValidationResult],
     failing = _failing_gates(validations)
     blocks = []
     for v in failing[:_GATES_NAMED]:
-        command = [f"$ {ln}"[:_GATE_LINE_CHARS] for ln in
+        command = [_gate_line(f"$ {ln}") for ln in
                    (_withheld(v.command, secrets).splitlines() or [""])]
         printed = _gate_tail(v, secrets) or ["(it printed nothing)"]
         tests, count = _tests_named_failing(_withheld(v.failures or v.output_tail, secrets))
-        shown = [test[:_GATE_LINE_CHARS] for test in tests[:_TESTS_SHOWN_OF_A_GATE]]
+        shown = [_gate_line(test) for test in tests[:_TESTS_SHOWN_OF_A_GATE]]
         if count > len(shown) and shown:
             shown.append(f"…and {count - len(shown)} more")
         lines = [without_mentions(ln) for ln in [*shown, *command, *printed]]
@@ -6397,7 +6403,7 @@ class JobRunner:
                             timeout=self.manifest.timeouts.setup_minutes * 60)
                     if rc == 0:
                         continue
-                    tail = "\n".join((out or "").splitlines()[-40:])
+                    tail = last_lines(out or "", 40)
                     self._emit(ticket, "warning", f"setup failed: {cmd} (exit {rc})")
                     ended = (f"was stopped after {self.manifest.timeouts.named('setup_minutes')}"
                              if timed_out(rc, out) else f"exited {rc}")
@@ -6517,10 +6523,11 @@ class JobRunner:
         self._mended = [PassAccount(kind="setup repair", words=_pass_words(rep), head=head)]
         # WHAT FAILED AND WHAT THE TURN CHANGED, FOR THE CHANGE'S RECORD: its pull request's body
         # and the card's record say it (`SetupRepair`), never a journal line alone
+        named = [p.strip() for p in touched.splitlines() if p.strip()] if _rc == 0 else []
         self._setup_repair = SetupRepair(
             command=_without_credentials(failed.command), exit_code=failed.exit_code,
-            changed=[p.strip() for p in touched.splitlines() if p.strip()][:SETUP_REPAIR_FILES]
-            if _rc == 0 else [], head=head)
+            changed=named[:SETUP_REPAIR_FILES], more=max(0, len(named) - SETUP_REPAIR_FILES),
+            head=head)
         self._started_from = head
         return None
 
@@ -9744,7 +9751,12 @@ class JobRunner:
         after = self._pr_paths_or_none(ws, base)
         put_back = ([p for p in touched if p in paths_before and p not in after]
                     if paths_before is not None and after is not None else [])
-        return touched[:SETUP_REPAIR_FILES], put_back[:SETUP_REPAIR_FILES]
+        def named(paths: list[str]) -> list[str]:
+            left = len(paths) - SETUP_REPAIR_FILES
+            return paths[:SETUP_REPAIR_FILES] + ([f"…and {left} more (only {SETUP_REPAIR_FILES} "
+                                                  f"are named)"] if left > 0 else [])
+
+        return named(touched), named(put_back)
 
     def _head(self, ws: Workspace) -> str:
         """The commit the workspace's branch points at — "" when git could not say.
@@ -10589,7 +10601,7 @@ class JobRunner:
                 # STOPPED AT ITS TIME IS SAID FIRST: the box writes it at the head of the output
                 # and the end is what is kept, so it read as a gate that failed for no reason
                 output_tail=(gate_stopped(name, gate, self.manifest) if timed_out(rc, out) else "")
-                + "\n".join(out.splitlines()[-40:]),
+                + last_lines(out, 40),
                 failures=failures_said(out) if rc else "",
                 advisory=advisory, unrunnable=unrunnable, out_of_time=(
                     "{} minutes (`{}` in `.beeverforge/project.yaml` gives it more)".format(

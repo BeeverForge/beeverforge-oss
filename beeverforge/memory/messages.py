@@ -26,6 +26,16 @@ from datetime import UTC, datetime, timedelta
 
 log = logging.getLogger("beeverforge.memory")
 
+#: The projects already told their window is full: once a process.
+_WINDOWED: set[str] = set()
+
+
+def _say_the_window(project: str) -> None:
+    if project not in _WINDOWED:
+        _WINDOWED.add(project)
+        log.warning("[%s] only the newest %d panel messages are read (READ_LAST): "
+                    "older ones are not seen", project, READ_LAST)
+
 #: The telemetry `kind` these rows carry. Listed in `MetricKind` — an unlisted kind is written and
 #: never read, which already cost the product sweep its memory once.
 MESSAGE_KIND = "channel_message"
@@ -190,6 +200,8 @@ def read(project: str, *, scan=None) -> list[Message]:
                 and str(r.get("pk") or r.get("project") or "") == project]
         rows.sort(key=lambda r: str(r.get("ts") or ""))
         rows = rows[-READ_LAST:]
+    if len(rows) >= READ_LAST:
+        _say_the_window(str(project))
     out = [_message(r.get("extra") or {}) for r in rows]
     return [m for m in out if m is not None]
 

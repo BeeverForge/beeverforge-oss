@@ -189,6 +189,7 @@ from beeverforge.runtime.temporal.vocabulary import (
 )
 from beeverforge.util import yaml_io
 from beeverforge.util.bounded import BoundedDict
+from beeverforge.util.cut import line_of
 
 if TYPE_CHECKING:
     from beeverforge.contracts.run import FinishedChange
@@ -1415,8 +1416,19 @@ def _the_said_env(said: list[dict]) -> dict[str, str]:
     kept = [{k: str(c.get(k) or "")[:8000] for k in ("author", "created_at", "body", "standing")
              if k != "standing" or k in c}
             for c in said or [] if isinstance(c, dict)]
-    while kept and len(json.dumps(kept, ensure_ascii=False)) > SAID_ENV_MAX_CHARS:
+    every = len(kept)
+
+    def handed() -> list[dict]:
+        """The comments that travel, and after them how many were left out: inside the bound."""
+        left = every - len(kept)
+        return kept + ([{"author": "the platform", "body":
+                         f"{left} comment(s) on this card were left out on the way here: a box is "
+                         f"handed {SAID_ENV_MAX_CHARS:,} characters of them. Read them on the "
+                         f"card."}] if left else [])
+
+    while kept and len(json.dumps(handed(), ensure_ascii=False)) > SAID_ENV_MAX_CHARS:
         kept.pop(next((i for i, c in enumerate(kept) if c.get("standing") not in INSTRUCTS), 0))
+    kept = handed()
     return {"BEEVERFORGE_SAID_SINCE": json.dumps(kept, ensure_ascii=False)} if kept else {}
 
 
@@ -3534,8 +3546,8 @@ def _decide_the_waits(project, tracker, ticket, asked: list[tuple[str, str]],
                                  queued=not _left_in_the_backlog(project, tracker, ticket.id))
                 if theirs else "")
     if words:
-        because = " / ".join(dict.fromkeys([*words.entries, *([because] if because else [])]))[
-            :waits.SENTENCE_LIMIT]
+        joined = " / ".join(dict.fromkeys([*words.entries, *([because] if because else [])]))
+        because = line_of(joined, waits.SENTENCE_LIMIT, "this reason")
     decision = WaitsDecision(by=TECH_LEAD, at=_decided_now(), because=because)
     # WHAT HOLDS THE CARD NOW: every card asked about is open; what the words mean may be delivered
     delivered = {c.ref for c in words.cards if not c.open} if words else set()
@@ -9044,7 +9056,10 @@ def _the_work_of_a_split_card(tracker, ref: str, card, *, beside: dict | None = 
         if not withdrawn(part):
             continue        # delivered
         deeper = None
-        if depth + 1 < _SPLIT_WAIT_DEPTH and canonical_ref(child) not in walking:
+        if depth + 1 >= _SPLIT_WAIT_DEPTH:
+            activity.logger.warning("%s was split further than is followed (_SPLIT_WAIT_DEPTH "
+                                    "%d): its own close answers", child, _SPLIT_WAIT_DEPTH)
+        elif canonical_ref(child) not in walking:
             deeper = _the_work_of_a_split_card(tracker, str(child), part, beside=beside,
                                                project=project, depth=depth + 1,
                                                walking=walking | {me})

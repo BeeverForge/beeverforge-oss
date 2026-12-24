@@ -112,16 +112,21 @@ def checks_by_criterion(review, criteria: Sequence[str]) -> dict[int, object]:
     checks = list(getattr(review, "acceptance", None) or []) if review is not None else []
     if not checks:
         return {}
-    wanted = {_flat(t)[:_KEY]: i for i, t in enumerate(criteria)}
+    # A BEGINNING TWO CRITERIA SHARE PLACES NEITHER: the one that kept it was answered by the
+    # other's check, in silence
+    begins = [_flat(t)[:_KEY] for t in criteria]
+    wanted = {b: i for i, b in enumerate(begins) if begins.count(b) == 1}
+    wanted.update({_flat(t): i for i, t in enumerate(criteria)})
     found: dict[int, object] = {}
     for check in checks:
         said = str(getattr(check, "criterion", "") or "")
         numbered = _NUMBERED.match(said)
         i = int(numbered.group(1) or numbered.group(2)) - 1 if numbered else None
         if i is None or not 0 <= i < len(criteria):
-            i = wanted.get(_flat(said)[:_KEY])
-            if i is None:
-                i = wanted.get(_flat(_NUMBERED.sub("", said, count=1))[:_KEY])
+            for text in (_flat(said), _flat(_NUMBERED.sub("", said, count=1))):
+                i = wanted.get(text, wanted.get(text[:_KEY]))
+                if i is not None:
+                    break
         if i is not None and i not in found:
             found[i] = check
     if not found and len(checks) == len(criteria):

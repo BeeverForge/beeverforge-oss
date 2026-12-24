@@ -258,6 +258,10 @@ class LocalRow:
         """One unit-length vector per text. Batched, single-process: a worker's activity is not
         the place for a pool of forked encoders."""
         out: list[list[float]] = []
+        longer = sum(len(str(t or "")) > MAX_CHARS for t in texts)
+        if longer:
+            log.warning("%d of %d texts are longer than MAX_CHARS (%d): each is embedded, and "
+                        "found, by its beginning only", longer, len(texts), MAX_CHARS)
         for start in range(0, len(texts), BATCH):
             batch = [str(t or "")[:MAX_CHARS] for t in texts[start:start + BATCH]]
             vectors = self._model.encode(batch, show_progress_bar=False,

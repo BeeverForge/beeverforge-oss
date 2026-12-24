@@ -49,6 +49,7 @@ from pathlib import Path
 from beeverforge import gitcredential, gitowner, gitpin
 from beeverforge.adapters.forge.registry import repo_of
 from beeverforge.util import scratch
+from beeverforge.util.cut import first_of
 
 log = logging.getLogger("beeverforge.techlead")
 
@@ -289,7 +290,7 @@ def _ticket_text(issue: str, ref: str, *, tracker=None) -> str:
     try:
         t = tracker.get_ticket(issue)
         body = getattr(t, "body", "") or getattr(t, "objective", "") or ""
-        return f"Ticket {ref}: {t.title}\n\n{body[:2000]}"
+        return f"Ticket {ref}: {t.title}\n\n{first_of(body, 2000, "the card's text")}"
     except Exception:  # noqa: BLE001 — context is a bonus, never worth failing the diagnosis
         # The diagnosis proceeds WITHOUT the ticket text, which usually makes it vaguer than it
         # looks — worth knowing when the answer reads thin. `tracker=None` (a provider row nobody

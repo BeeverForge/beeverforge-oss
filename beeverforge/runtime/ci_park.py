@@ -22,6 +22,7 @@ import re
 
 from beeverforge.adapters.forge.base import ERROR_TOKEN, error_anchored_excerpt
 from beeverforge.contracts.checks import FINDINGS_HEADING, CiDecision, carries_findings
+from beeverforge.util.cut import line_of
 
 #: How many failing checks the note shows whole; the rest are counted.
 MOST_CHECKS = 3
@@ -91,9 +92,13 @@ def _block(check, *, shared: bool = False) -> list[str]:
     if review:
         # A REVIEW'S FINDINGS, FROM THEIR FIRST LINE: a log's excerpt keeps the lines around its
         # errors or its last ones, which for a review is the part a person needs least
-        said = [line.strip()[:_FINDINGS_LINE_CHARS] for line in check.evidence.split("\n")
+        said = [line_of(line.strip(), _FINDINGS_LINE_CHARS, "this line")
+                for line in check.evidence.split("\n")
                 if line.strip() and not line.startswith(FINDINGS_HEADING)]
-        return [head] + [f"  {line}" for line in said[:FINDINGS_LINES]]
+        more = len(said) - FINDINGS_LINES
+        return ([head] + [f"  {line}" for line in said[:FINDINGS_LINES]]
+                + ([f"  … {more} more line(s) of its findings: the first {FINDINGS_LINES} are "
+                    f"shown here"] if more > 0 else []))
     return [head] + [f"  {line}" for line in excerpt(check.evidence)]
 
 

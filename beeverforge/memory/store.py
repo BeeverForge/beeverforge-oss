@@ -25,6 +25,16 @@ from beeverforge.memory.ledger import Loop
 
 log = logging.getLogger("beeverforge.memory")
 
+#: The projects already told their window is full: once a process.
+_WINDOWED: set[str] = set()
+
+
+def _say_the_window(project: str) -> None:
+    if project not in _WINDOWED:
+        _WINDOWED.add(project)
+        log.warning("[%s] only the newest %d ledger rows are read (READ_LAST): "
+                    "older ones are not seen", project, READ_LAST)
+
 #: Set inside `unreadable_raises`: an unreadable ledger RAISES there instead of reading as empty.
 _RAISES: ContextVar[bool] = ContextVar("beeverforge_ledger_raises", default=False)
 
@@ -130,6 +140,8 @@ def read(project: str, *, scan=None, strict: bool = False) -> list[Loop]:
             ]
             rows.sort(key=lambda r: str(r.get("ts") or ""))
             rows = rows[-READ_LAST:]
+        if len(rows) >= READ_LAST:
+            _say_the_window(str(project))
         out = [_loop(r.get("extra") or {}) for r in rows]
         return [loop for loop in out if loop is not None]
     except Exception as exc:  # noqa: BLE001

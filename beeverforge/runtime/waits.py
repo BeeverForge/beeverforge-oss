@@ -37,6 +37,7 @@ from beeverforge.contracts.refs import (
     ref_sort_key,
 )
 from beeverforge.util.bounded import BoundedDict
+from beeverforge.util.cut import line_of
 
 log = logging.getLogger("beeverforge.waits")
 #: The class of the line that names a value of a card's `depends_on` which is not a card.
@@ -166,7 +167,7 @@ def named_in(card, *, repo: str = "") -> list[tuple[str, str]]:
                 if key in (own, parent) or key in seen:
                     continue
                 seen.add(key)
-                found[ref] = sentence[:SENTENCE_LIMIT]
+                found[ref] = line_of(sentence, SENTENCE_LIMIT, "this sentence")
     return list(found.items())
 
 
@@ -342,7 +343,7 @@ def judged(answers, asked: list[tuple[str, str]]) -> tuple[list[str], str] | Non
     relied = [str(said[_key(ref)].get("because") or "").strip() or sentence
               for ref, sentence in asked if not waits or ref in waits]
     because = " / ".join(dict.fromkeys(" ".join(r.split()) for r in relied if r.strip()))
-    return waits, because[:SENTENCE_LIMIT]
+    return waits, line_of(because, SENTENCE_LIMIT, "this reason")
 
 
 # ── the words ───────────────────────────────────────────────────────────────────────────────────
@@ -686,7 +687,8 @@ def asked_of_a_person(named: list[tuple[str, str]], *, card: str, language=None)
     because = " / ".join(dict.fromkeys(sentence for _, sentence in named if sentence))
     return _words(language)["question"].format(cards=_listed(refs), card=_shown(card),
                                                first=_shown(refs[0]) if refs else "",
-                                               because=because[:SENTENCE_LIMIT])
+                                               because=line_of(because, SENTENCE_LIMIT,
+                                                                "this reason"))
 
 
 def since_when(history) -> tuple[str, str]:

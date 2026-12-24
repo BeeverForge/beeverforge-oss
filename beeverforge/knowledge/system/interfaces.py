@@ -18,6 +18,7 @@ carry a credential in its user part, and nothing of it reaches the map.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -41,6 +42,8 @@ MAX_OPERATIONS = 2000
 MAX_REF_HOPS = 3
 #: Services one `.proto` file may contribute; a file with more is generated, or hostile.
 MAX_SERVICES = 500
+
+log = logging.getLogger("beeverforge.knowledge.system")
 
 #: `load(rel) -> (document | None, why)` — the caller's reader of another file of the same source.
 Load = Callable[[str], tuple[object, str]]
@@ -305,7 +308,11 @@ def read_proto(text: str) -> ProtoDecl:
     if m := _PACKAGE.search(code):
         out.package = m.group(1)
     out.imports = sorted({m.group(1) for m in _IMPORT.finditer(code)})
-    for m, body_end in bodies(code, list(_SERVICE.finditer(code))[:MAX_SERVICES], closes):
+    services = list(_SERVICE.finditer(code))
+    if len(services) > MAX_SERVICES:
+        log.warning("a .proto file declares %d services and %d are listed (MAX_SERVICES)",
+                    len(services), MAX_SERVICES)
+    for m, body_end in bodies(code, services[:MAX_SERVICES], closes):
         service = ProtoService(name=m.group(1), line=lines.at(m.start()))
         for r in _RPC.finditer(code, m.end(), body_end):
             service.rpcs.append(Rpc(

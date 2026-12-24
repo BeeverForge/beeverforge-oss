@@ -385,6 +385,9 @@ def _person_header(person: str) -> dict[str, str]:
 
 def _request(query: str, product: str, excluding: tuple[Place, ...]) -> dict:
     """The search's body: the query, the product when there is one, the places to leave out."""
+    if len(query) > MAX_QUERY_CHARS:
+        log.warning("a question of %d characters is sent cut to its first %d (MAX_QUERY_CHARS)",
+                    len(query), MAX_QUERY_CHARS)
     body: dict[str, object] = {"query": query[:MAX_QUERY_CHARS]}
     if product:
         body["product"] = product

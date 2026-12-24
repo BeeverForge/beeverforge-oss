@@ -107,6 +107,8 @@ class Evidence:
     #: the pipeline that may be run on the current version, and its branch; "" when there is none
     pipeline: str = ""
     branch: str = ""
+    #: runs past `RUNS_OPENED`, which were not opened
+    not_opened: int = 0
 
     @property
     def whole(self) -> bool:
@@ -425,6 +427,7 @@ def of_card(project, card: str) -> Evidence:
     pr = str((raw or {}).get("pr_url") or "")
     merge = ""
     runs: list[Pipeline] = []
+    not_opened = 0
     checked: list[Pipeline] = []
     try:
         forge, manifest = _the_forge(project, ref)
@@ -443,7 +446,9 @@ def of_card(project, card: str) -> Evidence:
         except Exception as exc:  # noqa: BLE001 — said
             mine = []
             could_not("checks", exc)
-        for run in [*ids, *(i for i in mine if i not in ids)][:RUNS_OPENED]:
+        every = [*ids, *(i for i in mine if i not in ids)]
+        not_opened = max(0, len(every) - RUNS_OPENED)
+        for run in every[:RUNS_OPENED]:
             got = read_run(forge, run, named, written=_found_in_the_code(raw))
             if got is None:
                 could_not("pipeline", f"run {run} could not be read")
@@ -455,7 +460,8 @@ def of_card(project, card: str) -> Evidence:
     if not read:
         unread.append("journal")
     return Evidence(card=ref, named=tuple(named), job=job, runs=tuple(runs),
-                    unread=tuple(dict.fromkeys(unread)), pipeline=may_be_run(manifest, checked),
+                    unread=tuple(dict.fromkeys(unread)), not_opened=not_opened,
+                    pipeline=may_be_run(manifest, checked),
                     branch=str(getattr(manifest, "base_branch", "") or "main"))
 
 
@@ -502,6 +508,7 @@ _SAID = {
         "results_unread": "Its test results could not be read.",
         "failing": "Failed: {tests}.",
         "more": "and {n} more",
+        "not_opened": "{n} more run(s) were not opened: only the first {most} are.",
         "link": " {url}",
         "none": ("I found no run that holds them: no job of the factory ran checks on this card, "
                  "and no run of the project's pipeline carries its change."),
@@ -565,6 +572,7 @@ _SAID = {
         "results_unread": "Os resultados dos testes dela não puderam ser lidos.",
         "failing": "Falharam: {tests}.",
         "more": "e mais {n}",
+        "not_opened": "Não abri mais {n} execução(ões): só abro as {most} primeiras.",
         "link": " {url}",
         "none": ("Não encontrei nenhuma execução que os tenha: nenhum trabalho da fábrica executou "
                  "verificações neste cartão, e nenhuma execução do pipeline do projeto contém a "
@@ -683,6 +691,8 @@ def told(evidence: Evidence, *, language: str | None = None, may_run: bool = Tru
     if not evidence.runs and evidence.job is None:
         # "THERE IS NONE" ONLY WHEN EVERYTHING ANSWERED
         said.append(words["none_read"] if evidence.unread else words["none"])
+    if evidence.not_opened:
+        said.append(words["not_opened"].format(n=evidence.not_opened, most=RUNS_OPENED))
     if evidence.unread:
         said.append("\n".join([words["unread_head"],
                                *(f"- {words['unread'][what]}" for what in evidence.unread)]))

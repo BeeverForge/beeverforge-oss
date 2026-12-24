@@ -139,6 +139,8 @@ class Plan:
     refused: str = ""
     #: the commit of the code repository the records were read at
     code_commit: str = ""
+    #: what the search for citations did not read, in words; "" when it read everything
+    unsearched: str = ""
     #: what in the code repository cites the records and stays — for the card to adapt
     citing: Citing = field(default_factory=Citing)
     #: the project's blocking gates, `name: command` — the card's first criterion is proven by one
@@ -261,6 +263,8 @@ class Plan:
         if self.no_tracker:
             out.append(f"! the project's tracker could not be reached ({self.no_tracker}) — "
                        f"`--apply` moves nothing until it can be.")
+        if self.unsearched:
+            out.append(f"! {self.unsearched}: a citation there is not found.")
         citing = self.citing
         if not citing.total:
             out.append(f"Nothing in {self.code_repo} cites them outside the records themselves.")
@@ -475,21 +479,34 @@ def _text_files(checkout: Path) -> list[str]:
         log.warning("BEEVERFORGE_RECORDS_MOVE_UNLISTED checkout=%s (%s) — what cites the records "
                     "there is not read", checkout, out.strip()[:160])
         return []
-    return [p for p in out.split("\0") if p][:SCAN_FILES_MAX]
+    return [p for p in out.split("\0") if p]
 
 
-def _texts(checkout: Path, skip: set[str]):
-    """`(path, text)` for every text file of `checkout` but `skip`, each read once, bounded."""
-    for rel in _text_files(checkout):
+def _texts(checkout: Path, skip: set[str], cut: list[str]):
+    """`(path, text)` for every text file of `checkout` but `skip`, each read once, bounded; what
+    a bound left unread is appended to `cut`, in words."""
+    every = _text_files(checkout)
+    if len(every) > SCAN_FILES_MAX:
+        cut.append(f"{len(every) - SCAN_FILES_MAX} of {len(every)} files of {checkout.name} were "
+                   f"not searched (SCAN_FILES_MAX {SCAN_FILES_MAX})")
+    large: list[str] = []
+    for rel in every[:SCAN_FILES_MAX]:
         if rel in skip or (checkout / rel).is_symlink():
             continue    # a link is never followed into the host
         try:
-            raw = (checkout / rel).read_bytes()[:SCAN_FILE_MAX_BYTES]
+            raw = (checkout / rel).read_bytes()
         except OSError:
             continue    # not-a-failure: a file listed and gone since is not one that cites
         if b"\0" in raw[:4096]:
             continue
+        if len(raw) > SCAN_FILE_MAX_BYTES:
+            large.append(rel)
+            raw = raw[:SCAN_FILE_MAX_BYTES]
         yield rel, raw.decode("utf-8", errors="replace")
+    if large:
+        more = f" and {len(large) - 5} more" if len(large) > 5 else ""
+        cut.append(f"{', '.join(large[:5])}{more} searched in the first {SCAN_FILE_MAX_BYTES} "
+                   f"bytes only (SCAN_FILE_MAX_BYTES)")
 
 
 # ── what kind of file cites them ───────────────────────────────────────────────────────────────
@@ -676,7 +693,8 @@ def _scan(found: Plan, records: list, *, code: Path, context: Path) -> None:
     moved = {m.source for m in found.moves}
     cited: dict[int, list[str]] = {i: [] for i in range(len(found.moves))}
     citing = found.citing
-    for rel, text in _texts(code, set()):
+    cut: list[str] = []
+    for rel, text in _texts(code, set(), cut):
         hits = [i for i, record in enumerate(records)
                 if rel != found.moves[i].source and rec.cites(text, record)]
         for i in hits:
@@ -691,12 +709,13 @@ def _scan(found: Plan, records: list, *, code: Path, context: Path) -> None:
         elif hits:
             getattr(citing, kind).append(rel)
     dests = {m.dest for m in found.moves}
-    for rel, text in _texts(context, dests):
+    for rel, text in _texts(context, dests, cut):
         for i, record in enumerate(records):
             if rec.cites(text, record):
                 cited[i].append(f"{found.context_repo}: {rel}")
     for i, move in enumerate(found.moves):
         move.cited_by, move.cited_count = cited[i][:CITED_BY_NAMED], len(cited[i])
+    found.unsearched = "; ".join(cut)
 
 
 def plan(project, *, code: Path, context: Path, code_repo: str, context_repo: str) -> Plan:

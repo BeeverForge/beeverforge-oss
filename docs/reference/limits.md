@@ -22,6 +22,7 @@ constant says more than the row does. **Value** is written as the code writes it
 | `refused` | nothing is cut: the act is refused in words, with the bound or the reason |
 | `logged` | only the process's log says it |
 | `silent` | nothing says it |
+| `harmless` | nothing says it, and nothing is taken for whole that is not: a label, a key, or a whole one click away. The row says which |
 
 **Set by** names the setting, when there is one. A bound with none is changed only in the code.
 
@@ -52,7 +53,7 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `adapters/agent/base.py::SAID_SINCE_MAX_CHARS` | `8000` | instructions people left on the card since the last run | the oldest are left out, counted | `said` | — |
 | `adapters/agent/base.py::SAID_CONTEXT_MAX_CHARS` | `4000` | remarks on the card that instruct nobody | the oldest are left out, counted | `said` | — |
 | `adapters/agent/base.py::SAID_ONE_MAX_CHARS` | `3000` | one comment among those | its end is cut, with a mark | `said` | — |
-| `runtime/temporal/activities.py::SAID_ENV_MAX_CHARS` | `32000` | the same comments on their way to a remote box | remarks go first, then the oldest instructions | `silent` | — |
+| `runtime/temporal/activities.py::SAID_ENV_MAX_CHARS` | `32000` | the same comments on their way to a remote box | remarks go first, then the oldest instructions; the box is told how many comments were left out. Each is first cut to 8,000 characters, and the brief's mark on it counts those | `said` | — |
 | `runtime/temporal/activities.py::DECIDED_ENV_MAX` | `32000` | what the first decision read, on its way to a remote box | nothing is handed and the box decides again | `logged` | — |
 | `adapters/agent/base.py::MAX_ARG_STRLEN` | `32 * 4096` | one argument of a Linux command line | the prompt travels another way, or is refused | `refused` | — |
 | `adapters/agent/claude_code.py::REHEARSAL_MAX_TURNS` | `40` | the turns of a pre-flight pass | the pass ends | `said` | — |
@@ -74,8 +75,8 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `knowledge/render.py::_MAX_CHARS` | `8000` | the knowledge map in a prompt | modules are omitted, counted | `said` | — |
 | `knowledge/render.py::_MAX_UNREAD_SUFFIXES` | `8` | kinds of unread file the map names | the rest are counted | `said` | — |
 | `knowledge/render.py::_MAX_UNREADABLE_PATHS` | `5` | unreadable folders the map names | the rest are counted | `said` | — |
-| `review/plan.py::_KEY` | `120` | a criterion's text when a check gives no number | two criteria that begin alike share one check | `silent` | — |
-| `review/verdict.py::_UNKNOWN_WHY` | `300` | why a criterion could not be judged, on the gate | its end is cut | `silent` | — |
+| `review/plan.py::_KEY` | `120` | a criterion's text when a check gives no number | a beginning two criteria share places neither by it: a check is then placed by its number or whole text, else the criterion is not judged | `said` | — |
+| `review/verdict.py::_UNKNOWN_WHY` | `300` | why a criterion could not be judged, on the gate | its end is cut, with a mark | `said` | — |
 | `review/verdict.py::_CRITERIA_SHOWN` | `2` | unmet criteria a gate names | the rest are counted | `said` | — |
 
 ## What a build's end and its repair read
@@ -91,73 +92,73 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `runtime/temporal/workflow.py::_MAX_SPLIT_RATE_WAITS` | `3` | waits for the forge's rate limit in a split | the split parks | `said` | — |
 | `runtime/temporal/workflow.py::_FINDINGS_WAIT` | `timedelta(minutes=45)` | the wait for a declared review to speak of a head | a person is asked | `said` | — |
 | `runtime/temporal/workflow.py::_ADJUST_CHARS` | `2000` | an adjust instruction as it reaches the agent | its end is cut; every door refuses a longer one first | `refused` | — |
-| `runtime/temporal/workflow.py::_TURNS_SAID` | `40` | times a job tells that its forge stopped answering | only the ending is told | `silent` | — |
+| `runtime/temporal/workflow.py::_TURNS_SAID` | `40` | times a job tells that its forge stopped answering | only the ending is told to the wait; the log goes on saying each look | `logged` | — |
 | `runtime/temporal/job_life.py::JOB_EXECUTION_CEILING_DAYS` | `21` | the life of one job | the engine ends the workflow | `said` | — |
 | `runtime/temporal/activities.py::_DESCRIPTION_DIFF_CHARS` | `600000` | the diff read to say what a change loosens | the diff says it was cut | `said` | — |
 | `runtime/temporal/activities.py::_FORGE_ANSWERS_WITHIN` | `45.0` | one look at a pull request's state | the look ends as "did not answer" | `said` | — |
 | `adapters/forge/github.py::_RUNS_READ` | `2` | failing runs a CI repair reads a log from | the rest are named, not read | `said` | — |
 | `adapters/forge/azure_devops.py::_BUILD_LOGS_READ` | `2` | the same on Azure DevOps | the rest are named, not read | `said` | — |
-| `adapters/forge/base.py::LOG_LINES_READ` | `600` | the last lines of a failed run's log | earlier lines are not looked at | `silent` | — |
-| `adapters/forge/base.py::RAW_LOG_CHARS` | `60000` | the same log in characters | its start is dropped | `silent` | — |
-| `adapters/forge/base.py::EXCERPT_CHARS` | `1500` | a failed run's log on the card | only its telling lines are kept | `silent` | — |
+| `adapters/forge/base.py::LOG_LINES_READ` | `600` | the last lines of a failed run's log | earlier lines are not looked at; a deploy's excerpt says how many of the lines read it shows | `said` | — |
+| `adapters/forge/base.py::RAW_LOG_CHARS` | `60000` | the same log in characters | its start is dropped; the excerpt says it is a choice from the lines read | `said` | — |
+| `adapters/forge/base.py::EXCERPT_CHARS` | `1500` | a failed run's log on the card | only its telling lines are kept, and a last line says how many of how many | `said` | — |
 | `adapters/forge/base.py::CONTEXT_BEFORE` | `40` | lines kept before each error | the excerpt says how it was cut | `said` | — |
 | `adapters/forge/github.py::ARTEFACT_BYTES` | `20 * 1024 * 1024` | an artefact opened to list its names | it is named as not read | `said` | — |
 | `adapters/forge/azure_devops.py::_FILES_READ` | `2000` | files of a commit's diff | which files changed is not said | `logged` | — |
-| `runtime/failure_evidence.py::MOST_LINES` | `12` | the telling lines of a log | middle errors go; the first and last stay | `silent` | — |
-| `runtime/failure_evidence.py::MOST_CHARS` | `1500` | the same in characters | the last lines go | `silent` | — |
-| `runtime/failure_evidence.py::LINE_CHARS` | `240` | one such line | its end is cut | `silent` | — |
+| `runtime/failure_evidence.py::MOST_LINES` | `12` | the telling lines of a log | middle errors go, the first and last stay; a deploy's excerpt says how many lines it shows, and a park note is a choice under the check's link | `said` | — |
+| `runtime/failure_evidence.py::MOST_CHARS` | `1500` | the same in characters | the last lines go; said as above | `said` | — |
+| `runtime/failure_evidence.py::LINE_CHARS` | `240` | one such line | its middle is replaced by `[...]`: both ends stay, where a cause is named | `said` | — |
 | `runtime/ci_park.py::MOST_CHECKS` | `3` | failing checks a park note shows | the rest are counted | `said` | — |
-| `runtime/ci_park.py::ERROR_LINES` | `12` | error lines of one check in it | as `telling_lines` cuts | `silent` | — |
-| `runtime/ci_park.py::EXCERPT_LINES` | `4` | last lines shown when none is an error | earlier ones go | `silent` | — |
-| `runtime/ci_park.py::_LOG_CHARS` | `6000` | the log those lines are chosen from | cut around its errors | `silent` | — |
-| `runtime/ci_park.py::FINDINGS_LINES` | `6` | first lines of a review's findings in the note | the rest go | `silent` | — |
-| `runtime/ci_park.py::_FINDINGS_LINE_CHARS` | `200` | one such line | its end is cut | `silent` | — |
-| `contracts/checks.py::MOST_KEPT` | `6` | failing checks a decision carries | the rest are not kept | `silent` | — |
+| `runtime/ci_park.py::ERROR_LINES` | `12` | error lines of one check in it | as `telling_lines` cuts; the note's lines are a choice from the log, under the check's name and link | `harmless` | — |
+| `runtime/ci_park.py::EXCERPT_LINES` | `4` | last lines shown when none is an error | earlier ones go; the note's lines are a choice from the log, under the check's name and link | `harmless` | — |
+| `runtime/ci_park.py::_LOG_CHARS` | `6000` | the log those lines are chosen from | cut around its errors; the note's lines are a choice from the log, under the check's name and link | `harmless` | — |
+| `runtime/ci_park.py::FINDINGS_LINES` | `6` | first lines of a review's findings in the note | the rest are counted in a last line | `said` | — |
+| `runtime/ci_park.py::_FINDINGS_LINE_CHARS` | `200` | one such line | its end is cut, with a mark | `said` | — |
+| `contracts/checks.py::MOST_KEPT` | `6` | failing checks a decision carries | the rest are not kept; the park note names and counts them | `said` | — |
 | `contracts/checks.py::MOST_EVIDENCE_CHARS` | `4096` | one check's evidence in the history | its telling lines stay, with the size left out | `said` | — |
 | `contracts/checks.py::MOST_FINDINGS_CHARS` | `16000` | a declared review's findings in a repair | the same cut | `said` | — |
-| `contracts/run.py::FAILURE_MAX` | `6000` | a failure's whole text in a result | its start is dropped | `silent` | — |
-| `contracts/handover.py::NAMES_PER_CRITERION` | `3` | tests the builder names per criterion | the fourth and later are dropped | `silent` | — |
-| `contracts/handover.py::NAME_MAX` | `4096` | one test's name | the name is cut, and the cut name is looked for | `silent` | — |
+| `contracts/run.py::FAILURE_MAX` | `6000` | a failure's whole text in a result | its start is dropped, and the text begins with `…` | `said` | — |
+| `contracts/handover.py::NAMES_PER_CRITERION` | `3` | tests the builder names per criterion | the fourth and later are dropped; three tests are proof enough, and the change holds the others | `harmless` | — |
+| `contracts/handover.py::NAME_MAX` | `4096` | one test's name | the name is cut; no path a repository is checked out with is this long | `harmless` | — |
 | `contracts/run.py::CRITERIA_KEPT` | `200` | criteria whose proof a result keeps | the rest are one more criterion nobody proved, for a person | `said` | — |
-| `contracts/run.py::CRITERION_KEPT` | `300` | one criterion's text in a result | its end is cut | `silent` | — |
+| `contracts/run.py::CRITERION_KEPT` | `300` | one criterion's text in a result | its end is cut; it is kept to match the review's check, and the card holds the whole | `harmless` | — |
 | `contracts/run.py::CHANGED_PATHS_MAX` | `300` | changed paths a result carries | the rest are dropped; the true count is beside them | `said` | — |
-| `contracts/run.py::CHANGED_PATH_MAX` | `300` | one changed path | the path is dropped, not cut | `silent` | — |
-| `contracts/run.py::SETUP_REPAIR_FILES` | `20` | files a setup repair's record names | the rest are dropped | `silent` | — |
+| `contracts/run.py::CHANGED_PATH_MAX` | `300` | one changed path | the path is dropped, not cut; the change's true count travels beside the list | `said` | — |
+| `contracts/run.py::SETUP_REPAIR_FILES` | `20` | files a setup repair's record names | the rest are counted | `said` | — |
 | `contracts/run.py::AGENT_ACCOUNT_MAX` | `2000` | the builder's words in the pull request | cut, with both sizes | `said` | — |
 | `contracts/run.py::AGENT_PASS_WORDS_MAX` | `200` | one later pass's words there | cut, with a mark | `said` | — |
 | `contracts/run.py::AGENT_PASSES_SHOWN` | `10` | later passes listed there | the older are counted | `said` | — |
 | `contracts/run.py::PR_NOTES_MAX` | `4000` | the notes' block there | cut, with a mark | `said` | — |
 | `contracts/refinement.py::NEEDED_MAX` | `600` | what a builder says it needs | cut, with a mark | `said` | — |
 | `contracts/refinement.py::UNBLOCKS_MAX` | `600` | what would unblock it | cut, with a mark | `said` | — |
-| `contracts/refinement.py::LOOKED_MAX` | `8` | places it says it looked | the rest are dropped | `silent` | — |
+| `contracts/refinement.py::LOOKED_MAX` | `8` | places it says it looked | the rest are dropped; they only support what is asked for, which is kept | `harmless` | — |
 | `contracts/refinement.py::LOOKED_ITEM_MAX` | `200` | one such place | cut, with a mark | `said` | — |
 | `orchestrator/machine.py::_GATES_NAMED` | `3` | failing gates a park note shows | the rest are counted | `said` | — |
 | `orchestrator/machine.py::_GATE_TAIL_LINES` | `5` | lines of one gate in the note | earlier ones stay in the journal | `said` | — |
 | `orchestrator/machine.py::_GATE_TAIL_CHARS` | `400` | the same in characters | as above | `said` | — |
-| `orchestrator/machine.py::_GATE_LINE_CHARS` | `160` | one such line | its end is cut | `silent` | — |
+| `orchestrator/machine.py::_GATE_LINE_CHARS` | `160` | one such line | its end is cut and it ends in `…` | `said` | — |
 | `orchestrator/machine.py::FINDING_LIMIT` | `600` | the builder's last words when it gave no reason | cut, with a mark | `said` | — |
 | `orchestrator/machine.py::_MAX_PATCHED_WORKFLOWS` | `50` | workflow files whose dropped diff is kept | later files are named without their diff | `said` | — |
 | `orchestrator/machine.py::_MAX_PATCH_CHARS` | `30000` | that diff on the pull request | it is not quoted whole, and says so | `said` | — |
 | `orchestrator/machine.py::_E2E_MAX_ERRORS` | `5` | failed reads of that run | the wait ends and says so | `said` | — |
 | `orchestrator/base_red.py::RERUN_TIMEOUT` | `600` | a rerun of red tests on the base | the comparison is not made | `logged` | — |
 | `orchestrator/base_red.py::_MAX_ABSENT` | `20` | tests the base may lack | the comparison is not made | `logged` | — |
-| `orchestrator/base_red_hold.py::_MAX_TESTS` | `200` | red base tests a hold lists | the rest are dropped from the hold | `silent` | — |
-| `orchestrator/base_red_hold.py::_MAX_EARLIER` | `20` | cards parked before it | the rest are not listed | `silent` | — |
+| `orchestrator/base_red_hold.py::_MAX_TESTS` | `200` | red base tests a hold lists | the rest are dropped, and the hold's text says there may be more | `said` | — |
+| `orchestrator/base_red_hold.py::_MAX_EARLIER` | `20` | cards parked before it | the rest are not listed, and the hold's text says so | `said` | — |
 | `orchestrator/read_only_pass.py::SHOWN` | `20` | paths a read-only pass wrote | the rest are counted | `said` | — |
 | `orchestrator/read_only_pass.py::_CARRIED` | `2000` | git's answer when the workspace is unreadable | its start is dropped | `logged` | — |
 | `orchestrator/read_only_pass.py::TIMEOUT_S` | `300` | that question to the box | the answer is "unreadable" | `said` | — |
 | `orchestrator/promotion.py::REACH_WINDOW_SECONDS` | `20 * 60` | the wait for a pending deploy | the stage counts as not reached | `said` | — |
 | `orchestrator/risk.py::MAX_UNDECLARED_SHOWN` | `12` | undeclared paths on an assessment | the rest are counted | `said` | — |
-| `orchestrator/dropped_reads.py::_DEPTH` | `8` | definitions followed to a value | the value is unknown | `silent` | — |
+| `orchestrator/dropped_reads.py::_DEPTH` | `8` | definitions followed to a value | the value is unknown, and nothing is claimed about it | `harmless` | — |
 | `policy/census.py::MAX_SHOWN` | `12` | vanished tests named | the rest are counted | `said` | — |
 | `policy/loosened.py::MAX_SAID` | `12` | loosened rules named | the rest are counted | `said` | — |
 | `policy/protected.py::MAX_SHOWN` | `12` | protected paths named | the rest are counted | `said` | — |
-| `runtime/later_deploy.py::RUNS_READ` | `20` | pipeline runs looked at for a merge | an older run that delivered it is not seen | `silent` | — |
-| `runtime/later_deploy.py::RUNS_OPENED` | `5` | green runs opened for an artefact | the card stays undelivered, with what the newest lacks | `silent` | — |
+| `runtime/later_deploy.py::RUNS_READ` | `20` | pipeline runs looked at for a merge | an older run that delivered it is not seen; the reason says how many were looked at | `said` | — |
+| `runtime/later_deploy.py::RUNS_OPENED` | `5` | green runs opened for an artefact | the card stays undelivered, with what the newest lacks, which is the run that counts | `harmless` | — |
 | `runtime/run_contents.py::ARTEFACTS_OPENED` | `20` | artefacts opened in a run | the rest are named as not looked in | `said` | — |
 | `runtime/run_contents.py::WITHIN` | `60.0` | the same, in seconds | as above | `said` | — |
 | `runtime/run_contents.py::NAMED_AT_MOST` | `8` | artefacts a sentence names | it ends in an ellipsis | `said` | — |
-| `runtime/test_evidence.py::RUNS_OPENED` | `3` | runs opened for a card's test evidence | older runs are not opened | `silent` | — |
+| `runtime/test_evidence.py::RUNS_OPENED` | `3` | runs opened for a card's test evidence | older runs are not opened, and the evidence counts them | `said` | — |
 | `runtime/test_evidence.py::WITHIN` | `30.0` | one read of a run's results | the results are said as unread | `said` | — |
 | `runtime/test_evidence.py::NAMED_AT_MOST` | `15` | tests one answer names | the rest are counted | `said` | — |
 
@@ -166,26 +167,26 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | bound | value | what it bounds | when it is reached | told | set by |
 |---|---|---|---|---|---|
 | `runtime/rehearsal.py::STEPS_MAX` | `200` | steps read from a rehearsal's plan | a card with more criteria keeps one step for each; the steps left out are counted to the builder | `said` | — |
-| `runtime/rehearsal.py::ITEMS_MAX` | `30` | files one step names | the rest are dropped | `silent` | — |
-| `runtime/rehearsal.py::MISSING_MAX` | `60` | things a rehearsal says are missing | the rest are dropped | `silent` | — |
+| `runtime/rehearsal.py::ITEMS_MAX` | `30` | files one step names | the rest are counted in a note of the plan | `said` | — |
+| `runtime/rehearsal.py::MISSING_MAX` | `60` | things a rehearsal says are missing | the rest are counted in a note of the plan | `said` | — |
 | `runtime/rehearsal.py::TEXT_MAX` | `600` | one text of a plan | cut, with a mark | `said` | — |
 | `runtime/ready.py::TRIES` | `3` | doors that find the rehearsal unable to run | the operators are told | `said` | — |
 | `runtime/ready.py::PROOFS_MAX` | `40` | proofs a comparison keeps | the rest are dropped; the counts are whole | `said` | — |
-| `runtime/ready.py::PLANS_SHOWN` | `50` | comparisons a reader is shown | the rest are not shown | `silent` | — |
-| `runtime/ready.py::SPLIT_REFUSAL_MAX_CHARS` | `900` | a split's refusal sentence kept from the exception | its end is cut | `silent` | — |
-| `runtime/ready.py::SPLIT_REFUSAL_SAID_MAX_CHARS` | `1200` | the same, as the door says it | its end is cut | `silent` | — |
-| `runtime/endings.py::REASON_LIMIT` | `400` | why a card ended, on its record | its end is cut | `silent` | — |
-| `runtime/endings.py::SAID_LIMIT` | `1200` | the same, as a person reads it | its end is cut | `silent` | — |
+| `runtime/ready.py::PLANS_SHOWN` | `50` | comparisons a reader is shown | the newest are shown; the counters beside them count all | `harmless` | — |
+| `runtime/ready.py::SPLIT_REFUSAL_MAX_CHARS` | `900` | a split's refusal sentence kept from the exception | its end is cut, with a mark | `said` | — |
+| `runtime/ready.py::SPLIT_REFUSAL_SAID_MAX_CHARS` | `1200` | the same, as the door says it | its end is cut, with a mark | `said` | — |
+| `runtime/endings.py::REASON_LIMIT` | `400` | why a card ended, on its record | its end is cut, with a mark within the bound | `said` | — |
+| `runtime/endings.py::SAID_LIMIT` | `1200` | the same, as a person reads it | its end is cut, with a mark | `said` | — |
 | `runtime/circles.py::FOLLOWED` | `60` | cards followed to find a circle of waits | the start is refused as unknown | `said` | — |
-| `runtime/predecessors.py::SPLIT_DEPTH` | `4` | splits followed under a card waited for | the card's own state decides | `silent` | — |
-| `runtime/temporal/activities.py::_SPLIT_WAIT_DEPTH` | `4` | the same, in the scan | the card's own state decides | `silent` | — |
+| `runtime/predecessors.py::SPLIT_DEPTH` | `4` | splits followed under a card waited for | the card's own state decides | `logged` | — |
+| `runtime/temporal/activities.py::_SPLIT_WAIT_DEPTH` | `4` | the same, in the scan | the card's own state decides | `logged` | — |
 | `runtime/temporal/activities.py::_REFS_LOOKED_UP` | `8` | cards a card's text names, looked up | the rest are named to the sizer as not looked up, and one the card needs first is decided as a wait, which holds it in either door mode | `said` | — |
-| `runtime/temporal/activities.py::_WORDS_READ` | `30` | waits said in words, judged at once | the rest are not judged | `silent` | — |
+| `runtime/temporal/activities.py::_WORDS_READ` | `30` | waits said in words, judged at once | the rest are not judged: they stay as words, which hold the card and are said on it | `said` | — |
 | `runtime/temporal/activities.py::JUDGE_TRIES` | `3` | tries to decide what a card waits for | a person is asked | `said` | — |
 | `runtime/temporal/activities.py::_MAX_RESIZE_CHILDREN` | `3` | cards a second split may make | the card is held for a person | `said` | — |
 | `runtime/temporal/activities.py::UNREAD_LOOKS_SAID` | `4` | scans a predecessor may be unreadable | the waiting card is told | `said` | — |
 | `runtime/waits.py::CARDS_SHOWN` | `40` | cards a judge is shown | the rest are counted | `said` | — |
-| `runtime/waits.py::SENTENCE_LIMIT` | `300` | the sentence a wait was decided on | its end is cut | `silent` | — |
+| `runtime/waits.py::SENTENCE_LIMIT` | `300` | the sentence a wait was decided on | its end is cut, with a mark | `said` | — |
 | `runtime/escapes.py::ROWS_SHOWN` | `20` | escapes the floor shows | the count is whole | `said` | — |
 | `techlead/watch.py::HELD_NAMED` | `10` | held cards a finding names | the rest are counted | `said` | — |
 
@@ -195,7 +196,7 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 |---|---|---|---|---|---|
 | `techlead/comments.py::QUOTED` | `1500` | a person's comment as the Tech Lead reads it | its end is cut, with a mark, and the reply is asked to say so | `said` | — |
 | `techlead/comments.py::MAX_ATTEMPTS` | `4` | tries of one comment | it is given up, on the card and to the operators | `said` | — |
-| `techlead/comments.py::LOOKBACK` | `timedelta(days=3)` | how old a comment may be | an older one is not answered | `silent` | — |
+| `techlead/comments.py::LOOKBACK` | `timedelta(days=3)` | how old a comment may be | an older one is not answered; the operators are told, with its card | `said` | — |
 | `techlead/conversation.py::_TICKET_READ_CAP` | `30` | cards one answer reads | the rest render as unreadable | `said` | — |
 | `techlead/conversation.py::_COMMENT_READ_CAP` | `8` | parked cards whose comments it reads | the rest render as unreadable | `said` | — |
 | `techlead/conversation.py::_COMMENTS_PER_TICKET` | `3` | comments of each | the prompt says how many | `said` | — |
@@ -203,11 +204,11 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `techlead/conversation.py::_VERDICT_READ_CAP` | `8` | jobs asked what their review found | the rest are not asked | `logged` | — |
 | `techlead/conversation.py::_DIFF_CHARS` | `60000` | a change's diff in an answer | the diff says it was cut | `said` | — |
 | `techlead/diagnosis.py::_COMMENTS_READ` | `4` | comments a diagnosis reads | the prompt says how many | `said` | — |
-| `techlead/sight.py::QUEUE_CAP` | `40` | queued cards read one by one | the rest are read as the board last held them | `silent` | — |
-| `techlead/sight.py::CHECKED_FROM_THE_TRACKER` | `40` | backlog cards read one by one | as above | `silent` | — |
-| `techlead/memory.py::REMEMBER_LAST` | `200` | past episodes a remedy is judged by | older ones are not read | `silent` | — |
-| `techlead/memory.py::_SIGNATURE_CHARS` | `120` | the text that tells two failures apart | two that begin alike are one | `silent` | — |
-| `techlead/memory.py::GIVE_UP_AFTER` | `2` | failures of one remedy | it is offered no more | `silent` | — |
+| `techlead/sight.py::QUEUE_CAP` | `40` | queued cards read one by one | the rest are read as the board last held them: every card is still read | `harmless` | — |
+| `techlead/sight.py::CHECKED_FROM_THE_TRACKER` | `40` | backlog cards read one by one | as above | `harmless` | — |
+| `techlead/memory.py::REMEMBER_LAST` | `200` | past episodes a remedy is judged by | older ones are not read: a remedy is judged by its recent record, by design | `harmless` | — |
+| `techlead/memory.py::_SIGNATURE_CHARS` | `120` | the text that tells two failures apart | two that begin alike are one; it is a key, and the failure's own text is kept whole elsewhere | `harmless` | — |
+| `techlead/memory.py::GIVE_UP_AFTER` | `2` | failures of one remedy | it is offered no more, and the escalation says how often it failed | `said` | — |
 | `techlead/classify.py::TRY_FOR_SECONDS` | `6 * 3600` | how long something passing is retried | the operators are told | `said` | — |
 | `runtime/temporal/card_comments.py::ANSWER_LIMIT` | `timedelta(minutes=10)` | one answer to a comment | the try fails and is made again | `said` | — |
 | `runtime/temporal/card_comments.py::ROOM_TRIES` | `120` | waits for room on a busy worker | the comment is given up, and says so | `said` | — |
@@ -215,39 +216,38 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `runtime/temporal/card_comments.py::LOOKED_FOR` | `timedelta(hours=48)` | how long a pass a person authorised is watched | the last look says so on the card | `said` | — |
 | `runtime/temporal/card_tests.py::WATCHED` | `timedelta(minutes=90)` | how long a card's test run is watched | the card is told what was seen by then | `said` | — |
 | `lifecycle/story.py::TOLD_AT_MOST` | `400` | cards whose story the role reads | the older are counted | `said` | — |
-| `lifecycle/story.py::ACCOUNT_AT_MOST` | `40` | events of one card's account | the earlier are counted | `said` | — |
-| `memory/store.py::READ_LAST` | `500` | ledger rows a question is answered from | older rows are not read | `silent` | — |
-| `memory/messages.py::READ_LAST` | `500` | panel messages read | older ones are not shown | `silent` | — |
+| `memory/store.py::READ_LAST` | `500` | ledger rows a question is answered from | older rows are not read | `logged` | — |
+| `memory/messages.py::READ_LAST` | `500` | panel messages read | older ones are not shown | `logged` | — |
 | `ops/notice.py::PER_DAY` | `20` | notices of one project in a day | the rest are in the log alone | `logged` | — |
-| `ops/notice.py::SEEN_CHARS` | `1200` | what the role saw, in a notice | its end is cut | `silent` | — |
-| `ops/notice.py::WORDS_CHARS` | `1200` | the person's words in it | its end is cut | `silent` | — |
+| `ops/notice.py::SEEN_CHARS` | `1200` | what the role saw, in a notice | its end is cut, with a mark (the Tech Lead's own words are handed whole) | `said` | — |
+| `ops/notice.py::WORDS_CHARS` | `1200` | the person's words in it | its end is cut, with a mark | `said` | — |
 
 ## Knowledge, onboarding and reading a repository
 
 | bound | value | what it bounds | when it is reached | told | set by |
 |---|---|---|---|---|---|
-| `knowledge/gather.py::MAX_FILES_PER_TOUCH` | `200` | files a declared folder expands to | the rest are not judged | `silent` | — |
+| `knowledge/gather.py::MAX_FILES_PER_TOUCH` | `200` | files a declared folder expands to | the rest are not judged | `logged` | — |
 | `knowledge/gate.py::MAX_NAMED` | `6` | paths a question names | the rest are counted | `said` | — |
 | `knowledge/gate.py::MAX_LINES` | `24` | file lines in a pull request's body | the rest are counted | `said` | — |
 | `knowledge/judged.py::NAMED` | `5` | files a sentence names | the rest are counted | `said` | — |
-| `knowledge/generator.py::_PURPOSE_MAX` | `200` | a module's purpose on the map | its end is cut | `silent` | — |
-| `knowledge/generator.py::_MAX_KEY_FILES` | `40` | a module's files on the map | the rest are dropped | `silent` | — |
-| `knowledge/inventory.py::READ_CEILING` | `1000000` | one file read to be classified | it is classified by its name | `silent` | — |
-| `knowledge/ask.py::MAX_DOCUMENTS` | `200` | documents read for a passage | the rest are not read | `silent` | — |
-| `knowledge/ask.py::MAX_DOCUMENT_BYTES` | `200000` | one such document | the rest is not read | `silent` | — |
+| `knowledge/generator.py::_PURPOSE_MAX` | `200` | a module's purpose on the map | its end is cut: a label on the map, and the module's own file holds the whole | `harmless` | — |
+| `knowledge/generator.py::_MAX_KEY_FILES` | `40` | a module's files on the map | the rest are dropped: a pointer to where to look, and the folder holds them all | `harmless` | — |
+| `knowledge/inventory.py::READ_CEILING` | `1000000` | one file read to be classified | it is classified by its name, and not searched for secrets | `logged` | — |
+| `knowledge/ask.py::MAX_DOCUMENTS` | `200` | documents read for a passage | the rest are not read | `logged` | — |
+| `knowledge/ask.py::MAX_DOCUMENT_BYTES` | `200000` | one such document | the rest is not read | `logged` | — |
 | `knowledge/ask.py::QUESTIONS_PER_REQUIREMENT` | `2` | rounds with the product role per question | a person is asked | `said` | — |
-| `knowledge/requests.py::KEEP` | `2048` | requests the inbox keeps | the oldest go | `silent` | — |
+| `knowledge/requests.py::KEEP` | `2048` | requests the inbox keeps | the oldest go: how many old entries a store keeps | `harmless` | — |
 | `knowledge/rounds.py::ROUND_CEILING` | `timedelta(minutes=35)` | one refresh | it ends, and the next continues | `said` | — |
 | `knowledge/rounds.py::PASS_SECONDS` | `10 * 60` | one authoring pass in it | the pass is killed and its module waits | `said` | — |
 | `knowledge/system/deployments.py::MAX_TF_BLOCKS` | `5000` | blocks of one Terraform file | the map says the rest were not read | `said` | — |
 | `knowledge/system/interfaces.py::MAX_OPERATIONS` | `2000` | operations of one description | the rest are counted | `said` | — |
-| `knowledge/system/interfaces.py::MAX_SERVICES` | `500` | services of one `.proto` file | the rest are not listed | `silent` | — |
+| `knowledge/system/interfaces.py::MAX_SERVICES` | `500` | services of one `.proto` file | the rest are not listed | `logged` | — |
 | `knowledge/system/interfaces.py::MAX_REF_HOPS` | `3` | `$ref` hops followed | the map says it was not followed | `said` | — |
 | `knowledge/system/tree.py::READ_CEILING` | `1000000` | one file the system layer reads | the map says it is too large | `said` | — |
 | `knowledge/system/tree.py::MAX_FILES` | `100000` | files one walk lists | the map says the walk stopped | `said` | — |
-| `onboarding/concepts.py::MAX_CONCEPT_BUDGET` | `50` | modules a pass writes a concept for | a larger number is lowered to it | `silent` | — |
+| `onboarding/concepts.py::MAX_CONCEPT_BUDGET` | `50` | modules a pass writes a concept for | a larger number is lowered to it | `logged` | — |
 | `onboarding/context.py::_MAX_MODULES` | `200` | modules of a survey | the survey says it is cut | `said` | — |
-| `onboarding/context.py::_MAX_TERMS` | `60` | terms of a survey | the rarest fall off | `silent` | — |
+| `onboarding/context.py::_MAX_TERMS` | `60` | terms of a survey | the rarest fall off: a list of the commonest words, by design | `harmless` | — |
 | `onboarding/context.py::_MAX_ENTRY_POINTS` | `60` | entry points of a survey | the survey says it is cut | `said` | — |
 | `onboarding/context.py::_MAX_DOCS` | `200` | documents of a survey | the survey says it is cut | `said` | — |
 | `onboarding/history.py::MAX_COMMITS` | `20000` | commits read | the history says it is cut | `said` | — |
@@ -255,19 +255,19 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `onboarding/history.py::TIMEOUT_SECONDS` | `180` | the `git log` | the history is unavailable, and says why | `said` | — |
 | `onboarding/firstrun.py::DEFAULT_TURN_CAP` | `25` | the turns of a first run | the pass ends | `said` | `--turn-cap` |
 | `onboarding/firstrun.py::CAUSE_LIMIT` | `300` | an error's text on a stage | its middle is cut, with a mark | `said` | — |
-| `onboarding/move_records.py::SCAN_FILES_MAX` | `5000` | files searched for citations of a moved record | a citation in a later file is never found or reported | `silent` | — |
-| `onboarding/move_records.py::SCAN_FILE_MAX_BYTES` | `512000` | one such file | a citation past it is never found | `silent` | — |
+| `onboarding/move_records.py::SCAN_FILES_MAX` | `5000` | files searched for citations of a moved record | a citation in a later file is not found; the plan says how many files were not searched | `said` | — |
+| `onboarding/move_records.py::SCAN_FILE_MAX_BYTES` | `512000` | one such file | a citation past it is not found; the plan names the file | `said` | — |
 | `onboarding/move_records.py::CITED_BY_NAMED` | `10` | citing files a line names | the rest are counted | `said` | — |
 | `onboarding/records_card.py::NAMED_MAX` | `300` | files of one group on the card | the rest are counted | `said` | — |
 | `onboarding/records_card.py::OPENS_NAMED` | `5` | files one test's line names | the rest are counted | `said` | — |
-| `onboarding/starter.py::_MAX_FILES` | `200` | test files read to propose a test command | later files are not looked at | `silent` | — |
-| `onboarding/starter.py::_MAX_BYTES` | `64 * 1024` | one such file | the rest is not read | `silent` | — |
+| `onboarding/starter.py::_MAX_FILES` | `200` | test files read to propose a test command | later files are not looked at: the command is a proposal, to be read and proven | `harmless` | — |
+| `onboarding/starter.py::_MAX_BYTES` | `64 * 1024` | one such file | the rest is not read: as above | `harmless` | — |
 | `onboarding/onboard.py::ONBOARD_CEILING` | `timedelta(hours=6)` | one onboarding | it ends, and says so | `said` | — |
 | `box_prove.py::ONE_WORD_SECONDS` | `120` | the one question a box proof asks | the proof fails and says so | `said` | — |
 | `box_prove.py::PROOF_CEILING` | `timedelta(hours=2)` | one box proof | it ends, and says so | `said` | — |
-| `box_prove.py::_OWN_LINES` | `6` | the harness's own lines in a failed answer | earlier ones go | `silent` | — |
+| `box_prove.py::_OWN_LINES` | `6` | the harness's own lines in a failed answer | earlier ones are counted | `said` | — |
 | `agent_answer.py::SMOKE_SECONDS` | `120` | one question to a harness | the check fails and says so | `said` | — |
-| `util/causes.py::_MAX_DEPTH` | `12` | causes followed under an error | deeper ones are not shown | `silent` | — |
+| `util/causes.py::_MAX_DEPTH` | `12` | causes followed under an error | deeper ones are not looked at; the first that says something is the one shown | `harmless` | — |
 | `util/yaml_io.py::MAX_BYTES` | `1000000` | one YAML document | it is refused, with the bound | `refused` | — |
 | `util/yaml_io.py::MAX_DEPTH` | `100` | its nesting | it is refused, with the bound | `refused` | — |
 | `util/yaml_io.py::MAX_NODES` | `200000` | its values | it is refused, with the bound | `refused` | — |
@@ -286,7 +286,7 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `adapters/github_cli.py::BODY_LIMIT` | `65536` | a body GitHub accepts | the write is refused, never cut | `refused` | — |
 | `adapters/github_cli.py::TITLE_LIMIT` | `256` | a title GitHub accepts | the write is refused, never cut | `refused` | — |
 | `adapters/credential_store/file.py::MAX_BYTES` | `64 * 1024` | a credential's file | it is refused, with the bound | `refused` | — |
-| `adapters/embed/local.py::MAX_CHARS` | `4000` | one text given to the embedding model | it is found by its opening only | `silent` | — |
+| `adapters/embed/local.py::MAX_CHARS` | `4000` | one text given to the embedding model | it is found by its opening only | `logged` | — |
 | `adapters/extract/markup.py::MAX_DEPTH` | `256` | a document's nesting | it is refused, with the bound | `refused` | — |
 | `adapters/extract/markup.py::MAX_ELEMENTS` | `200000` | its elements | it is refused, with the bound | `refused` | — |
 | `adapters/extract/markup.py::MAX_INFLATED` | `16 * 1024 * 1024` | a compressed drawing | it is refused, with the bound | `refused` | — |
@@ -296,16 +296,16 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `adapters/extract/office.py::SHEET_ROWS` | `5000` | rows read of a sheet | the notes say how many were read | `said` | — |
 | `adapters/extract/office.py::SHEET_COLUMNS` | `60` | columns read of a row | the rest are left out, and the notes say how many there are | `said` | — |
 | `adapters/extract/office.py::SHEETS` | `50` | sheets read | the notes say how many were read | `said` | — |
-| `adapters/extract/text.py::TITLE_CHARS` | `160` | a document's title | its end is cut | `silent` | — |
+| `adapters/extract/text.py::TITLE_CHARS` | `160` | a document's title | its end is cut: a label, and the document holds the whole | `harmless` | — |
 | `adapters/extract/pdf.py::PDF_SECONDS` | `120` | the reading of one PDF | the document is unreadable, and says so | `said` | — |
 | `adapters/extract/pdf.py::MAX_PAGES` | `2000` | pages of one PDF | the rest are named in the notes | `said` | — |
 | `adapters/extract/pdf.py::MAX_CHILD_TEXT` | `4000000` | the text of one PDF | the notes say after which page it was cut | `said` | — |
 | `adapters/extract/pdf.py::MAX_OCR_PAGES` | `50` | pages read by OCR | the notes say how many were read | `said` | — |
 | `adapters/extract/pdf.py::OCR_SECONDS` | `90` | OCR of one page | the page is skipped, and the notes name it | `said` | — |
 | `adapters/knowledge_source/registry.py::DEFAULT_BOUND_SECONDS` | `8.0` | one search of a connected source | the source is said as not answering | `said` | `BEEVERFORGE_KNOWLEDGE_TIMEOUT_SECONDS` |
-| `adapters/knowledge_source/service.py::MAX_QUERY_CHARS` | `4000` | the question sent to that source | its end is cut | `silent` | — |
-| `adapters/knowledge_source/service.py::MAX_HITS` | `64` | hits read from its answer | the rest are dropped | `silent` | — |
-| `adapters/knowledge_source/service.py::MAX_PENDING` | `8` | languages it still searches | the rest are dropped | `silent` | — |
+| `adapters/knowledge_source/service.py::MAX_QUERY_CHARS` | `4000` | the question sent to that source | its end is cut | `logged` | — |
+| `adapters/knowledge_source/service.py::MAX_HITS` | `64` | hits read from its answer | the lowest ranked are dropped: a search's first answers, by design | `harmless` | — |
+| `adapters/knowledge_source/service.py::MAX_PENDING` | `8` | languages it still searches | the rest are dropped: names of languages, shown to say the search goes on | `harmless` | — |
 | `adapters/knowledge_source/service.py::MAX_STREAM_BYTES` | `4000000` | its whole answer | the search fails, with the bound | `said` | — |
 | `adapters/knowledge_source/service.py::MAX_PERSON_CHARS` | `256` | the person named to it | the search names nobody | `logged` | — |
 | `runtime/temporal/view.py::_TURNS_SECONDS` | `20.0` | the read of which turns are running | the answer is "cannot say" | `said` | — |
@@ -316,12 +316,12 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 |---|---|---|---|---|---|
 | `preview/demand.py::DEFAULT_MAX` | `4` | previews running at once | the next is refused, with the cap | `refused` | `BEEVERFORGE_PREVIEW_MAX` |
 | `actions/catalog.py::_ADJUST_MAX_CHARS` | `2000` | an adjust instruction | it is refused, with both sizes | `refused` | — |
-| `actions/catalog.py::_THREAD_BUDGET` | `2400` | the conversation beside a Tech Lead question | older turns are left out | `silent` | — |
-| `actions/catalog.py::SESSION_SCAN` | `5000` | rows read to list a person's conversations | older conversations are not listed | `silent` | — |
+| `actions/catalog.py::_THREAD_BUDGET` | `2400` | the conversation beside a Tech Lead question | older turns are left out, counted in the prompt | `said` | — |
+| `actions/catalog.py::SESSION_SCAN` | `5000` | rows read to list a person's conversations | older conversations are not listed | `logged` | — |
 | `actions/catalog.py::_ASK_COPY_LIMIT` | `256 * 1024 * 1024` | the copy made for a question to a context | it is refused | `refused` | — |
-| `actions/catalog.py::_REFUSAL_WHY_CHARS` | `400` | the reason an image was refused, quoted in the refusal sentence | its end is cut | `silent` | — |
-| `actions/floor_intents.py::_DOUBT_CHARS` | `220` | a message read as an order without a model | a longer one goes to the model | `silent` | — |
-| `api/app.py::_LABEL_MAX` | `80` | an actor's label in the audit line | its end is cut | `silent` | — |
+| `actions/catalog.py::_REFUSAL_WHY_CHARS` | `400` | the reason an image was refused, quoted in the refusal sentence | its end is cut, with a mark | `said` | — |
+| `actions/floor_intents.py::_DOUBT_CHARS` | `220` | a message read as an order without a model | nothing is cut: a longer message goes to the model, which reads it whole | `harmless` | — |
+| `api/app.py::_LABEL_MAX` | `80` | an actor's label in the audit line | its end is cut: a label | `harmless` | — |
 | `api/app.py::_RUNNING_PAGE` | `200` | running jobs one read holds | the answer says it is not complete | `said` | — |
 | `api/app.py::_PREVIEW_BODY_CAP` | `50 * 1024 * 1024` | one answer of a preview | the page says it is too large | `refused` | — |
 | `api/app.py::_PREVIEW_UPSTREAM_TIMEOUT_S` | `180.0` | the wait for a preview | the page says it did not answer | `said` | — |
@@ -329,13 +329,13 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `api/attention.py::PR_STATUS_TIMEOUT_S` | `5.0` | one pull request's state | it is unknown | `said` | — |
 | `floor/delivered.py::DELIVERED_SHOWN_AT_MOST` | `30` | delivered cards shown | the read says there are more | `said` | — |
 | `floor/delivered.py::CLOSED_READ_AT_MOST` | `2000` | closed cards read to find them | older delivered cards are not reachable | `logged` | — |
-| `floor/ladder.py::ALSO_CAP` | `3` | causes shown under a headline | the rest are not shown | `silent` | — |
+| `floor/ladder.py::ALSO_CAP` | `3` | causes shown under a headline | the rest are not shown: the headline is what to act on, and the next shows once it clears | `harmless` | — |
 | `floor/reading.py::_PROJECTS_DEADLINE_S` | `20.0` | the wait for the boxes | projects are said as unread | `said` | — |
 | `identity/people.py::READ_LAST` | `5000` | account events one read folds | a window with no account is an error, not "nobody" | `said` | — |
 | `memory/people.py::CARD_ENTRIES` | `40` | entries of a person's card | the rest are not read | `silent` | — |
 | `memory/people.py::TEXT_CHARS` | `300` | one entry | a longer edit is refused | `refused` | — |
 | `runtime/temporal/activities.py::_REPOINT_MEMORY_LIMIT` | `500` | repaired cards one memory row remembers | the rest are never told, which the log says | `logged` | — |
-| `runtime/temporal/asks.py::UNCOUNTED_ROWS` | `200` | questions kept while the ledger is down | the oldest go | `silent` | — |
+| `runtime/temporal/asks.py::UNCOUNTED_ROWS` | `200` | questions kept while the ledger is down | the oldest go | `logged` | — |
 
 ## The product role: its conversation
 
@@ -501,12 +501,12 @@ what an agent or a person acts on:
 
 | file | in the code | what is cut | told |
 |---|---|---|---|
-| `orchestrator/machine.py` | `out.splitlines()[-40:]` | a failing gate's output, as the repair pass reads it: the last 40 lines | `silent` |
-| `techlead/diagnosis.py` | `body[:2000]` | the card a diagnosis reads | `silent` |
-| `contracts/decision.py` | `[:800]` | the correction and the recommendation of a triage | `silent` |
-| `contracts/decision.py` | `[:4000]` | the context of a question put to a person | `silent` |
-| `runtime/temporal/activities.py` | `[:8000]` | one comment on its way to a remote box | `silent` |
-| `runtime/temporal/workflow.py` | `[:400]` | why a job stopped, as its record keeps it | `silent` |
+| `orchestrator/machine.py` | `out.splitlines()[-40:]` | a failing gate's output, as the repair pass reads it: the last 40 lines, the first of them saying how many earlier ones there were | `said` |
+| `techlead/diagnosis.py` | `body[:2000]` | the card a diagnosis reads | `said` |
+| `contracts/decision.py` | `[:800]` | the correction and the recommendation of a triage | `said` |
+| `contracts/decision.py` | `[:4000]` | the context of a question put to a person | `said` |
+| `runtime/temporal/activities.py` | `[:8000]` | one comment on its way to a remote box; the brief then cuts it to `SAID_ONE_MAX_CHARS` and says so | `said` |
+| `runtime/temporal/workflow.py` | `[:400]` | why a job stopped, as its record keeps it | `said` |
 
 ## Defaults that still need a measurement
 

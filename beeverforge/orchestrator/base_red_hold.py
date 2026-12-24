@@ -77,9 +77,13 @@ class Hold:
 
     def text(self) -> str:
         said = f"main is red in the box: {', '.join(self.tests)}"
+        if len(self.reds) >= _MAX_TESTS:
+            said += f" (a hold lists at most {_MAX_TESTS}; there may be more)"
         if self.earlier:
             said += (f". Parked for these before this hold existed (resume them): "
                      f"{', '.join(self.earlier)}")
+        if len(self.earlier) >= _MAX_EARLIER:
+            said += f" (at most {_MAX_EARLIER} are listed; there may be more)"
         return said
 
 
@@ -195,12 +199,12 @@ def _named_in(line: str, test: str) -> bool:
 
     if test in line:
         return True
-    if len(line) < _GATE_LINE_CHARS:
+    if len(line) < _GATE_LINE_CHARS and not line.rstrip().endswith("…"):
         return False
     token = line.strip().removeprefix("$").strip()
     for word in ("FAILED ", "ERROR "):
         token = token.removeprefix(word)
-    token = token.split(" - ")[0].strip()
+    token = token.split(" - ")[0].strip().removesuffix("…")
     return bool(token) and test.startswith(token)
 
 

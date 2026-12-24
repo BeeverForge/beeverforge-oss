@@ -109,13 +109,22 @@ def _record_entries(module) -> list:
         from beeverforge.product.documents.ingest import documents_in
 
         try:
-            for path in documents_in(Path(root))[:knowledge_ask.MAX_DOCUMENTS]:
+            every = documents_in(Path(root))
+            if len(every) > knowledge_ask.MAX_DOCUMENTS:
+                log.warning("BEEVERFORGE_ASK_RECORD_PARTIAL: %d documents, of which %d are read "
+                            "(MAX_DOCUMENTS)", len(every), knowledge_ask.MAX_DOCUMENTS)
+            for path in every[:knowledge_ask.MAX_DOCUMENTS]:
                 here = Path(root) / path
                 if here.suffix.lower() not in (".md", ".txt", ".rst") or here.is_symlink():
                     continue
                 if path.startswith(f"{ctx.requirements_dir}/"):
                     continue    # the requirements are entries already
-                documents.append((path, here.read_bytes()[:knowledge_ask.MAX_DOCUMENT_BYTES]
+                raw = here.read_bytes()
+                if len(raw) > knowledge_ask.MAX_DOCUMENT_BYTES:
+                    log.warning("BEEVERFORGE_ASK_RECORD_PARTIAL: %s is %d bytes, of which %d "
+                                "are read (MAX_DOCUMENT_BYTES)", path, len(raw),
+                                knowledge_ask.MAX_DOCUMENT_BYTES)
+                documents.append((path, raw[:knowledge_ask.MAX_DOCUMENT_BYTES]
                                   .decode("utf-8", errors="replace")))
         except OSError as exc:
             log.warning("BEEVERFORGE_ASK_RECORD_PARTIAL: could not read every document (%s) — "
@@ -251,6 +260,10 @@ def ask_first(project, tracker, ticket, questions: list[str], *, trigger: str, l
             _UNCOUNTED.pop(project.name, None)
         except Exception as exc:  # noqa: BLE001 — uncounted rounds are said: the bound can reset
             _UNCOUNTED[project.name] = (pending + rounds)[-UNCOUNTED_ROWS:]
+            if len(pending) + len(rounds) > UNCOUNTED_ROWS:
+                log.warning("only the newest %d uncounted rounds are kept (UNCOUNTED_ROWS): %d "
+                            "are dropped", UNCOUNTED_ROWS,
+                            len(pending) + len(rounds) - UNCOUNTED_ROWS)
             degraded = f"ledger: {str(exc)[:120]}"
             log.warning("BEEVERFORGE_ASK_ROUND_UNCOUNTED: the rounds on #%s could not be recorded "
                         "(%s) — kept in this process, so they are not asked again before a "

@@ -70,6 +70,7 @@ from hashlib import blake2b
 from beeverforge.contracts.tech_lead import a_session_looks, is_a_session
 from beeverforge.observability import limits
 from beeverforge.util.bounded import BoundedDict
+from beeverforge.util.cut import line_of
 
 log = logging.getLogger("beeverforge.ops.notice")
 
@@ -141,6 +142,11 @@ def _clean(text: str, at_most: int) -> str:
 
     said = " ".join(str(text or "").split())
     return scrub_credentials(said)[:at_most]
+
+
+def _account(done: str) -> str:
+    """The Tech Lead's account of what it did, as the person who raised the notice reads it."""
+    return line_of(_clean(done, 10**6), SEEN_CHARS, "this account")
 
 
 def _clean_lines(text: str, at_most: int) -> str:
@@ -221,12 +227,16 @@ def notify(project, *, seen: str, words: str = "", card: str = "", conversation:
     name = getattr(project, "name", "") or ""
     lang = language or getattr(project, "language", None)
     # `whole`: the Tech Lead's own words, which nothing cuts before a person reads them
-    seen = _clean(seen, 10**6 if whole else SEEN_CHARS)
-    words = _clean(words, WORDS_CHARS)
+    seen = _clean(seen, 10**6)
+    # THE NOTICE'S IDENTITY IS THE TEXT WITHOUT THE CUT'S MARK, whose length varies with the rest
+    identity = seen if whole else seen[:SEEN_CHARS]
+    seen = seen if whole else line_of(seen, SEEN_CHARS, "what was seen")
+    words = line_of(_clean(words, 10**6), WORDS_CHARS, "these words")
     card = canonical_ref(card) if card else _the_one_card_named(seen)
     day = (now or datetime.now(UTC)).date().isoformat()
     # `matter`: THE SESSION MEETS SEVERAL THINGS ON ONE CARD IN A DAY, and each is told
-    token = token_of(name, day=day, card=card, conversation=conversation, seen=seen, matter=matter)
+    token = token_of(name, day=day, card=card, conversation=conversation, seen=identity,
+                     matter=matter)
     notice_id = id_of(token)
     if _is_the_sessions_first(project, kind=kind, by=by):
         return _to_the_session(project, token, notice_id, seen=seen, words=words, card=card,
@@ -429,7 +439,8 @@ def add_to(project, notice_id: str, *, words: str, theirs: str = "", who: str = 
     name = getattr(project, "name", "") or ""
     lang = language or getattr(project, "language", None)
     wanted = str(notice_id or "").strip().upper()
-    added, said = _clean(words, WORDS_CHARS), _clean(theirs, WORDS_CHARS)
+    added = line_of(_clean(words, 10**6), WORDS_CHARS, "these words")
+    said = line_of(_clean(theirs, 10**6), WORDS_CHARS, "these words")
     line = operator_notice_added(words=added, who=who or "-", theirs=said, language=lang)
     with _LOCK:
         found = next((p for p in messages.pending(name)
@@ -633,7 +644,8 @@ def settled(project, notice_id: str, *, done: str) -> dict | None:
                 one["id"], _clean(done, SEEN_CHARS))
     _told_where_it_was_raised(project, one, RESOLVED, lambda spoken: (
         notice_settled_by_the_tech_lead(one["id"], card=str(one.get("card") or ""),
-                                        done=_clean(done, SEEN_CHARS), language=spoken)), lang)
+                                        done=_account(done),
+                                        language=spoken)), lang)
     return one
 
 

@@ -92,6 +92,7 @@ def look(forge, *, merge_sha: str, workflow: str, branch: str, limit: int = RUNS
                        else f": {cannot(forge, 'deploy_history')}"))
     failing: dict | None = None
     unknown = opened = 0
+    older_cannot = False    # a green run without the merge was met: no older one has it
     lacking = None      # what the newest green run that contains the merge does not have
     for run in runs:
         status, sha = str(run.get("status") or ""), str(run.get("sha") or "")
@@ -114,6 +115,7 @@ def look(forge, *, merge_sha: str, workflow: str, branch: str, limit: int = RUNS
                                     merge=merge_sha, seen=seen))
         if said is False:
             # THE NEWEST GREEN RUN THAT DOES NOT CARRY IT: no older one can, on a branch
+            older_cannot = True
             break
         unknown += 1
     if failing is not None and failing.get("id"):
@@ -122,6 +124,8 @@ def look(forge, *, merge_sha: str, workflow: str, branch: str, limit: int = RUNS
            if unknown else "")
     if lacking is not None:
         why = run_contents.findings(lacking, language=language)
+    elif not why and not older_cannot and len(runs) >= limit:
+        why = f"only the newest {limit} runs of {workflow} were looked at"
     return Look(failing=failing, why=why)
 
 
