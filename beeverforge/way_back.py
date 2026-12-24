@@ -116,11 +116,12 @@ def refusal(rows: Mapping[str, str]) -> str:
         return (f"`{PANEL.port_var}={whole[PORT]}` is the port the core answers on while `{PORT}` "
                 f"is not set, and the panel and the core cannot publish the same one: set `{PORT}` "
                 f"to a free port")
-    # NO PAGE, WRITTEN, IS AN ANSWER AND NOT A ROW THAT IS MISSING: told to write `on`, a deployment
-    # with screens of its own would complete the four rows and get the old page (review of #1504).
+    # A DEPLOYMENT WITH SCREENS OF ITS OWN IS TOLD `off`, whether it says so by this row or by
+    # the one it had before the switch: told to write `on`, it would complete the four rows and get
+    # the old page (reviews of #1504).
     goal, finish = "the way back to the core's own page", "to go back"
-    if page in OFF:
-        whole[PAGE], asks[PAGE] = "off", True
+    if page in OFF or not page and _said(rows, FRONT_END).lower() in OFF:
+        whole[PAGE], asks[PAGE] = "off", page in OFF
         goal, finish = "a stack that serves no page", "to serve none"
     has = ", ".join(f"`{name}={_said(rows, name)}`" for name in asks if asks[name])
     lacks = ", ".join(f"`{name}={whole[name]}`" for name in asks if not asks[name])

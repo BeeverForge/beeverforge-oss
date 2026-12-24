@@ -140,12 +140,14 @@ def test_no_page_at_all_is_a_choice_once_it_is_written():
     assert "`BEEVERFORGE_CORE_PAGE=on`" in way_back.refusal(rows)
 
 
+@pytest.mark.parametrize("no_page", ["BEEVERFORGE_CORE_PAGE", "BEEVERFORGE_DEFAULT_FRONT_END"])
 @pytest.mark.parametrize("held", [["BEEVERFORGE_PANEL_REPLICAS"], ["BEEVERFORGE_CORE_PORT"],
                                   ["BEEVERFORGE_PANEL_REPLICAS", "BEEVERFORGE_PANEL_PULL"]],
                          ids="+".join)
-def test_part_of_a_stack_with_no_page_is_completed_with_no_page(held):
-    """Told to write `BEEVERFORGE_CORE_PAGE=on`, it would have got the old page (review of #1504)."""
-    rows = {**{name: WAY_BACK[name] for name in held}, "BEEVERFORGE_CORE_PAGE": "off"}
+def test_part_of_a_stack_with_no_page_is_completed_with_no_page(held, no_page):
+    """Told to write `BEEVERFORGE_CORE_PAGE=on`, it would have got the old page (reviews of #1504).
+    Whether it says no page by the row of today or by the one from before the switch."""
+    rows = {**{name: WAY_BACK[name] for name in held}, no_page: "off"}
     why = way_back.refusal(rows)
     lacks = dict(re.findall(r"`(BEEVERFORGE_\w+)=(\w+)`", why.split(" and not ")[1]))
 

@@ -221,15 +221,18 @@ public contract alone, is the evidence `docs/reference/the-front-end-api.md` and
 
 **Costs and open risks.**
 
-- **The replacement is not at parity today.** The switch (BeeverForge/beeverforge-panel#20) waits on
-  the parity audit (BeeverForge/beeverforge-panel#12), the security review
+- **The replacement was not at parity when this was decided.** The switch
+  (BeeverForge/beeverforge-panel#20) waited on the parity audit
+  (BeeverForge/beeverforge-panel#12), the security review
   (BeeverForge/beeverforge-panel#13) and the scenario run against a real deployment
-  (BeeverForge/beeverforge-panel#19). Four gaps are known, each with the issue that closes it:
-  - the product room cannot switch product (BeeverForge/beeverforge-panel#10);
-  - a product-only credential gets the product room instead of a read-only board
+  (BeeverForge/beeverforge-panel#19). **Amended (2026-12-24, BeeverForge/beeverforge-oss#1504):**
+  all three are done, and the switch is made. The audit finds nothing of the old page missing. Four
+  gaps were known at the decision, each with the issue that closed it:
+  - the product room could not switch product (BeeverForge/beeverforge-panel#10);
+  - a product-only credential got the product room instead of a read-only board
     (BeeverForge/beeverforge-panel#11);
-  - the image does not yet serve the panel at every page address (BeeverForge/beeverforge-panel#8);
-  - some server-owned words are still copied (BeeverForge/beeverforge-panel#7).
+  - the image did not yet serve the panel at every page address (BeeverForge/beeverforge-panel#8);
+  - some server-owned words were still copied (BeeverForge/beeverforge-panel#7).
 - **Two repositories move together.** A change to the contract lands in the core, then the panel
   pulls it; until then the panel reads the older contract. `core-ref` makes that lag visible.
 - **One more image** to publish, pin by digest in the compose file at each core release, and test
@@ -241,8 +244,11 @@ public contract alone, is the evidence `docs/reference/the-front-end-api.md` and
 - **The core publishes a second port** from the switch until BeeverForge/beeverforge-panel#21. Its one
   mapping is what the way back moves, so beside the panel the core stays reachable on `PANEL_BIND` at
   another port, with its page off (D7).
-- **Only proven against a simulator.** Real failure modes are not reproduced there; the panel is
-  run against a real deployment, scenario by scenario, before the switch.
+- **Only proven against a simulator, at the decision.** Real failure modes are not reproduced there.
+  **Amended (2026-12-24, BeeverForge/beeverforge-oss#1504):** it was run against a real deployment,
+  scenario by scenario, before the switch (BeeverForge/beeverforge-panel#19). Two scenarios were not
+  driven there: "address comments" at the merge gate (BeeverForge/beeverforge-panel#471) and a
+  production approval (BeeverForge/beeverforge-panel#472).
 - **81 guard files and 78 mutation plans to answer for** at cfaf329, before the old page can go (D6).
 - **A core run without the compose file serves no page**, from BeeverForge/beeverforge-panel#21 on:
   `beeverforge serve` from a checkout or a pip install has the API, the streams, the sign-in and the
