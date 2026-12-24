@@ -10,7 +10,9 @@ On the real `JobWorkflow` in a time-skipping engine, with the merge gate's harne
 
 from __future__ import annotations
 
+import time
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 import test_the_merge_gate_is_heard_on_every_path as gate
@@ -20,6 +22,7 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 
+from beeverforge import gate_seal
 from beeverforge.contracts import JobState, RunResult, stop
 from beeverforge.contracts.checks import WAIT, CiDecision
 from beeverforge.runtime.temporal.io import AdjustInput, RunJobInput
@@ -35,6 +38,8 @@ _RUNS: list[RunJobInput] = []
 _ADJUSTS: list[AdjustInput] = []
 _STANDS = [True]        # whether what stopped the run still stands
 _END_TO_END = [False]
+_PATCH: list = [None]
+_LATER = [0]            # seconds the next run of the job takes, on the clock a seal is read by
 
 
 @pytest.fixture
@@ -57,6 +62,9 @@ async def run_job(inp: RunJobInput) -> RunResult:
         return RunResult(ticket_id=inp.issue, state=JobState.ON_HOLD, pr_url=PR,
                          branch="beeverforge/12", note="PR could not be merged — needs a human",
                          stop=stop.of(stop.MERGE_REFUSED, pull_request=PR))
+    if _LATER[0]:
+        then = time.time() + _LATER[0]
+        _PATCH[0].setattr(gate_seal, "time", SimpleNamespace(time=lambda: then))
     # …what a run makes of a pull request it finds open
     return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=PR,
                      branch="beeverforge/12", auto_merge=False)
@@ -98,7 +106,7 @@ def _fresh():
     gate._UPDATES.clear(), gate._AT.clear(), gate._FORCED.clear()
     gate._AUTO[0] = False
     _RUNS.clear(), _ADJUSTS.clear()
-    _STANDS[0], _END_TO_END[0] = True, False
+    _STANDS[0], _END_TO_END[0], _LATER[0] = True, False, 0
 
 
 async def _stopped(h, env) -> dict:
@@ -132,6 +140,45 @@ async def test_words_at_it_are_one_pass_on_that_pull_request(env):
         await h.result()
 
 
+async def test_words_are_still_good_after_a_run_longer_than_their_seal(env, monkeypatch):
+    """A seal is good for ten minutes, and a run comes between the stop and the pass."""
+    _PATCH[0], _LATER[0] = monkeypatch, 3600
+    async with Worker(env.client, task_queue=gate.TQ, workflows=[JobWorkflow], activities=MOCKS):
+        h = await gate._start(env.client)
+        await _stopped(h, env)
+        _STANDS[0] = False
+        await answer_merge_gate(h, "adjust", "keep both columns", "ana")
+        for _ in range(200):
+            waits = await h.query(JobWorkflow.awaiting_merge)
+            if waits and not waits.get("working") and (
+                    _ADJUSTS or await h.query(JobWorkflow.gate_refused)):
+                break
+            await env.sleep(timedelta(seconds=1))
+
+        assert await h.query(JobWorkflow.gate_refused) == ""
+        assert [a.instruction for a in _ADJUSTS] == ["keep both columns"]
+        await answer_merge_gate(h, "discard", "", "ana")
+        await h.result()
+
+
+async def test_words_the_panel_never_sealed_leave_the_job_at_its_stop(env):
+    async with Worker(env.client, task_queue=gate.TQ, workflows=[JobWorkflow], activities=MOCKS):
+        h = await gate._start(env.client)
+        await _stopped(h, env)
+        ran = len(_RUNS)
+        await h.signal(JobWorkflow.human_merge_gate, args=["adjust", "do it", "ana", "not a seal"])
+        for _ in range(60):
+            if await h.query(JobWorkflow.gate_refused):
+                break
+            await env.sleep(timedelta(seconds=1))
+
+        assert await h.query(JobWorkflow.gate_refused)
+        parked = await _stopped(h, env)
+        assert parked.get("hears_adjust") is True and len(_RUNS) == ran and not _ADJUSTS
+        await h.signal(JobWorkflow.act_on_impediment, args=["skip", ""])
+        await h.result()
+
+
 async def test_a_red_end_to_end_run_offers_no_pass_and_says_no_builder_runs(env):
     """Its stop names the run's url and no branch: there is no change to hand words to."""
     _END_TO_END[0] = True
@@ -160,3 +207,37 @@ async def test_a_stop_recorded_before_the_marker_replays(env, monkeypatch):
 
     await Replayer(workflows=[JobWorkflow],
                    data_converter=pydantic_data_converter).replay_workflow(history)
+
+
+async def test_words_a_job_took_before_they_were_checked_at_the_stop_replay(env, monkeypatch):
+    """…and make their pass all the same: the watch checks them, as it did."""
+    from temporalio import workflow as tw
+
+    checked_here = "words-at-a-stop-are-checked-at-the-park"
+    real = tw.patched
+    with monkeypatch.context() as m:
+        m.setattr(tw, "patched", lambda name: False if name == checked_here else real(name))
+        async with Worker(env.client, task_queue=gate.TQ, workflows=[JobWorkflow],
+                          activities=MOCKS):
+            h = await gate._start(env.client)
+            await _stopped(h, env)
+            _STANDS[0] = False
+            await answer_merge_gate(h, "adjust", "keep both columns", "ana")
+            for _ in range(200):
+                waits = await h.query(JobWorkflow.awaiting_merge)
+                if _ADJUSTS and waits and not waits.get("working"):
+                    break
+                await env.sleep(timedelta(seconds=1))
+            assert [a.instruction for a in _ADJUSTS] == ["keep both columns"]
+            await answer_merge_gate(h, "discard", "", "ana")
+            await h.result()
+        history = await h.fetch_history()
+
+    replayer = Replayer(workflows=[JobWorkflow], data_converter=pydantic_data_converter)
+    await replayer.replay_workflow(history)
+
+    # THE TWO WAYS WRITE DIFFERENT HISTORIES, so the replay above proves something
+    with monkeypatch.context() as m:
+        m.setattr(tw, "patched", lambda name: True if name == checked_here else real(name))
+        with pytest.raises(Exception, match="(?i)nondeterminism"):
+            await replayer.replay_workflow(history)
