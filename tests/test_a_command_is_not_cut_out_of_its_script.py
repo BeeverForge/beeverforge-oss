@@ -68,6 +68,8 @@ def test_the_lines_above_are_followed_and_the_steps_env_goes_with_the_command(
                           f'--results-directory "/tmp/t"{tail}')
     assert test.confidence == OBSERVED
     assert "followed as written" in test.note and "`filter`" in test.note
+    first = TEMPLATE.splitlines().index("      filter=()") + 1
+    assert f"service.yml:{first}`" in test.note and f"service.yml:{first + 2}`" in test.note
     assert "`DOTNET_ROLL_FORWARD`" in test.note
     assert "will not have: `FEED_AUTH`" in test.note and "AccessToken" not in test.value
 

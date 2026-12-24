@@ -76,6 +76,12 @@ def test_a_deployment_that_cannot_hand_down_its_own_gate_is_not_the_repositorys_
     assert out.lacks == "`test`"
     assert "could not read its own default gates" in out.detail
 
+    monkeypatch.setattr(conformance, "missing_floor_roles", lambda manifest: ["security"])
+    out = ob.onboard_source_repo(_project(), "svc")
+
+    assert not out.lacks and "already declares everything" not in out.detail
+    assert "could not read its own default gates" in out.detail
+
 
 @pytest.mark.parametrize("line", [
     "docs_repo: acme/dsk-context\n", "docs_repo: acme/other\n", ""])

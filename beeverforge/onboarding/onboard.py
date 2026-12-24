@@ -435,8 +435,11 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
             fault = deployment_fault(missing)
             out.lacks = " and no ".join(f"`{r}`" for r in missing
                                         if not (fault and r == "security"))
-            out.detail = (f"{repo} already declares everything — nothing to propose "
-                          f"(proof: {out.proof})") if not out.lacks else (
+            out.detail = (
+                f"nothing to propose to {repo}, but whether it declares everything could not be "
+                f"checked (proof: {out.proof})" if fault else
+                f"{repo} already declares everything — nothing to propose "
+                f"(proof: {out.proof})") if not out.lacks else (
                 f"{repo}'s own `{manifest_rel}` declares no {out.lacks} validation, which the "
                 f"factory requires before it works on a card. Nothing was proposed, because a "
                 f"manifest a repository already has is its own: declare the gate under "
