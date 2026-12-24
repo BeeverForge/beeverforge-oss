@@ -27,7 +27,8 @@ door calls; this module records, reads and interprets its verdicts.
 
 NOT READY IS ROUTED BY CAUSE (`activities._route_not_ready`): the card's content goes to the
 product owner through the refinement routing (`endings.route`) with the missing items and a
-PROPOSED WORDING of the correction, applied through the card's door after the person's yes; a
+PROPOSED WORDING of the correction, applied through the card's door after the person's yes, or to
+the Tech Lead's session first where it writes the cards (`endings.the_tech_lead_corrects_it`); a
 capability this deployment lacks goes to the operators, and the requester is told plainly that the
 factory cannot do this yet; a true wait becomes a decision about what the card waits for. NO NEEDS
 ACTION BEFORE A JOB EXISTS: nothing here parks a card.

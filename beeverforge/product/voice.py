@@ -5699,6 +5699,7 @@ _OPERATOR_NOTICE = {
         "no_words": "(nenhuma)",
         "product": "O product owner",
         "tech-lead": "O Tech Lead",
+        "factory": "A fábrica",
         "on_card": "{role}: avisei quem opera a fábrica (aviso {id}) — {seen}",
         "withdrawn": ("Retirei o aviso {id}: li de novo, e {state}."),
         "overtaken": "Não avisei quem opera a fábrica: li de novo, e {state}.",
@@ -5743,6 +5744,7 @@ _OPERATOR_NOTICE = {
         "no_words": "(none)",
         "product": "The product owner",
         "tech-lead": "The Tech Lead",
+        "factory": "The factory",
         "on_card": "{role}: I reported this to the factory's operators (notice {id}) — {seen}",
         "withdrawn": "I withdrew notice {id}: I read it again, and {state}.",
         "overtaken": "I did not report this to the factory's operators: I read it again, and "

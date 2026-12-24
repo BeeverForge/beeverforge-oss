@@ -80,6 +80,10 @@ TOKEN = "notice:"
 PRODUCT, TECH_LEAD = "product", "tech-lead"
 #: …and the Tech Lead that is a session, which is told of notices and raises its own to people.
 SESSION_LEAD = "techlead"
+#: …and the factory itself, of a card that cannot be built as it is written where the Tech Lead
+#: writes the cards: what the session leaves of it is asked of whoever asked for the card, never of
+#: the operators.
+FACTORY = "factory"
 #: The two answers an operator gives in the inbox (`messages.answer`'s words).
 RESOLVED, NOT_OURS = "approve", "reject"
 #: …and the one the role gives its own notice, when the card moved past what it says.
@@ -652,8 +656,9 @@ def settled(project, notice_id: str, *, done: str) -> dict | None:
 def to_people(project, notice_id: str, *, tried: str) -> dict | None:
     """The session could not settle the notice: IT BECOMES A PERSON'S NOW, whole, with what was
     `tried` under it: in the inbox, on the channel and on the card, as a notice always went. One
-    people had already gets what was tried, and they are not told a second time. Its record, or None
-    when no such notice is open. RAISES as `settled` does."""
+    people had already gets what was tried, and they are not told a second time. A CARD THAT
+    CANNOT BE BUILT AS WRITTEN (`FACTORY`) is put to the product owner and whoever asked for it
+    instead. Its record, or None when no such notice is open. RAISES as `settled` does."""
     from beeverforge.memory import messages
 
     one = _of_the_session(project, notice_id)
@@ -667,6 +672,13 @@ def to_people(project, notice_id: str, *, tried: str) -> dict | None:
         add_to(project, one["id"], words=tried, by="", who=SESSION_LEAD, language=lang)
         return one
     report = _clean_lines(tried, REPORT_CHARS)
+    if str(one.get("by")) == FACTORY:
+        from beeverforge.runtime.endings import ask_about_a_card_left_by_the_tech_lead
+
+        ask_about_a_card_left_by_the_tech_lead(project, str(one["card"]), "\n".join(
+            x for x in (str(one.get("seen") or ""), report) if x))
+        messages.release(name, token=one["token"], answer=PASSED_ON, by=SESSION_LEAD)
+        return one
     if not _to_the_inbox(project, one["token"], one["id"], seen=str(one.get("seen") or ""),
                          words="", card=str(one.get("card") or ""),
                          conversation=str(one.get("conversation") or ""),

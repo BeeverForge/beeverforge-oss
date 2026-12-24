@@ -152,6 +152,75 @@ def test_one_it_never_answered_is_the_peoples_whole(floor, said):
     assert len(_inbox(project)) == 1, "once"
 
 
+# ── a card that cannot be built as it is written ─────────────────────────────────────────────────
+
+WHY = "criterion 2 needs a file that is nowhere: src/rates/table.py"
+
+
+@pytest.fixture()
+def asked(monkeypatch):
+    """What the product owner is asked about a card, and `twice` for the card's own record."""
+    from beeverforge.runtime import endings
+
+    made = SimpleNamespace(of_people=[], twice=False)
+    monkeypatch.setattr(endings, "ask_the_product_owner", lambda project, tracker, ticket, reason,
+                        **how: made.of_people.append(reason) or "asked")
+    monkeypatch.setattr(endings, "refinement_end", lambda project, card, **how: endings.Refined(
+        moved=SimpleNamespace(refused=""), ticket=None, twice=made.twice))
+    return made
+
+
+def _is_refused(project, *, finding=None):
+    from beeverforge.contracts import refinement
+    from beeverforge.runtime import endings
+
+    return endings.route(project, "4", cause=refinement.CARD_CONTENT, reason=WHY, finding=finding,
+                         tracker=SimpleNamespace(), event_id="e1", box_said=False,
+                         asking=endings.Asking(comment=None, now=str, event_id=str))
+
+
+def test_a_card_that_cannot_be_built_as_written_is_told_to_who_wrote_it(floor, said, asked):
+    project = _is_a_session(floor)
+    done = _is_refused(project)
+    assert done.awaiting and asked.of_people == [] and _inbox(project) == [] and said == []
+    [wake] = what_stopped.open_notices(project)
+    assert wake.card == "4" and WHY in wake.text and "Correct the card" in wake.text
+
+
+def test_the_builders_finding_reaches_it_whole(floor, said, asked):
+    project = _is_a_session(floor)
+    _is_refused(project, finding={"needed": "the rate of rule R3 " + "x" * 300, "looked": ["a.md"],
+                                  "unblocks": "the rate is named"})
+    [wake] = what_stopped.open_notices(project)
+    assert "x" * 300 in wake.text and "a.md" in wake.text
+
+
+def test_what_it_leaves_of_such_a_card_is_asked_of_who_asked_and_never_of_the_operators(
+        floor, said, asked, monkeypatch):
+    from beeverforge.product.module import ProductModule
+
+    project = _is_a_session(floor)
+    _is_refused(project)
+    monkeypatch.setattr(ProductModule, "_tracker", lambda self: SimpleNamespace(
+        get_ticket=lambda card: SimpleNamespace(id=card), comment=lambda *a: None))
+    [wake] = what_stopped.open_notices(project)
+    assert handed_over.to_people(project, wake, "Which table is meant is not written anywhere.")
+    [reason] = asked.of_people
+    assert WHY in reason and "is not written anywhere" in reason
+    assert _inbox(project) == [] and notice.for_the_tech_lead(project) == []
+    _is_refused(project)
+    assert len(asked.of_people) == 2, "one it had and closed today goes to the people at once"
+
+
+def test_refused_twice_or_where_no_session_looks_the_product_owner_is_asked(floor, said, asked):
+    project = _is_a_session(floor)
+    asked.twice = True
+    _is_refused(project)
+    asked.twice, project.enabled = False, False
+    _is_refused(project)
+    assert len(asked.of_people) == 2 and _inbox(project) == []
+
+
 def test_the_ones_people_had_before_are_its_work_too(floor, said):
     project = floor.session.project
     raised = _raise(project)
