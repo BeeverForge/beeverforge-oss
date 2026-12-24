@@ -1629,8 +1629,8 @@ def meter(project_name: str, harness: str, res, phase: str, *,
           wall_s: float | None = None, prompt_chars: int = 0) -> None:
     """One product model call, written to the metrics table.
 
-    A FUNCTION, NOT ONLY THE ROLE'S METHOD, since the card judge (#383) runs on the reviewer's
-    harness rather than through the role, and an unmetered judge is a cost nobody can see.
+    A FUNCTION, NOT ONLY THE ROLE'S METHOD: a call made outside the role (`cards.in_a_room`) is a
+    cost too, and one nobody would see unmetered.
 
     Best-effort, like every other write to this table: a reply must never fail because the
     meter did — but a meter that silently stops is why this gap existed unnoticed.

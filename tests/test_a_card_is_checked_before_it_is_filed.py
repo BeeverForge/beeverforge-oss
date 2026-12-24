@@ -10,6 +10,7 @@ defect refuse an over-long title themselves.
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 
 from beeverforge.product import cards
@@ -43,8 +44,6 @@ GOOD = {
     "questions": [],
 }
 
-
-# ── the shipped files ──────────────────────────────────────────────────────────────────────────
 
 # ── the floor ──────────────────────────────────────────────────────────────────────────────────
 
@@ -96,13 +95,6 @@ def test_a_quote_nobody_said_is_refused():
     assert any("not in the conversation" in p for p in problems)
 
 
-# ── the verdict ────────────────────────────────────────────────────────────────────────────────
-
-# ── the loop ───────────────────────────────────────────────────────────────────────────────────
-
-
-# ── the product's own files ────────────────────────────────────────────────────────────────────
-
 # ── the pen: what is written ───────────────────────────────────────────────────────────────────
 
 def test_the_body_written_is_the_card_under_the_codes_own_lines():
@@ -129,10 +121,7 @@ def test_an_over_long_title_is_refused_by_the_pen_and_nothing_is_opened(tmp_path
     assert str(TITLE_LIMIT) in result.detail
 
 
-# ── the module: the loop wired to the role and to the reviewer axis ────────────────────────────
-
-
-# ── the defect path runs the same loop (#392) ──────────────────────────────────────────────────
+# ── a defect's card (#392) ──────────────────────────────────────────────────
 
 
 def test_the_defect_body_is_the_card_under_the_codes_own_lines_and_promise():
@@ -162,30 +151,21 @@ def test_an_over_long_defect_title_is_refused_by_the_pen(tmp_path):
     assert not result.ok and tracker.created == []
 
 
-# ── the cards a requirement is broken into pass the same check (#392) ──────────────────────────
+# ── a call in a room of its own ────────────────────────────────────────────────────────────────
 
-ISSUE = {"title": "Exportar o relatório mensal em CSV", "objective": "O relatório mensal pode "
-         "ser baixado em CSV com os totais do mês.", "acceptance_criteria": [
-             "Baixar o relatório de setembro entrega um CSV com uma linha por lançamento"],
-         "proves_with": ["test"],
-         "out_of_scope": [], "target_repo": "", "cites": 7, "already_on_board": None}
-SOURCE = "REQ-0007 — Relatório em CSV\n\nO cliente precisa baixar o relatório mensal em CSV."
-
-
-# ── readiness is part of the floor of a requirement's card (S1) ───────────────────────────────
-
-def test_a_str_room_reaches_the_box_as_a_path_so_the_judge_can_stage_its_prompt(monkeypatch):
-    """Review of #390: the judge's room is a `TemporaryDirectory()` str, and the box divides its
-    root (`stage_input`). On 0.4.1 a str root killed every judging turn (#380). The room is handed
-    as a Path whatever the box does, so the card judge cannot reintroduce it at any merge order."""
+def test_a_call_that_gave_no_answer_says_why_in_the_log_and_never_a_credential(
+        monkeypatch, caplog):
     from beeverforge.adapters.sandbox import registry as sandbox_registry
 
-    seen = []
+    rooms: list = []
     monkeypatch.setattr(sandbox_registry, "judging_worktree",
-                        lambda project, root: seen.append(root) or SimpleNamespace())
-    harness = SimpleNamespace(name="h", ask=lambda **kw: SimpleNamespace(ok=False))
-    cards.in_a_room(SimpleNamespace(name="p"), harness, "product_card_judge")("prompt")
+                        lambda project, root: rooms.append(root) or SimpleNamespace())
+    token = "ghp_" + "a" * 36
+    harness = SimpleNamespace(name="h", ask=lambda **kw: SimpleNamespace(
+        ok=False, summary=f"not logged in ({token})"))
 
-    from pathlib import Path
+    assert cards.in_a_room(SimpleNamespace(name="p"), harness, "a_summary")("prompt") is None
 
-    assert seen and isinstance(seen[0], Path)
+    assert rooms and isinstance(rooms[0], Path), "the box divides its root: a str one breaks it"
+    assert "BEEVERFORGE_MODEL_CALL_FAILED" in caplog.text and "project=p" in caplog.text
+    assert "phase=a_summary — not logged in" in caplog.text and token not in caplog.text

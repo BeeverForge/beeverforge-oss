@@ -728,7 +728,7 @@ def _keep_the_thread(project, thread: str, channel: str) -> None:
 
 
 def _summariser(project):
-    """The call that writes a summary: the judge's harness — the reviewer axis, a cheaper model
+    """The call that writes a summary: the reviewer's harness — a cheaper model
     than the planner's — in a room of its own, metered as `thread.PHASE`. Raises when the
     deployment has none, and the caller says so."""
     from beeverforge.adapters.agent.registry import build_asker

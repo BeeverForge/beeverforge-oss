@@ -184,8 +184,7 @@ def floor(draft: CardDraft, body: str, *, request: str, conversation: str,
         # A CARD OF A REQUIREMENT CARRIES NO DESCRIPTION OF ITS OWN (#392): its objective and its
         # criteria are the work, and the requirement it cites is the rest. The echo check goes
         # with the description check, and on purpose: there is no message here for a card to
-        # echo — the instruction to break the requirement down is ours. Whether the card is
-        # faithful to its front of the requirement is the judge's to score (`REQUIREMENT_NOTE`).
+        # echo — the instruction to break the requirement down is ours.
         pass
     elif not description:
         problems.append(_problem("undescribed", "the card has no description of the work"))
@@ -279,17 +278,15 @@ _LANGUAGE_NAMES = {"en": "English", "pt": "Portuguese"}
 
 def in_a_room(project, harness, phase: str) -> Judge:
     """`harness.ask` as a prompt in and the text out, in an empty directory of its own, metered as
-    `phase` and refused under the product's semaphore.
+    `phase` and refused under the product's semaphore. For a call whose prompt carries all it
+    needs: with a checkout to open, a model explores it.
 
-    BOTH CALLS OF THE LOOP STAND HERE, AND THE DRAFT'S FIRST RUN IS WHY. On the first live card
-    the draft ran in the role's workspace — the docs, every source, the facts — and spent 27 turns
-    and two minutes exploring the code before writing a card whose every fact was already in the
-    prompt; the redraft spent 20 more. A card is written from the conversation, and the prompt
-    carries the conversation: there is nothing in a checkout it needs, and a directory with nothing
-    to open is the cheapest way to say so."""
+    None WHEN THE HARNESS GAVE NO ANSWER, AND THE LOG SAYS WHY (#462): the callers read None as
+    "could not tell", and a harness that was refused or crashed left no trace of it."""
     from beeverforge.adapters.agent.base import final_text
     from beeverforge.adapters.sandbox.base import Workspace
     from beeverforge.adapters.sandbox.registry import judging_worktree
+    from beeverforge.product.model import scrub_credentials
     from beeverforge.product.role import meter
     from beeverforge.product.semaphore import refuse_a_model_here
 
@@ -313,7 +310,13 @@ def in_a_room(project, harness, phase: str) -> Judge:
             meter(getattr(project, "name", "") or "", getattr(harness, "name", "") or "", res,
                   phase, wall_s=round(time.monotonic() - started, 2), prompt_chars=len(prompt))
         stop.checkpoint()
-        return final_text(res) if getattr(res, "ok", False) else None
+        if getattr(res, "ok", False):
+            return final_text(res)
+        # SCRUBBED, THEN CUT: a harness's words may echo a credential
+        why = scrub_credentials(str(getattr(res, "summary", "") or "").strip())[:400]
+        log.warning("BEEVERFORGE_MODEL_CALL_FAILED project=%s phase=%s — %s",
+                    getattr(project, "name", "?"), phase, why or "no cause declared")
+        return None
 
     return ask
 
@@ -329,7 +332,7 @@ def as_json(ask: Judge) -> Callable[[str], dict | None]:
         try:
             parsed = json.loads(extract_json(text))
         except Exception as exc:  # noqa: BLE001 — a model that answered in prose
-            log.info("the card draft was not JSON (%s) — read as no draft", exc)
+            log.info("the answer was not JSON (%s) — read as none", exc)
             return None
         return parsed if isinstance(parsed, dict) else None
 
