@@ -29,7 +29,8 @@ def nothing_filed(cards: list | None) -> dict:
     return {"cards": cards, "not_filed": 0, "left_out": []}
 
 
-def filed_by_requirement(project) -> tuple[dict[int, dict], dict]:
+def filed_by_requirement(project, *,
+                         read: tuple[list, str] | None = None) -> tuple[dict[int, dict], dict]:
     """What was filed for each requirement (#488) — the cards citing it, from the board, and the
     fronts its last breakdown left out (#564), from the ledger — and the row of a requirement
     with neither. COUNTS, NEVER THE BREAKDOWN'S SENTENCES. Read by the product's live read and by
@@ -55,7 +56,9 @@ def filed_by_requirement(project) -> tuple[dict[int, dict], dict]:
         outcomes = {}
     tickets, stages = None, {}
     try:
-        read, error = board.read_board(project, limit=0)
+        # `read` IS THE CALLER'S WHOLE BOARD, `(tickets, error)`, when it already holds one (#948):
+        # the live list reads it once for this and for the corpus's findings
+        read, error = read if read is not None else board.read_board(project, limit=0)
         if error:
             # A READ WITH SOME TICKETS AND AN ERROR IS NOT THE BOARD: showing it as the full
             # list of each requirement's cards would read as complete, so it is null instead

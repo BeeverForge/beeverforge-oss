@@ -37,6 +37,7 @@ it was verified against the code mounted for that source this turn — the check
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
@@ -430,25 +431,53 @@ def bundle_home(docs_root, repo: str) -> Path | None:
     return None
 
 
-def module_map(docs_root, repo: str, code: Path) -> tuple[Path | None, str]:
+#: The maps that were found true of a source, by (repository, the map's own bytes, what of the
+#: code was mounted) — so that a turn where neither moved does not read every file again (#74).
+#: Only a YES is kept: a map refused is looked at again, since a read that failed is one reason.
+_TRUE_MAPS = BoundedDict(4096)
+
+
+def _digest_of(folder: Path) -> str:
+    """The bytes of a map's folder, as one hash, or "" when they cannot all be read."""
+    found = hashlib.sha256()
+    try:
+        for path in sorted(folder.rglob("*")):
+            if path.is_file():
+                data = path.read_bytes()
+                found.update(f"{path.relative_to(folder).as_posix()}:{len(data)}:".encode() + data)
+    except OSError:
+        return ""
+    return found.hexdigest()
+
+
+def module_map(docs_root, repo: str, code: Path, *, at: str = "") -> tuple[Path | None, str]:
     """`repo`'s module map, CHECKED AGAINST `code` — the tree mounted for it this turn: `(file, "")`
     when it may be read, `(None, why)` when it may not.
 
     The same gate the coding agent's map passes (`knowledge/staleness.py::is_trustworthy`): every
     file it was drawn from is still there with the same bytes, and every link it holds still
     resolves. A map that fails is not given, because a map that points at code which moved is worse
-    than no map — it sends the reader to the wrong place with confidence."""
+    than no map — it sends the reader to the wrong place with confidence.
+
+    `at` names what `code` holds (the source's commit and what was left out of it): the same map
+    over the same `at` is not read against the files again. "" reads them every time."""
     from beeverforge.knowledge.bundle import MODULES_FILE, read_bundle_dir
     from beeverforge.knowledge.staleness import is_trustworthy
 
     home = bundle_home(docs_root, repo) if docs_root is not None else None
     if home is None or not (home / MODULES_FILE).is_file():
         return None, NO_MAP
+    digest = _digest_of(home) if at else ""
+    key = (repo, digest, at)
+    if digest and _TRUE_MAPS.get(key):
+        return home / MODULES_FILE, ""
     bundle = read_bundle_dir(home)
     if bundle is None:
         return None, MAP_UNREADABLE
     if not is_trustworthy(bundle, code):
         return None, MAP_STALE
+    if digest:
+        _TRUE_MAPS[key] = True
     return home / MODULES_FILE, ""
 
 

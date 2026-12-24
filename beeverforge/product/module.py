@@ -3131,7 +3131,7 @@ class ProductModule:
         from beeverforge.adapters.sandbox.base import Workspace
         from beeverforge.adapters.sandbox.registry import judging_worktree
         from beeverforge.product.sources import NOT_CHECKED_OUT
-        from beeverforge.product.workspace import compose, hold_views
+        from beeverforge.product.workspace import commit_of, compose, hold_views
 
         docs = self.context().docs_path
         branch = getattr(getattr(self.project, "product", None), "docs_branch", "main")
@@ -3198,6 +3198,8 @@ class ProductModule:
                             ws.missing.get(repo, "no reason given"))
                 self._missing_sources[repo] = NOT_CHECKED_OUT
         self._combined, self._docs_at = mine, "docs"
+        # what each mounted source holds, so an unmoved one's map is not read against it again
+        self._mounted_at = {repo: commit_of(placed) for repo, placed in ws.sources.items()}
         own = getattr(self, "_turn_view", None) == mine
         self._mounted_sources = {repo: (os.path.join(mine, "src", placed.name) if own
                                         else str(placed))
@@ -3454,7 +3456,9 @@ class ProductModule:
         left = getattr(self, "_left_out", {}) or {}
         out = []
         for repo, path in where.items():
-            mapped, why = module_map(docs, repo, Path(path))
+            commit = getattr(self, "_mounted_at", {}).get(repo, "")
+            mapped, why = module_map(docs, repo, Path(path), at=(
+                f"{commit}{sorted(left.get(repo, ()))}" if commit else ""))
             out.append(Mount(repo=repo, path=os.path.relpath(path, root),
                              own=repo.casefold() == own.casefold(),
                              left_out=tuple(left.get(repo, ())),
