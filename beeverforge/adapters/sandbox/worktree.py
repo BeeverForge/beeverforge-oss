@@ -992,7 +992,10 @@ _PANEL_SECRET_VARS = ("BEEVERFORGE_PREVIEW_SECRET", "BEEVERFORGE_GATE_SECRET",
                       "BEEVERFORGE_FILING_KEY_SECRET",
                       "BEEVERFORGE_BOARD_TOKEN", "BEEVERFORGE_BOARD_TOKENS",
                       "BEEVERFORGE_CREDENTIAL_DIR", "BEEVERFORGE_TRIGGER_TOKEN",
-                      "BEEVERFORGE_FORWARD_TOKEN")
+                      "BEEVERFORGE_FORWARD_TOKEN",
+                      # …nor with what opens the conversations (ADR-0070)
+                      "BEEVERFORGE_SEAL_KEY", "BEEVERFORGE_SEAL_VAULT_URL",
+                      "BEEVERFORGE_KEYS_DIR")
 
 
 def _scrubbed_env(keep: tuple[str, ...] = ()) -> dict[str, str]:

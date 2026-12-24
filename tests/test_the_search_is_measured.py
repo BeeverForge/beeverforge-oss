@@ -6,6 +6,7 @@ product's own indexing and search read the whole set; the counts of the real mod
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -132,3 +133,12 @@ def test_the_doctor_says_both_counts_against_their_floors(found, ok):
     assert line.ok is ok
     assert f"{found} of 28 in the first 3" in line.message and "floor" in line.message
     assert "opens at the right section" in line.message or not ok
+
+
+def test_a_model_with_no_floor_is_counted_and_not_judged():
+    counted = replace(_measured(source=3, place=2), embedder="local:a-model-of-the-operators")
+
+    line = _line("runs", counted)
+
+    assert line.ok and not counted.failures()
+    assert "3 of 28 in the first 3" in line.message and "nothing is judged" in line.message

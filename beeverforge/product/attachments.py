@@ -5,6 +5,11 @@ client's PDF, a spreadsheet of prices, a specification in Word. The conversation
 Now a message carries attachments, and the turn reads each one with the rows that read the
 product's documents (`adapters/extract/`) — an image is put in front of the role as itself.
 
+SEALED WITH ITS CONVERSATION'S KEY (ADR-0070). With sealing on, each conversation keeps a copy of
+its own under `attachments/sealed/<conversation>/`, bytes and description sealed: the same file sent
+in two conversations is kept twice. With sealing off, and for what was kept before, the layout below
+is read and written as it was.
+
 STORED BY CONTENT, BOUND TO ITS CONVERSATION. The bytes live once per product, named by their
 SHA-256, under the product's state (`paths.product_state_dir`) — outside every job's tree and every
 repository. Beside them, the conversations they were sent in, as digests: an attachment is read,
@@ -34,8 +39,11 @@ import json
 import logging
 import os
 import re
-from dataclasses import dataclass
+import shutil
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+
+from beeverforge.memory import sealed
 
 log = logging.getLogger("beeverforge.product.attachments")
 
@@ -66,6 +74,8 @@ class Attachment:
     name: str
     type: str
     size: int
+    #: whose copy this is, so its bytes can be opened; no part of what a message carries
+    conversation: str = field(default="", compare=False)
 
     def as_dict(self) -> dict:
         return {"id": self.id, "name": self.name, "type": self.type, "size": self.size}
@@ -111,6 +121,148 @@ def _digest(conversation: str) -> str:
     return conversation_digest(conversation)
 
 
+# ── the sealed copies ───────────────────────────────────────────────────────────────────────────
+
+def _sealed_dir(key: str, conversation: str) -> Path:
+    return _root(key) / "sealed" / _digest(conversation)
+
+
+def _sealed_metas(key: str, ident: str = "*") -> list[Path]:
+    return sorted((_root(key) / "sealed").glob(f"*/{ident}.json"))
+
+
+def _about(key: str, meta: Path) -> dict | None:
+    """One sealed copy's description — `{conversation, name, type, size, filed}` — or None when
+    there is none or its conversation's key is gone."""
+    try:
+        known = json.loads(meta.read_text(encoding="utf-8"))
+        conversation = str(known["conversation"])
+        said = json.loads(sealed.unseal(key, conversation, known["about"],
+                                        place=f"file-about/{meta.stem}"))
+    except (OSError, ValueError, KeyError, sealed.Unopenable):
+        return None
+    return {**said, "conversation": conversation, "filed": str(known.get("filed") or "")}
+
+
+def _private(path: Path, data: bytes) -> None:
+    """Write `data` for this user alone (#16): what a person sent is not the machine's to read."""
+    tmp = path.with_name(f"{path.name}.part")
+    tmp.unlink(missing_ok=True)
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
+        out.write(data)
+    tmp.replace(path)
+
+
+def _keep_sealed(key: str, *, conversation: str, ident: str, name: str, kind: str,
+                 data: bytes, filed: str) -> None:
+    from beeverforge.util.filelock import lock_beside, replace_atomically
+
+    folder = _sealed_dir(key, conversation)
+    folder.mkdir(parents=True, exist_ok=True)
+    meta = folder / f"{ident}.json"
+    lock = lock_beside(meta)
+    lock.acquire(timeout=10.0)
+    try:
+        _private(folder / ident,
+                 sealed.seal_bytes(key, conversation, data, place=f"file/{ident}"))
+        about = json.dumps({"name": name, "type": kind, "size": len(data)}, ensure_ascii=False)
+        replace_atomically(meta, json.dumps(
+            {"conversation": conversation, "filed": filed,
+             "about": sealed.seal(key, conversation, about, place=f"file-about/{ident}")},
+            ensure_ascii=False, sort_keys=True))
+    finally:
+        lock.release()
+
+
+def _drop_sealed(meta: Path) -> None:
+    from beeverforge.util.filelock import lock_beside
+
+    lock = lock_beside(meta)
+    lock.acquire(timeout=10.0)
+    try:
+        meta.with_suffix("").unlink(missing_ok=True)
+        meta.unlink(missing_ok=True)
+    finally:
+        lock.release()
+
+
+def _filed_of(key: str, ident: str) -> str:
+    """Where this file was filed, whoever sent it — "" when nobody did."""
+    for meta in (_root(key) / f"{ident}.json", *_sealed_metas(key, ident)):
+        try:
+            filed = str(json.loads(meta.read_text(encoding="utf-8")).get("filed") or "")
+        except (OSError, ValueError):
+            continue
+        if filed:
+            return filed
+    return ""
+
+
+def as_kept_before(key: str) -> dict[str, bytes]:
+    """Every file sent in the product's conversations, readable and in the shared layout, by its
+    path under the product's state — what an export carries. `of` names the conversation behind
+    each claim, so an import can seal it again (`seal_kept`)."""
+    root = _root(key)
+    out: dict[str, bytes] = {}
+    metas: dict[str, dict] = {}
+    for meta in sorted(root.glob("*.json")) if root.is_dir() else ():
+        try:
+            metas[meta.stem] = json.loads(meta.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+    for blob in sorted((root / "blobs").glob("*")) if (root / "blobs").is_dir() else ():
+        if blob.is_file() and not blob.name.endswith(".part"):
+            out[f"attachments/blobs/{blob.name}"] = blob.read_bytes()
+    for meta in _sealed_metas(key):
+        about = _about(key, meta)
+        if about is None:
+            continue
+        ident, mine = meta.stem, _digest(about["conversation"])
+        try:
+            data = sealed.unseal_bytes(key, about["conversation"],
+                                       meta.with_suffix("").read_bytes(), place=f"file/{ident}")
+        except (OSError, sealed.Unopenable):
+            continue
+        out[f"attachments/blobs/{ident}"] = data
+        known = metas.setdefault(ident, {"type": about["type"], "size": about["size"]})
+        known.setdefault("names", {})[mine] = about["name"]
+        known.setdefault("of", {})[mine] = about["conversation"]
+        if about["filed"]:
+            known["filed"] = about["filed"]
+    for ident, known in metas.items():
+        out[f"attachments/{ident}.json"] = json.dumps(known, ensure_ascii=False,
+                                                      sort_keys=True).encode("utf-8")
+    return out
+
+
+def seal_kept(key: str) -> int:
+    """Each claim of the shared layout whose conversation is named (`of`) becomes that
+    conversation's sealed copy — how many. With sealing off, only the names are dropped."""
+    from beeverforge.util.filelock import replace_atomically
+
+    root = _root(key)
+    made = 0
+    for meta in sorted(root.glob("*.json")) if root.is_dir() else ():
+        known = json.loads(meta.read_text(encoding="utf-8"))
+        of = known.pop("of", None)
+        if not of:
+            continue
+        replace_atomically(meta, json.dumps(known, ensure_ascii=False, sort_keys=True))
+        blob = root / "blobs" / meta.stem
+        if not sealed.sealing_on() or not blob.is_file():
+            continue
+        data = blob.read_bytes()
+        for mine, conversation in of.items():
+            name = (known.get("names") or {}).get(mine)
+            if name and _digest(conversation) == mine:
+                _keep_sealed(key, conversation=conversation, ident=meta.stem, name=name,
+                             kind=str(known.get("type") or ""), data=data,
+                             filed=str(known.get("filed") or ""))
+                _drop_shared(key, conversation=conversation, ident=meta.stem)
+                made += 1
+    return made
+
+
 def store(key: str, *, conversation: str, name: str, data: bytes) -> Attachment:
     """Keep one file sent in `conversation` — the attachment as a message will carry it, or
     `Refused` with the sentence the person is shown."""
@@ -131,6 +283,12 @@ def store(key: str, *, conversation: str, name: str, data: bytes) -> Attachment:
     if not data:
         raise Refused(f"{shown} is empty")
     ident = hashlib.sha256(data).hexdigest()
+    if sealed.sealing_on():
+        _keep_sealed(key, conversation=conversation, ident=ident, name=shown, kind=kind,
+                     data=data, filed=_filed_of(key, ident))
+        _drop_shared(key, conversation=conversation, ident=ident)
+        return Attachment(id=ident, name=shown, type=kind, size=len(data),
+                          conversation=conversation)
     root = _root(key)
     (root / "blobs").mkdir(parents=True, exist_ok=True)
     blob = root / "blobs" / ident
@@ -155,7 +313,7 @@ def store(key: str, *, conversation: str, name: str, data: bytes) -> Attachment:
                                             ensure_ascii=False, sort_keys=True))
     finally:
         lock.release()
-    return Attachment(id=ident, name=shown, type=kind, size=len(data))
+    return Attachment(id=ident, name=shown, type=kind, size=len(data), conversation=conversation)
 
 
 def find(key: str, *, conversation: str, ident: str) -> Attachment | None:
@@ -164,6 +322,10 @@ def find(key: str, *, conversation: str, ident: str) -> Attachment | None:
     ident = str(ident or "").strip().lower()
     if not _ID.match(ident) or not conversation:
         return None
+    mine = _about(key, _sealed_dir(key, conversation) / f"{ident}.json")
+    if mine is not None:
+        return Attachment(id=ident, name=str(mine["name"]), type=str(mine["type"]),
+                          size=int(mine["size"]), conversation=conversation)
     try:
         known = json.loads((_root(key) / f"{ident}.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -172,10 +334,18 @@ def find(key: str, *, conversation: str, ident: str) -> Attachment | None:
     if not name:
         return None
     return Attachment(id=ident, name=str(name), type=str(known.get("type") or ""),
-                      size=int(known.get("size") or 0))
+                      size=int(known.get("size") or 0), conversation=conversation)
 
 
 def data_of(key: str, attachment: Attachment) -> bytes | None:
+    if attachment.conversation:
+        blob = _sealed_dir(key, attachment.conversation) / attachment.id
+        if blob.is_file():
+            try:
+                return sealed.unseal_bytes(key, attachment.conversation, blob.read_bytes(),
+                                           place=f"file/{attachment.id}")
+            except (OSError, sealed.Unopenable):
+                return None
     try:
         return (_root(key) / "blobs" / attachment.id).read_bytes()
     except OSError:
@@ -206,8 +376,8 @@ def follow_filed(key: str, old: str, new: str) -> int:
     root = _root(key)
     if not old or not root.is_dir():
         return 0
-    moved = 0
-    for meta in root.glob("*.json"):
+    moved: set[str] = set()
+    for meta in (*root.glob("*.json"), *_sealed_metas(key)):
         lock = lock_beside(meta)
         lock.acquire(timeout=10.0)
         try:
@@ -216,10 +386,10 @@ def follow_filed(key: str, old: str, new: str) -> int:
                 continue
             replace_atomically(meta, json.dumps({**known, "filed": new}, ensure_ascii=False,
                                                 sort_keys=True))
-            moved += 1
+            moved.add(meta.stem)
         finally:
             lock.release()
-    return moved
+    return len(moved)
 
 
 def listed_in(key: str, conversation: str) -> list[dict]:
@@ -230,13 +400,20 @@ def listed_in(key: str, conversation: str) -> list[dict]:
     if not mine or not root.is_dir():
         return []
     out = []
+    for meta in _sealed_dir(key, conversation).glob("*.json"):
+        about = _about(key, meta)
+        if about is not None and about["conversation"] == conversation:
+            out.append({"id": meta.stem, "name": str(about["name"]), "type": str(about["type"]),
+                        "size": int(about["size"]), "filed": about["filed"],
+                        "at": meta.stat().st_mtime})
+    sealed_ids = {item["id"] for item in out}
     for meta in root.glob("*.json"):
         try:
             known = json.loads(meta.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         name = (known.get("names") or {}).get(mine)
-        if name:
+        if name and meta.stem not in sealed_ids:
             out.append({"id": meta.stem, "name": str(name), "type": str(known.get("type") or ""),
                         "size": int(known.get("size") or 0),
                         "filed": str(known.get("filed") or ""), "at": meta.stat().st_mtime})
@@ -248,15 +425,18 @@ def mark_filed(key: str, ident: str, path: str) -> None:
     """Remember that the file `ident` was filed to `path` — the product's now, whoever sent it."""
     from beeverforge.util.filelock import lock_beside, replace_atomically
 
-    meta = _root(key) / f"{ident}.json"
-    lock = lock_beside(meta)
-    lock.acquire(timeout=10.0)
-    try:
-        known = json.loads(meta.read_text(encoding="utf-8"))
-        replace_atomically(meta, json.dumps({**known, "filed": path}, ensure_ascii=False,
-                                            sort_keys=True))
-    finally:
-        lock.release()
+    copies = _sealed_metas(key, ident)
+    shared = _root(key) / f"{ident}.json"
+    # a file nobody holds raises, as reading it does
+    for meta in ([shared] if shared.is_file() or not copies else []) + copies:
+        lock = lock_beside(meta)
+        lock.acquire(timeout=10.0)
+        try:
+            known = json.loads(meta.read_text(encoding="utf-8"))
+            replace_atomically(meta, json.dumps({**known, "filed": path}, ensure_ascii=False,
+                                                sort_keys=True))
+        finally:
+            lock.release()
 
 
 def discard(key: str, *, conversation: str, ident: str) -> bool:
@@ -264,12 +444,21 @@ def discard(key: str, *, conversation: str, ident: str) -> bool:
     longer finds, serves or hands it to a turn, and its bytes are erased when no other
     conversation was sent it — as `forget_conversation` does. A filed file's copy in the context
     repository is the product's, and stays. False when the file was never sent there."""
+    ident = str(ident or "").strip().lower()
+    if not _ID.match(ident) or not _digest(conversation):
+        return False
+    meta = _sealed_dir(key, conversation) / f"{ident}.json"
+    own = meta.is_file()
+    if own:
+        _drop_sealed(meta)
+    return _drop_shared(key, conversation=conversation, ident=ident) or own
+
+
+def _drop_shared(key: str, *, conversation: str, ident: str) -> bool:
+    """Drop a conversation's claim on a file of the shared layout, and the bytes with the last."""
     from beeverforge.util.filelock import lock_beside, replace_atomically
 
-    ident = str(ident or "").strip().lower()
     mine = _digest(conversation)
-    if not _ID.match(ident) or not mine:
-        return False
     root = _root(key)
     meta = root / f"{ident}.json"
     if not meta.is_file():
@@ -302,6 +491,12 @@ def forget_conversation(key: str, conversation: str) -> int:
     if not mine or not root.is_dir():
         return 0
     erased = 0
+    folder = _sealed_dir(key, conversation)
+    for meta in sorted(folder.glob("*.json")):
+        _drop_sealed(meta)
+        erased += 1
+    if folder.is_dir():
+        shutil.rmtree(folder)
     for meta in sorted(root.glob("*.json")):
         lock = lock_beside(meta)
         lock.acquire(timeout=10.0)
@@ -327,8 +522,9 @@ def forget_conversation(key: str, conversation: str) -> int:
 
 def move_conversation(key: str, old: str, new: str) -> int:
     """The files sent in conversation `old` are now `new`'s (#1023: a private conversation shared
-    with the project takes its files with it) — how many. Each claim is renamed under the file's
-    own lock; nothing is copied and no bytes move. RAISES when a lock is not had."""
+    with the project takes its files with it) — how many. A sealed copy is sealed again with
+    `new`'s key; a claim of the shared layout is renamed under the file's own lock. RAISES when a
+    lock is not had."""
     from beeverforge.util.filelock import lock_beside, replace_atomically
 
     root = _root(key)
@@ -336,6 +532,20 @@ def move_conversation(key: str, old: str, new: str) -> int:
     if not before or not after or not root.is_dir():
         return 0
     moved = 0
+    for meta in sorted(_sealed_dir(key, old).glob("*.json")):
+        about = _about(key, meta)
+        if about is None:
+            continue
+        ident = meta.stem
+        data = data_of(key, Attachment(id=ident, name="", type="", size=0, conversation=old))
+        if data is None:
+            continue
+        sent = meta.stat().st_mtime
+        _keep_sealed(key, conversation=new, ident=ident, name=str(about["name"]),
+                     kind=str(about["type"]), data=data, filed=about["filed"])
+        os.utime(_sealed_dir(key, new) / f"{ident}.json", (sent, sent))
+        _drop_sealed(meta)
+        moved += 1
     for meta in sorted(root.glob("*.json")):
         lock = lock_beside(meta)
         lock.acquire(timeout=10.0)
@@ -372,6 +582,11 @@ def forget_product(key: str) -> int:
     if not root.is_dir():
         return 0
     erased = 0
+    for meta in _sealed_metas(key):
+        _drop_sealed(meta)
+        erased += 1
+    if (root / "sealed").is_dir():
+        shutil.rmtree(root / "sealed")
     for meta in sorted(root.glob("*.json")):
         lock = lock_beside(meta)
         lock.acquire(timeout=10.0)
