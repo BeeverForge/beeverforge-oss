@@ -32,6 +32,7 @@ import logging
 import os
 import re
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC
 
@@ -633,17 +634,62 @@ def is_wedged(row: dict, *, live: bool) -> bool:
     what is offered about a stuck job is to end it.
 
     THREE CONDITIONS, ALL LOAD-BEARING. `live` keeps a closed workflow from being offered a
-    terminate. `action is None` is what separates wedged from WAITING: a job at a gate or in a
-    park is the platform working, and it has its own verbs. The hours are the tech-lead's own
+    terminate. `action is None` is what separates wedged from WAITING: a job at its merge gate or in
+    a park is the platform working, and it has its own verbs. The hours are the tech-lead's own
     setting (`_wedged_after`), so the alarm and the button cannot disagree about what stuck means.
 
+    THE PRODUCTION GATE CARRIES NO ACTION, so its state says it: a release that waits to be
+    approved is the platform working for as long as it waits.
+
     NOR IS A MERGED ONE (`_once_merged`): its hours were spent waiting for a person, its change is
-    on the base, and a Stop offered over its last steps would end what delivers it."""
+    on the base, and a Stop offered over its last steps would end what delivers it.
+
+    `start_time` IS WHERE THE HOURS ARE COUNTED FROM, and `wedged_hours` moves it to when the job
+    last went back to work."""
     return (bool(live)
             and (row.get("action") or None) is None
-            and row.get("state") != "merged"
+            and row.get("state") not in ("merged", "awaiting_prod_approval")
             and not row.get("unread")
             and _hours_since(row.get("start_time")) > _wedged_after())
+
+
+async def what_it_says_of_its_work(handle) -> dict:
+    """`{since, releasing}` as the job answers it (`JobWorkflow.working`), or `{}` when it cannot
+    say: a worker older than the question, or one that fails it. One that did not answer in time
+    raises `JobSilent`, as every question asked through `_AskingJobs` does."""
+    try:
+        said = await handle.query("working")
+    except JobSilent:
+        raise
+    except Exception as exc:  # noqa: BLE001 — the reader counts from the job's start, as before
+        log.info("%s did not say since when it works (%s)", getattr(handle, "id", "?"),
+                 str(exc)[:120])
+        return {}
+    return said if isinstance(said, dict) else {}
+
+
+async def hours_at_work(handle, start_time) -> float:
+    """Hours since the job last went back to work after a wait, since `start_time` when it never
+    waited or cannot say."""
+    said = await what_it_says_of_its_work(handle)
+    return _hours_since(said.get("since") or start_time)
+
+
+async def wedged_hours(handle, row: dict, *, live: bool) -> float | None:
+    """The hours a wedged job has been at work, or None when it is not wedged.
+
+    THE HOURS ARE OF THE WORK, NOT OF THE RUN: a job that waited for a person, a pause or its merge
+    is counted from when it went on. That moment is never before the start, so only a job stuck by
+    its start is asked. One that cannot say is counted from its start, so a job whose every
+    question fails keeps its Stop. One that did not answer in time could not be asked, and is
+    offered nothing (#145)."""
+    if not is_wedged(row, live=live):
+        return None
+    try:
+        hours = await hours_at_work(handle, row.get("start_time"))
+    except JobSilent:
+        return None
+    return hours if hours > _wedged_after() else None
 
 
 def _hours_since(when: str | None) -> float:
@@ -1596,13 +1642,27 @@ async def _running_conversations(client: Client) -> list[str]:
     return [wf.id async for wf in client.list_workflows(_CONVERSING)]
 
 
+async def _pending(client: Client, wf_id: str) -> Iterable:
+    """What `wf_id` has pending. One gone since it was listed runs nothing; any other refusal of
+    the engine raises, and is never read as nothing."""
+    from temporalio.service import RPCError, RPCStatusCode
+
+    try:
+        described = await client.get_workflow_handle(wf_id).describe()
+    except RPCError as exc:
+        if exc.status == RPCStatusCode.NOT_FOUND:
+            return ()
+        raise
+    return described.raw_description.pending_activities
+
+
 async def _answering(client: Client, ids: list[str]) -> list[dict]:
     gate = asyncio.Semaphore(_DESCRIBED_TOGETHER)
 
     async def one(wf_id: str) -> dict | None:
         async with gate:
-            described = await client.get_workflow_handle(wf_id).describe()
-        for pending in described.raw_description.pending_activities:
+            activities = await _pending(client, wf_id)
+        for pending in activities:
             if pending.activity_type.name == _A_TURN:
                 # a Timestamp never set reads as second 0: the attempt has not started yet
                 since = next((t for t in (pending.last_started_time, pending.scheduled_time)
@@ -1651,9 +1711,9 @@ async def _working(client: Client, ids: list[str]) -> list[dict]:
 
     async def one(wf_id: str) -> list[dict]:
         async with gate:
-            described = await client.get_workflow_handle(wf_id).describe()
+            activities = await _pending(client, wf_id)
         found = []
-        for pending in described.raw_description.pending_activities:
+        for pending in activities:
             name = pending.activity_type.name
             # SCHEDULED AND NOT STARTED is waiting in the queue: no worker holds it
             if name == _A_TURN or pending.state == PENDING_ACTIVITY_STATE_SCHEDULED:
@@ -1716,7 +1776,8 @@ async def _enriched(client: Client, wf, namespace: str,
     # DECIDED HERE, not in the browser, and against the SAME constant the tech-lead's rounds
     # use to raise the alarm. Two readings of "stuck" would disagree by next month, and the
     # one on the button is the one that matters.
-    row["wedged"] = is_wedged(row, live=live)
+    row["wedged"] = await wedged_hours(
+        client.get_workflow_handle(wf.id, run_id=wf.run_id), row, live=live) is not None
     # WHETHER IT HOLDS A PLACE in its project's lane (ADR-0065), as the job says it, which is what
     # the doors count by: every surface that says what holds a lane reads this one word
     row["place"] = (await _place(client, wf)) if live else None

@@ -247,6 +247,13 @@ def _who(subject: Subject | None) -> str:
     return str(getattr(subject, "id", "") or getattr(subject, "display", "") or "this credential")
 
 
+def _approvers_unread(problem: str) -> Decision:
+    log.error("BEEVERFORGE_APPROVER_STORE_UNREADABLE the approver role could not be decided — %s",
+              problem)
+    return Decision(False, f"the approver role could not be read from the legacy approver store — "
+                           f"{problem}", unavailable=True)
+
+
 def _denied_role(subject, role: str, name: str) -> Decision:
     if role == APPROVER:
         return Decision(
@@ -378,15 +385,15 @@ def may(subject: Subject, *, action=None, project=None, scope: str | None = None
                         False,
                         f"{_who(subject)} is not a product owner — {name} in the project's room "
                         f"needs the {PRODUCT_OWNER} role")
+        # NOBODY APPROVES WHILE THE LIST OF APPROVERS CANNOT BE READ, not even who holds the role
+        # by a group or by the host's configuration: it is not known who may
+        if role == APPROVER and (problem := approver_store_problem(None, env)):
+            return _approvers_unread(problem)
         if any(satisfies(h, role) and wanted in ROLE_AREAS.get(h, ()) for h in held):
             return Decision(True)
-        if role == APPROVER:
-            problem = approver_store_problem(subject, env)
-            if problem:
-                log.error("BEEVERFORGE_APPROVER_STORE_UNREADABLE the approver role could not be "
-                          "decided — %s", problem)
-                return Decision(False, f"the approver role could not be read from the legacy "
-                                       f"approver store — {problem}", unavailable=True)
+        # …while one entry that is not a hash costs only its own login
+        if role == APPROVER and (problem := approver_store_problem(subject, env)):
+            return _approvers_unread(problem)
         if name in ("product_promote", "product_reorder") and project is not None:
             try:
                 from beeverforge.product.module import unauthorized_message

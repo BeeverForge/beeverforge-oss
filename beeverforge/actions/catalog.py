@@ -3606,6 +3606,7 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
     from beeverforge.lifecycle import CardEvent
     from beeverforge.lifecycle.ports import Ports
     from beeverforge.runtime.temporal import view as tv
+    from beeverforge.techlead.watch import long_running_hours
     from beeverforge.util.causes import first_message
 
     found, tracker, board, bad = _board_pair(project)
@@ -3639,6 +3640,22 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
             f"#{issue} is not stuck — it is waiting on {what}, which is the platform working. "
             f"Answer it with `{how}` instead. Stopping a job somebody is about to advance loses "
             f"the run, and `stop` is for a job nothing else can reach.")
+
+    # AN APPROVED RELEASE IS NOT ENDED IN THE MIDDLE. It waits on nobody, so the check above does
+    # not refuse it, and a terminate was taken while the release ran. Refused for as long as it is
+    # not the stuck job, by the rule that draws the button (`view.is_wedged`); past it, this is the
+    # way out of a release that hangs.
+    at_work = await tv.what_it_says_of_its_work(handle)
+    # FROM THE START WHEN IT NAMES NO MOMENT, as the button counts (`view.hours_at_work`)
+    if at_work.get("releasing") and not tv.is_wedged(
+            {"action": None,
+             "start_time": at_work.get("since") or getattr(described, "start_time", None)},
+            live=True):
+        return refused(
+            CONFLICT,
+            f"#{issue} is not stuck — its approved release is running, which is the platform "
+            f"working, and stopping it now would end it in the middle. `stop` takes it once the "
+            f"release has run for more than {long_running_hours():g} hours.")
 
     why = str(reason or "").strip()[:280]
     claim = {"said": ""}
@@ -5129,8 +5146,18 @@ async def _product_correct(*, project: str, by: Actor, concept: str, statement: 
         return refused(INVALID, "say what is wrong (`statement`, with `corrected` when you know "
                                 "the right wording), or say yes to `confirm` the concept — one "
                                 "of the two. Nothing was recorded.")
+    from beeverforge.adapters.forge.registry import repo_of
     from beeverforge.knowledge import corrections
+    from beeverforge.product.config import repo_match
 
+    # THE REFRESH RENEWS THE PROJECT'S OWN REPOSITORY; another one's concepts are written by its
+    # onboarding, and by a card of it for code nothing describes. Neither marks a text that is
+    # there, so a confirmation would be kept and never applied
+    named = str(repo or "").strip()
+    if not wrong and named and not repo_match(named, repo_of(proj)):
+        return refused(INVALID, f"only a concept of {repo_of(proj)} can be confirmed: the "
+                                f"knowledge refresh does not renew {named}, so nothing would "
+                                f"mark it. Nothing was recorded.", project=proj.name)
     try:
         row, why = await asyncio.to_thread(
             lambda: corrections.say(proj, str(concept or ""), statement=wrong,
@@ -5143,11 +5170,6 @@ async def _product_correct(*, project: str, by: Actor, concept: str, statement: 
     if row is None:
         return refused(NOT_FOUND, why + " Nothing was recorded.", project=proj.name)
     what = "Recorded as wrong" if wrong else "Recorded as confirmed"
-    # THE REFRESH RENEWS THE PROJECT'S OWN REPOSITORY; another one's concepts are written by its
-    # onboarding, and by a card of it for code nothing describes
-    from beeverforge.adapters.forge.registry import repo_of
-    from beeverforge.product.config import repo_match
-
     when = ("The next knowledge refresh applies it." if repo_match(row["repo"], repo_of(proj))
             else f"The knowledge refresh renews {repo_of(proj)} only: this is applied when the "
                  f"concepts of {row['repo']} are next written (`beeverforge onboard`).")
@@ -17744,7 +17766,8 @@ CATALOG: dict[str, ActionSpec] = {
                         "from the beginning once the card changes or a person says on it what the "
                         "next run should do (a product admin may start it as it is with "
                         "force=yes). Never for a job that is WAITING on somebody; that is the "
-                        "platform working and it has its own verb",
+                        "platform working and it has its own verb. An approved release is not "
+                        "ended until it has run longer than the stuck hours",
         ),
         ActionSpec(
             name="claim_release",

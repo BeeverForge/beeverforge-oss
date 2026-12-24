@@ -844,6 +844,9 @@ _A_STOP_ENDS_WITH_WORDS = "a-stop-ends-with-words"
 #: THE MARKER OF WORDS AT A STOP THE RUN ITSELF LEFT ON AN OPEN PULL REQUEST (#1279), where no
 #: watch holds a result to go back to: a job parked there before this keeps `resume` alone.
 _A_STOP_OF_THE_RUN_HEARS_ADJUST = "a-stop-the-run-left-on-a-pull-request-hears-adjust"
+#: THE MARKER OF WORDS CHECKED WHEN THEY ARE GIVEN: a seal is good for minutes, and a place in the
+#: lane or a whole run comes between a stop and the watch that makes the pass.
+_WORDS_ARE_CHECKED_AT_THE_PARK = "words-at-a-stop-are-checked-at-the-park"
 #: …of a job that reads, as it watches its pull request, that its own time is nearly over.
 _ITS_TIME_IS_READ = "a-watch-reads-the-jobs-own-time"
 #: …and of a release that goes on waiting past its window, told once.
@@ -2406,6 +2409,11 @@ class JobWorkflow:
     _place_since: str = ""
     _places_asked: int = 0
     _place_turn: dict | None = None
+    #: WHEN THE JOB LAST WENT BACK TO WORK after a wait ("" while it never waited), and whether an
+    #: approved release is running (`working`). State, never a command, as the place above: a job
+    #: in flight when this was installed says both on its replay.
+    _working_since: str = ""
+    _releasing: bool = False
     #: A STOP NOBODY ANSWERED: how many waits ran out (the key of each one's marker), whether the
     #: job ends on one now, whether it reads its own time at the merge, and whether it was told
     _waits_over: int = 0
@@ -2507,8 +2515,8 @@ class JobWorkflow:
         # and consuming it needs no marker of its own.
         self._held_pass: dict | None = None
         # WORDS GIVEN AT A STOP THE RUN LEFT ON AN OPEN PULL REQUEST (#1279), as `(pr_url,
-        # answer)`: handed to the gate once the run has found that pull request open again
-        self._words: tuple[str, dict] | None = None
+        # judged, unjudged)`: handed to the watch once the run has found that pull request open
+        self._words: tuple[str, dict | None, dict | None] | None = None
         # WHAT A STEP DONE AGAIN TAKES UP (#1125, `_take_up_what_was_in_hand`). The answer the watch
         # is acting on, with the passes counted before it: a worker that goes away in the middle of
         # what a person asked for must not take the asking with it. The bounds of the watch (until
@@ -2849,6 +2857,18 @@ class JobWorkflow:
         (`runtime/lane_places.py`). Asked by name."""
         return {"place": self._place, "since": self._place_since}
 
+    @workflow.query
+    def working(self) -> dict:
+        """`{since, releasing}`: when the job last went back to work after a wait - for a person, a
+        pause or its merge - and whether an approved release is running. `since` is "" while it
+        never waited. WHAT THE STUCK HOURS ARE COUNTED FROM: counted from the run's start, a job
+        answered the next morning was called stuck the moment it went on. Asked by name."""
+        return {"since": self._working_since, "releasing": self._releasing}
+
+    def _goes_back_to_work(self) -> None:
+        """A WAIT IS OVER, so the stuck hours start again. A field, not a command."""
+        self._working_since = workflow.now().isoformat()
+
     # ── the Tech Lead's session hears of a stop before any person ────────────────────────────────
 
     def _the_lead_is_first(self) -> bool:
@@ -3030,6 +3050,7 @@ class JobWorkflow:
         self._places_asked += 1
         if not workflow.patched(f"{_A_PLACE_IS_ASKED_FOR}-{self._places_asked}"):
             self._place, self._place_since = HELD, ""
+            self._goes_back_to_work()
             return ""
         now = workflow.now()
         self._place, self._place_since = ASKED, now.isoformat()
@@ -3056,6 +3077,7 @@ class JobWorkflow:
             self._place_turn = None
         if ask.done():
             self._place, self._place_since = HELD, ""
+            self._goes_back_to_work()
             try:
                 ask.result()
             except ActivityError as exc:      # it could not be asked: the job is not left standing
@@ -4102,8 +4124,9 @@ class JobWorkflow:
             act = default
         choice = self._choice
         self._paused = None
+        self._goes_back_to_work()
         # NO PERSON RELEASED IT: the clock did, and the card hears once it went through
-        self._passed_by_itself = (ci_park.short(result.note or "—")
+        self._passed_by_itself = (ci_park.short(result.note or "-")
                                   if not answered and kind != "impediment" else "")
         return act, choice, answered
 
@@ -4263,8 +4286,8 @@ class JobWorkflow:
         self, parked: RunResult, timeout: timedelta, default: str,
         hears: Mapping[str, object], acting: dict | None,
     ) -> tuple[str, str | None, bool]:
-        """`_wait_operator` for the impediment park, which lets a `merge` through only when it
-        carries the panel's seal (#574).
+        """`_wait_operator` for the impediment park, which lets a `merge` (#574), or words for the
+        builder (#1279), through only when they carry the panel's seal.
 
         THE SEAL IS CHECKED AT THE PARK, NOT IN THE WATCH THE ANSWER GOES TO. There an answer that
         fails its seal is dropped and the watch goes on: the job would have left its park, with
@@ -4278,16 +4301,27 @@ class JobWorkflow:
             act, choice, by_a_person = await self._wait_operator(
                 "impediment", parked, timeout - (workflow.now() - began), default,
                 hears=hears, acting=acting)
-            if act != "merge" or not hears.get("hears_merge"):
+            words = (act == "adjust" and bool(hears.get("hears_adjust"))
+                     and workflow.patched(_WORDS_ARE_CHECKED_AT_THE_PARK))
+            if not words and (act != "merge" or not hears.get("hears_merge")):
                 return act, choice, by_a_person
             gate, self._gate = self._gate, None
-            if gate and await self._gate_sealed(
+            try:
+                sealed = bool(gate) and await self._gate_sealed(
                     "human_merge_gate",
                     [gate.get("answer") or "", gate.get("instruction") or "",
                      gate.get("by") or "", *([gate["head"]] if gate.get("head") else [])],
-                    gate.get("seal") or ""):
+                    gate.get("seal") or "", keep_on_a_lost_worker=words)
+            except ActivityError:
+                self._gate = self._gate or gate     # the next worker checks the same words (#1125)
+                continue
+            if sealed:
                 # A PERSON ANSWERED: what follows is theirs, not the Tech Lead's to precede
                 self._a_person_answered, self._lead, self._re_review_said = True, None, ""
+                if words:
+                    self._asks_here = ""
+                    self._it_is_theirs = self._it_is_theirs or not answers_for_itself(
+                        str(gate.get("by") or ""))
                 self._held_pass = dict(gate)
                 return act, choice, by_a_person
             if workflow.now() - began >= timeout:
@@ -5052,11 +5086,13 @@ class JobWorkflow:
                 **self._what_the_gate_says_of_passes(params)}
 
     def _hand_over_the_words(self, pr_url: str) -> None:
-        """Words given at a stop of the run (#1279) become the gate's stored answer once the run
-        has found their pull request open: the watch checks its seal and makes the one pass. Kept
-        out of the gate until then, or the next stop would wake on them again and again."""
+        """Words given at a stop of the run (#1279) are the watch's to act on once the run has
+        found their pull request open: it makes the one pass. Their seal was checked when they were
+        given (`_wait_at_the_park`), so they are handed over as an answer already judged."""
         if self._words and self._words[0] == pr_url:
-            self._gate, self._words = self._words[1], None
+            _, self._held_pass, unchecked = self._words
+            # (words a job took before they were checked at the park: the watch checks them)
+            self._gate, self._words = unchecked or self._gate, None
 
     def _hears_merge(self, parked: RunResult) -> Mapping[str, object]:
         """What the park on a pull request whose last gates were red publishes (#574), or empty:
@@ -7871,9 +7907,11 @@ class JobWorkflow:
                 preflight_check,
                 PreflightInput(project=params.project, issue=params.issue,
                                correlation_id=params.correlation_id),
-                start_to_close_timeout=timedelta(minutes=20),
+                # it reads the verdict the card's door recorded, so another try is quick, and the
+                # three together hold a job for less than the one try of twenty minutes it had
+                start_to_close_timeout=timedelta(minutes=5),
                 heartbeat_timeout=timedelta(seconds=120),
-                retry_policy=AGAIN,  # a flaky gate must not delay the job — degrade instead
+                retry_policy=AGAIN,
             )
         except Exception as exc:  # noqa: BLE001 — gate trouble → run the job, never block on it
             workflow.logger.warning("#%s: the pre-flight gate did not run (%s) — the job proceeds "
@@ -8150,6 +8188,7 @@ class JobWorkflow:
         finally:
             self._merge_wait = None
             self._watched = None
+            self._goes_back_to_work()   # the watch is over: its wait is not in the stuck hours
 
     async def _only_the_factory_touched_it(self, params: JobParams, pr_url: str) -> bool:
         """ADR-0003, "One exception, 2026-12-20": whether every commit of `pr_url` after the one
@@ -8305,7 +8344,7 @@ class JobWorkflow:
                             pr_url=result.pr_url or "", stages_follow=stages_follow,
                             merged_by=self._merged_by),
                 start_to_close_timeout=timedelta(minutes=2),
-                retry_policy=AGAIN,  # never raises; a telling is never repeated
+                retry_policy=AGAIN,  # the card's door says it once, however often it is asked
             )
         except Exception:  # noqa: BLE001 — never hold the floor on a courtesy
             workflow.logger.warning("#%s: the requester was not told the change went in",
@@ -9004,8 +9043,8 @@ class JobWorkflow:
                     finished, result = None, None
                     continue
                 if act == "adjust":
-                    # THE STORED WORDS ARE THE WATCH'S TO ACT ON: the same pass as at the gate,
-                    # on the same budget, its seal checked there. A place in the lane first
+                    # THE WORDS ARE THE WATCH'S TO ACT ON: the same pass as at the gate, on the
+                    # same budget. A place in the lane first
                     came = await self._takes_its_place(params)
                     if came == "skip":
                         return await self._skip(
@@ -9016,7 +9055,8 @@ class JobWorkflow:
                     resume_into_merge, result = open_at, None
                     self._refused_merge = None
                     if open_at is None:     # the run goes first, and finds the pull request open
-                        self._words, self._gate = (parked.pr_url, self._gate), None
+                        self._words = (parked.pr_url, self._held_pass, self._gate)
+                        self._held_pass = self._gate = None
                         resume_handle = _the_handle_a_park_resumes_with(parked)
                         pre_pending = (parked.note or "").startswith("pre-flight:")
                     continue
@@ -9315,18 +9355,22 @@ class JobWorkflow:
         if another is not None:
             await self._another_change(params, another)    # continues as new; never returns
         assert self._approval is not None
-        released = await self._until_its_deploys_end(
-            release_prod,
-            ReleaseInput(project=params.project, issue=params.issue, **self._approval,
-                         correlation_id=params.correlation_id,
-                         **self._promotion_box(
-                             params, live=workflow.patched("promotion-box-kind"))),
-            start_to_close_timeout=timedelta(minutes=40),  # > the launcher's 30min (R2)
-            heartbeat_timeout=timedelta(seconds=120),
-            # single-attempt: it posts a non-idempotent "prod release approved by @x"
-            # comment before the idempotent tag, so a retry would duplicate it (M7).
-            retry_policy=once(release_prod),
-        )
+        self._releasing = True      # `stop` does not end it in the middle (`working`)
+        try:
+            released = await self._until_its_deploys_end(
+                release_prod,
+                ReleaseInput(project=params.project, issue=params.issue, **self._approval,
+                             correlation_id=params.correlation_id,
+                             **self._promotion_box(
+                                 params, live=workflow.patched("promotion-box-kind"))),
+                start_to_close_timeout=timedelta(minutes=40),  # > the launcher's 30min (R2)
+                heartbeat_timeout=timedelta(seconds=120),
+                # single-attempt: it posts a non-idempotent "prod release approved by @x"
+                # comment before the idempotent tag, so a retry would duplicate it (M7).
+                retry_policy=once(release_prod),
+            )
+        finally:
+            self._releasing = False
         # THE OUTCOME, EITHER WAY. A production release that succeeded and a production release
         # that failed were equally silent — and the second is the one somebody needs to hear.
         if workflow.patched("promotion-tail-speaks"):

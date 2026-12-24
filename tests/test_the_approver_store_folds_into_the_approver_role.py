@@ -238,6 +238,29 @@ async def test_a_corrupt_store_refuses_a_signed_in_approval_with_its_reason(
     assert demo_at_gate == []
 
 
+@pytest.mark.parametrize("row", ["approve_prod", "promote"])
+@pytest.mark.parametrize("granted", ["the host's list", "a group's role", "the registry"])
+def test_nobody_approves_while_the_store_cannot_be_read_whatever_grants_them(
+        tmp_path, monkeypatch, granted, row):
+    path = _file_store(tmp_path, monkeypatch, {"bia@acme.example": None})
+    roles = frozenset({"approver"}) if granted == "a group's role" else frozenset()
+    ana = Subject(id="ana@acme.example", via="oidc", roles=roles)
+    project = Project(name="demo", repo_path=".", tracker=ProviderRef(kind="github", repo="a/b"),
+                      roles={"approver": [ana.id]} if granted == "the registry" else {})
+    if granted == "the host's list":
+        monkeypatch.setenv("BEEVERFORGE_PROD_APPROVERS", ana.id)
+
+    def asked():
+        return authz.may(ana, action=actions.CATALOG[row], project=project, env=os.environ)
+
+    assert asked().allowed, "an entry that is not a hash costs only its own login"
+    path.write_text("{not json")
+    refused = asked()
+    assert (refused.allowed, refused.unavailable) == (False, True) and "not JSON" in refused.why
+    path.unlink()
+    assert asked().allowed, "no store is not one that cannot be read"
+
+
 @pytest.mark.parametrize("verb", ["add", "remove"])
 def test_a_step_stopped_halfway_leaves_the_old_store_whole_and_a_rerun_completes(
         verb, tmp_path, monkeypatch):

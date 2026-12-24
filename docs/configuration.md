@@ -340,7 +340,9 @@ unsalted SHA-256 entry still accepted). The verb writes the legacy store, which 
 one release and prints that notice with the remedy: the role is granted in the registry's
 `roles:` or the identity provider's group map. Its entries — `~/.beeverforge/approvers.json`,
 `BEEVERFORGE_APPROVERS` or `BEEVERFORGE_APPROVERS_FILE` — are read as people holding the
-`approver` role; a corrupt or unreadable store refuses with its reason and grants nobody.
+`approver` role. While that store is there and cannot be read, nobody approves a production release
+with the `approver` role, whatever grants it to them, and the refusal says why; no store at all is
+not a problem.
 
 **Four eyes on production** is `BEEVERFORGE_PROD_FOUR_EYES=on` (off by default, so an upgrade
 behaves as before). When on, `approve_prod` and `promote` refuse an approval by the card's
@@ -1443,13 +1445,15 @@ is started beside it.
 
 **A job at no gate is called stuck after 10 hours by default.** A job that runs, with no gate to wait
 at and no park to answer, for longer than that is marked **Stuck** on the panel's floor, which then
-offers **Stop…** (Stop ends the job and does not resume it), and the tech lead's rounds say so.
-A deployment whose jobs take minutes, or a browser test that needs a stuck job in seconds, sets its
-own in hours with `BEEVERFORGE_STUCK_AFTER_HOURS` (`0.01` is 36 seconds). The panel and the worker
-each read it from their own environment on every call, so set it for both; a value that is not a
-number of hours above zero is refused by name in the log and `10` is used. Nothing ends a job
-because of it: the offer is a person's to take. [Its row in the
-reference](reference/configuration.md) has the rest.
+offers **Stop…** (Stop ends the job and does not resume it), and the tech lead's rounds say so. The
+hours count from when the job last went back to work, so a wait for a person, a pause or the watch
+of its merge is not in them, and a job at the production gate is never stuck. While an approved
+release runs, `stop` is refused until the release has run longer than these hours. A deployment
+whose jobs take minutes, or a browser test that needs a stuck job in seconds, sets its own in hours
+with `BEEVERFORGE_STUCK_AFTER_HOURS` (`0.01` is 36 seconds). The panel and the worker each read it
+from their own environment on every call, so set it for both; a value that is not a number of hours
+above zero is refused by name in the log and `10` is used. Nothing ends a job because of it: the
+offer is a person's to take. [Its row in the reference](reference/configuration.md) has the rest.
 
 **Nothing a pass started outlives it.** When a job's agent call ends, at the wall or on its own, the
 box ends every process it left running, a background one included, before the next step reads,
@@ -1681,7 +1685,7 @@ project's `product.admins` also, on that project and no other:
 - reads its floor (`GET /api/floor/{project}`, parked cards included) and one job's detail with
   the tech lead's triage (`GET /api/jobs/{project}/{issue}/detail`);
 - resumes a parked card, with one of the choices it offered (`resume`), or sets it aside
-  (`skip`);
+  (`skip`), on the board or by asking for it in the conversation with the product role;
 - corrects a card the product role opened, from the board (`card_edit`), before the factory has
   taken it up; the new text must keep the card's source section, so its requirement still finds it.
 
