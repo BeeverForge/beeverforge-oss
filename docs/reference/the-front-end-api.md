@@ -36,10 +36,11 @@ not publish is added here first, for any front end to read (ADR-0059 D5). Its RE
 identity provider) every route
 answers without one: the local-development posture, never the production one.
 
-**Areas.** A credential may act in the **floor** (the factory: jobs, boards, projects), in the
-**product** area (the product role, its documents and attachments), or in both (an unscoped
-credential). `GET /api/whoami` answers which, for any credential, and is how a screen decides what
-to draw for itself. The product area is every path under `/api/product/` and every catalogue row
+**Areas and roles.** A credential may act in the **floor** (the factory: jobs, boards, projects),
+in the **product** area (the product role, its documents and attachments), or in both (an unscoped
+credential), and holds roles out of `viewer`, `requester`, `product-owner`, `operator`, `approver`
+and `admin`. `GET /api/whoami` answers its areas and its `roles`, and each row of
+`GET /api/v1/actions` carries the `role` it needs; a screen decides what to draw from those. The product area is every path under `/api/product/` and every catalogue row
 named `product_*`; every other path under `/api/` is the floor, with one read the product area
 makes too: `GET /api/board/{project}` for a project with a product role, never with `?pr=` (#562).
 
@@ -65,11 +66,16 @@ A refusal from `POST /api/act/{name}` is the action's whole outcome — `ok`, `m
 `data` and `detail` — and `data.reason` says why in a word a program branches on: the `code` itself
 where nothing finer applies, or one of `bad_parameters`, `bad_ref`, `out_of_scope`,
 `not_the_installations` (a credential scoped to an area, refused a row that changes the
-installation), `not_admin`, `no_code_yet` (a row that needs the project's code, on a product that
+installation), `not_role` (the credential lacks the role the row needs; `data.role` names it and
+the sentence names it), `no_code_yet` (a row that needs the project's code, on a product that
 started before its code), `engine_unreachable`, `raised`, `reported_nothing`, `memory_present`,
-`archive_mismatch` and `archive_newer` (a project's memory moved between deployments, below), and
+`archive_mismatch` and `archive_newer` (a project's memory moved between deployments, below),
+`key_reused`, `key_in_flight`, `key_store_full` and `key_ambiguous` (a filing key, above), and
 `unknown_action` for a name no action has.
-`GET /api/v1/actions` lists, as `refusals`, every reason each action can answer.
+`GET /api/v1/actions` lists, as `refusals`, every reason each action can answer. When the
+deployment sets `BEEVERFORGE_PROD_FOUR_EYES` on, `approve_prod` and `promote` refuse the card's own
+requester with `data.reason: four_eyes` and a card with no recorded requester the platform can
+compare with `data.reason: requester_unknown`.
 
 **A product row's refusal is a refusal, not a 500.** When the product role declines a write on
 purpose, a `product_*` row (and `card_close`, `card_remove`) answers with the role's own sentence as
@@ -81,6 +87,32 @@ purpose, a `product_*` row (and `card_close`, `card_remove`) answers with the ro
 | `not_found` | 404 | `not_found` |
 | `not_waiting`, `already_closed`, `already_there` | 409 | `conflict` |
 | `not_valid` | 400 | `invalid` |
+
+**Filing a defect or a ticket with a key.** `product_file_defect` and `product_file_ticket` take
+an optional `key`, 8 to 128 characters of `[A-Za-z0-9._:-]`; any other value is a 400 `invalid`
+with reason `bad_parameters`. Without one the rows behave as before. A key belongs to the project
+and the caller (`by.id`, or an anonymous caller's credential name). Sending the same row with the
+same normalised parameters, the same caller and the same key again files nothing and answers the
+first call's `ok`, message and `data.card`, with `data.repeat: true` (the first keyed call carries
+`data.repeat: false`). The same key with different content is a 409 `conflict`, reason
+`key_reused`, naming the card the key filed. A call that finds the key pending is a 409
+`conflict`, reason `key_in_flight`, and does not wait.
+
+A key is kept for 7 days and a project holds at most 10,000 live keys — a bound per project, not
+per caller. At the bound a new keyed call is a 503 `unavailable`, reason `key_store_full`, files
+nothing, and says the call may be sent without a key and when the oldest key expires; no key is
+dropped early, and a repeat of a key already held still answers its card. A repeat after 7 days
+files again. The key and its state live in one file per project under the product's state
+directory; no text a person wrote is stored. A store or secret that cannot be read or written,
+or a board that cannot be read while settling a cut-off filing, is a 503 `unavailable` before
+anything is filed.
+
+The card a keyed call files carries `filing_key: <HMAC-SHA256(filing secret, project | subject |
+key)>` in its front matter, never the key itself; the secret is `BEEVERFORGE_FILING_KEY_SECRET`
+from the credential store, or `filing.key` beside the registry made on first use. A key pending
+past its write bound is settled by reading the board for that proof: one card is answered as a
+repeat, none drops the record and files, and the same proof on more than one card is a 409
+`conflict`, reason `key_ambiguous`, naming every card it matches and filing nothing.
 
 **`data.refusal` has two meanings, and `ok` says which.** On an answer with `ok: false` from the
 rows above it is the product role's word, one of the table's. On an answer with `ok: true` from
@@ -97,10 +129,9 @@ read as 409 `conflict` (a known limitation,
 one of these rows that writes, or from `product_refine_card`, `product_align_card`,
 `product_break_down`, `product_baseline` and `product_answer` (which the worker runs), carries
 `data.reference`, and the panel's log line for that failure carries the same `reference=…` — for a
-write the role reported, the `BEEVERFORGE_PRODUCT_FAILURE_ANSWERED` line. The rows that only read
-or converse — `product_pending`, `product_blockers`, `product_needs_action`, `product_say` and
-`product_queue` — do
-not carry one yet. A row whose implementation raised answers `code: "failed"` with
+write the role reported, the `BEEVERFORGE_PRODUCT_FAILURE_ANSWERED` line. So does a 500 `failed`
+from the rows that only read or converse: `product_pending`, `product_needs_action`, `product_say`
+and `product_queue`. A row whose implementation raised answers `code: "failed"` with
 `data.reason: "raised"`, and its `data.reference` names the `action … raised` log line.
 
 **`product_answer` says whether the staged write happened (#187).** An approval whose write the
@@ -182,8 +213,12 @@ means any credential the deployment issued.
 | GET | `/api/v1/attention` | floor | the jobs that need a person |
 | GET | `/api/v1/board/{project}` | floor; product, for a project with a product role and without `?pr=` | a project's board, as its tracker holds it |
 | GET | `/api/v1/budget` | floor | the API budget of the trackers this deployment reads |
+| GET | `/api/v1/card/{project}/{issue}/requester` | floor | who asked for one card, from the record the core kept when it opened it |
+| GET | `/api/v1/cards/{project}/{ref}` | floor; product, for a project with a product role | one card as the board's drawer reads it — no board, no other card, and its comments counted rather than inlined |
+| GET | `/api/v1/cards/{project}/{ref}/comments` | floor; product, for a project with a product role | one page of a card's comments, by `cursor` and `limit` |
 | GET | `/api/v1/coordinator/messages` | floor | the tech-lead's recent narrated updates |
 | GET | `/api/v1/decisions` | floor | every job parked on a person's decision, with its question and options |
+| GET | `/api/v1/events` | floor | every event the four streams push today, as one typed, resumable stream (stream, section 4) |
 | GET | `/api/v1/floor` | floor | whether the factory is working, for every project |
 | GET | `/api/v1/floor/{project}` | floor | whether the factory is working, for one project |
 | GET | `/api/v1/health` | floor | the factory's state for a monitor: the overall status, the factory's checks and the same checks for every project, each `ok`, `warn`, `fail` or `unknown` with its value, threshold and since when — every check in [`health.md`](health.md) |
@@ -243,6 +278,41 @@ the text names nobody. `requester_read` is `false` when the tracker returned no 
 or the card has none: then who asked cannot be told, which is not the same as nobody. The read makes
 no request per card for them. They are the card's own text, and anybody who can write the card can
 change them: hold them no higher than you hold the card's body.
+
+**One card, without its board.** `GET /api/v1/cards/{project}/{ref}` answers the detail the board's
+drawer reads — `ref`, `readable`, `state`, `title`, `body`, `opened_by_product` and the card's
+controls (`started`, `finished`, `removes`, `open`, `words`) — and nothing of the board: no columns,
+no other card. It is born under `/api/v1/` with no unversioned alias. A project that runs on tickets
+alone (no board configured) reads its card from the tracker the same way. The reference is cleaned
+as the action layer cleans it (`#12`, ` 12 ` and `12` name one card); a reference that is not a
+ticket reference is a 400. The authorization is the board read's: a product credential reads the
+cards of a project with a product role. Comments are not inlined: the answer carries
+`comments_count` (`null` when the thread could not be read, `0` when nobody has commented) and
+`GET /api/v1/cards/{project}/{ref}/comments` pages the thread oldest first with `cursor` (the
+`next_cursor` the page before gave, `""` at the end) and `limit` (1 to 200, 50 by default); it
+answers `ref`, `readable`, `comments` (`null` unreadable, `[]` empty), `total` and `next_cursor`.
+A cursor that page did not give, or a limit outside 1..200, is a 400. An unknown card is
+`readable: false`, never a 500.
+
+**Who asked for a card, from the core's record.** `GET /api/v1/card/{project}/{issue}/requester`
+— and the `card_requester` action — answers the record the core kept when it opened the card:
+`project`, `issue` and `card` (the card's reference), `recorded`, `requester` (the identity as
+the core knows it), `conversation` (the conversation the request came from) and `at` (when the
+record was made, ISO-8601 UTC). Editing the card's front matter or body in the tracker never
+changes this record. A card with no record — one opened by hand, or before this record existed —
+answers `recorded: false` with `requester`, `conversation` and `at` null; the action's message
+says the core did not open it, or opened it before the record existed. That is not the same as
+nobody having asked. The read is the floor's, needs no admin, and a record that cannot be read
+answers 503 instead of looking like an empty one.
+
+**The requirement each card carries out.** Each card of `GET /api/v1/board/{project}`, the cards
+in Done that were closed as delivered included, and of the board published through the sink
+carries `requirement`: the number of the requirement its own `## Source` section cites (or, for a
+defect, the heading over the promise it breaks). `null` means the card cites none, which is not the
+same as a card whose text could not be parsed: that is also `null`, and the read logs a warning and
+still answers. It is read from the card's own text by the same reader the product role uses
+(`_cited_requirement`), with no request per card: anybody who can write the card can change it, so
+hold it no higher than the card's body.
 
 **The words the server owns.** Read `GET /api/v1/vocabulary` instead of keeping a list of your
 own: `brand`; the `stations` of the line in order, `two_stage_only` for the one a single-agent
@@ -338,25 +408,39 @@ saying so.
 | `poller_pause` | [`note`] | holds pickup everywhere; `data.in_flight` is the jobs still running, `null` when they could not be read (`beeverforge poller pause`) |
 | `poller_resume` | [`note`] | takes work again; `data.intake` is the schedule as read after it (`beeverforge poller resume`) |
 | `product_start` | `project`, `docs_repo`, [`provider`], [`token_env`], [`language`] | registers a product before its code: a project with its context repository and no code repository, the context read back (`beeverforge product start`) |
-| `product_first_source` | `project`, `repo_path`, [`token_env`], [`board_owner`], [`board_number`] | gives a product that started before its code its code repository: the first entry of `sources:` and the registry's (`beeverforge product first-source`) |
+| `product_first_source` | `project`, `repo_path`, [`token_env`], [`board_owner`], [`board_number`], [`create`], [`template`], [`language`], [`framework`], [`build`], [`dry_run`], [`yes`] | gives a product that started before its code its code repository: the first entry of `sources:` and the registry's (`beeverforge product first-source`). With `create` and `dry_run` it returns the plan (`data.plan`: `repository`, `where`, `template`, `empty`, `holds` and their `sources`) and makes nothing; with `create` and `yes` it creates the repository in the product's forge organisation when it does not exist — empty or from the `template` the person names — reading what it is to hold (language, framework, build) from a document in the product's context or from the caller, never guessed. Without `yes` creation is refused with the plan (`needs: yes`) and nothing is made; a second run finds it and says `data.found`. Onboarding then runs on it without touching the context (`skip_context`), and the breakdown waits until its box is proven, naming the missing step (`manifest` or `box proof`). A credential that cannot create a repository in that organisation is refused by name |
 | `product_name` | `project`, [`agent_name`] | what the product role is called; omit `agent_name` to read it, `""` for no name (`beeverforge product name`) |
+| `product_who_answers` | `project`, [`conversation`], [`why`] | who answers a message to the product role: `classic` (a fresh run per message) or `session` (one continuing session per conversation); omit `conversation` to read it; `session` is refused when the role's harness cannot hold one or the role is switched off; `why` is kept with who changed it (`beeverforge product conversation`) |
 | `product_init` | `project`, [`source`], [`write`], [`create_context`] | onboards the product's context repository: creates it in the client's organisation when there is none and `create_context` is `true`, and shows the declaration it needs — `data.product_yaml` and `data.todo` — or with `write` proposes it for review on the platform's own branch; `data.steps` says what each step came to, a review already open is the one the run updates, and a step that failed makes it a 500 that names what was done before it. It runs for a product that started before its code, declaring it with `sources: []`, and refuses a `source` there: listing one is `product_first_source`'s (`beeverforge product init`) |
 | `product_declare` | `project`, `docs_repo` | records the product's existing context repository and reads it back; `data.reachable` says whether every credential that will read it can (`beeverforge product declare`) |
 | `product_people_set` | `project`, `people` | sets who may approve or act on a product: `people` is the whole list of `{person, role}` (`admin` or `engineer`) written to `product.admins` and `product.engineers` in one write, keeping the rest of the entry; a person left out is removed, `[]` empties both, a missing `people`, a malformed entry, a person with two roles or an id with a control character or past 256 characters, or more than 1000 entries are `invalid` naming the entry (ids are stored as given, never trimmed), a project with no `product:` section is `not_found` naming `product declare`, a credential scoped to an area, anyone asking from a room (only the panel, the shell and the factory itself may grant) or a person adding themselves is `denied`; the answer names `added`, `removed` and `unchanged` per role and a `digest`, and a list equal to what is held answers `data.changed` `false` (`beeverforge product people set`) |
-| `project_add` | `project`, `repo_path`, [`provider`], [`repo`], [`board_owner`], [`board_number`], [`organization`], [`ado_project`], [`repository`], [`work_item_type`], [`token_env`], [`model`], [`language`], [`tracker`] | registers a project with every axis its address and options say, and with `tracker` a tracker of another kind than its forge (`jira` beside a GitHub repository: a GitHub forge and CI, a Jira tracker and board, `token_env` the tracker's); a name already registered as asked changes nothing (`data.changed` is `false`), and one registered differently is refused with a 409 naming what differs (`beeverforge project add`, and `POST /api/projects`) |
+| `project_add` | `project`, `repo_path`, [`provider`], [`repo`], [`board_owner`], [`board_number`], [`organization`], [`ado_project`], [`repository`], [`work_item_type`], [`token_env`], [`model`], [`language`], [`tracker`], [`options`], [`enabled`] | registers a project with pickup OFF (`enabled: on` switches it on at once; otherwise `enable` does, once its box is proved) and with every axis its address and options say, and with `tracker` a tracker of another kind than its forge (`jira` beside a GitHub repository: a GitHub forge and CI, a Jira tracker and board, `token_env` the tracker's); `options` is a list of `axis.key=value` items (or a mapping) for `tracker`, `forge` or `box` — the same keys the option verbs take, so a first registration is one command, and a key named twice or an axis the build does not read is `invalid`; a name already registered as asked changes nothing (`data.changed` is `false`), and one registered differently is refused with a 409 naming what differs (`beeverforge project add`, and `POST /api/projects`) |
 | `project_update` | `project`, [`repo_path`], [`provider`], [`repo`], [`board_owner`], [`board_number`], [`organization`], [`ado_project`], [`repository`], [`work_item_type`], [`token_env`], [`ci`], [`tracker`] | changes where a registered project's repository, tracker or CI is, in one write, keeping the rest of its entry; `tracker` moves its cards to a tracker of another kind than its forge, the forge's own kind brings them back, and a tracker of another kind stays when it is not named; refuses what `project_add` refuses for the same input, a call with nothing to change as `invalid`, and an unregistered name as `not_found` naming the roster; a call that matches what is held answers `data.changed` `false` and `data.fields` names what changed (`beeverforge project update`) |
 | `project_init` | `project`, [`repo_path`], [`repo`], [`board_owner`], [`language`], [`provider`], [`reach_only`] | makes a project ready to move a ticket — registers it from `repo_path` if it is not registered, creates its board (or adds the columns a board it has lacks, where the board's row can), seeds its context repository where this installation owns it, scaffolds its manifest — each step only if it is missing (with `reach_only`, a checkout this door cannot see is skipped and said, never made); `data.steps` says what each came to, and a step that failed makes it a 500 that names what was done before it (`beeverforge project init`) |
 | `project_remove` | `project` | unregisters a project and deletes its scheduled rounds; nothing else about it is touched (`beeverforge project remove`) |
 | `project_set_board_columns` | `project`, [`columns`], [`pickup`] | maps stages onto the board's columns, written to the tracker option the board reads (`columns`, `status_map` on Jira) and `pickup_status`, merged into what is held and idempotent (`data.changed` is `false` when it already was so); `columns` is a mapping or `todo=Ready,done=Shipped`, and the answer is the new `data.mapping` and `data.pickup`. A column the board does not have, a stage the core does not define, two stages on one column and a `pickup` that is not the `todo` column are a 400 that says `Nothing was changed` and names the board's columns; the doctor's `board_columns` and `board_stages` and the poller read the change on their next pass, with no restart (`beeverforge project set-board-columns`) |
-| `project_set_tracker_options` | `project`, `options` | sets the tracker options the project's tracker row declares it reads (on Jira `site`, `api_base`, `email`, `project_key`, `scope_jql`, `status_map`, `not_delivered_status`, `not_delivered_resolution` and the rest of its row's), merged into what is held, a `status_map` stage by stage, and idempotent (`data.changed` is `false` when it already was so; `data.options` names them, never their values); `options` is a mapping, a JSON object or `key=value` items. Anything with a credential's shape, in a key, a value or an item, is refused first and never repeated (only `token_env` names a credential), and an item that is not `key=value` is named by its place. A key the tracker does not read, an empty value, a `site` or `api_base` that is not a plain https address with a host, a `project_key` that is not an upper-case key, a `status_map` that is not an object of the core's stages to names or puts two stages on one status, a held `status_map` that cannot be merged into, a `todo` that disagrees with the held `pickup_status`, and what the tracker's row refuses to be built from (an unbalanced `scope_jql`) are a 400 that says `nothing was changed`; nothing is read from the site, and `beeverforge doctor <project>` reads the board with them (`beeverforge project set-tracker-options`) |
+| `project_set_tracker_options` | `project`, `options`, [`dry_run`] | sets the tracker options the project's tracker row declares it reads (on Jira `site`, `api_base`, `email`, `project_key`, `scope_jql`, `status_map`, `not_delivered_status`, `not_delivered_resolution` and the rest of its row's), merged into what is held, a `status_map` stage by stage, and idempotent (`data.changed` is `false` when it already was so; `data.options` names them, never their values); `options` is a mapping, a JSON object or `key=value` items. Anything with a credential's shape, in a key, a value or an item, is refused first and never repeated (only `token_env` names a credential), and an item that is not `key=value` is named by its place. A key the tracker does not read, an empty value, a `site` or `api_base` that is not a plain https address with a host, a `project_key` that is not an upper-case key, a `status_map` that is not an object of the core's stages to names or puts two stages on one status, a held `status_map` that cannot be merged into, a `todo` that disagrees with the held `pickup_status`, and what the tracker's row refuses to be built from (an unbalanced `scope_jql`) are a 400 that says `nothing was changed`; nothing is read from the site, and `beeverforge doctor <project>` reads the board with them (`beeverforge project set-tracker-options`; `dry_run` shows `data.diff` and writes nothing, and a value of `null` removes the option) |
+| `project_set_forge_options` | `project`, `options`, [`dry_run`] | sets the forge options the project's forge row declares it reads — `identity`, `identity_client_id`, `token_env` — merged into what is held, a value of `null` removing that option so a credential can be switched without an edit, idempotent (`data.changed` is `false` when it already was so) and with `dry_run` showing `data.diff` and writing nothing; `options` is a mapping, a JSON object or `key=value` items. Anything with a credential's shape, an option the forge does not read, an empty value, an identity that is not `workload`, a `token_env` beside one, or what the forge refuses to be built from are a 400 that says `nothing was changed`; nothing is read from the network, and `beeverforge doctor <project>` reads the forge with them (`beeverforge project set-forge-options`) |
+| `project_set_box_options` | `project`, `options`, [`dry_run`] | sets the box options besides `image` — `env`, `cache_volume`, `network`, `cpus`, `memory`, `pull_credential`, `pull_username`, `setup_identity_env` — merged into what is held, a value of `null` or an empty value clearing the option, idempotent and with `dry_run` showing `data.diff` and writing nothing; `env` is a list or comma-separated environment variable NAMES; an unknown key, a wrong type, a value with a credential's shape, a credential name that is no variable or stored reference, or `setup_identity_env` on a forge without `identity: workload` or beside `cache_volume` or `box.env` naming it are a 400 naming the key and saying `nothing was changed`, never repeating a credential (`beeverforge project set-box-options`) |
 | `project_set_model` | `project`, `model`, [`role`] | the model the coding agent runs, passed to the harness verbatim, for every role or one (`beeverforge project set-model`) |
 | `project_set_language` | `project`, `language` | the language a project speaks first; a reply follows whoever asked (`beeverforge project set-language`) |
 | `project_set_box_image` | `project`, [`image`] | the image the project's box runs (`box.image`); an empty `image` clears it to the deployment's default; refused as `INVALID` when it does not parse or the sandbox cannot honour it; a changed image marks the box proof stale (`beeverforge project set-box-image`) |
 | `pickup_priority` | `project`, [`labels`] | the labels a project picks up first, in order (`pickup_priority` in its registry entry): `labels` is a list or labels separated by commas, trimmed, matched without regard to case, a repeat dropped; an empty list clears it back to board order, and without `labels` it reads it and changes nothing. The answer is `data.pickup_priority`, the list now in force, and `data.changed`; a label that is not text is `invalid` and nothing is written. It orders which card takes the next free slot: nothing running is interrupted (`beeverforge project pickup-priority`) |
 | `pickup_requires_any` | `project`, [`labels`] | the labels a card must carry one of to be picked up (`pickup_requires_any` in its registry entry): `labels` is a list or labels separated by commas, trimmed, matched without regard to case, a repeat dropped; an empty list clears it back to every card, and without `labels` it reads it and changes nothing. The answer is `data.pickup_requires_any`, the list now in force, and `data.changed`; a label that is not text is `invalid` and nothing is written. A card with none of the labels stays in the column, untouched; it holds back and never reorders (`beeverforge project pickup-requires-any`) |
+| `project_tech_lead` | `project`, [`mode`], [`why`] | how a project's stopped cards are handled (`tech_lead.mode` in its registry entry): `off`, `shadow`, `on` or `session`; omit `mode` to read it. `data.was` is the mode it had, and `data.changed` is `false` when it already was so. `session` is refused as `invalid` when the tech lead's harness cannot hold one, and as `conflict` when the project's pickup is off; `why` is kept with who changed it (`beeverforge project tech-lead`) |
+| `project_start_check` | `project`, [`mode`], [`why`] | whether the start check may hold a card that is not ready (`door` in its registry entry): `shadow` or `gate`; omit `mode` to read it. At `gate` the card goes back to the product role with the reason, in place of starting. `gate` is refused as `conflict` when the project's pickup is off; `why` is kept with who changed it (`beeverforge project start-check`) |
 | `project_set_preview` | `project`, [`required`], [`hours`], [`auto_start`], [`env`], [`build_arg`], [`network`], [`cpus`], [`memory`], [`clear_env`] | the operator's preview policy, merged into what is held; `data.preview` is the policy saved and `data.dropped` the names a preview may never receive (`beeverforge project set-preview`) |
 | `project_set_rounds` | `project`, `rounds` | whether this deployment runs the project's scheduled rounds — the tech-lead's watch, the knowledge refresh, the card-question sweep and the product sweep: `on` or `off` (`rounds` in its registry entry). `off` retires them at once and the boot keeps them retired; pickup is unchanged. Anything else is `invalid` and nothing is written (`beeverforge project set-rounds`) |
 <!-- installation:end -->
+
+The project's own board rows are the floor's too, and one of them writes an expected date:
+`card_forecast` (`project`, `issue`, `date`) writes `date` (`YYYY-MM-DD`) into the date field named
+by the manifest's `forecast_field:`. With no `forecast_field:` the action writes nothing and says
+so; a named GitHub Projects date field is written idempotently (the same date twice makes no
+changing API call), a missing field or one that is not a date field is refused with
+`forecast_field_missing` or `forecast_field_not_date`, nothing is created, and no comment is posted.
+It is listed by `GET /api/v1/actions` and `beeverforge actions` with that manifest key named in its
+`choose_when`.
 
 `project_board_columns` (`project`) reads and changes nothing, and is the administrator's like the rows above (a credential scoped to the product is refused it):
 
@@ -538,6 +622,7 @@ while it stays open: a credential that stops opening its path ends the stream.
 | `/api/product/stream` | WebSocket; the default front end opens it on the cookie alone, with no credential in its address | JSON with a `kind`: `hello`, `subscribed`, `history`, `earlier` (the page before the one shown, answering `{"kind": "earlier", "before": <cursor>}`), `said`, `reply`, `reply_partial` (the answer so far, whole, at most every 150 ms), `status` (what the turn is doing), `staged`, `presence`, `ack`, `refused`, `resync`, `bye`; a page may send `{"kind": "stop", "id": <an id of its own>}` to end the answer in progress, and is answered by an `ack` under that `id`: `ok: true` with `state: "stopping"` when the stop was taken, `ok: false` with the reason in `text` when the answer is not this person's to stop, nothing is running, or the conversation could not be asked just then | the same codes |
 | `/api/temporal/stream` | Server-sent events | a JSON frame of the jobs' state — the jobs, whether the poller runs, the build — on connect and whenever it changes; `"jobs": null` when the engine cannot be read | a named event, `ended`, with why: `signed_out`, `not_allowed` or `unavailable` |
 | `/api/jobs/{project}/{issue}/stream` | Server-sent events | the run's log events as they are written; a reconnect resumes from its `Last-Event-ID` (`v2-<n>`) | the same `ended` event |
+| `/api/v1/events` | Server-sent events; `Last-Event-ID` (or `?cursor=<id>`) to resume, `?product=<key>` or `?card=<project>/<ref>` to narrow | one JSON frame of the envelope [`events.schema.json`](events.schema.json) describes, with `id: <n>`; a cursor the kept journal does not cover is a `resync` frame | the same `ended` event |
 
 On `/api/product/stream`, an `ack` or a `refused` names the product it answers about, as
 `product` (the product's key), when it answers about one the credential may read: the `ack` of a
@@ -546,22 +631,47 @@ of a message or a page asked of the subscribed conversation that broke on the se
 none before a subscription, for a project with no product role, or to a credential that may not
 read the product area (#1088).
 
-**One typed description of every frame (#679).** The streams above still send their frames in
-the shapes the table gives; none of them sends an envelope yet. What #679 adds so far is a
-DESCRIPTION: [`events.schema.json`](events.schema.json), committed beside `openapi.json`, names one
-envelope — `kind`, `id`, `at`, `project`, `product` when one applies, and `data` — and a data model
-per kind: the sockets' `kind`s, `jobs` for the temporal stream's frame, `log` for a run's log line,
-and `ended`. A frame of today is that envelope's `data`, less the socket's own `kind` (and less
+Every frame about one conversation also names it, as `conversation` (the conversation's key):
+everything that follows a subscription — `subscribed` onwards — and the `ack` and `refused` of what
+was asked of the subscribed conversation (#239). A client that follows several conversations routes
+by it.
+
+**One typed description of every frame (#679).** The four streams above still send their frames
+in the shapes the table gives; the one stream that sends the envelope itself is `/api/v1/events`.
+[`events.schema.json`](events.schema.json), committed beside `openapi.json`, names one envelope —
+`kind`, `id`, `at`, `project`, `product` when one applies, and `data` — and a data model per kind:
+the sockets' `kind`s, `jobs` for the temporal stream's frame, `log` for a run's log line, and
+`ended`. A frame of the four above is that envelope's `data`, less the socket's own `kind` (and less
 the floor `update`'s `project`, and the `product` an `ack` or a `refused` names, which the
-envelope carries); `id` and `at` are not on today's frames. `product` is required for the kinds a product conversation emits (`subscribed`,
+envelope carries); `id` and `at` are not on those frames. `product` is required for the kinds a product conversation emits (`subscribed`,
 `history`, `earlier`, `said`, `reply`, `reply_partial`, `status`, `staged`, `presence`, `resync`), is what an `ack` or a
 `refused` frame names when it names one, and is absent or `null` for every other.
 It is generated, never edited by hand:
 `tests/test_the_event_models_describe_every_frame_the_streams_send.py` fails when it is not what
 the models generate, and when a stream's code writes a kind, or a key in a socket's or the
 temporal stream's frame, in a dict that frame spreads, or in a turn or what waits, that the models
-do not name; `python -m beeverforge.api.events` writes it again. One stream that sends the envelope
-itself is the next slice of #679.
+do not name; `python -m beeverforge.api.events` writes it again.
+
+**`GET /api/v1/events` is the one typed, resumable stream (#529).** What the four streams push
+arrives there as one JSON frame of that envelope, sent as an unnamed server-sent event
+with `id: <n>`; the frame validates against `events.schema.json`. Without an id the stream starts
+at the next event. A client that reconnects with `Last-Event-ID: <n>` (or `?cursor=<n>`) gets every
+event after it, in order, none lost and none repeated; a cursor older than the journal this process
+keeps (the last 4096 events), or one from before this process restarted, answers with the schema's
+`resync` frame rather than pretending nothing was lost (its `product` is the stream's `?product=`
+key, or `*` for an unfiltered stream; its `data.conversation` is `*`). `?product=<key>` narrows the stream to the events whose
+envelope names that
+product, and `?card=<project>/<ref>` to the events of that card's run (a `log` frame whose
+`ticket_id` is the cleaned reference, and any frame naming it in `ticket_id`, `issue` or `ref`).
+It is the floor's, authorized at the open and asked again about every ten seconds like the other
+streams, and the four streams above keep working unchanged.
+
+**What it reads by itself, and what it only relays.** It reads the jobs' state, and with `?card=`
+that card's log (the last 1024 lines the first time). The floor's `update` frames, the logs of
+other cards and the product chat's frames arrive only while a connection to the stream that pushes
+them is open on the same process. A frame that answers or describes one person's chat socket
+(`ack`, `history`, `presence` and the like) reaches that person alone, and so does what is said in
+a conversation not every reader of the product may open.
 
 ## 5. What is not here yet
 
@@ -572,8 +682,8 @@ example is [BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beever
 the panel built outside this tree on this contract alone, which the compose file runs as the
 service `panel` when `.env.compose` turns it on, and which replaces the default front end at
 BeeverForge/beeverforge-panel#20. Only the reads that declare
-their model are under `/api/v1/` (#678, #940); the actions, the streams and the deliberately
-unversioned reads (section 3) are not versioned yet. No stream sends the envelope
-[`events.schema.json`](events.schema.json) describes (section 4): one stream at `/api/v1/events`
-that sends it, with an `id` a client resumes from after a reconnect, is the next part of #679, and
-the four streams above stay until the default front end has moved to it.
+their model are under `/api/v1/` (#678, #940); the actions and the deliberately unversioned reads
+(section 3) are not versioned yet. One stream sends the envelope
+[`events.schema.json`](events.schema.json) describes (section 4): `/api/v1/events`, with an `id` a
+client resumes from after a reconnect. The four streams above stay until the default front end has
+moved to it.

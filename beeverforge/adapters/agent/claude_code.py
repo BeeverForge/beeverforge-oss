@@ -35,6 +35,7 @@ import logging
 import os
 import re
 import shlex
+import subprocess
 import time
 from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
@@ -44,11 +45,16 @@ from beeverforge.adapters.agent import live as live_mod
 from beeverforge.adapters.agent.base import (
     CONTINUE_INSTRUCTION,
     RECOVER_INSTRUCTION,
+    REHEARSAL_TURNS_VARIABLE,
     REPAIR_INSTRUCTION,
+    TOOL_SERVER,
     AgentContext,
     CodingAgentAdapter,
     PromptTooLarge,
+    SessionLost,
+    SessionTurn,
     handed_to_a_live_session,
+    private_home,
     prompt_too_large_result,
     prose_only,
     stage_prompt,
@@ -61,7 +67,8 @@ from beeverforge.adapters.credential import foundry
 from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace, run_the_pass
 from beeverforge.adapters.sandbox.timeouts import AGENT_TIMEOUT, timed_out
 from beeverforge.contracts import AgentRunResult
-from beeverforge.observability import logs
+from beeverforge.observability import limits, logs
+from beeverforge.observability.limits import left_out
 
 log = logging.getLogger("beeverforge.agent.claude")
 
@@ -83,8 +90,14 @@ _CHAT_TIMEOUT = int(os.environ.get("BEEVERFORGE_CHAT_TIMEOUT", "300"))
 _CHAT_MAX_TURNS = int(os.environ.get("BEEVERFORGE_CHAT_MAX_TURNS", "12"))
 #: THE PRE-FLIGHT'S SMALL FIXED BUDGET (ready-before-the-lane §3): the rehearsal reads the code and
 #: the product's documents to plan each criterion, read only — a few dozen turns, never the
-#: executor's. A card it cannot plan within them is a card whose plan says what is missing.
+#: executor's. A card it cannot plan within them is a card whose plan says what is missing. A card
+#: that reads many files needs more: `REHEARSAL_TURNS_VARIABLE` sets it, never past the pass's own.
 REHEARSAL_MAX_TURNS = 40
+
+
+def rehearsal_turns() -> int:
+    return limits.setting(REHEARSAL_TURNS_VARIABLE, REHEARSAL_MAX_TURNS)
+
 
 #: The MCP servers a role is started with: none, and from nowhere else (`--strict-mcp-config`). The
 #: account running the CLI may reach connectors and plugin servers of its own, and none of them is a
@@ -565,7 +578,88 @@ def _session_is_in_the_box(
     return rc == 0
 
 
+#: The CLI turns `@path` in what it is told into the file's content BEFORE the model runs and
+#: asks no permission, so no tool list or ground bounds it. U+2060 (word joiner) after the `@`
+#: makes it no path to the CLI, and a model reads the text as it was.
+_WORD_JOINER = "\u2060"
+_AN_AT_THAT_BEGINS_A_WORD = re.compile(r"(?<![0-9A-Za-z])@(?!\u2060)")
+
+
+def harmless_for_the_cli(text: str) -> str:
+    """`text` with every `@` that begins a word made no path to the CLI.
+
+    FOR TEXT THAT CAME FROM OUTSIDE (a person's words, a card, a comment, a log, a document) AND
+    NEVER FOR A BUILDER'S PROMPT: that one carries code, and an invisible character would end in
+    a file. An `@` inside a word (an address) is not one the CLI reads, and is left as it is;
+    applied twice, it changes nothing the second time."""
+    return _AN_AT_THAT_BEGINS_A_WORD.sub("@" + _WORD_JOINER, str(text or ""))
+
+
+#: What a session's process keeps of the worker's environment beside its login and what the project
+#: declared: how to find a program, read a language, and reach the network.
+_SESSION_ENV = ("PATH", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR",
+                "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTP_PROXY", "HTTPS_PROXY",
+                "NO_PROXY", "http_proxy", "https_proxy", "no_proxy")
+
+#: The command line's switch for the one-hour prompt cache of a conversation.
+_LONG_CACHE = "ENABLE_PROMPT_CACHING_1H"
+
+#: How this CLI says it cannot go on with a session: it is not under this home, it is there under
+#: another directory, or what it holds no longer fits the model.
+_SESSION_GONE = re.compile(r"no conversation found|session id .{0,80}already in use|"
+                           r"prompt is too long", re.I)
+
 _READONLY_TOOLS = ["Read", "Grep", "Glob"]  # the planner investigates, never edits
+
+
+def _reads_in(directories: list[str]) -> list[str]:
+    """The rules that let the reading tools open what is under each of `directories`, and nothing
+    else: `//` is an absolute path in the CLI's rule syntax. A name the syntax cannot carry (a
+    parenthesis closes the rule) is left out and said, so the role is refused a folder rather than
+    handed the rule of another one."""
+    rules: list[str] = []
+    for where in directories:
+        if "(" in where or ")" in where or not where.startswith("/"):
+            log.warning("BEEVERFORGE_READ_GROUND %r cannot be named to the CLI — a reading role is "
+                        "not given it", where)
+            continue
+        rules += [f"{tool}(/{where.rstrip('/')}/**)" for tool in _READONLY_TOOLS]
+    return rules
+
+
+def _approved_only_in(ground: list[str]) -> list[str]:
+    """`--allowedTools` for a reading role on the host: THE READING TOOLS ARE GIVEN (`--tools`) AND
+    NOT PRE-APPROVED, except where a rule names a directory. A bare `Read` is a rule for every
+    path, and the CLI then opens whatever the worker's own user can read; without any rule it opens
+    what is under the directory it runs in and asks for the rest, which in a headless run is a no
+    (measured on 2.1.352, 2026-12-18). Not `--add-dir`: that also loads skills from there."""
+    rules = _reads_in(ground)
+    return ["--allowedTools", *(shlex.quote(rule) for rule in rules)] if rules else []
+
+
+def _ground_of(sandbox, context) -> list[str] | None:
+    """Where a reading role that runs ON THE HOST may read beside the directory it runs in, or None
+    for a role in a job's box. The box says which it is (`on_the_host`: the worktree box runs the
+    command as a process of the worker's user, which can read far more than the role's ground; a
+    container is its own wall, and its mounts are the ground).
+
+    EACH DIRECTORY IS ONE A PROMPT NAMES BY ABSOLUTE PATH: what the box was lent read only (the
+    product's documents), where the pass is told they are (`context.product.root`), and the
+    operator's guidelines where the box opens them."""
+    if not getattr(sandbox, "on_the_host", False):
+        return None
+    named: list[str] = []
+    for where in (getattr(sandbox, "lent", ""),
+                  getattr(getattr(context, "product", None), "root", "")):
+        if where:
+            named.append(str(Path(where).resolve()))
+    from beeverforge.orchestrator import operator_guidelines
+
+    operator = operator_guidelines.configured_dir()
+    opened = getattr(sandbox, "guidelines_path", None)
+    if operator is not None and operator.is_dir() and callable(opened) and opened(operator):
+        named.append(str(opened(operator)))
+    return list(dict.fromkeys(named))
 # `--tools` IS THE FULL GUARD FOR A READ-ONLY ROLE. The deny list below is a PARTIAL belt:
 # it names the five tools an older `claude` CLI offered beyond the read-only set and that a
 # pinned-but-older image once let the planner use when `--tools` was ignored. Current CLI
@@ -674,7 +768,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         ctx = AgentContext(ticket=Ticket(id=phase, title=phase, objective=phase, repo=""))
         return self._invoke(sandbox, workspace, prompt, phase,
                             tools=_READONLY_TOOLS, model=self.planner_model, context=ctx,
-                            system=system)
+                            system=system, from_outside=True)
 
     def size(
         self, *, sandbox: SandboxAdapter, workspace: Workspace, context: AgentContext
@@ -687,7 +781,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
                   else f"Judge whether this ticket is one small, testable change; output a "
                        f"fenced json verdict (fit|split|unclear).\n\n"
                        f"{self._ticket_context(context)}")
-        return self._invoke(sandbox, workspace, prompt, "size",
+        return self._invoke(sandbox, workspace, prompt, "size", from_outside=True,
                             tools=_READONLY_TOOLS, model=self.planner_model, context=context)
 
     def advise(
@@ -705,7 +799,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
                        f"on this parked decision:\n\n{situation}")
         ctx = AgentContext(ticket=Ticket(id="coordinator", title="decision",
                                          objective="advise", repo=""))
-        return self._invoke(sandbox, workspace, prompt, "advise",
+        return self._invoke(sandbox, workspace, prompt, "advise", from_outside=True,
                             tools=_READONLY_TOOLS, model=self.planner_model, context=ctx)
 
     def diagnose(
@@ -730,7 +824,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
                   else f"{fallback}\n\n## Situation\n{situation}")
         ctx = AgentContext(ticket=Ticket(id="techlead", title="impediment",
                                          objective="diagnose", repo=""))
-        return self._invoke(sandbox, workspace, prompt, "diagnose",
+        return self._invoke(sandbox, workspace, prompt, "diagnose", from_outside=True,
                             tools=_READONLY_TOOLS, model=self.planner_model, context=ctx)
 
     def chat(
@@ -756,7 +850,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         )
         ctx = AgentContext(ticket=Ticket(id="chat", title="question",
                                          objective="answer", repo=""))
-        return self._invoke(sandbox, workspace, prompt, "chat",
+        return self._invoke(sandbox, workspace, prompt, "chat", from_outside=True,
                             tools=_READONLY_TOOLS, model=self.planner_model, context=ctx)
 
     def execute(
@@ -876,7 +970,8 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
     def _cli(
         self, prompt: str, *, harness: str, tools: list[str], model: str | None,
         resume_session: str = "", phase: str = "", prompt_path: str | None = None,
-        partial: bool = False, system: str = "", system_path: str | None = None
+        partial: bool = False, system: str = "", system_path: str | None = None,
+        ground: list[str] | None = None,
     ) -> str:
         # `harness` is the ABSOLUTE path the box chose — never a bare name,
         # which `PATH` inside the client's image would resolve (ADR-0037 D2).
@@ -887,12 +982,19 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         # `OSError: Argument list too long` out of Popen. `prompt_path` is None for the smoke probe
         # (no box in hand) and for a box with no channel and a small prompt, and then it is on argv
         # as before.
+        # A READING ROLE ON THE HOST ALSO LOADS NO FILE A TEXT NAMES (`@path`), which the CLI turns
+        # into the file's content before the model runs and asks nothing for; `harmless_for_the_cli`
+        # covers the roles that read what others wrote, this covers the planner too
+        if ground is not None:
+            harness = f"CLAUDE_CODE_DISABLE_ATTACHMENTS=1 {harness}"
         head = ([f"cat {shlex.quote(prompt_path)} |", harness, "-p"] if prompt_path
                 else [harness, "-p", shlex.quote(prompt)])
         cmd = [
             *head,
             "--output-format", "stream-json", "--verbose",
-            "--permission-mode", "acceptEdits",
+            # A READING ROLE ON THE HOST asks for what is outside its ground (`ground`), which in a
+            # headless run is a no; acceptEdits is for a role that edits, and this one has no edit
+            "--permission-mode", "default" if ground is not None else "acceptEdits",
             # THE TEXT AS IT IS WRITTEN, only for a caller that listens (`live.listening`): the CLI
             # then writes a `stream_event` per token, which `live.Reader` turns into the text so
             # far. A run nobody listens to is the command it always was.
@@ -904,7 +1006,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
             # anywhere else — measured: the run's `init` reports the role's tools and no server.
             *(shlex.quote(a) for a in NO_MCP_SERVERS),
             "--max-turns", str(_CHAT_MAX_TURNS if phase == "chat"
-                               else min(REHEARSAL_MAX_TURNS, self.max_turns) if phase == "size"
+                               else min(rehearsal_turns(), self.max_turns) if phase == "size"
                                else self.max_turns),
         ]
         if system or system_path:
@@ -931,7 +1033,10 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
             # an isolated, credential-less, ephemeral Fargate box, so auto-approving the tools
             # already granted (and only those — the envelope above still holds) is safe and is
             # exactly the BeeverForge intent: the coder runs its own gates.
-            cmd += ["--allowedTools", shlex.quote(",".join(tools))]
+            if ground is None:
+                cmd += ["--allowedTools", shlex.quote(",".join(tools))]
+            else:
+                cmd += _approved_only_in(ground)
         if model:
             cmd += [shlex.quote(f"--model={model}")]  # flag and value as one token
         return " ".join(cmd)
@@ -1005,6 +1110,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         context: AgentContext,
         resume_session: str | None = None,
         system: str = "",
+        from_outside: bool = False,
     ) -> AgentRunResult:
         """Run the agent, failing over CYCLICALLY through the credential pool. On a rate-limit /
         auth stop we rotate to the next token — wrapping around, so a job that starts on token 2
@@ -1033,6 +1139,9 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         # the transcript is already on local disk.
         if resume_session is None:
             resume_session = self._resume_session_for(phase, context, sandbox, workspace)
+        if from_outside:
+            # a role that reads text a person, a card or a log wrote, and answers; never a builder
+            prompt, system = harmless_for_the_cli(prompt), harmless_for_the_cli(system)
         prompt = self._localised(prompt, phase)
         # OFF THE COMMAND LINE, ONCE, BEFORE THE LAP (#5). Every attempt runs the same prompt, so it
         # is staged here rather than per token: a prompt too large for an argv element cannot reach
@@ -1192,7 +1301,9 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         command = self._cli(prompt, harness=sandbox.harness_path("claude"), tools=tools,
                             phase=phase, prompt_path=prompt_path,
                             model=model, resume_session=resume_session, partial=streamed,
-                            system=system, system_path=system_path)
+                            system=system, system_path=system_path,
+                            ground=(_ground_of(sandbox, context)
+                                    if list(tools) == _READONLY_TOOLS else None))
         timeout = _CHAT_TIMEOUT if phase == "chat" else _EXECUTE_TIMEOUT
         if listened is None:
             rc, out = run_the_pass(sandbox, workspace=workspace, command=command, timeout=timeout)
@@ -1216,7 +1327,153 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         # _parse_stream. (observability.metrics reads these off the RunResult.)
         res.model = model or "default"
         res.harness = "claude_code"
+        if phase == "size" and _TURN_CAP in res.summary:
+            # ANOTHER CAP THAN THE BUILDER'S, so another setting raises it
+            res.summary = (f"it reached the {res.num_turns or ''}-turn limit of one check of a "
+                           f"card without finishing (`{REHEARSAL_TURNS_VARIABLE}`)")
         return res
+
+    # -- a continuing session with the platform's tools (ADR-0061) ---------------------------------
+
+    def remembers(self, *, home: Path, session: str) -> bool:
+        """Whether `home` holds `session`: what decides between opening it and going on with it.
+        READ FROM THE DISK, never from a flag somebody kept: a turn cut after the harness opened
+        the session and before the platform heard of it would otherwise open it twice, which this
+        CLI refuses."""
+        return any(kept.stat().st_size > 0
+                   for kept in (home / ".claude" / "projects").glob(f"*/{session}.jsonl"))
+
+    def converse(self, turn: SessionTurn, *, sandbox: SandboxAdapter,
+                 workspace: Workspace) -> AgentRunResult:
+        """One turn of a session (`SessionTurn`): the message said to it, its answer read back.
+
+        `cost_usd` IS THE SESSION'S SO FAR, not this turn's: this CLI counts a resumed session from
+        its beginning. The caller keeps the last one and takes the difference.
+
+        Raises `SessionLost` when the CLI cannot go on with it. A credential that ran out hands the
+        same session to the next one, as `_invoke` does for a job."""
+        if refused := sorted(getattr(self, "_refused", None) or ()):
+            return AgentRunResult(      # `_invoke` says why another credential is not tried
+                ok=False, model=self.planner_model or "default", harness="claude_code",
+                summary=(f"the harness credential {', '.join(refused)} is refused by the "
+                         f"credential store, so no session is held on another one — "
+                         f"`beeverforge doctor` says why"))
+        laps = len(self._pool) or 1
+        for lap in range(laps):
+            self._apply_token()
+            res = self._converse_once(turn, sandbox, workspace)
+            if res.pause_reason not in ("rate_limit", "auth") or lap == laps - 1:
+                break
+            prev, self._ti = self._pool[self._ti]["id"], (self._ti + 1) % laps
+            logs.announce(log, f"BEEVERFORGE_TOKEN: token '{prev}' hit {res.pause_reason} in a "
+                               f"session — going on with '{self._pool[self._ti]['id']}'",
+                          logging.WARNING)
+        return res
+
+    def _converse_once(self, turn: SessionTurn, sandbox: SandboxAdapter,
+                       workspace: Workspace) -> AgentRunResult:
+        from beeverforge.adapters.sandbox.base import run_and_stream
+        from beeverforge.adapters.sandbox.stopping import adopted, own_group
+
+        listened = live_mod.current()
+        stop = listened.stop if listened is not None else None
+        private_home(turn.home)
+        config, said = turn.home / "tools.json", turn.home / "message.txt"
+        config.write_text(json.dumps({"mcpServers": {TOOL_SERVER: {
+            "command": turn.tools[0], "args": list(turn.tools[1:])}}}), encoding="utf-8")
+        said.write_text(harmless_for_the_cli(turn.message), encoding="utf-8")
+        for kept in (config, said):
+            kept.chmod(0o600)
+        known = self.remembers(home=turn.home, session=turn.session)
+        argv = [
+            sandbox.harness_path("claude"), "-p",
+            "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+            *(["--resume", turn.session] if known else ["--session-id", turn.session]),
+            "--system-prompt-file", str(turn.instructions),
+            # THE PLATFORM'S TOOL SERVER AND NO OTHER: what the account, the repository or a plugin
+            # declares is not read, as `NO_MCP_SERVERS` says for a role that is given none
+            "--strict-mcp-config", "--mcp-config", str(config), "--setting-sources", "",
+            # IT READS ITS OWN GROUND AND NOTHING ELSE. Reading is in the set (`--tools`) and NOT
+            # pre-approved (`--allowedTools`): the CLI then reads what is under the directory it
+            # runs in without asking, and asks for anything outside it, which in a headless run is
+            # a no (measured on 2.1.328, 2026-12-18).
+            "--permission-mode", "default",
+            *self._hands_of(turn),
+            "--max-turns", str(self.max_turns),
+            *([f"--model={self.planner_model}"] if self.planner_model else []),
+        ]
+        reader = (live_mod.Reader(listened) if listened is not None
+                  and (listened.text is not None or listened.tool is not None) else None)
+        try:
+            with said.open(encoding="utf-8") as words:
+                proc = subprocess.Popen(
+                    argv, cwd=workspace.path, stdin=words, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1,
+                    env=self._session_env(turn, sandbox, stop), **own_group(stop))
+            with adopted(stop, proc):
+                rc, out = run_and_stream(proc, command="claude: one turn of a session",
+                                         timeout=turn.seconds,
+                                         on_output=reader.feed if reader is not None else None)
+        finally:
+            said.unlink(missing_ok=True)   # the person's words: not left behind the run (#16)
+        out = live_mod.without_partials(out)
+        if timed_out(rc, out):
+            return wall_result("session", self.planner_model, "claude_code", out,
+                               granted=_READONLY_TOOLS)
+        res = _parse_stream(rc, out, allowed_tools=_READONLY_TOOLS)
+        res.model, res.harness = self.planner_model or "default", "claude_code"
+        if not res.ok and _SESSION_GONE.search(f"{res.summary}\n{out[-4000:]}"):
+            raise SessionLost(" ".join((res.summary or "the session is gone").split())[:300])
+        return res
+
+    @staticmethod
+    def _hands_of(turn: SessionTurn) -> list[str]:
+        """The CLI's own tools a session is given, and what of them needs no asking. A role with a
+        bench edits under it and nowhere else: the rule names the directory, and an edit outside it
+        asks, which here is a no (measured on 2.1.328, 2026-12-18: the same edit on the bench, on
+        the ground and beside both). The ground's files are links to the product's checkouts, so
+        this wall is what keeps them as they are."""
+        own = list(_READONLY_TOOLS)
+        given = [f"mcp__{TOOL_SERVER}"]
+        denied = [t for t in _MUTATING_TOOLS if t not in own]
+        if turn.edits is not None:
+            bench = turn.edits.resolve()
+            own += ["Edit", "Write"]
+            denied = [t for t in _MUTATING_TOOLS if t not in own]
+            given += [f"Edit(/{bench}/**)", f"Write(/{bench}/**)"]
+            # THE CLI'S OWN FOLDER IS NOT A PLACE TO WRITE: what the CLI keeps there (its memory of
+            # a project) is read into a later session of another id, so what hostile text had a role
+            # write there would outlive the session it came in. The bench is the one place to write.
+            kept = turn.home.resolve() / ".claude"
+            denied += [f"Edit(/{kept}/**)", f"Write(/{kept}/**)"]
+        return ["--tools", ",".join(own),
+                "--disallowedTools", ",".join(denied),
+                "--allowedTools", *given,
+                *(["--add-dir", str(turn.edits.resolve())] if turn.edits is not None else [])]
+
+    @staticmethod
+    def _session_env(turn: SessionTurn, sandbox: SandboxAdapter, stop) -> dict[str, str]:
+        """What the process a session runs in holds: AN ALLOW-LIST, where a job's box strips a
+        deny-list (`worktree._scrubbed_env`). A job's project may need a variable nobody here has
+        heard of; a conversation needs the way to its model and nothing else, and it is the one
+        role a person talks to directly. What the project declared for its harness (`box.env`)
+        travels, as everywhere."""
+        from beeverforge.adapters.sandbox.container import _AUTH_ENV_VARS
+        from beeverforge.adapters.sandbox.worktree import _scrubbed_env
+
+        declared = tuple(getattr(sandbox, "extra_env", ()) or ())
+        kept = {*_SESSION_ENV, *_AUTH_ENV_VARS, *declared}
+        env = {name: value for name, value in _scrubbed_env(declared).items() if name in kept}
+        # THE CLI'S OWN WALL BESIDE THE TEXT'S (`harmless_for_the_cli`): it reads no file a message
+        # names, and it loads no memory a session wrote, so what hostile text put there once does
+        # not outlive the session it came in. The platform's own tools are found and called as ever
+        # (measured with the CLI).
+        # THE LONGER PROMPT CACHE: people answer minutes apart, and a cache that lives five is
+        # written again, whole, at most answers. A deployment's own setting stays as it is
+        env[_LONG_CACHE] = os.environ.get(_LONG_CACHE) or "1"
+        return {**env, **(stop.env() if stop is not None else {}), "HOME": str(turn.home),
+                "CLAUDE_CODE_DISABLE_ATTACHMENTS": "1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+                "MCP_TIMEOUT": "60000", "MCP_TOOL_TIMEOUT": str(turn.seconds * 1000)}
 
     @staticmethod
     def _run_listened(sandbox, workspace, command: str, timeout: int, listened) -> tuple[int, str]:
@@ -1609,6 +1866,13 @@ def _summed(results: list[dict], read: Callable[[dict], Any]) -> int | None:
     return sum(counts) if counts else None
 
 
+#: How much of the agent's last message its summary keeps: the line an operator scans. Not a
+#: setting: whoever needs the content reads the whole message (`agent.base.final_text`).
+SUMMARY_MAX = 1000
+#: The words a run that reached its turns is named with.
+_TURN_CAP = "-turn safety cap"
+
+
 def _summarize(final: dict, ok: bool, reason: str | None) -> str:
     """The agent's final message — but when it FAILED with an empty result (the CLI hit the
     turn cap, was interrupted, or errored), surface the SUBTYPE so the operator sees WHY the job
@@ -1616,11 +1880,14 @@ def _summarize(final: dict, ok: bool, reason: str | None) -> str:
     know it was max-turns). A pause has its own reason, so leave its summary as-is."""
     result = str(final.get("result", "")).strip()
     if ok or reason or result:
-        return result[:1000]
+        if len(result) <= SUMMARY_MAX:
+            return result
+        return (f"{result[:SUMMARY_MAX]} [… cut here: "
+                f"{left_out(SUMMARY_MAX, len(result))}]")
     sub = str(final.get("subtype", "") or "")
     turns = final.get("num_turns")
     if "max_turns" in sub:
         n = f" after {turns} turns" if turns else ""
-        return (f"reached the {turns or ''}-turn safety cap{n} without finishing — the ticket is "
+        return (f"reached the {turns or ''}{_TURN_CAP}{n} without finishing — the ticket is "
                 "likely too big; split it or raise BEEVERFORGE_MAX_TURNS for it").replace("  ", " ")
     return f"agent ended with no result ({sub or 'unknown error'})"

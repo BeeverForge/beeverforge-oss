@@ -19,21 +19,147 @@ that is missing exactly when somebody is watching.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 
 log = logging.getLogger("beeverforge.c18")
 
 
+def _default_repo(project) -> str:
+    """The project's own repository: the forge's over the tracker's, `""` when neither names one."""
+    return (project.forge.repo if project.forge else None) or project.tracker.repo or ""
+
+
 def _ref_repo(project, ref) -> tuple[str, str]:
-    """(the repository this ref lives in, the bare ref) — C-18.
+    """(the repository this ref's change lives in, the bare ref) — C-18.
 
     A ref may carry its own repository (`owner/name#3`): one board routes cards to several source
     repos, so the repo every downstream act needs — the clone, the PR, the issue URL — comes from
-    the REF first and the project's default only when the ref carries none. The default keeps the
-    forge-over-tracker precedence every site used before this existed."""
+    the REF first, then from the BOARD when its refs cannot say it and it keeps each card's
+    repository beside it (#1288), and is the project's default only when neither names one. The
+    default keeps the forge-over-tracker precedence every site used before this existed.
+
+    WHERE THE CHANGE LIVES, AND NOT WHICH CARD IT IS. A card of the platform's own board is its
+    number whatever its repository (`as_spelled` below); RAISES when that board could not be read,
+    since an unread card is not a card of the project's own repository."""
     from beeverforge.contracts.refs import split_repo_ref
 
-    default = (project.forge.repo if project.forge else None) or project.tracker.repo or ""
-    return split_repo_ref(ref, default)
+    default = _default_repo(project)
+    repo, bare = split_repo_ref(ref, "")
+    if repo:
+        return repo, bare
+    held = _kept_beside_the_card(project, bare)
+    return (held if held and not _is_default_repo(project, held) else default), bare
+
+
+def as_spelled(project, ref) -> tuple[str, str]:
+    """(the repository the REF itself names, else the project's own; the bare ref): WHICH CARD a ref
+    is, for whoever compares two refs or keeps something under one. A number is unique on the
+    board that gave it, so nothing is asked of the board."""
+    from beeverforge.contracts.refs import split_repo_ref
+
+    return split_repo_ref(ref, _default_repo(project))
+
+
+def _kept_beside_the_card(project, bare: str) -> str:
+    """The repository the project's board keeps beside card `bare` (`HoldsTheRepository`), as the
+    forge is asked for it; `""` for none, and from a board whose refs say it themselves."""
+    from beeverforge.adapters.tracker.registry import build_tracker, holds_the_repository
+
+    if not bare or not holds_the_repository(project):
+        return ""
+    return coordinate(build_tracker(project).repository_of(bare))
+
+
+def coordinate(repo: object) -> str:
+    """`repo` as a forge is asked for it: what was written, but for a pasted address, which is
+    reduced to the repository it names (`sources:` takes either)."""
+    from beeverforge.product.config import normalize_repo
+
+    text = str(repo or "").strip().strip("/")
+    return normalize_repo(text) if "://" in text or text.startswith("git@") else text
+
+
+def repositories(project) -> dict[str, str]:
+    """`{ref: repository}` for the cards of the project's board whose change is in another
+    repository than the project's own, where the board keeps it beside them — one read of the board,
+    for a caller that asks about many cards. `{}` from a board whose refs say it. RAISES when the
+    board could not be read."""
+    from beeverforge.adapters.tracker.registry import build_tracker, holds_the_repository
+
+    if not holds_the_repository(project):
+        return {}
+    return {ref: repo for ref, said in build_tracker(project).repositories().items()
+            if (repo := coordinate(said)) and not _is_default_repo(project, repo)}
+
+
+# ── the branch a card's change is on ────────────────────────────────────────────────────────────
+
+def branch_id(project, ref) -> str:
+    """What names the branch of `ref`'s change (`namespace.job_branch`): the card's bare ref — and,
+    for a card this project's board keeps for ANOTHER repository, the project beside it.
+
+    A BOARD THAT NUMBERS ITS OWN CARDS NUMBERS THEM FOR ITS PROJECT, NOT FOR THE REPOSITORY. In
+    the project's own repository the number is enough, and stays the name it always was. In another
+    one it is not: a second project of the product, with a board of its own, has its own card 4, and
+    two cards on `beeverforge/4` of one repository would each find the other's pull request."""
+    from beeverforge.contracts.refs import split_repo_ref
+
+    named, bare = split_repo_ref(ref, "")
+    if named:
+        return bare
+    held = _kept_beside_the_card(project, bare)
+    return beside_the_project(project.name, bare) \
+        if held and not _is_default_repo(project, held) else bare
+
+
+def beside_the_project(project_name: str, bare: str) -> str:
+    """`bare` with its project: two dashes, since a later change of a card adds one and a number. A
+    project's name is free text and a branch's is not, so what git refuses is a dash."""
+    import re
+
+    named = re.sub(r"[^A-Za-z0-9_.-]+|\.{2,}", "-", project_name).strip(".-")
+    return f"{named or 'project'}--{bare}"
+
+
+def branch_id_of_a_job(project, issue) -> str:
+    """`branch_id` as whoever starts a job stamps it (`JobParams.branch_id`), the workflow reading
+    no board: `""` where the card's own ref names its branch, which is every card but those of
+    another repository on a board that keeps it beside them."""
+    from beeverforge.contracts.refs import split_repo_ref
+
+    found = branch_id(project, issue)
+    return "" if found == split_repo_ref(issue, "")[1] else found
+
+
+def branch_of(project, ref, change: int = 0) -> str:
+    """The branch of `ref`'s change number `change`, in the repository it lives in (`_ref_repo`),
+    under the prefix its job works with (`job_branch.prefix_of`, #742)."""
+    from beeverforge import namespace
+    from beeverforge.runtime import job_branch
+
+    return namespace.job_branch(branch_id(project, ref), change,
+                                prefix=job_branch.prefix_of(project, ref))
+
+
+def names_a_repository(project, ref) -> bool:
+    """Whether anything says which repository `ref`'s change is in: the ref, or the board beside it.
+    A card nothing says it of is the project's own, and is asked about exactly as before."""
+    from beeverforge.contracts.refs import split_repo_ref
+
+    named, bare = split_repo_ref(ref, "")
+    return bool(named or _kept_beside_the_card(project, bare))
+
+
+def asked_of_its_repository(project, ref) -> dict[str, str]:
+    """`{"repo": …}` for a forge asked about `ref`'s change when it is in another repository than
+    the project's own, `{}` for one of the project's own — whose call is the one it always was."""
+    if not names_a_repository(project, ref):
+        return {}
+    repo, _bare = _ref_repo(project, ref)
+    return {} if _is_default_repo(project, repo) else {"repo": repo}
+
+
+# ── the project as one repository of it is worked ───────────────────────────────────────────────
 
 def _runner_view(project, ref) -> tuple[object, str]:
     """`(the project as THIS CARD'S repository sees it, the checkout key)` — C-18.
@@ -49,15 +175,34 @@ def _runner_view(project, ref) -> tuple[object, str]:
     repository into every later job. `name` deliberately does NOT change — journals, the log dir,
     the channel and the board all belong to the PRODUCT, and only the checkout and the container
     need to tell two repositories apart."""
-    card_repo, _ = _ref_repo(project, ref)
-    default = (project.forge.repo if project.forge else None) or project.tracker.repo or ""
+    return repository_view(project, _ref_repo(project, ref)[0])
+
+
+def manifest_of(project, ref):
+    """The manifest of the repository `ref`'s change is in, as `load_manifest` reads the project's
+    own — which it is, by that same read, for every card of it. Raises as that does."""
+    from beeverforge.factory import resolve_repo_path
+    from beeverforge.loader import load_manifest
+
+    view, key = _runner_view(project, ref)
+    if key == project.name:
+        return load_manifest(project)
+    return load_manifest(view, repo_root=resolve_repo_path(view, cache_key=key))
+
+
+def repository_view(project, card_repo: str) -> tuple[object, str]:
+    """`_runner_view` for a repository given by its NAME rather than by a card of it — a box proved
+    for one, a map drawn of one. A bare name is that repository, and the project's own only when
+    it is the project's own: read as a ref (`web#0`), it named nothing, and the box of the
+    project's own repository was proven in its place under its own key."""
+    default = _default_repo(project)
     if _is_default_repo(project, card_repo):
         return project, project.name
 
     def _at(axis):
         return axis.model_copy(update={"repo": card_repo}) if axis is not None else None
 
-    from beeverforge.adapters.forge.registry import clone_url_for
+    from beeverforge.adapters.forge.registry import addresses_by_path, clone_url_for, standing_in
 
     raw = (project.repo_path or "").strip()
     # THE SLUG SWAP STAYS, because it is the only thing that preserves a host nobody declared: a
@@ -75,8 +220,13 @@ def _runner_view(project, ref) -> tuple[object, str]:
     replacement = card_repo
     if default.count("/") < card_repo.count("/"):
         replacement = card_repo.rsplit("/", 1)[-1]
-    if default and default in raw:
-        repo_path = raw.replace(default, replacement)
+    # A FORGE WHOSE REPOSITORIES ARE DIRECTORIES IS ASKED: a path does not spell its repository, and
+    # two projects of one product live wherever each was registered.
+    if default and default in raw and not addresses_by_path(project):
+        # THE LAST PLACE IT IS WRITTEN, which is the repository's own: a project or an organisation
+        # may carry the same word (`…/web-platform/_git/web`)
+        head, _, tail = raw.rpartition(default)
+        repo_path = f"{head}{replacement}{tail}"
     else:
         # No slug to swap: ASK THE FORGE rather than composing a vendor's URL by hand.
         try:
@@ -103,11 +253,10 @@ def _runner_view(project, ref) -> tuple[object, str]:
         # an error that reads like a platform routing bug rather than a coordinate mistake.
         # Found on the first real multi-repo card, which is the first time the two levels differed.
         "tracker": project.tracker,
-        "forge": _at(project.forge),
+        "forge": standing_in(project, _at(project.forge), card_repo),
         "ci": _at(project.ci),
     })
     return view, _checkout_key(project, card_repo)
-
 
 
 def runs_elsewhere(project, belongs_to: str | None) -> str:
@@ -127,6 +276,90 @@ def runs_elsewhere(project, belongs_to: str | None) -> str:
         return repo
 
 
+#: Why a card is not run in its repository from here: its board keeps every card in one place
+#: and its jobs run in one repository; the product does not declare the repository; what the
+#: product declares could not be read just now.
+ONE_PLACE, UNDECLARED, UNREAD = "one_place", "undeclared", "unread"
+
+
+@dataclass(frozen=True)
+class NotRunHere:
+    """Why a card whose change belongs to `home` is not started from its board."""
+
+    home: str
+    kind: str
+    #: what the product does declare, for the person who has to name one of them
+    declared: tuple[str, ...] = ()
+
+
+def not_run_here(project, belongs_to: str | None) -> NotRunHere | None:
+    """Whether a card whose change belongs to `belongs_to` can run from this project's board: None
+    when it can, else why not — THE ONE QUESTION the queue, the pickup, a start by name, the
+    pre-flight and whoever says a card is ready all ask (#1288).
+
+    It runs in the project's own repository as it always did; and in another when the board keeps
+    the card's repository (so the job clones that one, `_ref_repo`) and the PRODUCT DECLARES IT
+    (`sources:`): what a card says is a model's word or a person's, and a repository outside the
+    product is another product's code. DECLARED MEANS THE SAME REPOSITORY WRITTEN THE SAME WAY: a
+    match on the name alone would clone whatever `api` the card's owner spells."""
+    from beeverforge.adapters.tracker.registry import holds_the_repository
+    from beeverforge.product.sources import declared_by
+
+    home = runs_elsewhere(project, belongs_to)
+    if not home:
+        return None
+    if not holds_the_repository(project):
+        return NotRunHere(home, ONE_PLACE)
+    found = declared_by(project)
+    if found.error:                     # the log says it where it is asked, once (`declared_by`)
+        return NotRunHere(home, UNREAD)
+    if _among(found, home):
+        return None
+    return NotRunHere(home, UNDECLARED, tuple(spelling for _c, spelling in found.sources))
+
+
+def _among(found, repo: str) -> bool:
+    from beeverforge.product.config import MATCH_EXACT, repo_match
+
+    return any(repo_match(repo, source) == MATCH_EXACT for source in found.repos)
+
+
+def declares(project, repo: str) -> bool:
+    """Whether the project's product declares `repo`, as it is written — False when what it declares
+    could not be read."""
+    from beeverforge.product.sources import declared_by
+
+    return _among(declared_by(project), repo)
+
+
+def said(project, held: NotRunHere, *, ref: str, door: str, language: str | None = None) -> str:
+    """`held`, to the person at `door` (`start`, `queue`, `pickup`, `preflight`)."""
+    from beeverforge.product.voice import (
+        card_belongs_elsewhere,
+        card_repositories_unread,
+        card_repository_undeclared,
+    )
+
+    language = language if language is not None else getattr(project, "language", None)
+    if held.kind == ONE_PLACE:
+        return card_belongs_elsewhere(door, ref=ref, home=held.home,
+                                      here=_default_repo(project) or project.name,
+                                      language=language)
+    if held.kind == UNREAD:
+        return card_repositories_unread(door, ref=ref, home=held.home, language=language)
+    return card_repository_undeclared(door, ref=ref, home=held.home, declared=held.declared,
+                                      language=language)
+
+
+def not_driven_here(project, ref) -> str:
+    """Why card `ref` is not started by a scheduler that reads the queue and no card — `""` when it
+    is: `not_run_here` of the repository its board keeps beside it."""
+    from beeverforge.contracts.refs import split_repo_ref
+
+    held = not_run_here(project, _kept_beside_the_card(project, split_repo_ref(ref, "")[1]))
+    return "" if held is None else said(project, held, ref=ref, door="start")
+
+
 def _is_default_repo(project, repo: str) -> bool:
     """Whether `repo` names the project's DEFAULT repository, at either qualification level.
 
@@ -137,7 +370,7 @@ def _is_default_repo(project, repo: str) -> bool:
     the project name, and every default card held by a gate looking at the wrong proof
     (adversarial review, 2026-08-13). The qualifier must still MATCH — a same-named repository
     in another ADO project is genuinely foreign."""
-    default = (project.forge.repo if project.forge else None) or project.tracker.repo or ""
+    default = _default_repo(project)
     if not repo or repo.casefold() == default.casefold():     # names ignore case (#385)
         return True
     if default and default.count("/") < repo.count("/") \
@@ -163,7 +396,13 @@ def _checkout_key(project, repo: str) -> str:
     with its credential gives the key of the same address without it (#206)."""
     if _is_default_repo(project, repo):
         return project.name
-    return f"{project.name}--{_without_userinfo(repo).replace('/', '--')}"
+    flat = _without_userinfo(repo).replace("/", "--")
+    # A REPOSITORY NAMED AS THE CONTEXT REPOSITORY'S CHECKOUT IS (`<project>--docs`) has a key of
+    # its own: a name with no owner is written on a local forge and on Azure Repos
+    from beeverforge.product.loader import DOCS_CACHE_SUFFIX
+
+    return f"{project.name}--{flat}" if f"--{flat}" != DOCS_CACHE_SUFFIX \
+        else f"{project.name}--repository--{flat}"
 
 
 def _without_userinfo(repo: str) -> str:

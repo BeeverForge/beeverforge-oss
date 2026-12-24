@@ -137,6 +137,17 @@ def test_a_move_between_the_columns_or_a_promise_lifts_nothing(neutral):
     assert endings.judge("67", history, card(), thread=[]) is not None
 
 
+def test_a_sized_record_after_an_ending_lifts_nothing():
+    """The sizer's `sized` row is a record-only fact on the card, like `picked_up` and `amended`:
+    it does not move the card, and it must not stand for a change that lifts the ending."""
+    history = refined_history(row(3, "sized", ts="2026-12-09T09:00:00+00:00",
+                                  facts={"verdict": "fit"}))
+
+    held = endings.judge("67", history, card(), thread=[])
+
+    assert held is not None and held.refinement
+
+
 def test_a_persons_comment_after_the_end_lifts_it_and_the_platforms_never_does():
     after = said(ASKER, "the spreadsheet is in the shared drive, folder pricing",
                  "2026-12-09T09:00:00+00:00")
@@ -497,6 +508,116 @@ def test_the_jobs_own_skip_records_its_ending_and_the_next_start_is_turned_away(
     assert "it was skipped" in turned and "a red check" in turned
 
 
+@pytest.mark.parametrize("state, sandbox, removed", [
+    ("skipped", "container", ["beeverforge-acme-{n}-2"]),
+    ("on_hold", "container", []),       # parked: it may be resumed, and the next start cleans up
+    ("skipped", "worktree", []), ("skipped", "", [])])
+def test_a_skipped_job_leaves_no_box_on_the_host(deployment, monkeypatch, state, sandbox, removed):
+    """A worker that dies in the middle of a build leaves the box running. The daemon that cannot
+    be asked is named in the log, and the skip stands."""
+    import beeverforge.adapters.sandbox.container as box_mod
+    from beeverforge.contracts import JobState
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.io import HoldSyncInput
+
+    gone: list[str] = []
+    monkeypatch.setattr(box_mod, "_host", lambda cmd, timeout=120: (
+        gone.append(cmd[-1]) if cmd[:3] == ["docker", "rm", "-f"] else None, (0, "id"))[1])
+    ref = _queued(deployment)
+    _tracker(deployment).set_state(ref, JobState.ON_HOLD)
+    asyncio.run(acts.settle_ticket(HoldSyncInput(project="acme", issue=ref, state=state,
+                                                 note="so", sandbox=sandbox, change=1)))
+
+    assert gone == [name.format(n=ref.lstrip("#")) for name in removed]
+
+
+def test_a_skip_stands_whatever_its_box_is(deployment, monkeypatch, caplog):
+    """A kind of box this worker does not know, from an add-on that is not installed here."""
+    from beeverforge.contracts import JobState
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.io import HoldSyncInput
+
+    ref = _queued(deployment)
+    _tracker(deployment).set_state(ref, JobState.ON_HOLD)
+    asyncio.run(acts.settle_ticket(HoldSyncInput(project="acme", issue=ref, state="skipped",
+                                                 note="so", sandbox="a-box-of-an-add-on")))
+
+    assert _column(deployment, ref) == "backlog"
+    assert "BEEVERFORGE_BOX_LEFT_BEHIND" in caplog.text
+
+
+def test_a_daemon_that_does_not_finish_does_not_hold_the_skip(deployment, monkeypatch, caplog):
+    """The card is settled first, and the removal has a bound of its own, under the step's."""
+    import threading
+
+    from beeverforge.contracts import JobState
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.io import HoldSyncInput
+
+    ref, seen, let_go = _queued(deployment), [], threading.Event()
+
+    def stuck(*_a, **_k):
+        seen.append(_column(deployment, ref))
+        let_go.wait(20)
+
+    monkeypatch.setattr(acts, "_no_box_outlives_a_skip", stuck)
+    monkeypatch.setattr(acts, "_A_BOX_GOES_WITHIN", 0.2)
+    _tracker(deployment).set_state(ref, JobState.ON_HOLD)
+
+    async def settled():
+        try:
+            return await asyncio.wait_for(acts.settle_ticket(HoldSyncInput(
+                project="acme", issue=ref, state="skipped", note="so", sandbox="container")), 10)
+        finally:
+            let_go.set()
+
+    assert asyncio.run(settled()) == "skipped"
+    assert seen == ["backlog"], "the box was asked for before the card was settled"
+    assert "BEEVERFORGE_BOX_LEFT_BEHIND" in caplog.text
+
+
+def test_the_box_of_a_card_of_another_repository_is_the_one_its_job_had(monkeypatch):
+    """The walk names its box by the card's own number; the skip asked for one that carried the
+    repository's name too, and removed nothing."""
+    from types import SimpleNamespace
+
+    from beeverforge.adapters.sandbox import registry
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.io import HoldSyncInput
+
+    asked: list[str] = []
+    monkeypatch.setattr(acts, "_runner_view", lambda project, ref: (project, "acme--web"))
+    monkeypatch.setattr(acts, "_resolved_image", lambda project, sandbox: "an-image")
+    monkeypatch.setattr(registry, "build_sandbox", lambda kind, **kw: SimpleNamespace(
+        remove_a_leftover=lambda branch: asked.append(f"{kw['project']} {branch}")))
+    project = SimpleNamespace(name="acme", forge=SimpleNamespace(repo="acme/api"),
+                              tracker=SimpleNamespace(repo="acme/api"))
+
+    acts._no_box_outlives_a_skip(project, HoldSyncInput(
+        project="acme", issue="acme/web#12", state="skipped", sandbox="container"))
+
+    assert asked == ["acme--web beeverforge/12"]
+
+
+def test_a_skip_stands_when_the_daemon_cannot_be_asked(deployment, monkeypatch, caplog):
+    import beeverforge.adapters.sandbox.container as box_mod
+    from beeverforge.contracts import JobState
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.io import HoldSyncInput
+
+    def no_daemon(cmd, timeout=120):
+        raise FileNotFoundError("docker")
+
+    monkeypatch.setattr(box_mod, "_host", no_daemon)
+    ref = _queued(deployment)
+    _tracker(deployment).set_state(ref, JobState.ON_HOLD)
+    asyncio.run(acts.settle_ticket(HoldSyncInput(project="acme", issue=ref, state="skipped",
+                                                 note="so", sandbox="container")))
+
+    assert _column(deployment, ref) == "backlog"
+    assert "BEEVERFORGE_BOX_LEFT_BEHIND" in caplog.text
+
+
 def test_a_persons_skip_of_a_parked_job_records_its_ending(deployment, monkeypatch):
     from beeverforge import actions
     from beeverforge.contracts import JobState
@@ -792,27 +913,34 @@ def _parked_job(issue: str = "67") -> dict:
             "start_time": "2026-12-10T09:00:00+00:00",
             "action": {"kind": "impediment", "state": "on_hold", "note": "a red check",
                        "parked_at": "2026-12-10T09:30:00+00:00",
-                       "wakes_at": "2026-12-13T09:30:00+00:00", "at_deadline": "skip"}}
+                       "wakes_at": "2026-12-13T09:30:00+00:00", "at_deadline": "ends"}}
 
 
 def _lane_of_one_on_a_floor_of_three() -> dict:
-    jobs = [_parked_job(), {"project": "web", "issue": "3", "status": "running"}]
-    return lanes.told("acme", 1, jobs, {"68": ["67"], "69": ["67"]}, slots=3)
+    """#67 waits for a person, #66 is at work, and two cards wait behind #66."""
+    jobs = [_parked_job(), {"project": "web", "issue": "3", "status": "running"},
+            {"project": "acme", "issue": "66", "status": "running", "state": "running",
+             "start_time": "2026-12-10T10:00:00+00:00"}]
+    return lanes.told("acme", 1, jobs, {"68": ["66"], "69": ["66"]}, slots=3)
 
 
 def test_the_role_is_told_the_lane_its_holder_since_when_what_waits_and_what_frees_it():
+    """Until ADR-0065 it was told the parked card held the place, and that an answer to it freed
+    the lane."""
     from beeverforge.product import model
 
     text = "\n".join(model._render_job("acme", _parked_job(), live=True,
                                        lane=_lane_of_one_on_a_floor_of_three()))
 
-    assert ("acme's lane: it builds one card at a time, and 1 of its cards run now — the lane is "
-            "full") in text
-    assert ("#67 (this card) holds a place in the lane since 2026-12-10T09:30:00+00:00 — parked, "
-            "waiting on a person") in text
+    assert ("acme's lane: it builds one card at a time, and 1 of its cards are at work now — the "
+            "lane is full") in text
+    assert ("#67 (this card) waits for a person and holds no place in the lane, since "
+            "2026-12-10T09:30:00+00:00: other cards start meanwhile") in text
+    assert "#66 holds a place in the lane since 2026-12-10T10:00:00+00:00" in text
     assert "waiting behind it: #68, #69" in text
-    assert "what frees the lane: an answer to the parked card — `resume`" in text
-    assert ("the floor is the deployment's ceiling — 3 jobs at once over every project, 2 running "
+    assert ("what frees the lane: the card at work merging, stopping or waiting for a person — "
+            "never an answer to a card that waits") in text
+    assert ("the floor is the deployment's ceiling — 3 jobs at once over every project, 2 at work "
             "now; it is not acme's limit") in text
     assert not _FREE_SLOTS.search(text), _FREE_SLOTS.search(text)
 
@@ -831,11 +959,12 @@ def test_the_tech_lead_sees_the_same_lane_and_the_cards_awaiting_refinement():
 
     text = sight.render_holds(
         [{"issue": "67", "title": "Write the pricing rules analysis", "waiting": "a person"}],
-        ["68", "69"], lane=_lane_of_one_on_a_floor_of_three(),
+        lane=_lane_of_one_on_a_floor_of_three(),
         awaiting={"70": "awaiting refinement with the product owner since 2026-12-08: “x”"})
 
     assert "acme's lane: it builds one card at a time" in text
-    assert "#67 holds a place in the lane since 2026-12-10T09:30:00+00:00" in text
+    assert "#66 holds a place in the lane since 2026-12-10T10:00:00+00:00" in text
+    assert "#67 waits for a person and holds no place in the lane" in text
     assert "waiting behind it: #68, #69" in text
     assert "## Awaiting refinement with the product owner" in text and "- #70: awaiting" in text
     assert not _FREE_SLOTS.search(text)
@@ -898,7 +1027,8 @@ def test_an_admin_on_the_products_list_forces_an_unchanged_card_through_the_real
     _refined(deployment, ref)
 
     with caplog.at_level(logging.WARNING, logger="beeverforge.endings"):
-        out = _start(ref, by=actions.Actor(id=who[0], via=who[1], admin=True), force="yes")
+        out = _start(ref, by=actions.Actor(id=who[0], via=who[1], admin=True,
+                                    roles=frozenset({"admin"})), force="yes")
 
     assert out.ok, out.message
     assert out.data["forced_unchanged"] is True
@@ -918,7 +1048,8 @@ def test_somebody_off_the_products_list_is_refused_the_force_through_the_real_ch
     ref = _queued(deployment)
     _refined(deployment, ref)
 
-    out = _start(ref, by=actions.Actor(id=who[0], via=who[1], admin=True), force="yes")
+    out = _start(ref, by=actions.Actor(id=who[0], via=who[1], admin=True,
+                                    roles=frozenset({"admin"})), force="yes")
 
     assert out.code == actions.DENIED and engine.launched == []
 
@@ -932,7 +1063,8 @@ def test_a_project_with_no_product_admins_lets_nobody_but_the_command_line_force
     ref = _queued(deployment)
     _refined(deployment, ref)
 
-    out = _start(ref, by=actions.Actor(id=ADMIN, via="panel", admin=True), force="yes")
+    out = _start(ref, by=actions.Actor(id=ADMIN, via="panel", admin=True,
+                                    roles=frozenset({"admin"})), force="yes")
 
     assert out.code == actions.DENIED and engine.launched == []
 
@@ -1074,7 +1206,7 @@ class _StarterEngine:
         return
         yield  # pragma: no cover — an empty async generator
 
-    async def start_workflow(self, _run, _params, *, id, task_queue):  # noqa: A002
+    async def start_workflow(self, _run, _params, *, id, task_queue, **_kw):  # noqa: A002
         self.started.append(id)
 
         async def result():

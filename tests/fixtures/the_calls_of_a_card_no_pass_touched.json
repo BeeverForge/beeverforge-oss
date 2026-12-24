@@ -1,0 +1,4125 @@
+{
+ "a person's Merge at the gate | azure-devops": {
+  "answer": "",
+  "sent": [
+   [
+    "GET",
+    "git/pullrequests/7",
+    null
+   ],
+   [
+    "GET",
+    "connectionData",
+    null
+   ],
+   [
+    "PATCH",
+    "git/repositories/repo/pullrequests/7",
+    {
+     "autoCompleteSetBy": {
+      "id": "BOT"
+     },
+     "completionOptions": {
+      "bypassPolicy": false,
+      "deleteSourceBranch": false,
+      "mergeStrategy": "squash",
+      "transitionWorkItems": false
+     }
+    }
+   ]
+  ]
+ },
+ "a person's Merge at the gate | github": {
+  "answer": "",
+  "sent": [
+   [
+    "pr",
+    "merge",
+    "https://github.com/acme/app/pull/7",
+    "--repo",
+    "acme/app",
+    "--squash",
+    "--auto"
+   ]
+  ]
+ },
+ "a person's Merge, on a job from before its sentence | azure-devops": {
+  "answer": true,
+  "sent": [
+   [
+    "GET",
+    "git/pullrequests/7",
+    null
+   ],
+   [
+    "GET",
+    "connectionData",
+    null
+   ],
+   [
+    "PATCH",
+    "git/repositories/repo/pullrequests/7",
+    {
+     "autoCompleteSetBy": {
+      "id": "BOT"
+     },
+     "completionOptions": {
+      "bypassPolicy": false,
+      "deleteSourceBranch": false,
+      "mergeStrategy": "squash",
+      "transitionWorkItems": false
+     }
+    }
+   ]
+  ]
+ },
+ "a person's Merge, on a job from before its sentence | github": {
+  "answer": true,
+  "sent": [
+   [
+    "pr",
+    "merge",
+    "https://github.com/acme/app/pull/7",
+    "--repo",
+    "acme/app",
+    "--squash",
+    "--auto"
+   ]
+  ]
+ },
+ "the first walk | auto | moved | counted": {
+  "box": [
+   [
+    "prepare"
+   ],
+   [
+    "run",
+    "ls test_*.py 2>/dev/null; true",
+    "cdff752a6a89b1b2"
+   ],
+   [
+    "run",
+    "git status --porcelain --untracked-files=all -- .github/workflows",
+    "f0b7d82edfa674c8"
+   ],
+   [
+    "run",
+    "git ls-files -z --others --exclude-standard",
+    "b3d4a066eabb0255"
+   ],
+   [
+    "run",
+    "for f in feature.py test_feature.py; do if [ -f \"$f\" ] && [ -x \"$f\" ] && [ \"$(head -c 8000 < \"$f\" | wc -c)\" != \"$(head -",
+    "1bdbc9720a954327"
+   ],
+   [
+    "run",
+    "git reset -q -- .github/workflows 2>/dev/null; git checkout -- .github/workflows 2>/dev/null; git clean -fdq .github/wor",
+    "21a6ca74f008302f"
+   ],
+   [
+    "diff_paths"
+   ],
+   [
+    "run",
+    "true",
+    "b5bea41b6c623f7c"
+   ],
+   [
+    "run",
+    "true",
+    "b5bea41b6c623f7c"
+   ],
+   [
+    "run",
+    "ls test_*.py 2>/dev/null; true",
+    "cdff752a6a89b1b2"
+   ],
+   [
+    "run",
+    "git diff main..HEAD",
+    "f0072d624e7b5d12"
+   ],
+   [
+    "run",
+    "git diff --name-only main..HEAD",
+    "09ebbcf753f4a5d7"
+   ],
+   [
+    "publish_branch"
+   ],
+   [
+    "run",
+    "git rev-parse HEAD",
+    "8fbf345c88368916"
+   ],
+   [
+    "run",
+    "git rev-parse HEAD",
+    "8fbf345c88368916"
+   ],
+   [
+    "rebase_onto_base"
+   ],
+   [
+    "run",
+    "[ \"$(git -c core.hooksPath=/dev/null -c core.fsmonitor= symbolic-ref -q HEAD)\" = refs/heads/beeverforge/30 ] || { echo '",
+    "daf6c969f3284d85"
+   ],
+   [
+    "diff_paths"
+   ],
+   [
+    "run",
+    "true",
+    "b5bea41b6c623f7c"
+   ],
+   [
+    "run",
+    "true",
+    "b5bea41b6c623f7c"
+   ],
+   [
+    "publish_branch"
+   ],
+   [
+    "run",
+    "git rev-parse HEAD",
+    "8fbf345c88368916"
+   ],
+   [
+    "cleanup"
+   ]
+  ],
+  "forge": [
+   [
+    "pr_for_head",
+    {
+     "head": "beeverforge/30"
+    }
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "asked whether it has",
+    {
+     "name": "description_limit"
+    }
+   ],
+   [
+    "open_pr",
+    {
+     "base": "main",
+     "body": "<body>",
+     "head": "beeverforge/30",
+     "title": "add feature"
+    }
+   ],
+   [
+    "review_pr",
+    {
+     "body": "<body>",
+     "event": "comment",
+     "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7"
+    }
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "asked whether it has",
+    {
+     "name": "arms_a_named_head"
+    }
+   ],
+   [
+    "asked whether it has",
+    {
+     "name": "pins_its_merge_at_once"
+    }
+   ],
+   [
+    "merge_pr",
+    {
+     "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7"
+    }
+   ],
+   [
+    "pr_merged",
+    {
+     "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7"
+    }
+   ]
+  ],
+  "model": [
+   [
+    "execute",
+    "ef6dfb61dd682821"
+   ],
+   [
+    "review",
+    "af671485cbecd0d4"
+   ]
+  ]
+ },
+ "the first walk | auto | moved | not counted": {
+  "box": [
+   [
+    "prepare"
+   ],
+   [
+    "run",
+    "git status --porcelain --untracked-files=all -- .github/workflows",
+    "f0b7d82edfa674c8"
+   ],
+   [
+    "run",
+    "git ls-files -z --others --exclude-standard",
+    "b3d4a066eabb0255"
+   ],
+   [
+    "run",
+    "for f in feature.py test_feature.py; do if [ -f \"$f\" ] && [ -x \"$f\" ] && [ \"$(head -c 8000 < \"$f\" | wc -c)\" != \"$(head -",
+    "1bdbc9720a954327"
+   ],
+   [
+    "run",
+    "git reset -q -- .github/workflows 2>/dev/null; git checkout -- .github/workflows 2>/dev/null; git clean -fdq .github/wor",
+    "21a6ca74f008302f"
+   ],
+   [
+    "diff_paths"
+   ],
+   [
+    "run",
+    "true",
+    "b5bea41b6c623f7c"
+   ],
+   [
+    "run",
+    "true",
+    "b5bea41b6c623f7c"
+   ],
+   [
+    "run",
+    "git diff main..HEAD",
+    "f0072d624e7b5d12"
+   ],
+   [
+    "run",
+    "git diff --name-only main..HEAD",
+    "09ebbcf753f4a5d7"
+   ],
+   [
+    "publish_branch"
+   ],
+   [
+    "run",
+    "git rev-parse HEAD",
+    "8fbf345c88368916"
+   ],
+   [
+    "run",
+    "git rev-parse HEAD",
+    "8fbf345c88368916"
+   ],
+   [
+    "rebase_onto_base"
+   ],
+   [
+    "run",
+    "[ \"$(git -c core.hooksPath=/dev/null -c core.fsmonitor= symbolic-ref -q HEAD)\" = refs/heads/beeverforge/30 ] || { echo '",
+    "daf6c969f3284d85"
+   ],
+   [
+    "diff_paths"
+   ],
+   [
+    "run",
+    "true",
+    "b5bea41b6c623f7c"
+   ],
+   [
+    "run",
+    "true",
+    "b5bea41b6c623f7c"
+   ],
+   [
+    "publish_branch"
+   ],
+   [
+    "run",
+    "git rev-parse HEAD",
+    "8fbf345c88368916"
+   ],
+   [
+    "cleanup"
+   ]
+  ],
+  "forge": [
+   [
+    "pr_for_head",
+    {
+     "head": "beeverforge/30"
+    }
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "asked whether it has",
+    {
+     "name": "description_limit"
+    }
+   ],
+   [
+    "open_pr",
+    {
+     "base": "main",
+     "body": "<body>",
+     "head": "beeverforge/30",
+     "title": "add feature"
+    }
+   ],
+   [
+    "review_pr",
+    {
+     "body": "<body>",
+     "event": "comment",
+     "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7"
+    }
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "asked whether it has",
+    {
+     "name": "arms_a_named_head"
+    }
+   ],
+   [
+    "asked whether it has",
+    {
+     "name": "pins_its_merge_at_once"
+    }
+   ],
+   [
+    "merge_pr",
+    {
+     "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7"
+    }
+   ],
+   [
+    "pr_merged",
+    {
+     "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7"
+    }
+   ]
+  ],
+  "model": [
+   [
+    "execute",
+    "ef6dfb61dd682821"
+   ],
+   [
+    "review",
+    "af671485cbecd0d4"
+   ]
+  ]
+ },
+ "the first walk | auto | still | counted": {
+  "box": [
+   [
+    "prepare"
+   ],
+   [
+    "run",
+    "ls test_*.py 2>/dev/null; true",
+    "cdff752a6a89b1b2"
+   ],
+   [
+    "run",
+    "git status --porcelain --untracked-files=all -- .github/workflows",
+    "f0b7d82edfa674c8"
+   ],
+   [
+    "run",
+    "git ls-files -z --others --exclude-standard",
+    "b3d4a066eabb0255"
+   ],
+   [
+    "run",
+    "for f in feature.py test_feature.py; do if [ -f \"$f\" ] && [ -x \"$f\" ] && [ \"$(head -c 8000 < \"$f\" | wc -c)\" != \"$(head -",
+    "1bdbc9720a954327"
+   ],
+   [
+    "run",
+    "git reset -q -- .github/workflows 2>/dev/null; git checkout -- .github/workflows 2>/dev/null; git clean -fdq .github/wor",
+    "21a6ca74f008302f"
+   ],
+   [
+    "diff_paths"
+   ],
+   [
+    "run",
+    "true",
+    "b5bea41b6c623f7c"
+   ],
+   [
+    "run",
+    "true",
+    "b5bea41b6c623f7c"
+   ],
+   [
+    "run",
+    "ls test_*.py 2>/dev/null; true",
+    "cdff752a6a89b1b2"
+   ],
+   [
+    "run",
+    "git diff main..HEAD",
+    "f0072d624e7b5d12"
+   ],
+   [
+    "run",
+    "git diff --name-only main..HEAD",
+    "09ebbcf753f4a5d7"
+   ],
+   [
+    "publish_branch"
+   ],
+   [
+    "run",
+    "git rev-parse HEAD",
+    "8fbf345c88368916"
+   ],
+   [
+    "run",
+    "git rev-parse HEAD",
+    "8fbf345c88368916"
+   ],
+   [
+    "rebase_onto_base"
+   ],
+   [
+    "cleanup"
+   ]
+  ],
+  "forge": [
+   [
+    "pr_for_head",
+    {
+     "head": "beeverforge/30"
+    }
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "asked whether it has",
+    {
+     "name": "description_limit"
+    }
+   ],
+   [
+    "open_pr",
+    {
+     "base": "main",
+     "body": "<body>",
+     "head": "beeverforge/30",
+     "title": "add feature"
+    }
+   ],
+   [
+    "review_pr",
+    {
+     "body": "<body>",
+     "event": "comment",
+     "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7"
+    }
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "asked whether it has",
+    {
+     "name": "arms_a_named_head"
+    }
+   ],
+   [
+    "asked whether it has",
+    {
+     "name": "pins_its_merge_at_once"
+    }
+   ],
+   [
+    "merge_pr",
+    {
+     "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7"
+    }
+   ],
+   [
+    "pr_merged",
+    {
+     "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7"
+    }
+   ]
+  ],
+  "model": [
+   [
+    "execute",
+    "ef6dfb61dd682821"
+   ],
+   [
+    "review",
+    "a8093cf9083a7ead"
+   ]
+  ]
+ },
+ "the first walk | auto | still | not counted": {
+  "box": [
+   [
+    "prepare"
+   ],
+   [
+    "run",
+    "git status --porcelain --untracked-files=all -- .github/workflows",
+    "f0b7d82edfa674c8"
+   ],
+   [
+    "run",
+    "git ls-files -z --others --exclude-standard",
+    "b3d4a066eabb0255"
+   ],
+   [
+    "run",
+    "for f in feature.py test_feature.py; do if [ -f \"$f\" ] && [ -x \"$f\" ] && [ \"$(head -c 8000 < \"$f\" | wc -c)\" != \"$(head -",
+    "1bdbc9720a954327"
+   ],
+   [
+    "run",
+    "git reset -q -- .github/workflows 2>/dev/null; git checkout -- .github/workflows 2>/dev/null; git clean -fdq .github/wor",
+    "21a6ca74f008302f"
+   ],
+   [
+    "diff_paths"
+   ],
+   [
+    "run",
+    "true",
+    "b5bea41b6c623f7c"
+   ],
+   [
+    "run",
+    "true",
+    "b5bea41b6c623f7c"
+   ],
+   [
+    "run",
+    "git diff main..HEAD",
+    "f0072d624e7b5d12"
+   ],
+   [
+    "run",
+    "git diff --name-only main..HEAD",
+    "09ebbcf753f4a5d7"
+   ],
+   [
+    "publish_branch"
+   ],
+   [
+    "run",
+    "git rev-parse HEAD",
+    "8fbf345c88368916"
+   ],
+   [
+    "run",
+    "git rev-parse HEAD",
+    "8fbf345c88368916"
+   ],
+   [
+    "rebase_onto_base"
+   ],
+   [
+    "cleanup"
+   ]
+  ],
+  "forge": [
+   [
+    "pr_for_head",
+    {
+     "head": "beeverforge/30"
+    }
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "asked whether it has",
+    {
+     "name": "description_limit"
+    }
+   ],
+   [
+    "open_pr",
+    {
+     "base": "main",
+     "body": "<body>",
+     "head": "beeverforge/30",
+     "title": "add feature"
+    }
+   ],
+   [
+    "review_pr",
+    {
+     "body": "<body>",
+     "event": "comment",
+     "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7"
+    }
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "asked whether it has",
+    {
+     "name": "arms_a_named_head"
+    }
+   ],
+   [
+    "asked whether it has",
+    {
+     "name": "pins_its_merge_at_once"
+    }
+   ],
+   [
+    "merge_pr",
+    {
+     "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7"
+    }
+   ],
+   [
+    "pr_merged",
+    {
+     "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7"
+    }
+   ]
+  ],
+  "model": [
+   [
+    "execute",
+    "ef6dfb61dd682821"
+   ],
+   [
+    "review",
+    "a8093cf9083a7ead"
+   ]
+  ]
+ },
+ "the first walk | human | moved | counted": {
+  "box": [
+   [
+    "prepare"
+   ],
+   [
+    "run",
+    "ls test_*.py 2>/dev/null; true",
+    "cdff752a6a89b1b2"
+   ],
+   [
+    "run",
+    "git status --porcelain --untracked-files=all -- .github/workflows",
+    "f0b7d82edfa674c8"
+   ],
+   [
+    "run",
+    "git ls-files -z --others --exclude-standard",
+    "b3d4a066eabb0255"
+   ],
+   [
+    "run",
+    "for f in feature.py test_feature.py; do if [ -f \"$f\" ] && [ -x \"$f\" ] && [ \"$(head -c 8000 < \"$f\" | wc -c)\" != \"$(head -",
+    "1bdbc9720a954327"
+   ],
+   [
+    "run",
+    "git reset -q -- .github/workflows 2>/dev/null; git checkout -- .github/workflows 2>/dev/null; git clean -fdq .github/wor",
+    "21a6ca74f008302f"
+   ],
+   [
+    "diff_paths"
+   ],
+   [
+    "run",
+    "true",
+    "b5bea41b6c623f7c"
+   ],
+   [
+    "run",
+    "true",
+    "b5bea41b6c623f7c"
+   ],
+   [
+    "run",
+    "ls test_*.py 2>/dev/null; true",
+    "cdff752a6a89b1b2"
+   ],
+   [
+    "run",
+    "git diff main..HEAD",
+    "f0072d624e7b5d12"
+   ],
+   [
+    "run",
+    "git diff --name-only main..HEAD",
+    "09ebbcf753f4a5d7"
+   ],
+   [
+    "publish_branch"
+   ],
+   [
+    "run",
+    "git rev-parse HEAD",
+    "8fbf345c88368916"
+   ],
+   [
+    "cleanup"
+   ]
+  ],
+  "forge": [
+   [
+    "pr_for_head",
+    {
+     "head": "beeverforge/30"
+    }
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "asked whether it has",
+    {
+     "name": "description_limit"
+    }
+   ],
+   [
+    "open_pr",
+    {
+     "base": "main",
+     "body": "<body>",
+     "head": "beeverforge/30",
+     "title": "add feature"
+    }
+   ],
+   [
+    "review_pr",
+    {
+     "body": "<body>",
+     "event": "comment",
+     "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7"
+    }
+   ],
+   [
+    "request_reviewers",
+    {
+     "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7",
+     "reviewers": []
+    }
+   ]
+  ],
+  "model": [
+   [
+    "execute",
+    "ef6dfb61dd682821"
+   ],
+   [
+    "review",
+    "af671485cbecd0d4"
+   ]
+  ]
+ },
+ "the first walk | human | moved | not counted": {
+  "box": [
+   [
+    "prepare"
+   ],
+   [
+    "run",
+    "git status --porcelain --untracked-files=all -- .github/workflows",
+    "f0b7d82edfa674c8"
+   ],
+   [
+    "run",
+    "git ls-files -z --others --exclude-standard",
+    "b3d4a066eabb0255"
+   ],
+   [
+    "run",
+    "for f in feature.py test_feature.py; do if [ -f \"$f\" ] && [ -x \"$f\" ] && [ \"$(head -c 8000 < \"$f\" | wc -c)\" != \"$(head -",
+    "1bdbc9720a954327"
+   ],
+   [
+    "run",
+    "git reset -q -- .github/workflows 2>/dev/null; git checkout -- .github/workflows 2>/dev/null; git clean -fdq .github/wor",
+    "21a6ca74f008302f"
+   ],
+   [
+    "diff_paths"
+   ],
+   [
+    "run",
+    "true",
+    "b5bea41b6c623f7c"
+   ],
+   [
+    "run",
+    "true",
+    "b5bea41b6c623f7c"
+   ],
+   [
+    "run",
+    "git diff main..HEAD",
+    "f0072d624e7b5d12"
+   ],
+   [
+    "run",
+    "git diff --name-only main..HEAD",
+    "09ebbcf753f4a5d7"
+   ],
+   [
+    "publish_branch"
+   ],
+   [
+    "run",
+    "git rev-parse HEAD",
+    "8fbf345c88368916"
+   ],
+   [
+    "cleanup"
+   ]
+  ],
+  "forge": [
+   [
+    "pr_for_head",
+    {
+     "head": "beeverforge/30"
+    }
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "asked whether it has",
+    {
+     "name": "description_limit"
+    }
+   ],
+   [
+    "open_pr",
+    {
+     "base": "main",
+     "body": "<body>",
+     "head": "beeverforge/30",
+     "title": "add feature"
+    }
+   ],
+   [
+    "review_pr",
+    {
+     "body": "<body>",
+     "event": "comment",
+     "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7"
+    }
+   ],
+   [
+    "request_reviewers",
+    {
+     "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7",
+     "reviewers": []
+    }
+   ]
+  ],
+  "model": [
+   [
+    "execute",
+    "ef6dfb61dd682821"
+   ],
+   [
+    "review",
+    "af671485cbecd0d4"
+   ]
+  ]
+ },
+ "the first walk | human | still | counted": {
+  "box": [
+   [
+    "prepare"
+   ],
+   [
+    "run",
+    "ls test_*.py 2>/dev/null; true",
+    "cdff752a6a89b1b2"
+   ],
+   [
+    "run",
+    "git status --porcelain --untracked-files=all -- .github/workflows",
+    "f0b7d82edfa674c8"
+   ],
+   [
+    "run",
+    "git ls-files -z --others --exclude-standard",
+    "b3d4a066eabb0255"
+   ],
+   [
+    "run",
+    "for f in feature.py test_feature.py; do if [ -f \"$f\" ] && [ -x \"$f\" ] && [ \"$(head -c 8000 < \"$f\" | wc -c)\" != \"$(head -",
+    "1bdbc9720a954327"
+   ],
+   [
+    "run",
+    "git reset -q -- .github/workflows 2>/dev/null; git checkout -- .github/workflows 2>/dev/null; git clean -fdq .github/wor",
+    "21a6ca74f008302f"
+   ],
+   [
+    "diff_paths"
+   ],
+   [
+    "run",
+    "true",
+    "b5bea41b6c623f7c"
+   ],
+   [
+    "run",
+    "true",
+    "b5bea41b6c623f7c"
+   ],
+   [
+    "run",
+    "ls test_*.py 2>/dev/null; true",
+    "cdff752a6a89b1b2"
+   ],
+   [
+    "run",
+    "git diff main..HEAD",
+    "f0072d624e7b5d12"
+   ],
+   [
+    "run",
+    "git diff --name-only main..HEAD",
+    "09ebbcf753f4a5d7"
+   ],
+   [
+    "publish_branch"
+   ],
+   [
+    "run",
+    "git rev-parse HEAD",
+    "8fbf345c88368916"
+   ],
+   [
+    "cleanup"
+   ]
+  ],
+  "forge": [
+   [
+    "pr_for_head",
+    {
+     "head": "beeverforge/30"
+    }
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "asked whether it has",
+    {
+     "name": "description_limit"
+    }
+   ],
+   [
+    "open_pr",
+    {
+     "base": "main",
+     "body": "<body>",
+     "head": "beeverforge/30",
+     "title": "add feature"
+    }
+   ],
+   [
+    "review_pr",
+    {
+     "body": "<body>",
+     "event": "comment",
+     "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7"
+    }
+   ],
+   [
+    "request_reviewers",
+    {
+     "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7",
+     "reviewers": []
+    }
+   ]
+  ],
+  "model": [
+   [
+    "execute",
+    "ef6dfb61dd682821"
+   ],
+   [
+    "review",
+    "a8093cf9083a7ead"
+   ]
+  ]
+ },
+ "the first walk | human | still | not counted": {
+  "box": [
+   [
+    "prepare"
+   ],
+   [
+    "run",
+    "git status --porcelain --untracked-files=all -- .github/workflows",
+    "f0b7d82edfa674c8"
+   ],
+   [
+    "run",
+    "git ls-files -z --others --exclude-standard",
+    "b3d4a066eabb0255"
+   ],
+   [
+    "run",
+    "for f in feature.py test_feature.py; do if [ -f \"$f\" ] && [ -x \"$f\" ] && [ \"$(head -c 8000 < \"$f\" | wc -c)\" != \"$(head -",
+    "1bdbc9720a954327"
+   ],
+   [
+    "run",
+    "git reset -q -- .github/workflows 2>/dev/null; git checkout -- .github/workflows 2>/dev/null; git clean -fdq .github/wor",
+    "21a6ca74f008302f"
+   ],
+   [
+    "diff_paths"
+   ],
+   [
+    "run",
+    "true",
+    "b5bea41b6c623f7c"
+   ],
+   [
+    "run",
+    "true",
+    "b5bea41b6c623f7c"
+   ],
+   [
+    "run",
+    "git diff main..HEAD",
+    "f0072d624e7b5d12"
+   ],
+   [
+    "run",
+    "git diff --name-only main..HEAD",
+    "09ebbcf753f4a5d7"
+   ],
+   [
+    "publish_branch"
+   ],
+   [
+    "run",
+    "git rev-parse HEAD",
+    "8fbf345c88368916"
+   ],
+   [
+    "cleanup"
+   ]
+  ],
+  "forge": [
+   [
+    "pr_for_head",
+    {
+     "head": "beeverforge/30"
+    }
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "push_remote",
+    {}
+   ],
+   [
+    "asked whether it has",
+    {
+     "name": "description_limit"
+    }
+   ],
+   [
+    "open_pr",
+    {
+     "base": "main",
+     "body": "<body>",
+     "head": "beeverforge/30",
+     "title": "add feature"
+    }
+   ],
+   [
+    "review_pr",
+    {
+     "body": "<body>",
+     "event": "comment",
+     "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7"
+    }
+   ],
+   [
+    "request_reviewers",
+    {
+     "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7",
+     "reviewers": []
+    }
+   ]
+  ],
+  "model": [
+   [
+    "execute",
+    "ef6dfb61dd682821"
+   ],
+   [
+    "review",
+    "a8093cf9083a7ead"
+   ]
+  ]
+ },
+ "the first walk's arming | azure-devops": [
+  [
+   "GET",
+   "git/pullrequests/7",
+   null
+  ],
+  [
+   "GET",
+   "connectionData",
+   null
+  ],
+  [
+   "PATCH",
+   "git/repositories/repo/pullrequests/7",
+   {
+    "autoCompleteSetBy": {
+     "id": "BOT"
+    },
+    "completionOptions": {
+     "bypassPolicy": false,
+     "deleteSourceBranch": false,
+     "mergeStrategy": "squash",
+     "transitionWorkItems": false
+    }
+   }
+  ],
+  [
+   "GET",
+   "git/pullrequests/7",
+   null
+  ]
+ ],
+ "the first walk's arming | github": [
+  [
+   "pr",
+   "merge",
+   "https://github.com/acme/app/pull/7",
+   "--repo",
+   "acme/app",
+   "--squash",
+   "--auto"
+  ],
+  [
+   "pr",
+   "view",
+   "https://github.com/acme/app/pull/7",
+   "--repo",
+   "acme/app",
+   "--json",
+   "mergedAt"
+  ]
+ ],
+ "the named check's merge, at the head it passed on | azure-devops": {
+  "answer": true,
+  "sent": [
+   [
+    "GET",
+    "git/pullrequests/7",
+    null
+   ],
+   [
+    "PATCH",
+    "git/repositories/repo/pullrequests/7",
+    {
+     "completionOptions": {
+      "bypassPolicy": true,
+      "bypassReason": "merged by the delivery platform's merge watch: every required check passed on this commit",
+      "deleteSourceBranch": false,
+      "mergeStrategy": "squash",
+      "transitionWorkItems": false
+     },
+     "lastMergeSourceCommit": {
+      "commitId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     },
+     "status": "completed"
+    }
+   ]
+  ]
+ },
+ "the named check's merge, at the head it passed on | github": {
+  "answer": true,
+  "sent": [
+   [
+    "pr",
+    "merge",
+    "https://github.com/acme/app/pull/7",
+    "--repo",
+    "acme/app",
+    "--squash",
+    "--admin",
+    "--match-head-commit",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   ]
+  ]
+ },
+ "the policy's merge after a re-review a person asked for | azure-devops": {
+  "answer": "",
+  "sent": [
+   [
+    "GET",
+    "git/pullrequests/7",
+    null
+   ],
+   [
+    "GET",
+    "connectionData",
+    null
+   ],
+   [
+    "PATCH",
+    "git/repositories/repo/pullrequests/7",
+    {
+     "autoCompleteSetBy": {
+      "id": "BOT"
+     },
+     "completionOptions": {
+      "bypassPolicy": false,
+      "deleteSourceBranch": false,
+      "mergeStrategy": "squash",
+      "transitionWorkItems": false
+     }
+    }
+   ]
+  ]
+ },
+ "the policy's merge after a re-review a person asked for | github": {
+  "answer": "",
+  "sent": [
+   [
+    "pr",
+    "merge",
+    "https://github.com/acme/app/pull/7",
+    "--repo",
+    "acme/app",
+    "--squash",
+    "--auto"
+   ]
+  ]
+ },
+ "the watch | a person merges": [
+  [
+   "marker",
+   [
+    "{\"id\":\"coordinator-narration\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "notify_coordinator_say",
+   [
+    {
+     "kind": "pickup",
+     "project": "p",
+     "text": "\u25b6 Picking up #12"
+    }
+   ]
+  ],
+  [
+   "fetch_ticket_title",
+   [
+    {
+     "issue": "12",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "preflight_check",
+   [
+    {
+     "issue": "12",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"each-criterion-names-its-test\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-conflict-nothing-settles-starts-the-card-over\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-change-merges-in-its-repositorys-turn\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "run_job",
+   [
+    {
+     "image": "beeverforge-python",
+     "issue": "12",
+     "may_start_over": true,
+     "merges_in_turn": true,
+     "names_tests": true,
+     "project": "p",
+     "review": true,
+     "sandbox": "container"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"record-job-metrics\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-requester-hears-it-is-theirs\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "tell_the_requester",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "verdict": {
+      "decision": "approved_with_findings",
+      "gates": [
+       {
+        "name": "test",
+        "passed": true
+       }
+      ],
+      "score": 86,
+      "summary": "one criterion only read"
+     }
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-ending-is-watched-1\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "the_pr_ending",
+   [
+    {
+     "known": "open",
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "check_pr_status",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"checks-are-read-for-what-they-are\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "read_ci_checks",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-gate-is-heard-on-every-path\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "pr_mergeable_state",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "with_head": true
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"human-merge-gate\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"signed-gates\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "verify_gate_seal",
+   [
+    {
+     "fields": [
+      "merge",
+      "",
+      "ana"
+     ],
+     "kind": "human_merge_gate",
+     "seal": "<a seal>"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-description-says-what-is-true-now\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "refresh_pr_description",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "proof_of": {
+      "branch": "beeverforge/12",
+      "pr_url": "https://x/pr/1",
+      "review": {
+       "decision": "approved_with_findings",
+       "score": 86,
+       "summary": "one criterion only read"
+      },
+      "state": "pr_open",
+      "ticket_id": "12",
+      "validations": [
+       {
+        "command": "true",
+        "name": "test",
+        "passed": true
+       }
+      ]
+     },
+     "review": {
+      "decision": "approved_with_findings",
+      "score": 86,
+      "summary": "one criterion only read"
+     }
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"merge-refusal-says-what-the-forge-said\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "merge_pr_saying_why",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-merge-asked-for-is-not-a-merge\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-watch-is-quick-again-1\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "check_pr_status",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "notify_coordinator_say",
+   [
+    {
+     "kind": "merge",
+     "project": "p",
+     "text": "\u2705 #12 merged to main"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"flag-review-findings\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-map-has-its-own-flight\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-requester-hears-it-went-in\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "tell_the_requester_it_merged",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"merge-is-the-end-when-nothing-follows\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "settle_ticket",
+   [
+    {
+     "issue": "12",
+     "note": "Merged \u2014 the change is in the project's code and the factory's job on this card is done. The factory is not watching any deploy, so it cannot say whether the change is live: ask whoever runs the project's pipeline.\nFor whoever runs the factory: to have it watch a deploy and tell whoever asked, declare `post_merge_deploy:` or `environments:` in `.beeverforge/project.yaml` (ONBOARDING \u00a713).",
+     "project": "p",
+     "state": "done"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"journal-the-outcome\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "record_outcome",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "state": "merged"
+    }
+   ]
+  ]
+ ],
+ "the watch | a person merges and the watch completes it": [
+  [
+   "marker",
+   [
+    "{\"id\":\"coordinator-narration\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "notify_coordinator_say",
+   [
+    {
+     "kind": "pickup",
+     "project": "p",
+     "text": "\u25b6 Picking up #12"
+    }
+   ]
+  ],
+  [
+   "fetch_ticket_title",
+   [
+    {
+     "issue": "12",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "preflight_check",
+   [
+    {
+     "issue": "12",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"each-criterion-names-its-test\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-conflict-nothing-settles-starts-the-card-over\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-change-merges-in-its-repositorys-turn\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "run_job",
+   [
+    {
+     "image": "beeverforge-python",
+     "issue": "12",
+     "may_start_over": true,
+     "merges_in_turn": true,
+     "names_tests": true,
+     "project": "p",
+     "review": true,
+     "sandbox": "container"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"record-job-metrics\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-requester-hears-it-is-theirs\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "tell_the_requester",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "verdict": {
+      "decision": "approved_with_findings",
+      "gates": [
+       {
+        "name": "test",
+        "passed": true
+       }
+      ],
+      "score": 86,
+      "summary": "one criterion only read"
+     }
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-ending-is-watched-1\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "the_pr_ending",
+   [
+    {
+     "known": "open",
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "check_pr_status",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"checks-are-read-for-what-they-are\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "read_ci_checks",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-gate-is-heard-on-every-path\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "pr_mergeable_state",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "with_head": true
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"human-merge-gate\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"signed-gates\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "verify_gate_seal",
+   [
+    {
+     "fields": [
+      "merge",
+      "",
+      "ana"
+     ],
+     "kind": "human_merge_gate",
+     "seal": "<a seal>"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-description-says-what-is-true-now\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "refresh_pr_description",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "proof_of": {
+      "branch": "beeverforge/12",
+      "pr_url": "https://x/pr/1",
+      "review": {
+       "decision": "approved_with_findings",
+       "score": 86,
+       "summary": "one criterion only read"
+      },
+      "state": "pr_open",
+      "ticket_id": "12",
+      "validations": [
+       {
+        "command": "true",
+        "name": "test",
+        "passed": true
+       }
+      ]
+     },
+     "review": {
+      "decision": "approved_with_findings",
+      "score": 86,
+      "summary": "one criterion only read"
+     }
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"merge-refusal-says-what-the-forge-said\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "merge_pr_saying_why",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-merge-asked-for-is-not-a-merge\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-watch-is-quick-again-1\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "check_pr_status",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "read_ci_checks",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "pr_mergeable_state",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "with_head": true
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"merge-self-heal-clean\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-merge-is-of-the-commit-that-was-checked\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "force_merge_pr",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-self-merge-is-read-back\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "check_pr_status",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "notify_coordinator_say",
+   [
+    {
+     "kind": "merge",
+     "project": "p",
+     "text": "\u2705 #12 merged to main"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"flag-review-findings\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-map-has-its-own-flight\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-requester-hears-it-went-in\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "tell_the_requester_it_merged",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"merge-is-the-end-when-nothing-follows\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "settle_ticket",
+   [
+    {
+     "issue": "12",
+     "note": "Merged \u2014 the change is in the project's code and the factory's job on this card is done. The factory is not watching any deploy, so it cannot say whether the change is live: ask whoever runs the project's pipeline.\nFor whoever runs the factory: to have it watch a deploy and tell whoever asked, declare `post_merge_deploy:` or `environments:` in `.beeverforge/project.yaml` (ONBOARDING \u00a713).",
+     "project": "p",
+     "state": "done"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"journal-the-outcome\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "record_outcome",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "state": "merged"
+    }
+   ]
+  ]
+ ],
+ "the watch | armed, and the watch completes it": [
+  [
+   "marker",
+   [
+    "{\"id\":\"coordinator-narration\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "notify_coordinator_say",
+   [
+    {
+     "kind": "pickup",
+     "project": "p",
+     "text": "\u25b6 Picking up #12"
+    }
+   ]
+  ],
+  [
+   "fetch_ticket_title",
+   [
+    {
+     "issue": "12",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "preflight_check",
+   [
+    {
+     "issue": "12",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"each-criterion-names-its-test\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-conflict-nothing-settles-starts-the-card-over\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-change-merges-in-its-repositorys-turn\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "run_job",
+   [
+    {
+     "image": "beeverforge-python",
+     "issue": "12",
+     "may_start_over": true,
+     "merges_in_turn": true,
+     "names_tests": true,
+     "project": "p",
+     "review": true,
+     "sandbox": "container"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"record-job-metrics\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-description-says-what-is-true-now\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "refresh_pr_description",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "proof_of": {
+      "auto_merge": true,
+      "branch": "beeverforge/12",
+      "pr_url": "https://x/pr/1",
+      "review": {
+       "decision": "approved_with_findings",
+       "score": 86,
+       "summary": "one criterion only read"
+      },
+      "state": "pr_open",
+      "ticket_id": "12",
+      "validations": [
+       {
+        "command": "true",
+        "name": "test",
+        "passed": true
+       }
+      ]
+     },
+     "review": {
+      "decision": "approved_with_findings",
+      "score": 86,
+      "summary": "one criterion only read"
+     }
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-ending-is-watched-1\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "the_pr_ending",
+   [
+    {
+     "known": "open",
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "check_pr_status",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"checks-are-read-for-what-they-are\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "read_ci_checks",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-gate-is-heard-on-every-path\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "pr_mergeable_state",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "with_head": true
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"merge-self-heal-clean\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-merge-is-of-the-commit-that-was-checked\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "force_merge_pr",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-self-merge-is-read-back\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "check_pr_status",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "notify_coordinator_say",
+   [
+    {
+     "kind": "merge",
+     "project": "p",
+     "text": "\u2705 #12 merged to main"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"flag-review-findings\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-map-has-its-own-flight\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-requester-hears-it-went-in\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "tell_the_requester_it_merged",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"merge-is-the-end-when-nothing-follows\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "settle_ticket",
+   [
+    {
+     "issue": "12",
+     "note": "Merged \u2014 the change is in the project's code and the factory's job on this card is done. The factory is not watching any deploy, so it cannot say whether the change is live: ask whoever runs the project's pipeline.\nFor whoever runs the factory: to have it watch a deploy and tell whoever asked, declare `post_merge_deploy:` or `environments:` in `.beeverforge/project.yaml` (ONBOARDING \u00a713).",
+     "project": "p",
+     "state": "done"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"journal-the-outcome\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "record_outcome",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "state": "merged"
+    }
+   ]
+  ]
+ ],
+ "the watch | armed, behind its base, then completed": [
+  [
+   "marker",
+   [
+    "{\"id\":\"coordinator-narration\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "notify_coordinator_say",
+   [
+    {
+     "kind": "pickup",
+     "project": "p",
+     "text": "\u25b6 Picking up #12"
+    }
+   ]
+  ],
+  [
+   "fetch_ticket_title",
+   [
+    {
+     "issue": "12",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "preflight_check",
+   [
+    {
+     "issue": "12",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"each-criterion-names-its-test\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-conflict-nothing-settles-starts-the-card-over\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-change-merges-in-its-repositorys-turn\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "run_job",
+   [
+    {
+     "image": "beeverforge-python",
+     "issue": "12",
+     "may_start_over": true,
+     "merges_in_turn": true,
+     "names_tests": true,
+     "project": "p",
+     "review": true,
+     "sandbox": "container"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"record-job-metrics\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-description-says-what-is-true-now\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "refresh_pr_description",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "proof_of": {
+      "auto_merge": true,
+      "branch": "beeverforge/12",
+      "pr_url": "https://x/pr/1",
+      "review": {
+       "decision": "approved_with_findings",
+       "score": 86,
+       "summary": "one criterion only read"
+      },
+      "state": "pr_open",
+      "ticket_id": "12",
+      "validations": [
+       {
+        "command": "true",
+        "name": "test",
+        "passed": true
+       }
+      ]
+     },
+     "review": {
+      "decision": "approved_with_findings",
+      "score": 86,
+      "summary": "one criterion only read"
+     }
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-ending-is-watched-1\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "the_pr_ending",
+   [
+    {
+     "known": "open",
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "check_pr_status",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"checks-are-read-for-what-they-are\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "read_ci_checks",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-gate-is-heard-on-every-path\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "pr_mergeable_state",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "with_head": true
+    }
+   ]
+  ],
+  [
+   "update_pr_branch",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-watch-is-quick-again-1\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "check_pr_status",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "read_ci_checks",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "pr_mergeable_state",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "with_head": true
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"merge-self-heal-clean\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-merge-is-of-the-commit-that-was-checked\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "force_merge_pr",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-self-merge-is-read-back\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "check_pr_status",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "notify_coordinator_say",
+   [
+    {
+     "kind": "merge",
+     "project": "p",
+     "text": "\u2705 #12 merged to main"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"flag-review-findings\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-map-has-its-own-flight\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-requester-hears-it-went-in\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "tell_the_requester_it_merged",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"merge-is-the-end-when-nothing-follows\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "settle_ticket",
+   [
+    {
+     "issue": "12",
+     "note": "Merged \u2014 the change is in the project's code and the factory's job on this card is done. The factory is not watching any deploy, so it cannot say whether the change is live: ask whoever runs the project's pipeline.\nFor whoever runs the factory: to have it watch a deploy and tell whoever asked, declare `post_merge_deploy:` or `environments:` in `.beeverforge/project.yaml` (ONBOARDING \u00a713).",
+     "project": "p",
+     "state": "done"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"journal-the-outcome\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "record_outcome",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "state": "merged"
+    }
+   ]
+  ]
+ ],
+ "the watch | read again for a person, and the policy merges": [
+  [
+   "marker",
+   [
+    "{\"id\":\"coordinator-narration\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "notify_coordinator_say",
+   [
+    {
+     "kind": "pickup",
+     "project": "p",
+     "text": "\u25b6 Picking up #12"
+    }
+   ]
+  ],
+  [
+   "fetch_ticket_title",
+   [
+    {
+     "issue": "12",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "preflight_check",
+   [
+    {
+     "issue": "12",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"each-criterion-names-its-test\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-conflict-nothing-settles-starts-the-card-over\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-change-merges-in-its-repositorys-turn\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "run_job",
+   [
+    {
+     "image": "beeverforge-python",
+     "issue": "12",
+     "may_start_over": true,
+     "merges_in_turn": true,
+     "names_tests": true,
+     "project": "p",
+     "review": true,
+     "sandbox": "container"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"record-job-metrics\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-requester-hears-it-is-theirs\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "tell_the_requester",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "verdict": {
+      "decision": "approved_with_findings",
+      "gates": [
+       {
+        "name": "test",
+        "passed": true
+       }
+      ],
+      "score": 86,
+      "summary": "one criterion only read"
+     }
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-ending-is-watched-1\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "the_pr_ending",
+   [
+    {
+     "known": "open",
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "check_pr_status",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"checks-are-read-for-what-they-are\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "read_ci_checks",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-gate-is-heard-on-every-path\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "pr_mergeable_state",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "with_head": true
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"human-merge-gate\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"signed-gates\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "verify_gate_seal",
+   [
+    {
+     "fields": [
+      "review",
+      "",
+      "ana"
+     ],
+     "kind": "human_merge_gate",
+     "seal": "<a seal>"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-re-review-is-said-and-decides-the-merge-1\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "review_pr",
+   [
+    {
+     "attempt": 1,
+     "decided_from": {
+      "ticket_id": "12",
+      "validations": [
+       {
+        "command": "true",
+        "name": "test",
+        "passed": true
+       }
+      ]
+     },
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "sandbox": "container"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-description-says-what-is-true-now\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "refresh_pr_description",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "proof_of": {
+      "branch": "beeverforge/12",
+      "pr_url": "https://x/pr/1",
+      "review": {
+       "decision": "approved_with_findings",
+       "score": 86,
+       "summary": "one criterion only read"
+      },
+      "state": "pr_open",
+      "ticket_id": "12",
+      "validations": [
+       {
+        "command": "true",
+        "name": "test",
+        "passed": true
+       }
+      ]
+     },
+     "review": {
+      "decision": "approved",
+      "score": 90,
+      "summary": "the new head, read"
+     }
+    }
+   ]
+  ],
+  [
+   "say_the_re_review",
+   [
+    {
+     "issue": "12",
+     "merges": true,
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "review": {
+      "decision": "approved",
+      "score": 90,
+      "summary": "the new head, read"
+     }
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"merge-refusal-says-what-the-forge-said\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "merge_pr_saying_why",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-merge-asked-for-is-not-a-merge\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-watch-is-quick-again-1\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "check_pr_status",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "notify_coordinator_say",
+   [
+    {
+     "kind": "merge",
+     "project": "p",
+     "text": "\u2705 #12 merged to main"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"flag-review-findings\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-map-has-its-own-flight\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-requester-hears-it-went-in\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "tell_the_requester_it_merged",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"merge-is-the-end-when-nothing-follows\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "settle_ticket",
+   [
+    {
+     "issue": "12",
+     "note": "Merged \u2014 the change is in the project's code and the factory's job on this card is done. The factory is not watching any deploy, so it cannot say whether the change is live: ask whoever runs the project's pipeline.\nFor whoever runs the factory: to have it watch a deploy and tell whoever asked, declare `post_merge_deploy:` or `environments:` in `.beeverforge/project.yaml` (ONBOARDING \u00a713).",
+     "project": "p",
+     "state": "done"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"journal-the-outcome\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "record_outcome",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "state": "merged"
+    }
+   ]
+  ]
+ ],
+ "the watch | read again for a person, held, and they merge": [
+  [
+   "marker",
+   [
+    "{\"id\":\"coordinator-narration\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "notify_coordinator_say",
+   [
+    {
+     "kind": "pickup",
+     "project": "p",
+     "text": "\u25b6 Picking up #12"
+    }
+   ]
+  ],
+  [
+   "fetch_ticket_title",
+   [
+    {
+     "issue": "12",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "preflight_check",
+   [
+    {
+     "issue": "12",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"each-criterion-names-its-test\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-conflict-nothing-settles-starts-the-card-over\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-change-merges-in-its-repositorys-turn\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "run_job",
+   [
+    {
+     "image": "beeverforge-python",
+     "issue": "12",
+     "may_start_over": true,
+     "merges_in_turn": true,
+     "names_tests": true,
+     "project": "p",
+     "review": true,
+     "sandbox": "container"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"record-job-metrics\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-requester-hears-it-is-theirs\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "tell_the_requester",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "verdict": {
+      "decision": "approved_with_findings",
+      "gates": [
+       {
+        "name": "test",
+        "passed": true
+       }
+      ],
+      "score": 86,
+      "summary": "one criterion only read"
+     }
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-ending-is-watched-1\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "the_pr_ending",
+   [
+    {
+     "known": "open",
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "check_pr_status",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"checks-are-read-for-what-they-are\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "read_ci_checks",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-gate-is-heard-on-every-path\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "pr_mergeable_state",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "with_head": true
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"human-merge-gate\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"signed-gates\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "verify_gate_seal",
+   [
+    {
+     "fields": [
+      "review",
+      "",
+      "ana"
+     ],
+     "kind": "human_merge_gate",
+     "seal": "<a seal>"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-re-review-is-said-and-decides-the-merge-1\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "review_pr",
+   [
+    {
+     "attempt": 1,
+     "decided_from": {
+      "ticket_id": "12",
+      "validations": [
+       {
+        "command": "true",
+        "name": "test",
+        "passed": true
+       }
+      ]
+     },
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "sandbox": "container"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-description-says-what-is-true-now\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "refresh_pr_description",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "proof_of": {
+      "branch": "beeverforge/12",
+      "pr_url": "https://x/pr/1",
+      "review": {
+       "decision": "approved_with_findings",
+       "score": 86,
+       "summary": "one criterion only read"
+      },
+      "state": "pr_open",
+      "ticket_id": "12",
+      "validations": [
+       {
+        "command": "true",
+        "name": "test",
+        "passed": true
+       }
+      ]
+     },
+     "review": {
+      "decision": "approved",
+      "score": 90,
+      "summary": "the new head, read"
+     }
+    }
+   ]
+  ],
+  [
+   "say_the_re_review",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "review": {
+      "decision": "approved",
+      "score": 90,
+      "summary": "the new head, read"
+     }
+    }
+   ]
+  ],
+  [
+   "check_pr_status",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "read_ci_checks",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "pr_mergeable_state",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "with_head": true
+    }
+   ]
+  ],
+  [
+   "verify_gate_seal",
+   [
+    {
+     "fields": [
+      "merge",
+      "",
+      "ana"
+     ],
+     "kind": "human_merge_gate",
+     "seal": "<a seal>"
+    }
+   ]
+  ],
+  [
+   "refresh_pr_description",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "proof_of": {
+      "branch": "beeverforge/12",
+      "pr_url": "https://x/pr/1",
+      "review": {
+       "decision": "approved_with_findings",
+       "score": 86,
+       "summary": "one criterion only read"
+      },
+      "state": "pr_open",
+      "ticket_id": "12",
+      "validations": [
+       {
+        "command": "true",
+        "name": "test",
+        "passed": true
+       }
+      ]
+     },
+     "review": {
+      "decision": "approved_with_findings",
+      "score": 86,
+      "summary": "one criterion only read"
+     }
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"merge-refusal-says-what-the-forge-said\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "merge_pr_saying_why",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-merge-asked-for-is-not-a-merge\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-watch-is-quick-again-1\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "check_pr_status",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "notify_coordinator_say",
+   [
+    {
+     "kind": "merge",
+     "project": "p",
+     "text": "\u2705 #12 merged to main"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"flag-review-findings\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-map-has-its-own-flight\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-requester-hears-it-went-in\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "tell_the_requester_it_merged",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"merge-is-the-end-when-nothing-follows\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "settle_ticket",
+   [
+    {
+     "issue": "12",
+     "note": "Merged \u2014 the change is in the project's code and the factory's job on this card is done. The factory is not watching any deploy, so it cannot say whether the change is live: ask whoever runs the project's pipeline.\nFor whoever runs the factory: to have it watch a deploy and tell whoever asked, declare `post_merge_deploy:` or `environments:` in `.beeverforge/project.yaml` (ONBOARDING \u00a713).",
+     "project": "p",
+     "state": "done"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"journal-the-outcome\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "record_outcome",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "state": "merged"
+    }
+   ]
+  ]
+ ],
+ "the watch | read again for a person, to nothing, and they merge": [
+  [
+   "marker",
+   [
+    "{\"id\":\"coordinator-narration\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "notify_coordinator_say",
+   [
+    {
+     "kind": "pickup",
+     "project": "p",
+     "text": "\u25b6 Picking up #12"
+    }
+   ]
+  ],
+  [
+   "fetch_ticket_title",
+   [
+    {
+     "issue": "12",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "preflight_check",
+   [
+    {
+     "issue": "12",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"each-criterion-names-its-test\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-conflict-nothing-settles-starts-the-card-over\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-change-merges-in-its-repositorys-turn\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "run_job",
+   [
+    {
+     "image": "beeverforge-python",
+     "issue": "12",
+     "may_start_over": true,
+     "merges_in_turn": true,
+     "names_tests": true,
+     "project": "p",
+     "review": true,
+     "sandbox": "container"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"record-job-metrics\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-requester-hears-it-is-theirs\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "tell_the_requester",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "verdict": {
+      "decision": "approved_with_findings",
+      "gates": [
+       {
+        "name": "test",
+        "passed": true
+       }
+      ],
+      "score": 86,
+      "summary": "one criterion only read"
+     }
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-ending-is-watched-1\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "the_pr_ending",
+   [
+    {
+     "known": "open",
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "check_pr_status",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"checks-are-read-for-what-they-are\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "read_ci_checks",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-gate-is-heard-on-every-path\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "pr_mergeable_state",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "with_head": true
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"human-merge-gate\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"signed-gates\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "verify_gate_seal",
+   [
+    {
+     "fields": [
+      "review",
+      "",
+      "ana"
+     ],
+     "kind": "human_merge_gate",
+     "seal": "<a seal>"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-re-review-is-said-and-decides-the-merge-1\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "review_pr",
+   [
+    {
+     "attempt": 1,
+     "decided_from": {
+      "ticket_id": "12",
+      "validations": [
+       {
+        "command": "true",
+        "name": "test",
+        "passed": true
+       }
+      ]
+     },
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "sandbox": "container"
+    }
+   ]
+  ],
+  [
+   "say_the_re_review",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "reason": "the diff could not be read"
+    }
+   ]
+  ],
+  [
+   "check_pr_status",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "read_ci_checks",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "pr_mergeable_state",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "with_head": true
+    }
+   ]
+  ],
+  [
+   "verify_gate_seal",
+   [
+    {
+     "fields": [
+      "merge",
+      "",
+      "ana"
+     ],
+     "kind": "human_merge_gate",
+     "seal": "<a seal>"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-description-says-what-is-true-now\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "refresh_pr_description",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "proof_of": {
+      "branch": "beeverforge/12",
+      "pr_url": "https://x/pr/1",
+      "review": {
+       "decision": "approved_with_findings",
+       "score": 86,
+       "summary": "one criterion only read"
+      },
+      "state": "pr_open",
+      "ticket_id": "12",
+      "validations": [
+       {
+        "command": "true",
+        "name": "test",
+        "passed": true
+       }
+      ]
+     },
+     "review": {
+      "decision": "approved_with_findings",
+      "score": 86,
+      "summary": "one criterion only read"
+     }
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"merge-refusal-says-what-the-forge-said\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "merge_pr_saying_why",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"a-merge-asked-for-is-not-a-merge\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-watch-is-quick-again-1\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "check_pr_status",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "notify_coordinator_say",
+   [
+    {
+     "kind": "merge",
+     "project": "p",
+     "text": "\u2705 #12 merged to main"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"flag-review-findings\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-map-has-its-own-flight\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-requester-hears-it-went-in\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "tell_the_requester_it_merged",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"merge-is-the-end-when-nothing-follows\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "settle_ticket",
+   [
+    {
+     "issue": "12",
+     "note": "Merged \u2014 the change is in the project's code and the factory's job on this card is done. The factory is not watching any deploy, so it cannot say whether the change is live: ask whoever runs the project's pipeline.\nFor whoever runs the factory: to have it watch a deploy and tell whoever asked, declare `post_merge_deploy:` or `environments:` in `.beeverforge/project.yaml` (ONBOARDING \u00a713).",
+     "project": "p",
+     "state": "done"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"journal-the-outcome\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "record_outcome",
+   [
+    {
+     "issue": "12",
+     "pr_url": "https://x/pr/1",
+     "project": "p",
+     "state": "merged"
+    }
+   ]
+  ]
+ ],
+ "the watch's own merge, the head as it was armed | azure-devops": {
+  "answer": true,
+  "sent": [
+   [
+    "GET",
+    "git/pullrequests/7",
+    null
+   ],
+   [
+    "PATCH",
+    "git/repositories/repo/pullrequests/7",
+    {
+     "completionOptions": {
+      "bypassPolicy": true,
+      "bypassReason": "merged by the delivery platform on an operator's explicit instruction",
+      "deleteSourceBranch": false,
+      "mergeStrategy": "squash",
+      "transitionWorkItems": false
+     },
+     "lastMergeSourceCommit": {
+      "commitId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     },
+     "status": "completed"
+    }
+   ]
+  ]
+ },
+ "the watch's own merge, the head as it was armed | github": {
+  "answer": true,
+  "sent": [
+   [
+    "pr",
+    "merge",
+    "https://github.com/acme/app/pull/7",
+    "--repo",
+    "acme/app",
+    "--squash",
+    "--admin"
+   ]
+  ]
+ },
+ "the watch's own merge, the head moved by a person | azure-devops": {
+  "answer": true,
+  "sent": [
+   [
+    "GET",
+    "git/pullrequests/7",
+    null
+   ],
+   [
+    "PATCH",
+    "git/repositories/repo/pullrequests/7",
+    {
+     "completionOptions": {
+      "bypassPolicy": true,
+      "bypassReason": "merged by the delivery platform on an operator's explicit instruction",
+      "deleteSourceBranch": false,
+      "mergeStrategy": "squash",
+      "transitionWorkItems": false
+     },
+     "lastMergeSourceCommit": {
+      "commitId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+     },
+     "status": "completed"
+    }
+   ]
+  ]
+ },
+ "the watch's own merge, the head moved by a person | github": {
+  "answer": true,
+  "sent": [
+   [
+    "pr",
+    "merge",
+    "https://github.com/acme/app/pull/7",
+    "--repo",
+    "acme/app",
+    "--squash",
+    "--admin"
+   ]
+  ]
+ },
+ "the watch's own merge, the head not on the answer | azure-devops": {
+  "answer": true,
+  "sent": [
+   [
+    "GET",
+    "git/pullrequests/7",
+    null
+   ],
+   [
+    "PATCH",
+    "git/repositories/repo/pullrequests/7",
+    {
+     "completionOptions": {
+      "bypassPolicy": true,
+      "bypassReason": "merged by the delivery platform on an operator's explicit instruction",
+      "deleteSourceBranch": false,
+      "mergeStrategy": "squash",
+      "transitionWorkItems": false
+     },
+     "lastMergeSourceCommit": {
+      "commitId": ""
+     },
+     "status": "completed"
+    }
+   ]
+  ]
+ },
+ "the watch's own merge, the head not on the answer | github": {
+  "answer": true,
+  "sent": [
+   [
+    "pr",
+    "merge",
+    "https://github.com/acme/app/pull/7",
+    "--repo",
+    "acme/app",
+    "--squash",
+    "--admin"
+   ]
+  ]
+ },
+ "whether it can be merged | azure-devops": {
+  "answer": "clean",
+  "sent": [
+   [
+    "GET",
+    "git/pullrequests/7",
+    null
+   ],
+   [
+    "GET",
+    "policy/evaluations",
+    {
+     "api_version": "7.1-preview.1",
+     "params": {
+      "artifactId": "vstfs:///CodeReview/CodeReviewId/p/7",
+      "includeNotApplicable": "true"
+     }
+    }
+   ]
+  ]
+ },
+ "whether it can be merged | github": {
+  "answer": "clean",
+  "sent": [
+   [
+    "pr",
+    "view",
+    "https://github.com/acme/app/pull/7",
+    "--repo",
+    "acme/app",
+    "--json",
+    "mergeStateStatus,headRefOid"
+   ]
+  ]
+ }
+}

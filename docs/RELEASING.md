@@ -301,11 +301,16 @@ What a run does, each step being the one [Making a release](#making-a-release) d
    - No fragment in `changes/`: the run ends green and says so. A candidate being tried: it waits
      for the final.
    - Otherwise the version is the next patch of the last final tag, for `nightly` and for `patch`.
-   - `main`'s CI has to be green on the commit the release starts from.
+   - `main`'s CI has to be green on the commit the release starts from. It runs the whole suite on
+     each Python the classifiers of `pyproject.toml` list, so a failure on any of them stops the
+     night, and the tracking text names the job with its Python (#1204).
    - A run a person started waits for its go here.
 2. **The version pull request**, from `version/x.y.z` to `main`, as the release App: the version
    line, `docs/reference/openapi.json`, the assembled notes, the label `no-release-note`. Its
-   description names #881, what a release's pull request may contain, with a closing word.
+   description names #881, what a release's pull request may contain, with a closing word. It is
+   built from `main` as it is at the go, so its CI runs the whole suite on each Python the
+   classifiers list too: a fix merged after the plan's commit was checked that breaks any of them
+   turns this pull request red and nothing is tagged (#1204).
    **The review checks it against #881 by its contents, without the model** (#1225):
    `scripts/nightly_release.py own` reads its commits, and anything but the version lines,
    `info.version`, one new section of notes carrying each fragment it removes, and those
@@ -393,8 +398,7 @@ candidate, and for a night or a hotfix the workflow could not finish.
   `tests/test_what_a_release_removes_is_registered.py` fails once the version reaches that release:
   remove the old path and its entry first. Each version's "Upgrade notes" list every entry's `said`
   and the release that stops reading it. An entry's `paths` are the only shipped files besides the
-  compatibility layer allowed an `openfactory` name
-  (`tests/test_new_code_says_no_openfactory_name.py`).
+  compatibility layer allowed an `openfactory` name.
 
 ### 2. The version pull request
 

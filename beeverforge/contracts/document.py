@@ -79,7 +79,11 @@ class Derived(BaseModel):
     vision row). `summary` and `decisions` are True once a model has written them. `by` names the
     harness and model that did, and `error` why the model step did not run or failed — a record
     with an error has no summary, which is not the same as a document with nothing to summarise.
-    `attempts` bounds the retries of that step; the extraction itself is never repeated."""
+    `attempts` bounds the retries of that step; the extraction itself is never repeated.
+
+    A DOCUMENT LONGER THAN ONE READING IS READ IN PARTS, over as many passes as it takes: `parts` is
+    what each part read so far is about, in order. Its decisions gather in the record meanwhile, and
+    the index takes them when `decisions` says the last part was read."""
 
     text: bool = False
     summary: bool = False
@@ -87,6 +91,7 @@ class Derived(BaseModel):
     by: str = ""
     error: str = ""
     attempts: int = 0
+    parts: list[str] = Field(default_factory=list)
 
 
 class DocumentRecord(BaseModel):
@@ -103,6 +108,12 @@ class DocumentRecord(BaseModel):
     #: the context repository's commit it was read at, when it was read from a checkout
     commit: str = ""
     ingested_at: str = ""
+    #: the source kind that read it: "" for the file source, "mcp" for a resource server (#274)
+    source_kind: str = ""
+    #: the resource's own address when it is not a file — what a citation names (#274)
+    source_uri: str = ""
+    #: the resource's version as its server names it, or its digest — cited with the resource (#274)
+    source_version: str = ""
 
     #: `text`, `markdown`, `mermaid`, `drawio`, `svg`, `email`, `pdf`, `image` — or "" for a format
     #: no row reads (`adapters/extract/registry.py::TYPES`)

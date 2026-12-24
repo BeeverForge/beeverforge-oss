@@ -223,3 +223,42 @@ answers, typed again in the needs-action conversation, closed them.
   before it stages an agreement: when the person says the requirement is agreed, and right after the
   first yes, which used to stage the second over the questions it had just written. The person reads
   each question still open, and answers them right there (`voice.questions_before_agreeing`).
+
+## Amended (2026-12-20) — acceptance is a record the core keeps, and the file shows it
+
+Acceptance was a line of the requirement's Markdown file (`- **Status:** accepted`), so whether the
+factory defended a requirement depended on every writer of that text never opening a line that
+looked like the document's own. The core now keeps the record, and the corpus reads the
+requirement's status from it:
+
+- **The record.** One row of kind `requirement_accepted` in the deployment's metrics store, keyed by
+  the product: the requirement, the revision of its file that was accepted (the SHA-256 of its
+  text), who accepted it and when. The store is append-only, so the acceptance survives a later
+  drop or supersession; the newest row for a requirement is its status.
+- **Both halves together.** Accepting writes the record and the file's status line in one act. If
+  the file cannot be written, no record is written (or the sentence says the file was written and
+  the record was not). A drop and a supersession record their status the same way, so a promise
+  taken back or replaced is read from the record too.
+- **The file is never trusted on its own.** A file whose status line disagrees with the record is
+  reported (`status-disagrees-with-record`), and the record decides. A file that says `accepted`
+  with no record reads as `proposed` and is reported; editing a status line by hand in Git cannot
+  make a promise, take one back, or replace one.
+- **The upgrade.** The first corpus read of a product whose store has no migration marker carries
+  every existing accepted file — and every superseded file stamped `(was accepted)` — into a
+  record, using the file's `Asked by` and `Date` and the revision of its text. A file that cannot
+  be read or has no readable status keeps no record and stays reported as before. The marker
+  closes the migration, once per product.
+- **A change that goes out for review** (the base refused the direct commit) is kept as a row that
+  waits for the file: it takes effect on the first corpus read that finds the proposed file in the
+  base, unchanged, and is dropped from consideration if a newer record was written meanwhile.
+- **A deployment with no metrics store that can be read back** (the null sink, or the in-memory
+  one) keeps reading the file's status line as
+  it always did: an installation that upgrades behaves as today until a store is configured.
+- **What a front end reads.** The requirement carries `accepted_by`, `accepted_on` and
+  `accepted_revision` from the record; the existing requirement reads do not yet forward them.
+  Prose edits to a requirement in Git stay ordinary history; accepting, dropping or superseding it
+  goes through the product role or its actions.
+
+ADR-0032 §2's rule is unchanged: accepting twice does not rewrite who agreed, and an agreement
+nobody can attribute is not one.
+

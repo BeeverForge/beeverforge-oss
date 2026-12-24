@@ -33,8 +33,9 @@ class AcceptanceCheck(BaseModel):
     proof: str | None = None
     #: WHO CAN SETTLE IT WHEN IT IS NOT MET, as the review read it: `pass`, one more pass on this
     #: change; `decision`, a person first (the card disagrees with itself or with a record, it would
-    #: widen what was asked, or it needs a protected path). None is a review that did not say,
-    #: and the criterion is then a person's (`review/settles.py`).
+    #: widen what was asked, or it needs a protected path). None is a review that did not say.
+    #: WHO SETTLES IT IS THE PLATFORM'S RULE (`review/settles.py`): this word counts only where what
+    #: the review found names nothing a pass could open.
     settled_by: Literal["pass", "decision"] | None = None
 
     @field_validator("settled_by", mode="before")

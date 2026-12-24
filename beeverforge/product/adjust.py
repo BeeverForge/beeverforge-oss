@@ -70,6 +70,9 @@ class Gate:
     #: whose binary predates the numbers (#448); it is sent the answer, and its own branch decides
     passes: int | None = None
     left: int | None = None
+    #: the corrections the factory made on its own, apart from `passes` — None when the job does
+    #: not count them apart
+    factory: int | None = None
     #: THE LOOK IS THE ONLY THING HOLDING THIS MERGE (#448 slice 3): the job's own word
     #: (`auto_but_for_the_look` on its merge wait), so the requester's acceptance of the head they
     #: tried may answer this gate with `merge` (`product/accept.py`). False for a job that does
@@ -100,6 +103,7 @@ def read(gate: dict | None, *, card: str, deaf: str = "") -> Gate:
         return Gate(card=card, why=WORKING, pr_url=str(gate.get("pr_url") or ""))
     passes, left = _count(gate.get("adjust_passes")), _count(gate.get("adjusts_left"))
     said = dict(card=card, pr_url=str(gate.get("pr_url") or ""), passes=passes, left=left,
+                factory=_count(gate.get("factory_passes")),
                 look_only=gate.get("auto_but_for_the_look") is True)
     if deaf:
         return Gate(why=DEAF, **said)
@@ -116,7 +120,8 @@ def read_release(gate: dict | None, *, card: str) -> Gate:
     if not gate:
         return Gate(card=card, why=NOT_WAITING)
     passes, left = _count(gate.get("adjust_passes")), _count(gate.get("adjusts_left"))
-    said = dict(card=card, passes=passes, left=left, merged=True)
+    said = dict(card=card, passes=passes, left=left, merged=True,
+                factory=_count(gate.get("factory_passes")))
     if gate.get("hears") is not True:
         return Gate(why=DEAF, **said)
     if left == 0:
@@ -164,7 +169,11 @@ def _gate(project, card: str, *, last: bool) -> Gate:
         client = await _client()
         gate = await tv.merge_gate(client, name, card)
         if not gate and last:
-            return read_release(await tv.release_gate(client, name, card), card=card)
+            released = await tv.release_gate(client, name, card)
+            # A STOP ON AN OPEN PULL REQUEST that takes words for the builder is a gate too
+            gate = None if released else await tv.park_gate(client, name, card)
+            if not gate:
+                return read_release(released, card=card)
         deaf = tv.gate_cannot_hear(gate) if gate and not gate.get("working") else ""
         return read(gate, card=card, deaf=deaf)
 

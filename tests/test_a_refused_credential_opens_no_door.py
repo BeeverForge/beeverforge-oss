@@ -54,6 +54,8 @@ FALLBACK = "fictitious-fallback-5c0d"
 BOX_NAME = "ACME_SCANNER_TOKEN"
 #: A project's own reference, a bare name: a deployment credential by that name.
 PROJECT_NAME = "ACME_PROJECT_TOKEN"
+#: A deployment credential an OTel header entry names, bare, as a header reference may.
+OTEL_NAME = "ACME_OTEL_HEADER_TOKEN"
 
 
 @pytest.fixture(autouse=True)
@@ -639,6 +641,19 @@ def _worktree_box(b: Bench, name: str) -> None:
     assert name not in env and FALLBACK not in env.values()
 
 
+def _filing_key(b: Bench, name: str) -> None:
+    from types import SimpleNamespace
+
+    from beeverforge.product import filing_keys
+
+    b.monkeypatch.setenv(name, FALLBACK)
+    generated = b.tmp_path / filing_keys.FILENAME
+    b.monkeypatch.setattr(filing_keys, "secret_path", lambda: generated)
+    with pytest.raises(filing_keys.Unavailable, match=name):
+        filing_keys.proof(SimpleNamespace(name="acme"), "ana", "a-key-of-eight")
+    assert not generated.exists(), "a refused secret made a generated key in its place"
+
+
 def _gate_key(b: Bench, name: str) -> None:
     from beeverforge import gate_seal
 
@@ -691,6 +706,51 @@ def _knowledge_names() -> tuple[str, ...]:
     """A product's own reference, as `product.knowledge.token_env` names it: no name of the
     code's — the deployment has no token of its own for the service."""
     return (PROJECT_NAME,)
+
+
+def _trigger_names() -> tuple[str, ...]:
+    from beeverforge.adapters.trigger.http import TOKEN_VARIABLE
+
+    return (TOKEN_VARIABLE,)
+
+
+def _http_trigger(b: Bench, name: str) -> None:
+    """The `http` trigger's credential: refused, every caller is refused and the variable of the
+    same name is never taken in its place."""
+    from beeverforge.adapters.trigger.http import HttpTrigger
+
+    b.monkeypatch.setenv(name, FALLBACK)
+    trigger = HttpTrigger.from_environment()
+    assert trigger.authorised(FALLBACK) is False
+    assert FALLBACK not in repr(trigger)
+
+
+def _otel_headers(b: Bench, name: str) -> None:
+    """An OTel header's credential: refused, no sink is built and the variable of the same name
+    is never sent in its place."""
+    from beeverforge.observability.registry import build_event_sink, build_metrics_sink
+
+    b.monkeypatch.setenv("BEEVERFORGE_OTEL_ENDPOINT", "http://127.0.0.1:4318")
+    b.monkeypatch.setenv("BEEVERFORGE_OTEL_HEADERS", f"authorization={name}")
+    b.monkeypatch.setenv(name, FALLBACK)
+    for build in (lambda: build_event_sink("otel", path=None),
+                  lambda: build_metrics_sink("otel")):
+        with pytest.raises(ValueError, match="refused") as refused:
+            build()
+        assert name in str(refused.value) and FALLBACK not in str(refused.value)
+
+
+def _mcp_source(b: Bench, name: str) -> None:
+    """The MCP source's credential: refused, the client asks nothing and the variable of the same
+    name is never sent in its place."""
+    from beeverforge.product.documents import mcp
+
+    b.monkeypatch.setenv(name, FALLBACK)
+    client = mcp._Client(endpoint="http://127.0.0.1:4318/mcp", scopes=("wiki://finance",),
+                         token_env=name)
+    with pytest.raises(mcp.McpSourceError, match="refused") as refused:
+        client._headers()
+    assert name in str(refused.value) and FALLBACK not in str(refused.value)
 
 
 def _engine(b: Bench, name: str) -> None:
@@ -1183,6 +1243,12 @@ def _gate_names() -> tuple[str, ...]:
     return (VARIABLE,)
 
 
+def _filing_key_names() -> tuple[str, ...]:
+    from beeverforge.product.filing_keys import VARIABLE
+
+    return (VARIABLE,)
+
+
 @dataclass(frozen=True)
 class Consumer:
     #: the module it reads the store in, for the completeness guard
@@ -1216,6 +1282,8 @@ CONSUMERS = {
     "the worktree box": Consumer("beeverforge/adapters/sandbox/worktree.py", _box_names,
                                  _worktree_box),
     "the gate key": Consumer("beeverforge/gate_seal.py", _gate_names, _gate_key),
+    "the filing key's secret": Consumer("beeverforge/product/filing_keys.py",
+                                        _filing_key_names, _filing_key),
     "the preview key": Consumer("beeverforge/preview/__init__.py",
                                 lambda: ("BEEVERFORGE_PREVIEW_SECRET",), _preview_key),
     "the engine's credential": Consumer("beeverforge/runtime/temporal/connection.py",
@@ -1269,6 +1337,12 @@ CONSUMERS = {
                                         lambda: __import__("beeverforge.certify.controls",
                                                            fromlist=["x"])._PANEL_TOKENS,
                                         _certify_panel),
+    "the HTTP trigger's credential": Consumer("beeverforge/adapters/trigger/http.py",
+                                              _trigger_names, _http_trigger),
+    "the OTel export's header credentials": Consumer("beeverforge/observability/otel.py",
+                                                     lambda: (OTEL_NAME,), _otel_headers),
+    "the MCP source's credential": Consumer("beeverforge/product/documents/mcp.py",
+                                            lambda: (PROJECT_NAME,), _mcp_source),
 }
 
 

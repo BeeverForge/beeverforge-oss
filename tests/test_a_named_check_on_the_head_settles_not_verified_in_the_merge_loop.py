@@ -142,6 +142,10 @@ class _Forge:
             return "blocked"
         return "clean" if self.optional in (None, "pass") else "unstable"
 
+    def mergeable_state_at(self, *, pr):
+        state = self.mergeable_state(pr=pr)
+        return f"{state}@{self._states()[0]}" if state in ("clean", "unstable") else state
+
     def force_merge(self, *, pr):
         self._a_push_lands()
         self.unpinned += 1
@@ -290,7 +294,7 @@ def _quiet_notifiers():
 
 def _mocks_with_real_ones(run_job=None):
     return _mocks(run_job) + [acts.check_pr_status, acts.read_ci_checks, acts.pr_mergeable_state,
-                       acts.force_merge_pr]
+                       acts.force_merge_pr, acts.merge_cannot_be_pinned]
 
 
 def _frames(*steps):

@@ -19,11 +19,13 @@ platform's, so the id it is handed is the id it returns.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 
 from beeverforge.adapters.board_db import connect, next_ref, now_iso
 from beeverforge.adapters.tracker.base import (
     NOT_REPORTED,
     STATE_KEYS,
+    CardInWork,
     TicketComment,
     TicketSummary,
     WorkItem,
@@ -31,7 +33,13 @@ from beeverforge.adapters.tracker.base import (
     column_keys,
     list_state,
 )
-from beeverforge.adapters.tracker.parse import parse_ticket_body
+from beeverforge.adapters.tracker.parse import (
+    card_label,
+    depends_on_fields,
+    parse_ticket_body,
+    repository_named,
+    with_repository,
+)
 from beeverforge.contracts import JobState, Ticket
 from beeverforge.contracts.refs import canonical_ref
 from beeverforge.listeners import PANEL
@@ -57,6 +65,20 @@ def _removed_kept_since() -> str:
 #: from `bot_identity().login`, because setting `BEEVERFORGE_BOT_LOGIN` switches on three hosted-row
 #: paths in the same process and this row must not need it.
 BOT_AUTHOR = "beeverforge[bot]"
+
+
+#: The columns where a job has the card, or waits with it for a person: its repository is the one
+#: the job cloned and its branch is there, so a text that names another is refused.
+_A_JOB_HAS_IT = frozenset({"in_progress", "in_review", "needs_review", "needs_action"})
+
+
+def _repository_of(row, project: str) -> str:
+    """The repository of one `cards` row: what was recorded with the card, else — for a card
+    written before the board recorded it — what the card itself says. `""` for none said, which
+    is the project's own."""
+    recorded = row["repo"]
+    return str(recorded).strip() if recorded is not None else repository_named(
+        row["body"] or "", card_label(f"#{row['ref']}", project))
 
 
 def panel_url() -> str:
@@ -97,12 +119,23 @@ class LocalTracker:
     #: gone (`get_ticket` raises `KeyError`), and a close keeps its reason (`closed_reason`).
     observes = frozenset({"closed", "reopened", "removed", "promoted", "reordered"})
 
+    #: The repository of a card is kept beside it (`tracker/base.py::HoldsTheRepository`;
+    #: `registry.holds_the_repository` asks the row's builder).
+    holds_the_repository = True
+
     # NO `body_limit` (#624): SQLite stores a `TEXT` of any length this board will meet, so this
     # row declares none and a split bounds its children by `activities.CARD_BODY_LIMIT`, the most
     # cautious limit a shipped row declares.
 
-    def __init__(self, project: str, *, db_path=None, token=None, token_provider=None) -> None:
+    def __init__(self, project: str, *, db_path=None, token=None, token_provider=None,
+                 home: str = "", is_home: Callable[[str], bool] | None = None,
+                 language: str | None = None) -> None:
         self.project = (project or "").strip()
+        #: The project's own repository, as a person is told it; whether a name is that one, in any
+        #: spelling the project takes; and the language a refusal is said in.
+        self.home = (home or "").strip() or self.project
+        self._is_home = is_home or (lambda repo: repo.casefold() == self.home.casefold())
+        self.language = language
         self._db = db_path
         #: Kept so `build_tracker`'s contract holds; see the class docstring.
         self.token = token
@@ -138,7 +171,29 @@ class LocalTracker:
         if row["requester"]:
             ticket.requester = row["requester"]
             ticket.requester_forge = row["requester"]
+        ticket.belongs_to = _repository_of(row, self.project) or None
         return ticket
+
+    def repository_of(self, ref: str) -> str:
+        """The repository card `ref`'s change belongs to, `""` when the card names none — the
+        project's own — and when this board holds no such card (`HoldsTheRepository`).
+
+        THE REF OF THIS BOARD IS A NUMBER AND STAYS ONE: it is unique per project, every record
+        the platform keeps about the card is written under it, and a repository on this machine
+        has no owner to write beside it. So the repository is asked of the board, here, where a
+        hosted row reads it off the ref."""
+        with connect(self._db) as conn:
+            row = conn.execute("SELECT ref, repo, body FROM cards WHERE project = ? AND ref = ?",
+                               (self.project, _number(ref))).fetchone()
+        return _repository_of(row, self.project) if row is not None else ""
+
+    def repositories(self) -> dict[str, str]:
+        """`{ref: repository}` for every card of this board that names one, in one read."""
+        with connect(self._db) as conn:
+            rows = conn.execute(
+                "SELECT ref, repo, body FROM cards WHERE project = ? "
+                "AND (repo IS NOT NULL OR body LIKE '---%')", (self.project,)).fetchall()
+        return {str(r["ref"]): repo for r in rows if (repo := _repository_of(r, self.project))}
 
     def comments(self, ref: str, *, limit: int = 0) -> list[TicketComment] | None:
         """Oldest-first; `[]` for a card with none; `None` when the read could not happen.
@@ -191,13 +246,20 @@ class LocalTracker:
         try:
             with connect(self._db) as conn:
                 rows = conn.execute(
-                    "SELECT ref, title, body, state, closed_reason, updated_at FROM cards "
+                    "SELECT ref, title, body, state, closed_reason, updated_at, repo FROM cards "
                     "WHERE project = ? ORDER BY updated_at DESC", (self.project,)).fetchall()
                 held = {r["ref"]: [] for r in rows}
                 for lab in conn.execute(
                         "SELECT ref, label FROM labels WHERE project = ? ORDER BY label",
                         (self.project,)):
                     held.setdefault(lab["ref"], []).append(lab["label"])
+                parents: dict[int, int] = {}
+                children: dict[int, list[int]] = {}
+                for link in conn.execute(
+                        "SELECT parent_ref, child_ref FROM links WHERE project = ? "
+                        "ORDER BY child_ref", (self.project,)):
+                    parents.setdefault(link["child_ref"], link["parent_ref"])
+                    children.setdefault(link["parent_ref"], []).append(link["child_ref"])
         except Exception:  # noqa: BLE001 — see `comments`
             log.warning("could not read %s's board", self.project, exc_info=True)
             return None
@@ -212,7 +274,12 @@ class LocalTracker:
         return [TicketSummary(ref=str(r["ref"]), title=r["title"], body=r["body"] or "",
                               state=r["state"], state_reason=r["closed_reason"] or "",
                               labels=[lbl.lower() for lbl in held.get(r["ref"], [])],
-                              updated_at=r["updated_at"] or "")
+                              updated_at=r["updated_at"] or "",
+                              parent=str(parents[r["ref"]]) if r["ref"] in parents else "",
+                              children=[str(c) for c in children.get(r["ref"], [])],
+                              depends_on=depends_on_fields(
+                                  r["body"] or "", str(r["ref"]))["depends_on"],
+                              repo=_repository_of(r, self.project))
                 for r in kept]
 
     def work_items(self, *, updated_since: str = "", cursor: str = "",
@@ -275,9 +342,12 @@ class LocalTracker:
         return WorkItemPage(items=items,
                             cursor=f"{tail['updated_at']}|{tail['ref']}" if tail else "")
 
-    def find_ticket(self, *, title: str) -> str | None:
+    def find_ticket(self, *, title: str, repo: str | None = None) -> str | None:
         """The newest OPEN card with exactly this title, or `None`. Used for split idempotency,
         where a false match would silently reuse somebody else's card.
+
+        `repo`, when given, is the repository the card asked about belongs to (`""` the
+        project's own): the same title in another repository of the product is another card.
 
         OPEN, as the port says and every hosted row answers: this row answered the newest card of
         any state, so the card the factory had closed about its own trouble was found as the open
@@ -287,10 +357,12 @@ class LocalTracker:
         if not wanted:
             return None
         with connect(self._db) as conn:
-            row = conn.execute(
-                "SELECT ref FROM cards WHERE project = ? AND title = ? AND state = 'open' "
-                "ORDER BY ref DESC LIMIT 1", (self.project, wanted)).fetchone()
-        return f"#{row['ref']}" if row else None
+            rows = conn.execute(
+                "SELECT ref, repo, body FROM cards WHERE project = ? AND title = ? "
+                "AND state = 'open' ORDER BY ref DESC", (self.project, wanted)).fetchall()
+        return next((f"#{r['ref']}" for r in rows
+                     if repo is None
+                     or _repository_of(r, self.project).casefold() == repo.casefold()), None)
 
     def ticket_url(self, ref: str) -> str:
         """The panel's own card route — this deployment's board is a page on the panel."""
@@ -351,28 +423,74 @@ class LocalTracker:
     # ---- writes --------------------------------------------------------------------------
 
     def create_ticket(self, *, title: str, body: str, author: str = "",
-                      requester: str = "", column: str = "") -> str:
+                      requester: str = "", column: str = "", repo: str = "") -> str:
         """Open a card and return `#N`. The number is per project and taken under the write lock.
 
         `author`, `requester` and `column` are this row's own arguments and are absent from the
         port on purpose: every caller of `create_ticket` passes exactly title and body, and a
-        keyword with a default is how a row offers more without making the port carry it."""
+        keyword with a default is how a row offers more without making the port carry it.
+
+        `repo` (C-18, #1288) is the repository of the product the card's change belongs to, kept
+        beside the card and answered by `repository_of`; `""` records none, and the card's own
+        front matter is read for one, as on a card written before it was recorded. A text that
+        names none gains it (`_says`)."""
         when = now_iso()
+        repo, body = (repo or "").strip(), body or ""
         key = (column or "").strip() or "backlog"
         with connect(self._db, write=True) as conn:
             ref = next_ref(conn, self.project)
             conn.execute(
                 "INSERT INTO cards(project, ref, title, body, state, column_key, author, "
-                "requester, created_at, updated_at) VALUES (?,?,?,?,'open',?,?,?,?,?)",
-                (self.project, ref, (title or "").strip(), body or "", key,
-                 (author or "").strip(), (requester or "").strip(), when, when))
+                "requester, created_at, updated_at, repo) VALUES (?,?,?,?,'open',?,?,?,?,?,?)",
+                (self.project, ref, (title or "").strip(), _says(body, repo), key,
+                 (author or "").strip(), (requester or "").strip(), when, when, repo or None))
         return f"#{ref}"
+
+    def update_body_over(self, ref: str, body: str, *, instead_of: str) -> bool:
+        """`update_body`, only while the card says `instead_of`: False, and nothing written, when it
+        says something else by now. One transaction, so nobody writes between the two."""
+        return self._write_body(ref, body, instead_of)
 
     def update_body(self, ref: str, body: str) -> None:
         """Rewrite the description. A SEPARATE METHOD from `comment` because the port made it one:
         a caller here is overwriting what somebody else wrote, and that has to be visible at the
-        call site rather than hidden behind an edit."""
-        self._touch(ref, "body", body or "")
+        call site rather than hidden behind an edit.
+
+        THE CARD'S REPOSITORY SURVIVES A REWRITE THAT DOES NOT SPEAK OF IT (#1288): a text written
+        again without `belongs_to:` would otherwise send the card's next run to the project's own
+        repository, so the text gains it (`_says`). A text that names another moves the card there,
+        and is REFUSED WHOLE (`CardInWork`) while a job has the card: the job cloned the one it
+        had, and its branch is in that one."""
+        self._write_body(ref, body)
+
+    def _write_body(self, ref: str, body: str, instead_of: str | None = None) -> bool:
+        with connect(self._db, write=True) as conn:
+            row = conn.execute("SELECT ref, repo, body, column_key FROM cards WHERE project = ? "
+                               "AND ref = ?", (self.project, _number(ref))).fetchone()
+            if row is None:
+                return True
+            if instead_of is not None and (row["body"] or "") != instead_of:
+                return False
+            body = body or ""
+            had = _repository_of(row, self.project)
+            said = repository_named(body, card_label(f"#{row['ref']}", self.project))
+            if said and self._stays(said, had):
+                said = had
+            elif said and row["column_key"] in _A_JOB_HAS_IT:
+                from beeverforge.product.voice import card_stays_in_its_repository
+
+                raise CardInWork(card_stays_in_its_repository(
+                    ref=f"#{row['ref']}", here=had or self.home, there=said,
+                    language=self.language))
+            kept = said or had
+            conn.execute("UPDATE cards SET body = ?, repo = ?, updated_at = ? "
+                         "WHERE project = ? AND ref = ?",
+                         (_says(body, kept), kept or None, now_iso(), self.project, _number(ref)))
+        return True
+
+    def _stays(self, said: str, had: str) -> bool:
+        """Whether a text that names `said` leaves a card of `had` where it is."""
+        return said.casefold() == had.casefold() if had else self._is_home(said)
 
     def comment(self, ref: str, body: str) -> None:
         """Append. The row signs it, so a reader — and the ADR-0048 sweep — can tell the platform's
@@ -608,14 +726,23 @@ class LocalTracker:
     # ---- internals -----------------------------------------------------------------------
 
     def _touch(self, ref: str, field: str, value: str) -> None:
-        """One column and `updated_at`, together. `field` is never a caller's string — the two
-        call sites name it as a literal, and an interpolated column name that came from outside
-        would be this file's own injection."""
-        assert field in {"body", "title"}, field
+        """One column and `updated_at`, together. `field` is never a caller's string — the call
+        site names it as a literal, and an interpolated column name that came from outside would
+        be this file's own injection. The body has its own write: the card's repository goes with
+        it (`update_body`)."""
+        assert field in {"title"}, field
         with connect(self._db, write=True) as conn:
             conn.execute(
                 f"UPDATE cards SET {field} = ?, updated_at = ? WHERE project = ? AND ref = ?",
                 (value, now_iso(), self.project, _number(ref)))
+
+
+def _says(body: str, repo: str) -> str:
+    """`body`, naming `repo` in its front matter when it names none: THE TEXT ALWAYS SAYS WHAT THE
+    BOARD RECORDS BESIDE IT. A person reads the text, and so does a version of the platform from
+    before the board recorded it, which holds a card of another repository by its text alone and
+    would build one that says nothing in the project's own."""
+    return with_repository(body, repo) if repo and not repository_named(body) else body
 
 
 def move_card(conn, project: str, bare: int, key: str, *, closes_at_done: bool) -> bool:

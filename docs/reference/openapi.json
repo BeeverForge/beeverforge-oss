@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "BeeverForge",
-    "version": "0.3.15.dev0"
+    "version": "0.3.16.dev0"
   },
   "paths": {
     "/api/v1/preview/{project}/{unit}": {
@@ -585,6 +585,75 @@
         }
       }
     },
+    "/api/v1/card/{project}/{issue}/requester": {
+      "get": {
+        "summary": "Card Requester Read",
+        "description": "Who asked for one card, from the record the core kept when it opened it — never from the\ncard's text, which anybody who can edit the card can change. A card with no record answers\n`recorded: false` with the three fields null: it was opened by hand, or before the record\nexisted.",
+        "operationId": "card_requester_read_api_v1_card__project___issue__requester_get",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Issue"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequesterRecordRead"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No project of that name is registered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The requester record could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/address": {
       "get": {
         "summary": "Read Address",
@@ -1057,6 +1126,164 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BoardRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cards/{project}/{ref}/comments": {
+      "get": {
+        "summary": "Card Comments",
+        "description": "One page of a card's thread, oldest first — the separate read the card answer's\n`comments_count` points at. `cursor` is the `next_cursor` of the page before; an unknown\ncursor or a limit outside 1..200 is a 400. The card's reference is cleaned as the action layer\ncleans it, so this and an action on the card name one card.",
+        "operationId": "card_comments_api_v1_cards__project___ref__comments_get",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project"
+            }
+          },
+          {
+            "name": "ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ref"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Cursor"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardCommentsRead"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "the reference is not a ticket reference, or a cursor or limit this read did not give",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no project of that name in this deployment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cards/{project}/{ref}": {
+      "get": {
+        "summary": "Card Read",
+        "description": "One card, without its board — the read a drawer, a page that names who asked for a card and\na check before an action on it use. It answers what the board's drawer reads (the card's\n`ref`, `readable`, `state`, `title`, `body`, `opened_by_product` and controls), carries only\nthe count of its comments (`comments_count`, never the thread inline) and works on a project\nthat runs on tickets alone: the tracker is read whether or not the project has a board.",
+        "operationId": "card_read_api_v1_cards__project___ref__get",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project"
+            }
+          },
+          {
+            "name": "ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ref"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardRead"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "the reference is not a ticket reference, or a cursor or limit this read did not give",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no project of that name in this deployment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
                 }
               }
             }
@@ -1813,7 +2040,7 @@
     "/api/v1/promote/{project}/{issue}": {
       "get": {
         "summary": "Promote Info",
-        "description": "Info for the prod-approval dialog: current version + suggested bumps + approvers.\n\nRead-only, and deliberately NOT an action (C-23): it does nothing, it only fetches what a\nform needs to populate itself with. `_forge_and_manifest` and `_env_prod_approvers` are\nimported from the action layer's catalog rather than duplicated here — they are the same\nlookups `approve_prod` and `promote` use to decide who may release, and a second copy is\nexactly the drift moving those two actions was meant to end.",
+        "description": "Info for the prod-approval dialog: current version + suggested bumps + approvers.\n\nRead-only, and deliberately NOT an action (C-23): it does nothing, it only fetches what a\nform needs to populate itself with. `_its_forge_and_manifest` and `_env_prod_approvers` are\nimported from the action layer's catalog rather than duplicated here — they are the same\nlookups `approve_prod` and `promote` use to decide who may release, and a second copy is\nexactly the drift moving those two actions was meant to end.",
         "operationId": "promote_info_api_v1_promote__project___issue__get",
         "parameters": [
           {
@@ -1872,7 +2099,7 @@
     "/api/promote/{project}/{issue}": {
       "get": {
         "summary": "Promote Info",
-        "description": "Info for the prod-approval dialog: current version + suggested bumps + approvers.\n\nRead-only, and deliberately NOT an action (C-23): it does nothing, it only fetches what a\nform needs to populate itself with. `_forge_and_manifest` and `_env_prod_approvers` are\nimported from the action layer's catalog rather than duplicated here — they are the same\nlookups `approve_prod` and `promote` use to decide who may release, and a second copy is\nexactly the drift moving those two actions was meant to end.",
+        "description": "Info for the prod-approval dialog: current version + suggested bumps + approvers.\n\nRead-only, and deliberately NOT an action (C-23): it does nothing, it only fetches what a\nform needs to populate itself with. `_its_forge_and_manifest` and `_env_prod_approvers` are\nimported from the action layer's catalog rather than duplicated here — they are the same\nlookups `approve_prod` and `promote` use to decide who may release, and a second copy is\nexactly the drift moving those two actions was meant to end.",
         "operationId": "promote_info_api_promote__project___issue__get",
         "deprecated": true,
         "parameters": [
@@ -2204,6 +2431,65 @@
         }
       }
     },
+    "/api/v1/events": {
+      "get": {
+        "summary": "Events Stream",
+        "description": "What the four streams push, on one typed, resumable stream.\n\nEach frame is the envelope of `docs/reference/events.schema.json` (`kind`, `id`, `at`,\n`project`, `product`, `data`), sent as an unnamed server-sent event with `id: <n>`; a client\nthat reconnects with `Last-Event-ID: <n>` (or `?cursor=<n>`) gets every event after it, in\norder, none lost and none repeated. Without an id it starts at the next event. `?product=<key>`\nnarrows to one product's events and `?card=<project>/<ref>` to one card's run. The existing\nfour streams keep working.",
+        "operationId": "events_stream_api_v1_events_get",
+        "parameters": [
+          {
+            "name": "product",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Product"
+            }
+          },
+          {
+            "name": "card",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Card"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project}/scan": {
       "post": {
         "summary": "Scan Now",
@@ -2505,7 +2791,7 @@
     "/api/temporal/act/{project}/{issue}": {
       "post": {
         "summary": "Temporal Act",
-        "description": "Single-line strict (ADR-0010): the operator's (or a bot's — same API) decision on a\nPARKED job — 'resume' (re-run / retry a rate-limit now / proceed with a chosen option) or\n'skip' (free the floor). `choice` is the DecisionRequest option key when the park asked a\nquestion.\n\nA MAPPING NOW, not an implementation (C-23). It keeps its URL and its response shape because\n`panel.html` and ADR-0010 both name them, and it forwards to the same `resume`/`skip` rows the\nSlack bot and `beeverforge act` reach. That is the whole point: this route and the Slack verb used to\nbe two independent pieces of code for one decision, and the panel's `choice` — the key of the\noption the job actually offered — existed on this side only.",
+        "description": "Single-line strict (ADR-0010): the operator's (or a bot's — same API) decision on a\nPARKED job — 'resume' (re-run / retry a rate-limit now / proceed with a chosen option) or\n'skip' (set the card aside). `choice` is the DecisionRequest option key when the park asked a\nquestion.\n\nA MAPPING NOW, not an implementation (C-23). It keeps its URL and its response shape because\n`panel.html` and ADR-0010 both name them, and it forwards to the same `resume`/`skip` rows the\nSlack bot and `beeverforge act` reach. That is the whole point: this route and the Slack verb used to\nbe two independent pieces of code for one decision, and the panel's `choice` — the key of the\noption the job actually offered — existed on this side only.",
         "operationId": "temporal_act_api_temporal_act__project___issue__post",
         "parameters": [
           {
@@ -5224,6 +5510,17 @@
             ],
             "title": "Requester Read"
           },
+          "requirement": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requirement"
+          },
           "areas": {
             "anyOf": [
               {
@@ -5259,12 +5556,51 @@
               }
             ],
             "title": "Areas Said"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent"
+          },
+          "children": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Children"
+          },
+          "depends_on": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depends On"
           }
         },
         "additionalProperties": true,
         "type": "object",
         "title": "BoardCard",
-        "description": "One card of a board read.\n\n`requester` is who asked for the card, as the platform names people, and `requester_forge` the\nsame person as the tracker names them. Both are read from the card's text: its front matter,\nelse the labelled line an older card carries. `null` means the text names nobody, never an\nempty string. `requester_read` is `false` when there was no text to read them from, so who asked\ncannot be told, which is not the same as nobody.\n\nTHESE ARE THE CARD'S OWN TEXT: anybody who can write the card can change them. A rule about who\nmay do what holds them no higher than the card's body."
+        "description": "One card of a board read.\n\n`requester` is who asked for the card, as the platform names people, and `requester_forge` the\nsame person as the tracker names them. Both are read from the card's text: its front matter,\nelse the labelled line an older card carries. `null` means the text names nobody, never an\nempty string. `requester_read` is `false` when there was no text to read them from, so who asked\ncannot be told, which is not the same as nobody.\n\n`requirement` is the number of the requirement the card says it carries out, read by\n`_cited_requirement` from the card's own `## Source` section (or, for a defect, its heading).\n`null` when the card cites none, or when its text cannot be parsed (which is logged and never\nfails the read).\n\nTHESE ARE THE CARD'S OWN TEXT: anybody who can write the card can change them. A rule about who\nmay do what holds them no higher than the card's body."
       },
       "BoardRead": {
         "properties": {
@@ -5417,7 +5753,7 @@
         "additionalProperties": true,
         "type": "object",
         "title": "BoardRead",
-        "description": "`/api/board/{project}` — `columns`/`cards` are `None` when the board could not be read.\n\n`column_keys` is the stage of each of `columns`, in the same order: `backlog`, `todo`,\n`in_progress`, `in_review`, `needs_review`, `needs_action`, `done`, or `\"\"` for a column the\nproject maps to no stage. `pickup_column` is the column work is picked up from, which a\nmisconfigured board may not have. `backlog_column` is the column of a card nobody queued, and\n`None` on a board that has none. All three are `None` wherever `columns` is. `why` is the\nsentence of a board that was read and has no columns (#689), where `columns` is `None`."
+        "description": "`/api/board/{project}` — `columns`/`cards` are `None` when the board could not be read.\n\n`column_keys` is the stage of each of `columns`, in the same order: `backlog`, `todo`,\n`in_progress`, `in_review`, `needs_review`, `needs_action`, `done`, or `\"\"` for a column the\nproject maps to no stage. `pickup_column` is the column work is picked up from, which a\nmisconfigured board may not have. `backlog_column` is the column of a card nobody queued, and\n`None` on a board that has none. All three are `None` wherever `columns` is. `why` is the\nsentence of a board that was read and has no columns (#689), where `columns` is `None`, or of\none that was read in part, where they are there."
       },
       "BoardStageWord": {
         "properties": {
@@ -5676,6 +6012,72 @@
         "type": "object",
         "title": "CardComment"
       },
+      "CardCommentsRead": {
+        "properties": {
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          },
+          "readable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readable"
+          },
+          "comments": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CardComment"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comments"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "CardCommentsRead",
+        "description": "`/api/v1/cards/{project}/{ref}/comments` — one page of a card's thread. `comments` is `null`\nwhen the thread could not be read and `[]` when nobody has commented; `total` counts the whole\nthread (also `null` when unreadable); `next_cursor` is the `cursor` of the page after this one,\n`\"\"` at the end."
+      },
       "CardDetail": {
         "properties": {
           "ref": {
@@ -5763,6 +6165,147 @@
         "type": "object",
         "title": "CardDetail",
         "description": "The card a person opened: `readable: false` when it could not be read, and `comments: None`\nwhen its thread could not be, which is not `[]`."
+      },
+      "CardRead": {
+        "properties": {
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          },
+          "readable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readable"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "opened_by_product": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opened By Product"
+          },
+          "started": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started"
+          },
+          "finished": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished"
+          },
+          "removes": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removes"
+          },
+          "open": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open"
+          },
+          "words": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Words"
+          },
+          "comments_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comments Count"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "CardRead",
+        "description": "`/api/v1/cards/{project}/{ref}` — one card's detail, as the board's drawer reads it, and no\npart of the board around it: no columns, no other card. `readable: false` when the tracker did\nnot answer the card; `comments_count` is how many comments it has, `null` when the thread could\nnot be read, and the comments themselves are paged by `CardCommentsRead`."
       },
       "CatalogActionRefusal": {
         "properties": {
@@ -7955,6 +8498,20 @@
               }
             ],
             "title": "Board Number"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
           }
         },
         "type": "object",
@@ -9248,6 +9805,91 @@
         "type": "object",
         "title": "Refusal",
         "description": "What a read answers when it refuses: ONE SENTENCE in `detail` — the shape every refusal of\nthis API has (`docs/reference/the-front-end-api.md`, *Refusals*), declared for the statuses a\nread names (`app._read`'s `refusals`) so its description says them beside the body."
+      },
+      "RequesterRecordRead": {
+        "properties": {
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
+          },
+          "issue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue"
+          },
+          "card": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card"
+          },
+          "recorded": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded"
+          },
+          "requester": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requester"
+          },
+          "conversation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "RequesterRecordRead",
+        "description": "`/api/v1/card/{project}/{issue}/requester` — the record the core kept when it opened a card:\nthe card's reference, the requester's identity as the core knows it, the conversation the\nrequest came from and when. `recorded` is `false` for a card the core did not open (opened by\nhand, or before this record existed), and the three fields are `null` then — which is not the\nsame as nobody having asked."
       },
       "RequirementStatusWord": {
         "properties": {

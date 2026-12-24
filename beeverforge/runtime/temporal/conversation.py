@@ -71,10 +71,11 @@ from datetime import datetime, timedelta
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ActivityError
+from temporalio.exceptions import ActivityError, TimeoutType
+from temporalio.exceptions import TimeoutError as TimedOut
 
 with workflow.unsafe.imports_passed_through():
-    from beeverforge.product import addressing, voice
+    from beeverforge.product import addressing, stop, voice
     from beeverforge.runtime.temporal.activities import (
         conversation_fast,
         conversation_overheard,
@@ -108,9 +109,10 @@ TURNS_PER_RUN = 25
 #: The debounce never holds a speaker's turn longer than this many debounces after their first
 #: message: somebody who types without pausing is still answered.
 BURST_CEILING = 4
-#: The longest a turn may run on the worker, bound or no bound — the breakdown's twelve minutes
-#: (`ProductBreakdownWorkflow`), which is the longest thing a typed message can start in a turn.
-TURN_CEILING = timedelta(minutes=15)
+#: The engine's own limit on a turn, past the one the turn keeps for itself (`stop.TURN_SECONDS`:
+#: it ends there and says what it had written and what to do). This one is for a worker that no
+#: longer ends anything: a turn that reaches it is run again whole.
+TURN_CEILING = timedelta(seconds=stop.TURN_SECONDS) + timedelta(minutes=5)
 #: How soon a worker that died mid-turn is noticed: the turn heartbeats every few seconds
 #: (`activities._turning`), and this long without one hands it to another worker.
 HEARTBEAT = timedelta(seconds=30)
@@ -564,10 +566,11 @@ class ConversationWorkflow:
             # is the one word it hears until the answer, so it says what the role is doing — and
             # the stage stays in the presence, moving, for a transport that can show it
             at = self._working.get(work.id, {}).get("words", "")
-            self._publish(ids, [self._said(voice.handed_off(language=last.language or None,
-                                                            agent_name=last.agent_name,
-                                                            stage=at),
-                                           last, kind="handoff")], final=False)
+            if not last.session:        # …a session's conversation says nothing of its own
+                self._publish(ids, [self._said(voice.handed_off(language=last.language or None,
+                                                                agent_name=last.agent_name,
+                                                                stage=at),
+                                               last, kind="handoff")], final=False)
             self._busy += 1
             self._keep(asyncio.create_task(self._report_later(handle, work, last)))
             self._running = []
@@ -579,7 +582,11 @@ class ConversationWorkflow:
     def _replies_of(self, handle, last: Arrival) -> list[dict]:
         try:
             return list((handle.result() or {}).get("replies") or [])
-        except ActivityError:
+        except ActivityError as lost:
+            if isinstance(lost.cause, TimedOut) and lost.cause.type == TimeoutType.START_TO_CLOSE:
+                workflow.logger.error("BEEVERFORGE_PRODUCT_TURN_TOO_LONG conversation=%s — the "
+                                      "engine ended the turn at its limit", self._conversation)
+                return [self._said(voice.took_too_long(language=last.language or None), last)]
             workflow.logger.error("BEEVERFORGE_PRODUCT_MUTE conversation=%s — the turn could not "
                                   "be run on any worker", self._conversation)
             return [self._said(voice.broke(language=last.language or None), last)]

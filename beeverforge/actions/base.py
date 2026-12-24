@@ -106,6 +106,20 @@ MEMORY_PRESENT = "memory_present"
 ARCHIVE_MISMATCH = "archive_mismatch"
 #: an archive a newer core wrote — CONFLICT, told apart because the remedy is an upgrade
 ARCHIVE_NEWER = "archive_newer"
+#: `card_forecast` (#511): the field the manifest names does not exist on the board, is not a date
+#: field, the card is not on the board, or the tracker cannot write a date field at all.
+FORECAST_FIELD_MISSING = "forecast_field_missing"
+FORECAST_FIELD_NOT_DATE = "forecast_field_not_date"
+FORECAST_CARD_MISSING = "forecast_card_missing"
+FORECAST_UNSUPPORTED = "forecast_unsupported"
+#: a filing key that already filed a different card — CONFLICT, naming the card the key filed
+KEY_REUSED = "key_reused"
+#: a filing key another call is using now — CONFLICT, and the caller retries
+KEY_IN_FLIGHT = "key_in_flight"
+#: the project's filing key store is at its bound — UNAVAILABLE, naming when the oldest expires
+KEY_STORE_FULL = "key_store_full"
+#: a filing key's proof appears on more than one card — CONFLICT, naming every card it matches
+KEY_AMBIGUOUS = "key_ambiguous"
 
 #: What `perform` itself may refuse ANY row with, before or around its runner — in the order it
 #: checks them. `actions.reasons` narrows it per row: `bad_ref` only for a row that takes an
@@ -114,10 +128,20 @@ ARCHIVE_NEWER = "archive_newer"
 AROUND_EVERY_ROW = (BAD_PARAMETERS, BAD_REF, OUT_OF_SCOPE, NOT_THE_INSTALLATIONS, NOT_ROLE,
                     NO_CODE_YET, ENGINE_UNREACHABLE, RAISED, REPORTED_NOTHING)
 
+#: A production release requires four eyes and the person approving it is the card's requester.
+FOUR_EYES = "four_eyes"
+#: A production release requires four eyes and the card has no recorded requester the platform can
+#: compare — it was opened by hand, or before the record existed.
+REQUESTER_UNKNOWN = "requester_unknown"
+
 #: Every reason a refusal may carry. Closed, like `CODES`, so a typo is an error at the refusal
 #: rather than a word no program was told to expect.
 REASONS = (frozenset(CODES - {OK}) | {UNKNOWN_ACTION, *AROUND_EVERY_ROW, MEMORY_PRESENT,
-                                       ARCHIVE_MISMATCH, ARCHIVE_NEWER, NOT_ADMIN})
+                                       ARCHIVE_MISMATCH, ARCHIVE_NEWER, FORECAST_FIELD_MISSING,
+                                       FORECAST_FIELD_NOT_DATE, FORECAST_CARD_MISSING,
+                                       FORECAST_UNSUPPORTED,
+                                       KEY_REUSED, KEY_IN_FLIGHT, KEY_STORE_FULL, KEY_AMBIGUOUS,
+                                       NOT_ADMIN, FOUR_EYES, REQUESTER_UNKNOWN})
 
 
 # ── where an action lives, and where a credential may go ─────────────────────────────────────────
@@ -342,6 +366,8 @@ PARAMS: dict[str, str] = {
     "numbers": "the ticket numbers, comma-separated, e.g. `87,88,91`",
     "limit": "how many rows to return at most; the default is this deployment's",
     "force": "`true` to proceed past a check that would otherwise stop it — say why in `reason`",
+    "dry_run": "`true` to show the change and write nothing — the answer's `data.diff` names each "
+               "path's old and new value, and the registry is not touched",
     # words a human will read afterwards
     "reason": "one sentence a person will read later, saying WHY — it is stored and shown",
     "comment": "a sentence posted on the pull request as this platform's own voice",
@@ -402,6 +428,9 @@ PARAMS: dict[str, str] = {
     "title": "what it is called, in the person's own words — short",
     "head": ("the head the card's preview was built from, as the card showed it — the version the "
              "person tried; empty takes the one the preview shows now"),
+    "override": ("`yes` to merge a pull request whose last gates failed, as it is — a person's to "
+                 "say, never the Tech Lead's; the answer and the job's history record which gates "
+                 "it was over"),
     "criteria": ("what must be true for the card to be done, one statement per line — it replaces "
                  "the card's acceptance criteria; empty leaves them as they are"),
     "depends_on": ("the cards this card waits for, separated by commas (`#12, #15`) — it replaces "

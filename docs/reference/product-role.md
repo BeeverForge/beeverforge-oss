@@ -454,10 +454,30 @@ retired text keeps `(was accepted)` on its status line, and the head says that a
 promise count, never in it: "0 counting as a promise; 1 agreement waiting to be confirmed again on
 its revision". Asking the role "como estamos?" in the conversation gives the same sentence, and the
 status read carries the same two numbers (`accepted`, `carried`). The revision is not a promise
-until somebody accepts it. A requirement superseded before this mark existed carries none, and a
-text already superseded is not stamped again: the head does not say its agreement until that status
-line is marked `(was accepted)` by hand, or until somebody accepts the revision, which then counts
-as a promise.
+until somebody accepts it. The new text of a requirement that is still `proposed` replaces nothing:
+it is written in that requirement's own file, under its own number, with who asked for it and its
+decisions as they were, and the commit says what changed. Of two that both exist, one is marked as
+replaced by the other when a person asks the role for it: "requirement 7 was replaced by 12". The
+role says what that does, the open cards of the old one included, and marks it on an admin's yes; it
+refuses when the newer one was dropped or replaced, when the old one was replaced before, and when a
+third says that it is the replacement. A requirement superseded before the `(was accepted)` mark
+existed carries none, and a text already superseded is not stamped again: the head does not say its
+agreement until that status line is marked `(was accepted)` by hand, or until somebody accepts the
+revision, which then counts as a promise.
+
+**A requirement's acceptance is a record the core keeps.** The deployment's metrics store holds one
+`requirement_accepted` row per status change for the product: the requirement, the revision of its
+file that was accepted (the SHA-256 of its text), who accepted it and when. Accepting writes the
+record and the file's status line together, and the corpus reads the requirement's status from the
+record. When the file's line disagrees with the record the corpus reports
+`status-disagrees-with-record` and trusts the record; a file that says `accepted` with no record
+reads as `proposed`. A change that goes out for review is recorded when its file lands in the base
+unchanged. Editing a requirement's status line by hand in Git therefore changes nothing
+the factory trusts — use the product role or its actions to accept, drop or supersede. The first
+read after the upgrade migrates existing accepted files, and superseded files stamped
+`(was accepted)`, into records once per product; a file that cannot be read or has no readable
+status keeps no record and stays reported. A deployment with no metrics store that can be read back
+(none configured, or the in-memory sink) keeps reading the file's status line as before.
 
 The panel identifies people by token. Two shapes, and the difference is the whole point:
 

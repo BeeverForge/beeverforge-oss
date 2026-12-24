@@ -48,6 +48,7 @@ remainder.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import subprocess
@@ -173,6 +174,8 @@ _NOT_RENDERED: dict[str, str] = {
             "which are shown",
     "options": "the buttons a screen draws (#783). The tech-lead proposes rows from their own "
                "`choose_when`, as with `can_address`",
+    "place": "who holds a place in the lane is said of the lane as a whole (`lanes.told_lines`, in "
+             "`holds.md`): who works, who was answered and goes next, who waits for a person",
 }
 
 
@@ -277,14 +280,13 @@ def _answer(project, question: str, *, cap: int | None, can: tuple[str, ...] = (
     from beeverforge.adapters.sandbox.base import Workspace
     from beeverforge.adapters.sandbox.registry import judging_worktree
 
-    jobs = gather_jobs(project)
+    read = jobs_read(project)
+    jobs = read or []
     if about_card:
         jobs = jobs_about(project, jobs, about_card)
     snapshot = state_snapshot(jobs)
-    if not jobs:
-        # Distinguish "no jobs" from "could not reach Temporal": the snapshot already reads as the
-        # former, so the latter has to be said out loud or the agent asserts an idle factory.
-        snapshot += "\n(Note: live job state may be incomplete if Temporal was unreachable.)"
+    if read is None:      # said out loud, or the snapshot reads as an idle factory
+        snapshot += "\n(The live jobs could not be read: this is NOT an idle factory.)"
     # SILENCE IS NOT EVIDENCE OF SILENCE, and this is where that used to be an apology. The last
     # few comments on each parked ticket were read here — through `gh`, so on one provider only —
     # and reading them is how the tech-lead explained a re-scope, a hand-off, or a fix somebody
@@ -324,7 +326,7 @@ def _answer(project, question: str, *, cap: int | None, can: tuple[str, ...] = (
     # THE WHOLE FACTORY AND THE PRODUCT'S RECORD (#1026): the queue with each card's start
     # verdict, what waits for what, what each stop holds, and what the product recorded. Each is a
     # file in the pack or a named gap in its manifest; none can cost the answer.
-    sees, record, sight_gaps = (_whole_factory(project, jobs)
+    sees, record, sight_gaps = (_whole_factory(project, jobs, every=read)
                                 if cloned and not about_card else ({}, None, []))
     try:
         facts = pack.write_pack(tmp, floor=snapshot, board=_board_block(jobs), thread=thread,
@@ -504,9 +506,12 @@ def write_what_is_outside(project, text: str, *, language: str | None = None
     return _OUTSIDE_LEFT.sub("", rest).strip(), lines
 
 
-def _whole_factory(project, jobs: list[dict]) -> tuple[dict[str, str], Path | None, list[str]]:
+def _whole_factory(project, jobs: list[dict], *, every: list[dict] | None
+                   ) -> tuple[dict[str, str], Path | None, list[str]]:
     """`(files for the pack, the product's record, gaps)` -- what the Tech Lead sees of the factory
-    beyond the stopped card (#1026). NEVER RAISES: every read here degrades to a named gap."""
+    beyond the stopped card (#1026). NEVER RAISES: every read here degrades to a named gap.
+    `jobs` are those the question is about; `every` one, None when unread, is what the lane is
+    counted from."""
     from beeverforge.techlead import sight
 
     gaps: list[str] = []
@@ -519,7 +524,6 @@ def _whole_factory(project, jobs: list[dict]) -> tuple[dict[str, str], Path | No
                                           language=language, judged=judged) if cards else []
         asked = sight._readiness_module() is not None
         verdicts = {n.ref: n.reason for n in not_ready}
-        queued = [str(c.id).lstrip("#") for c in cards or []]
         parked_rows = [{"issue": j.get("issue"), "title": j.get("title", ""),
                         "waiting": waiting_on(j)} for j in jobs if parked(j)]
         unread = getattr(queue, "unread", ())
@@ -527,11 +531,13 @@ def _whole_factory(project, jobs: list[dict]) -> tuple[dict[str, str], Path | No
                                                places=queue.places, unread=unread,
                                                judged=judged),
                 "dependencies.md": sight.render_edges(cards, unread=unread),
-                "holds.md": sight.render_holds(parked_rows, queued,
-                                               why="" if cards is not None else
-                                               "the queue could not be read, so what is held is "
-                                               "not known", lane=sight.lane_of(project, jobs),
-                                               awaiting=sight.awaiting_refinement(project))}
+                "holds.md": sight.render_holds(parked_rows, why="; ".join(filter(None, (
+                    "" if every is not None else
+                    "the jobs could not be read, so what is stopped is not known",
+                    "" if cards is not None else
+                    "the queue could not be read, so what is held is not known"))),
+                    lane=None if every is None else sight.lane_of(project, every),
+                    awaiting=sight.awaiting_refinement(project))}
         if cards is None:
             gaps.append(f"the TO-DO queue could not be read ({why}) -- this is NOT an empty queue")
         # WHAT HAPPENED TO EVERY CARD, FROM ITS RECORD (T5): the Tech Lead answers "was #N
@@ -963,6 +969,16 @@ def waiting_on(job: dict) -> str:
     return out
 
 
+def stop_line(job: dict) -> str:
+    """The stop of a job as data (`contracts/stop.py`), beside what `waiting_on` quotes of its note:
+    the code with who acts first and how the job goes on, the cause, and what was tried. "" for a
+    job that has not stopped, and for one that stopped before stops had a code."""
+    action = job.get("action")
+    entry = action.get("stop") if isinstance(action, dict) else None
+    return f"the stop, as recorded: {json.dumps(entry, ensure_ascii=False, default=str)}" \
+        if entry else ""
+
+
 def verdict_line(job: dict) -> str:
     """What the factory's OWN review and gates concluded about this job — or "".
 
@@ -1059,7 +1075,7 @@ def state_snapshot(jobs: list[dict]) -> str:
             # terminating work that is progressing (#127).
             parts.append(" [WEDGED: running with no gate and no park for hours — nothing but "
                          "`stop` can advance it, and stopping does not resume]")
-        for extra in (waiting_on(j), verdict_line(j)):
+        for extra in (waiting_on(j), stop_line(j), verdict_line(j)):
             if extra:
                 parts.append(f"\n    {extra}")
         lines.append("".join(parts))
@@ -1480,7 +1496,12 @@ def gather_jobs(project) -> list[dict]:
     title from the TRACKER, its BOARD column, and what the factory's own review and gates found.
 
     Reuses `temporal/view.list_jobs`, the same read the panel does. Returns `[]` when Temporal is
-    unreachable; the caller says so rather than presenting an empty floor as a quiet one."""
+    unreachable; a caller that must not present an empty floor as a quiet one asks `jobs_read`."""
+    return jobs_read(project) or []
+
+
+def jobs_read(project) -> list[dict] | None:
+    """`gather_jobs`, with None when the engine could not be asked: `[]` is a floor with no job."""
     from beeverforge.runtime.temporal.standing import from_a_thread
 
     async def _run() -> tuple[list[dict], dict[str, dict]]:
@@ -1509,7 +1530,7 @@ def gather_jobs(project) -> list[dict]:
         jobs, verdicts = from_a_thread(_run)
     except Exception as exc:  # noqa: BLE001 — a Temporal hiccup must not sink the answer
         log.warning("could not read job state for %s: %s", getattr(project, "name", "?"), exc)
-        return []
+        return None
 
     # A JOB AT A MERGE THAT HAPPENED IS A MERGED CARD (`card_state.read_now`): the reading the
     # product owner role and the board are handed

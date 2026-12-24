@@ -50,6 +50,7 @@ from pathlib import Path
 
 from beeverforge.product.index.items import Item
 from beeverforge.util.private_file import create_private
+from beeverforge.util.sqlite_wal import open_wal
 
 log = logging.getLogger("beeverforge.product.index")
 
@@ -169,6 +170,8 @@ class Index:
         try:
             con = self._opened()
         except sqlite3.DatabaseError as exc:
+            if "locked" in str(exc):   # held by another process, not broken: never removed
+                raise
             log.warning("[%s] the index %s could not be opened (%s) — it is rebuilt from its "
                         "sources", self.key, self.path, exc)
             self.drop()
@@ -225,9 +228,11 @@ class Index:
         create_private(self.path, what="product index", remedy=_LINK_REMEDY, tighten=True)
         con = sqlite3.connect(str(self.path), timeout=BUSY_SECONDS)
         con.row_factory = sqlite3.Row
-        con.execute("PRAGMA journal_mode=WAL")
-        con.execute(f"PRAGMA busy_timeout={int(BUSY_SECONDS * 1000)}")
-        con.executescript(_SCHEMA)
+        try:
+            open_wal(con, lambda c: c.executescript(_SCHEMA), seconds=BUSY_SECONDS)
+        except BaseException:
+            con.close()
+            raise
         return con
 
     def drop(self) -> None:

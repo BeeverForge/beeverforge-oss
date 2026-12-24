@@ -171,12 +171,12 @@ def _landings(args: str, workdir: str) -> list[tuple[str, str]]:
     forms. A destination ending in `/`, a `.`, or one shared by several sources is a directory and
     each FILE lands under its own basename — which is how `COPY pyproject.toml docs/pypi.md ./`
     puts the page at `./pypi.md`, where the backend does not look."""
-    from test_the_public_cut_is_written_down import _copy_sources
+    from dockerfiles import copy_sources
 
     words = [w for w in args.split() if not w.startswith("--")]
     rest = " ".join(words).strip()
     dest = str(json.loads(rest)[-1]) if rest.startswith("[") else words[-1]
-    sources = _copy_sources(args)
+    sources = copy_sources(args)
     into = dest.endswith("/") or dest in {".", ".."} or len(sources) > 1
     base = posixpath.join(workdir, dest)
     return [(posixpath.normpath(src), posixpath.normpath(
@@ -188,10 +188,10 @@ def _what_the_build_context_lacks(text: str) -> list[str] | None:
     """For a Dockerfile that copies `pyproject.toml` in to build the package: each file the
     backend reads beside it that does not land beside it — `[]` when all do. `None` for a file
     that builds no package, so the caller can tell "carries everything" from "not one of these"."""
-    from test_the_public_cut_is_written_down import _dockerfile_instructions
+    from dockerfiles import instruction_pairs
 
     workdir, landed = "/", {}
-    for kind, args in _dockerfile_instructions(text):
+    for kind, args in instruction_pairs(text):
         if kind == "WORKDIR":
             workdir = posixpath.normpath(posixpath.join(workdir, args.strip()))
         elif kind in {"COPY", "ADD"} and "--from=" not in args:

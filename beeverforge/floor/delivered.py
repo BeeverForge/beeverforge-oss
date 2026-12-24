@@ -100,8 +100,13 @@ def _delivered_of(closed, *, placed: dict, shown: set[str], board, names, everyt
     can draw it in — newest first, before any page offset. Each is drawn like every other card:
     with the areas it is expected to touch (#1162), said in `language`."""
     from beeverforge.adapters.board.base import stage_column
-    from beeverforge.adapters.tracker.parse import requester_fields
+    from beeverforge.adapters.tracker.parse import (
+        depends_on_fields,
+        requester_fields,
+        requirement_field,
+    )
     from beeverforge.areas import area_fields
+    from beeverforge.contracts.refs import canonical_ref
     from beeverforge.product.triage import Ticket
 
     done: str | None = None
@@ -120,7 +125,13 @@ def _delivered_of(closed, *, placed: dict, shown: set[str], board, names, everyt
         if column:
             out.append({"ref": s.ref, "column": column, "title": s.title,
                         "labels": list(s.labels or []), "updated_at": s.updated_at or "",
-                        **requester_fields(s.body)})
+                        **requester_fields(s.body), **requirement_field(s.body),
+                        "parent": canonical_ref(getattr(s, "parent", "") or "") or None,
+                        "children": [canonical_ref(c) for c in (getattr(s, "children", []) or [])
+                                     if canonical_ref(c)],
+                        "depends_on": ([canonical_ref(d) for d in
+                                        (getattr(s, "depends_on", []) or []) if canonical_ref(d)]
+                                       or list(depends_on_fields(s.body, s.ref)["depends_on"]))})
             out[-1].update(area_fields(s.body, language))
     return out
 

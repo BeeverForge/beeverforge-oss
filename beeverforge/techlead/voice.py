@@ -141,10 +141,10 @@ DETAIL: dict[str, dict[str, str]] = {
 #: the grammar in `contracts/commands.py` and the words a message teaches cannot drift apart —
 #: a guard feeds every rendered sentence's backticked verbs to that parser.
 WAYS_OUT: dict[str, str] = {
-    "en": "Reply `resume` and I will try again once you have adjusted it, or `skip` to free the "
-          "queue.",
-    "pt-BR": "Responda `resume` para eu tentar de novo depois de ajustar, ou `skip` para liberar "
-             "a fila.",
+    "en": "Reply `resume` and I will try again once you have adjusted it, or `skip` to set "
+          "the card aside.",
+    "pt-BR": "Responda `resume` para eu tentar de novo depois de ajustar, ou `skip` para "
+             "deixar o cartão de lado.",
 }
 
 REMEDY: dict[str, dict[str, str]] = {
@@ -165,28 +165,29 @@ REMEDY: dict[str, dict[str, str]] = {
         "pt-BR": "o problema está no ticket, não na execução"},
     "requirement.say": {
         "en": "This is the requirement, not the execution: the ticket needs rewriting by whoever "
-              "asked for it. Running it again would land in the same place — `skip` frees the "
-              "queue meanwhile.",
+              "asked for it. Running it again would land in the same place — `skip` sets the "
+              "card aside meanwhile.",
         "pt-BR": "Isto é do requisito, não da execução: o ticket precisa ser reescrito por quem o "
-                 "pediu. Repetir a execução daria no mesmo — `skip` libera a fila enquanto isso."},
+                 "pediu. Repetir a execução daria no mesmo — `skip` põe o cartão de lado "
+                 "enquanto isso."},
     "policy.say": {
         "en": "The organisation refused that write on purpose (CI/CD is a human responsibility). "
               "Do not ask for permission for the bot — the way through is to take those files out "
               "of scope: edit the ticket to say not to touch `.github/workflows/**` and reply "
-              "`resume`; the CI part goes into a comment for a person to apply. Or `skip` to free "
-              "the queue.",
+              "`resume`; the CI part goes into a comment for a person to apply. Or `skip` to set "
+              "the card aside.",
         "pt-BR": "A organização recusou essa escrita de propósito (CI/CD é responsabilidade "
                  "humana). Não peça permissão para o bot — o caminho é tirar esses arquivos do "
                  "escopo: edite o ticket dizendo para não tocar em `.github/workflows/**` e "
                  "responda `resume`; a parte de CI vai num comentário para uma pessoa aplicar. "
-                 "Ou `skip` para liberar a fila."},
+                 "Ou `skip` para pôr o cartão de lado."},
     "project.say": {
         "en": "The project's own command failed (the command and its exit code are in the note "
               "above — `setup:`/`validate:` in `{manifest}`, or the manifest). Fix it in the "
-              "project's repository and reply `resume`; `skip` frees the queue.",
+              "project's repository and reply `resume`; `skip` sets the card aside.",
         "pt-BR": "O comando do próprio projeto falhou (veja o comando e o código de saída na "
                  "nota acima — `setup:`/`validate:` em `{manifest}`, ou o manifest). Conserte no "
-                 "repositório do projeto e responda `resume`; `skip` libera a fila."},
+                 "repositório do projeto e responda `resume`; `skip` põe o cartão de lado."},
     "policy.reason": {
         "en": "an organisation rule refused the write — and the rule is right",
         "pt-BR": "uma regra da organização recusou a escrita — e a regra está certa"},
@@ -196,6 +197,13 @@ REMEDY: dict[str, dict[str, str]] = {
     "why.code": {
         "en": "the change itself is wrong — repeating it does not change that",
         "pt-BR": "a mudança em si está errada — repetir não muda isso"},
+    "why.conflict": {
+        "en": "what was merged to the base meanwhile conflicts with this change, and the conflict "
+              "could not be finished here — a person finishes it on the pull request's branch, and "
+              "a person merges it",
+        "pt-BR": "o que entrou na base enquanto isso conflita com esta mudança, e o conflito não "
+                 "pôde ser concluído aqui — uma pessoa o conclui na branch do pull request, e uma "
+                 "pessoa faz o merge"},
     "why.environment": {
         "en": "this is infrastructure configuration; no attempt fixes it",
         "pt-BR": "é configuração de infraestrutura; nenhuma tentativa conserta"},
@@ -269,9 +277,21 @@ FINDING: dict[str, dict[str, str]] = {
         "en": "stopped {hours:.0f}h ago, waiting on a decision from you",
         "pt-BR": "parado há {hours:.0f}h esperando uma decisão de vocês"},
 
+    "park.cut-again": {
+        "en": "its run was cut by a restart and run again once, and was cut again, {hours:.0f}h in",
+        "pt-BR": "a execução foi cortada por um reinício, rodou de novo uma vez e foi cortada "
+                 "outra vez, com {hours:.0f}h de job"},
+    "park.cut-again.action": {
+        "en": "the factory does not run it a third time by itself: look at what keeps taking the "
+              "worker down, then reply *resume #{ticket}*, or *skip #{ticket}* to set it aside",
+        "pt-BR": "a fábrica não a roda uma terceira vez sozinha: veja o que derruba o worker e "
+                 "responda *resume #{ticket}*, ou *skip #{ticket}* para pô-la de lado"},
+
     "gate.ci.detail": {
-        "en": "open {hours:.0f}h with auto-merge armed and CI still not finished",
-        "pt-BR": "aberto há {hours:.0f}h com o merge automático armado e o CI sem fechar"},
+        "en": "open {hours:.0f}h, to be merged by the factory once its checks pass, and CI "
+              "still not finished",
+        "pt-BR": "aberto há {hours:.0f}h, para a fábrica fazer o merge quando os testes "
+                 "passarem, e o CI sem fechar"},
     "gate.ci.action": {
         "en": "nobody needs to do anything: it lands by itself when CI passes. If CI is never "
               "going to pass, discarding the pull request on the panel frees the queue",
@@ -284,10 +304,10 @@ FINDING: dict[str, dict[str, str]] = {
         "en": "waiting {hours:.0f}h for a production approval from you",
         "pt-BR": "esperando uma aprovação de produção há {hours:.0f}h"},
     "gate.approval.action": {
-        "en": "the approval is on the panel, by somebody allowed to give it — the job holds the "
-              "queue until then, and that is how it should be",
-        "pt-BR": "a aprovação é no painel, por quem tem permissão para aprovar — o job segura a "
-                 "fila até lá, e é assim que tem que ser"},
+        "en": "the approval is on the panel, by somebody allowed to give it — nothing goes out "
+              "until then, and the other cards go on meanwhile",
+        "pt-BR": "a aprovação é no painel, por quem tem permissão para aprovar — nada sai até lá, "
+                 "e os outros cartões seguem enquanto isso"},
     "gate.merge.detail": {
         "en": "waiting {hours:.0f}h on you — the pull request is ready and the gate is yours",
         "pt-BR": "esperando vocês há {hours:.0f}h — o PR está pronto e o portão é de vocês"},
@@ -327,10 +347,10 @@ FINDING: dict[str, dict[str, str]] = {
         "en": "stopped, and {n} cards wait behind it{cards}",
         "pt-BR": "parado, e {n} cartões esperam atrás dele{cards}"},
     "held.action": {
-        "en": "the queue does not move until it is answered — reply `resume #{ticket}` to run it "
-              "again, or `skip #{ticket}` to free the queue",
-        "pt-BR": "a fila não anda até ele ser respondido — responda `resume #{ticket}` para "
-                 "rodar de novo, ou `skip #{ticket}` para liberar a fila"},
+        "en": "they do not start until it is answered — reply `resume #{ticket}` to run it "
+              "again, or `skip #{ticket}` to set it aside",
+        "pt-BR": "eles não começam até ele ser respondido — responda `resume #{ticket}` para "
+                 "rodar de novo, ou `skip #{ticket}` para deixá-lo de lado"},
     "willstop.detail": {
         "en": "is in the queue{title} and will stop when it starts: {reason}",
         "pt-BR": "está na fila{title} e vai parar quando começar: {reason}"},
@@ -359,8 +379,10 @@ OUTCOME: dict[str, dict[str, str]] = {
         "pt-BR": "tentei retomar e não consegui — precisa de alguém, responda `resume {ticket}` "
                  "ou `skip {ticket}`"},
     "still-holding": {
-        "en": "it goes on holding the queue until somebody answers",
-        "pt-BR": "segue segurando a fila até alguém responder"},
+        "en": "it goes on waiting until somebody answers; only the cards that depend on it wait "
+              "with it",
+        "pt-BR": "segue esperando até alguém responder; só os cartões que dependem dele esperam "
+                 "junto"},
 }
 
 # ── what the LIFECYCLE says, unprompted, as a job moves (#160) ───────────────────────────────────
@@ -443,12 +465,152 @@ NARRATION: dict[str, dict[str, str]] = {
     #: unretryable must not teach `resume` — it would be answered, fail, and teach the reader that
     #: the messages are decoration. The verbs come from `contracts/commands.py`'s grammar.
     "park.both-verbs": {
-        "en": "Reply *resume #{issue}* to try again, or *skip #{issue}* to free the queue.",
+        "en": "Reply *resume #{issue}* to try again, or *skip #{issue}* to set it aside.",
         "pt-BR": "Responda *resume #{issue}* para tentar de novo, ou *skip #{issue}* para "
-                 "liberar a fila."},
+                 "pô-lo de lado."},
     "park.skip-only": {
-        "en": "Reply *skip #{issue}* to free the queue.",
-        "pt-BR": "Responda *skip #{issue}* para liberar a fila."},
+        "en": "Reply *skip #{issue}* to set it aside.",
+        "pt-BR": "Responda *skip #{issue}* para pô-lo de lado."},
+    # ── a stop nobody answered (ADR-0065): the day before its job ends, and when it has ────────
+    "stop.ends": {
+        "en": "⏳ Nobody has answered this yet, and the job on this card ends on {until}. The card "
+              "stays here and its work is kept; an answer before then goes on at once (`resume` "
+              "with what it should do, or `skip` to set it aside).\n\nWhat it stopped on: {why}",
+        "pt-BR": "⏳ Ninguém respondeu a isto ainda, e o trabalho neste cartão termina em {until}. "
+                 "O cartão continua aqui e o que foi feito fica guardado; uma resposta antes disso "
+                 "segue na hora (`resume` com o que ele deve fazer, ou `skip` para pô-lo de lado)."
+                 "\n\nO que o parou: {why}"},
+    "stop.ends.notice": {
+        "en": "⏳ #{issue} still waits for an answer, and its job ends on {until}. The card stays "
+              "with you and its work is kept. It stopped on: {why}",
+        "pt-BR": "⏳ O #{issue} ainda espera uma resposta, e o trabalho dele termina em {until}. O "
+                 "cartão continua com vocês e o que foi feito fica guardado. O que o parou: "
+                 "{why}"},
+    "stop.ended": {
+        "en": "⏹ The job on this card ended because nobody answered what it stopped on. The card "
+              "stays here, with the people who can answer: no clock puts it back in the backlog. "
+              "{kept} Answer when you can: `resume` puts it back to work, and a new job goes on "
+              "from there.\n\nWhat it stopped on: {why}",
+        "pt-BR": "⏹ O trabalho neste cartão terminou porque ninguém respondeu ao que o parou. O "
+                 "cartão continua aqui, com quem pode responder: nenhum relógio o devolve ao "
+                 "backlog. {kept} Responda quando puder: `resume` o põe de volta em andamento, e "
+                 "um trabalho novo continua a partir daí.\n\nO que o parou: {why}"},
+    "stop.ended.time": {
+        "en": "⏹ The job on this card ended: it had lived the longest a job may. The card stays "
+              "here: no clock puts it back in the backlog. {kept} `resume` puts it back to work, "
+              "and a new job goes on from there.\n\nWhere it stood: {why}",
+        "pt-BR": "⏹ O trabalho neste cartão terminou: chegou ao tempo máximo que um trabalho pode "
+                 "durar. O cartão continua aqui: nenhum relógio o devolve ao backlog. {kept} "
+                 "`resume` o põe de volta em andamento, e um trabalho novo continua a partir daí."
+                 "\n\nOnde ele estava: {why}"},
+    "stop.ended.release": {
+        "en": "⏹ The job on this card ended because nobody approved its release. The change is "
+              "merged and stays so; nothing was released. {kept}",
+        "pt-BR": "⏹ O trabalho neste cartão terminou porque ninguém aprovou a liberação. A mudança "
+                 "está integrada e continua assim; nada foi liberado. {kept}"},
+    "stop.ended.notice": {
+        "en": "⏹ The job on #{issue} ended with no answer. The card stays with you, its work is "
+              "kept, and an answer starts it again. It stopped on: {why}",
+        "pt-BR": "⏹ O trabalho no #{issue} terminou sem resposta. O cartão continua com vocês, o "
+                 "que foi feito está guardado, e uma resposta o retoma. O que o parou: {why}"},
+    "stop.skipped.kept": {
+        "en": "What its job had written is kept: {kept}",
+        "pt-BR": "O que o trabalho dele tinha escrito está guardado: {kept}"},
+    "stop.no-reason": {"en": "it did not say", "pt-BR": "não foi dito"},
+    "stop.kept.pull-request": {
+        "en": "Its change is in the pull request {pr}, still open.",
+        "pt-BR": "A mudança dele está no pull request {pr}, ainda aberto."},
+    "stop.kept.branch": {
+        "en": "What it had written is on the branch `{branch}`.",
+        "pt-BR": "O que ele tinha escrito está na branch `{branch}`."},
+    "stop.kept.documents": {
+        "en": "The documents it had written ({paths}) are in {where}, not accepted by anybody yet.",
+        "pt-BR": "Os documentos que ele tinha escrito ({paths}) estão em {where}, ainda sem que "
+                 "ninguém os tenha aceitado."},
+    "stop.kept.documents-here": {
+        "en": "The documents it had written ({paths}) are kept by the factory and handed to the "
+              "next job of this card.",
+        "pt-BR": "Os documentos que ele tinha escrito ({paths}) ficam guardados pela fábrica e vão "
+                 "para o próximo trabalho deste cartão."},
+    "stop.kept.nothing": {
+        "en": "It had written nothing yet.", "pt-BR": "Ele não tinha escrito nada ainda."},
+    "stop.kept.not": {
+        "en": "What it had spent and asked could not be written down: the next job starts from the "
+              "branch alone.",
+        "pt-BR": "O que ele já tinha gasto e perguntado não pôde ser anotado: o próximo trabalho "
+                 "parte só da branch."},
+    # ── one try of the factory's own before a person is asked ──────────────────────────────────
+    "stop.tried-once": {
+        "en": "⏳ This stopped, and the factory tries it once more by itself in {minutes} min, "
+              "before anybody is asked. Nobody needs to do anything on the card.\n\n"
+              "What it stopped on: {why}",
+        "pt-BR": "⏳ Isto parou, e a fábrica tenta mais uma vez sozinha daqui a {minutes} min, "
+                 "antes de chamar alguém. Ninguém precisa fazer nada no cartão.\n\nO que o parou: "
+                 "{why}"},
+    "stop.was-tried": {
+        "en": "The factory already ran it again once by itself, and it stopped again.",
+        "pt-BR": "A fábrica já o executou de novo uma vez sozinha, e ele parou outra vez."},
+    #: A STOP THAT IS THE TECH LEAD'S SESSION'S BEFORE ANY PERSON'S, on the card; then, for the
+    #: person who is told after it, what it found and tried, or that it never answered
+    "lead.has-it": {
+        "en": "⏸ This stopped, and the Tech Lead is looking at it. Nobody needs to do anything on "
+              "the card: a person is asked only if the Tech Lead cannot settle it.\n\n"
+              "What it stopped on: {why}",
+        "pt-BR": "⏸ Isto parou, e o Tech Lead está cuidando. Ninguém precisa fazer nada no "
+                 "cartão: uma pessoa só é chamada se o Tech Lead não conseguir resolver.\n\n"
+                 "O que o parou: {why}"},
+    "lead.tried": {
+        "en": "What the Tech Lead found and tried before you were asked: {tried}",
+        "pt-BR": "O que o Tech Lead encontrou e tentou antes de chamar você: {tried}"},
+    "lead.silent": {
+        "en": "The Tech Lead did not answer within an hour, so this comes to you.",
+        "pt-BR": "O Tech Lead não respondeu em uma hora, por isso isto chega a você."},
+    "lead.has-the-merge": {
+        "en": "This change does not go in by itself: {why}. The Tech Lead looks at it before "
+              "anybody is asked.",
+        "pt-BR": "Esta mudança não entra sozinha: {why}. O Tech Lead olha para ela antes de "
+                 "alguém ser chamado."},
+    "lead.has-the-merge.unnamed": {
+        "en": "This change does not go in by itself. The Tech Lead looks at it before anybody is "
+              "asked.",
+        "pt-BR": "Esta mudança não entra sozinha. O Tech Lead olha para ela antes de alguém ser "
+                 "chamado."},
+    "lead.leaves-the-merge": {
+        "en": "The Tech Lead looked at this merge and leaves it to a person.\n\n"
+              "What it found and tried: {why}",
+        "pt-BR": "O Tech Lead olhou para este merge e deixa-o para uma pessoa.\n\n"
+                 "O que encontrou e tentou: {why}"},
+    "lead.silent-at-the-merge": {
+        "en": "The pull request {why} waits for a person to merge it: the Tech Lead did not answer "
+              "within an hour.",
+        "pt-BR": "O pull request {why} espera o merge de uma pessoa: o Tech Lead não respondeu em "
+                 "uma hora."},
+    "lead.the-merge-is-yours": {
+        "en": "#{issue}: the merge of {pr} waits for a person.",
+        "pt-BR": "#{issue}: o merge de {pr} espera uma pessoa."},
+    "lead.has-the-deploy": {
+        "en": "The change is merged, and the deploy that brings it live did not go green. {why} "
+              "The Tech Lead is looking at it: nobody needs to do anything on the card, which is "
+              "delivered as soon as a deploy with this change goes green.",
+        "pt-BR": "A mudança foi integrada, e o deploy que a coloca no ar não ficou verde. {why} O "
+                 "Tech Lead está cuidando: ninguém precisa fazer nada no cartão, que é entregue "
+                 "assim que um deploy com esta mudança ficar verde."},
+    "lead.leaves-the-deploy": {
+        "en": "The change is merged, and the deploy that brings it live did not go green. {why}\n\n"
+              "What the Tech Lead found and tried: {tried}\n\nThe card is delivered by itself as "
+              "soon as a deploy with this change goes green.",
+        "pt-BR": "A mudança foi integrada, e o deploy que a coloca no ar não ficou verde. {why}"
+                 "\n\nO que o Tech Lead encontrou e tentou: {tried}\n\nO cartão é entregue sozinho "
+                 "assim que um deploy com esta mudança ficar verde."},
+    "lead.nobody-answered": {
+        "en": "nothing: it did not answer.",
+        "pt-BR": "nada: ele não respondeu."},
+    #: A job that was answered and has no place in the lane to go on in (ADR-0065)
+    "turn.waits": {
+        "en": "answered: it goes on by itself at the next place free in the project's lane, before "
+              "any new card",
+        "pt-BR": "respondido: continua sozinho na próxima vaga livre da fila do projeto, antes de "
+                 "qualquer cartão novo"},
     #: A park that carries a DecisionRequest: the question is the agent's own words and arrives
     #: already written, so only the frame is translated.
     "park.decision": {
@@ -456,6 +618,35 @@ NARRATION: dict[str, dict[str, str]] = {
               "Reply `decision: <option>` ({keys}) — or use the panel.",
         "pt-BR": "⏸ #{issue}: {question}\n{note}\n"
                  "Responda `decisão: <opção>` ({keys}) — ou use o painel."},
+    # ── a conflict with the base that nothing settled (`techlead/conflict_question.py`, #1303) ────
+    "conflict.asked": {
+        "en": "{card} and {theirs} changed the same lines of {files}, and the factory could not "
+              "put the two together by itself: should it try again, or skip this card?",
+        "pt-BR": "{card} e {theirs} mexeram nas mesmas linhas de {files}, e a fábrica não "
+                 "conseguiu juntar os dois sozinha: ela tenta de novo, ou pula este card?"},
+    "conflict.asked.red": {
+        "en": "{card} no longer passes its checks with what was merged since it was built, and "
+              "the factory could not repair it by itself: should it try again, or skip this card?",
+        "pt-BR": "{card} não passa mais nas verificações com o que entrou depois que ficou pronto, "
+                 "e a fábrica não conseguiu consertar sozinha: ela tenta de novo, ou pula este "
+                 "card?"},
+    "conflict.theirs": {"en": "what was merged since", "pt-BR": "o que entrou depois"},
+    "conflict.files": {"en": "files that could not be listed",
+                       "pt-BR": "arquivos que não puderam ser listados"},
+    "conflict.more": {"en": " and {count} more", "pt-BR": " e mais {count}"},
+    "conflict.retry": {"en": "Try again", "pt-BR": "Tentar de novo"},
+    "conflict.retry.then": {
+        "en": "the factory puts the two together again, on the base as it is now",
+        "pt-BR": "a fábrica junta os dois de novo, sobre a base como está agora"},
+    "conflict.skip": {"en": "Skip this card", "pt-BR": "Pular este card"},
+    "conflict.skip.then": {
+        "en": "the next card runs, and this pull request stays open",
+        "pt-BR": "o próximo card roda, e este pull request fica aberto"},
+    "conflict.answers": {
+        "en": "Reply `decision: {retry}` for it to try again, or `decision: {skip}` for the next "
+              "card to run, or use the panel. Neither asks you for git.",
+        "pt-BR": "Responda `decisão: {retry}` para ela tentar de novo, ou `decisão: {skip}` para o "
+                 "próximo card rodar, ou use o painel. Nenhuma das duas pede git a você."},
     # ── who acts now, said on the card (`say_who_acts`) ──────────────────────────────────────────
     "service.trying": {
         "en": "⏳ This stopped on {detail}. The factory tries again by itself, in {minutes} min "
@@ -472,6 +663,47 @@ NARRATION: dict[str, dict[str, str]] = {
         "pt-BR": "⏳ Isto parou por {detail}. A fábrica executa de novo sozinha daqui a {minutes} "
                  "min, e só algumas vezes, porque cada execução recomeça o trabalho. Ninguém "
                  "precisa fazer nada."},
+    # ── a required build whose result expired when the base moved (the gate's note, the card, the
+    #    operators' notice): nothing on the forge runs it again by itself ──
+    "build.expired": {
+        "en": "the base moved and the required build expired; if none is running at the next "
+              "look, the factory asks for it again",
+        "pt-BR": "a base mudou e a verificação obrigatória expirou; se nenhuma estiver rodando na "
+                 "próxima leitura, a fábrica pede-a de novo"},
+    "build.expired.asked": {
+        "en": "the build expired because the base moved; asked for again at {at} UTC",
+        "pt-BR": "a verificação expirou porque a base mudou; pedida de novo às {at} UTC"},
+    "build.expired.refused": {
+        "en": "the build expired because the base moved, and the repository refused at {at} UTC to "
+              "run it again: {why}",
+        "pt-BR": "a verificação expirou porque a base mudou, e o repositório recusou às {at} UTC "
+                 "executá-la de novo: {why}"},
+    "build.expired.yours": {
+        "en": "the build expired because the base moved, and the factory stopped asking for it: "
+              "run it again on the pull request's page; a merge already ordered goes in once it "
+              "passes",
+        "pt-BR": "a verificação expirou porque a base mudou, e a fábrica deixou de a pedir: "
+                 "execute-a de novo na página do pull request; um merge já pedido entra quando ela "
+                 "passar"},
+    "build.expired.card": {
+        "en": "The merge of this card waits on a build that nobody is running. The base moved, "
+              "the result of the required build expired, and asking for it again did not settle "
+              "it. Run that build again on the pull request's page: a merge already ordered "
+              "stands, and goes in once it passes. Or ask for a change here.",
+        "pt-BR": "O merge deste cartão espera por uma verificação que ninguém está executando. A "
+                 "base mudou, o resultado da verificação obrigatória expirou, e pedi-la de novo "
+                 "não resolveu. Execute essa verificação de novo na página do pull request: um "
+                 "merge já pedido mantém-se, e entra quando ela passar. Ou peça uma "
+                 "alteração aqui."},
+    "build.expired.notice": {
+        "en": "#{issue}: the merge of {pr} waits on a build that nobody is running: the base "
+              "moved, its required build expired, and asking for it again did not settle it. Run "
+              "it again on the pull request's page; a merge already ordered goes in once it "
+              "passes.",
+        "pt-BR": "#{issue}: o merge de {pr} espera por uma verificação que ninguém está "
+                 "executando: a base mudou, a verificação obrigatória expirou, e pedi-la de "
+                 "novo não resolveu. Execute-a de novo na página do pull request; um merge já "
+                 "pedido entra quando ela passar."},
     "review.unsettled": {
         "en": "The Tech Lead sent this back once for what the review found not met, and the pass "
               "changed nothing. The merge is for a person to decide.",
@@ -521,6 +753,13 @@ NARRATION: dict[str, dict[str, str]] = {
               "Nothing shipped. Re-run the promotion when somebody can approve it.",
         "pt-BR": "⏰ #{issue}: a janela de aprovação de produção ({days}d) passou sem resposta. "
                  "Nada foi publicado. Rode a promoção de novo quando alguém puder aprovar."},
+    "prod.still-waits": {
+        "en": "⏰ #{issue} has waited {days} days for its production approval. Nothing shipped, "
+              "and it goes on waiting: approve it on the panel when somebody can. The other cards "
+              "are not held by it.",
+        "pt-BR": "⏰ O #{issue} espera há {days} dias a aprovação para produção. Nada foi "
+                 "publicado, e ele continua esperando: aprove no painel quando alguém puder. Os "
+                 "outros cartões não ficam presos por ele."},
     "prod.another-change": {
         "en": "↩️ #{issue} was tried before production and is not right yet — nothing was "
               "released, and it goes back as a new change from the base (pass {n} of {of})",
@@ -672,42 +911,698 @@ NARRATION: dict[str, dict[str, str]] = {
                  "e nada é pedido a você por isso."},
     "job.plan.operators-told": {
         "en": "{ticket}: the proof of criterion {criteria} did not happen after one repair pass "
-              "(a `test` with no test added, a gate that did not run, or no proof fixed before "
-              "the start) — the pull request waits for a person.",
+              "(a `test` with no test added, a gate that did not run, no proof fixed before the "
+              "start, or a document the review did not read whole) — the pull request waits for "
+              "a person.",
         "pt-BR": "{ticket}: a prova do critério {criteria} não aconteceu depois de uma passada de "
-                 "reparo (um `test` sem teste acrescentado, uma verificação que não rodou, ou "
-                 "nenhuma prova fixada antes do início) — o pull request espera uma pessoa."},
+                 "reparo (um `test` sem teste acrescentado, uma verificação que não rodou, "
+                 "nenhuma prova fixada antes do início, ou um documento que a revisão não leu "
+                 "inteiro) — o pull request espera uma pessoa."},
+    "job.plan.documents-told": {
+        "en": "Not read whole for criterion {criteria}: {documents}. Reading the change again "
+              "opens them no better. If one is too long, raise what a review is shown of the "
+              "documents (`BEEVERFORGE_REVIEW_DOCUMENTS_MAX`) and ask for another review; "
+              "otherwise a person reads it and merges.",
+        "pt-BR": "Não foi lido inteiro, para o critério {criteria}: {documents}. Ler a mudança de "
+                 "novo não os abre melhor. Se um for longo demais, aumente o que uma revisão "
+                 "recebe dos documentos (`BEEVERFORGE_REVIEW_DOCUMENTS_MAX`) e peça outra "
+                 "revisão; senão, uma pessoa lê e faz o merge."},
     "proofs.ends": {
         "en": "Before this card starts: {ends}",
         "pt-BR": "Antes de este cartão começar: {ends}"},
     "lane.held": {
-        "en": "{card} holds the project's lane: {pr} has waited {hours} h for a person's merge, "
-              "and {count} card(s) wait behind it ({first}). Merge it, or ask for what to change.",
-        "pt-BR": "{card} segura a fila do projeto: {pr} espera há {hours} h pelo merge de uma "
-                 "pessoa, e {count} cartão(ões) esperam por ele ({first}). Faça o merge, ou peça o "
-                 "que mudar."},
+        "en": "{count} queued card(s) wait for {card} ({first}), and {pr} has waited {hours} h for "
+              "a person's merge. Merge it, or ask for what to change. Other cards go on.",
+        "pt-BR": "{count} cartão(ões) da fila esperam por {card} ({first}), e {pr} espera há "
+                 "{hours} h pelo merge de uma pessoa. Faça o merge, ou peça o que mudar. Os outros "
+                 "cartões seguem."},
+    "job.conflict.asked": {
+        "en": "bring the latest base in: it changes the same lines as this change, and both must "
+              "stay",
+        "pt-BR": "trazer a base mais recente: ela muda as mesmas linhas desta mudança, e as duas "
+                 "têm de ficar"},
     "lane.held.last": {"en": " This is the last time it is said here.",
                        "pt-BR": " É a última vez que isto é dito aqui."},
+    "job.pr-ready.lead": {
+        "en": "The pull request is open: {pr}{review}\n\nIt does not go in by itself, and the Tech "
+              "Lead looks at it first. Nobody needs to do anything.",
+        "pt-BR": "O pull request está aberto: {pr}{review}\n\nEle não entra sozinho, e o Tech Lead "
+                 "olha para ele primeiro. Ninguém precisa fazer nada."},
+    "job.pr-ready.pass": {
+        "en": "The pull request is open: {pr}{review}\n\nThe review found part of what the card "
+              "asks not met, and the factory is correcting it. Nobody needs to do anything yet; "
+              "whoever asked for the card hears if it ends with them.",
+        "pt-BR": "O pull request está aberto: {pr}{review}\n\nA revisão achou que parte do que o "
+                 "cartão pede não foi atendida, e a fábrica está corrigindo. Ninguém precisa fazer "
+                 "nada por enquanto; quem pediu o cartão é avisado se terminar com essa pessoa."},
     "job.pr-ready": {"en": "PR ready for review: {pr}{review}\n\nA person completes it. An "
                            "approval alone leaves it open; once it is merged, here or on the "
                            "forge, this card goes on by itself.",
                      "pt-BR": "PR pronto para revisão: {pr}{review}\n\nUma pessoa o conclui. Uma "
                               "aprovação sozinha o deixa aberto; quando o merge for feito, aqui "
                               "ou no repositório, este cartão segue sozinho."},
+    # ── the main line is red, and this card is not what broke it ──
+    "main.red.card": {
+        "en": "The work of this card is done, and nobody has to do anything on it. It waits "
+              "because the product's main line, where everybody's work goes in, is red since "
+              "{since}. What fails there, without this change too: {tests}.\n\nOnce the main line "
+              "is green again, this card takes it in, runs its checks again and goes on by "
+              "itself. Until then nothing is paid on it. The work is in {pr}.",
+        "pt-BR": "O trabalho deste cartão está feito e ninguém precisa fazer nada nele. Ele espera "
+                 "porque a linha principal do produto, onde entra o trabalho de todos, está com "
+                 "erro desde {since}. O que falha lá, também sem esta mudança: {tests}.\n\n"
+                 "Quando a linha principal voltar a passar, este cartão a incorpora, executa as "
+                 "verificações de novo e segue sozinho. Até lá nada é gasto nele. O trabalho está "
+                 "em {pr}."},
+    "main.red.beside": {
+        "en": "Beside it, `{base}` is red itself, and that is not this card's and was left as it "
+              "is: {tests}.",
+        "pt-BR": "Ao lado disso, a própria `{base}` está com erro, o que não é deste cartão e "
+                 "ficou como está: {tests}."},
+    "main.red.waits": {
+        "en": "nobody has to do anything: the product's main line is red since {since} ({tests}), "
+              "and this card goes on by itself once it is green",
+        "pt-BR": "ninguém precisa fazer nada: a linha principal do produto está com erro desde "
+                 "{since} ({tests}), e este cartão segue sozinho quando ela voltar a passar"},
+    "main.red.looks": {
+        "en": "the product's main line moved: this card takes it in and runs its checks on it",
+        "pt-BR": "a linha principal do produto mudou: este cartão a incorpora e executa as "
+                 "verificações nela"},
+    "main.red.broke": {
+        "en": "#{issue} waits for its project's main line to be green again, and running it on "
+              "today's broke {n} times in a row: {why}. It is tried again every quarter of an "
+              "hour. The card has nothing to do with it: the box or the forge has.",
+        "pt-BR": "#{issue} espera que a linha principal do projeto volte a passar, e executá-lo na "
+                 "de hoje quebrou {n} vezes seguidas: {why}. Tenta-se de novo a cada quinze "
+                 "minutos. O problema não é do cartão: é da caixa ou do repositório."},
+    "main.red.long": {
+        "en": "the product's main line is red in the factory's own checks since {since} ({tests}), "
+              "and the checks of this pull request pass, so its merge is yours",
+        "pt-BR": "a linha principal do produto está com erro nas verificações da própria fábrica "
+                 "desde {since} ({tests}), e as verificações deste pull request passam, por isso o "
+                 "merge é seu"},
+    "main.red.day": {
+        "en": "#{issue} has waited for more than a day for its project's main line, red since "
+              "{since} ({tests}). {cause} It goes on waiting by itself; what can be done is to "
+              "mend the main line with a change of its own, or to read {pr} and merge it.",
+        "pt-BR": "#{issue} espera há mais de um dia pela linha principal do projeto, com erro "
+                 "desde {since} ({tests}). {cause} Ele continua esperando sozinho; o que se pode "
+                 "fazer é consertar a linha principal com uma mudança própria, ou ler {pr} e "
+                 "fazer o merge."},
+    "main.red.day.cause.failure": {
+        "en": "The forge's checks of this pull request are red too.",
+        "pt-BR": "As verificações deste pull request no repositório também estão com erro."},
+    "main.red.day.cause.pending": {
+        "en": "The forge's checks of this pull request have not finished: a build that expired "
+              "when the line moved is not run again by itself.",
+        "pt-BR": "As verificações deste pull request no repositório não terminaram: uma execução "
+                 "que expirou quando a linha mudou não é refeita sozinha."},
+    "main.red.day.cause.unread": {
+        "en": "The forge's checks of this pull request pass or could not be read.",
+        "pt-BR": "As verificações deste pull request no repositório passam ou não puderam ser "
+                 "lidas."},
+    "merge.refused.told": {
+        "en": "#{issue}: the repository refused the merge of {pr} three times in a row. Its "
+              "words: {why}",
+        "pt-BR": "#{issue}: o repositório recusou três vezes seguidas o merge de {pr}. As "
+                 "palavras dele: {why}"},
+    "main.red.long.nothing": {
+        "en": "the product's main line is red in the factory's own checks since {since} ({tests}), "
+              "and no check ran on this pull request, so nothing says that it passes: its merge "
+              "is yours",
+        "pt-BR": "a linha principal do produto está com erro nas verificações da própria fábrica "
+                 "desde {since} ({tests}), e nenhuma verificação rodou neste pull request, então "
+                 "nada diz que ele passa: o merge é seu"},
+    "main.red.notice": {
+        "en": "The main line of {project} is red since {since}, whichever card runs its checks. "
+              "What fails: {tests}. It is mended by a change of its own. The cards it holds say "
+              "so, nothing is paid on them, and they go on by themselves once it is green.",
+        "pt-BR": "A linha principal de {project} está com erro desde {since}, seja qual for o "
+                 "cartão que execute as verificações. O que falha: {tests}. Conserta-se com uma "
+                 "mudança própria. Os cartões que ela segura dizem isso, nada é gasto neles, e "
+                 "seguem sozinhos quando ela voltar a passar."},
+    "main.green.notice": {
+        "en": "The main line of {project} is green again. The cards it held go on by themselves.",
+        "pt-BR": "A linha principal de {project} voltou a passar. Os cartões que ela segurava "
+                 "seguem sozinhos."},
+    "main.green.card": {
+        "en": "The product's main line is green again. This card took it in and its checks pass; "
+              "they run once more on {pr}, and the factory merges it when they do.",
+        "pt-BR": "A linha principal do produto voltou a passar. Este cartão a incorporou e as "
+                 "verificações passam; elas são executadas mais uma vez em {pr}, e a fábrica faz o "
+                 "merge quando passarem."},
+    "main.green.card.yours": {
+        "en": "The product's main line is green again. This card took it in and its checks pass. "
+              "What is left is a person's: the merge of {pr}.",
+        "pt-BR": "A linha principal do produto voltou a passar. Este cartão a incorporou e as "
+                 "verificações passam. O que falta é de uma pessoa: o merge de {pr}."},
+    "main.green.card.reading": {
+        "en": "The product's main line is green again. This card took it in and its checks pass. "
+              "What is on {pr} is read once more, whatever was read before the wait, and its tests "
+              "are counted again against the line as it is now.",
+        "pt-BR": "A linha principal do produto voltou a passar. Este cartão a incorporou e as "
+                 "verificações passam. O que está em {pr} é lido mais uma vez, seja o que for que "
+                 "tenha sido lido antes da espera, e seus testes são contados de novo contra a "
+                 "linha como está agora."},
+    "setup.broken.notice": {
+        "en": "The setup of {project} fails on its own main line, whichever card meets it: "
+              "`{command}`. No card is to blame; nothing merges by it. It is mended by a change of "
+              "its own.",
+        "pt-BR": "O setup de {project} falha na própria linha principal, seja qual for o cartão "
+                 "que o encontre: `{command}`. A culpa não é de nenhum cartão; nada é feito merge "
+                 "por causa disso. Conserta-se com uma mudança própria."},
+    "main.arming.stands": {
+        "en": "A merge is armed on {pr} and could not be withdrawn while the card waits for the "
+              "main line ({why}): it may land before the new review reads it. Withdraw it on the "
+              "forge.",
+        "pt-BR": "Há um merge armado em {pr} que não pôde ser retirado enquanto o cartão espera a "
+                 "linha principal ({why}): ele pode entrar antes de a nova revisão lê-lo. Retire-o "
+                 "no repositório."},
+    "main.order.dropped": {
+        "en": "A Merge that was given while this card waited for the main line does not stand: the "
+              "pull request is read once more after the wait, and the merge is asked of a person "
+              "again if the factory does not make it.",
+        "pt-BR": "Um Merge dado enquanto este cartão esperava a linha principal não vale mais: o "
+                 "pull request é lido mais uma vez depois da espera, e o merge é pedido de novo a "
+                 "uma pessoa se a fábrica não o fizer."},
+    "main.green.card.alone": {
+        "en": "The product's main line is green again, and with it in, something of this card's "
+              "own fails: {tests}. The factory is on it.",
+        "pt-BR": "A linha principal do produto voltou a passar e, com ela incorporada, falha algo "
+                 "que é deste cartão: {tests}. A fábrica está tratando disso."},
+    "main.green.asked": {
+        "en": "bring the main line in, which is green again, and mend what this change fails on "
+              "it: {tests}",
+        "pt-BR": "trazer a linha principal, que voltou a passar, e consertar o que esta mudança "
+                 "falha nela: {tests}"},
+    "main.moved.card.conflict": {
+        "en": "What went into the product's main line meanwhile changes the same lines as this "
+              "card. The factory settles the two first; nobody has to do anything.",
+        "pt-BR": "O que entrou na linha principal do produto entretanto mexe nas mesmas linhas "
+                 "que este cartão. A fábrica acerta as duas coisas primeiro; ninguém precisa "
+                 "fazer nada."},
+    # ── a pass at the merge wrote after the review: nothing is armed until the head is read ──
+    "job.pass-unread": {
+        "en": "{base} moved while this card was built, and a builder pass changed the pull "
+              "request {pr} after its review (it resolved a conflict, or repaired a check the "
+              "new base turned red). The factory does not merge this card by itself: what the "
+              "pass wrote was not reviewed. Read the pull request and merge it, or ask for a "
+              "change.",
+        "pt-BR": "{base} mudou enquanto este cartão era construído, e um passe do construtor "
+                 "alterou o pull request {pr} depois da revisão (resolveu um conflito, ou "
+                 "consertou uma verificação que a nova base deixou vermelha). A fábrica não faz "
+                 "o merge deste cartão sozinha: o que o passe escreveu não foi revisto. Leia o "
+                 "pull request e faça o merge, ou peça uma alteração."},
+    "job.pass-unread.lead": {
+        "en": "{base} moved while this card was built, and a builder pass changed the pull "
+              "request {pr} after its review. The reviewer reads what it wrote. If that does "
+              "not settle the merge, the Tech Lead looks at it before anybody is asked.",
+        "pt-BR": "{base} mudou enquanto este cartão era construído, e um passe do construtor "
+                 "alterou o pull request {pr} depois da revisão. O revisor lê o que ele escreveu. "
+                 "Se isso não resolver o merge, o Tech Lead olha para ele antes de alguém ser "
+                 "chamado."},
+    # …and where a new review decides what the pass left, so nobody is asked anything yet
+    "job.pass-read-next": {
+        "en": "{base} moved while this card was built, and a builder pass changed the pull "
+              "request {pr} after its review (it resolved a conflict, or repaired a check the "
+              "new base turned red). Nothing is asked of you: a new automatic review reads what "
+              "the pass wrote. If it approves it, that version goes in once its checks pass; if "
+              "not, this card says why and the merge is yours.",
+        "pt-BR": "{base} mudou enquanto este cartão era construído, e um passe do construtor "
+                 "alterou o pull request {pr} depois da revisão (resolveu um conflito, ou "
+                 "consertou uma verificação que a nova base deixou vermelha). Nada é pedido a "
+                 "você: uma nova revisão automática lê o que o passe escreveu. Se o aprovar, essa "
+                 "versão entra quando as verificações passarem; se não, este cartão diz por quê e "
+                 "o merge é seu."},
+    "job.pass-unread.tests-gone": {
+        "en": "Tests the pass had to keep are no longer collected ({count}): {names}.",
+        "pt-BR": "Testes que o passe tinha de manter já não são coletados ({count}): {names}."},
+    "job.pass-unread.tests-uncounted": {
+        "en": "The project's tests could not be counted after the pass, so nothing says whether "
+              "it lost one.",
+        "pt-BR": "Não foi possível contar os testes do projeto depois do passe, então nada diz se "
+                 "ele perdeu algum."},
+    # ── after a pass that pushed, or may have, the merge is a person's: said once a card ──
+    "job.after-a-pass": {
+        "en": "The factory does not merge the pull request {pr} by itself: {why}. What is on it "
+              "now may not be what was reviewed. Read the pull request and merge it once its "
+              "checks have passed, or ask for a change.",
+        "pt-BR": "A fábrica não faz o merge do pull request {pr} sozinha: {why}. O que está nele "
+                 "agora pode não ser o que foi revisto. Leia o pull request e faça o merge depois "
+                 "de as verificações passarem, ou peça uma alteração."},
+    # why, by what pushed or may have (`contracts.run.WHY_A_PERSON_MERGES`)
+    "job.after-a-pass.because.repair": {
+        "en": "the repair of a red check pushed to it after its review, or may have",
+        "pt-BR": "o conserto de uma verificação vermelha enviou código para ele depois da "
+                 "revisão, ou pode ter enviado"},
+    "job.after-a-pass.because.asked": {
+        "en": "a change asked for at its merge was pushed to it after its review, or may have been",
+        "pt-BR": "uma alteração pedida no merge foi enviada para ele depois da revisão, ou pode "
+                 "ter sido"},
+    "job.after-a-pass.because.at-the-merge": {
+        "en": "a builder pass changed it after its review, while it was brought up to date with "
+              "the base",
+        "pt-BR": "um passe do construtor alterou-o depois da revisão, ao atualizá-lo com a base"},
+    "job.after-a-pass.because.already-open": {
+        "en": "this job found it already open, so what was pushed to it since its review is not "
+              "known (a merge already set on the forge still goes in once its checks pass)",
+        "pt-BR": "este trabalho já o encontrou aberto, então não se sabe o que foi enviado para "
+                 "ele desde a revisão (um merge já armado no repositório ainda entra quando as "
+                 "verificações passarem)"},
+    "job.after-a-pass.because.pushed-since": {
+        "en": "something was pushed to it after {detail}, the commit that was to be merged",
+        "pt-BR": "algo foi enviado para ele depois de {detail}, o commit que devia entrar"},
+    "job.after-a-pass.because.waited": {
+        "en": "it waited for the product's main line, and once that line was green its own checks "
+              "failed with no pass left to mend them",
+        "pt-BR": "ele esperou a linha principal do produto e, quando ela voltou a passar, as "
+                 "verificações dele falharam sem sobrar nenhum passe para consertá-las"},
+    "job.after-a-pass.because.after-the-wait": {
+        "en": "the main line it waited for is green again, and the merge of what was read then is "
+              "not one the factory makes by itself",
+        "pt-BR": "a linha principal que ele esperava voltou a passar, e o merge do que foi lido "
+                 "então não é um que a fábrica faça sozinha"},
+    "job.after-a-pass.because.by-hand": {
+        "en": "the Tech Lead mended it by hand after its review, or may have",
+        "pt-BR": "o Tech Lead consertou-o à mão depois da revisão, ou pode ter consertado"},
+    "job.after-a-pass.because.forge-refused": {
+        "en": "the repository did not merge it each time the factory asked, and its last answer "
+              "was: {detail}",
+        "pt-BR": "o repositório não fez o merge nenhuma das vezes que a fábrica pediu, e a última "
+                 "resposta foi: {detail}"},
+    "job.after-a-pass.because.nothing-verifies": {
+        "en": "its base requires no build any more, and this project only lets the factory merge "
+              "what a required build has passed on",
+        "pt-BR": "a base dele já não exige nenhuma verificação, e este projeto só deixa a fábrica "
+                 "fazer o merge do que passou numa verificação obrigatória"},
+    "job.after-a-pass.because.checks-unread": {
+        "en": "its checks could not be read on the repository, so nothing says that they passed",
+        "pt-BR": "não foi possível ler as verificações dele no repositório, então nada diz que "
+                 "passaram"},
+    "job.after-a-pass.because.settled": {
+        "en": "the pass that was to settle what its review found not met pushed to it after that "
+              "review, or may have",
+        "pt-BR": "o passe que devia resolver o que a revisão encontrou não atendido enviou código "
+                 "para ele depois dessa revisão, ou pode ter enviado"},
+    "job.after-a-pass.because.read-again": {
+        "en": "the factory corrected it after its review, and the new review leaves the merge to a "
+              "person",
+        "pt-BR": "a fábrica corrigiu-o depois da revisão, e a nova revisão deixa o merge para uma "
+                 "pessoa"},
+    "job.not-merged": {
+        "en": "The factory did not merge the pull request {pr}: {why}. It does not try again by "
+              "itself. Merge it once that is settled, or ask for a change; nothing else is "
+              "waiting.",
+        "pt-BR": "A fábrica não fez o merge do pull request {pr}: {why}. Não volta a tentar "
+                 "sozinha. Faça o merge quando isso estiver resolvido, ou peça uma alteração; "
+                 "nada mais está à espera."},
+    # ── the gate of a project that takes the commit that was read (read-commit) ──
+    "merge.waits": {
+        "en": "waiting for the checks: the factory merges {commit} once they pass",
+        "pt-BR": "à espera das verificações: a fábrica faz o merge de {commit} quando passarem"},
+    "merge.waits.approved": {
+        "en": "{who} approved the merge of {commit}; the factory lands it once the checks pass",
+        "pt-BR": "{who} aprovou o merge de {commit}; a fábrica o completa quando as verificações "
+                 "passarem"},
+    "merge.taken": {
+        "en": "the repository took the request to merge {commit}; it is not in yet",
+        "pt-BR": "o repositório aceitou o pedido de merge de {commit}; ainda não entrou"},
+    "merge.by-the-lead": {
+        "en": "{pr} was merged by the Tech Lead at {commit}, through this job: the commit an "
+              "independent review read, which the project's merge policy leaves to nobody",
+        "pt-BR": "{pr} foi mesclado pelo Tech Lead em {commit}, por este trabalho: o commit que "
+                 "uma revisão independente leu, e que a política de merge do projeto não deixa "
+                 "para ninguém"},
+    "merge.asks-again": {
+        "en": "{commit} is not merged yet, and the factory asks again at its next look: {why}",
+        "pt-BR": "o merge de {commit} ainda não foi feito, e a fábrica volta a pedir na próxima "
+                 "verificação: {why}"},
+    "merge.not-landed": {
+        "en": "the repository took the request and the pull request stayed open",
+        "pt-BR": "o repositório aceitou o pedido e o pull request continuou aberto"},
+    "merge.no-commit": {
+        "en": "the repository did not say which commit the pull request is at",
+        "pt-BR": "o repositório não disse em que commit está o pull request"},
+    "merge.not-read": {
+        "en": "no independent review has read {commit}, the commit it is at",
+        "pt-BR": "nenhuma revisão independente leu {commit}, o commit em que ele está"},
+    "merge.moved": {
+        "en": "it moved past {commit} while it was being merged",
+        "pt-BR": "ele avançou para lá de {commit} enquanto o merge era feito"},
+    "job.tech-lead-did-not-merge": {
+        "en": "The Tech Lead asked for the merge of {pr} and it was not made: {why}. Nothing went "
+              "in, and the merge is still yours to decide.",
+        "pt-BR": "O Tech Lead pediu o merge de {pr} e ele não foi feito: {why}. Nada entrou, e o "
+                 "merge continua a ser decisão sua."},
+    # WHAT HOLDS A MERGE FOR A PERSON (`review/holds.py`): a clause each, after "the merge waits: "
+    "merge.held.policy": {
+        "en": "the project's merge policy leaves every merge to a person",
+        "pt-BR": "a política de merge do projeto deixa todos os merges para uma pessoa"},
+    "merge.held.checks": {
+        "en": "the project's own checks did not all pass ({what})",
+        "pt-BR": "nem todas as verificações do próprio projeto passaram ({what})"},
+    "merge.held.checks-none": {
+        "en": "none of the project's own checks ran on it",
+        "pt-BR": "nenhuma das verificações do próprio projeto correu sobre ele"},
+    "merge.held.rejected": {
+        "en": "the independent review rejected the change",
+        "pt-BR": "a revisão independente rejeitou a mudança"},
+    "merge.held.not-met": {
+        "en": "the independent review found {n} of its {total} criteria not met ({what})",
+        "pt-BR": "a revisão independente encontrou {n} dos seus {total} critérios não atendidos "
+                 "({what})"},
+    "merge.held.by-hand": {
+        "en": "{n} of its {total} criteria passed, and a person has to verify by hand: {what}",
+        "pt-BR": "{n} dos seus {total} critérios passaram, e uma pessoa tem de verificar à mão: "
+                 "{what}"},
+    "merge.held.not-proven": {
+        "en": "{n} of its {total} criteria have no proof that they work ({what})",
+        "pt-BR": "{n} dos seus {total} critérios não têm prova de que funcionam ({what})"},
+    "merge.held.not-verified": {
+        "en": "{n} of its {total} criteria were checked by nothing that ran",
+        "pt-BR": "{n} dos seus {total} critérios não foram verificados por nada que tenha "
+                 "corrido"},
+    "merge.held.review-unread": {
+        "en": "the independent review did not finish, so nobody has judged the change",
+        "pt-BR": "a revisão independente não terminou, então ninguém julgou a mudança"},
+    "merge.held.suppression": {
+        "en": "it tells a check to ignore a real error ({what})",
+        "pt-BR": "ela manda uma verificação ignorar um erro real ({what})"},
+    "merge.held.suppression-unread": {
+        "en": "it takes code out of a check ({what}) and no review has read why",
+        "pt-BR": "ela tira código de uma verificação ({what}) e nenhuma revisão leu porquê"},
+    "merge.held.loosened": {
+        "en": "it loosens the project's own checks ({what})",
+        "pt-BR": "ela afrouxa as verificações do próprio projeto ({what})"},
+    "merge.held.risk": {
+        "en": "it changes a part of the project marked high risk, or described by nobody ({what})",
+        "pt-BR": "ela muda uma parte do projeto marcada como de alto risco, ou que ninguém "
+                 "descreveu ({what})"},
+    "merge.held.protected": {
+        "en": "it changes a protected file ({what})",
+        "pt-BR": "ela muda um arquivo protegido ({what})"},
+    "merge.held.floor": {
+        "en": "the list of protected files could not be read",
+        "pt-BR": "a lista de arquivos protegidos não pôde ser lida"},
+    "merge.held.diff": {
+        "en": "which files it changes could not be read",
+        "pt-BR": "não foi possível ler que arquivos ela muda"},
+    "merge.held.tests": {
+        "en": "fewer of the project's tests run with it than before it, or they could not be "
+              "counted",
+        "pt-BR": "com ela correm menos testes do projeto do que antes, ou não foi possível "
+                 "contá-los"},
+    "merge.held.class-unresolved": {
+        "en": "the rules of the project's class ({what}) could not be read",
+        "pt-BR": "as regras da classe do projeto ({what}) não puderam ser lidas"},
+    "merge.held.class": {
+        "en": "the project's class ({what}) sends a change of this risk to a person",
+        "pt-BR": "a classe do projeto ({what}) manda uma mudança deste risco para uma pessoa"},
+    "merge.held.knowledge": {
+        "en": "the project's description does not cover what it changes ({what})",
+        "pt-BR": "a descrição do projeto não cobre o que ela muda ({what})"},
+    "merge.held.look": {
+        "en": "a person has to see it running before it goes in",
+        "pt-BR": "uma pessoa tem de a ver a funcionar antes de ela entrar"},
+    "merge.held.decision-unsent": {
+        "en": "what the factory read when it first decided is too long to be read again with the "
+              "new review ({n} characters), so the factory does not decide it again",
+        "pt-BR": "o que a fábrica leu quando decidiu pela primeira vez é longo demais para ser "
+                 "lido de novo com a nova revisão ({n} caracteres), então a fábrica não decide "
+                 "outra vez"},
+    "merge.held.tests-uncounted": {
+        "en": "the project's tests were not counted again after the last push to it",
+        "pt-BR": "os testes do projeto não foram contados de novo depois do último envio para "
+                 "ela"},
+    "merge.held.knowledge-unread": {
+        "en": "what the project's description covers was not read again after the last push to it",
+        "pt-BR": "o que a descrição do projeto cobre não foi lido de novo depois do último envio "
+                 "para ela"},
+    "merge.held.policy-unread": {
+        "en": "the project's merge policy could not be read",
+        "pt-BR": "a política de merge do projeto não pôde ser lida"},
+    "merge.another-commit": {
+        "en": "#{issue}: {pr} was merged at {went}, and the commit that was to be merged is "
+              "{named}. What went in was not what was read: read that difference now.",
+        "pt-BR": "#{issue}: o merge de {pr} foi feito em {went}, e o commit que devia entrar é "
+                 "{named}. O que entrou não é o que foi lido: leia essa diferença agora."},
+    # …and what had been given to what was there before (`JobWorkflow._what_was_given_before`)
+    "job.after-a-pass.taken-back.order": {
+        "en": "The Merge that had been given no longer stands: it was given to what was there "
+              "before. Give it again once you have read what is there now.",
+        "pt-BR": "O merge que tinha sido dado já não vale: foi dado ao que estava lá antes. Dê-o "
+                 "de novo depois de ler o que está lá agora."},
+    "job.after-a-pass.taken-back.answer": {
+        "en": "An answer that arrived while a pass was running was not applied: it was given to "
+              "what was there before that pass. Look at what is there now and answer again.",
+        "pt-BR": "Uma resposta que chegou enquanto um passe corria não foi aplicada: foi dada ao "
+                 "que estava lá antes desse passe. Veja o que está lá agora e responda de novo."},
+    # THE OPERATORS' LINE OF IT, WHICH THE PANEL CUTS SHORT (`CoordinatorWorkflow.say`):
+    # what to do first, what no longer stands next, and a reason of its own, short, last. With the
+    # card's reason in it the line ended in the middle of a word and lost what to do.
+    "job.after-a-pass.notice": {
+        "en": "#{issue}: read and merge {pr}: the factory will not.",
+        "pt-BR": "#{issue}: leia e faça o merge de {pr}: a fábrica não o faz."},
+    "job.after-a-pass.notice.taken-back": {
+        "en": "The Merge or answer given before that no longer stands: give it again.",
+        "pt-BR": "O merge ou a resposta dados antes já não valem: dê de novo."},
+    "job.after-a-pass.notice.because.repair": {
+        "en": "Why: a repair pushed to it, or may have.",
+        "pt-BR": "Porquê: um conserto escreveu nele, ou pode ter escrito."},
+    "job.after-a-pass.notice.because.asked": {
+        "en": "Why: a change asked for was pushed to it, or may have been.",
+        "pt-BR": "Porquê: uma alteração pedida foi enviada, ou pode ter sido."},
+    "job.after-a-pass.notice.because.at-the-merge": {
+        "en": "Why: a pass at the merge changed it.",
+        "pt-BR": "Porquê: um passe no merge alterou-o."},
+    "job.after-a-pass.notice.because.already-open": {
+        "en": "Why: this job found it already open.",
+        "pt-BR": "Porquê: este trabalho já o encontrou aberto."},
+    "job.after-a-pass.notice.because.pushed-since": {
+        "en": "Why: something was pushed to it since.",
+        "pt-BR": "Porquê: algo foi enviado para ele desde então."},
+    "job.after-a-pass.notice.because.waited": {
+        "en": "Why: it waited for the main line, then failed on its own.",
+        "pt-BR": "Porquê: esperou a linha principal e depois falhou sozinho."},
+    "job.after-a-pass.notice.because.after-the-wait": {
+        "en": "Why: it waited for main; the new review left it to you.",
+        "pt-BR": "Porquê: esperou a principal; a nova revisão deixou com vocês."},
+    "job.after-a-pass.notice.because.by-hand": {
+        "en": "Why: the Tech Lead mended it by hand, or may have.",
+        "pt-BR": "Porquê: o Tech Lead consertou-o à mão, ou pode ter consertado."},
+    "job.after-a-pass.notice.because.forge-refused": {
+        "en": "Why: the repository refused it; the card has its answer.",
+        "pt-BR": "Porquê: o repositório recusou; a resposta está no cartão."},
+    "job.after-a-pass.notice.because.nothing-verifies": {
+        "en": "Why: its base requires no build any more.",
+        "pt-BR": "Porquê: a base dele já não exige nenhuma verificação."},
+    "job.after-a-pass.notice.because.checks-unread": {
+        "en": "Why: its checks could not be read.",
+        "pt-BR": "Porquê: não foi possível ler as verificações dele."},
+    "job.after-a-pass.notice.because.settled": {
+        "en": "Why: a pass on its review pushed to it, or may have.",
+        "pt-BR": "Porquê: um passe da revisão escreveu nele, ou pode ter escrito."},
+    "job.after-a-pass.notice.because.read-again": {
+        "en": "Why: corrected, and the new review left it to a person.",
+        "pt-BR": "Porquê: corrigido, e a nova revisão deixou-o com vocês."},
+    # ── a change the factory corrected, read again by a new review that decides ──
+    "job.corrected.merges": {
+        "en": "The factory had corrected this change, so a new automatic review read the version "
+              "it left ({commit}), and approved it. The factory merges that version once its "
+              "checks pass; nothing is asked of you. Anything pushed after it does not go in on "
+              "this review.",
+        "pt-BR": "A fábrica tinha corrigido esta mudança, então uma nova revisão automática leu a "
+                 "versão que ficou ({commit}) e aprovou-a. A fábrica faz o merge dessa versão "
+                 "quando as verificações passarem; nada é pedido a você. O que for enviado depois "
+                 "dela não entra com esta revisão."},
+    "job.corrected.yours": {
+        "en": "The factory had corrected this change, so a new automatic review read the version "
+              "it left ({commit}). The merge is yours, because {why}. Read it and merge it once "
+              "its checks have passed, or ask for a change.",
+        "pt-BR": "A fábrica tinha corrigido esta mudança, então uma nova revisão automática leu a "
+                 "versão que ficou ({commit}). O merge é seu, porque {why}. Leia-a e faça o merge "
+                 "depois de as verificações passarem, ou peça uma alteração."},
+    "job.corrected.lead": {
+        "en": "The factory had corrected this change, so a new automatic review read the version "
+              "it left ({commit}). It does not go in by itself, because {why}. The Tech Lead "
+              "looks at it next, before anybody is asked.",
+        "pt-BR": "A fábrica tinha corrigido esta mudança, então uma nova revisão automática leu a "
+                 "versão que ficou ({commit}). Ela não entra sozinha, porque {why}. O Tech Lead "
+                 "olha agora para ela, antes de alguém ser chamado."},
+    "job.corrected.sent-back": {
+        "en": "Part of what this card asks for is still not met, so the Tech Lead sends the change "
+              "back to the builder with what this review found. Nothing is asked of you yet.",
+        "pt-BR": "Parte do que este cartão pede ainda não está atendida, então o Tech Lead manda a "
+                 "mudança de volta ao construtor com o que esta revisão encontrou. Nada é pedido a "
+                 "você por agora."},
+    "gate.corrected.reading": {
+        "en": "the factory corrected this change, and a new automatic review is reading it: if it "
+              "approves it, it goes in by itself once its checks pass; if not, the merge is yours",
+        "pt-BR": "a fábrica corrigiu esta mudança, e uma nova revisão automática está lendo a "
+                 "versão corrigida: se aprovar, ela entra sozinha quando as verificações "
+                 "passarem; se não, o merge é seu"},
+    "gate.corrected.reading.lead": {
+        "en": "the factory corrected this change, and a new automatic review is reading it: if it "
+              "approves it, it goes in by itself once its checks pass; if not, the Tech Lead "
+              "looks at it before anybody is asked",
+        "pt-BR": "a fábrica corrigiu esta mudança, e uma nova revisão automática está lendo a "
+                 "versão corrigida: se aprovar, ela entra sozinha quando as verificações "
+                 "passarem; se não, o Tech Lead olha para ela antes de alguém ser chamado"},
+    "gate.corrected.limit": {
+        "en": "the factory corrected this change, and the usage limit stopped the new review of "
+              "it: it is made again at {at} UTC, and you may decide before that",
+        "pt-BR": "a fábrica corrigiu esta mudança, e o limite de uso parou a nova revisão dela: é "
+                 "feita de novo às {at} UTC, e você pode decidir antes disso"},
+    "gate.corrected.yours": {
+        "en": "the factory corrected this change, and the new review leaves the merge to you, "
+              "because {why}",
+        "pt-BR": "a fábrica corrigiu esta mudança, e a nova revisão deixa o merge com você, porque "
+                 "{why}"},
+    "gate.corrected.lead": {
+        "en": "the factory corrected this change, and the new review did not let it in, because "
+              "{why}: the Tech Lead looks at it before anybody is asked",
+        "pt-BR": "a fábrica corrigiu esta mudança, e a nova revisão não a deixou entrar, porque "
+                 "{why}: o Tech Lead olha para ela antes de alguém ser chamado"},
+    # why a new review leaves a corrected change to a person (`review/left.py`): clauses after
+    # "because", each followed by what it names between brackets
+    "left.more": {"en": ", and {n} more", "pt-BR": ", e mais {n}"},
+    "left.pass-tests": {
+        "en": "the correction changed or removed lines of tests that were already there",
+        "pt-BR": "a correção mudou ou tirou linhas de testes que já existiam"},
+    "left.pass-switched-off": {
+        "en": "the correction switched off a test that was there",
+        "pt-BR": "a correção desligou um teste que já existia"},
+    "left.pass-tests-gone": {
+        "en": "tests that ran before the correction do not run any more",
+        "pt-BR": "testes que rodavam antes da correção já não rodam"},
+    "left.pass-checks": {
+        "en": "the correction loosened the project's own checks",
+        "pt-BR": "a correção afrouxou as verificações do próprio projeto"},
+    "left.pass-suppression": {
+        "en": "the correction told a check to ignore something",
+        "pt-BR": "a correção mandou uma verificação ignorar alguma coisa"},
+    "left.pass-protected": {
+        "en": "the correction touched a protected file",
+        "pt-BR": "a correção mexeu num arquivo protegido"},
+    "left.pass-unread": {
+        "en": "what the correction changed could not be compared with what was reviewed before it",
+        "pt-BR": "não foi possível comparar o que a correção mudou com o que tinha sido revisto "
+                 "antes dela"},
+    "left.not-approved": {
+        "en": "the new review did not approve it", "pt-BR": "a nova revisão não a aprovou"},
+    "left.review-unread": {
+        "en": "the new review came to no verdict",
+        "pt-BR": "a nova revisão não chegou a um veredito"},
+    "left.commit": {
+        "en": "it is not known which version the new review read",
+        "pt-BR": "não se sabe que versão a nova revisão leu"},
+    "left.part": {
+        "en": "the new review did not look at everything the first one did",
+        "pt-BR": "a nova revisão não olhou para tudo o que a primeira olhou"},
+    "left.documents": {
+        "en": "the card also delivers a document, which the new review was not given",
+        "pt-BR": "o cartão também entrega um documento, que a nova revisão não recebeu"},
+    "left.no-setup": {
+        "en": "the project could not be prepared to run its checks again",
+        "pt-BR": "não foi possível preparar o projeto para rodar as verificações de novo"},
+    "left.tests-uncounted": {
+        "en": "the project's tests could not be counted again",
+        "pt-BR": "não foi possível contar de novo os testes do projeto"},
+    "left.class-unresolved": {
+        "en": "the rules of the project's class could not be read",
+        "pt-BR": "não foi possível ler as regras da classe do projeto"},
+    "left.scope": {
+        "en": "it grew past the size this project allows for one change",
+        "pt-BR": "cresceu além do tamanho que este projeto permite para uma mudança"},
+    "left.policy": {
+        "en": "this project leaves every merge to a person",
+        "pt-BR": "este projeto deixa todos os merges para uma pessoa"},
+    "left.checks": {
+        "en": "the project's own checks did not all pass on it",
+        "pt-BR": "nem todas as verificações do próprio projeto passaram nela"},
+    "left.not-met": {
+        "en": "the new review found a criterion of the card not met",
+        "pt-BR": "a nova revisão encontrou um critério do cartão não atendido"},
+    "left.by-hand": {
+        "en": "a person verifies a criterion of the card by hand",
+        "pt-BR": "uma pessoa verifica à mão um critério do cartão"},
+    "left.not-proven": {
+        "en": "nothing that ran proves a criterion of the card",
+        "pt-BR": "nada do que rodou prova um critério do cartão"},
+    "left.suppression": {
+        "en": "it tells a check to ignore something",
+        "pt-BR": "ela manda uma verificação ignorar alguma coisa"},
+    "left.loosened": {
+        "en": "it loosens the project's own checks",
+        "pt-BR": "ela afrouxa as verificações do próprio projeto"},
+    "left.risk": {
+        "en": "it changes a part of the project marked high risk, or described by nobody",
+        "pt-BR": "ela muda uma parte do projeto marcada como de alto risco, ou que ninguém "
+                 "descreveu"},
+    "left.protected": {
+        "en": "it changes a protected file", "pt-BR": "ela muda um arquivo protegido"},
+    "left.unread": {
+        "en": "which files it changes, or which are protected, could not be read",
+        "pt-BR": "não foi possível ler que arquivos ela muda, ou quais são protegidos"},
+    "left.knowledge": {
+        "en": "the project's description does not cover what it changes",
+        "pt-BR": "a descrição do projeto não cobre o que ela muda"},
+    "left.look": {
+        "en": "a person has to see it running before it goes in",
+        "pt-BR": "uma pessoa tem de ver a mudança funcionando antes de ela entrar"},
+    "left.rules": {
+        "en": "the project's own rules send a change like this to a person",
+        "pt-BR": "as regras do próprio projeto mandam uma mudança destas para uma pessoa"},
+    # whose merge it is, when the reading's comment is where the card first hears it
+    "job.re-reviewed.yours": {
+        "en": "The merge is yours: the factory does not merge this card by itself, because {why}.",
+        "pt-BR": "O merge é seu: a fábrica não faz o merge deste cartão sozinha, porque {why}."},
+    "job.re-reviewed.after-a-pass": {
+        "en": "This reading is of the diff as it stands only. It did not count the project's "
+              "tests again, did not check that the tests the criteria name are collected, and "
+              "after a repair of a red check the project's own checks were not run again here: "
+              "the pull request's checks are the ones to look at.",
+        "pt-BR": "Esta leitura é só do diff como está. Não contou de novo os testes do projeto, "
+                 "não verificou se os testes que os critérios nomeiam são coletados e, depois do "
+                 "conserto de uma verificação vermelha, as verificações do projeto não foram "
+                 "executadas de novo aqui: as do pull request são as que valem."},
+    "job.adjust-not-pushed": {
+        "en": "The change asked for on {pr} was not pushed: {why} It did not count as one of the "
+              "passes; ask for it again once that is settled.",
+        "pt-BR": "A alteração pedida em {pr} não foi enviada: {why} Não contou como um dos "
+                 "passes; peça de novo quando isso estiver resolvido."},
+    # ── a pass the usage limit stopped, on a pull request whose merge is in the way ──
+    "job.pause.merge-in-the-way": {
+        "en": "Nothing was pushed: {why} What the pass had written so far is not kept; the next "
+              "pass starts from the pull request as it is.",
+        "pt-BR": "Nada foi enviado: {why} O que o passe tinha escrito até aqui não é guardado; o "
+                 "próximo passe começa do pull request como ele está."},
+    # ── the merge gate's note while the checks run again after a red one ──
+    "wait.pass-over": {
+        "en": "repair pass {attempt} is over — waiting for the checks to run again",
+        "pt-BR": "a passada de reparo {attempt} terminou — esperando as verificações rodarem de "
+                 "novo"},
+    "wait.no-pass": {
+        "en": "no repair pass was made — waiting for the checks",
+        "pt-BR": "nenhuma passada de reparo foi feita — esperando as verificações"},
     # ── what a re-review a person asked for came to (K8 of the call of 2026-12-11) ──
     "job.re-reviewed": {"en": "The pull request {pr} was read again:{review}",
                         "pt-BR": "O pull request {pr} foi lido de novo:{review}"},
     "job.re-reviewed.merges": {
         "en": "With this reading the project's merge policy merges it.",
         "pt-BR": "Com esta leitura, a política de merge do projeto faz o merge."},
+    "job.re-reviewed.lead-next": {
+        "en": "The Tech Lead looks at the merge next, before anybody is asked.",
+        "pt-BR": "O Tech Lead olha agora para o merge, antes de alguém ser chamado."},
     "job.re-reviewed.holds": {
         "en": "With this reading the merge is still a person's to decide.",
         "pt-BR": "Com esta leitura, o merge continua a ser decidido por uma pessoa."},
     "job.re-review.unread": {
-        "en": "The pull request {pr} could not be read again: {why}. The verdict that stands is "
-              "the one before.",
-        "pt-BR": "O pull request {pr} não pôde ser lido de novo: {why}. O veredito que vale é o "
-                 "anterior."},
+        "en": "The pull request {pr} could not be read again: {why}.",
+        "pt-BR": "O pull request {pr} não pôde ser lido de novo: {why}."},
+    "job.re-review.unread.stands": {
+        "en": "The verdict that stands is the one before.",
+        "pt-BR": "O veredito que vale é o anterior."},
     "job.merged": {"en": "{ticket} merged: {pr}", "pt-BR": "{ticket} mergeado: {pr}"},
     # ── what landed on the forge before a person's stop reached the job (#44, review of #453) ──
     #
@@ -819,6 +1714,40 @@ NARRATION: dict[str, dict[str, str]] = {
                  "que ele pode ser construído como está escrito. Ele é verificado de novo na "
                  "próxima coleta, e quem opera a fábrica é avisado se continuar falhando (veja os "
                  "logs do worker)."},
+    "preflight.unwritten": {
+        "en": "⚠️ this card is NOT started: the factory could not write its proof plan on the "
+              "card ({why}). Nothing was built. Whoever can edit the card can remove the cause — "
+              "a field the board requires, or text between two "
+              "`---` lines the factory cannot read. The factory tries again by itself at each of "
+              "the next pickups and, after the third failed try, once an hour; it starts the card "
+              "as soon as the plan can be written, and the operators are told at the third "
+              "failed try.",
+        "pt-BR": "⚠️ este cartão NÃO é iniciado: a fábrica não conseguiu escrever o plano de "
+                 "provas no cartão ({why}). Nada foi construído. Quem pode editar o cartão pode "
+                 "remover a causa — um campo que o quadro "
+                 "exige, ou texto entre duas linhas `---` que a fábrica não consegue ler. A "
+                 "fábrica tenta de novo sozinha a cada uma das próximas coletas e, depois da "
+                 "terceira tentativa que falhar, uma vez por hora; inicia o cartão assim que o "
+                 "plano puder ser escrito, e quem opera a fábrica é avisado na terceira "
+                 "tentativa que falhar."},
+    "preflight.unwritten-account": {
+        "en": "⚠️ this card is NOT started: the factory's own account could not write its proof "
+              "plan on the card ({why}). Nothing was built, and there is nothing for you to fix "
+              "on the card: the people who run the factory are told at the third failed try, and "
+              "the factory tries again by itself at each of the next pickups and, after the "
+              "third failed try, once an hour, starting the card as soon as the plan can be "
+              "written.",
+        "pt-BR": "⚠️ este cartão NÃO é iniciado: a conta da própria fábrica não conseguiu "
+                 "escrever o plano de provas no cartão ({why}). Nada foi construído, e não há "
+                 "nada para você corrigir no cartão: quem opera a fábrica é avisado na terceira "
+                 "tentativa que falhar, e a fábrica tenta de novo sozinha a cada uma das próximas "
+                 "coletas e, depois da terceira que falhar, uma vez por hora, e inicia o cartão "
+                 "assim que o plano puder ser escrito."},
+    "preflight.unwritten-gone": {
+        "en": "✅ the proof plan of this card could be written now: it is no longer held, and it "
+              "starts as the queue allows.",
+        "pt-BR": "✅ o plano de provas deste cartão pôde ser escrito agora: ele não está mais "
+                 "retido e começa conforme a fila permitir."},
     "preflight.unclear": {
         "en": "Pre-flight: can't size this ticket — please clarify:\n{questions}",
         "pt-BR": "Pré-voo: não consigo dimensionar este ticket — esclareçam, por favor:"
@@ -962,6 +1891,17 @@ NARRATION: dict[str, dict[str, str]] = {
                  "Needs Business Review, na área do produto. Escrevo a sua resposta no cartão e no "
                  "registro do produto. A sua resposta não coloca o cartão na fila: peça-me que o "
                  "coloque quando estiver pronto."},
+    "ask.asked-merge": {
+        "en": "{marker}\n{mention} — the change of this card waits for your decision on its merge, "
+              "and there is one thing only you can say first:\n{questions}\n\nAnswer in the "
+              "conversation, in Needs Business Review in the product area. I will write your "
+              "answer on the card and in the product's record. Nothing is merged by your answer: "
+              "the merge stays yours.",
+        "pt-BR": "{marker}\n{mention} — a mudança deste cartão espera a sua decisão sobre o "
+                 "merge, e há uma coisa que só você pode dizer antes:\n{questions}\n\nResponda na "
+                 "conversa, em Needs Business Review, na área do produto. Escrevo a sua resposta "
+                 "no cartão e no registro do produto. A sua resposta não faz merge de nada: o "
+                 "merge continua a ser seu."},
     "ask.nothing-asked": {
         "en": "asked the product's record first: {answered} settled, {asked} put to the requester",
         "pt-BR": "perguntei antes ao registro do produto: {answered} resolvida(s), {asked} para o "
@@ -1148,6 +2088,9 @@ NARRATION: dict[str, dict[str, str]] = {
     "action.blocks.gate": {
         "en": "{card} cannot go into To do until this is settled.",
         "pt-BR": "{card} não pode entrar na fila até isto ser resolvido."},
+    "action.blocks.merge": {
+        "en": "The change of {card} waits for a person's merge, and this is asked first.",
+        "pt-BR": "A mudança de {card} espera o merge de uma pessoa, e isto é perguntado antes."},
     "action.blocks.requirement": {
         "en": "{card} cannot be accepted until this is settled.",
         "pt-BR": "{card} não pode ser aceito até isto ser resolvido.",
@@ -1188,6 +2131,14 @@ NARRATION: dict[str, dict[str, str]] = {
     "action.ack.requirement.dropped": {
         "en": "{requirement} was dropped, so this no longer needs an answer.",
         "pt-BR": "{requirement} foi descartado, então isto não precisa mais de resposta."},
+    "action.ack.requirement.replaced": {
+        "en": "{requirement} was replaced by another, so this no longer needs an answer.",
+        "pt-BR": "{requirement} foi substituído por outro, então isto não precisa mais de "
+                 "resposta."},
+    "action.ack.requirement.revised": {
+        "en": "{requirement} has a new text that does not ask this, so it needs no answer.",
+        "pt-BR": "{requirement} tem um texto novo que não pergunta isto, então não precisa mais de "
+                 "resposta."},
     "action.ack.cleared": {
         "en": "This is settled: {card} no longer needs an answer from you.",
         "pt-BR": "Isto está resolvido: {card} não precisa mais de uma resposta sua."},
@@ -1228,6 +2179,11 @@ NARRATION: dict[str, dict[str, str]] = {
               "queue it again and I will check it once more.",
         "pt-BR": "Obrigado. Escrevi a sua resposta em {card} e no registro do produto. Peça de "
                  "novo para colocá-lo na fila e eu confiro mais uma vez."},
+    "action.ack.merge": {
+        "en": "Thank you. I wrote your answer on {card} and in the product's record, and I go on "
+              "from it. The merge of its change is still yours.",
+        "pt-BR": "Obrigado. Escrevi a sua resposta em {card} e no registro do produto, e sigo a "
+                 "partir dela. O merge da mudança continua a ser seu."},
     "action.ack.card": {
         "en": "{who} answered this on {card}, so it is settled: the answer is in the product's "
               "record and {card} goes on.",
@@ -1347,9 +2303,18 @@ NARRATION: dict[str, dict[str, str]] = {
         "pt-BR": "{env} não alcançado — o deploy ainda estava pendente depois de {minutes} min"},
     "promo.env-not-reached-ticket": {
         "en": "⏸️ {env} not reached: its deploy was still pending after {minutes} min, so nothing "
-              "was verified there and the change is held — see the pipeline.",
+              "was verified there and the card waits for a person. The change stays merged: see "
+              "the pipeline. A deploy that always takes longer is given more time with "
+              "`timeouts.promotion_minutes` in `.beeverforge/project.yaml`.",
         "pt-BR": "⏸️ {env} não alcançado: o deploy ainda estava pendente depois de {minutes} min, "
-                 "então nada foi verificado lá e a mudança está parada — veja o pipeline."},
+                 "então nada foi verificado lá e o cartão espera por uma pessoa. A mudança "
+                 "continua integrada: veja o pipeline. Um deploy que demora sempre mais recebe "
+                 "mais tempo com `timeouts.promotion_minutes` em `.beeverforge/project.yaml`."},
+    "promo.env-goes-on-ticket": {
+        "en": "⏳ The deploy to {env} still runs after {minutes} min. I go on looking at it, for "
+              "up to {most} min in all, and the next cards do not wait for it.",
+        "pt-BR": "⏳ O deploy em {env} ainda está rodando depois de {minutes} min. Continuo "
+                 "olhando, até {most} min no total, e os próximos cartões não esperam por ele."},
     # NOT REACHED BECAUSE NOTHING COULD BE READ THERE (#518): no deploy of this change recorded
     # in that environment (or a CI that reads none), and no `health_url` to probe instead. Its own
     # sentence because the remedy is the stage's declaration, not a pipeline to wait on.
@@ -1480,6 +2445,12 @@ AUTONOMY: dict[str, dict[str, str]] = {
     "parks.none": {
         "en": "No park recorded{window}.",
         "pt-BR": "Nenhuma parada registrada{window}."},
+    "conflicts": {
+        "en": "{count} time(s) a change did not fit its base at the merge{window}.",
+        "pt-BR": "{count} vez(es) em que uma mudança não coube na base na hora do merge{window}."},
+    "conflicts.none": {
+        "en": "Every change fitted its base at the merge{window}.",
+        "pt-BR": "Toda mudança coube na base na hora do merge{window}."},
     #: the store would not answer: said with its cause and what to check, never as an empty record
     "unread": {
         "en": "The card record could not be read, so nothing is measured: {cause}. Check that "
@@ -1503,6 +2474,9 @@ AUTONOMY: dict[str, dict[str, str]] = {
                     "pt-BR": "por que os cards pararam — classificado pela nota registrada"},
     "label.cause": {"en": "cause", "pt-BR": "causa"},
     "label.count": {"en": "parks", "pt-BR": "paradas"},
+    "label.conflicts": {"en": "conflicts with the base, and what ended each",
+                        "pt-BR": "conflitos com a base, e o que encerrou cada um"},
+    "label.ended": {"en": "ended by", "pt-BR": "encerrado por"},
     # ── the Cost panel's product section (#605): the product role's calls, apart from the board's ─
     "label.board": {"en": "board", "pt-BR": "board"},
     "label.product": {"en": "product owner — calls, not tasks",
@@ -1525,6 +2499,17 @@ AUTONOMY: dict[str, dict[str, str]] = {
     "cause.gate": {"en": "a check only a person settles",
                    "pt-BR": "uma verificação que só uma pessoa resolve"},
     "cause.unknown": {"en": "nobody could tell", "pt-BR": "ninguém soube dizer"},
+    # ── what ended a conflict with the base (`contracts.ConflictRecord.ended`) ───────────────────
+    "ended.merge": {"en": "git alone", "pt-BR": "o git sozinho"},
+    "ended.derived": {"en": "the files' own command", "pt-BR": "o comando dos próprios arquivos"},
+    "ended.pass": {"en": "a pass that kept both sides", "pt-BR": "uma passada que manteve os dois"},
+    "ended.repair": {"en": "a repair of the failing checks",
+                     "pt-BR": "um reparo das verificações que falharam"},
+    "ended.again": {"en": "building the card again", "pt-BR": "a construção do card de novo"},
+    "ended.stopped": {"en": "a usage limit, then tried again",
+                      "pt-BR": "um limite de uso, e depois tentado de novo"},
+    "ended.person": {"en": "a question to a person", "pt-BR": "uma pergunta a uma pessoa"},
+    "ended.failed": {"en": "a step that raised", "pt-BR": "uma etapa que deu erro"},
 }
 
 #: What the reading from history says to an operator (#1304, part b): what a second and a third
@@ -1614,4 +2599,49 @@ LANE_HISTORY: dict[str, dict[str, str]] = {
     "label.changes": {"en": "changes read", "pt-BR": "mudanças lidas"},
     "label.file": {"en": "neighbouring changes sharing a file",
                    "pt-BR": "mudanças vizinhas que compartilham um arquivo"},
+}
+
+#: What the overlap hold did, measured from the card's record (#1304, part b): how many cards had a
+#: usable prediction, how often a card changed a path nobody predicted, and what share of the time
+#: cards waited for a lane was the lane free for an overlap. `observability/lane_measure.py`
+#: decides the numbers and these frame them, in the project's language.
+LANE_MEASURE: dict[str, dict[str, str]] = {
+    "title": {
+        "en": "{project} — what the overlap hold did, read from the card record",
+        "pt-BR": "{project} — o que a retenção por sobreposição fez, lida do registro dos cards"},
+    "too_few": {
+        "en": "Only {cards} card(s) are measured; fewer than {needed} is too few to give a share.",
+        "pt-BR": "Só {cards} card(s) foram medidos; menos de {needed} é pouco demais para dar uma "
+                 "proporção."},
+    "usable": {
+        "en": "{usable} of {cards} cards had a usable prediction ({pct}%).",
+        "pt-BR": "{usable} de {cards} cards tiveram uma previsão utilizável ({pct}%)."},
+    "changed": {
+        "en": "{missed} of {known} cards with a usable prediction changed a path nobody predicted "
+              "({pct}%).",
+        "pt-BR": "{missed} de {known} cards com previsão utilizável mudaram um caminho que "
+                 "ninguém previu ({pct}%)."},
+    "changed.none": {
+        "en": "No card with a usable prediction has a recorded change yet, so no share is given.",
+        "pt-BR": "Nenhum card com previsão utilizável tem uma mudança registrada ainda, então "
+                 "nenhuma proporção é dada."},
+    "idle": {
+        "en": "For {pct}% of the time cards waited for a lane ({idle} of {wait}), the lane was "
+              "free and a card was held only because its paths overlapped a running card's.",
+        "pt-BR": "Em {pct}% do tempo em que cartões esperaram por uma fila ({idle} de {wait}), a "
+                 "fila estava livre e um cartão ficou retido apenas porque seus caminhos se "
+                 "sobrepunham aos de um cartão em execução."},
+    "idle.none": {
+        "en": "No card waited for a lane in the recorded time, so no share is given.",
+        "pt-BR": "Nenhum cartão esperou por uma fila no tempo registrado, então nenhuma proporção "
+                 "é dada."},
+    "label.title": {"en": "What the overlap hold did — from the card record",
+                    "pt-BR": "O que a retenção por sobreposição fez — do registro dos cards"},
+    "label.usable": {"en": "cards with a usable prediction",
+                     "pt-BR": "cards com previsão utilizável"},
+    "label.changed": {"en": "changed a path nobody predicted",
+                      "pt-BR": "mudaram um caminho não previsto"},
+    "label.idle": {"en": "wait with a free lane for an overlap",
+                   "pt-BR": "espera com fila livre por sobreposição"},
+    "label.cards": {"en": "cards measured", "pt-BR": "cards medidos"},
 }

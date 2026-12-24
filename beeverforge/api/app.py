@@ -34,6 +34,7 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -43,13 +44,13 @@ from fastapi.responses import (
     Response,
     StreamingResponse,
 )
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.routing import compile_path
 
 from beeverforge import __version__, actions, doors, former_names
-from beeverforge.api import read_models
+from beeverforge.adapters.abilities import FORGE
+from beeverforge.api import event_feed, read_models
 from beeverforge.api.project_route import AboutItsProject
-from beeverforge.contracts.forge_capabilities import asked
 from beeverforge.contracts.project import Project
 from beeverforge.floor import reading as _floor_reading
 from beeverforge.floor.reading import INTAKE_TTL_S as _INTAKE_TTL_S
@@ -937,11 +938,23 @@ _EVERY_AREA_PREFIXES = ("/api/preview/",)
 #: with the same sentence as the rest of the floor.
 _PRODUCT_BOARD_READ = re.compile(r"^/api/board/([^/]+)$")
 
+#: The card read and its paged thread are the board read's own detail, so a product credential
+#: reaches them for a project with a product role exactly as it reaches the board (the card read is
+#: born under `/api/v1/`, so it is matched there and not by its alias).
+_PRODUCT_CARD_READ = re.compile(r"^/api/v1/cards/([^/]+)/[^/]+(?:/comments)?$")
+
 
 def _the_product_owners_board(path: str, scopes, query: str = "") -> bool:
-    """Whether `path` with `query` is the board a product credential may read (#562)."""
-    found = _PRODUCT_BOARD_READ.match(_unversioned(path)) if actions.PRODUCT in scopes else None
-    if not found or any(key == "pr" and value for key, value in parse_qsl(query)):
+    """Whether `path` with `query` is the board — or one card of it — a product credential may
+    read (#562)."""
+    if actions.PRODUCT not in scopes:
+        return False
+    found = _PRODUCT_BOARD_READ.match(_unversioned(path))
+    if found is not None and any(key == "pr" and value for key, value in parse_qsl(query)):
+        return False
+    if found is None:
+        found = _PRODUCT_CARD_READ.match(path)
+    if not found:
         return False
     try:
         project = ProjectRegistry().get(found.group(1))
@@ -1330,16 +1343,11 @@ def _actor_of(connection, subject, *, label: str = "", credential: str = "") -> 
     the person who is signed in and a provider's step-up reads that credential; an anonymous one
     carries neither."""
     from beeverforge.policy import authz
-    from beeverforge.policy.vocabulary import ADMIN, ROLES
+    from beeverforge.policy.vocabulary import ADMIN
 
+    subject = _with_the_open_deployments_role(subject)
     known = getattr(subject, "known", False)
-    roles = authz.roles_of(subject)
-    if not roles and not known:
-        subject = type(subject)(id="", display=subject.display or subject.id or "panel",
-                                via=subject.via,
-                                groups=tuple(getattr(subject, "groups", ()) or ()),
-                                roles=tuple(ROLES))
-        roles = authz.roles_of(subject)
+    roles = authz.roles_of(subject, env=os.environ)
     scopes = _scopes_of(subject)
     admin = any(authz.satisfies(role, ADMIN) for role in roles)
     return actions.Actor(id=(subject.id or "") if known else "",
@@ -1349,6 +1357,19 @@ def _actor_of(connection, subject, *, label: str = "", credential: str = "") -> 
                          label="" if known else label,
                          subject=subject,
                          credential=str(credential or "") if known else "")
+
+
+def _with_the_open_deployments_role(subject):
+    """A caller nobody identified and whose credential grants no role: the deployment configured no
+    credential, so whoever got in holds what the shared panel token holds, `admin`, and no more.
+    Never `approver` or `product-owner` (ADR-0057 D3)."""
+    from beeverforge.policy import authz
+    from beeverforge.policy.vocabulary import ADMIN
+
+    if getattr(subject, "known", False) or authz.roles_of(subject, env=os.environ):
+        return subject
+    return type(subject)(id="", display=subject.display or subject.id or "panel", via=subject.via,
+                         groups=tuple(getattr(subject, "groups", ()) or ()), roles=(ADMIN,))
 
 
 #: The cookie a browser nobody has identified carries, so that ITS conversation with the product
@@ -1389,7 +1410,7 @@ def _scopes_of(subject) -> frozenset[str] | None:
     from beeverforge.policy import authz
     from beeverforge.policy.vocabulary import areas_of
 
-    roles = authz.roles_of(subject)
+    roles = authz.roles_of(subject, env=os.environ)
     if roles:
         areas = areas_of(roles)
         return None if set(actions.SCOPES) <= set(areas) else (frozenset(areas) or None)
@@ -1744,6 +1765,9 @@ class NewProject(BaseModel):
     repo: str | None = None
     board_owner: str | None = None
     board_number: str | None = None
+    #: `axis.key=value` options for the axes at registration (#213): the same keys the option
+    #: verbs take, so a first registration is one request.
+    options: list[str] | None = None
 
 
 # NO `_AUTH` HERE, AND THAT IS MEASURED. Every read on this panel is gated by `_panel_gate`, which
@@ -1754,6 +1778,24 @@ class NewProject(BaseModel):
 # the form's reading silently blank. The mutation that removed `_AUTH` survived every test here —
 # the middleware answers first — which is how the extra dependency turned out to be decoration
 # that only cost something.
+@app.get("/api/v1/card/{project}/{issue}/requester",
+         **_reads(read_models.RequesterRecordRead),
+         responses={404: {"model": read_models.Refusal,
+                          "description": "No project of that name is registered."},
+                    503: {"model": read_models.Refusal,
+                          "description": "The requester record could not be read."}})
+async def card_requester_read(project: str, issue: str, request: Request) -> dict:
+    """Who asked for one card, from the record the core kept when it opened it — never from the
+    card's text, which anybody who can edit the card can change. A card with no record answers
+    `recorded: false` with the three fields null: it was opened by hand, or before the record
+    existed."""
+    _project_or_404(project)
+    outcome = await actions.perform("card_requester", by=_actor(request), project=project,
+                                    issue=issue)
+    _raise_unless_ok(outcome)
+    return dict(outcome.data)
+
+
 @_read("/api/address", read_models.AddressRead)
 def read_address(repo_path: str = "", repo: str = "", provider: str = "") -> dict:
     """What the door below would write for this address — the READING the panel's form asks for.
@@ -1872,7 +1914,7 @@ async def add_project(body: NewProject, request: Request) -> dict:
     outcome = await actions.perform(
         "project_add", by=_actor(request), project=body.name, repo_path=body.repo_path,
         provider=body.provider or "", repo=body.repo or "", board_owner=body.board_owner or "",
-        board_number=body.board_number or "")
+        board_number=body.board_number or "", options=list(body.options or []))
     _forget_box(body.name)
     if not outcome.ok:
         raise HTTPException(status_code=422 if outcome.code == actions.INVALID
@@ -2340,8 +2382,8 @@ async def inbox() -> list[dict]:
             # in the panel, and invisible to Slack, to `/api/inbox` and to every other channel, on
             # the one surface whose whole job is "does anything need me?".
             #
-            # It holds the floor slot while it sits there, so nothing else starts either: the
-            # quietest possible way for a factory to stop.
+            # It holds its place in the lane while it sits there (it waits for no person,
+            # ADR-0065), so nothing else starts either: the quietest way for a factory to stop.
             out.append({**base, "kind": kind,
                         "note": act.get("note") or ("it has been running for hours with no gate "
                                                     "and no park — nothing left can advance it"),
@@ -2350,7 +2392,7 @@ async def inbox() -> list[dict]:
                                    "body": {"params": {"project": j.get("project"),
                                                        "issue": j.get("issue"),
                                                        "reason": "<why>"}}}})
-        elif state in tv.ATTENTION_STATES:  # a generic impediment — resume (retry) or skip (free the floor)
+        elif state in tv.ATTENTION_STATES:  # a generic impediment — resume (retry) or skip (set the card aside)
             out.append({**base, "kind": kind,
                         "options": offered,
                         "answer": {"method": "POST", "url": act_url,
@@ -2454,7 +2496,7 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
     """
     from beeverforge.adapters.board import build_board
     from beeverforge.adapters.board.base import Watchable, column_view
-    from beeverforge.adapters.tracker.parse import requester_fields
+    from beeverforge.adapters.tracker.parse import requester_fields, requirement_field
     from beeverforge.adapters.tracker.registry import build_tracker
     from beeverforge.areas import area_fields
     from beeverforge.credentials import deployment_tracker_token, tracker_token_for
@@ -2479,6 +2521,10 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
     # and a page that drew it drew nothing to say why. It answers as a board that could not be
     # read does — `columns`/`cards` `None` — with the sentence that says what makes the columns.
     columnless = names == []
+    # A BOARD READ IN PART IS DRAWN AND SAYS IT IS ONE (`contracts/in_part.py`)
+    from beeverforge.contracts.in_part import why_in_part
+
+    part = why_in_part(summaries) or why_in_part(placed)
     cards = None
     windows = None
     if placed is not None and summaries is not None and not columnless:
@@ -2490,7 +2536,8 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
         # depends on the requester read every card again, one at a time, to learn it.
         cards = [{"ref": s.ref, "column": placed.get(s.ref, ""), "title": s.title,
                   "labels": list(s.labels or []), "updated_at": s.updated_at or "",
-                  **requester_fields(s.body)}
+                  **requester_fields(s.body), **requirement_field(s.body),
+                  **_relations_of(s)}
                  for s in summaries]
         # AND THE AREAS IT IS EXPECTED TO TOUCH (#1162), from the same body: no read of its own
         for card_, s in zip(cards, summaries, strict=True):
@@ -2536,8 +2583,34 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
         "card": detail,
         "pr": proposal,
         **({"why": f"{proj.name}'s board has no columns, so no card can be placed on it — "
-                   f"`beeverforge project init {proj.name}` creates them"} if columnless else {}),
+                   f"`beeverforge project init {proj.name}` creates them"} if columnless
+           else {"why": f"this is a part of {proj.name}'s board: {part}"} if part else {}),
     }
+
+
+def _relations_of(summary) -> dict:
+    """A card's `parent`, `children` and `depends_on` from the bulk read's summary (#510): refs
+    alone, empty when the card has none or the row does not know them. The dependencies the row
+    did not carry are read from the body the same read returned, never asked card by card."""
+    from beeverforge.adapters.tracker.parse import depends_on_fields
+    from beeverforge.contracts.refs import canonical_ref
+
+    def refs(values) -> list[str]:
+        out: list[str] = []
+        for value in values or ():
+            ref = canonical_ref(value)
+            if ref and ref not in out:
+                out.append(ref)
+        return out
+
+    deps = refs(getattr(summary, "depends_on", None))
+    if not deps:
+        deps = list(depends_on_fields(getattr(summary, "body", "") or "",
+                                      str(getattr(summary, "ref", "") or ""))["depends_on"])
+    parent = canonical_ref(getattr(summary, "parent", "") or "")
+    return {"parent": parent or None,
+            "children": refs(getattr(summary, "children", None)),
+            "depends_on": deps}
 
 
 def _pr_detail(project, ref: str) -> dict:
@@ -2578,10 +2651,8 @@ def _pr_detail(project, ref: str) -> dict:
         # A READ THAT RAISED IS `None`, NOT `[]` (#298). `[]` is drawn as "no review recorded on
         # this pull request" — a claim about the pull request, made out of a read that never
         # landed, on a page the board's own tick re-reads every few seconds.
-        "events": _ask(lambda: (asked(forge, "pr_events") or (lambda **_: []))(pr=ref),
-                       default=None),
-        "refused": _ask(lambda: (asked(forge, "pr_refusal") or (lambda **_: ""))(pr=ref),
-                        default=""),
+        "events": _ask(lambda: FORGE.ask(forge, "pr_events", lambda **_: [])(pr=ref), default=None),
+        "refused": _ask(lambda: FORGE.ask(forge, "pr_refusal", lambda **_: "")(pr=ref), default=""),
         # WHETHER THIS PAGE MAY LAND IT ITSELF (ADR-0049 D9). The Merge on a card answers the
         # DURABLE gate — the job is parked inside its merge watch and the engine is holding it —
         # and a pull request that no job is waiting on has no gate to answer: one `beeverforge
@@ -2600,14 +2671,29 @@ def _opened_by_product(body: str) -> str:
     return filed_by_the_product_role(body)
 
 
+def _card_thread(tracker, ref: str):
+    """The tracker's comments for one card, or None when reading them raised — the same
+    `None` the port gives when it could not look, never a 500 for the card's own page."""
+    try:
+        return tracker.comments(ref)
+    except Exception:  # noqa: BLE001 — an unreadable thread is an answer, not a 500
+        log.info("could not read the comments on %r — the thread is unreadable", ref,
+                 exc_info=True)
+        return None
+
+
 def _card_detail(tracker, ref: str, *, project=None, board=None,
-                 placed: dict | None = None) -> dict:
+                 placed: dict | None = None, with_comments: bool = True) -> dict:
     """One card's body and thread — the drawer's read.
 
     `comments` KEEPS ITS THREE ANSWERS all the way to the browser: `None` could not be read, `[]`
     nobody has commented. The page renders those differently on purpose, because the reader of a
     thread is deciding whether something has already been tried, and an unreadable thread shown as
     an empty one is how it concludes nobody has looked.
+
+    WITH `with_comments=False` THE THREAD IS NOT INLINED: the answer carries `comments_count`
+    instead, so one card's answer is bounded by its body and not by its thread; the comments are
+    read in pages from their own route (`card_comments`).
 
     WITH `project`, WHAT THE CARD'S CONTROLS DO (#384): whether the factory has taken it up,
     whether this tracker removes or only closes, and the words — in the project's language — for
@@ -2618,8 +2704,9 @@ def _card_detail(tracker, ref: str, *, project=None, board=None,
         ticket = tracker.get_ticket(ref)
     except Exception:  # noqa: BLE001 — a card that cannot be read is an answer, not a 500
         log.info("the board could not read card %r — the page says so", ref, exc_info=True)
-        return {"ref": ref, "readable": False, "body": "", "comments": None, "title": ""}
-    thread = tracker.comments(ref)
+        return {"ref": ref, "readable": False, "body": "", "title": "",
+                "comments" if with_comments else "comments_count": None}
+    thread = _card_thread(tracker, ref)
     controls = {}
     if project is not None:
         from beeverforge.actions.catalog import card_view
@@ -2629,7 +2716,7 @@ def _card_detail(tracker, ref: str, *, project=None, board=None,
         controls = card_view(project, tracker, board, ref,
                              opened_by=_opened_by_product(getattr(ticket, "raw", "") or ""),
                              column=column, state=getattr(ticket, "state", "") or "open")
-    return {
+    detail = {
         **controls,
         "ref": ref,
         "readable": True,
@@ -2643,9 +2730,102 @@ def _card_detail(tracker, ref: str, *, project=None, board=None,
         "opened_by_product": _opened_by_product(getattr(ticket, "raw", "") or ""),
         "title": ticket.title,
         "body": getattr(ticket, "raw", "") or "",
-        "comments": None if thread is None else [
-            {"author": c.author, "body": c.body, "created_at": c.created_at} for c in thread],
     }
+    if with_comments:
+        detail["comments"] = None if thread is None else [
+            {"author": c.author, "body": c.body, "created_at": c.created_at} for c in thread]
+    else:
+        detail["comments_count"] = None if thread is None else len(thread)
+    return detail
+
+
+#: How many comments one page of `/api/v1/cards/{project}/{ref}/comments` carries, and the most one
+#: caller may ask for.
+CARD_COMMENTS_PAGE = 50
+CARD_COMMENTS_PAGE_MAX = 200
+
+#: What both card reads may refuse with, described on the versioned routes.
+_CARD_READ_REFUSALS = {
+    400: {"model": read_models.Refusal, "description":
+          "the reference is not a ticket reference, or a cursor or limit this read did not give"},
+    404: {"model": read_models.Refusal, "description": "no project of that name in this deployment"},
+}
+
+
+def _card_project_and_ref(project: str, ref: str):
+    """`(project, ref, token)` for the card reads: the registered project, the reference as the
+    action layer cleans it (`_clean_ref`), and the tracker token — or a 404/400 refusal."""
+    from beeverforge.actions import _clean_ref
+    from beeverforge.credentials import deployment_tracker_token, tracker_token_for
+
+    proj = _project_or_404(project)
+    clean, problem = _clean_ref(ref)
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
+    return proj, clean, tracker_token_for(proj) or deployment_tracker_token(proj)
+
+
+@app.get("/api/v1/cards/{project}/{ref}/comments", **_reads(read_models.CardCommentsRead),
+         responses=_CARD_READ_REFUSALS)
+def card_comments(project: str, ref: str, cursor: str = "", limit: int = CARD_COMMENTS_PAGE) -> dict:
+    """One page of a card's thread, oldest first — the separate read the card answer's
+    `comments_count` points at. `cursor` is the `next_cursor` of the page before; an unknown
+    cursor or a limit outside 1..200 is a 400. The card's reference is cleaned as the action layer
+    cleans it, so this and an action on the card name one card."""
+    from beeverforge.adapters.tracker.registry import build_tracker
+
+    proj, clean, token = _card_project_and_ref(project, ref)
+    if limit < 1 or limit > CARD_COMMENTS_PAGE_MAX:
+        raise HTTPException(status_code=400, detail=(
+            f"limit must be between 1 and {CARD_COMMENTS_PAGE_MAX}, got {limit}"))
+    offset = 0
+    if cursor:
+        if not cursor.isdigit():
+            raise HTTPException(status_code=400, detail=(
+                f"that cursor is not one this read gave: {cursor!r}"))
+        offset = int(cursor)
+    tracker = build_tracker(proj, token=token)
+    try:
+        tracker.get_ticket(clean)
+    except Exception:  # noqa: BLE001 — a card that cannot be read is an answer, not a 500
+        log.info("could not read card %r for its comments", clean, exc_info=True)
+        return {"ref": clean, "readable": False, "comments": None, "total": None,
+                "next_cursor": ""}
+    thread = _card_thread(tracker, clean)
+    if thread is None:
+        return {"ref": clean, "readable": True, "comments": None, "total": None,
+                "next_cursor": ""}
+    total = len(thread)
+    if cursor and not (0 < offset < total):
+        raise HTTPException(status_code=400, detail=(
+            f"that cursor is not one this read gave: {cursor!r}"))
+    page = thread[offset:offset + limit]
+    after = offset + len(page)
+    return {
+        "ref": clean,
+        "readable": True,
+        "comments": [{"author": c.author, "body": c.body, "created_at": c.created_at}
+                     for c in page],
+        "total": total,
+        "next_cursor": str(after) if after < total else "",
+    }
+
+
+@app.get("/api/v1/cards/{project}/{ref}", **_reads(read_models.CardRead),
+         responses=_CARD_READ_REFUSALS)
+def card_read(project: str, ref: str) -> dict:
+    """One card, without its board — the read a drawer, a page that names who asked for a card and
+    a check before an action on it use. It answers what the board's drawer reads (the card's
+    `ref`, `readable`, `state`, `title`, `body`, `opened_by_product` and controls), carries only
+    the count of its comments (`comments_count`, never the thread inline) and works on a project
+    that runs on tickets alone: the tracker is read whether or not the project has a board."""
+    from beeverforge.adapters.board import build_board
+    from beeverforge.adapters.tracker.registry import build_tracker
+
+    proj, clean, token = _card_project_and_ref(project, ref)
+    board = build_board(proj, token=token)
+    tracker = build_tracker(proj, token=token)
+    return _card_detail(tracker, clean, project=proj, board=board, with_comments=False)
 
 
 @_read("/api/loops/{project}", read_models.LoopsRead)
@@ -3237,9 +3417,13 @@ async def stream(ws: WebSocket) -> None:
         # THE FIRST FRAME IS A FULL SNAPSHOT, so a client that connects mid-conversation renders
         # immediately instead of waiting for the next thing to change. A stream that only carries
         # deltas makes an empty screen indistinguishable from a quiet factory.
-        await ws.send_text(json.dumps({"kind": "hello", "tick": _STREAM_TICK}))
+        hello = {"kind": "hello", "tick": _STREAM_TICK}
+        await ws.send_text(json.dumps(hello))
+        event_feed.feed().publish("/api/stream", hello)
         first = await asyncio.to_thread(_stream_snapshot, project)
-        await ws.send_text(json.dumps({"kind": "update", "project": project, **first}))
+        first_frame = {"kind": "update", "project": project, **first}
+        await ws.send_text(json.dumps(first_frame))
+        event_feed.feed().publish_floor(first_frame)
         last = first
         while True:
             # THE DIFF IS STILL PER SUBSCRIBER, because two people watching the same project may
@@ -3249,22 +3433,27 @@ async def stream(ws: WebSocket) -> None:
             if for_project is _CREDENTIAL_ENDED:
                 # The `bye` the page already reads, carrying the same typed answer the event
                 # streams end with; 1008 (policy) for a refusal, 1011 when nobody could be asked.
-                await ws.send_text(json.dumps({"kind": "bye", "reason": snap.get("detail", ""),
-                                               "ended": snap}))
+                bye = {"kind": "bye", "reason": snap.get("detail", ""), "ended": snap}
+                await ws.send_text(json.dumps(bye))
+                event_feed.feed().publish("/api/stream", bye, project=project)
                 await ws.close(code=_close_code(snap["why"]), reason=snap["why"])
                 return
             if for_project != project:
                 continue
             changed = {k: v for k, v in snap.items() if last.get(k) != v}
             if changed:
-                await ws.send_text(json.dumps({"kind": "update", "project": project, **changed}))
+                changed_frame = {"kind": "update", "project": project, **changed}
+                await ws.send_text(json.dumps(changed_frame))
+                event_feed.feed().publish_floor(changed_frame)
                 last = snap
     except WebSocketDisconnect:
         pass
     except Exception as exc:  # noqa: BLE001 — say goodbye rather than vanish
         log.warning("the panel stream ended (%s)", str(exc)[:200])
         try:
-            await ws.send_text(json.dumps({"kind": "bye", "reason": str(exc)[:200]}))
+            goodbye = {"kind": "bye", "reason": str(exc)[:200]}
+            await ws.send_text(json.dumps(goodbye))
+            event_feed.feed().publish("/api/stream", goodbye, project=project)
         except Exception as bye_failed:  # noqa: BLE001 — the socket is likely already gone
             # SAID, NOT SWALLOWED — `test_no_silent_failures` caught this as a bare `pass` and it
             # was right to. "The socket is already gone" is the LIKELY cause and not a measured
@@ -3392,6 +3581,7 @@ async def job_stream(project: str, issue: str, request: Request) -> StreamingRes
             if len(seen) > emitted:
                 for line in seen[emitted:]:
                     yield f"data: {line}\n\n"
+                    event_feed.feed().publish_log(project, issue, line)
                 emitted = len(seen)
                 yield f"id: v2-{emitted}\n\n"  # a reconnect resumes from this count
             else:
@@ -3426,13 +3616,13 @@ def promote_info(project: str, issue: str) -> dict:
     """Info for the prod-approval dialog: current version + suggested bumps + approvers.
 
     Read-only, and deliberately NOT an action (C-23): it does nothing, it only fetches what a
-    form needs to populate itself with. `_forge_and_manifest` and `_env_prod_approvers` are
+    form needs to populate itself with. `_its_forge_and_manifest` and `_env_prod_approvers` are
     imported from the action layer's catalog rather than duplicated here — they are the same
     lookups `approve_prod` and `promote` use to decide who may release, and a second copy is
     exactly the drift moving those two actions was meant to end."""
     from beeverforge.actions.catalog import (
         _env_prod_approvers,
-        _forge_and_manifest,
+        _its_forge_and_manifest,
         _step_up_window,
     )
     from beeverforge.semver import suggest
@@ -3443,7 +3633,7 @@ def promote_info(project: str, issue: str) -> dict:
     # panel's own API answered 500" about a release a person is trying to approve.
     p = _project_or_404(project)
     try:
-        _, manifest, forge = _forge_and_manifest(project)
+        _, manifest, forge = _its_forge_and_manifest(project, issue)
         approvers, tag_prefix = manifest.prod_approvers, manifest.prod_tag_prefix
     except FileNotFoundError:
         # deployed panel: the registry's repo_path is a placeholder, no checkout exists —
@@ -3456,7 +3646,11 @@ def promote_info(project: str, issue: str) -> dict:
         # THE FORGE AXIS ASKS ITS OWN CREDENTIAL. `github_app.token_from_env()` stood here —
         # one vendor's mint handed to `build_forge` for ANY forge kind, and it overrode a
         # project's own `token_env` because an explicit `token=` wins over what a row resolves.
-        forge = build_forge(p, token=forge_token_for(p) or deployment_forge_token(p))
+        # THE CARD'S OWN REPOSITORY (#1288): the version suggested is the next one of what is released
+        from beeverforge.runtime.card_repo import _runner_view
+
+        forge = build_forge(_runner_view(p, issue)[0],
+                            token=forge_token_for(p) or deployment_forge_token(p))
         approvers, tag_prefix = _env_prod_approvers() or list_approvers(), "v"
     latest = forge.latest_tag()
     window = _step_up_window()
@@ -3739,6 +3933,7 @@ async def temporal_stream(request: Request) -> StreamingResponse:
             payload = json.dumps(frame, sort_keys=True)
             if payload != last:
                 yield f"data: {payload}\n\n"
+                event_feed.feed().publish_temporal(frame)
                 last = payload
             else:
                 # HEARTBEAT: with no state change nothing would traverse the wire, and App
@@ -3748,6 +3943,143 @@ async def temporal_stream(request: Request) -> StreamingResponse:
                 # the stream alive; EventSource ignores it but the socket stays open.
                 yield ": hb\n\n"
             await asyncio.sleep(2)
+
+    return _event_stream(request, gen())
+
+
+#: The one typed stream every told event of this process arrives on (#529). Born under `/api/v1/`,
+#: like every other new read, with no unversioned alias; the four streams above stay until a
+#: deprecation is decided.
+EVENTS_STREAM_PATH = "/api/v1/events"
+EVENT_STREAM_TICK = 2.0
+
+
+def _event_about_card(envelope: dict, project: str, ref: str) -> bool:
+    """Whether `envelope` names the card `ref` of `project` — its run's `ticket_id`, issue or ref."""
+    from beeverforge.contracts.refs import canonical_ref
+
+    if envelope.get("project") != project:
+        return False
+    data = envelope.get("data") or {}
+    return any(isinstance(data.get(key), str) and canonical_ref(data[key]) == ref
+               for key in ("ticket_id", "issue", "ref"))
+
+
+async def _event_temporal_once(feed, *, opening_for: object = None) -> None:
+    """Read the durable jobs through their read (`temporal_jobs`) and publish the frame."""
+    try:
+        frame = await temporal_jobs()
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — one failed read is a dropped frame, not a dead stream
+        log.info("the unified stream could not read the engine's jobs (%s)", str(exc)[:200])
+        return
+    if isinstance(frame, dict):
+        feed.publish_temporal(frame, opening_for=opening_for)
+
+
+async def _event_card_once(feed, project: str, ref: str) -> None:
+    """Read the card's journal through its read (`_events`) and publish its new lines."""
+    try:
+        lines = await asyncio.to_thread(_events, project, ref)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        log.info("the unified stream could not read %s#%s's journal (%s)", project, ref,
+                 str(exc)[:200])
+        return
+    if isinstance(lines, list):
+        feed.publish_log_lines(project, ref, lines)
+
+
+@app.get(EVENTS_STREAM_PATH)
+async def events_stream(request: Request, product: str = "", card: str = "",
+                        cursor: str = "") -> StreamingResponse:
+    """What the four streams push, on one typed, resumable stream.
+
+    Each frame is the envelope of `docs/reference/events.schema.json` (`kind`, `id`, `at`,
+    `project`, `product`, `data`), sent as an unnamed server-sent event with `id: <n>`; a client
+    that reconnects with `Last-Event-ID: <n>` (or `?cursor=<n>`) gets every event after it, in
+    order, none lost and none repeated. Without an id it starts at the next event. `?product=<key>`
+    narrows to one product's events and `?card=<project>/<ref>` to one card's run. The existing
+    four streams keep working."""
+    from beeverforge.actions import _clean_ref
+    from beeverforge.product.conversation import is_private, owner_of
+
+    last_id = (request.headers.get("last-event-id") or cursor or "").strip()
+    start: int | None = None
+    if last_id:
+        if not last_id.isdigit():
+            raise HTTPException(status_code=400,
+                                detail=f"that event id is not one this stream gave: "
+                                       f"{last_id[:80]!r}")
+        start = int(last_id)
+    card_project = card_ref = ""
+    if card:
+        card_project, sep, card_ref = card.partition("/")
+        if not sep or not card_project or not card_ref:
+            raise HTTPException(status_code=400,
+                                detail="card must name a project and a card as <project>/<ref>")
+        clean, problem = _clean_ref(card_ref)
+        if problem:
+            raise HTTPException(status_code=400, detail=problem)
+        card_ref = clean
+    actor = await asyncio.to_thread(_actor, request)
+    can_product = actor.scopes is None or actions.PRODUCT in actor.scopes
+    conversation = getattr(actor, "conversation", "") or ""
+    person = owner_of(conversation) if is_private(conversation) else ""
+
+    opened = object()  # this connection, for the snapshot only it is told
+
+    def _sends(record: dict) -> bool:
+        if record.get("only_reader") not in (None, opened):
+            return False
+        if record.get("only_person") and record["only_person"] != person:
+            return False
+        if record["source"] == "/api/product/stream" and not can_product:
+            return False
+        envelope = record["envelope"]
+        if product and envelope.get("product") != product:
+            return False
+        if card_ref and not _event_about_card(envelope, card_project, card_ref):
+            return False
+        return True
+
+    async def gen():
+        feed = event_feed.feed()
+        seen = feed.latest() if start is None else start
+        await _event_temporal_once(feed, opening_for=opened)
+        if card_ref:
+            await _event_card_once(feed, card_project, card_ref)
+        resynced = False
+        while True:
+            records, expired = feed.after(seen)
+            sent = False
+            if expired and not resynced:
+                resynced = True
+                resync = feed.resync_frame(product)
+                seen = int(resync["id"])
+                yield (f"id: {resync['id']}\ndata: {json.dumps(resync, sort_keys=True)}\n\n")
+                sent = True
+            else:
+                for record in records:
+                    seen = record["seq"]
+                    if _sends(record):
+                        envelope = record["envelope"]
+                        if envelope["kind"] == "said":
+                            speaker = envelope["data"].get("speaker")
+                            envelope = {**envelope, "data": {
+                                **envelope["data"],
+                                "mine": bool(speaker) and speaker == actor.id}}
+                        yield (f"id: {record['id']}\ndata: "
+                               f"{json.dumps(envelope, sort_keys=True)}\n\n")
+                        sent = True
+            if not sent:
+                yield ": hb\n\n"
+            await asyncio.sleep(EVENT_STREAM_TICK)
+            await _event_temporal_once(feed)
+            if card_ref:
+                await _event_card_once(feed, card_project, card_ref)
 
     return _event_stream(request, gen())
 
@@ -3795,6 +4127,52 @@ async def scan_now(project: str, request: Request) -> dict:
     return {"started": outcome.data.get("started", []), "skipped": outcome.data.get("skipped", []),
             "todo": outcome.data.get("todo", []), "running": outcome.data.get("running", []),
             "message": outcome.message}
+
+
+class ProjectChanged(BaseModel):
+    """The HTTP receiver's body: the platform's own "project P changed", never a vendor's event
+    shape."""
+
+    project: str
+
+
+@app.post("/hooks/project-changed", include_in_schema=False)
+async def project_changed_receiver(request: Request) -> dict:
+    """The `http` trigger row's authenticated receiver: `{"project": "P"}` with the deployment's
+    trigger credential as `Authorization: Bearer <secret>` starts the same `scan` action the
+    poller starts work through. A caller without the credential is refused before its body is
+    read, and the polling schedule stays in place as the fallback."""
+    from beeverforge.adapters.trigger.registry import build_trigger
+
+    trigger = build_trigger()
+    if not getattr(trigger, "receiver", False):
+        raise HTTPException(status_code=404,
+                            detail="no HTTP trigger receiver is configured — set "
+                                   "BEEVERFORGE_TRIGGER=http and BEEVERFORGE_TRIGGER_TOKEN")
+    authorization = request.headers.get("authorization", "")
+    given = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+    if not trigger.authorised(given):
+        log.warning("BEEVERFORGE_TRIGGER_REFUSED a caller without the receiver's credential was "
+                    "refused on POST /hooks/project-changed")
+        raise HTTPException(status_code=401, detail="unauthorized")
+    raw = await request.body()
+    try:
+        loaded = json.loads(raw) if raw else None
+    except ValueError:
+        raise RequestValidationError([{"type": "json_invalid", "loc": ("body",),
+                                       "msg": "JSON decode error", "input": {}}]) from None
+    try:
+        body = ProjectChanged.model_validate(loaded)
+    except ValidationError as exc:
+        raise RequestValidationError(exc.errors()) from None
+    project = str(body.project or "").strip()
+    if not project:
+        raise HTTPException(status_code=400, detail="project is empty — name the project that "
+                                                    "changed")
+    outcome = await trigger.project_changed(project)
+    _raise_unless_ok(outcome)
+    return {"ok": True, "trigger": trigger.kind, "project": project, "message": outcome.message,
+            **dict(outcome.data)}
 
 
 @app.post("/api/temporal/approve/{project}/{issue}", dependencies=_AUTH,
@@ -4008,7 +4386,7 @@ class TemporalActRefusal(BaseModel):
 async def temporal_act(project: str, issue: str, body: ActBody, request: Request) -> dict:
     """Single-line strict (ADR-0010): the operator's (or a bot's — same API) decision on a
     PARKED job — 'resume' (re-run / retry a rate-limit now / proceed with a chosen option) or
-    'skip' (free the floor). `choice` is the DecisionRequest option key when the park asked a
+    'skip' (set the card aside). `choice` is the DecisionRequest option key when the park asked a
     question.
 
     A MAPPING NOW, not an implementation (C-23). It keeps its URL and its response shape because
@@ -4405,12 +4783,12 @@ def whoami(request: Request) -> dict:
     panel token. It is not the same as `[]`, and a front end must not read it as "no areas"."""
     from beeverforge.policy import authz
 
-    subject = _subject(request)
+    subject = _with_the_open_deployments_role(_subject(request))
     scopes = _scopes_of(subject)
     return {"id": subject.id, "display": subject.display or subject.id or "",
             "known": subject.known,
             "scopes": sorted(scopes) if scopes is not None else None,
-            "roles": sorted(authz.roles_of(subject)),
+            "roles": sorted(authz.roles_of(subject, env=os.environ)),
             # WHERE TO END THIS SESSION, when the deployment has a login to end (#33). Null on a
             # token deployment: there is nothing to sign out of, and a page must not draw a door.
             "logout": _sso.LOGOUT_PATH

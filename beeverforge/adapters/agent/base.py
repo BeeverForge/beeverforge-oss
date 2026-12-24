@@ -17,10 +17,12 @@ import logging
 import shlex
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol, runtime_checkable
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_serializer
 
+from beeverforge.adapters.forge.base import ERROR_TOKEN, error_anchored_excerpt
 from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
 from beeverforge.adapters.tracker.parse import unnamed_text
 from beeverforge.contracts import AgentRunResult, Ticket
@@ -53,6 +55,10 @@ class InlinedDocument(BaseModel):
     open_at: str | None = None
     text: str
     chars_on_disk: int
+    #: The document as it is on disk when `text` is a cut of it, `""` when it is not. For the
+    #: reviewer, which cannot open the file from its prompt: it is shown whole where the prompt
+    #: budget has room (`context._fit`). The builder's brief names the cut and the path instead.
+    whole: str = Field(default="", exclude=True, repr=False)
     #: WHOLE AND FIRST (T7): a design record of the product the card, its requirement or its
     #: documents cite — never cut, never left out by the budget, and inlined before every other
     #: declared document. False for every other document, which is fitted as before.
@@ -195,6 +201,9 @@ class AgentContext(BaseModel):
     #: own field so the brief puts it ahead of every other sizing text, and the sizer's role prompt
     #: drops its conflicting wording when it is set (#1146).
     size_rule: str = ""
+    #: THE PROJECT'S `effort_budget_turns`, when the sizer is handed it (#509): the base the size
+    #: buckets (`xs`, `s`, `m`, `l`) are shares of. None on every other pass, which renders nothing.
+    effort_budget_turns: int | None = None
     constraints: list[str] = Field(default_factory=list)
     #: The declared documents, in the cascade's order: `docs.constraints`, then the framework
     #: baseline, a profile's additions, the operator tier and the project's own guidelines last.
@@ -231,6 +240,11 @@ class AgentContext(BaseModel):
     #: author may instruct the run (`CardComment.standing`): the instructions bind, in a block of
     #: their own; everything else is context, fenced as DATA. Bounded. Empty on every other run.
     said_since: list[CardComment] = Field(default_factory=list)
+    #: WHAT THE CARDS THIS ONE WAITED FOR PUBLISHED, in other repositories of the product
+    #: (`runtime/published.py`): the version it is to use, or that none could be read and why, one
+    #: sentence each. A run's own names are in them, so the brief fences them as DATA. Empty for a
+    #: card that waited for none.
+    published: list[str] = Field(default_factory=list)
     #: THE COMMITS A PERSON LEFT ON THIS CARD'S BRANCH after the factory's last, one line each
     #: (`orchestrator/a_persons_mend.py`): the workspace IS the branch as they left it, and the
     #: builder completes it against the criteria instead of building the card again. The commits'
@@ -241,6 +255,8 @@ class AgentContext(BaseModel):
     #: card can be done and proven (`org_defaults/roles/sizer.md`, `waits_section`). Refs as the
     #: platform spells them; empty on every other pass, which then renders nothing.
     waits_to_judge: list[str] = Field(default_factory=list)
+    #: …and the ones past the number that is looked up, so nobody knows whether they are open cards.
+    waits_not_looked_up: list[str] = Field(default_factory=list)
     #: WHAT THE CARD WAITS FOR IN WORDS THAT NAME NO CARD (`runtime/waits.py::Unread`): the words,
     #: the cards of the board they can mean as `#12 (open) title`, and how many more there are. The
     #: sizer says, in the same call, which cards each means. Empty on every other pass.
@@ -275,6 +291,15 @@ class AgentContext(BaseModel):
     #: HOW THIS PASS RUNS THE PROJECT'S TESTS ITSELF; None for a project with no gate that runs any,
     #: which renders nothing.
     how_to_test: HowToTest | None = None
+
+    @model_serializer(mode="wrap")
+    def _published_only_when_there_is_one(self, handler):
+        """The context as it always was written for a card that waited for nothing in another
+        repository."""
+        written = handler(self)
+        if isinstance(written, dict) and not written.get("published", True):
+            written.pop("published")
+        return written
 
     def document_texts(self, source: str | None = None) -> list[str]:
         """The texts of the declared documents — every one, or those of one `source` — before any
@@ -374,6 +399,12 @@ class JudgmentAgentAdapter(Protocol):
         ...
 
 
+#: The settings of the one check of a card before its job (`runtime/rehearsal.py`): the turns a
+#: harness that counts them may take, and the seconds any harness may. A check that reached either
+#: is told by it, so they are named where every harness and the door read them.
+REHEARSAL_TURNS_VARIABLE = "BEEVERFORGE_REHEARSAL_MAX_TURNS"
+REHEARSAL_TIMEOUT_VARIABLE = "BEEVERFORGE_REHEARSAL_TIMEOUT"
+
 #: The Linux single-argument ceiling — `MAX_ARG_STRLEN`, 32 pages, 128 KiB, whatever `ARG_MAX`
 #: says. A harness's prompt used to travel as one argv element, so a prompt past this raised
 #: `OSError: [Errno 7] Argument list too long: '/bin/sh'` out of Popen before the harness was ever a
@@ -402,7 +433,8 @@ HARNESSES_WITHOUT_STAGED_PROMPT = frozenset({"kimi"})
 #: opencode's profile). The kind STAYS here the day `--agent-file` is wired (#785): that file
 #: removes `Write` from the model's tools, but a shell tool left in the list can still write, and
 #: the measurement costs one `git` call per plan pass. ONE PLACE, read by the planner check in
-#: `JobRunner.run`, so which harnesses are measured cannot drift from what the adapters claim.
+#: `JobRunner.run`, so which harnesses are measured cannot drift from what the adapters claim. The
+#: product role's views hold copies, not links, for these (#168, `ProductModule._own_view`).
 PLANNERS_READ_ONLY_BY_INSTRUCTION = frozenset({"kimi"})
 
 
@@ -544,6 +576,57 @@ def smoke_reply_for(adapter: object, out: str) -> str | None:
     ticket's summary is read from exactly there."""
     read = getattr(adapter, "smoke_reply", None)
     return read(out) if callable(read) else None
+
+
+#: The name the factory's one tool server goes by in a harness's configuration (ADR-0061).
+TOOL_SERVER = "factory"
+
+
+@dataclass(frozen=True)
+class SessionTurn:
+    """ONE TURN OF A CONTINUING SESSION, as the platform asks a harness for it (ADR-0061).
+
+    A ROW CAPABILITY, NOT A PORT METHOD, asked with `converses`, as a forge's `rerun_failed` is. A
+    harness declares it when it passes the session's contract: it goes on with a session by name,
+    it takes the platform's tool server and no other, and it reports every call. On a harness that
+    does not, a project that asks for a session is refused by name, never answered by less.
+
+    `session` is the platform's name for the session, the same on every turn. `home` is the
+    directory the harness keeps it in, and its whole home: nothing of the account that runs the
+    worker is in it. `instructions` is the page the role is instructed with, IN PLACE of the
+    harness's own. `tools` is the command the harness starts as its one tool server. `edits` is the
+    one directory it may write in, for a role that mends with its own hands; None, it only reads."""
+
+    message: str
+    session: str
+    home: Path
+    instructions: Path
+    tools: tuple[str, ...]
+    seconds: int
+    edits: Path | None = None
+
+
+def private_home(path: Path) -> Path:
+    """`path`, a session's home, made if it is not there and readable by this user alone. A home
+    holds what the person said, the harness's transcript of it and what the tools did; the shared
+    volume's default left it open to every user of the machine (and to a container that mounts the
+    volume as another one). A directory closed is closed to what is under it, whatever each file's
+    own mode."""
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path.chmod(0o700)
+    return path
+
+
+class SessionLost(Exception):
+    """The harness cannot go on with the session it was asked for: it is not where it was left, or
+    it no longer fits. The conversation is not lost with it: the platform holds its record, and
+    opens another session from that."""
+
+
+def converses(agent: object) -> bool:
+    """Whether this harness can answer as a continuing session (`SessionTurn`)."""
+    return callable(getattr(agent, "converse", None)) and callable(
+        getattr(agent, "remembers", None))
 
 
 def final_text(res) -> str:
@@ -885,6 +968,37 @@ def _one_line(value: object, limit: int = 120) -> str:
     return text[:limit]
 
 
+#: The most of what a repair pass must fix that codex, kimi and opencode hand on.
+FAILURES_MAX_CHARS = 12_000
+
+
+def failures_shown(failure_log: str) -> str:
+    """What a repair pass must fix, within `FAILURES_MAX_CHARS`, its cut said where it was made
+    (#1298): three harnesses kept the first 12,000 characters and dropped the rest in silence.
+
+    A log with `##[error]` lines is cut around them (`error_anchored_excerpt`). Anything else keeps
+    its first and its last half, the mark counted in the bound: the text can be several gates'
+    output, whose last one fails at the end, or a review's findings, whose first is usually the
+    worst."""
+    total = len(failure_log)
+    if total <= FAILURES_MAX_CHARS:
+        return failure_log
+    if ERROR_TOKEN in failure_log:
+        return error_anchored_excerpt(failure_log, FAILURES_MAX_CHARS)
+    half = FAILURES_MAX_CHARS // 2
+
+    def cut(n: int) -> str:
+        return (f"{failure_log[:n]}\n\n[... this was cut here: {total:,} characters in total, the "
+                f"first {n:,} and the last {n:,} shown. Fixing what is shown may not be all "
+                f"there is to fix.]\n\n{failure_log[total - n:]}")
+
+    shown = cut(half)
+    while len(shown) > FAILURES_MAX_CHARS:
+        half -= len(shown) - FAILURES_MAX_CHARS
+        shown = cut(half)
+    return shown
+
+
 #: THE TWO KINDS OF BLOCK a brief fences: what never binds, and what a person who may instruct
 #: the card said.
 _A_DATA, _AN_INSTRUCTION = "data", "instruction"
@@ -1193,17 +1307,34 @@ def ticket_brief(context: AgentContext, *, failures: str = "",
                    nonce=nonce)
 
 
-def waits_section(refs) -> list[str]:
+def effort_budget_section(context: AgentContext) -> list[str]:
+    """The project's `effort_budget_turns`, when the sizer is handed it (#509): the size buckets
+    are shares of this number, so the prompt names it. Nothing on a pass that is not sizing."""
+    if context.effort_budget_turns is None:
+        return []
+    return ["", "## Effort budget — the project's `effort_budget_turns`",
+            f"The project's `effort_budget_turns` is {context.effort_budget_turns} agent turns: "
+            "the whole job's budget. The size buckets in your instructions are shares of it."]
+
+
+def waits_section(refs, not_looked_up=()) -> list[str]:
     """The lines that ask the sizer what a card waits for (#1025): the open cards its text names,
     which nobody decided it waits for. Its instructions say what to answer (`waits` in the
-    verdict); the refs are the platform's own spelling, so they sit outside any fence."""
+    verdict); the refs are the platform's own spelling, so they sit outside any fence. THE ONES
+    PAST THE NUMBER THAT IS LOOKED UP are named apart (#1298): whether each is an open card is not
+    known, so no `waits` is asked for them, and one this card needs first is said as missing."""
     named = [str(r) for r in refs or () if str(r).strip()]
-    if not named:
-        return []
-    return ["", "## Cards this card names that are open on this board",
-            ", ".join(_one_line(r) for r in named),
-            "Nobody decided whether this card waits for them: answer `waits` for each, as your "
-            "instructions say."]
+    lines = [] if not named else [
+        "", "## Cards this card names that are open on this board",
+        ", ".join(_one_line(r) for r in named),
+        "Nobody decided whether this card waits for them: answer `waits` for each, as your "
+        "instructions say."]
+    if more := [_one_line(r) for r in not_looked_up or () if str(r).strip()]:
+        lines += ["", "## Numbers this card names that were not looked up",
+                  f"{len(more)} more than are looked up: {_one_line(', '.join(more), 400)}",
+                  "Give no `waits` for them. When this card's criteria cannot be met until one of "
+                  "them is delivered, say it under `missing`, as a `dependency` with its `card`."]
+    return lines
 
 
 def unread_waits_section(context: AgentContext, nonce: str) -> list[str]:
@@ -1309,6 +1440,21 @@ def said_since_section(said: list[CardComment], nonce: str) -> list[str]:
         out += ["", f"## Also on the card — {_DATA}", "", CONTEXT_HEADING,
                 *_bounded(context, nonce, SAID_CONTEXT_MAX_CHARS)]
     return out
+
+
+def published_section(lines: list[str], nonce: str) -> list[str]:
+    """THE VERSION TO USE OF WHAT ANOTHER REPOSITORY PUBLISHED for this card — read off the run that
+    delivered it, never chosen — or that none could be read. Nothing for a card that waited for no
+    other repository."""
+    if not lines:
+        return []
+    return ["", f"## Published by the cards this one waited for — {_DATA}", "",
+            "These live in other repositories of the product, and reach this one only as what they "
+            "published. Where a version is named, pin exactly that one: never `latest`, a range, "
+            "or a version you remember. Where none could be read, look for it in what this "
+            "repository already pins and in the package source it declares; if the card needs a "
+            "version you cannot establish, stop and say so instead of guessing one.",
+            "", *_fenced(nonce, *(f"- {_one_line(x, 800)}" for x in lines))]
 
 
 def a_mend_section(lines: list[str], nonce: str) -> list[str]:
@@ -1590,7 +1736,8 @@ def _brief_nonce(context: AgentContext, failures: str) -> str:
     product = context.product
     lent = (product.requirement_text, product.note, product.unread) if product else ()
     said = [f"{c.author} {c.text}" for c in context.said_since]
-    said += [*context.waits_unread, *context.waits_can_mean, *context.a_mend]
+    said += [*context.published,
+             *context.waits_unread, *context.waits_can_mean, *context.a_mend]
     return _marker_nonce([str(v) for v in (t.title, t.objective, t.context, context.knowledge_map,
                                            failures, context.another_pass, *said, *t.in_scope,
                                            *criteria, *t.out_of_scope, t.from_parent,
@@ -1648,11 +1795,13 @@ def _render(context: AgentContext, kept: list[InlinedDocument],
                       "said by the person who asked for it (build this as a new change from the "
                       "base branch)"] + _fenced(nonce, context.another_pass)
     parts += said_since_section(context.said_since, nonce)
+    parts += published_section(context.published, nonce)
     parts += a_mend_section(context.a_mend, nonce)
     parts += document_section(context.document)
     parts += delivery_section(context.delivery)
     parts += product_section(context.product, nonce)
     parts += how_to_test_section(context.how_to_test)
+    parts += effort_budget_section(context)
     if failures:
         parts += _handed(nonce, failures, this_pass)
 
@@ -1701,7 +1850,7 @@ def _render(context: AgentContext, kept: list[InlinedDocument],
         parts += ["", f"## Answered by a person — {_ANSWERED}", "",
                   "### Decision already made (by a human — follow it, do NOT re-ask)",
                   context.decision]
-    parts += waits_section(context.waits_to_judge)
+    parts += waits_section(context.waits_to_judge, context.waits_not_looked_up)
     parts += unread_waits_section(context, nonce)
     return "\n".join(parts)
 

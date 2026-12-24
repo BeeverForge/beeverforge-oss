@@ -1,0 +1,155 @@
+"""WHAT THE ROLE PROPOSED AND THE PERSON HAS NOT YET AGREED TO: one row for each (record 0066).
+
+A row is the requirement exactly as `requirement do: write` takes it, kept under an id of its own
+(random, never made from words) until it is agreed, dropped by the person's word, or replaced by
+other terms the role proposes FOR IT. No clock, no slot, no lapse, no notice: proposing never
+touches any other row. `confirm` is given the ids the person agreed to, and nothing here reads what
+they wrote."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import secrets
+import time
+
+from beeverforge.roles import places
+
+WAITS, DONE, DROPPED = "waits", "done", "dropped"
+
+
+def _dir(project):
+    return places.shelf(project) / "waiting"
+
+
+@contextlib.contextmanager
+def _locked(project):
+    _dir(project).mkdir(parents=True, exist_ok=True)
+    with places.lock_of(_dir(project) / ".lock").held(timeout=places.RECORD_LOCK_SECONDS):
+        yield
+
+
+def _write(project, row: dict) -> None:
+    path = _dir(project) / f"{row['id']}.json"
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(row, ensure_ascii=False, default=str), encoding="utf-8")
+    tmp.replace(path)
+
+
+def put(project, *, person: str, conversation: str, message: str, draft: dict) -> dict:
+    """A proposal kept, not yet shown: `shown` becomes true when the turn ends with the role's own
+    words sent to the person (`mark_shown`)."""
+    row = {"id": "S" + secrets.token_hex(3), "person": person, "conversation": conversation,
+           "message": message, "at": time.time(), "shown": False, "draft": draft,
+           "state": WAITS, "outcome": ""}
+    with _locked(project):
+        _write(project, row)
+    return row
+
+
+def get(project, row_id: str) -> dict | None:
+    try:
+        return json.loads((_dir(project) / f"{row_id}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def waiting(project, person: str, conversation: str) -> list[dict]:
+    """The rows that wait for this person here, oldest first."""
+    out = []
+    for path in _dir(project).glob("S*.json") if _dir(project).is_dir() else ():
+        try:
+            row = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if (row.get("state") == WAITS and row.get("person") == person
+                and row.get("conversation") == conversation):
+            out.append(row)
+    return sorted(out, key=lambda r: r["at"])
+
+
+def of_person(project, person: str) -> list[dict]:
+    """The rows that wait for this person's yes, wherever they were proposed, oldest first."""
+    out = []
+    for path in _dir(project).glob("S*.json") if _dir(project).is_dir() else ():
+        try:
+            row = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if row.get("state") == WAITS and row.get("person") == person:
+            out.append(row)
+    return sorted(out, key=lambda r: r["at"])
+
+
+def settle(project, row_id: str, state: str, outcome: str = "") -> None:
+    with _locked(project):
+        row = get(project, row_id)
+        if row is not None and row.get("state") == WAITS:
+            _write(project, {**row, "state": state, "outcome": outcome})
+
+
+def mark_shown(project, message: str, at: float | None = None) -> None:
+    """The turn that answered `message` ended with the role's own words sent: what it proposed was
+    heard."""
+    with _locked(project):
+        for path in _dir(project).glob("S*.json"):
+            row = json.loads(path.read_text(encoding="utf-8"))
+            if row.get("message") == message and not row.get("shown"):
+                _write(project, {**row, "shown": True, "shown_at": at or time.time()})
+
+
+def others(project, person: str, conversation: str) -> list[dict]:
+    """What waits for anybody else's yes (or in another conversation): the role knows it and stays
+    coherent, and says no more than that something similar is being prepared."""
+    out = []
+    for path in _dir(project).glob("S*.json") if _dir(project).is_dir() else ():
+        try:
+            row = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if row.get("state") == WAITS and row.get("conversation") != conversation:
+            out.append(row)
+    return out
+
+
+def told(desk) -> str:
+    """What waits for this person's yes here, for the role at each message: the id, the title, and
+    when it was kept."""
+    rows = waiting(desk.project, desk.person, desk.conversation)
+    if not rows:
+        return ""
+    lines = [f"- `{row['id']}` {row['draft'].get('title', '')} "
+             f"({time.strftime('%Y-%m-%d %H:%M', time.gmtime(row['at']))} UTC)" for row in rows]
+    return ("KEPT FOR THEIR YES, nothing written yet:\n" + "\n".join(lines)
+            + "\nWhen this message agrees to some or all of them, call `confirm` with their ids; "
+              "when it does not, do not. A question, a doubt, a condition or a \"later\" is no "
+              "yes; "
+              "when you are not sure, ask them in a few words.")
+
+
+def heard_whole(row: dict, person: str, conversation: str) -> bool:
+    """Whether `person`, in `conversation`, may hear `row` whole: the same conversation, or
+    the same person in a private conversation of theirs while in one. In a room only what was said
+    in that room; anybody else, only that something similar is being prepared."""
+    from beeverforge.product.conversation import is_private
+
+    if row.get("conversation") == conversation:
+        return True
+    return (row.get("person") == person and is_private(row.get("conversation", ""))
+            and is_private(conversation))
+
+
+def forget(project, conversation: str) -> int:
+    """A deleted conversation takes with it what waited in it, terms and all."""
+    gone = 0
+    with _locked(project):
+        for path in _dir(project).glob("S*.json"):
+            try:
+                row = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if row.get("conversation") == conversation:
+                path.unlink(missing_ok=True)
+                gone += 1
+    return gone

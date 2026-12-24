@@ -30,7 +30,6 @@ up acting on the word of whoever found the URL.
 from __future__ import annotations
 
 import logging
-import os
 from dataclasses import dataclass
 
 from beeverforge.identity.base import Subject
@@ -78,6 +77,12 @@ def __getattr__(name: str):
 
 
 def _names(subject: Subject) -> set[str]:
+    # AN ANONYMOUS SUBJECT HAS NO NAME TO MATCH a project's `admins`, `product.admins` or `roles:`
+    # entry or the host's approver list (ADR-0057 D1): its groups scope the credential, they do not
+    # grant it a role by name, or a shared product token would become a product-owner wherever a
+    # project lists the group `product`.
+    if not getattr(subject, "known", bool(getattr(subject, "id", ""))):
+        return set()
     names = {str(getattr(subject, "id", "") or ""),
              *(str(g) for g in (getattr(subject, "groups", ()) or ()))}
     names.discard("")
@@ -102,18 +107,21 @@ def _project_roles(project, subject: Subject) -> set[str]:
     return roles
 
 
-def _host_approver_roles(subject: Subject) -> set[str]:
+def _host_approver_roles(subject: Subject, env=None) -> set[str]:
     names = _names(subject)
     if not names:
         return set()
     roles: set[str] = set()
-    raw = str(os.environ.get(PROD_APPROVERS_ENV, "") or "")
+    source = env if env is not None else {}
+    raw = str(source.get(PROD_APPROVERS_ENV, "") or "")
     if any(name.strip() in names for name in raw.split(",") if name.strip()):
         roles.add(APPROVER)
+    if env is None:
+        return roles  # the transports hand the environment in; without it the host grants nothing
     from beeverforge import approvals
 
     try:
-        stored = approvals.source()
+        stored = approvals.source(env)
     except Exception as exc:  # noqa: BLE001 — the policy never raises
         log.error("BEEVERFORGE_APPROVER_STORE_UNREADABLE the legacy approver store could not be "
                   "read (%s); granting no approver role from it", type(exc).__name__)
@@ -127,13 +135,15 @@ def _host_approver_roles(subject: Subject) -> set[str]:
     return roles
 
 
-def _approver_store_problem(subject: Subject) -> str:
+def _approver_store_problem(subject: Subject, env=None) -> str:
     """Why the legacy approver store cannot say whether `subject` holds the role; empty when it
     can. The entries of that store are the people holding the approver role for this release."""
+    if env is None:
+        return ""
     from beeverforge import approvals
 
     try:
-        stored = approvals.source()
+        stored = approvals.source(env)
     except Exception as exc:  # noqa: BLE001 — the policy never raises
         return f"the legacy approver store could not be read ({type(exc).__name__})"
     if stored.problem:
@@ -143,20 +153,21 @@ def _approver_store_problem(subject: Subject) -> str:
     return ""
 
 
-def roles_of(subject: Subject | None, project=None) -> frozenset[str]:
+def roles_of(subject: Subject | None, project=None, *, env=None) -> frozenset[str]:
     """Every role `subject` holds here; never raises, an empty set means nobody."""
     if subject is None:
         return frozenset()
     roles: set[str] = set(getattr(subject, "roles", ()) or ())
+    # A GROUP'S NAME GRANTS ONLY THE TWO AREA WORDS. A directory chooses its own group names, so one
+    # called `approver` or `admin` is nobody's grant: a role arrives in `subject.roles`, set by the
+    # provider from host configuration or its group map (ADR-0057 D3)
     for group in tuple(getattr(subject, "groups", ()) or ()):
-        roles.update(roles_from_group(group))
-    via = str(getattr(subject, "via", "") or "")
-    if via == "cli" or (via == "internal" and str(getattr(subject, "id", "")) == "system"):
-        roles.update(ROLES)
+        if str(group).strip() in SCOPES:
+            roles.update(roles_from_group(group))
     try:
         if project is not None:
             roles.update(_project_roles(project, subject))
-        roles.update(_host_approver_roles(subject))
+        roles.update(_host_approver_roles(subject, env))
     except Exception as exc:  # noqa: BLE001
         log.warning("BEEVERFORGE_AUTHZ_GRANTS_UNREAD a grant source could not be read (%s); "
                     "granting nothing from it", type(exc).__name__)
@@ -191,7 +202,7 @@ def _denied_role(subject, role: str, name: str) -> Decision:
 
 
 def may(subject: Subject, *, action=None, project=None, scope: str | None = None,
-        on=None) -> Decision:
+        on=None, env=None) -> Decision:
     if action is not None:
         role = str(getattr(action, "role", "") or "")
         wanted = str(getattr(action, "scope", "") or FLOOR)
@@ -205,11 +216,11 @@ def may(subject: Subject, *, action=None, project=None, scope: str | None = None
             return Decision(False, f"unknown authorization role {role!r}")
         if wanted == PRODUCT and _product_off(project):
             return Decision(False, "the product role is not enabled on this project")
-        held = roles_of(subject, project)
+        held = roles_of(subject, project, env=env)
         if any(satisfies(h, role) and wanted in ROLE_AREAS.get(h, ()) for h in held):
             return Decision(True)
         if role == APPROVER:
-            problem = _approver_store_problem(subject)
+            problem = _approver_store_problem(subject, env)
             if problem:
                 log.error("BEEVERFORGE_APPROVER_STORE_UNREADABLE the approver role could not be "
                           "decided — %s", problem)
@@ -223,7 +234,7 @@ def may(subject: Subject, *, action=None, project=None, scope: str | None = None
         return Decision(False, f"unknown authorization scope {wanted!r}")
     if wanted == PRODUCT and _product_off(project):
         return Decision(False, "the product role is not enabled on this project")
-    held = roles_of(subject, project)
+    held = roles_of(subject, project, env=env)
     needed = PRODUCT_OWNER if wanted == PRODUCT else OPERATOR
     if any(satisfies(role, needed) and wanted in ROLE_AREAS.get(role, ()) for role in held):
         return Decision(True)
@@ -233,5 +244,5 @@ def may(subject: Subject, *, action=None, project=None, scope: str | None = None
     return Decision(False, f"{who} is not on this project's {wanted} allowlist")
 
 
-def is_admin(subject: Subject, project, *, scope: str | None = None) -> bool:
-    return bool(may(subject, project=project, scope=FLOOR if scope is None else scope))
+def is_admin(subject: Subject, project, *, scope: str | None = None, env=None) -> bool:
+    return bool(may(subject, project=project, scope=FLOOR if scope is None else scope, env=env))

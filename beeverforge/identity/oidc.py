@@ -83,7 +83,7 @@ from beeverforge.identity.base import (
     refused,
 )
 from beeverforge.identity.local import PRODUCT_GROUP as PRODUCT_GROUP
-from beeverforge.policy.vocabulary import ADMIN, PRODUCT, ROLE_AREAS, roles_from_group
+from beeverforge.policy.vocabulary import ADMIN, PRODUCT, ROLE_AREAS, SCOPES, roles_from_group
 
 log = logging.getLogger("beeverforge.identity")
 
@@ -625,18 +625,26 @@ class OidcIdentity:
         display = str(claims.get("name") or claims.get("preferred_username") or ident).strip()
         groups = self._groups(claims)
         roles: tuple[str, ...] = ()
-        for group in groups:
-            roles += roles_from_group(group)
+        for name in self._names(claims):
+            # only a value of the map, or an area word, is a role: a directory group that happens
+            # to be called `approver` grants nothing (ADR-0057 D3)
+            mapped = self.settings.group_map.get(name)
+            if mapped is None and name not in SCOPES:
+                continue
+            roles += roles_from_group(mapped or name)
         if not roles:
             roles = (ADMIN,)
         return Subject(id=ident, display=display or ident, via=KIND, groups=groups,
                        roles=tuple(dict.fromkeys(roles)))
 
-    def _groups(self, claims: dict) -> tuple[str, ...]:
+    def _names(self, claims: dict) -> list[str]:
+        """The group names the provider asserted, as it spells them."""
         raw = claims.get(self.settings.groups_claim)
-        names = [raw] if isinstance(raw, str) else [str(g) for g in (raw or []) if g is not None]
+        return [raw] if isinstance(raw, str) else [str(g) for g in (raw or []) if g is not None]
+
+    def _groups(self, claims: dict) -> tuple[str, ...]:
         out: list[str] = []
-        for name in names:
+        for name in self._names(claims):
             mapped = self.settings.group_map.get(name, name)
             if mapped and mapped not in out:
                 out.append(mapped)

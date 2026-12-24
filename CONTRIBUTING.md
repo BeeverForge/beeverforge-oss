@@ -9,7 +9,7 @@ On a clean machine, in this order:
 ```bash
 git clone https://github.com/BeeverForge/beeverforge-oss.git
 cd beeverforge-oss
-python3.12 -m venv .venv     # any Python >= 3.12 (pyproject.toml's requires-python); CI runs 3.12
+python3.12 -m venv .venv     # any Python >= 3.12 (pyproject.toml's requires-python)
 source .venv/bin/activate    # make calls whichever pip, python and ruff come first on PATH
 make install                 # pip install -e '.[dev]', plus each package under addons/ where there is one
 make lint                    # ruff check beeverforge/ tests/, then shellcheck over the scripts that ship
@@ -75,7 +75,14 @@ same jobs as before (no job's selection mentions the marker), and a human merges
 and on a marked test that walks nothing, naming the file and the call, so write the marker when it
 tells you to rather than guessing.
 
-**The shard table.** CI splits the unit run into four jobs with `--shard=k/4`
+**Each supported Python.** CI runs the unit tests of a pull request on every Python the classifiers of
+`pyproject.toml` list, and the engine and Docker tests on 3.12, except a release's own `version/`
+pull request, which runs the whole suite on each as a push to `main` does; the nightly release
+starts only from a commit where all of it passed. A failing job names its Python: `unit (3.13, 2)`.
+A version added to the classifiers is added to the matrices of `.github/workflows/ci.yml`, or
+`tests/test_every_python_the_package_names_is_tested.py` fails.
+
+**The shard table.** CI splits the unit run of each Python into four jobs with `--shard=k/4`
 (`make test-unit TEST_SHARD=k TEST_SHARDS=4` runs one locally). A shard is whole test files, and a
 shard never imports a file another shard owns. The files are balanced by
 `tests/shard_durations.json`, the measured seconds of each test file. A file the table does not
@@ -108,7 +115,7 @@ contributor that is the wrong filter — those pages are your map:
 | [README.md](README.md) §The shape | the package tree in one screen: contracts, adapters, orchestrator, runtime |
 | [docs/architecture.md](docs/architecture.md) | how the pieces fit, and the vocabulary the code uses |
 | the `beeverforge-aws` add-on package | the durable engine realised on one cloud — poller, workflow, activities, replay — is drawn in that package's own documents, outside this tree |
-| [docs/adr/](docs/adr/) | **why** — 62 decision records. Read the one nearest your change before arguing with it |
+| [docs/adr/](docs/adr/) | **why** — 68 decision records. Read the one nearest your change before arguing with it |
 | [docs/engineering-lessons.md](docs/engineering-lessons.md) | the defects this codebase has actually paid for, with their measurements |
 | [docs/STATUS.md](docs/STATUS.md) | what is proven end to end and what is not |
 | [docs/developer-guide.md](docs/developer-guide.md) | why an agent is given the instructions it is given — `beeverforge explain` and the cascade it prints — and where a developer or an AI engineer may change them |
@@ -129,32 +136,6 @@ dropped.py`) precisely so that this search works.
   in [`docs/STATUS.md`](docs/STATUS.md)) and drops from
   minutes to seconds. If a test passes alone and fails under `-n auto`, that is the same state
   leak, found earlier.
-- **A new guard is proven by mutation, and there is a runner for it.** If you add a test that
-  asserts a property, break the property on purpose and watch the test go red — a guard that
-  never failed is a guard nobody has checked. Do not do it by hand:
-
-  ```bash
-  python tools/mutate.py tools/mutations/<your-plan>.py
-  ```
-
-  A plan is a `TEST` path and a list of `(label, file, old, new)` cuts (an optional 5th element
-  targets a different test file). The runner checks every anchor matches **exactly once** before
-  it touches anything, restores from a backup outside the tree, and leaves a `.mutate-in-flight`
-  note naming the wound if it is killed mid-cut — `finally` does not survive SIGKILL, and a
-  mutant once sat in a working tree through a full green suite. A surviving cut means one of
-  three things: the guard is weak, the cut is aimed wrong, or **the code is dead** — that last
-  one has been the answer twice.
-- **When you move code a plan names, re-pin its anchor in the same PR.** Anchors rot, and a rotted
-  one is invisible: the plans are not run in CI, so a plan that can no longer run looks exactly
-  like a plan that ran. `git grep -l <the file you moved> tools/mutations/` names the plans to
-  re-run. `tests/test_every_mutation_plan_can_run.py` is the backstop — it applies the runner's own
-  rule to every plan in the directory and fails with the list; it was written the day that rule was
-  first pointed at all of them, and 46 of 154 plans were refused. When a plan's claims move
-  WHOLESALE into another plan, declare `SUPERSEDED_BY = "<plan>.py"` rather than leaving it to be
-  refused — and name it back in the successor's `SUPERSEDES`, so the retirement is written on
-  both ends: a one-ended declaration is skipped by every check on nothing but the author's word,
-  and the runner and the guard refuse it by name. When a single row's code is gone, delete the
-  row with a `# RETIRED <date>: <why>` comment in its place.
 - **Failures speak by name.** Anything a user can hit must refuse with one sentence naming the
   cause and the remedy — never a raw traceback, never a silent no-op. `beeverforge doctor` is
   the bar.
@@ -211,9 +192,9 @@ Every axis is an adapter behind a registry, and an add-on plugs in through the
 `<axis>.<kind> = package:builder` (the role axis as `role.<name>`), its rows join the registry's
 table at lookup time, a built-in row wins a collision, and an unknown kind still refuses by
 name. The axis names an entry point may use are `beeverforge/plugins.py::AXES` (board,
-board_setup, box, box_runner, channel, ci, credential, credential_store, embed, event, extract,
-forge, harness, identity, knowledge_source, metrics, notifier, preview, role, session_store,
-token_pool, tracker), and
+board_setup, box, box_runner, channel, ci, credential, credential_store, document_source,
+embed, event, extract, forge, harness, identity, knowledge_source, lock, metrics, notifier,
+preview, role, session_store, token_pool, tracker, trigger), and
 `tests/test_a_stranger_can_add_an_adapter.py` holds that list equal to what the registries ask
 for — see [docs/core/07-extensibility.md](docs/core/07-extensibility.md), including §10's
 ledger of what is core and what is vendor-owned. The core ships GitHub, Azure DevOps and Jira;

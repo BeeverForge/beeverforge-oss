@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import logging
 
+from beeverforge.contracts import stop as stops
 from beeverforge.contracts.state import JobState
 from beeverforge.lifecycle.table import CardEvent
 from beeverforge.runtime.job_branch import BRANCH
@@ -108,6 +109,11 @@ def apply(project, card: str, result, *, event_id: str = "", tracker=None) -> li
     handed = getattr(result, "handed_back", None)
     if not handed:
         return []
+    from beeverforge.lifecycle import lane_prediction
+
+    on = lane_prediction.recording_on(project)
+    predicted = lane_prediction.prediction_facts(project, card, tracker=tracker) if on else {}
+    changed = _the_change(result) if on else {}
     moved_all = []
     for index, back in enumerate(handed):
         event = OUTCOMES.get(back.state)
@@ -124,6 +130,10 @@ def apply(project, card: str, result, *, event_id: str = "", tracker=None) -> li
         # refused carries the forge's whole sentence, and the box already wrote it on the card
         why = str(back.reason or "")[:400]
         facts: dict[str, object] = {"job_state": back.state.value, "note": "", "reason": why}
+        if entry := stops.kept(back.stop):
+            facts["stop"] = entry       # what kind of stop it is, for whoever counts them
+        facts.update(predicted)
+        facts.update(changed)
         if event is CardEvent.PARKED and back.state is JobState.NEEDS_REFINEMENT:
             # A PARK ABOUT THE RUN THAT ONLY CARRIES THE REFINEMENT STATE (just above): its card is
             # on hold, never "needs refinement" — nothing records it as one (ADR-0055)
@@ -170,6 +180,19 @@ def apply(project, card: str, result, *, event_id: str = "", tracker=None) -> li
             back.event_id = moved.event_id
         moved_all.append(moved)
     return moved_all
+
+
+def _the_change(result) -> dict:
+    """What the run changed, as the card's record keeps it (#1304, part b): its `changed_paths`
+    and `changed_count` from the result, for the measurement to compare with the prediction. `{}`
+    for a result that carries neither."""
+    if not hasattr(result, "changed_paths") and not hasattr(result, "changed_count"):
+        return {}
+    listed = [str(p) for p in (getattr(result, "changed_paths", None) or ())]
+    count = getattr(result, "changed_count", None)
+    return {"changed_paths": listed,
+            "changed_count": count if isinstance(count, int) and not isinstance(count, bool)
+            else None}
 
 
 def _the_product_owners(result) -> bool:

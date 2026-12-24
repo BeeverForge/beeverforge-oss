@@ -88,8 +88,8 @@ def _password_matches(pw: str, stored: str) -> bool:
     return hmac.compare_digest(hashlib.sha256(pw.encode()).hexdigest(), stored)  # legacy
 
 
-def _store_path() -> Path:
-    explicit = os.environ.get("BEEVERFORGE_APPROVERS_FILE")
+def _store_path(env=None) -> Path:
+    explicit = (os.environ if env is None else env).get("BEEVERFORGE_APPROVERS_FILE")
     if explicit:
         return Path(explicit)
     from beeverforge import namespace as _ns
@@ -273,9 +273,10 @@ def _read(text: str, what: str) -> dict:
             "malformed": malformed, "entries": data}
 
 
-def source() -> ApproverSource:
-    path = _store_path()
-    raw = os.environ.get(VARIABLE, "").strip()
+def source(env=None) -> ApproverSource:
+    """The store in force for `env`, the process environment when none is handed in."""
+    path = _store_path(env)
+    raw = str((os.environ if env is None else env).get(VARIABLE, "") or "").strip()
     if raw:
         return ApproverSource(variable=True, path=path, **_read(raw, "its value"))
     text, problem = _file_text(path)

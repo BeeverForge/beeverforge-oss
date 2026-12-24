@@ -258,7 +258,8 @@ async def test_the_row_stops_the_callers_own_conversation_as_the_caller(chat, mo
     from beeverforge.actions.base import Actor
 
     calls = _spy_stop(monkeypatch)
-    by = Actor(id="bruno", via="panel", conversation="person:bruno", admin=True)
+    by = Actor(id="bruno", via="panel", conversation="person:bruno", admin=True,
+                roles=frozenset({"admin"}))
     outcome = await actions.perform("product_stop", by=by, project="books")
     assert outcome.ok, outcome.message
     # the panel gives every credential `admin`; the row asks the PRODUCT's admins, and bruno is not

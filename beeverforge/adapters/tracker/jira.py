@@ -71,6 +71,7 @@ from datetime import UTC, datetime
 from beeverforge.adapters.credential.registry import SHIPPED_ENV
 from beeverforge.adapters.tracker.scope_options import scope_labels as _scope_labels
 from beeverforge.contracts import JobState, Ticket
+from beeverforge.contracts.in_part import WHOLE_BOARD_MAX, list_of, stopped_at
 
 log = logging.getLogger("beeverforge.tracker.jira")
 
@@ -95,12 +96,33 @@ class JiraRefused(RuntimeError):
 #: How many issues one `search/jql` page asks for. Jira's own ceiling for this endpoint is 100.
 _PAGE = 100
 
-#: How many pages `list_tickets` will walk for a single answer. `search/jql` is token-paginated and
-#: reports completeness with `isLast` — it does NOT return a total (verified: the response carries
-#: exactly `isLast`, `issues` and, when there is more, `nextPageToken`) — so "how big is this board"
-#: is a question that can only be answered by walking it. This bounds the walk; hitting it is
-#: logged, because a board read as smaller than it is is the failure this whole port guards.
-_MAX_PAGES = 20
+#: How many pages of one card's comments are read: five thousand of them. Not a setting: the oldest
+#: are read first, so what it leaves out is the newest, and a card with more is a log nobody reads
+#: as a conversation. Reaching it is said in the log.
+_COMMENT_PAGES = 50
+
+
+def every_page(ask, *, limit: int = 0) -> tuple[list[dict], str]:
+    """`(issues, why)` of a search walked to its end: `ask(token)` answers one page, the first for
+    `None`. `search/jql` is token-paginated and reports completeness with `isLast` — it does NOT
+    return a total (verified: the response carries exactly `isLast`, `issues` and, when there is
+    more, `nextPageToken`) — so "how big is this board" is only answered by walking it.
+
+    `why` is `""` when the search was read to its end (or to `limit` issues), and otherwise says
+    how much was: a page that says there is more and names no next one, a token that comes back,
+    or `WHOLE_BOARD_MAX` issues. Raises what `ask` raises."""
+    rows: list[dict] = []
+    token, seen = None, set()
+    while True:
+        page = ask(token)
+        rows.extend(page.get("issues") or [])
+        if page.get("isLast") or 0 < limit <= len(rows):
+            return rows, ""
+        token = page.get("nextPageToken")
+        if not token or token in seen or len(rows) >= WHOLE_BOARD_MAX:
+            return rows, stopped_at(len(rows), "issues")
+        seen.add(token)
+
 
 # THE lifecycle table lives in the CONTRACT now (C-14): both adapters answer the same four
 # questions, and two copies of the bucketing is how they drift. `_column_keys` is this module's
@@ -920,7 +942,7 @@ class JiraTracker:
         the backstop for a server that keeps answering non-empty pages past it."""
         rows: list[dict] = []
         start = 0
-        for _page in range(_MAX_PAGES):
+        for _page in range(_COMMENT_PAGES):
             page = self._call("GET", f"issue/{ref}/comment?startAt={start}&maxResults={_PAGE}")
             got = page.get("comments") or []
             rows.extend(got)
@@ -929,7 +951,7 @@ class JiraTracker:
             if not got or not isinstance(total, int) or start >= total:
                 return rows
         log.warning("stopped reading the comments of %s after %d pages — the answer is the oldest "
-                    "%d and there are more", ref, _MAX_PAGES, len(rows))
+                    "%d and there are more", ref, _COMMENT_PAGES, len(rows))
         return rows
 
     def ticket_url(self, ref: str) -> str:
@@ -1057,15 +1079,20 @@ class JiraTracker:
         jql = (within_scope(f'project = "{self.project_key}"', self.scope_jql)
                + f' AND statusCategory != Done AND summary ~ "\\"{escaped}\\""')
         # `~` is PHRASE search, not equality — Jira has no exact-match operator for summary — so
-        # the page is wide and the equality check happens here. At 5 results the exact match
+        # every page is read and the equality check happens here. At 5 results the exact match
         # could sit on page two whenever one title prefixes others (the split parent prefixing
         # its children is the guaranteed case), find_ticket would answer None, and the splitter's
         # idempotency — this method's entire reason to exist — would file a duplicate.
-        found = self._call("POST", "search/jql", {"jql": jql, "maxResults": 50,
-                                                  "fields": ["summary"]})
-        for issue in found.get("issues") or []:
+        found, why = every_page(lambda token: self._call(
+            "POST", "search/jql", {"jql": jql, "maxResults": 50, "fields": ["summary"],
+                                   **({"nextPageToken": token} if token else {})}))
+        for issue in found:
             if str((issue.get("fields") or {}).get("summary", "")).strip() == title.strip():
                 return str(issue.get("key"))
+        if why:
+            # "I did not read them all" is not "there is none": the caller would file it again
+            raise RuntimeError(f"whether {self.project_key} has an open issue titled {title!r} "
+                               f"could not be told: {why}")
         return None
 
     #: The fields one board row is built from. Asked for BY NAME because `search/jql` returns only
@@ -1074,7 +1101,7 @@ class JiraTracker:
     #: `resolution` is here for `_closed_reason` and for nothing else: a field that is not asked
     #: for is not answered, and a withdrawn card would read as delivered for want of one word.
     _LIST_FIELDS = ["summary", "description", "status", "resolution", "labels", "assignee",
-                    "updated"]
+                    "updated", "parent"]
 
     def list_tickets(self, *, state: str = "all", updated_since: str = "",
                      limit: int = 0) -> list[TicketSummary] | None:
@@ -1106,23 +1133,15 @@ class JiraTracker:
             clauses.append(f'updated >= "{since}"')
         jql = " AND ".join(clauses) + " ORDER BY updated DESC"
 
-        rows: list[dict] = []
-        token: str | None = None
+        def page(token: str | None) -> dict:
+            payload: dict = {"jql": jql, "fields": self._LIST_FIELDS,
+                             "maxResults": min(limit, _PAGE) if limit > 0 else _PAGE}
+            if token:
+                payload["nextPageToken"] = token
+            return self._call("POST", "search/jql", payload)
+
         try:
-            for page_number in range(_MAX_PAGES):
-                payload: dict = {"jql": jql, "fields": self._LIST_FIELDS,
-                                 "maxResults": min(limit, _PAGE) if limit > 0 else _PAGE}
-                if token:
-                    payload["nextPageToken"] = token
-                page = self._call("POST", "search/jql", payload)
-                rows.extend(page.get("issues") or [])
-                token = page.get("nextPageToken")
-                if page.get("isLast") or not token or (0 < limit <= len(rows)):
-                    break
-                if page_number == _MAX_PAGES - 1:
-                    log.warning("stopped listing %s after %d pages (%d issues) and the board says "
-                                "there is more — the caller is about to judge a partial board",
-                                self.project_key, _MAX_PAGES, len(rows))
+            rows, why = every_page(page, limit=limit)
         except Exception as exc:  # noqa: BLE001 — an unread board is None, never []
             # the scope is named: a condition Jira cannot parse answers 400 and lands here (#752)
             log.warning("could not list the tickets of %s%s (%s) — the caller is being told "
@@ -1137,10 +1156,13 @@ class JiraTracker:
         # already ORDER BY updated DESC on the wire; sorted again so the port's promise does not
         # depend on a clause a future edit could drop
         found.sort(key=lambda t: t.updated_at, reverse=True)
-        return found[:limit] if limit > 0 else found
+        if why:
+            log.warning("%s: %s — the caller is told it holds a part of the board",
+                        self.project_key, why)
+        return list_of(found[:limit] if limit > 0 else found, why)
 
     _HISTORY_FIELDS = ["issuetype", "labels", "parent", "status", "created", "resolutiondate",
-                       "resolution", "updated"]
+                       "resolution", "updated", "fixVersions"]
 
     def work_items(self, *, updated_since: str = "", cursor: str = "",
                    page_size: int = 50) -> WorkItemPage | None:
@@ -1212,6 +1234,9 @@ class JiraTracker:
             opened_at=fields.get("created") or None,
             closed_at=(fields.get("resolutiondate") or None) if closed else None,
             closing_reason=self._history_reason(fields) if closed else None,
+            # THE FIRST FIX VERSION, in the order the tracker returns them: a fix version is a
+            # list in Jira and `release` names one.
+            release=((((fields.get("fixVersions") or [None])[0] or {}).get("name")) or None),
             updated_at=str(fields.get("updated") or ""),
         )
 
@@ -1264,19 +1289,26 @@ class JiraTracker:
         return True
 
     def _summary(self, issue: dict) -> TicketSummary:
+        from beeverforge.adapters.tracker.parse import depends_on_fields
+
         fields = issue.get("fields") or {}
         category = (((fields.get("status") or {}).get("statusCategory")) or {}).get("key")
         closed = str(category or "").lower() == "done"
         assignee = (fields.get("assignee") or {}).get("accountId")
+        body = self._text(fields.get("description"))
+        ref = str(issue.get("key") or "")
+        parent = ((fields.get("parent") or {}).get("key")) or ""
         return TicketSummary(
-            ref=str(issue.get("key") or ""),
+            ref=ref,
             title=str(fields.get("summary") or ""),
-            body=self._text(fields.get("description")),
+            body=body,
             state="closed" if closed else "open",
             state_reason=self._closed_reason(fields) if closed else "",
             labels=[str(x) for x in (fields.get("labels") or [])],
             assignees=[str(assignee)] if assignee else [],
             updated_at=str(fields.get("updated") or ""),
+            parent=str(parent),
+            depends_on=depends_on_fields(body, ref)["depends_on"],
         )
 
     def _closed_reason(self, fields: dict) -> str:

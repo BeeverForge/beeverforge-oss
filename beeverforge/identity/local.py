@@ -247,6 +247,11 @@ class LocalIdentity:
             self._could_not_read(exc)
             return ""
 
+    def _board_token_deprecated(self) -> None:
+        log.warning("BEEVERFORGE_BOARD_TOKEN_DEPRECATED a board token was presented; grant "
+                    "`operator` through a project's `admins`, BEEVERFORGE_OIDC_GROUPS or an "
+                    "invitation instead — the board token variables are removed in a later release")
+
     def identify(self, *, credential: str, via: str = "") -> Subject | None:
         """Who holds this token, and what they are scoped to. None when nobody does.
 
@@ -279,10 +284,12 @@ class LocalIdentity:
                                via=UNKNOWN.via, groups=(PRODUCT_GROUP,), roles=(REQUESTER,))
             for person in _people(self._env.get(BOARD_PEOPLE_ENV, "")):
                 if hmac.compare_digest(token, person.token):
+                    self._board_token_deprecated()
                     return Subject(id=person.id, display=person.display or person.id,
                                    via="local", groups=(BOARD_GROUP,), roles=(OPERATOR,))
             board_shared = str(self._env.get(BOARD_SHARED_ENV, "") or "")
             if board_shared and hmac.compare_digest(token, board_shared):
+                self._board_token_deprecated()
                 log.info("BEEVERFORGE_IDENTITY_ANONYMOUS a caller presented the shared BOARD "
                          "token; set %s to record who is acting", BOARD_PEOPLE_ENV)
                 # anonymous in the audit line and still SCOPED, as the product token above

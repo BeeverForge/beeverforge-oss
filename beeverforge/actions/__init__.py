@@ -45,6 +45,7 @@ import asyncio
 import hashlib
 import inspect
 import logging
+import os
 import re
 from collections.abc import Callable
 from dataclasses import replace
@@ -352,6 +353,22 @@ def _policy_project(name: object):
         return None
 
 
+def _old_way_approval(found, by: Actor, params: dict[str, object]) -> bool:
+    """ADR-0057 D5 release 1: an approval presented as a login and password from the approver store
+    is authenticated by the row itself, even though the row's role gate refused the credential's
+    own roles — the shared panel token is `admin`, and `admin` never approves in its own name."""
+    if getattr(found, "role", "") != "approver" or not params.get("password"):
+        return False
+    # …from a credential that could act on the floor before roles existed: a transport's own actor
+    # that was neither an admin nor an operator was refused then, and is refused now
+    if not (by.admin or by.has_role("operator")):
+        return False
+    if params.get("approver"):
+        return True
+    subject = getattr(by, "subject", None)
+    return subject is not None and bool(getattr(subject, "known", False))
+
+
 async def perform(name: str, /, *, by: Actor, **params: object) -> Outcome:
     """Run one action. Always returns an `Outcome`; only what is not an `Exception` passes through.
 
@@ -454,13 +471,14 @@ async def perform(name: str, /, *, by: Actor, **params: object) -> Outcome:
 
         subject = _policy_subject(by)
         project_grants = _policy_project(params.get("project"))
-        decision = authz.may(subject, action=found, project=project_grants)
-        if not decision.allowed:
+        decision = authz.may(subject, action=found, project=project_grants, env=os.environ)
+        if not decision.allowed and not _old_way_approval(found, by, params):
             log.warning("DENIED %s by %s (%s)", key, by, _loggable(key, params))
             if getattr(decision, "unavailable", False):
                 return refused(UNAVAILABLE, decision.why, reason=UNAVAILABLE, role=found.role)
             return refused(DENIED, decision.why, reason=NOT_ROLE, role=found.role)
-        by = replace(by, roles=frozenset(authz.roles_of(subject, project_grants)))
+        by = replace(by, roles=frozenset(authz.roles_of(subject, project_grants,
+                                                         env=os.environ)))
 
         # WHO FIRST, THEN WHAT THE PROJECT IS (#992): a row that needs the code is refused, by name
         # and before it runs, on a project whose product started before its code — a refusal
@@ -542,10 +560,12 @@ _SAFE = frozenset({
     "board_number", "board_owner", "card", "choice", "ci", "column", "cpus",
     "docs_repo", "durable", "enabled", "force", "head", "hours", "image", "in_favour_of", "issue",
     "labels", "language", "limit", "memory", "message_id", "model", "network", "number", "numbers",
-    "organization", "path", "people", "pickup", "pr", "product", "project", "promote",
+    "organization", "override", "path", "people", "pickup", "pr", "product", "project", "promote",
     "provider", "ref", "replace", "repo", "repo_path", "repository", "required", "role", "room",
     "sandbox", "session", "severity", "source", "target", "thread", "token_env", "unit", "version",
     "wait", "work_item_type", "write", "yes",
+    # what a project runs, one word of a closed list (`ops/modes.py`); its `why` is digested
+    "conversation", "mode",
 })
 
 
@@ -700,14 +720,18 @@ _QUALIFIED_RE = re.compile(rf"^{_REPO_PATTERN}#[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*
 #: A repository named without a ticket (`box_prove --repo`). Built from the same part as the
 #: qualified form rather than cut out of its compiled text, so the two cannot drift apart.
 _REPO_RE = re.compile(rf"^{_REPO_PATTERN}$")
+#: …and the other spellings a product's `sources:` takes for one: the bare name a local forge and
+#: Azure Repos use, and Azure's whole coordinate (`organisation/project/name`). Read only against
+#: what the product declares: a bare word nobody declared is a slip, not a repository.
+_REPO_SEGMENT = r"[A-Za-z0-9][A-Za-z0-9._-]*"
+_DECLARED_REPO_RE = re.compile(rf"^{_REPO_SEGMENT}(?:/{_REPO_SEGMENT}){{0,2}}$")
 _ISSUE_MAX = 64
 #: The qualified form needs room for `owner/name#` on top of the ref itself. A SEPARATE bound, so
 #: widening it here cannot quietly widen what a bare ref may be — the bound is what keeps a ref
 #: from becoming an unreasonable workflow id or filename, and each shape deserves its own.
 _QUALIFIED_MAX = 160
-#: A bare repository is handed on as `owner/name#0`, a qualified ref, so it is bounded by what
-#: that form leaves once the shortest `#ref` is on it: a repository accepted here is never one
-#: the qualified bound then refuses.
+#: A repository named alone is bounded by what a qualified ref leaves once the shortest `#ref` is
+#: on it: one accepted here is never one the qualified bound then refuses on its cards.
 _REPO_MAX = _QUALIFIED_MAX - len("#0")
 
 

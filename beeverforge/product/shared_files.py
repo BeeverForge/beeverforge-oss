@@ -31,6 +31,8 @@ import logging
 import re
 from dataclasses import dataclass, field
 
+from beeverforge.product import card_text
+
 log = logging.getLogger("beeverforge.product.shared_files")
 
 #: How many files one act files: a handful a person names in a sentence.
@@ -274,7 +276,8 @@ def _edited(project, card: str, *, by: str, rewrite, note: str) -> Written:
 
     def act():
         try:
-            tracker.update_body(ref, rewrite(getattr(before, "raw", "") or ""))
+            read = getattr(before, "raw", "") or ""
+            card_text.write(tracker, ref, read, rewrite(read))
         except Exception as exc:  # noqa: BLE001 — the door answers it, nothing is recorded
             log.warning("BEEVERFORGE_CARD_NOT_WRITTEN card=%s (%s)", ref, str(exc)[:160])
             return Written(ok=False, why=write_why("unwritten", card=ref, language=language))
@@ -343,7 +346,11 @@ def ask_to_queue(project, card: str, *, by: str) -> Written:
 
     language = getattr(project, "language", None)
     try:
-        got = _run(actions.perform("product_ask_queue", by=Actor(id=by, via="product"),
+        from beeverforge.policy.vocabulary import REQUESTER
+
+        got = _run(actions.perform("product_ask_queue",
+                                   by=Actor(id=by, via="product",
+                                            roles=frozenset({REQUESTER})),
                                    project=getattr(project, "name", ""), card=f"#{card}",
                                    language=str(language or "")))
     except Exception as exc:  # noqa: BLE001 — said

@@ -126,7 +126,7 @@ and no warning; `to_todo = True` after a failed config read, a default that spen
 there on the day. Restating the old name here would put two accounts of one event in the tree
 disagreeing, and an ADR is history — it does not get edited to agree with a summary.)*
 
-**The rule** (`tests/test_no_silent_failures.py`), aimed only at catch-all `except Exception` —
+**The rule**, aimed only at catch-all `except Exception` —
 naming a specific exception is itself a statement that you expect it:
 
 > A handler must **say something**, or **carry the exception onward** (a result object the caller
@@ -234,8 +234,7 @@ available here — which is exactly why the fix is *stop opening them* rather th
 once per question, so a pooled client is a client of a loop that has since closed; reuse that
 ignores that trades a panel fix for a worker regression.
 `tests/test_the_panel_holds_one_engine_client.py` drives all of it — N requests through the real
-route, one client — and `tools/mutations/134_one_engine_client_per_panel.py` is the proof that the
-guard can see each claim fail.
+route, one client.
 
 **Two things reuse takes away, both found in review (#145) by driving the pool rather than reading
 the diff, both on 2026-09-15.** *A lock is single flight on success only.* Six concurrent callers
@@ -294,9 +293,7 @@ load-bearing. `beeverforge/namespace.py` now writes down which of the two each c
 the two sites were written a day apart (2026-08-12 and 2026-08-13) and read identically.
 `tests/test_a_manifest_outside_the_repository_is_not_proposed.py` drives the real clone and the
 real write — a guard that watched only the ordering would pass over the file being overwritten —
-and `tools/mutations/259_a_manifest_outside_the_repository_is_not_proposed.py` is the proof it can
-see each claim fail, the reverses included: reading such a manifest, and a LOCAL `env apply`
-writing to it, both still work.
+and reading such a manifest, and a LOCAL `env apply` writing to it, both still work.
 
 ---
 

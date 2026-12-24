@@ -133,6 +133,7 @@ def still_queued(project, card: str, *, board=None) -> str:
     on the vendor's own screen while it was being checked is heard too."""
     from beeverforge.adapters.board import build_board
     from beeverforge.adapters.board.base import _polled_column
+    from beeverforge.contracts.in_part import why_in_part
     from beeverforge.contracts.refs import canonical_ref
 
     why = held_back(project, card)
@@ -144,7 +145,10 @@ def still_queued(project, card: str, *, board=None) -> str:
         if not column:
             return ""           # no board, or one that names no queue: there is nothing to ask
         want = canonical_ref(card).upper()
-        queued = {canonical_ref(ref).upper() for ref in board.items_in_status(column)}
+        found = board.items_in_status(column)
+        queued = {canonical_ref(ref).upper() for ref in found}
+        if want not in queued and (why := why_in_part(found)):
+            raise RuntimeError(why)
     except Exception as exc:  # noqa: BLE001 — a board that did not answer is asked at the next look
         log.warning("BEEVERFORGE_AUTHORISATION_UNREAD %s#%s — the queue could not be read again "
                     "before it started (%s): it is not started this time",

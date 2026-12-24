@@ -139,7 +139,8 @@ WAITING_ON_A_PERSON_KEYS: tuple[str, ...] = ("needs_review", "needs_action")
 
 #: The keys a card sits in while a JOB is meant to be working on it: the factory's own work and its
 #: own review. The column says only that one was; a job stopped from outside, or lost, leaves the
-#: card here with nothing behind it, and only the engine says whether a job is.
+#: card here with nothing behind it (`runtime/card_state.py::CardState.stranded`), and only the
+#: engine says whether a job is.
 WORK_KEYS: tuple[str, ...] = ("in_progress", "in_review")
 
 #: The keys whose DEFAULT name yields to any other key that carries it (#753): `needs_review` is

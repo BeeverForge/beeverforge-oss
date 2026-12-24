@@ -47,10 +47,18 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from beeverforge.contracts.document import CLIENT, DEFAULT_AUDIENCE, DocumentRecord, may_read
+from beeverforge.contracts.document import (
+    CLIENT,
+    DEFAULT_AUDIENCE,
+    Decision,
+    DocumentRecord,
+    may_read,
+)
+from beeverforge.contracts.product import RESERVED_FOLDERS
 from beeverforge.product.documents import record as facts
-from beeverforge.product.documents.reading import ModelReader, Reader
-from beeverforge.product.documents.store import Store
+from beeverforge.product.documents.given import parts
+from beeverforge.product.documents.reading import READ_CHARS, ModelReader, Reader, Reading
+from beeverforge.product.documents.store import MCP_PREFIX, Store
 from beeverforge.util.filelock import Waited
 
 log = logging.getLogger("beeverforge.product.documents")
@@ -105,6 +113,23 @@ class Report:
     #: how many were said in a conversation, and how many more the pass's bound kept to the log
     told: int = 0
     untold: int = 0
+    #: sources that could not be read at all, each in a sentence that names no secret (#274)
+    failed_sources: list[str] = field(default_factory=list)
+
+    def merge(self, other: Report) -> Report:
+        """Take everything `other` did into this report — one pass over more than one source."""
+        self.ingested += other.ingested
+        self.unreadable += other.unreadable
+        self.unchanged += other.unchanged
+        self.reread += other.reread
+        self.removed += other.removed
+        self.refused += other.refused
+        self.busy += other.busy
+        self.left += other.left
+        self.told += other.told
+        self.untold += other.untold
+        self.failed_sources += other.failed_sources
+        return self
 
     def sentence(self) -> str:
         said = [f"{len(self.ingested)} new version(s) recorded"]
@@ -127,6 +152,9 @@ class Report:
         if self.untold:
             said.append(f"{self.untold} more new not announced — a pass tells at most "
                         f"{TOLD_PER_PASS}")
+        if self.failed_sources:
+            said.append(f"{len(self.failed_sources)} document source(s) failed ("
+                        + "; ".join(self.failed_sources[:3]) + ")")
         return ", ".join(said)
 
 
@@ -172,6 +200,11 @@ def _told_where(record: DocumentRecord, *, brought_to: str, scheduled: bool, fir
         return None
     if facts.distillate_of(record.path) is not None:
         return None  # the platform's own reading of a conversation is nobody's news (#269 slice 3)
+    if not brought_to and record.path.split("/", 1)[0] == RESERVED_FOLDERS[0]:
+        # A REQUIREMENT IS THE ROLE'S OWN WORK, told where it was agreed and by its delivery (an
+        # import is told by `events.imported`): a room read "I have read the new document
+        # requirements/0014-….md" under each thing its people had asked for
+        return None
     if brought_to or not scheduled:
         return brought_to
     if not first and new:
@@ -428,17 +461,22 @@ def _unreadable_record(base: dict, why: str, *, notes=()) -> DocumentRecord:
     return DocumentRecord(**base, readable=False, reason=why, notes=list(notes))
 
 
-def _record(project, key: str, root: Path, path: str, found: _Read, *, rows: _Rows,
-            commit: str, now: str, terms: list[str]) -> DocumentRecord:
+def _record(project, key: str, root: Path | None, path: str, found: _Read, *, rows: _Rows,
+            commit: str, now: str, terms: list[str], doc_type: str | None = None,
+            title: str = "", source_kind: str = "", source_uri: str = "",
+            source_version: str = "") -> DocumentRecord:
     """One version's record — everything but the model's part. Never raises for the document."""
     from beeverforge.adapters.extract.base import Source
     from beeverforge.adapters.extract.registry import document_type
 
-    doc_type = document_type(path)
+    if doc_type is None:
+        doc_type = document_type(path)
     label, label_from, label_notes = facts.audience(path)
+    shown = " ".join(str(title or "").split())[:300]
     base = dict(product=key, path=path, digest=found.digest, size=found.size, commit=commit,
                 ingested_at=now, type=doc_type, audience=label, audience_from=label_from,
-                area=facts.area(path), title=PurePosixPath(path).stem)
+                area=facts.area(path), title=shown or PurePosixPath(path).stem,
+                source_kind=source_kind, source_uri=source_uri, source_version=source_version)
     if found.data is None:
         return _unreadable_record(base, found.why, notes=label_notes)
     if found.data.startswith(_LFS) and found.size < 1024:
@@ -466,10 +504,13 @@ def _record(project, key: str, root: Path, path: str, found: _Read, *, rows: _Ro
     date, date_from = got.date, got.date_from
     if not date:
         date, date_from = facts.file_name_date(path), "file name"
-    if not date:
+    if not date and root is not None:
         date, date_from = facts.commit_date(root, path), "commit"
+    # A RESOURCE SERVER'S OWN TITLE IS ITS LISTING'S, NEVER ITS TEXT'S FIRST LINE (#274): a page
+    # whose opening line is an instruction is material, not the heading of the role's file.
+    heading = shown or ("" if source_kind else got.title) or base["title"]
     return DocumentRecord(
-        **{**base, "title": got.title or base["title"]}, readable=True, text=text,
+        **{**base, "title": heading}, readable=True, text=text,
         truncated=truncated, date=date, date_from=date_from if date else "",
         authors=got.authors, entities=facts.entities(text, terms),
         requirements=facts.requirements_cited(text), cards=facts.cards_cited(text), notes=notes,
@@ -485,19 +526,59 @@ def _needs_reading(record: DocumentRecord) -> bool:
             and facts.distillate_of(record.path) is None)
 
 
-def _read_with_model(record: DocumentRecord, reader: Reader) -> DocumentRecord:
+def _read_with_model(record: DocumentRecord, reader: Reader,
+                     more: Callable[[], bool] = lambda: True) -> DocumentRecord:
     """The record with the model's part written — or with why it was not, and one attempt more.
+
+    A document longer than one reading takes is read part by part, each kept as it is read: when
+    `more` says the pass's time is over, the record comes back with what was read so far and still
+    pending, and the next pass goes on from there. The first part of a pass is always read.
 
     `derived.by` names every model that wrote into the record: the vision row's, when the text
     itself is a model's, and the reader's."""
+    pieces = parts(record.text, READ_CHARS)
+    if len(pieces) == 1:
+        reading, error = _one_reading(record, reader)
+        return _with_the_reading(record, reading, error)
+    while len(record.derived.parts) < len(pieces):
+        at = len(record.derived.parts)
+        reading, error = _one_reading(record.model_copy(update={"text": pieces[at]}), reader,
+                                      part=(at + 1, len(pieces)))
+        if error:
+            return _with_the_reading(record, None, error)
+        record = record.model_copy(update={
+            "decisions": _added(record.decisions, reading.decisions),
+            "derived": record.derived.model_copy(update={
+                "error": "", "parts": [*record.derived.parts, reading.summary]})})
+        if not more():
+            return record
+    told = "\n\n".join(f"Part {n}: {said}" for n, said in enumerate(record.derived.parts, 1))
+    reading, error = _one_reading(record.model_copy(update={"text": told}), reader,
+                                  part=(0, len(pieces)))
+    if reading is not None:
+        reading = reading.model_copy(update={"decisions": record.decisions})
+    return _with_the_reading(record, reading, error)
+
+
+def _one_reading(record: DocumentRecord, reader: Reader, **part) -> tuple[Reading | None, str]:
     try:
-        reading = reader.read(record)
-        error = reading.error
+        reading = reader.read(record, **part)
     except Exception as exc:  # noqa: BLE001 — a reader that raised is a reading that failed
         log.warning("the reading of %s raised", record.path, exc_info=True)
-        reading, error = None, f"{type(exc).__name__}: {str(exc)[:200]}"
+        return None, f"{type(exc).__name__}: {str(exc)[:200]}"
+    return (None, reading.error) if reading.error else (reading, "")
+
+
+def _added(held: list[Decision], found: list[Decision]) -> list[Decision]:
+    """`held` and the ones of `found` it does not say already: a decision told again further on."""
+    said = {" ".join(d.text.casefold().split()) for d in held}
+    return [*held, *(d for d in found if " ".join(d.text.casefold().split()) not in said)]
+
+
+def _with_the_reading(record: DocumentRecord, reading: Reading | None, error: str
+                      ) -> DocumentRecord:
     derived = record.derived.model_copy(update={"attempts": record.derived.attempts + 1})
-    if reading is None or error:
+    if reading is None:
         return record.model_copy(update={"derived": derived.model_copy(update={"error": error})})
     writers = [w for w in (derived.by if derived.text else "", reading.by) if w]
     return record.model_copy(update={
@@ -555,6 +636,10 @@ def ingest(project, *, root: Path, paths: Iterable[str] | None = None, commit: s
     terms = [str(t) for t in terms]
     limit = max_bytes()
     deadline = None if budget_seconds is None else clock() + budget_seconds
+
+    def more() -> bool:
+        return deadline is None or clock() <= deadline
+
     now = datetime.now(UTC).isoformat(timespec="seconds")
     changed: dict[str, dict] = {}
     removed: list[str] = []
@@ -565,7 +650,7 @@ def ingest(project, *, root: Path, paths: Iterable[str] | None = None, commit: s
         removed.clear()
 
     for number, path in enumerate(wanted):
-        if deadline is not None and clock() > deadline:
+        if not more():
             report.left = len(wanted) - number
             break
         line = known.get(path) or {}
@@ -582,7 +667,7 @@ def ingest(project, *, root: Path, paths: Iterable[str] | None = None, commit: s
         if store.has(path, found.digest):
             report.unchanged += 1
             if line.get("reading") == "pending":
-                _reread(project, store, path, found, reader, report, changed)
+                _reread(project, store, path, found, reader, report, changed, more)
             elif line.get("digest") != found.digest or line.get("mtime_ns") != found.mtime_ns:
                 kept = store.get(path, found.digest)
                 if kept is not None:
@@ -601,7 +686,7 @@ def ingest(project, *, root: Path, paths: Iterable[str] | None = None, commit: s
             made = _record(project, key, root, path, found, rows=rows, commit=commit, now=now,
                            terms=terms)
             if _needs_reading(made):
-                made = _read_with_model(made, reader)
+                made = _read_with_model(made, reader, more)
             store.put(made)
         finally:
             lock.release()
@@ -624,7 +709,7 @@ def ingest(project, *, root: Path, paths: Iterable[str] | None = None, commit: s
     if whole and not report.left:
         seen = set(wanted)
         for path in known:
-            if path not in seen:
+            if path not in seen and not path.startswith(MCP_PREFIX):
                 removed.append(path)
                 report.removed.append(path)
     flush()
@@ -633,8 +718,9 @@ def ingest(project, *, root: Path, paths: Iterable[str] | None = None, commit: s
 
 
 def _reread(project, store: Store, path: str, found: _Read, reader: Reader, report: Report,
-            changed: dict) -> None:
-    """The model step again for a version whose reading failed — the text is not extracted again."""
+            changed: dict, more: Callable[[], bool]) -> None:
+    """The model step again for a version whose reading failed, or is not at its end — the text is
+    not extracted again."""
     lock = store.version_lock(path, found.digest)
     try:
         lock.acquire(timeout=0)
@@ -646,7 +732,7 @@ def _reread(project, store: Store, path: str, found: _Read, reader: Reader, repo
         if kept is None:
             return
         if _needs_reading(kept):
-            kept = _read_with_model(kept, reader)
+            kept = _read_with_model(kept, reader, more)
             store.put(kept)
             report.reread.append(path)
         changed[path] = _entry(kept, found)

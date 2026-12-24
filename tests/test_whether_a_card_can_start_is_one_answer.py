@@ -165,10 +165,10 @@ def test_a_queued_card_the_start_doors_will_turn_away_has_no_number(deployment, 
     assert found.place(queued[1]).position == 1
     lines = "\n".join(_queue_lines({"queue": _queue_of(deployment, SimpleNamespace(gaps=[]),
                                                        found)}))
-    assert f"#{queued[0]}" in lines and "will not start as it is" in lines, lines
+    assert f"#{queued[0]}" in lines and "it has no number" in lines, lines
     told = sight.render_queue(found.cards, {}, places=found.places)
     [line] = [x for x in told.splitlines() if x.startswith(f"- #{queued[0]} ")]
-    assert "will not start as it is" in line and "ready to start" not in line, line
+    assert "it has no number" in line and "ready to start" not in line, line
 
 
 # ── 3. the one function ────────────────────────────────────────────────────────────────────────
@@ -213,3 +213,63 @@ def test_a_refusal_is_said_in_the_readers_language(language, words, quoted):
     assert [w.kind for w in found.whys] == [startable.REFUSED]
     assert words in found.said() and "2026-01-02" in found.said()
     assert (lacks in found.said()) is quoted, found.said()
+
+
+# ── a refusal is never said to stand because the text is unchanged ───────────────────────────────
+
+def _refused_at_commit_a():
+    from beeverforge.adapters.tracker.parse import parse_ticket_body
+
+    card = parse_ticket_body(id="7", title="t", body="## Objective\n\nx", repo="")
+    verdict = ready.Verdict(card="7", digest=endings.digest(card), ready=False,
+                            code_commit="A", context_commit="C1", said="no plan",
+                            at="2026-12-21T03:04:05+00:00")
+    return card, verdict
+
+
+@pytest.mark.parametrize("language,asks_again", [
+    ("en", "Once its text, the main line, its documents or what was said on it changes, that "
+           "refusal no longer stands"),
+    ("pt-BR", "Quando mudar o texto dele, a linha principal, os documentos dele ou o que foi dito "
+              "nele, essa recusa deixa de valer")])
+def test_a_refusal_at_one_commit_for_a_card_unchanged_is_not_said_to_stand_as_if_final(
+        language, asks_again):
+    """Client feedback: "refused, and its text has not changed since" was read as the factory
+    ignoring the code and the dependencies that reached main since — which the check reads too
+    (`Verdict.valid_for`). The sentence is true of every card refused, in the queue and out of it, reads
+    nothing, and says when the refusal no longer stands — never that the card is checked again by
+    itself, which is so in the queue alone (`test_a_refused_card_can_be_asked_for_again_once_what_it_was_refused_for_moved`)."""
+    card, verdict = _refused_at_commit_a()
+
+    found = startable.judge("7", _reading(cards={"7": card}, refusals={"7": verdict}),
+                            language=language)
+
+    assert [w.kind for w in found.whys] == [startable.REFUSED]
+    said = found.said()
+    assert asks_again in said and "2026-12-21" in said, said
+    assert "not changed" not in said and "não mudou" not in said, said
+
+
+def test_a_panel_read_of_a_refused_card_asks_no_forge_and_no_git(monkeypatch):
+    """The panel reads the queue on every look: what is said of a refusal costs no sync, no
+    checkout and no call to the forge."""
+    import subprocess
+
+    from beeverforge.runtime import builders_reach, repo_cache
+
+    card, verdict = _refused_at_commit_a()
+    calls: list[str] = []
+
+    def no(name):
+        def called(*a, **k):
+            calls.append(name)
+            raise AssertionError(f"{name} was asked on a panel read")
+        return called
+
+    monkeypatch.setattr(builders_reach, "served_checkout", no("served_checkout"))
+    monkeypatch.setattr(repo_cache.RepoCache, "sync", no("RepoCache.sync"))
+    monkeypatch.setattr(subprocess, "run", no("git"))
+
+    found = startable.judge("7", _reading(cards={"7": card}, refusals={"7": verdict}))
+
+    assert [w.kind for w in found.whys] == [startable.REFUSED] and calls == []

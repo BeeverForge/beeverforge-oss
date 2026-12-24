@@ -25,17 +25,18 @@ and a turn notes the sequence before it searches. Inside the lock the sequence i
                 comes back with the new sequence; a bounded number of rounds, and when they run
                 out nothing is written unchecked — the person is told, and asks again.
 
-WHY A FILE LOCK (`util/filelock.py`). The deployment's durable stores are the telemetry sink
-(SQLite on one machine, DynamoDB on AWS), the registry file and the per-project JSON under the
+WHY A LOCK THROUGH THE PORT (`beeverforge.locks`). The deployment's durable stores are the telemetry
+sink (SQLite on one machine, DynamoDB on AWS), the registry file and the per-project JSON under the
 journal root; the only Postgres in a deployment is Temporal's own database, which belongs to the
 engine — its credentials, its schema, and none at all on Temporal Cloud. A lock taken there would
 tie the product's record to the engine's storage. What every writer of a product DOES share is
 the journal root (`paths.product_state_dir`): compose mounts it into the worker and the panel, and
-the panel performs a confirmation in its own process. `flock` on a file there holds across the
-worker's eight concurrent activities and across processes and containers on one host, and the
-kernel releases it when a holder dies mid-write — so a dead holder leaves nothing to clear, and
-its clone, pushed or not, is simply gone. Across HOSTS it holds nothing; a deployment of several
-workers on several machines needs this seam moved to a store they all reach.
+the panel performs a confirmation in its own process. With the default `file` kind, `flock` on a
+file there holds across the worker's eight concurrent activities and across processes and containers
+on one host, and the kernel releases it when a holder dies mid-write. Across HOSTS the deployment
+selects `BEEVERFORGE_LOCK=shared` with `BEEVERFORGE_LOCK_STORE` naming a directory every host sees:
+this semaphore passes `product:<key>` as the lock's identity, so two hosts with separate journals
+still hold one lock per product.
 
 THE HOLD IS SECONDS: a file read, a comparison, and the write — most of it the push. It has a
 timeout (`TIMEOUT_SECONDS`), and running out of it fails loudly: `Busy`, an ERROR line naming the
@@ -63,7 +64,8 @@ import unicodedata
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 
-from beeverforge.util.filelock import FileLock, Waited, replace_atomically
+from beeverforge.locks import lock_for
+from beeverforge.util.filelock import Waited, replace_atomically
 
 log = logging.getLogger("beeverforge.product.semaphore")
 
@@ -128,6 +130,26 @@ def _dir(key: str):
     return product_state_dir(key)
 
 
+@contextlib.contextmanager
+def answering(project):
+    """ONE ANSWER TO WHAT IS STAGED AT A TIME, whichever thread or process it arrives in: taking the
+    entry and recording the answer is one step (`staging.consume`). A lock that cannot be had costs
+    the guarantee and not the answer: it is said, and the store's own check is what is left."""
+    key = product_of(project)
+    lock = lock_for(_dir(key) / "answers.lock", key=f"product-answers:{key}")
+    try:
+        lock.acquire(timeout=LOG_TIMEOUT_SECONDS)
+    except (Waited, OSError) as exc:
+        log.warning("BEEVERFORGE_PRODUCT_ANSWER_UNLOCKED project=%s (%s): two answers at the same "
+                    "moment may both be taken", getattr(project, "name", "?"), str(exc)[:160])
+        yield
+        return
+    try:
+        yield
+    finally:
+        lock.release()
+
+
 # ── the semaphore ────────────────────────────────────────────────────────────────────────────────
 
 _mine = threading.local()
@@ -147,7 +169,7 @@ def held(project, *, timeout: float | None = None):
     Released on every way out of the block, an exception included. Re-entrant for the thread that
     holds it."""
     key = product_of(project)
-    lock = FileLock(_dir(key) / "semaphore.lock")
+    lock = lock_for(_dir(key) / "semaphore.lock", key=f"product:{key}")
     wait = TIMEOUT_SECONDS if timeout is None else timeout
     try:
         lock.acquire(timeout=wait)
@@ -272,7 +294,8 @@ def note(project, *, state: str, kind: str, text: str, ref: str = "", url: str =
     Under the log's OWN lock and written by atomic replace: two appends never lose one another, and
     a reader never sees half a log. Called inside the semaphore by a write, and by staging."""
     key = product_of(project)
-    with FileLock(_dir(key) / f"{WORK_FILE}.lock").held(timeout=LOG_TIMEOUT_SECONDS):
+    with lock_for(_dir(key) / f"{WORK_FILE}.lock",
+                  key=f"product:{key}:work-log").held(timeout=LOG_TIMEOUT_SECONDS):
         data = _load(key)
         seq = int(data["seq"]) + 1
         item = Item(seq=seq, state=state, kind=kind, text=str(text or "")[:400], ref=str(ref or ""),
@@ -292,7 +315,8 @@ def close(project, token: str) -> None:
     if not token:
         return
     key = product_of(project)
-    with FileLock(_dir(key) / f"{WORK_FILE}.lock").held(timeout=LOG_TIMEOUT_SECONDS):
+    with lock_for(_dir(key) / f"{WORK_FILE}.lock",
+                  key=f"product:{key}:work-log").held(timeout=LOG_TIMEOUT_SECONDS):
         data = _load(key)
         sealed = _sealed(token)
         closed = [t for t in (data.get("closed") or []) if t != sealed] + [sealed]

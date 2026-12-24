@@ -31,6 +31,8 @@ log = logging.getLogger("beeverforge.metrics")
 #: ever reads — which is exactly what an unlisted kind did, silently, until a sweep repeated its
 #: introduction because it could not remember having arrived.
 MetricKind = Literal["agent_run", "job", "product_sweep", "techlead_watch", "agent_loop",
+                     # One time a change met its base at the merge step, and how it ended (#1303)
+                     "conflict",
                      "message", "channel_message",
                      # A card's preview, live or ended (ADR-0050) — written by the worker that
                      # started it and read by the panel, which holds no docker socket.
@@ -46,6 +48,10 @@ MetricKind = Literal["agent_run", "job", "product_sweep", "techlead_watch", "age
                      # acceptance, newest wins — read by the merge gate, the panel and the
                      # tech-lead, never an unsealed field of the job (`product/accept.py`).
                      "card_accepted",
+                     # A requirement's acceptance record (`product/requirement_acceptance.py`):
+                     # the requirement, the revision of its file accepted, who and when — one
+                     # row per status change, newest wins, keyed by the product.
+                     "requirement_accepted",
                      # People registered by invitation, their invitations and sessions — the
                      # local identity row's durable half (`identity/people.py`, #33). Under one
                      # deployment-wide key, not a project's.
@@ -66,6 +72,10 @@ MetricKind = Literal["agent_run", "job", "product_sweep", "techlead_watch", "age
                      # source, `runtime/escapes.py`): one row per card, criterion and reason,
                      # under a key it chooses, read on the floor as the number to drive to zero.
                      "readiness_escape",
+                     # A required build of the forge that went red after the box's gates were green
+                     # (`runtime/forge_reds.py`): one row per card, pull request and attempt, with
+                     # the step that failed and how the box stands to it, read on the floor.
+                     "forge_red",
                      # What the product role REMEMBERS of its people and its product, one append-
                      # only event per row (`memory/people.py`, lot 6, ADR-0060): a card entry, a
                      # correction, a tombstone, the span a distiller has read. They are produced by
@@ -78,7 +88,15 @@ MetricKind = Literal["agent_run", "job", "product_sweep", "techlead_watch", "age
                      "card_readiness",
                      # One ESCAPED or FALSE HOLD, counted once (ready-before-the-lane §4): read by
                      # the costs read and the operators' view, and what feeds the labelled set.
-                     "readiness_count"]
+                     "readiness_count",
+                     # What the Tech Lead's loop diagnosed, tried and with what result on a card,
+                     # one append-only row each (`techlead/tried.py`): its budget, the record a
+                     # person reads when it escalates, and in shadow what it WOULD have done.
+                     "techlead_try",
+                     # Who changed a project's mode, when and why (`ops/modes.py`): one append-only
+                     # row per change of how its stopped cards are handled, how its start check
+                     # stands or who answers for its product role, read back by the doctor.
+                     "project_mode"]
 
 
 class MetricRecord(BaseModel):
@@ -126,6 +144,17 @@ class MetricRecord(BaseModel):
     # dimension the Knowledge Layer's gate is measured on — without it the dashboard cannot tell
     # the arms apart and the experiment is unmeasurable. "" for pre-instrumentation rows.
     knowledge: str = ""
+    # What the JOB went through and the context it ran in (#507) — on `kind="job"` rows only, so a
+    # consumer counts them without replaying the journal. Every number is a count the job recorded,
+    # or 0 when it never had one: a missing repair pass is zero repair passes, not an absent field.
+    # `queue_position` is the one that may be absent (None), for a job no queue placed.
+    repair_passes: int | None = None
+    review_rounds: int | None = None
+    recoveries: int | None = None
+    turns_total: int | None = None
+    effort_budget_turns: int | None = None
+    lanes: int | None = None
+    queue_position: int | None = None
     #: Unix epoch SECONDS after which DynamoDB deletes this row (ADR-0024: client conversation is
     #: retained, not kept forever). Set ONLY on `kind="message"` — an operational-memory row that
     #: carried this would make the tech-lead forget what it learned. Rows without it never expire,

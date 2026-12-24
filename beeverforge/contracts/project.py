@@ -19,6 +19,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from beeverforge import namespace
 from beeverforge.contracts import aliases
 from beeverforge.contracts.product import ProductConfig
+from beeverforge.contracts.tech_lead import TechLeadAuthority
+from beeverforge.contracts.unknown_word import UnknownWord
 
 
 class ProviderRef(BaseModel):
@@ -137,6 +139,14 @@ class BoxConfig(BaseModel):
     #: why it lives in the registry and not in the client repo's own manifest.
     env: list[str] = Field(default_factory=list)
 
+    #: WHICH IDENTITY READS THIS PROJECT'S PRIVATE PACKAGE FEEDS: `{identity: workload}`, the
+    #: machine's own, with `identity_client_id` beside it for one of its own. The worker mints a
+    #: token of it and hands it to the commands the framework runs (`setup:`, the gates), for the
+    #: feeds the repository's `nuget.config` names; never to the agent's pass. Code the agent
+    #: wrote runs under those gates, so name an identity that reads the feeds and opens nothing
+    #: else. Unset → no command is handed one.
+    feeds: dict[str, str] | None = None
+
     #: THE IMAGE'S PULL CREDENTIAL, as a REFERENCE to a stored secret (#742, ADR-0037 §7.2) —
     #: `file:acme-registry`, `env:ACME_REGISTRY_TOKEN`, or a bare variable name — never the secret.
     #: Resolved through the credential store at the moment the image is pulled, written only into
@@ -155,6 +165,16 @@ class BoxConfig(BaseModel):
     #: job stops before any agent pass unless the token is shown to be gone. Refused by name unless
     #: the forge declares `identity: workload`. Unset → `setup:` is handed nothing.
     setup_identity_env: str | None = None
+    @field_validator("feeds", mode="before")
+    @classmethod
+    def _feeds_are_words(cls, value: object) -> dict[str, str] | None:
+        """A spelling that is not a mapping is kept as the identity it names, so that the proof of
+        the box refuses it by name: an error here would make the whole project unloadable."""
+        if value is None:
+            return None
+        if isinstance(value, dict):
+            return {str(k): str(v if v is not None else "") for k, v in value.items()}
+        return {"identity": str(value)}
 
 
 log = logging.getLogger("beeverforge.contracts.project")
@@ -171,6 +191,15 @@ ADJUST_PASSES = 2
 #: `adjust_passes: 100` is clamped here, said in the log, and is never a budget nobody chose.
 ADJUST_PASSES_CEILING = 10
 
+#: HOW MANY DAYS A STOPPED JOB WAITS FOR AN ANSWER, when the project says nothing, and the most a
+#: registry may ask for: a job ends at 21 days whatever it does, and says so before that.
+STOPPED_DAYS, STOPPED_DAYS_CEILING = 3, 18
+
+
+def stopped_days(project) -> int:
+    """How many days a stopped job of `project` waits for an answer (`Project.stopped_days`)."""
+    return int(getattr(project, "stopped_days", STOPPED_DAYS) or STOPPED_DAYS)
+
 
 #: The two ways the door before the lane stands (`Project.door`).
 DOOR_SHADOW, DOOR_GATE = "shadow", "gate"
@@ -183,9 +212,9 @@ def refuse_a_door(value):
         return None
     said = str(value).strip().lower()
     if said not in (DOOR_SHADOW, DOOR_GATE):
-        raise ValueError(f"door must be `{DOOR_SHADOW}` (the door before the lane judges and "
-                         f"records, and holds nothing) or `{DOOR_GATE}` (it may hold a card) — "
-                         f"got {value!r}")
+        raise UnknownWord("door", value, (
+            f"door must be `{DOOR_SHADOW}` (the door before the lane judges and records, and holds "
+            f"nothing) or `{DOOR_GATE}` (it may hold a card) — got {value!r}"))
     return said
 
 
@@ -533,6 +562,10 @@ class Project(BaseModel):
     #: prod-release/merge/deploy (ADR-0016).
     admins: list[str] = Field(default_factory=list)
 
+    #: Per-project role grants (ADR-0057 D3): role name → subject ids or group names. The legacy
+    #: `admins` remains the `operator` alias and `product.admins` the `product-owner` alias.
+    roles: dict[str, list[str]] = Field(default_factory=dict)
+
     # Run the Knowledge Layer A/B on this project: each ticket is assigned an arm so BOTH run under
     # the same platform version, ticket mix and week (beeverforge/knowledge/experiment.py). Without
     # it,
@@ -621,8 +654,17 @@ class Project(BaseModel):
     #: the manifest.
     #: Stamped on `JobParams` when a job starts, because the workflow may not read the registry
     #: (ADR-0037 D4): a job in flight keeps the budget it started with. `0` is a project where every
-    #: "not yet" goes straight to a person.
+    #: "not yet" goes straight to a person. It counts only the passes a person asks for: the
+    #: factory's own at a merge (the Tech Lead's, at most two; a conflict's) are counted apart.
     adjust_passes: int = ADJUST_PASSES
+
+    #: HOW MANY DAYS A STOPPED JOB WAITS FOR SOMEBODY TO ANSWER before it ends (ADR-0065). The
+    #: people who can answer are told a day before; the card then stays with them, its work kept,
+    #: and their answer starts a new job that goes on from it: no clock puts a card back in the
+    #: backlog. A stop that asks a question waits as long as a job may live. Stamped on `JobParams`
+    #: when a job starts, for `adjust_passes`' reason. None, a project that says nothing, is
+    #: `STOPPED_DAYS` (`stopped_days`).
+    stopped_days: int | None = None
 
     #: WHETHER THE PERSON WHO ASKED FOR A CARD MAY PUT ITS CHANGE IN FRONT OF EVERYONE with their
     #: own "it worked", at the last gate before the product's users (#448 slice 4). Off, their yes
@@ -682,6 +724,13 @@ class Project(BaseModel):
     #: able to open its own door. Read through `runtime.ready.mode_of`.
     door: str | None = None
 
+    #: WHAT THE TECH LEAD MAY DO BY ITSELF ABOUT A TECHNICAL STOP (`contracts/tech_lead.py`): its
+    #: loop `off`, in `shadow` (it records on the card what it would do and acts on nothing) or
+    #: `on`; each play's own switch; and the ceiling of tries per card per day (3 when it says
+    #: nothing). Absent is OFF: a deployment that says nothing changes nothing. THE OPERATOR'S, in
+    #: the registry and never the manifest, for the reason `door` is: the agent edits the manifest,
+    #: and a change must not be able to grant the agent a power over itself.
+    tech_lead: TechLeadAuthority = Field(default_factory=TechLeadAuthority)
     #: A CARD WAITS WHILE A RUNNING CARD TOUCHES THE SAME AREAS (#1163). `None` (unset) and `True`
     #: hold a card whose areas (`areas.py`) overlap those of a card that runs or is parked with its
     #: pull request open, and start the next card that does not; `False` turns the hold off. It has
@@ -721,6 +770,25 @@ class Project(BaseModel):
         """The same reading as `pickup_priority`'s, said under its own name."""
         return _a_list_of_labels(v, "BEEVERFORGE_PICKUP_REQUIRES_ANY_REFUSED",
                                  "this project holds no card back")
+
+    @field_validator("stopped_days", mode="before")
+    @classmethod
+    def _stopped_days_in_bounds(cls, v):
+        """Clamped to [1, STOPPED_DAYS_CEILING], and the default when it is not a number of days,
+        each said in the log (`_adjust_passes_in_bounds`' reason)."""
+        if v is None:
+            return None
+        try:
+            wanted = int(v)
+        except (TypeError, ValueError):
+            log.warning("BEEVERFORGE_STOPPED_DAYS_REFUSED %r is not a number of days — %d is used",
+                        v, STOPPED_DAYS)
+            return STOPPED_DAYS
+        kept = min(max(wanted, 1), STOPPED_DAYS_CEILING)
+        if kept != wanted:
+            log.warning("BEEVERFORGE_STOPPED_DAYS_CLAMPED %d is outside [1, %d] — %d is used",
+                        wanted, STOPPED_DAYS_CEILING, kept)
+        return kept
 
     @field_validator("adjust_passes", mode="before")
     @classmethod

@@ -770,12 +770,17 @@ def test_answer_still_never_raises_when_the_whole_comment_read_falls_over(prompt
 
 # ── the checkout goes through the forge registry ────────────────────────────────────────────────
 
-def _clone_urls(monkeypatch, module) -> list[list[str]]:
-    """Record every git command `module` runs instead of running it."""
+def _clone_urls(monkeypatch, module, words: list | None = None) -> list[list[str]]:
+    """Record every git command `module` runs instead of running it, and in `words` what each is
+    handed by its environment to sign in with."""
+    from beeverforge import gitcredential
+
     calls: list[list[str]] = []
 
     def _run(cmd, **kw):
         calls.append(list(cmd))
+        if words is not None:
+            words.append((kw.get("env") or {}).get(gitcredential.WORD_VARIABLE, ""))
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     monkeypatch.setattr(module.subprocess, "run", _run)
@@ -787,13 +792,15 @@ def test_an_azure_project_is_cloned_from_dev_azure_com(monkeypatch):
     an Azure Repos project is a 404 for a repository that exists — and Azure nests one level
     deeper (`/{project}/_git/`), so no host swap would have fixed it."""
     monkeypatch.setenv("AZURE_DEVOPS_PAT", "azure-pat")
-    calls = _clone_urls(monkeypatch, conversation)
+    words: list[str] = []
+    calls = _clone_urls(monkeypatch, conversation, words)
 
     tmp, cloned = conversation.clone_repo(_azure_project())
 
     assert cloned is True
     url = calls[0][calls[0].index("--") + 1]  # the URL follows the end-of-options marker (#741)
-    assert url == "https://beeverforge:azure-pat@dev.azure.com/acme-ai/factory/_git/fx-ado"
+    assert url == "https://dev.azure.com/acme-ai/factory/_git/fx-ado"
+    assert words[0] == "azure-pat", "git is handed its sign-in by its environment"
     assert "github.com" not in url
     tmp.rmdir()
 
@@ -820,15 +827,17 @@ def test_the_remote_is_rewritten_from_the_url_WE_USED_not_rebuilt_token_free(mon
 
 
 def test_a_github_project_still_clones_exactly_as_it_did(monkeypatch):
-    """The migration's whole cost: the six GitHub projects that exist must not move a byte."""
+    """The migration's whole cost: the GitHub projects that exist are cloned from where they were,
+    signed in as they were."""
     monkeypatch.setenv("BEEVERFORGE_FORGE_TOKEN", "ghs_tok")
-    calls = _clone_urls(monkeypatch, conversation)
+    words: list[str] = []
+    calls = _clone_urls(monkeypatch, conversation, words)
 
     tmp, cloned = conversation.clone_repo(_github_project())
 
     assert cloned is True
-    assert calls[0][calls[0].index("--") + 1] == \
-        "https://x-access-token:ghs_tok@github.com/o/r.git"
+    assert calls[0][calls[0].index("--") + 1] == "https://github.com/o/r.git"
+    assert words[0] == "ghs_tok", "git is handed its sign-in by its environment"
     assert calls[1][-1] == "https://github.com/o/r.git"
     tmp.rmdir()
 
@@ -873,12 +882,15 @@ def test_a_failed_clone_redacts_a_credential_this_module_never_HELD(monkeypatch,
     token that is not in the text while publishing the one that is."""
     monkeypatch.setenv("AZURE_DEVOPS_PAT", "azure-pat-never-seen-here")
     import beeverforge.credentials as credentials
+    from beeverforge.adapters.forge.registry import clone_url_for
+
     monkeypatch.setattr(credentials, "forge_token_for",
                         lambda project: "the-deployments-github-pat")
     project = _azure_project(names_its_credential=False)
 
     def _fail(cmd, **kw):
-        raise subprocess.CalledProcessError(128, cmd)
+        # the failure names the address the adapter signed, wherever it came from
+        raise subprocess.CalledProcessError(128, [*cmd, clone_url_for(project, "fx-ado")])
 
     monkeypatch.setattr(conversation.subprocess, "run", _fail)
 
@@ -908,12 +920,15 @@ def test_the_diagnosis_checkout_redacts_a_credential_IT_never_HELD(monkeypatch, 
     constructed at the seam, modelling a token rotated after the URL was signed.)"""
     monkeypatch.setenv("AZURE_DEVOPS_PAT", "azure-pat-the-diagnosis-never-saw")
     import beeverforge.credentials as credentials
+    from beeverforge.adapters.forge.registry import clone_url_for
+
     monkeypatch.setattr(credentials, "forge_token_for",
                         lambda project: "the-deployments-github-pat")
     project = _azure_project(names_its_credential=False)
 
     def _fail(cmd, **kw):
-        raise subprocess.CalledProcessError(128, cmd)
+        # the failure names the address the adapter signed, wherever it came from
+        raise subprocess.CalledProcessError(128, [*cmd, clone_url_for(project, "fx-ado")])
 
     monkeypatch.setattr(diagnosis.subprocess, "run", _fail)
 
@@ -1139,8 +1154,9 @@ def test_the_checkout_resolves_its_url_through_the_registry(path, func):
 def test_the_answer_path_actually_reaches_the_ticket_index():
     """Same rule one level up: `ticket_index` is only a capability if `gather_jobs` calls it, and
     `gather_jobs` is only reached if `_answer` calls THAT."""
-    assert "ticket_index" in _calls_in(MODULES[0], "gather_jobs")
-    assert "gather_jobs" in _calls_in(MODULES[0], "_answer")
+    assert "ticket_index" in _calls_in(MODULES[0], "jobs_read")
+    assert "jobs_read" in _calls_in(MODULES[0], "_answer")
+    assert "jobs_read" in _calls_in(MODULES[0], "gather_jobs")
 
 
 def test_the_answer_path_actually_reaches_the_COMMENT_read():
@@ -1149,7 +1165,7 @@ def test_the_answer_path_actually_reaches_the_COMMENT_read():
     stays green if nothing ever calls it — which is exactly how the last twenty of these shipped.
     The chain has to hold end to end: `_answer` renders the digest, `gather_jobs` performs the
     read, and the two modules share one renderer so the author cannot be lost from one of them."""
-    assert "comments_for" in _calls_in(MODULES[0], "gather_jobs")
+    assert "comments_for" in _calls_in(MODULES[0], "jobs_read")
     assert "comment_digest" in _calls_in(MODULES[0], "_answer")
     assert "comments" in _calls_in(MODULES[0], "comments_for"), (
         "comments_for does not ask the port for comments"

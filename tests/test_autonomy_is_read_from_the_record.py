@@ -129,7 +129,7 @@ def test_the_four_cards_yield_one_in_three_and_the_unpromoted_one_is_named_apart
 @pytest.mark.parametrize("role", sorted(REPAIR_ROLES))
 def test_each_repair_role_alone_costs_the_card_its_first_try(store, role):
     assert set(REPAIR_ROLES) == {"repair", "suppression_repair", "review_repair", "ci_repair",
-                                 "recovery"}, "the roles `machine.py::_count` tags as repair"
+                                 "recovery", "conflict_repair"}, "the roles `machine.py::_count` tags as repair"
     life(store, "12", "promoted", "pr_opened", "merged")
     passes("12", "executor", role)
 
@@ -411,6 +411,7 @@ def test_the_panel_draws_the_servers_words():
     drawn = drawn[:drawn.index("\n}\n")]
     assert "_renderAutonomy(d.autonomy)" in page
     assert "a.readable===false" in drawn, "an unreadable store would draw as an empty record"
+    assert "a.conflicts_ended" in drawn and "s.endings" in drawn
     for word in ("merged untouched", "before the record", "classified from the recorded note"):
         assert word not in drawn, f"{word!r} is welded into the page in one language"
 

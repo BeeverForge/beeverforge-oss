@@ -63,16 +63,22 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from beeverforge.adapters.agent.base import REHEARSAL_TIMEOUT_VARIABLE, REHEARSAL_TURNS_VARIABLE
+from beeverforge.adapters.sandbox.timeouts import timed_out
 from beeverforge.contracts import criteria, refinement
+from beeverforge.observability import limits
 from beeverforge.product import contract
 from beeverforge.product.contract import Missing, Reach
 
 log = logging.getLogger("beeverforge.rehearsal")
 
-#: The bounds of what is read from one answer — a plan is a page, not a dump of the tree.
-STEPS_MAX = 20
+#: The bounds of what is read from one answer. Not settings: they are only there for an answer that
+#: does not end, and no card has that many criteria to plan. EVERY CRITERION KEEPS ITS FIRST STEP
+#: before any gets a second (`_within`): a plan cut at its twentieth step planned nothing for the
+#: criteria after it, and the door refused the card as the factory's own failure, every time.
+STEPS_MAX = 200
 ITEMS_MAX = 30
-MISSING_MAX = 12
+MISSING_MAX = 60
 TEXT_MAX = 600
 
 #: What a missing item the rehearsal could not verify, or a criterion it did not plan, is called.
@@ -265,10 +271,27 @@ def _missing_said(raw: dict) -> Missing | Note | None:
                    card=card if cause == refinement.WAIT else "")
 
 
-def parse(answer: object) -> Plan:
+def _within(entries: list, most: int, limit: str, project: str, what: str) -> tuple[tuple, str]:
+    """`(the entries kept, the words for the rest)`: all of them, or `most` — the first of each
+    criterion before a second of any, in the order the answer gave them."""
+    if len(entries) <= most:
+        return tuple(entries), ""
+    named: set[int] = set()
+    order: list[tuple[bool, int]] = []
+    for at, entry in enumerate(entries):
+        order.append((entry.criterion in named, at))
+        named.add(entry.criterion)
+    kept = sorted(at for _again, at in sorted(order)[:most])
+    return (tuple(entries[at] for at in kept),
+            limits.reached(limit, project, shown=most, of=len(entries), what=what))
+
+
+def parse(answer: object, *, project: str = "") -> Plan:
     """The plan half of the pre-flight answer (`plan` and `missing`, beside the sizing and the
     waits). TOLERANT, NEVER RAISING: an entry that is not one is left out, and an answer with
-    neither key plans nothing (`said=False`), which verifies to every criterion missing its plan."""
+    neither key plans nothing (`said=False`), which verifies to every criterion missing its plan.
+    What a bound left out (`_within`) is a note of the plan, so the builder reads that there was
+    more."""
     if not isinstance(answer, dict):
         return Plan()
     raw_steps = answer.get("plan")
@@ -292,8 +315,13 @@ def parse(answer: object) -> Plan:
                if isinstance(e, dict)]
     missing = [e for e in entries if isinstance(e, Missing)]
     notes = [e for e in entries if isinstance(e, Note)]
-    return Plan(steps=tuple(steps[:STEPS_MAX]), missing=tuple(missing[:MISSING_MAX]), said=said,
-                notes=tuple(notes[:MISSING_MAX]))
+    (steps_, more), (missing_, more_missing), (notes_, more_notes) = (
+        _within(steps, STEPS_MAX, "rehearsal.steps", project, "steps of this plan"),
+        _within(missing, MISSING_MAX, "rehearsal.missing", project, "things said to be missing"),
+        _within(notes, MISSING_MAX, "rehearsal.notes", project, "details left to the builder"))
+    return Plan(steps=steps_, missing=missing_, said=said, notes=(
+        *notes_, *(Note(criterion=0, text=said_) for said_ in (more, more_missing, more_notes)
+                   if said_)))
 
 
 # ── the platform verifies ───────────────────────────────────────────────────────────────────────
@@ -583,6 +611,41 @@ def _delivery_for_the_brief(ticket, material):
                              named=list(decided.named))
 
 
+#: How many seconds one rehearsal may take before it is stopped. `BEEVERFORGE_REHEARSAL_TIMEOUT`
+#: sets it, for a product whose cards are read long — never past `SECONDS_AT_MOST`, which is what
+#: the door waits for one card (`poller._READY_PER_CARD`) with room to say what happened. It had no
+#: clock of its own: the door stopped waiting, and nobody was told why the card did not start.
+SECONDS = 18 * 60
+SECONDS_AT_MOST = 40 * 60
+
+
+def seconds() -> int:
+    return min(limits.setting(REHEARSAL_TIMEOUT_VARIABLE, SECONDS), SECONDS_AT_MOST)
+
+
+class _OnTheClock:
+    """The box of a rehearsal, every run of which ends at the rehearsal's own clock, whichever
+    harness runs in it: each passes the builder's hours."""
+
+    def __init__(self, box, seconds: int) -> None:
+        self._box, self._seconds, self.ended = box, seconds, False
+
+    def __getattr__(self, name: str):
+        return getattr(self._box, name)
+
+    def run(self, **kw):
+        kw["timeout"] = min(kw.get("timeout") or self._seconds, self._seconds)
+        rc, out = self._box.run(**kw)
+        self.ended = self.ended or timed_out(rc, out)
+        return rc, out
+
+
+def at_its_limit(why: str) -> bool:
+    """Whether a check that did not finish names the limit it reached: the same card reaches it
+    again."""
+    return REHEARSAL_TURNS_VARIABLE in why or REHEARSAL_TIMEOUT_VARIABLE in why
+
+
 def _each_document_once(ctx, size_rule: str | None) -> list:
     """`ctx.documents`, no file of them twice (#1008). The manifest may name one file under two keys
     (a guideline of the project and of a component, a guideline a constraints glob also finds): the
@@ -609,7 +672,8 @@ def _each_document_once(ctx, size_rule: str | None) -> list:
 
 
 def ask(project, ticket, *, checkout: Path | None, manifest, material=None, waits_to_judge=(),
-        waits_unread=None, explore: bool = True, said_since=()):
+        waits_unread=None, waits_not_looked_up=(), explore: bool = True, said_since=(),
+        published=()):
     """THE ONE PRE-FLIGHT MODEL CALL: the sizing, the waits question and the plan, read only, with
     exactly the builder's reach — the code `checkout` (the tree a run checks out), the product's
     documents `material` lent read only at the commit the run would be lent (None: the project
@@ -617,12 +681,13 @@ def ask(project, ticket, *, checkout: Path | None, manifest, material=None, wait
     people said on the card since its last run ended without delivering, which the builder's brief
     carries as its instruction (`endings.instruction_for`, read by the door through the function
     the run reads it through). A rehearsal that is not handed it calls missing what the builder
-    will read — on exactly the card a person has just answered. Returns the harness's
-    result; RAISES on a harness that cannot be asked, which the caller says and retries — never a
-    silent start. `explore=False` (`preflight.code_check: false`, or a `checkout` that is not there:
-    None) tells the model to judge from the card alone; the platform still verifies every citation
-    against the checkout. A PROJECT THAT DECLARES A SIZE RULE (#1146) has it first in the brief, and
-    is told to judge size by it."""
+    will read — on exactly the card a person has just answered. `published` is what the cards it
+    waited for published in other repositories (`runtime/published.py`), for the same reason.
+    Returns the harness's result; RAISES on a harness that cannot be asked, which the caller says
+    and retries — never a silent start. `explore=False` (`preflight.code_check: false`, or a
+    `checkout` that is not there: None) tells the model to judge from the card alone; the platform
+    still verifies every citation against the checkout. A PROJECT THAT DECLARES A SIZE RULE (#1146)
+    has it first in the brief, and is told to judge size by it."""
     import tempfile
 
     from beeverforge.adapters.agent import build_techlead
@@ -633,8 +698,8 @@ def ask(project, ticket, *, checkout: Path | None, manifest, material=None, wait
     from beeverforge.policy.profiles import resolve_profile
     from beeverforge.runtime import product_material
 
-    sandbox = judging_worktree(project,
-                               root=Path(tempfile.gettempdir()) / "beeverforge-preflight")
+    sandbox = _OnTheClock(judging_worktree(
+        project, root=Path(tempfile.gettempdir()) / "beeverforge-preflight"), seconds())
     # THE BUILDER'S REACH, NO MORE: the documents a run of this card would be lent, opened from
     # this worker's own path (the rehearsal's box is a worktree on the host) — said before the
     # context is built, which reads the product's design records from there
@@ -649,11 +714,15 @@ def ask(project, ticket, *, checkout: Path | None, manifest, material=None, wait
                         # its builder must follow
                         records=product_material.lent_records(material, ticket))
     ctx.documents = _each_document_once(ctx, manifest.docs.size_rule)
+    # THE EFFORT BUDGET THE SIZE BUCKETS ARE SHARES OF (#509): the sizer states a size bucket and
+    # an expected range of turns, and both are read against the project's `effort_budget_turns`
+    ctx.effort_budget_turns = getattr(manifest, "effort_budget_turns", None)
     ctx.guidelines.append(
         ("Working directory: a read-only checkout of the repo. " if explore
          else "No code checkout was provided — judge from the ticket text alone. ")
         + (JUDGE_BY_THE_RULE if ctx.size_rule else JUDGE))
     ctx.waits_to_judge = list(waits_to_judge)
+    ctx.waits_not_looked_up = list(waits_not_looked_up)
     if waits_unread:
         # …AND WHAT IT WAITS FOR IN WORDS THAT NAME NO CARD, with the cards they can mean
         # (`waits.Unread`)
@@ -668,6 +737,7 @@ def ask(project, ticket, *, checkout: Path | None, manifest, material=None, wait
 
     ctx.said_since = [c if isinstance(c, CardComment) else CardComment.of(c)
                       for c in said_since or () if isinstance(c, (dict, CardComment))]
+    ctx.published = [str(x) for x in published or ()]
     # WHERE A CARD THAT DELIVERS DOCUMENTS INTO THE PRODUCT'S CONTEXT REPOSITORY WRITES THEM is in
     # the builder's brief (its outbox), so it is in the rehearsal's: decided by the one rule
     # (`delivery.delivery_of`) from the card and from what the run is lent. A plan that put the
@@ -681,4 +751,14 @@ def ask(project, ticket, *, checkout: Path | None, manifest, material=None, wait
     ws = Workspace(path=Path(checkout) if explore and checkout is not None
                    else Path(tempfile.gettempdir()),
                    branch=manifest.base_branch, base_branch=manifest.base_branch)
-    return agent.size(sandbox=sandbox, workspace=ws, context=ctx)
+    res = agent.size(sandbox=sandbox, workspace=ws, context=ctx)
+    if sandbox.ended and not res.ok:
+        res.summary = (f"it was stopped after {seconds() // 60} minutes, the longest one check of "
+                       f"a card may take (`{REHEARSAL_TIMEOUT_VARIABLE}`, in seconds)")
+    if not res.ok and at_its_limit(res.summary):
+        name = str(getattr(project, "name", "") or "")
+        if sandbox.ended:
+            limits.reached("rehearsal.time", name, shown=0, said=res.summary)
+        else:
+            limits.reached("rehearsal.turns", name, shown=0, said=res.summary)
+    return res

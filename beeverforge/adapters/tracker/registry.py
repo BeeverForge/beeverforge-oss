@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from beeverforge import plugins
+from beeverforge.adapters.abilities import TRACKER
 
 # No default. Removing the model default alone would not have removed the GitHub default:
 # these resolvers ended in `or DEFAULT_KIND`, so `kind: ""` still landed on GitHub AFTER the
@@ -165,6 +166,7 @@ def _jira(project, **kw):
 
 def _azure_devops(project, **kw):
     from beeverforge.adapters.azure_devops import coordinates
+    from beeverforge.adapters.forge.registry import repo_of
     from beeverforge.adapters.tracker.azure_devops import AzureBoardsTracker
 
     options = (getattr(project.tracker, "options", None) or {})
@@ -210,6 +212,8 @@ def _azure_devops(project, **kw):
         options=options,
         # for the one note the row writes in its own name — see `AzureBoardsTracker.language`
         language=getattr(project, "language", None),
+        # the repository a bare card belongs to, as the board says it (`board/factory.py`)
+        default_repo=(f"{ado_project}/{repo_of(project)}" if repo_of(project) else ""),
     )
 
 
@@ -242,6 +246,7 @@ def _local(project, **kw):
     names. `tracker.repo` is still written by the doors (four consumers need it non-empty) and is
     still the project's own name, so nothing downstream has to learn a new shape."""
     from beeverforge.adapters.tracker.local import LocalTracker
+    from beeverforge.runtime.card_repo import _is_default_repo
 
     options = (getattr(project.tracker, "options", None) or {})
     return LocalTracker(
@@ -249,7 +254,16 @@ def _local(project, **kw):
         db_path=options.get("board_db") or None,
         token=kw.get("token"),
         token_provider=kw.get("token_provider"),
+        home=(getattr(getattr(project, "forge", None), "repo", "")
+              or getattr(project.tracker, "repo", "") or ""),
+        is_home=lambda repo: _is_default_repo(project, repo),
+        language=getattr(project, "language", None),
     )
+
+
+#: THIS ROW KEEPS EACH CARD'S REPOSITORY (`tracker/base.py::HoldsTheRepository`), said on the
+#: builder so that nobody builds a hosted row to learn that it does not.
+_local.holds_the_repository = True  # type: ignore[attr-defined]
 
 
 #: WHAT AN ACTION MAY WRITE TO THIS ROW'S OPTIONS (#1010), each with its shape: `text`, a `url`
@@ -277,9 +291,17 @@ _jira.settable_options = {  # type: ignore[attr-defined]
 #: writes.
 _azure_devops.settable_options = {  # type: ignore[attr-defined]
     "team": "text", "board": "text", "areas": "string_map",
-    "columns": "stage_map", "state_map": "stage_map",
+    "columns": "stage_map", "state_map": "stage_map", "scope_epic": "text",
     "identity": "identity", "identity_client_id": "text", "token_env": "credential",
 }
+
+#: WHAT THIS ROW SAYS WHEN IT CANNOT WRITE A FORECAST DATE (#511): the GitHub row is the one that
+#: owns a board with typed date fields, so the words naming that board live here and are asked
+#: through `plugins.sentence`; a row that declares nothing gets the generic sentence, which names
+#: no vendor.
+_github.when_unwritable = (  # type: ignore[attr-defined]
+    "tracker cannot write a date field: a GitHub Projects board with a date field is the one "
+    "supported today")
 
 
 #: kind → builder. Adding a tracker is ONE entry here plus its module; a test asserts that no call
@@ -319,6 +341,13 @@ def settable_options(kind: str) -> dict[str, str]:
 def tracker_kind(project) -> str:
     tracker = getattr(project, "tracker", None)
     return (getattr(tracker, "kind", "") or "").strip().lower()
+
+
+def holds_the_repository(project) -> bool:
+    """Whether the project's tracker keeps the repository of each card beside it
+    (`tracker/base.py::HoldsTheRepository`) — its row's own declaration, read without building
+    it. False for a project with no tracker, and for a kind nobody implements."""
+    return TRACKER.ask(tracker_row(tracker_kind(project)), "holds_the_repository", False) is True
 
 
 def build_tracker(project, *, token=None, token_provider=None):

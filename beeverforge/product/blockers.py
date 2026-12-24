@@ -34,8 +34,12 @@ import re
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 from functools import cached_property
 
+from beeverforge.contracts import stop as stops
+from beeverforge.contracts.tech_lead import is_a_session
+from beeverforge.runtime.temporal.vocabulary import ITS_TURN, the_lead_has_it
 from beeverforge.util.bounded import BoundedDict
 
 log = logging.getLogger("beeverforge.product.blockers")
@@ -60,7 +64,7 @@ class Blocker:
     card: str = ""
     requirement: str = ""
     holds: tuple[str, ...] = ()                  # the cards that wait behind it
-    lane: bool = False                           # it holds the project's lane: nothing else starts
+    lane: bool = False                           # it has the full lane's place: nothing else starts
     since: str = ""                              # ISO
     who: str = ""                                # who acts now
     next: str = ""                               # what happens next and when; "" when a person must
@@ -72,6 +76,7 @@ class Blocker:
     forward: str = ""                            # the text ready to send, for OTHERS
     id: str = ""                                 # the written item's own id (`product/outside.py`)
     source: str = ""                             # which reader found it
+    stop: str = ""                               # a stopped job's code (`contracts/stop.py`)
 
 
 @dataclass(frozen=True)
@@ -80,6 +85,8 @@ class Read:
 
     items: list[Blocker] = field(default_factory=list)
     unread: list[str] = field(default_factory=list)
+    #: how many jobs of the project stopped on each kind of stop (`contracts.stop.counted`)
+    stops: dict[str, int] = field(default_factory=dict)
 
     @property
     def nothing(self) -> bool:
@@ -94,7 +101,7 @@ class Read:
         """The catalogue's answer."""
         return {"items": [asdict(i) for i in self.items], "unread": list(self.unread),
                 "unread_said": [_words(language)["unread"][u] for u in self.unread],
-                "counts": self.counts}
+                "counts": self.counts, "stops": dict(self.stops)}
 
 
 class CouldNotRead(RuntimeError):
@@ -389,6 +396,9 @@ def _jobs(f: Facts) -> Iterable[Blocker]:
             f.could_not("jobs", f"#{row['issue']} did not answer")
 
 
+#: What is said to be happening, by what the job says it does; any other is a service asked again.
+_WHAT_IT_DOES = {"settling_the_review": "settling", "bringing_the_base_in": "base",
+                 "running_it_again": "again", ITS_TURN: "turn"}
 #: Who acts by itself, as a job says it, and the name each has in the list.
 _BY_ITSELF = {"factory": "factory", "tech_lead": "tech_lead"}
 
@@ -405,20 +415,22 @@ def _a_job(f: Facts, row: dict, need: str) -> Blocker:
     from beeverforge.contracts.refs import canonical_ref
     from beeverforge.product.voice import _pick
     from beeverforge.runtime import lanes
+    from beeverforge.runtime.temporal.vocabulary import HELD
     from beeverforge.techlead import comments
 
     card = canonical_ref(str(row["issue"]))
     action = row.get("action") if isinstance(row.get("action"), dict) else {}
     note = _one_line(action.get("note"))
-    lane = bool(f.lane.get("full"))
+    # ONLY A JOB THE FACTORY GOES ON WITH BY ITSELF KEEPS ITS PLACE (ADR-0065)
+    lane = bool(f.lane.get("full")) and lanes.place_of(row) == HELD
     behind = f.behind(card)
-    waiting = [str(c) for c in lanes.behind(f.name, card)] if lane else []
+    waiting = [str(c) for c in lanes.behind(f.name, card)]
     named = f.named(card, str(row.get("title") or "").strip())
     words = f.words["job"]
     base = Blocker(key=f"card:{card}", group=YOU, what=words[need].format(card=named), why=note,
                    card=card, holds=tuple(dict.fromkeys([*behind, *waiting])), lane=lane,
                    since=str(action.get("parked_at") or row.get("start_time") or ""),
-                   source="jobs")
+                   source="jobs", stop=stops.code_of(action.get("stop")))
     if need != "wedged" and card in f.answered:
         return replace(base, group=HANDLED, who=f.words["tech_lead"], next=f.words["answered"])
     acting = _acting(row)
@@ -426,16 +438,27 @@ def _a_job(f: Facts, row: dict, need: str) -> Blocker:
         base = replace(base, since=str(acting.get("since") or "") or base.since)
         who = _BY_ITSELF.get(str(acting["who"]))
         if who:
-            settling = acting.get("doing") == "settling_the_review"
+            settling = acting.get("doing") in ("settling_the_review", "bringing_the_base_in")
+            if the_lead_has_it(action):
+                return replace(
+                    base, group=HANDLED, who=f.words[who], what=words[
+                        "looking_merge" if need == "merge" else "looking"].format(card=named),
+                    next=words["looking_next"].format(at=_moment(str(acting.get("until") or ""))))
             # A USAGE LIMIT SAYS ITS OWN NAME; anything else tried again is a service that failed
-            what = "settling" if settling else need if need == "rate_limit" else "no_service"
+            what = _WHAT_IT_DOES.get(str(acting.get("doing"))) or (
+                need if need == "rate_limit" else "no_service")
             return replace(base, group=HANDLED, what=words[what].format(card=named),
-                           who=f.words[who], next=_the_next_try(f, acting, settling))
+                           who=f.words[who], next=words["turn_next"] if what == "turn" else
+                           _the_next_try(f, acting, settling))
         if acting["who"] == "operators":
             return _the_operators(f, replace(base, why=" ".join(x for x in (
                 note, words["tried"].format(n=int(acting.get("tries") or 0))) if x), acts=(
                 f.act("product_resume_parked", label="resume",
                       asks={"field": "instruction", "label": "resume"}, number=card),)))
+    if tried := _one_line(action.get("lead_tried")):
+        # WHAT THE SESSION FOUND BEFORE THEM, for the person who has it now
+        base = replace(base, why=" ".join(x for x in (
+            base.why, words["lead_tried"].format(tried=tried)) if x))
     if need == "decision":
         decision = action["decision"] if isinstance(action["decision"], dict) else {}
         question = " ".join(str(decision.get("question") or note).split())
@@ -447,13 +470,16 @@ def _a_job(f: Facts, row: dict, need: str) -> Blocker:
         review = row["review"] if isinstance(row.get("review"), dict) else None
         theirs = _pick(comments._SAID, f.language)
         why = (words["review_unread"] if review is None else theirs["unread_change"]
-               if review.get("stale") else comments._the_reviews_reason(review, theirs))
+               if review.get("stale") else
+               comments._the_reviews_reason(review, theirs, f.language))
         sent = () if action.get("adjusts_left") == 0 else (f.act(
             "product_adjust", label="adjust", asks={"field": "instruction", "label": "adjust"},
             number=card),)
         why = f"{why[:1].upper()}{why[1:]}."
         if acting.get("doing") == "tried":
             why = f"{why} {words['settled_no_more']}"
+        if tried:
+            why = f"{why} {words['lead_tried'].format(tried=tried)}"
         item = replace(base, why=why, acts=(
             f.act("merge", label="merge", confirm="merge", issue=card), *sent))
         # A CHANGE THE REVIEW FOUND WHOLE ASKS ONE THING, the merge: it is whoever merges' to do
@@ -469,6 +495,8 @@ def _a_job(f: Facts, row: dict, need: str) -> Blocker:
     if need == "wedged":
         return _placed(f, replace(base, why=words["wedged_why"], acts=(
             f.act("stop", label="stop", confirm="stop", issue=card),)))
+    if acting.get("doing") == "tried":
+        base = replace(base, why=" ".join(x for x in (note, words["ran_again"]) if x))
     return _placed(f, replace(base, acts=(
         f.act("product_resume_parked", label="resume",
               asks={"field": "instruction", "label": "resume"}, number=card),
@@ -504,6 +532,7 @@ def _unmet(review) -> bool:
 def _asked(f: Facts) -> Iterable[Blocker]:
     """The conversations in which the Tech Lead's question waits for a person."""
     from beeverforge.product import shared
+    from beeverforge.product.action_sessions import as_asked
     from beeverforge.product.key import product_key
 
     try:
@@ -525,7 +554,7 @@ def _asked(f: Facts) -> Iterable[Blocker]:
             group=YOU if mine else OTHERS,
             what=f.words["asked"]["what"].format(subject=subject),
             # WHAT IS ASKED IS READ BY WHO IS ASKED, as the conversation is
-            why=str(about.get("question") or "") if mine
+            why=as_asked(about, f.words["asked"]["changed"]) if mine
             else f.words["asked"]["theirs"].format(who=asked),
             card=cards[0] if cards else "", requirement=requirement,
             holds=tuple(dict.fromkeys([*cards[1:], *(f.behind(*cards) if cards else ())])),
@@ -647,6 +676,12 @@ def _unfiled(f: Facts) -> Iterable[Blocker]:
         # and is listed under its own number when it has parts with no card
         if number in f.retired:
             continue
+        # Q6: A REQUIREMENT THE CORPUS NEVER HEARD OF, AND HAS NOT FOR LONG ENOUGH THAT A READ
+        # STILL CATCHING UP IS NOT WHY — a document gone from the requirements, its ledger loop
+        # left open by nothing that will ever close it, is not asked for its parts again
+        if (f.known is not None and not f.known.holds(number)
+                and _long_unknown(since.get(str(number)))):
+            continue
         titled = [(p, p.get("front") or _title_in(said))
                   for p, said in zip(parts, sentences.get(number, []), strict=False)]
         titled = [(p, title) for p, title in titled if not (title and f.a_card(title))]
@@ -660,8 +695,26 @@ def _unfiled(f: Facts) -> Iterable[Blocker]:
         what, why = _missing(words, number, titles, len(parts))
         yield _placed(f, Blocker(
             key=f"unfiled:{number}", group=YOU, requirement=str(number), what=what,
-            why=words["because"].format(cause=cause) if cause else why,
+            why=_with_what_is_known(f, number, words["because"].format(cause=cause)
+                                    if cause else why),
             since=since.get(str(number), ""), acts=(_break_down(f, number),), source="unfiled"))
+
+
+#: How long a loop whose requirement the corpus does not know may still be a read that has not
+#: caught up, never a document that is simply gone (Q6): generous beside any refresh delay.
+_UNKNOWN_REQUIREMENT_GRACE = timedelta(hours=1)
+
+
+def _long_unknown(loop_ts: str) -> bool:
+    """Whether a loop opened at `loop_ts` has been open long enough that the corpus not knowing
+    its requirement is not explained by a read that has not caught up yet. A moment that cannot
+    be read says no: never hide a loop on a date it could not weigh."""
+    try:
+        then = datetime.fromisoformat(str(loop_ts))
+    except (TypeError, ValueError):
+        return False
+    then = then if then.tzinfo else then.replace(tzinfo=UTC)
+    return datetime.now(UTC) - then > _UNKNOWN_REQUIREMENT_GRACE
 
 
 def _title_in(sentence: str) -> str:
@@ -670,6 +723,27 @@ def _title_in(sentence: str) -> str:
     _, opened, rest = sentence.partition("“")
     title, closed, _ = rest.partition("”")
     return title.strip() if opened and closed else ""
+
+
+#: How many of a requirement's newest decisions stand beside its parts.
+_DECISIONS = 2
+
+
+def _with_what_is_known(f: Facts, number: int, why: str) -> str:
+    """`why`, and what this list does not know: whether the product does it already, and what was
+    decided on the requirement, by its own record. THE REASON IS OF THE DAY THE CARDS WERE WRITTEN:
+    alone, "nobody said where reception sees the note" was asked again, eight times in eight, of
+    the person who had said that reception does not see it."""
+    from beeverforge.product.corpus import decision_cells
+
+    words, held = f.words["unfiled"], None if f.corpus is None else f.corpus.by_number(number)
+    decided = "; ".join(
+        f"{f'[{day}] ' if day else ''}“{_one_line(said)}”"
+        for day, said, _who in decision_cells(getattr(held, "body", "") or "")[-_DECISIONS:]
+        if said)
+    why = why if not why or why.endswith((".", "!", "?", "…", "”")) else why + "."
+    return " ".join(x for x in (why, words["not_known"], decided and words["decided"].format(
+        decisions=decided)) if x)
 
 
 #: How many of a requirement's missing parts are named; the rest are counted.
@@ -685,7 +759,7 @@ def _missing(words: dict, number: int, titles: list[str], n: int) -> tuple[str, 
     if n == 1:
         return (words["what_named"].format(title=named[0], req=number) if named else
                 words["what_one"].format(req=number)), ""
-    shown, more = "; ".join(named[:_NAMED]), n - len(named[:_NAMED])
+    shown, more = "; ".join(t.rstrip(".") for t in named[:_NAMED]), n - len(named[:_NAMED])
     return words["what"].format(n=n, req=number), (
         "" if not named else words["which_more"].format(titles=shown, n=more) if more else
         words["which"].format(titles=shown))
@@ -726,6 +800,7 @@ def _parts(f: Facts) -> Iterable[Blocker]:
             shown = "; ".join(f"{ref_label(ref)} “{title}”" if title else ref_label(ref)
                               for ref, title in list(candidates.items())[:_NAMED])
             why = " ".join(x for x in (why, words["could_be"].format(cards=shown)) if x)
+        why = _with_what_is_known(f, number, why)
         yield _placed(f, Blocker(
             key=f"unfiled:{number}", group=YOU, requirement=str(number), what=what,
             why=why, holds=_with_behind(f, waiting),
@@ -821,6 +896,33 @@ def _unwatched_by_now(history) -> bool:
     return (datetime.now(UTC) - at).total_seconds() > _WATCH_ENDS_BY
 
 
+def _left(f: Facts) -> Iterable[Blocker]:
+    """The cards whose job ended because nobody answered what it stopped on (ADR-0065): no job holds
+    them and no clock moves them, so they are listed until somebody answers."""
+    from beeverforge.lifecycle import record
+    from beeverforge.runtime import unanswered
+
+    try:
+        histories = record.cards(record.keyed_sink(), f.name)
+    except record.Unrecordable:
+        return                  # a deployment that keeps no record has no card said so
+    except Exception as exc:  # noqa: BLE001 — named, never "nobody is waited for"
+        raise CouldNotRead("left", exc) from exc
+    live = {str(r["issue"]) for r in f.jobs}
+    for card, history in histories.items():
+        said = unanswered.left(history)
+        if not said or card in live or f.over(card):
+            continue
+        yield _placed(f, Blocker(
+            key=f"card:{card}", group=OTHERS, card=card,
+            what=f.words["left"]["what"].format(card=f.named(card)),
+            why=f"{_one_line(said.get('why'))} {f.words['left']['why']}".strip(),
+            holds=tuple(f.behind(card)), since=str(said.get("at") or ""),
+            acts=(f.act("product_resume_parked", label="resume",
+                        asks={"field": "instruction", "label": "resume"}, number=card),
+                  f.act("skip", label="skip", confirm="skip", issue=card)), source="left"))
+
+
 def _deploys(f: Facts) -> Iterable[Blocker]:
     """The merged changes whose deploy failed, or was never seen to end (`held_by_its_deploy`), and
     those whose watch died without a word (`merged_unconfirmed`)."""
@@ -846,6 +948,14 @@ def _deploys(f: Facts) -> Iterable[Blocker]:
                 source="deploys"))
             continue
         if not reading.held_by_its_deploy(history):
+            continue
+        if reading.with_the_tech_lead(history) and is_a_session(f.project):
+            yield Blocker(
+                key=f"card:{card}", group=HANDLED, card=card,
+                what=words["lead_what"].format(card=f.named(card)),
+                why=_why_the_deploy_failed(f, words, history), holds=tuple(f.behind(card)),
+                since=str(getattr(history.latest_move, "ts", "") or ""),
+                who=f.words["tech_lead"], next=words["next"], source="deploys")
             continue
         yield _the_operators(f, Blocker(
             key=f"card:{card}", group=OTHERS, card=card, what=words["what"].format(
@@ -1001,6 +1111,7 @@ SOURCES: dict[str, Callable[[Facts], Iterable[Blocker]]] = {
     "unfiled": _unfiled,
     "parts": _parts,
     "queue": _queue,
+    "left": _left,
     "deploys": _deploys,
     "outside": _outside,
     "problems": _problems,
@@ -1067,7 +1178,8 @@ def _joined(items: Iterable[Blocker]) -> list[Blocker]:
             continue
         asked = bool(item.thread) and not kept.thread and kept.group != HANDLED
         out[item.key] = replace(
-            kept, thread=kept.thread or item.thread, requirement=kept.requirement
+            kept, stop=kept.stop or item.stop,
+            thread=kept.thread or item.thread, requirement=kept.requirement
             or item.requirement, holds=tuple(dict.fromkeys([*kept.holds, *item.holds])),
             lane=kept.lane or item.lane, since=min(filter(None, (kept.since, item.since)),
                                                    default=""),
@@ -1090,7 +1202,7 @@ def _with_what_is_outside(items: list[Blocker]) -> list[Blocker]:
             continue
         stop = stopped.get(item.key)
         out.append(item if stop is None else replace(
-            item, lane=stop.lane, acts=(*item.acts, *stop.acts),
+            item, lane=stop.lane, acts=(*item.acts, *stop.acts), stop=item.stop or stop.stop,
             since=min(filter(None, (item.since, stop.since)), default=""),
             holds=tuple(dict.fromkeys([*item.holds, *stop.holds]))))
     return out
@@ -1117,7 +1229,8 @@ def of(project, *, jobs: list[dict] | None, language: str | None = None, by=None
             log.warning("%s project=%s source=%s", UNREAD, f.name, name, exc_info=True)
             f.could_not(name, exc)
     return Read(items=sorted(_with_what_is_outside(_joined(found)), key=_rank),
-                unread=list(f.unread))
+                unread=list(f.unread), stops={} if jobs is None else stops.counted(
+                    r for r in jobs if r.get("project") == f.name))
 
 
 def now(project, *, language: str | None = None, by=None,

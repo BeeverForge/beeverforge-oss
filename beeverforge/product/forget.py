@@ -90,7 +90,16 @@ RECORD_KINDS = {"card_verdict": "card verdicts", "preview": "preview records",
                 # …and the holds at a merge the start check could have known (proof at the
                 # source, `runtime/escapes.py`): a card, a criterion's words and the reason —
                 # about cards that go with the project.
-                "readiness_escape": "start-check escapes"}
+                "readiness_escape": "start-check escapes",
+                # …and the forge builds that went red after the box's gates were green
+                # (`runtime/forge_reds.py`): a card, its pull request and the step's name.
+                "forge_red": "red forge builds",
+                # WHAT THE TECH LEAD TRIED ON A CARD (`techlead/tried.py`): its diagnosis, the
+                # evidence it quoted from the card's logs and notes, and the report it wrote —
+                # about cards that go with the project.
+                "techlead_try": "Tech Lead's tries",
+                # on the other side and what ended it, about cards that go with the project.
+                "conflict": "conflicts"}
 
 #: What is kept, said before anything is deleted.
 KEPT = (
@@ -100,7 +109,7 @@ KEPT = (
     "role's alike",
     "what the tech-lead's rounds and the product sweep already reported (clearing those re-sends "
     "old notices)",
-    "what every agent run and job cost",
+    "what every agent run and job cost, and who changed how the project runs (its modes)",
     "the deployment's people and their sessions, and every other project's rows",
     "the durable engine's history of each run this closes, until the engine's retention "
     "expires it — the run itself is closed, so that retention starts",
@@ -236,6 +245,12 @@ def conversations(where, members=()) -> dict[str, int]:
         counts["index lines"] = forget_conversations(where.key, list(members))
         counts["files sent in them"] = forget_product(where.key)
         counts["people who named them"] = forget_names(where.key)
+        # THE SESSIONS THE ROLE HELD FOR THEM: each holds a conversation's words in its harness's
+        # own transcript, which nothing above reaches
+        from beeverforge.roles import places
+
+        sessions = [places.forget_all(member) for member in members]
+        counts["role sessions"] = sum(one["homes"] for one in sessions)
         # WHAT THE ROLE REMEMBERED OF ITS PEOPLE (ADR-0060): the cards and the nameless views are
         # derived from the conversations just deleted, and a store that does not delete by kind
         # refuses here by name, as it does for the transcript
@@ -445,8 +460,12 @@ def _loops(t: Target, **_flags) -> Went:
 
 def _records(t: Target, **_flags) -> Went:
     sink = _sink()
-    return Went(RECORDS, FORGOTTEN, {label: sink.forget(t.name, kind=kind)
-                                     for kind, label in RECORD_KINDS.items()})
+    counts = {label: sink.forget(t.name, kind=kind)
+              for kind, label in RECORD_KINDS.items()}
+    from beeverforge.runtime import lanes
+
+    lanes.forget(t.name)
+    return Went(RECORDS, FORGOTTEN, counts)
 
 
 def _intake(t: Target, **_flags) -> Went:

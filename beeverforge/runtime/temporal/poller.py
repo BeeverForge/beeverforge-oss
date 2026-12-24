@@ -42,9 +42,9 @@ _RETRY = RetryPolicy(maximum_attempts=3, initial_interval=timedelta(seconds=5))
 #: before it never scheduled that activity, and replays without it (TMPRL1100).
 READY_BEFORE_THE_LANE = "ready-before-the-lane"
 #: How long the door may take for the cards of one tick: one rehearsal per card at most (a card
-#: with a verdict for its text and its commits costs none), each bounded by the harness's own
-#: budget; the poller asks for at most a lane's worth of cards.
-_READY_PER_CARD = timedelta(minutes=20)
+#: with a verdict for its text and its commits costs none), each bounded by a clock of its own
+#: (`rehearsal.seconds`, forty minutes at most); the poller asks for at most a lane's worth of them.
+_READY_PER_CARD = timedelta(minutes=45)
 
 #: THE HISTORY'S NAMES, NOT THE PLATFORM'S. A tick that was in flight when the worker was
 #: replaced replays its history against this code, and its first command scheduled an activity
@@ -75,6 +75,9 @@ class PollWorkflow:
             projects, skipped = await self._pre_seam_tick()
         if skipped is not None:
             return skipped
+        # WHAT STOPPED IS NOT TOLD HERE. It was, first, and a board that did not answer took the
+        # round's two minutes: no card of any project started. The tech leads are woken by a
+        # schedule of their own (`schedule.ensure_techlead_wake`), each project under its own limit.
         # Floor-aware pickup: start at most `slots` (= free floor) NEW tickets this tick, so a
         # batch dropped in TO-DO is picked up one at a time in order — not all launched at once
         # (the v1 floor is a single agent token). slots == 0 → a job is in flight, wait a tick.
@@ -118,7 +121,8 @@ class PollWorkflow:
                     continue
             started[p["project"]] = await workflow.execute_activity(
                 start_jobs,
-                StartJobsInput(project=p["project"], issues=take, sandbox=inp.sandbox),
+                StartJobsInput(project=p["project"], issues=take, sandbox=inp.sandbox,
+                               pickup_status=ScanInput(**p).pickup_status),
                 start_to_close_timeout=timedelta(minutes=2),
                 retry_policy=_RETRY,  # idempotent: AlreadyStarted is a skip
             )

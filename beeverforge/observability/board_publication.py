@@ -38,7 +38,6 @@ leaves it to the next.
 
 from __future__ import annotations
 
-import fcntl
 import logging
 import threading
 from collections.abc import Callable
@@ -46,7 +45,9 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
+from beeverforge.adapters.abilities import BOARD
 from beeverforge.contracts.project import Project
+from beeverforge.locks import Waited, lock_for
 from beeverforge.observability import publication
 from beeverforge.observability.publication import (
     Publication,
@@ -76,34 +77,38 @@ _worker: ThreadPoolExecutor | None = None
 _waiting: BoundedDict[str, Future] = BoundedDict(1024)
 
 
-def schedule(project: str, publish: Callable[[], object]) -> Future | None:
+def schedule(project: str, publish: Callable[[], object], *, key: str | None = None,
+             event: str = "BOARD_PUBLICATION") -> Future | None:
     """Run `publish` on the process's one publication worker, after the caller has returned.
 
     A publication for `project` that has not started yet is not queued twice: it will read the board
-    as it is when it starts, which is the later content. Returns the future, `None` when one is
-    already waiting. NEVER RAISES; what `publish` raises is logged."""
+    as it is when it starts, which is the later content. `key` names another model's queue slot
+    around the same one worker (requirements); `event` is the log prefix a failure carries.
+    Returns the future, `None` when one is already waiting. NEVER RAISES; what `publish` raises is
+    logged."""
     global _worker
+    slot = key or project
     with _worker_lock:
-        if project in _waiting:
+        if slot in _waiting:
             return None
         if _worker is None:
             _worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="board-publication")
 
         def run() -> None:
             with _worker_lock:
-                _waiting.pop(project, None)
+                _waiting.pop(slot, None)
             try:
                 publish()
             except Exception as exc:  # telemetry never fails the work it describes
-                log.warning("BEEVERFORGE_BOARD_PUBLICATION project=%s — %s: %s", project,
+                log.warning("BEEVERFORGE_%s project=%s — %s: %s", event, project,
                             type(exc).__name__, str(exc)[:160])
 
         try:
             future = _worker.submit(run)
         except RuntimeError as exc:  # a process that is ending has no worker to ask
-            log.warning("BEEVERFORGE_BOARD_PUBLICATION project=%s — %s", project, str(exc)[:160])
+            log.warning("BEEVERFORGE_%s project=%s — %s", event, project, str(exc)[:160])
             return None
-        _waiting[project] = future
+        _waiting[slot] = future
         return future
 
 
@@ -122,7 +127,7 @@ def drain(timeout: float = 10.0) -> None:
 def cadence_of(board: object) -> int | None:
     """How often the board's own row says it may be re-read, in seconds, or `None` when it does not
     say (`Watchable.poll_seconds`) — the row's answer, never a kind this module matches on."""
-    probe = getattr(board, "poll_seconds", None)
+    probe = BOARD.ask(board, "poll_seconds")
     if not callable(probe):
         return None
     try:
@@ -180,32 +185,32 @@ def publish_round(project: str, *, read: Callable[[], object], cadence_seconds: 
     reads whatever the cadence says. NEVER RAISES."""
     if not publication.takes(sink, MODEL):
         return RoundResult(project, said=f"the sink does not take {MODEL}")
-    lock = publication.lock_path(state_path)
-    dirty = lock.with_name(lock.name + ".dirty")
+    lock_file = publication.lock_path(state_path)
+    dirty = lock_file.with_name(lock_file.name + ".dirty")
+    held = lock_for(lock_file)
     try:
-        lock.parent.mkdir(parents=True, exist_ok=True)
-        with open(lock, "a") as held:
-            done: RoundResult | None = None
+        lock_file.parent.mkdir(parents=True, exist_ok=True)
+        done: RoundResult | None = None
+        if _locked(held):
+            done = _hold(held, dirty, True, project, read, cadence_seconds, sink, state_path,
+                         clock, after_action)
+        elif not after_action:
+            return RoundResult(project, said="a previous read of this board is still running")
+        else:
+            # A CHANGE MADE WHILE A READ IS RUNNING IS NOT DROPPED: the board is marked dirty,
+            # and the holder reads it once more before it lets go. Marked BEFORE the second
+            # try: if the holder has not released by then, it has not yet looked at the mark.
+            dirty.touch()
             if _locked(held):
-                done = _hold(held, dirty, True, project, read, cadence_seconds, sink, state_path,
-                             clock, after_action)
-            elif not after_action:
-                return RoundResult(project, said="a previous read of this board is still running")
-            else:
-                # A CHANGE MADE WHILE A READ IS RUNNING IS NOT DROPPED: the board is marked dirty,
-                # and the holder reads it once more before it lets go. Marked BEFORE the second
-                # try: if the holder has not released by then, it has not yet looked at the mark.
-                dirty.touch()
-                if _locked(held):
-                    done = _hold(held, dirty, False, project, read, cadence_seconds, sink,
-                                 state_path, clock, True)
-            for _ in range(_REREADS):
-                if not dirty.exists() or not _locked(held):
-                    break
-                done = _hold(held, dirty, False, project, read, cadence_seconds, sink, state_path,
-                             clock, True) or done
-            return done or RoundResult(project, said="a read of this board is running; it reads "
-                                                     "once more before it ends")
+                done = _hold(held, dirty, False, project, read, cadence_seconds, sink,
+                             state_path, clock, True)
+        for _ in range(_REREADS):
+            if not dirty.exists() or not _locked(held):
+                break
+            done = _hold(held, dirty, False, project, read, cadence_seconds, sink, state_path,
+                         clock, True) or done
+        return done or RoundResult(project, said="a read of this board is running; it reads "
+                                                 "once more before it ends")
     except Exception as exc:  # telemetry never fails the work it describes
         log.warning("BEEVERFORGE_BOARD_PUBLICATION project=%s — %s: %s", project,
                     type(exc).__name__, str(exc)[:160])
@@ -214,9 +219,9 @@ def publish_round(project: str, *, read: Callable[[], object], cadence_seconds: 
 
 def _locked(held) -> bool:
     try:
-        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        held.acquire(timeout=0)
         return True
-    except OSError:
+    except Waited:
         return False
 
 
@@ -242,7 +247,7 @@ def _hold(held, dirty: Path, first: bool, project: str, read: Callable[[], objec
                 break
             done = _round(project, read, cadence_seconds, sink, state_path, clock, True)
     finally:
-        fcntl.flock(held, fcntl.LOCK_UN)
+        held.release()
     return done
 
 

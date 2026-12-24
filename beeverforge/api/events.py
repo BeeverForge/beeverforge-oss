@@ -101,6 +101,20 @@ class EventData(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
+class ConversationData(EventData):
+    """A frame of the product chat's socket about one conversation: `conversation` is its key
+    (#239)."""
+
+    conversation: str
+
+
+class AnswerData(EventData):
+    """An answer to what the page sent: `conversation` is the key of the conversation it was about,
+    absent when it was about none - before any subscription."""
+
+    conversation: str | None = None
+
+
 # ── a stream's own life ─────────────────────────────────────────────────────────────────────────
 
 class HelloData(EventData):
@@ -182,6 +196,42 @@ class Filed(EventData):
     cards: list[str]
 
 
+class Fold(EventData):
+    """Where one proposal appended whole lies in a reply's text, in the units a page counts
+    (UTF-16 code units): `text[start:end]` is the proposal's own words, and the counts say what is
+    inside it without reading it."""
+
+    title: str
+    start: int
+    end: int
+    terms: int
+    out: int
+    decided: int
+
+
+class SeeAllPart(EventData):
+    """One part of the whole a page opens under a short text: `kind` (`rules`, `out`, `decided`,
+    `cards`, or `text` for a whole text said as it is), its heading in the person's language, its
+    lines, and the words of a `text` part."""
+
+    kind: str
+    title: str
+    items: list[str]
+    text: str
+
+
+class SeeAll(EventData):
+    """THE WHOLE BEHIND A SHORT TEXT, one click away: `label` is the quiet line the page draws
+    ("See everything · 12 rules"), `parts` what it opens. `line_start`/`line_end` say where the
+    plain line that names the same step lies in `text` (UTF-16 code units, `-1` when none): a page
+    that draws the control leaves that line out."""
+
+    label: str
+    parts: list[SeeAllPart]
+    line_start: int
+    line_end: int
+
+
 class Performed(EventData):
     """One act a person's yes performed, as the platform records it: the act, what it was on (the
     card as the board spells it, a requirement as `REQ-NNNN`, or ""), whether it was written now,
@@ -219,6 +269,11 @@ class Turn(EventData):
     #: What a person's yes performed, card by card, when this turn is the platform's record of it;
     #: there only when it performed any.
     performed: list[Performed] | None = None
+    #: Where the proposals appended whole to this answer lie in its text; there only when it has
+    #: any, so a row without them is as it always was.
+    folds: list[Fold] | None = None
+    #: The whole behind this answer's short text, one click away; there only when it has one.
+    see_all: SeeAll | None = None
 
 
 class Relations(EventData):
@@ -309,7 +364,7 @@ class Audience(EventData):
     shared_at: str | None = None
 
 
-class SubscribedData(EventData):
+class SubscribedData(ConversationData):
     """The socket follows a conversation now: the room, or one of the person's own. Its own
     `kind` is `subscribed`; who reads the conversation is `audience`, nested."""
 
@@ -320,7 +375,7 @@ class SubscribedData(EventData):
     audience: Audience
 
 
-class HistoryData(EventData):
+class HistoryData(ConversationData):
     """The conversation's recent turns, handed on (re)subscribing. `staged` is what waits for the
     person's answer, `null` when nothing does; `earlier` is the cursor of the page before them,
     `""` when these are all of it."""
@@ -330,14 +385,14 @@ class HistoryData(EventData):
     earlier: str
 
 
-class EarlierData(EventData):
+class EarlierData(ConversationData):
     """The page of turns before the one shown, as the page asked."""
 
     turns: list[Turn]
     earlier: str
 
 
-class SaidData(EventData):
+class SaidData(ConversationData):
     """A person said something in the conversation."""
 
     seq: int
@@ -349,7 +404,7 @@ class SaidData(EventData):
     attachments: list[dict[str, Any]] | None = None
 
 
-class ReplyData(EventData):
+class ReplyData(ConversationData):
     """The role answered. `options` is its proposal's confirmation, or `null` without one;
     `proposal` is the requirement it stages, whole, or `null`."""
 
@@ -371,6 +426,10 @@ class ReplyData(EventData):
     #: What the person's yes this answer settled performed, card by card; `[]` when it performed
     #: nothing.
     performed: list[Performed]
+    #: Where the proposals appended whole lie in `text`; there only when the answer has any.
+    folds: list[Fold] | None = None
+    #: The whole behind the answer's short text, one click away; there only when it has one.
+    see_all: SeeAll | None = None
 
 
 class ReplyPartialData(EventData):
@@ -397,13 +456,13 @@ class StatusData(EventData):
     text: str
 
 
-class StagedData(EventData):
+class StagedData(ConversationData):
     """What waits for the person's answer changed; `null` when nothing does any more."""
 
     staged: Staged | None
 
 
-class PresenceData(EventData):
+class PresenceData(ConversationData):
     """What the role is doing, as this person may see it: `ahead` is how many turns come before
     theirs, `stage` what it is doing while it thinks."""
 
@@ -412,7 +471,7 @@ class PresenceData(EventData):
     stage: str | None = None
 
 
-class AckData(EventData):
+class AckData(AnswerData):
     """What became of a message the page sent, by the id the page gave it."""
 
     id: str
@@ -422,14 +481,14 @@ class AckData(EventData):
     ahead: int | None = None
 
 
-class RefusedData(EventData):
+class RefusedData(AnswerData):
     """What the page asked was refused, and why."""
 
     why: str
     id: str | None = None
 
 
-class ResyncData(EventData):
+class ResyncData(ConversationData):
     """The socket fell behind: read the conversation again from the transcript."""
 
 

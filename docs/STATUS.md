@@ -84,8 +84,10 @@ two*. Where an axis has one implementation, the table says so.
 | agent | Claude Code, Codex, Kimi, **OpenCode** | four, selectable per role and per model (`model:`) |
 | sandbox | worktree, container, `fargate` (add-on) | worktree and container are built in. `fargate` is described by the core (its traits are a row) and run by the `beeverforge-aws` add-on through the `box_runner.fargate` entry point; without the add-on the kind is refused by name |
 | channel | panel, Slack (add-on) | the panel is the reference surface ([ADR-0038](adr/0038-the-platform-is-complete-channels-are-add-ons.md)); Slack is the `beeverforge-slack` add-on |
-| telemetry | SQLite, null, in-memory | SQLite when `BEEVERFORGE_METRICS_SINK=sqlite` (the compose file sets it), null otherwise; DynamoDB is an add-on row |
-| events | file journal, stdout, tee, in-memory, null | the file journal is the local default |
+| telemetry | SQLite, null, in-memory, otel | SQLite when `BEEVERFORGE_METRICS_SINK=sqlite` (the compose file sets it), null otherwise; `otel` posts OTLP/HTTP JSON to `BEEVERFORGE_OTEL_ENDPOINT`; DynamoDB is an add-on row |
+| events | file journal, stdout, tee, in-memory, null, otel | the file journal is the local default; `otel` posts OTLP/HTTP JSON to `BEEVERFORGE_OTEL_ENDPOINT` |
+| trigger | poll, http | `poll` is the default three-minute schedule; `http` adds an authenticated `POST /hooks/project-changed` receiver for "project P changed" and keeps polling as the fallback |
+| document source | file, mcp | `file` reads the context repository (the default); `mcp` reads resources of the named `product.documents.scopes` from a server speaking MCP over HTTP, beside the file source, into the same document store and index |
 
 The Jira and Azure DevOps adapters have each run against a live instance, under the former
 name. Jira, on 2026-08-05: a ticket
@@ -98,8 +100,7 @@ moved, pull requests opened in Azure Repos, pipelines observed. The Azure DevOps
 ## Known gaps
 
 **Principles the documents state and the code does not yet meet.** These are aims, written here so
-nobody reads them as facts. None has a tracking issue yet, except that #351 covers the mutation
-rows no gate re-runs.
+nobody reads them as facts. None has a tracking issue yet.
 
 - **"Born with two"** ([ADR-0022](adr/0022-provider-seams.md)). `channel`, `notifier`,
   `session_store` and `token_pool` have one built-in row each, `box_runner` has none, and no test
@@ -115,14 +116,13 @@ rows no gate re-runs.
 - **`JobState`** (`contracts/state.py`) has no transition table. `ci_waiting` and
   `staging_deploying` are never assigned, `ready` is only a board mapping, and `blocked` is used
   for decision parks rather than dependencies.
-- **"The core names no vendor."** The AST guard (`tests/test_kernel_names_no_vendor.py`) covers
+- **"The core names no vendor."** The AST guard covers
   `contracts/` and `policy/` only, and the metrics sink is inferred as `dynamodb` when
   `BEEVERFORGE_METRICS_TABLE` is set (`observability/registry.py::metrics_sink_kind`).
 - **Contributor rules CI does not run.** `mypy` and `bandit` are configured in `pyproject.toml`
   and run by neither the Makefile's targets nor `.github/workflows/ci.yml`. CONTRIBUTING asks for
-  the suite in fixed order as well as random, and CI runs it in random order only. Mutation plans
-  (`tools/mutations/`) are checked to still apply (`tests/test_every_mutation_plan_can_run.py`:
-  every anchor matches exactly once, every target exists), but no CI job runs one.
+  the suite in fixed order as well as random, and CI runs it in random order only. The fixed
+  journey (`tests/journey/`) needs the engine's own binary, and no CI job runs it yet.
 
 **The box proof gates pickup on the `container` box, and on `worktree` only where the worker is
 declared to be somebody's own machine** (`BEEVERFORGE_OWN_WORK`). `beeverforge box prove` resolves
@@ -187,9 +187,11 @@ Decisions, each with an ADR.
   ([ADR-0014](adr/0014-single-agent-execution-and-advisory-review.md)). A criterion the review
   reads as not met earns one builder pass in either mode; in blocking mode a rejection with
   concrete findings does too, and a vague one goes to a human.
-- **One job at a time, deployment-wide, by default.** The floor frees at merge, not when the agent
-  finishes, so the next ticket builds on a base that contains the last one
-  ([ADR-0007](adr/0007-floor-frees-at-merge.md)). The slot count is
+- **One job at a time, deployment-wide, by default.** A card keeps its place until the factory has
+  merged it, not until the agent finishes, so the next ticket builds on a base that contains the
+  last one ([ADR-0007](adr/0007-floor-frees-at-merge.md)). A card that waits for a person holds no
+  place ([ADR-0065](adr/0065-a-card-that-waits-for-a-person-holds-no-place.md)), so what must come
+  after it has to say so (`depends_on`). The slot count is
   `BEEVERFORGE_MAX_CONCURRENT_JOBS` (default 1), counted across all projects; raising it adds
   parallelism, and a project's `lane` (else `BEEVERFORGE_JOBS_PER_PROJECT`, else 1) caps how many
   of its jobs run at once: the poller, a manual scan and a start by name all keep to it.

@@ -54,11 +54,12 @@ _ORCHESTRATION_OVERHEAD = 15 * 60  # clone, before the box starts
 # THE WHOLE PIPELINE, NOT THE AGENT'S FIRST PASS (#872). The outer two counted one agent call and
 # half an hour, and the same activity also runs `setup:`, every gate, and a repair pass and every
 # gate again for each repair. On a project whose test gate takes 45 minutes, two repairs were cut at
-# exactly 4 h 30 with the third gate running.
+# exactly 4 h 30 with the third gate running. The manifest's default is five repairs (#1124), so
+# the counted pipeline is 36.5 h at the defaults below.
 #
 # AT THE MANIFEST'S DEFAULTS, because the workflow that sets the ceiling may not read a manifest.
-# The tests hold these numbers to the walls `orchestrator/machine.py` gives each step and to the
-# manifest's `repair_max_attempts`. The passes not counted (a recovery, a review's repair, a
+# The tests hold these numbers to the defaults of the manifest's `timeouts:` and of its
+# `repair_max_attempts`. The passes not counted (a recovery, a review's repair, a
 # conflict's at the merge) fit in what the counted ones leave: a call that reaches its wall parks
 # the job, so the walls never add up in full. A project that does run past it loses nothing: its
 # work is kept on its branch (#259) and the job parks, resumable.
@@ -66,7 +67,7 @@ _SETUP = 30 * 60
 _GATE = 30 * 60
 _GATES = 4  # what one validation runs: this repository's own manifest declares test, lint, type
 #             and security
-_REPAIRS = 2
+_REPAIRS = 5
 
 
 def pipeline_seconds(agent: int = AGENT_TIMEOUT) -> int:

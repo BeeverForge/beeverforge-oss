@@ -474,18 +474,23 @@ def test_promotion_resolves_the_deployments_box_on_the_worker_not_in_the_workflo
     assert [v for _b, v, _e, _r in nomad.launched] == ["-staging"]
 
 
-def test_promotion_on_a_local_box_is_refused_by_name_not_by_a_vendors_keyerror(project):
+def test_promotion_on_a_local_box_runs_on_the_worker_not_through_a_vendors_task(project,
+                                                                                monkeypatch):
     """Fix-time measurement: `promote_staging` had NO branch — it launched the vendor's task for
     every deployment, and a compose install whose manifest declared environments died at the
-    promotion tail with `KeyError: missing Fargate env`. There is still no local promotion; the
-    refusal now says so, and it is non-retryable because repeating cannot change the answer."""
-    from temporalio.exceptions import ApplicationError
-
+    promotion tail with `KeyError: missing Fargate env`. A local box walks the chain on the worker
+    now (#1438) and still never reaches for a remote box's launcher."""
     from beeverforge.runtime.temporal import activities
 
-    with pytest.raises(ApplicationError, match="no implementation for the local 'container' box") as e:
-        activities._run_promotion("demo", "1", "staging", {}, "run-1", sandbox="container")
-    assert e.value.non_retryable
+    ran, launched = [], []
+    monkeypatch.setattr(activities, "_promote_on_this_worker",
+                        lambda *args: ran.append(args) or "walked")
+    monkeypatch.setattr(activities, "_remote_launch",
+                        lambda *args, **kw: launched.append(args) or None)
+
+    got = activities._run_promotion("demo", "1", "staging", {}, "run-1", sandbox="container")
+
+    assert got == "walked" and len(ran) == 1 and launched == []
 
 
 def _promotion_input_calls() -> dict[str, ast.Call]:

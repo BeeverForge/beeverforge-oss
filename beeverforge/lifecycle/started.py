@@ -66,14 +66,16 @@ def record_start(project, card: str, *, event_id: str = "", tracker=None, by: st
     NO BOARD IS READ (`columns={}`): a start moves nothing, and where the card is is the box's
     progress marks' to write. The tracker is asked for the card alone. `by` is who started it when
     the caller read it already (`started_by`), else it is read here."""
+    from beeverforge.lifecycle import lane_prediction
     from beeverforge.lifecycle.card import transition
     from beeverforge.lifecycle.table import CardEvent
 
     name = str(getattr(project, "name", "") or "?")
+    predicted = lane_prediction.prediction_facts(project, str(card), tracker=tracker)
     try:
         moved = transition(project, str(card), CardEvent.PICKED_UP,
                            by=by or started_by(project, card, tracker=tracker),
-                           facts={"note": ""},
+                           facts={"note": "", **predicted},
                            event_id=event_id, tracker=tracker, board=None, columns={},
                            publish=False)
     except Exception as exc:  # noqa: BLE001 — the run goes on; its start is said unrecorded

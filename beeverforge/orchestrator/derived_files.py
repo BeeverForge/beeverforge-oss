@@ -21,7 +21,7 @@ from beeverforge.orchestrator.validation import _touches
 
 if TYPE_CHECKING:
     from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
-    from beeverforge.contracts import Ticket
+    from beeverforge.contracts import RunResult, Ticket
     from beeverforge.orchestrator.machine import JobRunner
 
 #: A path is a path here, whatever characters it holds.
@@ -42,12 +42,13 @@ def _row_of(declared: dict[str, str], path: str) -> str | None:
 
 
 def settle(job: JobRunner, ticket: Ticket, ws: Workspace, tip: str,
-           started: merge_conflict.Started, commands: list[str], *, timeout: int) -> str:
+           started: merge_conflict.Started, commands: list[str], *, timeout: int,
+           result: RunResult) -> str:
     """Rebuild the files in conflict, commit the merge and run every gate on it. "" when that ended
-    green, with the merge commit on the branch; else why not, for the caller to put the tree
-    back."""
+    green, with the merge commit on the branch and its gates on `result`; else why not, for the
+    caller to put the tree back."""
     from beeverforge.orchestrator.machine import (
-        _TESTS_NAMED,
+        _TESTS_SHOWN_OF_A_GATE,
         _all_passed,
         _tests_named_failing,
         _withheld,
@@ -69,9 +70,10 @@ def settle(job: JobRunner, ticket: Ticket, ws: Workspace, tip: str,
         for v in validations:
             if not v.passed and not v.advisory:
                 tests, _ = _tests_named_failing(_withheld(v.output_tail, job._in_the_gates_reach()))
-                named = ", ".join(f"`{test}`" for test in tests[:_TESTS_NAMED])
+                named = ", ".join(f"`{test}`" for test in tests[:_TESTS_SHOWN_OF_A_GATE])
                 red.append(f"`{v.name}`" + (f" on {named}" if named else ""))
         return f"the gates then failed: {'; '.join(red) or 'none ran'}"
+    result.validations = validations
     job._derived_rebuilt = started.files
     return ""
 
@@ -117,7 +119,7 @@ def _rebuilt(sandbox: SandboxAdapter, ws: Workspace, declared: dict[str, str],
                   "stage the rebuilt files")
     if rc != 0:
         return f"the rebuilt files could not be staged: {merge_conflict.words(out)}"
-    return "; ".join(merge_conflict.what_is_left(sandbox, ws, started.files))
+    return "; ".join(merge_conflict.what_is_left(sandbox, ws, started))
 
 
 def _changed(sandbox: SandboxAdapter, ws: Workspace) -> list[str] | None:
