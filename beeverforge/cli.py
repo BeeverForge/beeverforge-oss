@@ -4768,8 +4768,16 @@ def run(
                         correlation_id=correlation_id or "",
                         **_apart(project, issue, key))
     typer.echo(result.model_dump_json(indent=2))
+    _send_what_waits_for_the_collector()
     if result.state not in _DONE_STATES:
         raise typer.Exit(1)
+
+
+def _send_what_waits_for_the_collector() -> None:
+    """One try at the telemetry outbox once the work is over: this process ends next (#507)."""
+    from beeverforge.observability import forward_sender
+
+    forward_sender.flush()
 
 
 def _verified_before_the_lane(project, issue: str, *, force: bool) -> None:
@@ -4931,6 +4939,7 @@ def poll(
     # A HELD QUEUE IS NOT A QUIET ONE, and on the cron this command's docstring recommends they
     # looked identical: exit 0, one printed line, nothing for a job scheduler to notice (review of
     # #107). Cards waiting and nothing able to run is a state somebody has to learn about.
+    _send_what_waits_for_the_collector()
     if queue and not started:
         raise typer.Exit(1)
 

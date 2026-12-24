@@ -986,10 +986,13 @@ _PROVIDER_ROUTE_VARS: dict[str, str] = {
 # files are on the worker's filesystem, readable by the worker's user, as SECURITY.md says.
 # …and the HTTP trigger receiver's credential (#273): only the panel's receiver compares it, and a
 # workload holding it could make the deployment scan a project whenever it asked.
+# …and the telemetry collector's credential (#507): a workload holding it could post rows as this
+# deployment.
 _PANEL_SECRET_VARS = ("BEEVERFORGE_PREVIEW_SECRET", "BEEVERFORGE_GATE_SECRET",
                       "BEEVERFORGE_FILING_KEY_SECRET",
                       "BEEVERFORGE_BOARD_TOKEN", "BEEVERFORGE_BOARD_TOKENS",
-                      "BEEVERFORGE_CREDENTIAL_DIR", "BEEVERFORGE_TRIGGER_TOKEN")
+                      "BEEVERFORGE_CREDENTIAL_DIR", "BEEVERFORGE_TRIGGER_TOKEN",
+                      "BEEVERFORGE_FORWARD_TOKEN")
 
 
 def _scrubbed_env(keep: tuple[str, ...] = ()) -> dict[str, str]:
