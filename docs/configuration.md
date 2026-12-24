@@ -1443,13 +1443,15 @@ is started beside it.
 
 **A job at no gate is called stuck after 10 hours by default.** A job that runs, with no gate to wait
 at and no park to answer, for longer than that is marked **Stuck** on the panel's floor, which then
-offers **Stop…** (Stop ends the job and does not resume it), and the tech lead's rounds say so.
-A deployment whose jobs take minutes, or a browser test that needs a stuck job in seconds, sets its
-own in hours with `BEEVERFORGE_STUCK_AFTER_HOURS` (`0.01` is 36 seconds). The panel and the worker
-each read it from their own environment on every call, so set it for both; a value that is not a
-number of hours above zero is refused by name in the log and `10` is used. Nothing ends a job
-because of it: the offer is a person's to take. [Its row in the
-reference](reference/configuration.md) has the rest.
+offers **Stop…** (Stop ends the job and does not resume it), and the tech lead's rounds say so. The
+hours count from when the job last went back to work, so a wait for a person, a pause or the watch
+of its merge is not in them, and a job at the production gate is never stuck. While an approved
+release runs, `stop` is refused until the release has run longer than these hours. A deployment
+whose jobs take minutes, or a browser test that needs a stuck job in seconds, sets its own in hours
+with `BEEVERFORGE_STUCK_AFTER_HOURS` (`0.01` is 36 seconds). The panel and the worker each read it
+from their own environment on every call, so set it for both; a value that is not a number of hours
+above zero is refused by name in the log and `10` is used. Nothing ends a job because of it: the
+offer is a person's to take. [Its row in the reference](reference/configuration.md) has the rest.
 
 **Nothing a pass started outlives it.** When a job's agent call ends, at the wall or on its own, the
 box ends every process it left running, a background one included, before the next step reads,
