@@ -3,7 +3,7 @@
  "tests/test_a_board_that_maps_a_review_column_gets_its_pull_requests_there.py": 0.2,
  "tests/test_a_board_that_maps_no_review_column_keeps_todays_board.py": 2.2,
  "tests/test_a_box_the_daemon_is_slow_to_remove_is_named.py": 0.8,
- "tests/test_a_card_is_drafted_and_judged_before_the_yes.py": 2.2,
+ "tests/test_a_card_is_checked_before_it_is_filed.py": 2.2,
  "tests/test_a_card_nobody_started_can_be_closed_and_removed.py": 4.0,
  "tests/test_a_codex_run_with_no_last_message_publishes_no_stream.py": 0.9,
  "tests/test_a_concept_is_earned_not_declared.py": 0.2,
@@ -13,7 +13,6 @@
  "tests/test_a_deployment_can_run_a_preview.py": 0.3,
  "tests/test_a_deployments_addresses_have_one_owner.py": 7.5,
  "tests/test_a_directory_at_the_box_s_path_that_is_not_this_repository_s_is_left_as_it_was.py": 9.9,
- "tests/test_a_double_without_intake_answers_every_turn.py": 0.1,
  "tests/test_a_failing_check_is_read_for_what_it_is.py": 0.4,
  "tests/test_a_failing_setup_is_not_silent.py": 1.2,
  "tests/test_a_file_is_attached_in_the_conversation.py": 1.2,
@@ -218,7 +217,6 @@
  "tests/test_the_second_yes_is_the_requesters.py": 0.4,
  "tests/test_the_semaphore_on_work.py": 8.6,
  "tests/test_the_shape_is_read_and_admitted.py": 3.4,
- "tests/test_the_speaker_and_the_reply.py": 1.5,
  "tests/test_the_suite_never_writes_the_registry_your_shell_names.py": 10.5,
  "tests/test_the_suite_never_writes_to_a_real_repository.py": 0.3,
  "tests/test_the_suite_reads_no_operators_beeverforge.py": 17.1,
@@ -229,7 +227,6 @@
  "tests/test_the_tracker_has_a_read_side.py": 1.0,
  "tests/test_the_word_list_is_a_shortcut_not_a_gate.py": 0.2,
  "tests/test_three_commands_one_verdict.py": 21.0,
- "tests/test_transcript_memory.py": 9.2,
  "tests/test_walking_skeleton.py": 27.2,
  "tests/test_what_the_agent_says_it_did_reaches_the_pull_request.py": 8.7
 }

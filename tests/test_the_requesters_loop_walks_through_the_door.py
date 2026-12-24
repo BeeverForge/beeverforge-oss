@@ -457,10 +457,7 @@ STILL_BROKEN = "still broken: the date column is missing"
 def _module(project):
     from beeverforge.product.module import ProductModule
 
-    pen = ProductModule(project, via="panel")
-    # a complaint that says what is wrong is read by the judge of "did it work?", a model's call
-    pen._judge_acceptance = lambda text, **_k: "did-not-work" if text == STILL_BROKEN else ""
-    return pen
+    return ProductModule(project, via="panel")
 
 
 def _settled(project, ref: str, text: str, *, worked: bool = False) -> str:

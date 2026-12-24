@@ -254,11 +254,6 @@ def to_room(project, text: str, *, asks: str = "") -> bool:
                  text=text, asks=asks)
 
 
-#: The events that put a change in front of whoever asked for it, to try and to say whether it is
-#: right: a session reads their answer to one as the answer (a tool of the session).
-ASKS_TO_TRY = (READY_FOR_YOU, PREVIEW_UP)
-
-
 def _event_id(kind: str, project, *parts: str) -> str:
     """The id of a HAPPENING: the same thing told twice is one event (see the module)."""
     from beeverforge.product.speaker import sealed

@@ -160,11 +160,7 @@ def _pen(project, tmp_path, monkeypatch):
                                           reason="fine"),
                          corpus=_corpus(), docs_path=str(tmp_path), docs_commit=COMMIT,
                          requirements_dir=REQUIREMENTS_DIR)
-    pen = ProductModule(project, context=ctx, agent=_Harness("{}"))
-    # …but the judge of "did it work?", who reads a complaint that says what is wrong
-    monkeypatch.setattr(pen, "_judge_acceptance",
-                        lambda text, **_k: "did-not-work" if text == STILL_BROKEN else "")
-    return pen
+    return ProductModule(project, context=ctx, agent=_Harness("{}"))
 
 
 def _asked_for(project, tracker, board, tmp_path, monkeypatch, *, where: str = KEY,

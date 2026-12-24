@@ -16,8 +16,6 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import pytest
-
 
 class _Harness:
     name = "recorded"
@@ -50,56 +48,6 @@ def test_the_facts_pack_has_one_name_whatever_the_pass(tmp_path):
 
     assert names == {facts.FACTS_DIR}, "the pack's folder changes per pass, so the path in the prompt does"
     assert [p.name for p in root.glob(".beeverforge-facts-*")] == [facts.FACTS_DIR]
-
-
-# ── 3. the rulebook is an identity plus acts at hand ───────────────────────────────────────────
-
-
-# ── 4. no model call a turn does not need ──────────────────────────────────────────────────────
-
-@pytest.mark.parametrize("text", [
-    "How many requirements are still proposed for the consolidation, and which ones wait on whom?",
-    "What did we decide about the allocation key last month? " * 3,
-    "Can you tell me which cards are in Review?",
-    "we met on Monday with finance and went through every cost centre and the key for the group "
-    "consolidation and the close calendar and the ledger migration and the open items and they "
-    "asked for the report to carry the allocation per entity and the comparison with last year "
-    "and the footnotes for each adjustment and who signs it off and when it goes to the board",
-])
-def test_a_question_is_never_judged_as_an_answer(text):
-    from beeverforge.product.followup import reads_as_a_reply
-
-    assert not reads_as_a_reply(text)
-
-
-@pytest.mark.parametrize("text", ["ok", "beleza", "conferi, tudo certo", "sim, mas muda o titulo",
-                                  "works?", "não é isso"])
-def test_a_short_reply_is_still_judged(text):
-    from beeverforge.product.followup import reads_as_a_reply
-
-    assert reads_as_a_reply(text)
-
-
-def test_a_delivery_open_costs_no_judge_for_a_question(monkeypatch):
-    """The acceptance judge ran on every message of a conversation while a delivery was open."""
-    from beeverforge.product.followup import reads_as_a_reply
-
-    assert not reads_as_a_reply("Which of the requirements are blocked by the ledger migration?")
-    assert reads_as_a_reply("ok, entendi")
-
-
-def test_the_judge_is_not_asked_for_a_message_that_cannot_answer(tmp_path, monkeypatch):
-    from beeverforge.product.module import ProductModule
-
-    module = ProductModule.__new__(ProductModule)
-    module.project = SimpleNamespace(name="tar")
-    called: list = []
-    monkeypatch.setattr(ProductModule, "_role", lambda self: called.append("role"))
-    monkeypatch.setattr("beeverforge.memory.store.read", lambda name: called.append("ledger") or [])
-
-    assert module._judge_acceptance("Which requirements still wait for the product admin to agree?"
-                                    ) == ""
-    assert called == [], "a question read the ledger or built a role to be judged"
 
 
 # ── 5. the stable part is a system prompt, the only place a prefix cache can keep it ────────────

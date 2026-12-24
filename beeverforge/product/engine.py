@@ -416,11 +416,6 @@ class Exchange:
         # Said INTO THIS TURN'S REPLIES, never to a channel — the engine has none to call.
         self.on_it = receipt(project, self._receipt, seed=message.text)
         self._closed_decisions = False
-        #: WHAT WAS LAST ASKED IN THIS CONVERSATION before this message (K2,
-        #: `product/last_asked.py`), read once, when a settler first asks; set by `_stages`.
-        from beeverforge.product import last_asked
-
-        self.last_asked: last_asked.Reader = last_asked.NOTHING_KNOWN
         #: WHAT THIS TURN'S REPLY ASKS, when a stage knows (a card's held question, the line that
         #: a draft lapsed): recorded with the reply (`_answered`). A reply that stages an act
         #: says so by its buttons; anything else asks nothing the platform settles.
@@ -728,7 +723,7 @@ def _keep_the_thread(project, thread: str, channel: str) -> None:
 
 
 def _summariser(project):
-    """The call that writes a summary: the judge's harness — the reviewer axis, a cheaper model
+    """The call that writes a summary: the reviewer's harness — a cheaper model
     than the planner's — in a room of its own, metered as `thread.PHASE`. Raises when the
     deployment has none, and the caller says so."""
     from beeverforge.adapters.agent.registry import build_asker
@@ -1060,26 +1055,6 @@ def _the_next_number(module) -> int:
     return next_number(module.context().corpus)
 
 
-def _waiting_release_refs(project) -> list[str]:
-    """The refs of every release still waiting on the client's word, oldest first — or [].
-
-    Best-effort: this feeds ONE parenthesis in a chat reply, and an unreadable ledger must cost
-    the parenthesis, never the answer."""
-    try:
-        from beeverforge.memory import store as loop_store
-        from beeverforge.memory.ledger import ACCEPTANCE, waiting
-        from beeverforge.product.followup import OWNER, is_release
-
-        loops = [x for x in waiting(loop_store.read(project.name), owner=OWNER)
-                 if x.kind == ACCEPTANCE and is_release(x)]
-        # ONCE EACH (#448 slice 4): a release asked in the room AND of its requester is two loops
-        # and one release — "(#12, #12, #13)" asks the person to choose between a thing and itself
-        return list(dict.fromkeys(is_release(x) for x in sorted(loops, key=lambda x: x.ts)))
-    except Exception as exc:  # noqa: BLE001 — the parenthesis is decoration; the ask is not
-        log.info("could not list the waiting releases for the ambiguity reply (%s)", exc)
-        return []
-
-
 def _at_the_last_gate(project, loop, event, *, user: str, why: str = "",
                       facts: dict | None = None, act=None):
     """`event` through the card's door for the release `loop` asks about (#448 slice 6) — the
@@ -1105,26 +1080,22 @@ def _at_the_last_gate(project, loop, event, *, user: str, why: str = "",
 
 
 def _maybe_release(project, module, loop, verdict: str, user: str, agent: str, lang,
-                   *, ambiguous: bool, via: str = "api", said: str = "") -> str | None:
+                   *, via: str = "api", said: str = "") -> str | None:
     """The client's answer to "is it ready to go live?" — or None when this was an ordinary one.
 
     None rather than a boolean, so the caller's normal path is untouched by a branch that does not
     apply: every other acceptance still reads exactly as it did.
 
-    THREE THINGS MAKE THIS DIFFERENT FROM ITS SIBLINGS, and each is a rule the ordinary acceptance
+    TWO THINGS MAKE THIS DIFFERENT FROM ITS SIBLINGS, and each is a rule the ordinary acceptance
     does not need:
 
-    1. AMBIGUITY IS REFUSED, NOT NAMED. With two deliveries waiting, `settle_acceptance` settles
-       the newest and the reply says which — a wrong guess costs one correction. Here a wrong guess
-       PUTS THE WRONG SOFTWARE IN FRONT OF THE CLIENT'S USERS, so the guess is not offered: they
-       are asked which one, and nothing is released.
-    2. AUTHORISATION IS RE-CHECKED. Reading a message is not an act; releasing is. `may_act` is the
+    1. AUTHORISATION IS RE-CHECKED. Reading a message is not an act; releasing is. `may_act` is the
        deployment's own declared list, so who may do this is a registry line and never "whoever is
        in the room". ON EVERY SURFACE THAT REACHES THIS STAGE (2026-08-25): a "funcionou o #12"
        typed in the panel's product box reaches this same gate — by design, the panel is the
        reference surface (ADR-0038 D1) and the product box is not a second, softer approver — and
        `via` records which surface the approver was speaking from, never who may approve.
-    3. THE ACT IS OBSERVED BEFORE IT IS CLAIMED. `release()` re-asks the workflow whether it is
+    2. THE ACT IS OBSERVED BEFORE IT IS CLAIMED. `release()` re-asks the workflow whether it is
        still parked, and returns the honest sentence when it is not. A client told "subiu" over a
        signal that reached nothing is the worst outcome available on this path.
 
@@ -1141,7 +1112,7 @@ def _maybe_release(project, module, loop, verdict: str, user: str, agent: str, l
     the room's stays open, the room is told once that they say it is right, and they hear who puts
     it in front of everyone (`_the_requesters_yes`).
 
-    THE LOOP IS CLOSED HERE, AND ONLY ONCE THE VERDICT COUNTS (#273). `settle_acceptance` used to
+    THE LOOP IS CLOSED HERE, AND ONLY ONCE THE VERDICT COUNTS (#273). The module used to
     close it as `worked` before this asked who was speaking, so a refused "funcionou" released
     nothing and still took the question away from the admin who could have answered it — and the
     ledger said the release was accepted. It hands a release loop back open now, and this is the
@@ -1165,13 +1136,6 @@ def _maybe_release(project, module, loop, verdict: str, user: str, agent: str, l
 
     head = f"{agent}: " if agent else ""
     if verdict != "worked":
-        if ambiguous:
-            # NOR IS A "NOT YET" GUESSED (#448 slice 4): it closes the question it lands on and
-            # sends that card back for another pass, and the newest of two is a guess — nothing
-            # is closed, and the person is asked which one, in the sentence the parser reads
-            listed = _waiting_release_refs(project)
-            which = f" ({', '.join(ref_label(r) for r in listed)})" if listed else ""
-            return head + engine_said("not_yet_ambiguous", language=lang, which=which)
         # A "NÃO FUNCIONOU" CLOSES THE LOOP from whoever says it, as it did when the module closed
         # it: it spends nothing, and a release that did not work is not waiting on anybody's yes.
         # Through the card's door: `stage_rejected`, the words on its record (#448 slice 6)
@@ -1180,16 +1144,6 @@ def _maybe_release(project, module, loop, verdict: str, user: str, agent: str, l
         _at_the_last_gate(project, loop, CardEvent.STAGE_REJECTED, user=user,
                           why=" ".join(str(said or "").split())[:280])
         return head + engine_said("release_declined", language=lang, card=ref_label(issue))
-    if ambiguous:
-        # NOTHING was released AND nothing was closed (module.settle_acceptance hands every release
-        # back open — #24 item 2, #273): the question below is still pending, so the reply that
-        # names the ref settles the right loop and releases it. The instruction gives the exact
-        # sentence the parser understands, because "me diga o número" alone used to instruct a
-        # reply no code path could read — an unfollowable instruction from the platform's own
-        # mouth.
-        listed = _waiting_release_refs(project)
-        which = f" ({', '.join(ref_label(r) for r in listed)})" if listed else ""
-        return head + engine_said("release_ambiguous", language=lang, which=which)
     admin = may_act(project, user, via=via)
     theirs = not admin and _asked_for(module, issue, user)
     if not admin and not (theirs and getattr(project, "release_by_requester", False) is True):
