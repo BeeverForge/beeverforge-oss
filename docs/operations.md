@@ -253,6 +253,38 @@ Triage's *waiting too long* finding covers a pull request left there as it cover
 product role's review of parked cards does not list it, because it has nothing to diagnose
 (ADR-0019 §6).
 
+### What a GitHub board spends of the GraphQL budget
+
+GitHub gives a credential 5,000 GraphQL points an hour. A call costs the requests its connections
+may need, divided by 100 and rounded, at least 1; REST calls spend another budget. The floor's
+"N of 5000 left" is the whole credential's, so anything else using it is in that number.
+
+The figures below are **computed** from the queries and their schedules, not measured on a
+deployment: one operator with the panel open, one card running, a board of 300 cards (3 pages of
+100) and at most 100 open issues. A board read costs one point per 100 cards, closed ones included.
+
+| Who reads | How often | Points/h before | after |
+|---|---|---:|---:|
+| Budget probe, panel (`/api/budget` and the floor) | each once a minute | 120 | 12 |
+| Budget probe, worker (poller tick, history round) | 3 min and 15 min | 28 | 12 |
+| Board's id and Status options | at most once in 5 min | 12 | 12 |
+| Tech lead's look, only in `session` mode | 3 min: changed issues (2) + board (3) | 100 | 100 |
+| Card moves (6 assumed): add the card, find it, set its column | 6 points a move, now 3 | 36 | 18 |
+| Board read before a move (decides it) | 6 × 3 | 18 | 18 |
+| The job reading its card and thread (about 20 assumed) | 1 each | 20 | 20 |
+| Merge watch of the card's pull request (first hour) | 2 min, about 4 calls | 120 | 120 |
+| Board page in the panel (6 openings assumed) | board 3 + open 2 + closed 1 | 36 | 36 |
+| Comments on cards (the listing is REST; a commented card's thread costs 1) | 1 min | 10 | 10 |
+| Work-item history, only with a metrics sink | 15 min | 16 | 16 |
+| Poller's pickup read, only with a free slot (none here) | 3 min × 3 | 0 | 0 |
+| Panel's stream, job list, inbox, coordinator (no card waiting on a person) | 2–20 s | 0 | 0 |
+| **Total** | | **516** | **374** |
+
+Two readers that only show the board share one board read for 30 seconds within one process (the
+panel's board page and the factory health read). A read that decides a write always asks GitHub,
+and any write by the process drops the shared copy. The budget probe is kept for 5 minutes while
+more than 800 points are left.
+
 ## Bot identity & credentials (provider-agnostic)
 
 The agent acts as a **distinct bot identity**, not as you. Two separate pieces:

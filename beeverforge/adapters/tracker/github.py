@@ -37,6 +37,7 @@ from beeverforge.adapters.tracker.base import (
 )
 from beeverforge.adapters.tracker.github_project import (
     GitHubProjectBoard,
+    drop_shared_board_after,
     held_call,
     note_refusal,
 )
@@ -216,6 +217,8 @@ class GitHubIssuesTracker(TrackerAdapter):
                 "BEEVERFORGE_BOT_TOKEN / the GitHub App variables).") from None
         except OSError as exc:
             return argv_too_long(args, exc, log)
+        finally:
+            drop_shared_board_after(args)
         # RESILIENCE: GitHub's SECONDARY / abuse-detection limits clear in seconds — one brief
         # backoff + retry rides them out instead of failing the whole ticket. (A primary limit,
         # minutes away, still fails here and the caller degrades; the poller's own budget check
@@ -233,6 +236,8 @@ class GitHubIssuesTracker(TrackerAdapter):
             )
         except OSError as exc:
             return argv_too_long(args, exc, log)
+        finally:
+            drop_shared_board_after(args)
         note_refusal(args, p, token)
         return p
 
@@ -874,6 +879,7 @@ class GitHubIssuesTracker(TrackerAdapter):
             ["gh", "issue", "edit", num, "--repo", repo, "--body-file", "-"],
             input=body, text=True, capture_output=True, timeout=60, check=False, env=self._env(),
         )
+        drop_shared_board_after(["issue", "edit"])
         if p.returncode != 0:
             # The only write here that replaces rather than appends: reporting it as landed when it
             # did not is how a card keeps criteria written against a retired requirement while
