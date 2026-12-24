@@ -12,7 +12,7 @@
   "yes" is read), ADR-0039 (the action layer), ADR-0040 (the core runs on the client's own
   machines), ADR-0051 (one door, a serial queue per conversation), ADR-0053 (the guardian's memory;
   Proposed), ADR-0054 (a card is judged before the yes), ADR-0057 (who may act is one decision;
-  Proposed), ADR-0060 (the PO says what its audience may hear).
+  Accepted), ADR-0060 (the PO says what its audience may hear).
 
 ## Context
 

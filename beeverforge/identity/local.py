@@ -66,15 +66,33 @@ from collections.abc import Collection, Mapping
 
 from beeverforge import former_names
 from beeverforge.approvals import _password_matches, hash_password
-from beeverforge.identity.base import LOGIN_PATH, SATISFIED, UNKNOWN, StepUp, Subject, refused
+from beeverforge.identity.base import (
+    LOGIN_PATH,
+    PROJECT_GROUP_PREFIX,
+    SATISFIED,
+    UNKNOWN,
+    StepUp,
+    Subject,
+    refused,
+)
 from beeverforge.login_names import (
     BOARD_PEOPLE_ENV,
     BOARD_SHARED_ENV,
     CLOSING_ENVS,
     PEOPLE_ENV,
+    PRODUCER_PEOPLE_ENV,
     PRODUCT_PEOPLE_ENV,
     PRODUCT_SHARED_ENV,
     SHARED_ENV,
+)
+from beeverforge.policy.vocabulary import (
+    ADMIN,
+    FLOOR,
+    OPERATOR,
+    PRODUCER,
+    PRODUCT,
+    REQUESTER,
+    roles_from_group,
 )
 
 log = logging.getLogger("beeverforge.identity")
@@ -106,10 +124,10 @@ log = logging.getLogger("beeverforge.identity")
 #: The group name a product credential asserts. One string, defined once, because the identity
 #: provider and the action layer have to agree on it and a typo would silently scope somebody to
 #: an area that does not exist.
-PRODUCT_GROUP = "product"
+PRODUCT_GROUP = PRODUCT
 
 #: The group a board credential asserts (see `BOARD_PEOPLE_ENV` above).
-BOARD_GROUP = "floor"
+BOARD_GROUP = FLOOR
 
 
 class LocalIdentity:
@@ -239,6 +257,11 @@ class LocalIdentity:
             self._could_not_read(exc)
             return ""
 
+    def _board_token_deprecated(self) -> None:
+        log.warning("BEEVERFORGE_BOARD_TOKEN_DEPRECATED a board token was presented; grant "
+                    "`operator` through a project's `admins`, BEEVERFORGE_OIDC_GROUPS or an "
+                    "invitation instead — the board token variables are removed in a later release")
+
     def identify(self, *, credential: str, via: str = "") -> Subject | None:
         """Who holds this token, and what they are scoped to. None when nobody does.
 
@@ -255,10 +278,15 @@ class LocalIdentity:
             token = str(credential or "").strip()
             if not token or self._refused:
                 return None
+            for person in _people(self._env.get(PRODUCER_PEOPLE_ENV, "")):
+                if hmac.compare_digest(token, person.token):
+                    # NO GROUP: `product` would grant `requester`, and a producer holds one role
+                    return Subject(id=person.id, display=person.display or person.id,
+                                   via="local", roles=(PRODUCER,))
             for person in _people(self._env.get(PRODUCT_PEOPLE_ENV, "")):
                 if hmac.compare_digest(token, person.token):
                     return Subject(id=person.id, display=person.display or person.id,
-                                   via="local", groups=(PRODUCT_GROUP,))
+                                   via="local", groups=(PRODUCT_GROUP,), roles=(REQUESTER,))
             product_shared = str(self._env.get(PRODUCT_SHARED_ENV, "") or "")
             if product_shared and hmac.compare_digest(token, product_shared):
                 log.info("BEEVERFORGE_IDENTITY_ANONYMOUS a caller presented the shared PRODUCT "
@@ -268,29 +296,40 @@ class LocalIdentity:
                 # is a different question from being named. Returning `UNKNOWN` here would hand a
                 # product credential the floor.
                 return Subject(id="", display="somebody with the product token",
-                               via=UNKNOWN.via, groups=(PRODUCT_GROUP,))
+                               via=UNKNOWN.via, groups=(PRODUCT_GROUP,), roles=(REQUESTER,))
             for person in _people(self._env.get(BOARD_PEOPLE_ENV, "")):
                 if hmac.compare_digest(token, person.token):
+                    self._board_token_deprecated()
                     return Subject(id=person.id, display=person.display or person.id,
-                                   via="local", groups=(BOARD_GROUP,))
+                                   via="local", groups=(BOARD_GROUP,), roles=(OPERATOR,))
             board_shared = str(self._env.get(BOARD_SHARED_ENV, "") or "")
             if board_shared and hmac.compare_digest(token, board_shared):
+                self._board_token_deprecated()
                 log.info("BEEVERFORGE_IDENTITY_ANONYMOUS a caller presented the shared BOARD "
                          "token; set %s to record who is acting", BOARD_PEOPLE_ENV)
                 # anonymous in the audit line and still SCOPED, as the product token above
                 return Subject(id="", display="somebody with the board token",
-                               via=UNKNOWN.via, groups=(BOARD_GROUP,))
+                               via=UNKNOWN.via, groups=(BOARD_GROUP,), roles=(OPERATOR,))
             for person in _people(self._env.get(PEOPLE_ENV, "")):
                 # CONSTANT TIME, because this compares a secret. `==` on a token leaks its prefix
                 # to anyone who can measure, and the panel is reachable from a browser.
                 if hmac.compare_digest(token, person.token):
-                    return Subject(id=person.id, display=person.display or person.id, via="local")
+                    return Subject(id=person.id, display=person.display or person.id, via="local",
+                                   roles=(ADMIN,))
             registered = self._session_of(token)
             if registered is not None:
                 # A SESSION OF A PERSON REGISTERED BY INVITATION (#33): named, and scoped to the
                 # groups the invitation carried — a product invitation is a product credential.
+                groups = tuple(registered.groups)
+                roles: tuple[str, ...] = ()
+                for group in groups:
+                    roles += roles_from_group(group)
+                # a confinement says where and not what: with no other group the person holds
+                # what an invitation with none gives. A group nobody knows gives nothing
+                if all(group.startswith(PROJECT_GROUP_PREFIX) for group in groups):
+                    roles = (ADMIN,)
                 return Subject(id=registered.id, display=registered.display or registered.id,
-                               via="local", groups=tuple(registered.groups))
+                               via="local", groups=groups, roles=tuple(dict.fromkeys(roles)))
             shared = str(self._env.get(SHARED_ENV, "") or "")
             if shared and hmac.compare_digest(token, shared):
                 # THE AUDIT GAP, SAID OUT LOUD ONCE PER USE. This is the state the card calls "a
@@ -301,7 +340,7 @@ class LocalIdentity:
                          ""
                          ""
                          "set %s to record who is acting", PEOPLE_ENV)
-                return UNKNOWN
+                return Subject(id="", display=UNKNOWN.display, via=UNKNOWN.via, roles=(ADMIN,))
             return None
         except Exception as exc:  # noqa: BLE001 — an identity provider never takes the door down
             log.warning("the local identity provider could not read a credential (%s)", exc)

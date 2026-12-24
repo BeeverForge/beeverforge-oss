@@ -31,13 +31,14 @@ page — and a reader had to guess which one was current. There is now exactly o
 | [reference/handoff.md](reference/handoff.md) | a producer hands a product to a deployment: the handoff folder, its manifest and answers, the limits, and `beeverforge handoff check` |
 | [reference/product-role-evaluation.md](reference/product-role-evaluation.md) | the product role's evaluation battery: writing its questions, running it, reading a score |
 | [reference/the-front-end-api.md](reference/the-front-end-api.md) | screens of your own: the credentials, the refusals, every route and the streams a front end may rely on, and the new panel ([BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel)), built on them alone |
+| [reference/integration-contract.md](reference/integration-contract.md) | each release's machine-readable integration contract: the actions, read models, checks, names, addressing rules and GET paths it ships, how to check it, and how to ask what a release has |
 | [project.yaml.example](project.yaml.example) | the annotated manifest |
 | the `beeverforge-aws` add-on package | putting this on a cloud: the reference deployment and its walkthrough ship with that package, outside this tree — [STATUS.md](STATUS.md) lists what it carries |
 | [RELEASING.md](RELEASING.md) | how `main` is released as a patch every night and a hotfix as soon as it is merged, verified and published: optional candidates, release branches, security releases, and the agent that runs it |
 | [PRIORITIES.md](PRIORITIES.md) | which issue is worked first: the labels `p0` to `p5`, what each one means, the six questions that choose one, and why `p0` is every issue that blocks the BEP |
 | [agents.md](agents.md) | the agent roles the platform runs — what each one can do, what it cannot, and where to change it |
 | [developer-guide.md](developer-guide.md) | why an agent was given an instruction, answered by `beeverforge explain`; where a developer or an AI engineer may change what it is given. Every command on it is run by the suite |
-| [adr/](adr/) | why it is built this way — 68 decision records |
+| [adr/](adr/) | why it is built this way — 69 decision records |
 
 ## What is not in the core arrives as an add-on
 

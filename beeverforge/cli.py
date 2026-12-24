@@ -3847,14 +3847,27 @@ def preview_read_cmd(
     typer.echo(outcome.message)
 
 
-approver_app = typer.Typer(help="Manage prod-release approvers (identity + password).")
+#: Said by the two verbs that still write the legacy approver store (ADR-0057 D5, release 1):
+#: the verb is deprecated, and where the role is granted after it.
+_APPROVER_STORE_NOTICE = (
+    "the approver store is deprecated: the approver role is granted in the registry's `roles:` by "
+    "whoever owns the host, or through the identity provider's group map; the legacy store is "
+    "still read for one release"
+)
+
+approver_app = typer.Typer(help="Manage prod-release approvers (deprecated: the approver role is "
+                               "granted in the registry's `roles:` or the identity provider's "
+                               "group map).")
 app.add_typer(approver_app, name="approver")
 
 
 @approver_app.command("add")
 def approver_add(login: str) -> None:
-    """Add/update an approver; prompts for a password (stored only as a hash)."""
+    """Add/update an approver; prompts for a password (stored as salted scrypt; a legacy SHA-256
+    hash is still accepted)."""
     from beeverforge import approvals
+
+    typer.echo(f"deprecated: {_APPROVER_STORE_NOTICE}")
 
     # THE STORE SAYS WHICH SOURCE IS IN FORCE, AND IT IS ASKED BEFORE THE PASSWORD (#202). This
     # prompted, wrote the file and printed `saved` whatever the deployment reads — so with
@@ -3913,6 +3926,7 @@ def approver_list() -> None:
 def approver_remove(login: str) -> None:
     from beeverforge import approvals
 
+    typer.echo(f"deprecated: {_APPROVER_STORE_NOTICE}")
     # THE STORE ANSWERS AND THIS VERB READS IT (#138's shape, found on the sweep). It printed
     # `removed '<login>'` for any string, so a mistyped login reported success while the person
     # kept their say over a production release.
@@ -3956,8 +3970,10 @@ def people_invite(
     display: str = typer.Option("", help="how the team will see them (they may change it)"),
     product: bool = typer.Option(False, "--product", help="scope them to the product surface — a "
                                                           "requirement-writer, refused the floor"),
-    board: bool = typer.Option(False, "--board", help="scope them to the board — whoever runs it, "
-                                                      "refused the product owner's area"),
+    board: bool = typer.Option(False, "--board", help="DEPRECATED for one release: scope them to "
+                                                      "the board"),
+    projects: str = typer.Option("", "--projects", help="the projects to confine them to — one "
+                                                        "name, or names separated by commas"),
     by: str = typer.Option(None, "--by", hidden=True, help="gone: the login that runs it vouches"),
 ) -> None:
     """Issue a one-time registration link. Printed ONCE; the store keeps only its hash.
@@ -3980,8 +3996,11 @@ def people_invite(
                    "stand behind the invitation, and nothing was issued. Run it as a user this "
                    "machine knows by name, or invite from the panel, signed in.", err=True)
         raise typer.Exit(code=1)
+    if board:
+        typer.echo("people invite: --board is deprecated for one release.", err=True)
     outcome = _perform("people_invite", person=person, display=display,
-                       product="yes" if product else "", board="yes" if board else "")
+                       product="yes" if product else "", board="yes" if board else "",
+                       projects=projects)
     if not outcome.ok:
         typer.echo(f"people invite: {outcome.message}", err=True)
         raise typer.Exit(code=1)
@@ -4497,6 +4516,7 @@ def _apart(project, issue: str, key: str) -> dict[str, str]:
 
 def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = True,
                repo_key: str = "", branch_id: str = "",
+               correlation_id: str = "",
                queue_position: int | None = None):
     """One attended job — AND the record of what it spent.
 
@@ -4518,6 +4538,7 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
     from datetime import UTC, datetime
 
     from beeverforge.lifecycle.handed_back import apply as the_outcomes_go_through_the_door
+    from beeverforge.observability import audit
     from beeverforge.observability.job_record import (
         BY_THE_ATTENDED_DRIVER,
         record_conflicts,
@@ -4526,6 +4547,8 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
         record_job_ending,
     )
 
+    correlation_id = (audit.sanitize_correlation_id(correlation_id)
+                      or audit.current_correlation_id() or audit.new_correlation_id())
     started = time.monotonic()
     from beeverforge.adapters.sandbox.stopping import Stop
     from beeverforge.namespace import BadJobBranchPrefix
@@ -4561,7 +4584,8 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
     # its own, which neither signal reaches, so both are raised here as Ctrl-C is
     previous = _stop_on_signals()
     try:
-        result = runner.run(issue, **({"said_since": said} if said else {}))
+        with audit.correlation_scope(correlation_id):
+            result = runner.run(issue, **({"said_since": said} if said else {}))
     except KeyboardInterrupt:
         # between two passes no command is waited on, and what `setup:` left is in its own group
         stop.request("the attended run was interrupted")
@@ -4597,7 +4621,9 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
     # it every job this driver ran read as never ended, and a one-machine deployment's evidence
     # pack counted none. Never a reason to change what happened to the job.
     try:
-        record_ending(view, str(issue), state, by=BY_THE_ATTENDED_DRIVER, note=result.note or "")
+        with audit.correlation_scope(correlation_id):
+            record_ending(view, str(issue), state, by=BY_THE_ATTENDED_DRIVER,
+                          note=result.note or "")
     except Exception as exc:  # noqa: BLE001 — the job ended; the record failing must not undo it
         log.warning("BEEVERFORGE_OUTCOME_NOT_JOURNALLED %s#%s ended as %s and its journal does "
                     "not say so (%s)", view.name, issue, state, str(exc)[:160])
@@ -4624,6 +4650,9 @@ def run(
     force: bool = typer.Option(False, "--force",
                                help="start the card even when the factory did not verify it "
                                     "before the lane (recorded in the log)"),
+    correlation_id: str = typer.Option(None, "--correlation-id",
+                                       help="the action's correlation id for the audit record and "
+                                            "this job's events; generated when omitted"),
 ) -> None:
     """Drive one ticket through the state machine."""
     project = _with_its_code(_get_project(name), "running a ticket")
@@ -4650,6 +4679,7 @@ def run(
     box = _box_kind(sandbox)
     resolved = resolve_box_image(view, explicit=image, sandbox=box)
     result = _drive_one(view, issue, sandbox=box, image=resolved, review=review,
+                        correlation_id=correlation_id or "",
                         **_apart(project, issue, key))
     typer.echo(result.model_dump_json(indent=2))
     if result.state not in _DONE_STATES:
@@ -4926,7 +4956,55 @@ def actions_list() -> None:
         takes = " ".join(f"<{p}>" for p in entry.required)
         takes += "".join(f" [{p}]" for p in entry.optional)
         mark = "" if not entry.pending else "  (not moved yet)"
-        typer.echo(f"{entry.name:<14}{takes:<44}{entry.summary}{mark}")
+        typer.echo(f"{entry.name:<30}{entry.role:<14}{takes:<44}{entry.summary}{mark}")
+
+
+@app.command("audit")
+def audit_cmd(
+    actor: str = typer.Option(None, "--actor", help="Only records for this actor id or display"),
+    action: str = typer.Option(None, "--action", help="Only records for this action"),
+    project: str = typer.Option(None, "--project", "-p", help="Only records for this project"),
+    outcome: str = typer.Option(None, "--outcome",
+                                help="`ok`, `refused`, or a refusal code or reason"),
+    since: str = typer.Option(None, "--since",
+                              help="Earliest time, ISO-8601 (UTC when it carries no offset)"),
+    until: str = typer.Option(None, "--until",
+                              help="Latest time, ISO-8601 (UTC when it carries no offset)"),
+    limit: int = typer.Option(100, "--limit",
+                              help="At most this many records, oldest first "
+                                   "(the newest kept; 1 to 1000)"),
+    as_json: bool = typer.Option(False, "--json", help="Print the records as JSON"),
+) -> None:
+    """List the durable audit records: who asked the factory to do what, allowed or refused.
+
+    Reads `observability/audit.py::records` — the same filters and bound as `GET /api/v1/audit` —
+    from the deployment's metrics store (the local default is sqlite). Records are returned oldest
+    first, at most `limit` (newest when more match); `--since` and `--until` are inclusive."""
+    from beeverforge.observability import audit
+    from beeverforge.observability.query import StoreUnreadable
+
+    try:
+        found = audit.records(actor=actor, action=action, project=project, outcome=outcome,
+                              since=since, until=until, limit=limit)
+    except audit.FilterError as exc:
+        typer.echo(f"✗ {exc}", err=True)
+        raise typer.Exit(2) from None
+    except StoreUnreadable as exc:
+        typer.echo(f"✗ {exc}", err=True)
+        raise typer.Exit(1) from None
+    if as_json:
+        import json
+
+        typer.echo(json.dumps([record.as_dict() for record in found], indent=2))
+        return
+    for record in found:
+        who = record.actor_display or record.actor_id or "anonymous"
+        typer.echo(f"{record.ts} {who} (via {record.via}) {record.action} "
+                   f"{'ok' if record.ok else 'refused'} code={record.code or '-'} "
+                   f"reason={record.reason or '-'} project={record.project or '-'} "
+                   f"correlation={record.correlation_id}")
+    if not found:
+        typer.echo("no audit records match.")
 
 
 @app.command("act")
@@ -4964,8 +5042,7 @@ def act_cmd(
         # audit line, not the authority. Named rather than a catch-all, so this stays a defined
         # branch instead of a swallow (`tests/test_no_silent_failures.py`).
         who = "unknown"
-    outcome = asyncio.run(act_layer.perform(
-        name, by=act_layer.Actor(id=who, display=who, via="cli", admin=True), **params))
+    outcome = asyncio.run(act_layer.perform(name, by=_cli_actor(who), **params))
     if as_json:
         typer.echo(_json.dumps({"ok": outcome.ok, "code": outcome.code,
                                 "message": outcome.message, "data": dict(outcome.data)}, indent=2))
@@ -5023,6 +5100,17 @@ def _shell_user() -> str:
         return _NO_LOGIN
 
 
+def _cli_actor(who: str):
+    """The break-glass actor a shell on the host carries: `via="cli"` and every role, since a
+    shell where the factory runs outranks every gate (ADR-0057 D3, #40)."""
+    from beeverforge import actions as act_layer
+    from beeverforge.observability.audit import new_correlation_id
+    from beeverforge.policy.vocabulary import ROLES
+
+    return act_layer.Actor(id=who, display=who, via="cli", admin=True, roles=frozenset(ROLES),
+                           identity_provider="cli", correlation_id=new_correlation_id())
+
+
 def _perform(name: str, **params: object):
     """Run one catalogued action as the shell's own user. The CLI's whole job in this sub-app,
     and in every verb that changes the installation (#741).
@@ -5035,8 +5123,7 @@ def _perform(name: str, **params: object):
     from beeverforge import actions as act_layer
 
     who = _shell_user()
-    return asyncio.run(act_layer.perform(
-        name, by=act_layer.Actor(id=who, display=who, via="cli", admin=True), **params))
+    return asyncio.run(act_layer.perform(name, by=_cli_actor(who), **params))
 
 
 def _show(value: object) -> list[str]:

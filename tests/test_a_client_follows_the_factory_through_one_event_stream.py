@@ -32,7 +32,7 @@ def open_panel(monkeypatch, tmp_path):
     """The app with its door open, its journal clean, and the two source readers idle: the cases
     below publish the events they read."""
     from beeverforge.api import app as api
-    from beeverforge.api import event_feed
+    from beeverforge.api import event_feed, event_follow
 
     monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(tmp_path / "registry.yaml"))
     monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path / "logs"))
@@ -46,8 +46,13 @@ def open_panel(monkeypatch, tmp_path):
     async def _nothing(*_args, **_kw):
         return None
 
-    monkeypatch.setattr(api, "_event_temporal_once", _nothing)
-    monkeypatch.setattr(api, "_event_card_once", _nothing)
+    async def _none(*_args, **_kw):
+        return []
+
+    monkeypatch.setattr(event_follow, "read_floor", _none)
+    monkeypatch.setattr(event_follow, "read_jobs", _nothing)
+    monkeypatch.setattr(event_follow, "read_lines", _none)
+    monkeypatch.setattr(event_follow, "conversations_of", _none)
     real_sleep = api.asyncio.sleep
 
     async def _tick(_seconds):

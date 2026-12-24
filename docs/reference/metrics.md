@@ -78,6 +78,15 @@ records `paused` and `resumed` once each however many ticks it spans. A `paused`
 names the tracker kind whose quota paused the project; no title or free text is added to either
 event. An event outside a reader's own table is ignored by it, as every unknown event already is.
 
+## `requirement_accepted` rows
+
+A requirement's record (`product/requirement_acceptance.py`): the requirement's status, the revision
+of its file that was accepted (the SHA-256 of its text), who and when. Rows are append-only and
+newest wins per requirement; a row with `extra.marker: "migrated"` closes the one-time migration of
+existing files; a row with `extra.awaits_revision` changes nothing until the file it names is in
+the base at that revision. The corpus reads a requirement's status from these rows when the deployment has a
+metrics store, and reports a file whose status line disagrees with the record.
+
 ## Forwarded rows
 
 A deployment may forward `job` and `card_transition` rows to an external collector.

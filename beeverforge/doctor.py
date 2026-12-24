@@ -484,6 +484,9 @@ class Probes:
     #: one question is how the two drift.
     #: None = an older Probes; the check is skipped rather than invented.
     box_gate: Callable[[], str | None] | None = None
+    #: The sentence naming the image in effect (#665), given whether the gate holds; "" for a box
+    #: that runs no image.
+    box_image: Callable[[bool], str] | None = None
     #: `(ok, sentence, remedy)` for the project's registry options (#213): where each option in
     #: effect comes from (the registry key, the deployment environment or the framework default)
     #: and any key in the entry the model does not know, which `extra="ignore"` drops. None = an
@@ -1347,10 +1350,12 @@ def _box_proof(p: Probes) -> Finding:
     through rather than composing a rival one, which is the difference between one answer and
     two that will disagree by next month."""
     held = p.box_gate() if p.box_gate else None
+    said = p.box_image(bool(held)) if p.box_image else ""
+    named = f"; {said}" if said else ""
     if not held:
         return Finding("box_proof", True,
-                       "the box is proven — this project can be picked up")
-    return Finding("box_proof", False, held,
+                       f"the box is proven — this project can be picked up{named}")
+    return Finding("box_proof", False, f"{held}{named}",
                    "the sentence above is the poller's own: until it clears, cards stay in the "
                    "pickup column and nothing runs",
                    next_step="clear the line above — it is what the poller checks before it "
@@ -3990,6 +3995,16 @@ def probes_for(project) -> Probes:
 
         return gate_reason(project, sandbox=_sandbox())
 
+    def _box_image(held: bool) -> str:
+        from beeverforge.box_prove import image_in_effect, load
+
+        try:
+            return image_in_effect(project, sandbox=_sandbox(), proof=load(project.name),
+                                   held=held)["image_said"]
+        except Exception as exc:  # noqa: BLE001 — a name that cannot be read never fails the gate
+            log.info("could not name the box image (%s)", type(exc).__name__)
+            return ""
+
     def _foreign_proofs() -> bool:
         """THE POLLER'S SECOND QUESTION, asked of the same function it asks (C-18)."""
         from beeverforge.box_prove import foreign_proofs_recorded
@@ -4294,6 +4309,7 @@ def probes_for(project) -> Probes:
         harness_on_path=_on_path,
         manifest=lambda: load_manifest(project),
         box_gate=_box_gate,
+        box_image=_box_image,
         project_options=lambda: project_options_line(project),
         foreign_proofs=_foreign_proofs,
         api_budget=_api_budget_probe,

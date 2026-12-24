@@ -188,10 +188,11 @@ def _actor():
     """The Tech Lead's own name, never a person's, in the areas its acts belong to: the floor
     (resume, skip, merge, adjust) and the product's rows (queueing, sending a card back)."""
     from beeverforge.actions.base import FLOOR, PRODUCT, Actor
+    from beeverforge.policy.vocabulary import OPERATOR, REQUESTER
 
     return Actor(
         id="techlead", display="the Tech Lead", via="techlead", admin=True,
-        scopes=frozenset({FLOOR, PRODUCT}))
+        roles=frozenset({OPERATOR, REQUESTER}), scopes=frozenset({FLOOR, PRODUCT}))
 
 
 def _perform(desk: Desk, name: str, **params):

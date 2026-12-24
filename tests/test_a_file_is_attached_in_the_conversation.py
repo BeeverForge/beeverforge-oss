@@ -556,7 +556,7 @@ async def test_filing_is_a_write_and_only_an_admin_s(filing):
     kept = files.store(KEY, conversation=BRUNO, name="spec.docx", data=docx("x"))
     out = await actions.perform("product_file_attachment", by=bruno, project="lark",
                                 attachment=kept.id, room="0")
-    assert not out.ok and "product admin" in out.message and filing.written == []
+    assert not out.ok and "product-owner" in out.message and filing.written == []
 
 
 @pytest.mark.asyncio

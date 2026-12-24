@@ -1340,7 +1340,10 @@ def test_the_version_pull_request_is_built_opened_and_merged(forge):
     added = forge.said("git", "add")[0]
     assert added[:4] == ["git", "add", "-A", "--"]
     assert set(added[4:]) == {"pyproject.toml", "beeverforge/__init__.py",
-                              "docs/reference/openapi.json", "CHANGELOG.md", "changes"}
+                              "docs/reference/openapi.json",
+                              "docs/reference/integration-contract.json", "CHANGELOG.md",
+                              "changes"}
+    assert [sys.executable, "-m", "beeverforge.api.contract"] in forge.calls
     assert forge.said("git", "commit")[0][-1] == "The package declares 0.3.0"
     assert ["git", "config", "user.name", "release-bot[bot]"] in forge.calls
     assert ["git", "config", "user.email",
@@ -1467,7 +1470,9 @@ def test_a_development_version_assembles_nothing_and_merges_whatever_main_does(t
     assert forge.open("0.4.0.dev0") == "merged222"
     assert not [call for call in forge.calls if "assemble" in call]
     assert set(forge.said("git", "add")[0][4:]) == {
-        "pyproject.toml", "beeverforge/__init__.py", "docs/reference/openapi.json"}
+        "pyproject.toml", "beeverforge/__init__.py", "docs/reference/openapi.json",
+        "docs/reference/integration-contract.json"}
+    assert [sys.executable, "-m", "beeverforge.api.contract"] in forge.calls
     assert not forge.said("gh", "api", f"repos/{Forge.REPO}/git/ref/heads/main")
     assert forge.created["head"] == "version/0.4.0.dev0"
 

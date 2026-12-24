@@ -98,6 +98,7 @@ refused by the check with a sentence naming the file and the limit.
 | `MAX_FILES` | `2000` | files in one handoff |
 | `MAX_TOTAL_BYTES` | `268435456` | bytes of all its files together (256 MiB) |
 | `MAX_FILE_BYTES` | `33554432` | bytes of one file (32 MiB) |
+| `MAX_ARCHIVE_BYTES` | `270483456` | bytes of a `.zip` sent over the API, compressed |
 | `MAX_PATH_CHARS` | `300` | characters of one path |
 | `MAX_QUESTIONS` | `100` | open questions in the manifest |
 | `MAX_ORDER` | `1000` | requirement numbers in `order` |
@@ -139,6 +140,42 @@ and any notes as one JSON document:
   "notes": []
 }
 ```
+
+## Handing a handoff over the API
+
+A producer on another machine needs no shell on the deployment's host. Its credential holds the
+`producer` role (`BEEVERFORGE_PRODUCER_TOKENS="<token>:<id>:<name>"`, the OIDC group map's
+`<group>=producer`, or a project's `roles:`) and reaches these four things and nothing else of the
+deployment:
+
+| step | request | answers |
+|---|---|---|
+| discover | `POST /api/act/product_handoff_discover` with `{"params": {}}` | the contract names, the limits above, the archive types and the states |
+| check | `POST /api/product/handoff/check`, the `.zip` as the body | `verdict` (`take`, `refuse`, `unreadable`), `findings` and `notes`; nothing is kept |
+| submit | `POST /api/product/{project}/handoff`, the `.zip` as the body | a `reference` and its `state` |
+| status | `POST /api/act/product_handoff_status` with `{"params": {"project": …, "reference": …}}` | `state`, `import_id` once landed, `sentence` once refused |
+
+    curl -H "Authorization: Bearer $TOKEN" --data-binary @handoff.zip \
+      https://<panel>/api/product/acme/handoff
+
+A submission is unpacked into the product's import inbox under its reference, and **nothing lands**.
+Somebody who may import into the product runs `product_import` with `source` set to the reference,
+reads the plan, and lands it with `yes`; every requirement lands `proposed`. The state is `waiting`
+until then, `landed` with the import's id after it, and `refused` with a sentence when the archive
+was not taken, or when the person's yes found that the product already holds all of it. The same
+archive sent again to the same project answers the same reference.
+
+At most 20 submissions of one product wait for a person at once. Past that a submission is refused
+and not kept, until one of them is imported or its folder is removed from the inbox on the host.
+The last 100 refused submissions of a product are remembered; an older one answers as unknown.
+
+The door takes a `.zip` and holds it to the contract's check, and to more: it refuses a link or a
+device, two names that differ only in case or in Unicode form, a name that is both a file and a
+folder, and a folder the import itself would refuse (requirements that contradict one another). The
+sizes are counted as the files are unpacked, whatever the archive's headers say.
+
+A product that does not exist yet is started before its code with `product_start`, which only an
+administrator of the deployment runs; a producer's submission to it answers that.
 
 ## Importing a handoff
 

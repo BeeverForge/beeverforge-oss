@@ -5406,6 +5406,16 @@ _ALSO_ON_IT = {
 }
 
 
+_UNCARRIED = {
+    "pt-BR": "Nenhum cartão leva mais estes critérios do requisito: {criteria}.",
+    "en": "No card carries these criteria of the requirement any more: {criteria}.",
+}
+
+
+def uncarried_said(criteria: str, language: str | None = None) -> str:
+    return _pick(_UNCARRIED, language).format(criteria=criteria)
+
+
 def also_on_it_said(headings: list[str], language: str | None = None) -> str:
     return _pick(_ALSO_ON_IT, language).format(
         parts=", ".join(f"“{heading}”" for heading in headings)) if headings else ""

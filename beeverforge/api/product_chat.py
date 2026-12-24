@@ -306,12 +306,15 @@ def frames_of(entry: dict, sub: Subscriber) -> list[dict]:
 class _Watch:
     """The one reader of one open conversation."""
 
-    def __init__(self, hub: ProductChat, product: str, conversation: str) -> None:
+    def __init__(self, hub: ProductChat, product: str, conversation: str,
+                 since: int | None = None) -> None:
         from beeverforge.product import door
 
         self.hub, self.product, self.conversation = hub, product, conversation
         self.wid = door.workflow_id(product, conversation)
-        self.cursor = 0
+        #: `since` resumes a reader that stopped: what came after it is told, not history
+        self.since = since
+        self.cursor = since or 0
         self.raw: dict | None = {"running": False, "fast": 0, "waiting": []}
         self.primed = asyncio.Event()
         self.poke = asyncio.Event()
@@ -357,7 +360,7 @@ class _Watch:
         # THE FIRST READ ONLY SETS THE CURSOR: what came before it is history, and a subscriber is
         # handed history from the transcript. A conversation started again from nothing (its
         # count below the cursor) is read from its beginning.
-        if self.primed.is_set() or seq < self.cursor:
+        if self.primed.is_set() or self.since is not None or seq < self.cursor:
             self._deliver(entries)
             if entries:
                 # SOMETHING WAS SAID OR ANSWERED: what waits may have changed — a proposal staged,
@@ -435,7 +438,7 @@ class ProductChat:
 
         return await door._engine()
 
-    async def subscribe(self, sub: Subscriber) -> None:
+    async def subscribe(self, sub: Subscriber, *, since: int | None = None) -> None:
         """Attach `sub`, starting its conversation's reader if nobody was reading it, and return
         once that reader has read the conversation once — so its live frames start after a cursor
         that was set before its history is read. What arrives meanwhile is HELD (`release`)."""
@@ -443,7 +446,7 @@ class ProductChat:
         key = (sub.product, sub.conversation)
         watch = self._watches.get(key)
         if watch is None or watch.task is None or watch.task.done():
-            watch = _Watch(self, sub.product, sub.conversation)
+            watch = _Watch(self, sub.product, sub.conversation, since)
             self._watches[key] = watch
             watch.task = asyncio.create_task(watch.run())
         with contextlib.suppress(TimeoutError):
@@ -496,6 +499,22 @@ class ProductChat:
             if now != sub.staged:
                 sub.staged = now
                 self._put(sub, {"kind": "staged", "staged": now})
+
+    def cursor(self, product: str, conversation: str) -> int | None:
+        """Where this conversation's reader is, once it has read it."""
+        watch = self._watches.get((product, conversation))
+        return watch.cursor if watch is not None and watch.primed.is_set() else None
+
+    async def said_since(self, product: str, conversation: str, cursor: int) -> list[dict]:
+        """What this conversation published after `cursor`; its reader's own place is not moved."""
+        from beeverforge.product import door
+
+        try:
+            got = await door.watch(await self.engine(), door.workflow_id(product, conversation),
+                                   cursor)
+        except door.NotStarted:
+            return []
+        return list(got.get("entries") or [])
 
     def poke(self, product: str, conversation: str) -> None:
         """Something was just sent into this conversation: read it now, not at the next tick."""
@@ -795,8 +814,14 @@ def publish(sub: Subscriber | None, frame: dict, *, alone: bool = False) -> None
         only = ""
     else:
         only = (owner_of(sub.own) if sub is not None and sub.own else "") or _NOBODY
-    if (sub is not None and shared_words and not sub.restricted
-            and not feed.said_once(frame, conversation=sub.conversation, product=sub.product)):
+    # ONCE PER AUDIENCE: a room's words are one for everybody, the words of a conversation not
+    # everybody opens one per person, however many sockets and followers are handed them
+    if (sub is not None and shared_words
+            and not feed.said_once(frame, conversation=f"{sub.conversation} {only}",
+                                   product=sub.product)):
+        return
+    if (sub is not None and kind in ("presence", "staged") and feed.said_already(
+            dict(frame), about=(sub.product, sub.conversation, only, kind))):
         return
     if kind == "said":
         frame = {**frame, "mine": False}
@@ -837,8 +862,19 @@ async def serve(ws, *, actor, watch, close_code) -> None:
             project = await asyncio.to_thread(ProjectRegistry().get, name)
         except KeyError:
             project = None
+        except Exception as exc:  # noqa: BLE001 — an unreadable registry refuses, never subscribes
+            from beeverforge.api.app import _UNREADABLE
+
+            log.warning("the registry could not be read while judging a product subscription (%s)",
+                        type(exc).__name__)
+            await _tell({"kind": "refused", "why": _UNREADABLE})
+            return
+        confined = getattr(watch, "projects", None)
+        if confined is None:
+            confined = getattr(actor, "projects", None)
+        outside = confined is not None and name not in confined
         cfg = getattr(project, "product", None)
-        if project is None or cfg is None or not getattr(cfg, "enabled", True):
+        if project is None or outside or cfg is None or not getattr(cfg, "enabled", True):
             await _tell({"kind": "refused", "why": f"there is no product role to talk to on "
                                                    f"{name!r}."})
             return
@@ -862,6 +898,9 @@ async def serve(ws, *, actor, watch, close_code) -> None:
                          restricted=await asyncio.to_thread(_is_restricted, project, key))
         state["sub"] = sub
         state["project"] = project
+        follow = getattr(watch, "follow", None)
+        if callable(follow):
+            follow(project.name)
         from beeverforge.product import shared
         from beeverforge.product.conversation import session_of
 
@@ -1008,7 +1047,11 @@ async def serve(ws, *, actor, watch, close_code) -> None:
 
     try:
         hello = {"kind": "hello"}
-        await ws.send_json(hello)
+        confined = getattr(watch, "projects", None)
+        if confined is None:
+            confined = getattr(actor, "projects", None)
+        sent = hello if confined is None else {**hello, "confined_to": sorted(confined)}
+        await ws.send_json(sent)
         _published(hello)
         while True:
             getting = asyncio.create_task(frames.get())

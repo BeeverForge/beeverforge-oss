@@ -38,6 +38,8 @@ FORMER_READ_UNTIL = removed_in("openfactory-handoff")
 MAX_FILES = 2000
 MAX_TOTAL_BYTES = 256 * 1024 * 1024
 MAX_FILE_BYTES = 32 * 1024 * 1024
+#: A `.zip` sent over the API: its files at their largest, and room for the archive's own headers.
+MAX_ARCHIVE_BYTES = MAX_TOTAL_BYTES + MAX_FILES * 1024
 MAX_PATH_CHARS = 300
 MAX_QUESTIONS = 100
 MAX_ORDER = 1000

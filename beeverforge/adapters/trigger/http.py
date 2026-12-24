@@ -52,7 +52,8 @@ class HttpTrigger:
 
         return await actions.perform(
             "scan",
+            # THE OPERATOR'S ROLE AND NO MORE (#40): an actor with none would hold every role
             by=actions.Actor(id="trigger", display="the HTTP trigger", via="http",
-                             admin=True),
+                             admin=True, roles=frozenset({"operator"})),
             project=project,
         )
