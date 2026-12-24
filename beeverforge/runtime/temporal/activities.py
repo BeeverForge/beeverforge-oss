@@ -3524,7 +3524,9 @@ def _decide_the_waits(project, tracker, ticket, asked: list[tuple[str, str]],
         if not theirs and left:
             return waits.cause_of(ticket, language=lang)["said"]
         return (waits.said_waits(theirs, decision=ticket.waits_decided, card=ticket.id,
-                                 language=lang, unread=left) if theirs else "")
+                                 language=lang, unread=left,
+                                 queued=not _left_in_the_backlog(project, tracker, ticket.id))
+                if theirs else "")
     if words:
         because = " / ".join(dict.fromkeys([*words.entries, *([because] if because else [])]))[
             :waits.SENTENCE_LIMIT]
