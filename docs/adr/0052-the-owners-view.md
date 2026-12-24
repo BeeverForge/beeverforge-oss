@@ -546,8 +546,9 @@ protocol*, below). At 3.3 ms and 2.2 ms per source, the cost reaches a second pe
 
 **Amended (2026-12-24, #74): measured at 200 sources, and the deferral is kept.** With nothing
 moved and inside the window, a turn at 200 sources waits 2.3 seconds before the model starts
-(`docs/measurements/74-many-sources/`, after the two costs above were cut to what moved). That wait
-is accepted until a product of that size exists.
+(`docs/measurements/74-many-sources/`). The map check now reads only what moved (0.59 to 0.13
+seconds there); composing the view still grows with N and is most of what is left, with the
+session's copy of it. That wait is accepted until a product of that size exists.
 
 ### D17 — The system layer, derived without a model
 
