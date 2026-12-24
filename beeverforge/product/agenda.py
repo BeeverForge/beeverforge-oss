@@ -40,7 +40,7 @@ only ever on an item its owner alone may see, and names nobody.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from beeverforge.memory.ledger import (
     ACCEPTANCE,
@@ -116,13 +116,15 @@ class Item:
     #: naming which, `""` for their first — or `""` when the row cannot say
     at: str = ""
     session: str = ""
+    #: what only one kind of item carries: a proposal's text, a requirement's number
+    extra: dict = field(default_factory=dict)
 
     def as_dict(self) -> dict:
         return {"kind": self.kind, "subject": self.subject, "direction": self.direction,
                 "said": self.said, "what": self.what, "since": self.since,
                 "chased": self.chased, "yours": self.yours, "to": self.to,
                 "chip": self.chip, "when": self.when, "card": self.card, "opens": self.opens,
-                "at": self.at, "session": self.session}
+                "at": self.at, "session": self.session, **self.extra}
 
 
 def _sealed(value: str) -> str:
@@ -326,6 +328,49 @@ def from_the_parked(parked, viewer: Viewer, *, language: str | None = None) -> l
     return out
 
 
+#: The kinds of the items a waiting proposal and an unsettled requirement are — neither is a loop.
+PROPOSAL, REQUIREMENT = "proposal", "requirement"
+
+
+def from_the_proposals(found: list[dict], *, language: str | None = None) -> list[Item]:
+    """The viewer's own proposals that wait for their yes, one item each: `{id, token, text,
+    conversation, since}`, already only theirs (`catalog._proposals_of`). One with no token is
+    agreed by saying so in its conversation, and the line says that. PURE."""
+    from beeverforge.product.conversation import is_private, session_of
+    from beeverforge.product.voice import agenda_chip, agenda_said, agenda_when
+
+    out: list[Item] = []
+    for row in sorted(found, key=lambda r: r["since"]):
+        where = row["conversation"]
+        at, session = (OWN, session_of(where)) if is_private(where) else (ROOM, "")
+        out.append(Item(
+            kind=PROPOSAL, subject=row["id"], direction=AWAITED,
+            said=agenda_said("proposal_answer" if row["token"] else "proposal_said", yours=True,
+                             language=language),
+            what=row["text"][:_WHAT_CHARS], since=row["since"], chased="", yours=True, to="you",
+            chip=agenda_chip(AWAITED, yours=True, language=language),
+            when=agenda_when(row["since"], language=language), opens="conversation", at=at,
+            session=session,
+            extra={"text": row["text"], "token": row["token"], "thread": where}))
+    return out
+
+
+def from_the_requirements(found: list, *, language: str | None = None) -> list[Item]:
+    """The requirements written and not settled, for a viewer whose yes settles them (the caller's
+    to decide). PURE."""
+    from beeverforge.product.voice import agenda_chip, agenda_said, agenda_when
+
+    return [Item(kind=REQUIREMENT, subject=f"REQ-{r.number:04d}", direction=AWAITED,
+                 said=agenda_said("requirement_unsettled", yours=True, subject=str(r.number),
+                                  language=language),
+                 what=r.title[:_WHAT_CHARS], since=r.date, chased="", yours=True, to="you",
+                 chip=agenda_chip(AWAITED, yours=True, language=language),
+                 when=agenda_when(r.date, language=language), opens="conversation", at=ROOM,
+                 extra={"number": r.number, "title": r.title, "status": r.status,
+                        "came_from_the_code": r.came_from_the_code})
+            for r in sorted(found, key=lambda r: r.number)]
+
+
 def _asked_at(loop: Loop, *, room: str) -> tuple[str, str]:
     """`(where, session)` — which conversation an item opens (#717), read from what `audience`
     reads: the room, one of the owner's own (its session id, `""` for their first), or `("", "")`
@@ -398,6 +443,7 @@ def render(found: list[Item], *, language: str | None = None) -> str:
     return "\n".join(lines)
 
 
-__all__ = ["AWAITED", "IMPORT", "OWED", "OWN", "PARKED", "ROOM", "Audience", "Item", "Viewer",
-           "audience", "from_the_import", "from_the_parked", "items", "owed_on", "pending",
-           "render", "sees", "visible"]
+__all__ = ["AWAITED", "IMPORT", "OWED", "OWN", "PARKED", "PROPOSAL", "REQUIREMENT", "ROOM",
+           "Audience", "Item", "Viewer", "audience", "from_the_import", "from_the_parked",
+           "from_the_proposals", "from_the_requirements", "items", "owed_on", "pending", "render",
+           "sees", "visible"]
