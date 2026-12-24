@@ -1180,7 +1180,7 @@ def propose_requirement(
                                refusal=NOT_REFUSED)
         # WHAT IT CHANGES ONCE IT LANDS is kept now, by whoever's yes this was: the proposal may be
         # merged by somebody else, later, and no file says who agreed (`settle`)
-        _record_awaited(docs_repo, agreed_rows, retired_rows, by=number,
+        awaited = _record_awaited(docs_repo, agreed_rows, retired_rows, by=number,
                         agreed_by=agreed_by or asked_by,
                         awaits=(Path(path).name, requirement_acceptance.revision_of(body_text)))
 
@@ -1233,6 +1233,10 @@ def propose_requirement(
             log.warning("BEEVERFORGE_PRODUCT_PR_UNMERGED repo=%s branch=%s — the proposal stays "
                         "open and "
                         "the role cannot see it", docs_repo, branch)
+        # NOT LANDED AND NOT WAITING ON RECORD: nothing would record it when it lands
+        if not merged and not awaited:
+            return WriteResult(ok=False, refusal=NOT_REFUSED, url=url, ref=branch, number=number,
+                               detail=_w(language, "proposal_unrecorded", number=number))
         # THE NUMBER THIS WRITE MINTED, carried back so the client is told what happened rather
         # than what was predicted. `number` above may have been adopted from a prior attempt or
         # bumped past an unlanded rival; either way it is what the file is called.
@@ -1321,11 +1325,12 @@ def _record_landed(docs_repo: str, agreed_rows: list, retired_rows: list, *, by:
 
 
 def _record_awaited(docs_repo: str, agreed_rows: list, retired_rows: list, *, by: int,
-                    agreed_by: str, awaits: tuple[str, str]) -> None:
-    """Keep what a proposal still on review changes when it lands. A row that could not be written
-    is logged by the writer: the corpus then reports the file and the record disagreeing."""
-    _record_agreed(docs_repo, agreed_rows, agreed_by=agreed_by, awaits=awaits)
-    _record_retired(docs_repo, retired_rows, by=by, awaits=awaits)
+                    agreed_by: str, awaits: tuple[str, str]) -> bool:
+    """Keep what a proposal still on review changes when it lands — False when a row could not be
+    written: the corpus would then report the file and the record disagreeing."""
+    agreed = _record_agreed(docs_repo, agreed_rows, agreed_by=agreed_by, awaits=awaits)
+    retired = _record_retired(docs_repo, retired_rows, by=by, awaits=awaits)
+    return agreed and retired
 
 
 def _next_in(root: Path, requirements_dir: str) -> int:
@@ -1656,6 +1661,10 @@ _WRITES = {
             "o requisito {number} foi marcado como acordado no arquivo, mas não consegui gravar o "
             "registro dele no núcleo — ele ainda não conta como acordado. Avisei o time e "
             "resolve."),
+        "proposal_unrecorded": (
+            "o requisito {number} ficou em revisão, mas não consegui gravar no núcleo o que "
+            "ele muda quando entrar — o acordo ainda não está registrado. Avisei o time e "
+            "resolve."),
         "accept_record_unreadable": (
             "não consegui ler o registro de acordos do requisito {number}, então não mudei nada. "
             "Avisei o time e resolve."),
@@ -1838,6 +1847,10 @@ _WRITES = {
             "requirement {number} was marked as agreed in its file, but I could not write its "
             "record in the core — it does not count as agreed yet. The team has been told and "
             "will sort it out."),
+        "proposal_unrecorded": (
+            "requirement {number} is waiting for review, but I could not write in the core "
+            "what it changes once it lands — the agreement is not recorded yet. The team has "
+            "been told and will sort it out."),
         "accept_record_unreadable": (
             "I could not read the agreement record of requirement {number}, so I changed nothing. "
             "The team has been told and will sort it out."),
@@ -4014,12 +4027,22 @@ def drop_requirement(*, docs_repo: str, clone_url: str, path: str, number: int,
                         text_now = (tmp / file).read_text(encoding="utf-8")
                     kept = on_record.get(old.number)
                     agreed = kept.was_accepted if kept else old.was_accepted
-                    if not requirement_acceptance.record(
+                    # A RESTORE IS NOT A NEW YES: who had agreed, and when, are kept (ADR-0032)
+                    try:
+                        before = (requirement_acceptance.last_agreement(product, old.number)
+                                  if agreed else None)
+                        landed = requirement_acceptance.record(
                             product, number=old.number,
                             status=(requirement_acceptance.ACCEPTED if agreed
                                     else requirement_acceptance.PROPOSED),
                             revision=requirement_acceptance.revision_of(text_now),
-                            by=dropped_by, on=day, path=file):
+                            by=before.by if before else dropped_by,
+                            on=before.on if before else day, path=file)
+                    except Exception as exc:  # noqa: BLE001 — unread is not "nobody agreed"
+                        log.warning("the record of REQ-%04d could not be read (%s)", old.number,
+                                    str(exc)[:160])
+                        landed = False
+                    if not landed:
                         log.error("BEEVERFORGE_PRODUCT_RESTORE_UNRECORDED repo=%s req=%04d",
                                   docs_repo, old.number)
                         return WriteResult(ok=False, refusal=NOT_REFUSED, ref=path, detail=_w(

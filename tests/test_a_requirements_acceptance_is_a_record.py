@@ -659,6 +659,36 @@ def test_what_a_proposal_on_review_changes_is_recorded_once_it_lands(
     assert "status-disagrees-with-record" not in _codes(corpus)
 
 
+def test_a_waiting_record_that_could_not_be_written_is_said_to_the_caller(
+        tmp_path, store, monkeypatch, git_bed):
+    origin = _repo(git_bed, tmp_path, {PATH: _rendered(7)})
+    _migrated(origin / "requirements")
+    _protect_main(origin)
+
+    class _Forge(_NoPrForge):
+        def open_pr(self, **_kw):
+            return "https://example.test/pr/1"
+
+        def merge_pr(self, **_kw):
+            return False
+
+    class _Broken:
+        def record(self, rec):
+            return False
+
+    monkeypatch.setattr("beeverforge.observability.registry.deployment_metrics_sink",
+                        lambda: _Broken())
+    monkeypatch.setattr(authoring, "_open_review_request", lambda *a, **kw: "pr/1")
+    monkeypatch.setattr(authoring, "_merge_and_confirm", lambda *a, **kw: False)
+
+    res = authoring.propose_requirement(
+        language="en", docs_repo=DOCS, clone_url=str(origin), draft=_draft(title="Pacote novo"),
+        number=8, forge=_Forge(), asked_by="ana", date="2026-10-12", agreed=True,
+        agreed_by=ADMIN)
+
+    assert res.ok is False and "record" in res.detail and res.number == 8, res
+
+
 def test_a_requirement_agreed_as_it_is_written_gets_its_record(tmp_path, store, git_bed):
     origin = _repo(git_bed, tmp_path, {PATH: _rendered(7)})
     _migrated(origin / "requirements")
@@ -781,6 +811,21 @@ def test_a_restored_requirement_reads_from_its_record_as_it_stood(tmp_path, stor
     kept = requirement_acceptance.read(PRODUCT)[8]
     assert (kept.status, kept.by, kept.on, kept.path) == (old.status, OTHER, "2026-10-12", OLD)
     assert kept.revision == requirement_acceptance.revision_of(_file_on_main(origin, OLD))
+
+
+def test_a_restore_keeps_who_had_agreed_and_when(tmp_path, store, git_bed):
+    origin = _replaced_pair(git_bed, tmp_path, agreed=True)
+    _corpus_of_main(origin, tmp_path, "before")
+    assert requirement_acceptance.record(PRODUCT, number=8, revision="r", by=ADMIN,
+                                         on="2026-09-02", path=OLD)
+    assert requirement_acceptance.record(PRODUCT, number=8, status=SUPERSEDED, revision="r",
+                                         by="7", on="2026-09-03", path=OLD, superseded_by=7,
+                                         was_accepted=True)
+
+    assert _drop_seven(origin, "restore").ok is True
+
+    kept = requirement_acceptance.read(PRODUCT)[8]
+    assert (kept.status, kept.by, kept.on) == ("accepted", ADMIN, "2026-09-02")
 
 
 def test_a_requirement_restored_as_proposed_can_still_be_agreed(tmp_path, store, git_bed):
