@@ -142,7 +142,6 @@ from tests.test_what_was_read_before_the_yes_decides_the_write import (  # noqa:
     _draft,
     _numbers,
     _one,
-    _says,
     _waiting,
 )
 

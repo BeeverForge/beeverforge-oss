@@ -77,6 +77,11 @@ def _git(repo: Path, *args: str) -> str:
     return done.stdout
 
 
+def _commit(repo: Path, message: str) -> None:
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", message)
+
+
 class _Checkouts:
     """The loader's cache, answering the context repository's key with the fixture's own."""
 
