@@ -60,12 +60,18 @@ def test_a_version_pull_request_main_moved_past_is_read_from_its_merge_base(repo
      "0.3.12"),
     ("more/api", "`docs/reference/openapi.json` changes more than `info.version`, or does not set "
                  "it to 0.3.12"),
+    ("more/contract",
+     "`docs/reference/integration-contract.json` changes more than `release`, or does not set it "
+     "to 0.3.12"),
     ("more/older-notes", "`CHANGELOG.md` changes more than one new section above the ones it had"),
     ("more/fragment", "it adds `changes/70907.fix.md`, which the release does not write"),
     ("fewer/notes", "it removes the fragment of #70876, and the new section of `CHANGELOG.md` does "
                     "not carry it"),
     ("fewer/api", "it does not change `docs/reference/openapi.json`, where the release writes "
                   "0.3.12"),
+    ("fewer/contract",
+     "it does not change `docs/reference/integration-contract.json`, where the release writes "
+     "0.3.12"),
 ], ids=lambda value: value if "/" in value and " " not in value else "")
 def test_a_version_pull_request_that_holds_more_or_less_is_named_by_what(repo, head, said):
     version, problems = _own(repo, head)
@@ -99,6 +105,8 @@ def test_a_pull_request_that_says_another_version_than_it_writes_is_named_by_eac
         "version than 0.3.13",
         "`docs/reference/openapi.json` changes more than `info.version`, or does not set it to "
         "0.3.13",
+        "`docs/reference/integration-contract.json` changes more than `release`, or does not set "
+        "it to 0.3.13",
         "the section `CHANGELOG.md` gains is not one section headed `## 0.3.13 (date)`",
     ]
 

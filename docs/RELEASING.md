@@ -136,12 +136,14 @@ hand.
 - **The package declares exactly the tag without its `v`.** `pyproject.toml` and
   `beeverforge/__init__.py` say `0.6.0-rc.1` for the tag `v0.6.0-rc.1` (PyPI normalises it to
   `0.6.0rc1`). The release workflow refuses a tag whose version the package does not declare.
-- **Every change of the declared version regenerates the API's description in the same commit.**
-  `docs/reference/openapi.json` carries the version as `info.version`, so a bump that leaves it
-  behind fails `test_the_committed_document_is_the_one_the_app_generates`. Write it again with
-  `python -m beeverforge.api.openapi` after editing the version line, from an environment
-  `make install` built: `constraints.txt` pins the fastapi and pydantic the document is generated
-  with. Bumping either pin is a pull request of its own that writes the document again.
+- **Every change of the declared version regenerates the API's description and the integration
+  contract in the same commit.** `docs/reference/openapi.json` carries the version as
+  `info.version` and `docs/reference/integration-contract.json` carries it as `release`, so a bump
+  that leaves either behind fails its drift test and the release check. Write them again with
+  `python -m beeverforge.api.openapi` and `python -m beeverforge.api.contract` after editing the
+  version line, from an environment `make install` built: `constraints.txt` pins the fastapi and
+  pydantic the document is generated with. Bumping either pin is a pull request of its own that
+  writes the document again.
 - **Between releases, `main` declares the next night's patch as a development version**, so a build
   of `main` never claims to be a release it is not: `x.y.(z+1).dev0` after `vx.y.z` tagged from
   `main`, and `x.y.z-rc.(N+1).dev0` after a candidate. A patch tagged on a release branch leaves
@@ -326,15 +328,16 @@ What a run does, each step being the one [Making a release](#making-a-release) d
      night, and the tracking text names the job with its Python (#1204).
    - A run a person started waits for its go here.
 2. **The version pull request**, from `version/x.y.z` to `main`, as the release App: the version
-   line, `docs/reference/openapi.json`, the assembled notes, the label `no-release-note`. Its
-   description names #881, what a release's pull request may contain, with a closing word. It is
-   built from `main` as it is at the go, so its CI runs the whole suite on each Python the
-   classifiers list too: a fix merged after the plan's commit was checked that breaks any of them
-   turns this pull request red and nothing is tagged (#1204).
+   line, `docs/reference/openapi.json`, `docs/reference/integration-contract.json`, the assembled
+   notes, the label `no-release-note`. Its description names #881, what a release's pull request
+   may contain, with a closing word. It is built from `main` as it is at the go, so its CI runs the
+   whole suite on each Python the classifiers list too: a fix merged after the plan's commit was
+   checked that breaks any of them turns this pull request red and nothing is tagged (#1204).
    **The review checks it against #881 by its contents, without the model** (#1225):
    `scripts/nightly_release.py own` reads its commits, and anything but the version lines,
-   `info.version`, one new section of notes carrying each fragment it removes, and those
-   fragments removed, is "changes requested", naming each file. It checks only a head GitHub
+   `info.version`, `release` in the integration contract, one new section of notes carrying each
+   fragment it removes, and those fragments removed, is "changes requested", naming each file. It
+   checks only a head GitHub
    records the release App as having pushed: `own` holds the shape of the notes, not their words,
    and the App's key deploys from `main` only. A head anybody else pushed to a `version/` branch,
    or one whose push cannot be read, is the model's to review. Asked of the model, that review
@@ -424,8 +427,8 @@ candidate, and for a night or a hotfix the workflow could not finish.
 
 A pull request on `main`, titled "The package declares x.y.z", with the label `no-release-note`:
 - the version line (the next patch for the nightly release and for a hotfix, the next minor for a
-  minor made by hand), and
-  `docs/reference/openapi.json` written again (see [Versions](#versions));
+  minor made by hand), and `docs/reference/openapi.json` and
+  `docs/reference/integration-contract.json` written again (see [Versions](#versions));
 - for a final, its notes, in the same commit:
   ```bash
   python3 scripts/release_notes.py assemble x.y.z --date <the release date>
