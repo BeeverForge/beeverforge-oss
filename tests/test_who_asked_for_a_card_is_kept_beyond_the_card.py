@@ -321,3 +321,22 @@ def test_the_typed_route_declares_the_statuses_it_refuses_with():
     route = app.openapi()["paths"]["/api/v1/card/{project}/{issue}/requester"]["get"]
 
     assert {"404", "503"} <= set(route["responses"])
+
+
+def test_a_requirements_cards_filed_by_a_session_record_the_conversation(project, tmp_path):
+    from beeverforge.product.corpus import Requirement
+    from beeverforge.product.role import IssueDraft
+    from beeverforge.roles import product_tools
+
+    requirement = Requirement(number=4, slug="filtro", path="0004-filtro.md", title="Filtro",
+                              status="accepted")
+    draft = IssueDraft(title="the filter", objective="filter the list", cites=4,
+                       acceptance_criteria=["it filters"])
+
+    filed = product_tools.file_cards(project, _pen(project, tmp_path), [(draft, "")], requirement,
+                                     by="techlead", requester=ANA, conversation=ANAS)
+
+    [card] = filed.cards
+    assert card.ok, card
+    data = _record(project, card.on).data
+    assert (data["requester"], data["conversation"]) == (ANA, ANAS)
