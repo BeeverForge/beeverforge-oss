@@ -1401,15 +1401,18 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         ]
         reader = (live_mod.Reader(listened) if listened is not None
                   and (listened.text is not None or listened.tool is not None) else None)
-        with said.open(encoding="utf-8") as words:
-            proc = subprocess.Popen(
-                argv, cwd=workspace.path, stdin=words, stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1,
-                env=self._session_env(turn, sandbox, stop), **own_group(stop))
-        with adopted(stop, proc):
-            rc, out = run_and_stream(proc, command="claude: one turn of a session",
-                                     timeout=turn.seconds,
-                                     on_output=reader.feed if reader is not None else None)
+        try:
+            with said.open(encoding="utf-8") as words:
+                proc = subprocess.Popen(
+                    argv, cwd=workspace.path, stdin=words, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1,
+                    env=self._session_env(turn, sandbox, stop), **own_group(stop))
+            with adopted(stop, proc):
+                rc, out = run_and_stream(proc, command="claude: one turn of a session",
+                                         timeout=turn.seconds,
+                                         on_output=reader.feed if reader is not None else None)
+        finally:
+            said.unlink(missing_ok=True)   # the person's words: not left behind the run (#16)
         out = live_mod.without_partials(out)
         if timed_out(rc, out):
             return wall_result("session", self.planner_model, "claude_code", out,

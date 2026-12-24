@@ -1605,6 +1605,50 @@ def _record_the_areas(tracker, ticket, area_map: dict[str, list[str]], *,
                                 getattr(ticket, "id", "?"), str(exc)[:160])
 
 
+def _sizer_facts(ticket, manifest, verdict) -> dict:
+    """What the sizer judged, as numbers and codes: the verdict, how many paths and criteria it
+    expected, the manifest's `components` those paths fall in (no path is recorded), the parent's
+    ref for a split child, and its size bucket and range of turns when it stated them validly.
+    Never a title, a path, or a sentence from the card or the sizer."""
+    from beeverforge.contracts.refs import ref_label, split_parent_of
+    from beeverforge.orchestrator.validation import resolve_touched_components
+
+    parent = split_parent_of(getattr(ticket, "title", ""))
+    facts = {
+        "verdict": verdict.verdict,
+        "touches_count": len(verdict.touches),
+        "components": resolve_touched_components(list(verdict.touches), manifest),
+        "criteria_count": len(getattr(ticket, "acceptance_criteria", None) or []),
+        "from_parent": ref_label(parent) if parent else None,
+    }
+    if verdict.size:
+        facts["size"] = verdict.size
+    if verdict.expected_turns:
+        facts["expected_turns"] = dict(verdict.expected_turns)
+    return facts
+
+
+def _record_the_sizer(project, tracker, ticket, manifest, verdict) -> None:
+    """Record on the card's record, in a `sized` transition, what the sizer judged (#508): numbers
+    and codes only (`_sizer_facts`). Idempotent through its event id; never raises and never
+    stops the sizing: a refused or failed record is logged by name."""
+    from beeverforge.lifecycle import CardEvent, transition
+
+    try:
+        moved = transition(project, str(ticket.id), CardEvent.SIZED, by="the workflow",
+                           facts=_sizer_facts(ticket, manifest, verdict),
+                           event_id=_this_activitys_event("sized"), tracker=tracker,
+                           board=None, columns={}, publish=False)
+        if moved.refused:
+            activity.logger.warning("BEEVERFORGE_SIZER_FACTS_NOT_RECORDED %s %s — %s",
+                                    getattr(project, "name", "?"), getattr(ticket, "id", "?"),
+                                    moved.refused[:160])
+    except Exception as exc:  # noqa: BLE001 — the record is additive; the card is still sized
+        activity.logger.warning("BEEVERFORGE_SIZER_FACTS_NOT_RECORDED %s %s — %s",
+                                getattr(project, "name", "?"), getattr(ticket, "id", "?"),
+                                str(exc)[:160])
+
+
 class _QueueMap(NamedTuple):
     """What the queue reads of a project's manifest, in ONE read: its area map (#1162), its serial
     paths and, when the serial list was refused, `[cause, entry]` (#1323), and the files a command
@@ -2045,6 +2089,49 @@ def _the_sizer_harness_worked(project) -> None:
                         evidence="the sizer harness answered and produced a verdict")
 
 
+_SIZE_BUCKETS = ("xs", "s", "m", "l")
+_MAX_EXPECTED_TURNS = 100_000
+
+
+def _size_of(raw) -> str | None:
+    """The sizer's size bucket as a code (`xs`, `s`, `m`, `l`), or None when absent or refused —
+    never defaulted to `m`. A refused value is logged with what it was, bounded."""
+    if raw is None:
+        return None
+    code = raw.strip().lower() if isinstance(raw, str) else ""
+    if code in _SIZE_BUCKETS:
+        return code
+    activity.logger.warning("BEEVERFORGE_SIZER_SIZE_REFUSED %r is not one of xs, s, m, l — "
+                            "recorded as absent", str(raw)[:40])
+    return None
+
+
+def _turns_of(raw) -> dict[str, int] | None:
+    """The sizer's expected range of turns as `{"low": N, "high": N}`, both whole positive agent
+    turns with low <= high, or None when absent or malformed — recorded as absent and why."""
+    if raw is None:
+        return None
+    reason = ""
+    low = high = None
+    if not isinstance(raw, dict):
+        reason = "it is not an object with low and high"
+    else:
+        low, high = raw.get("low"), raw.get("high")
+        if type(low) is not int or type(high) is not int:
+            reason = "low and high must be whole numbers of turns"
+        elif low < 1 or high < 1:
+            reason = "low and high must be at least 1 turn"
+        elif high > _MAX_EXPECTED_TURNS:
+            reason = f"high is above {_MAX_EXPECTED_TURNS} turns"
+        elif low > high:
+            reason = f"low {low} is above high {high}"
+    if reason:
+        activity.logger.warning("BEEVERFORGE_SIZER_TURNS_REFUSED expected_turns %s — recorded as "
+                                "absent", reason)
+        return None
+    return {"low": low, "high": high}
+
+
 def _parse_verdict(text: str) -> PreflightVerdict | None:
     """Extract the sizer's LAST fenced JSON block. None → caller degrades to fit. Tolerates
     prose around the block and minor sloppiness; never raises."""
@@ -2069,6 +2156,8 @@ def _parse_verdict(text: str) -> PreflightVerdict | None:
             d.get("missing"), list) else []
         return PreflightVerdict(
             verdict=v,
+            size=_size_of(d.get("size")),
+            expected_turns=_turns_of(d.get("expected_turns")),
             estimated_files=d.get("estimated_files"),
             reasons=str(d.get("reasons", ""))[:800],
             children=[c for c in (d.get("children") or []) if isinstance(c, dict)][:4],
@@ -2726,6 +2815,7 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
                                            f"tail={sizer_text[-300:]!r}", logging.WARNING)
             return unsized("unparseable verdict")
         _the_sizer_harness_worked(project)
+        _record_the_sizer(project, tracker, ticket, manifest, verdict)
     except NotImplementedError:
         return unsized("adapter has no sizer")
     except Exception as exc:  # noqa: BLE001
@@ -3054,8 +3144,15 @@ def _route_not_ready(project, tracker, ticket, missing: list, said: str, lang: s
             waited = [m for m in missing if m.cause == refinement.WAIT and m.card]
             cards = list(dict.fromkeys(m.card for m in waited))
             because = waited[0].needed if waited else said
-            _decide_the_waits(project, tracker, ticket, [(c, because) for c in cards], cards,
-                              because, lang=lang)
+            # WHERE NO DECISION WILL BE WRITTEN (no card named, or the card's own is already
+            # there), nothing else tells the person why it is held. Said once per reason
+            from beeverforge.runtime import waits
+
+            if not cards or waits.decided(ticket):
+                _say_on_the_card(project, tracker, ticket.id, said)
+            if cards:
+                _decide_the_waits(project, tracker, ticket, [(c, because) for c in cards], cards,
+                                  because, lang=lang)
             return "waits"
         telling = (endings.Telling(
             operators=lambda sentence: ready.tell_the_operators(project, str(ticket.id),
@@ -3344,6 +3441,22 @@ def _say_what_it_delivers(project, tracker, ticket, *, lang: str) -> str:
     return decided.kind
 
 
+def _left_in_the_backlog(project, tracker, ref) -> bool:
+    """Whether the board shows the card `ref` in the backlog, where no pickup looks. A board that
+    cannot say is not a card in the backlog."""
+    from beeverforge.adapters.board.base import stage_key
+    from beeverforge.contracts.refs import board_key
+
+    try:
+        board = _board_beside(project, tracker)
+        where = board.columns() or {}
+        return stage_key(board, where.get(board_key(where, ref), "")) == "backlog"
+    except Exception as exc:  # noqa: BLE001 — the sentence is then the queued card's
+        activity.logger.info("where %s is on the board could not be read (%s)", ref,
+                             str(exc)[:160])
+        return False
+
+
 def _decide_the_waits(project, tracker, ticket, asked: list[tuple[str, str]],
                       waits_for: list[str], because: str, *, lang: str, words=None,
                       settled: list[str] | tuple[str, ...] = ()) -> str:
@@ -3392,7 +3505,8 @@ def _decide_the_waits(project, tracker, ticket, asked: list[tuple[str, str]],
     delivered = {c.ref for c in words.cards if not c.open} if words else set()
     open_now = list(dict.fromkeys([*waits_for, *(c for c in settled if c not in delivered)]))
     certain = waits.waits_of(ticket)
-    said = partial(waits.said_waits, decision=decision, card=ticket.id, language=lang)
+    said = partial(waits.said_waits, decision=decision, card=ticket.id, language=lang,
+                   queued=not _left_in_the_backlog(project, tracker, ticket.id))
     comment = (said(open_now) if open_now else
                waits.said_delivered(list(settled), decision=decision, card=ticket.id,
                                     language=lang) if settled else

@@ -883,6 +883,17 @@ Dropping a ticket into TO-DO no longer goes straight to execution. On the **work
 any sandbox is launched, a **pre-flight sizer** judges the ticket by **INVEST** — is it one
 cohesive, independent, testable outcome? (File count is *not* a criterion.) Then:
 
+Beside the verdict the sizer states a `size` bucket (`xs`, `s`, `m`, `l`) and an
+`expected_turns` range (`low`, `high`, in agent turns): the buckets are shares of the project's
+`effort_budget_turns` (`xs` under 10%, `s` 10–25%, `m` 25–50%, `l` above 50%), so a bucket means
+the same thing in every project. A missing or malformed value is recorded as absent, never
+defaulted to `m`, and a refused value is logged with why. The card's record carries what the sizer
+judged in a `sized` transition, as numbers and codes only (`verdict`, `touches_count`,
+`components`, `criteria_count`, `from_parent`, and the size and range when stated); no title, path
+or sentence from the card or the sizer is recorded. A card the sizer never judged — one born
+ready with no rehearsal, one whose pre-flight is off, or one whose answer could not be read —
+carries none of these facts.
+
 - **fit** → runs normally (plan → code → validate → review → PR).
 - **split** → the ticket is **decomposed autonomously** into `Plan Na` / `Plan Nb` children
   (full acceptance criteria, ordered, and the parent's other sections — its scope, its context —

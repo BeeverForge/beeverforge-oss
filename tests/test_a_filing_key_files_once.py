@@ -479,12 +479,13 @@ def test_a_repeat_through_post_api_act_answers_the_first_card_and_files_nothing(
 
 
 @pytest.mark.parametrize("row, params", _rows())
+@pytest.mark.parametrize("retried", [True, False])
 def test_a_repeat_says_what_the_first_call_said_when_the_card_reached_no_column(
-        world, clock, monkeypatch, row, params):
+        world, clock, monkeypatch, row, params, retried):
     from beeverforge.product.module import ProductModule
 
     monkeypatch.setattr(ProductModule, "_filed_through_the_door",
-                        lambda self, *a, **k: (False, "Backlog"))
+                        lambda self, *a, **k: (False, "Backlog", retried))
     first = _act(row, key="unplaced-key-123", yes=True, **params)
     again = _act(row, key="unplaced-key-123", yes=True, **params)
 
@@ -591,3 +592,18 @@ def test_the_filed_card_carries_no_key_text_and_the_secret_is_generated_once(wor
     body = world.tracker.get_ticket(out.data["ref"]).raw or ""
     assert key not in body
     assert f"filing_key: {json.dumps(hmac.new(secret.encode(), f'{ROOM}|{ANA}|{key}'.encode(), hashlib.sha256).hexdigest())}" in body
+
+
+def test_a_keyed_card_takes_its_labels_and_the_same_key_with_others_is_refused(world, clock):
+    seed = _act("product_file_ticket", title="a card that has the label", yes=True)
+    world.tracker.add_label(seed.data["ref"], "reports")
+    asked = {"title": "Export the monthly report", "key": "labels-key-0001", "yes": True}
+
+    first = _act("product_file_ticket", labels=["reports"], **asked)
+    again = _act("product_file_ticket", labels=["Reports"], **asked)
+    other = _act("product_file_ticket", **asked)
+
+    assert first.ok and again.ok and again.data["card"] == first.data["card"]
+    assert len(_cards(world)) == 2
+    assert "reports" in world.tracker.get_ticket(first.data["card"]).labels
+    assert (other.ok, other.data["reason"]) == (False, "key_reused")

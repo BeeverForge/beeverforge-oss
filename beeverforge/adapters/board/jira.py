@@ -65,6 +65,8 @@ class JiraProjectBoard:
         #: board that re-implemented them would drift from the tracker the day one of them
         #: changed — with the board silently moving cards by rules the tracker had abandoned.
         self._tracker = tracker
+        #: why the last `holds` could not be answered, when the reason is one a person can mend
+        self.unasked = ""
 
     @property
     def project_key(self) -> str:
@@ -211,15 +213,28 @@ class JiraProjectBoard:
         Unscoped, every card of the Jira project is this project's: `True`, with no request, so a
         project that declares no scope pays nothing (lesson 10). Scoped, ONE search,
         `project = "<KEY>" AND (<scope>) AND key = "<ref>"`. A search that could not be made is
-        `None`, never `False`: "could not see" and "it is not ours" are different refusals."""
+        `None`, never `False`: "could not see" and "it is not ours" are different refusals.
+
+        AN EMPTY ANSWER IS ASKED WHOSE IT IS (#109): Jira answers a search made with an email and a
+        token of different accounts as nobody's, 200 with nothing, and that read as "not in the
+        slice". `myself` says so (401), and the answer is then `None`, with `unasked` naming the
+        pair."""
         from beeverforge.contracts.refs import canonical_ref
 
         if not self._scope():
             return True
+        self.unasked = ""
         key = canonical_ref(ref)
         safe = key.replace("\\", "\\\\").replace('"', '\\"')
         issues = self._search(f'{self._issues_where()} AND key = "{safe}"')
         if issues is None:
+            return None
+        asking = getattr(self._tracker, "_who_is_asking", None)
+        if not issues and callable(asking) and asking() is True:
+            self.unasked = (f"jira: the email {getattr(self._tracker, 'email', '')} and the API "
+                            f"token belong to different accounts, or the token was revoked — Jira "
+                            f"answers as it does an anonymous request.")
+            log.warning("%s", self.unasked)
             return None
         # Jira answers the key in its own case; a person may have typed `dar-2`
         return any(str(i.get("key") or "").upper() == key.upper() for i in issues)
