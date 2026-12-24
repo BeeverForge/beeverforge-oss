@@ -8,6 +8,8 @@ holds the merge.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 import test_walking_skeleton as spine
 
@@ -29,6 +31,12 @@ from tests.test_a_card_that_stopped_unchanged_is_not_started_again import (
 )
 
 repo = spine.repo
+
+
+@pytest.fixture
+def queued(monkeypatch):
+    """The walk's project has no board; the real one is asked in the last test."""
+    monkeypatch.setattr("beeverforge.orchestrator.deferred._started", lambda project, card: "")
 
 HERE = "the export writes every row"
 ELSEWHERE = "the request appears in the triage queue"
@@ -100,7 +108,8 @@ def _criteria(body):
                                               repo="").acceptance_criteria]
 
 
-def test_only_the_criterion_another_open_card_builds_lets_the_merge_go_by_itself(repo, tmp_path):
+def test_only_the_criterion_another_open_card_builds_lets_the_merge_go_by_itself(
+        repo, tmp_path, queued):
     # one that waits for card 51 …
     result, forge, tracker = _walk(repo, tmp_path / "a", needs_card="#51")
 
@@ -120,13 +129,30 @@ def test_only_the_criterion_another_open_card_builds_lets_the_merge_go_by_itself
     ("53", {}, "same"), ("51", {"there": "closed"}, "closed"),
     ("51", {"there": "missing"}, "missing"), ("51", {"refuses": True}, "unwritten")])
 def test_a_card_that_cannot_take_it_leaves_the_merge_to_a_person_and_says_why(
-        repo, tmp_path, card, more, why):
+        repo, tmp_path, card, more, why, queued):
     result, forge, tracker = _walk(repo, tmp_path, needs_card=card, **more)
 
     assert forge.merge_calls == 0 and result.deferred == []
     assert tracker.body == THERE
     assert (result.held_by.undeferred.why, result.held_by.undeferred.card) == (why, card)
     assert f"#{card}" in holds.said(result.held_by, "en")
+
+
+def test_a_card_nobody_can_place_leaves_the_merge_to_a_person(repo, tmp_path):
+    result, forge, tracker = _walk(repo, tmp_path, needs_card="51")    # a project with no board
+
+    assert forge.merge_calls == 0 and tracker.body == THERE
+    assert result.held_by.undeferred.why == "unknown"
+    assert "does not say whether work on card #51" in holds.said(result.held_by, "en")
+
+
+@pytest.mark.parametrize("columns", [{}, {"51": "Waiting for legal"}])
+def test_a_card_on_no_column_or_an_unknown_one_is_not_taken_for_queued(monkeypatch, columns):
+    from beeverforge.orchestrator import deferred
+
+    monkeypatch.setattr("beeverforge.adapters.board.build_board",
+                        lambda project: SimpleNamespace(columns=lambda: columns))
+    assert deferred._started(object(), "51") == "unknown"
 
 
 def test_on_a_real_board_the_criterion_joins_the_others_once(deployment):  # noqa: F811

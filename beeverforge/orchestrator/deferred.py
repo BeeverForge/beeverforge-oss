@@ -66,7 +66,9 @@ def defer(manifest, result: RunResult, ticket, tracker, *, project=None, profile
 
 def _started(project, card: str) -> str:
     """`started` for a card the factory has taken up: its job reads its criteria when it begins, so
-    one written after that would be verified by nobody. RAISES when the board cannot be read."""
+    one written after that would be verified by nobody. `unknown` where nothing says: no board, a
+    card that is on no column, or a column the platform does not know. RAISES when the board cannot
+    be read."""
     from beeverforge.adapters.board import build_board
     from beeverforge.adapters.board.base import stage_key
     from beeverforge.adapters.board.columns import has_started
@@ -74,12 +76,14 @@ def _started(project, card: str) -> str:
 
     board = build_board(project) if project is not None else None
     if board is None:
-        return ""
+        return "unknown"
     where = board.columns()
     if where is None:
         raise RuntimeError("the board could not be read")
-    column = where.get(board_key(where, card), "")
-    return "started" if column and has_started(stage_key(board, column)) else ""
+    stage = stage_key(board, where.get(board_key(where, card), ""))
+    if not stage:
+        return "unknown"
+    return "started" if has_started(stage) else ""
 
 
 def _write_there(tracker, card: str, criterion: str) -> None:

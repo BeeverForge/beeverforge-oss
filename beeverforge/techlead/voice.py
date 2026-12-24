@@ -1309,6 +1309,11 @@ NARRATION: dict[str, dict[str, str]] = {
               "so it would not be verified there",
         "pt-BR": "o critério {criterion} não foi adiado: o trabalho no cartão #{card} já começou, "
                  "e lá ele não seria verificado"},
+    "merge.undeferred.unknown": {
+        "en": "criterion {criterion} was not deferred: the board does not say whether work on card "
+              "#{card} has started",
+        "pt-BR": "o critério {criterion} não foi adiado: o quadro não diz se o trabalho no cartão "
+                 "#{card} já começou"},
     "merge.undeferred.missing": {
         "en": "criterion {criterion} was not deferred: card #{card} could not be found or read",
         "pt-BR": "o critério {criterion} não foi adiado: o cartão #{card} não foi encontrado ou "
