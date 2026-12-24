@@ -59,10 +59,8 @@ from beeverforge.product.voice import engine_said
 
 log = logging.getLogger("beeverforge.product.engine")
 
-#: The most characters of what a person dictates that the platform records (a decision, the reason
-#: of a drop or a close, the text of a card's correction). A longer text is refused before any
-#: confirmation, never shortened: the person would be shown, and would approve, words that are not
-#: the ones that get written.
+#: The most characters of the reason given with a correction of what a card waits for or is proved
+#: by (`catalog`). A longer one is refused, never shortened. A decision has no limit (#978).
 DICTATED_LIMIT = 4000
 
 

@@ -547,9 +547,10 @@ async def test_a_turn_past_its_BOUND_is_handed_off_and_its_answer_comes_back_thr
         released.set()
         await _until(lambda: bool(events))
         handle = env.client.get_workflow_handle(long.workflow_id)
+        # ITS REPLY, not only its state: the message handed off stands answered with nothing said
         for _ in range(100):
             stands = await handle.query("where", long.id)
-            if stands["state"] == door.ANSWERED:
+            if stands["state"] == door.ANSWERED and stands["replies"]:
                 break
             await asyncio.sleep(0.05)
     assert stands["state"] == door.ANSWERED, stands

@@ -3,8 +3,8 @@
 THE ROLE UNDERSTANDS, THE DOOR PERFORMS. Who understands that a person gave an order, or said yes,
 is the role, however they wrote it: it calls the tool. No code here reads a person's message.
 
-WHAT AN ACT WILL DO is an entry of the staging record (`product/staging.py`), as the classic role
-stages it, performed by the executor a click runs (`product/confirm.py`), which re-checks who may,
+WHAT AN ACT WILL DO is an entry of the staging record (`product/staging.py`),
+performed by the executor a click runs (`product/confirm.py`), which re-checks who may,
 compares what is performed with what was read, and writes through the module's own verb. A tool
 holds no rule of consent and no write: it is one call of `ask`.
 
@@ -29,7 +29,7 @@ log = logging.getLogger("beeverforge.roles")
 SHOWN, AT_ONCE = "shown", "at once"
 
 #: How often a write the product's semaphore refused is tried again before it is said not done,
-#: and how long apart. The classic yes stages it again for a second yes; a session never asks one.
+#: and how long apart. The role never asks for a second yes.
 #: ONLY WHERE THE EXECUTOR SAYS SO (`confirm.put_back`). That the act is still staged was taken for
 #: it: a yes whose record did not land was carried out three times, and told "it was not done".
 TRIES, PAUSE = 3, 1.0
@@ -44,7 +44,7 @@ class Kind:
 
 
 #: EVERY KIND OF ACT A SESSION DOES IN A PERSON'S NAME, by the kind of its staged entry: the keys
-#: of the classic executors (`confirm._EXECUTORS`), which a test holds this table against.
+#: of the executors (`confirm._EXECUTORS`), which a test holds this table against.
 KINDS: dict[str, Kind] = {
     # THE ONE THING SHOWN: what the role wrote and the person has not heard, kept under a handle,
     # and performed exactly as it is by `confirm` (record 0066). Everything else is done when the

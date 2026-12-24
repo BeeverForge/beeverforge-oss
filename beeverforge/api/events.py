@@ -63,7 +63,7 @@ COMMITTED = Path("docs") / "reference" / "events.schema.json"
 #: What writes it again — said by the test that finds it stale.
 COMMAND = "python -m beeverforge.api.events"
 
-#: The SSE event name a stream ends on (`app.STREAM_ENDED_EVENT`); every other SSE frame is unnamed.
+#: The SSE event name a stream ends on; every other SSE frame is unnamed.
 ENDED = "ended"
 
 #: Every kind, in the order the description lists them.

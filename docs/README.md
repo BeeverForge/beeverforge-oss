@@ -31,6 +31,7 @@ page — and a reader had to guess which one was current. There is now exactly o
 | [reference/handoff.md](reference/handoff.md) | a producer hands a product to a deployment: the handoff folder, its manifest and answers, the limits, and `beeverforge handoff check` |
 | [reference/product-role-evaluation.md](reference/product-role-evaluation.md) | the product role's evaluation battery: writing its questions, running it, reading a score |
 | [reference/the-front-end-api.md](reference/the-front-end-api.md) | screens of your own: the credentials, the refusals, every route and the streams a front end may rely on, and the new panel ([BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel)), built on them alone |
+| [reference/building-a-front-end.md](reference/building-a-front-end.md) | build your own screens: from the contract to a working example page |
 | [reference/integration-contract.md](reference/integration-contract.md) | each release's machine-readable integration contract: the actions, read models, checks, names, addressing rules and GET paths it ships, how to check it, and how to ask what a release has |
 | [project.yaml.example](project.yaml.example) | the annotated manifest |
 | the `beeverforge-aws` add-on package | putting this on a cloud: the reference deployment and its walkthrough ship with that package, outside this tree — [STATUS.md](STATUS.md) lists what it carries |

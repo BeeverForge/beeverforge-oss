@@ -3509,8 +3509,7 @@ _CELL_UNSAFE = str.maketrans({"|": "\\|", "\n": " ", "\r": " "})
 
 
 def _cell(value: str, language: str | None = None) -> str:
-    # NO LENGTH CUT: what a person dictated is refused when too long (`engine.DICTATED_LIMIT`),
-    # never shortened here with nobody told.
+    # NO LENGTH CUT: what a person said is recorded whole (#978).
     return (value or "").translate(_CELL_UNSAFE).strip() or _w(language, "undeclared")
 
 
