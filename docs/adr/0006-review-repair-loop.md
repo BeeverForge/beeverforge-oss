@@ -23,6 +23,14 @@ to a human (posted as `request-changes`, reviewers requested, ticket commented) 
 > only when every criterion passed on a gate that ran; a failed criterion is a rejection even
 > under an `approved` word. The repair loop below still reacts to `rejected` only.
 
+> **Amended 2026-12-24 (#965).** One exception to "never auto-merged": a criterion this card
+> cannot execute because ANOTHER card builds what it needs. When the review names that card, and
+> the platform finds that it exists, is another one, is open and has not started, the criterion is
+> written into that card's acceptance criteria and recorded on this one, and it no longer holds the
+> merge here (`orchestrator/deferred.py`). It is not counted as verified: the other card verifies
+> it. If any of that is not so, or a write fails, the merge waits for a person, who is told why. A
+> criterion that could have been executed here and was not still holds it.
+
 The autonomous repair loops we *do* have — the gate/validation loop (Test) and the CI-repair
 loop (ADR-0004) — react to **objective** failures (exit codes). The review verdict is
 **subjective** (an LLM's judgement), so it was left as a human-escalation, not a repair trigger.

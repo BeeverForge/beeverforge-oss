@@ -6325,7 +6325,7 @@ class JobRunner:
         holds the merge (`orchestrator/deferred.py`)."""
         from beeverforge.orchestrator.deferred import defer
 
-        defer(self.manifest, result, ticket, self.tracker,
+        defer(self.manifest, result, ticket, self.tracker, project=self.project,
               profile=getattr(self, "_profile", None),
               language=getattr(self.project, "language", None))
 

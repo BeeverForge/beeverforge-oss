@@ -19,7 +19,8 @@ from beeverforge.techlead.voice import NARRATION, say
 log = logging.getLogger("beeverforge.deferred")
 
 
-def defer(manifest, result: RunResult, ticket, tracker, *, profile=None, language=None) -> None:
+def defer(manifest, result: RunResult, ticket, tracker, *, project=None, profile=None,
+          language=None) -> None:
     """Set `result.deferred` to what was written on the other cards, or `result.not_deferred` to
     what stopped it. Writes nothing unless deferring is what lets the merge go by itself. NEVER
     RAISES for a card or a tracker that does not answer."""
@@ -41,7 +42,7 @@ def defer(manifest, result: RunResult, ticket, tracker, *, profile=None, languag
         if not why:
             try:
                 state = str(getattr(tracker.get_ticket(one.card), "state", None) or "open")
-                why = "" if state.lower() == "open" else "closed"
+                why = "closed" if state.lower() != "open" else _started(project, one.card)
             except Exception as exc:  # noqa: BLE001 — a card that cannot be read is not there
                 log.warning("#%s could not be read to defer a criterion to it (%s)", one.card,
                             str(exc)[:160])
@@ -61,6 +62,24 @@ def defer(manifest, result: RunResult, ticket, tracker, *, profile=None, languag
             result.not_deferred = one.model_copy(update={"why": "unwritten"})
             return
     result.deferred = wanted
+
+
+def _started(project, card: str) -> str:
+    """`started` for a card the factory has taken up: its job reads its criteria when it begins, so
+    one written after that would be verified by nobody. RAISES when the board cannot be read."""
+    from beeverforge.adapters.board import build_board
+    from beeverforge.adapters.board.base import stage_key
+    from beeverforge.adapters.board.columns import has_started
+    from beeverforge.contracts.refs import board_key
+
+    board = build_board(project) if project is not None else None
+    if board is None:
+        return ""
+    where = board.columns()
+    if where is None:
+        raise RuntimeError("the board could not be read")
+    column = where.get(board_key(where, card), "")
+    return "started" if column and has_started(stage_key(board, column)) else ""
 
 
 def _write_there(tracker, card: str, criterion: str) -> None:

@@ -139,3 +139,40 @@ def test_on_a_real_board_the_criterion_joins_the_others_once(deployment):  # noq
 
     assert [c.text for c in tracker.get_ticket(ref).acceptance_criteria] == [
         "every rule is listed", ELSEWHERE]
+
+
+def test_a_card_the_factory_already_took_up_is_given_nothing_more_to_verify(
+        deployment, monkeypatch):  # noqa: F811
+    from beeverforge.adapters.board import build_board
+    from beeverforge.contracts.run import RunResult, ValidationResult
+    from beeverforge.contracts.state import JobState
+    from beeverforge.orchestrator import deferred
+
+    def _asked(there):
+        result = RunResult(
+            ticket_id="53", state=JobState.PR_OPEN, branch="b", criteria=[ELSEWHERE],
+            proofs=["test"], code_changed=True,
+            validations=[ValidationResult(name="test", command="true", passed=True, exit_code=0,
+                                          duration_s=1, output_tail="1 passed")],
+            review=ReviewResult(decision="approved", score=90, summary="read", acceptance=[
+                AcceptanceCheck(criterion=f"1. {ELSEWHERE}", status="unknown",
+                                needs_card=there)]))
+        ticket = Ticket(id="53", title="triage", objective="o", repo="acme",
+                        acceptance_criteria=[AcceptanceCriterion(text=ELSEWHERE)])
+        deferred.defer(Manifest(validate={"test": "true"}, merge_policy="auto"), result, ticket,
+                       tracker, project=deployment)
+        return result
+
+    # what else holds a merge is not this test's: only where the other card stands
+    monkeypatch.setattr("beeverforge.orchestrator.merge_policy.should_auto_merge",
+                        lambda *_a, **_kw: True)
+    tracker = _tracker(deployment)
+    queued, taken = _queued(deployment), _queued(deployment, "Another analysis")
+    build_board(deployment).set_column(issue=taken, issue_url="", name="In progress")
+
+    assert [d.card for d in _asked(queued).deferred] == [queued]
+
+    result = _asked(taken)
+    assert result.deferred == [] and result.not_deferred.why == "started"
+    assert [c.text for c in tracker.get_ticket(taken).acceptance_criteria] == [
+        "every rule is listed"]

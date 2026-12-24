@@ -477,7 +477,7 @@ class LeftToAPerson(BaseModel):
 class Deferred(BaseModel):
     """A CRITERION ANOTHER CARD VERIFIES (#965): its number on this card (from 1) and that card's.
     `why` is empty once it was written there and recorded here; else why it could not be: `same`,
-    `closed`, `missing` or `unwritten`."""
+    `closed`, `started`, `missing` or `unwritten`."""
 
     criterion: int
     card: str
