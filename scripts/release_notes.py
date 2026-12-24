@@ -99,8 +99,9 @@ LABEL = "no-release-note"
 FRAGMENTS = Path("changes")
 CHANGELOG = Path("CHANGELOG.md")
 PYPROJECT = Path("pyproject.toml")
-#: The removal register: what the platform still reads under an OpenFactory 0.7 name, and the
-#: release that stops reading it. Every version's notes say so, under "Upgrade notes" (#264).
+#: The removal register: what the platform still reads, an OpenFactory 0.7 name or a way it
+#: replaced, and the release that stops reading it. Every version's notes say so, under "Upgrade
+#: notes" (#264).
 REGISTER = Path("beeverforge/deprecations.py")
 #: `Removal`'s fields, in the order its positional arguments fill them.
 _REMOVAL_FIELDS = ("key", "removed_in", "what", "said", "paths")
@@ -256,10 +257,10 @@ def still_read(register: Path = REGISTER) -> tuple[list[tuple[str, str]], str | 
 
 
 def _still_read_item(entries: list[tuple[str, str]]) -> str:
-    """The "Upgrade notes" item that says what is still read under an OpenFactory 0.7 name."""
+    """The "Upgrade notes" item that says what is still read that a later release drops."""
     rows = "\n".join(f"  - {said}: until {until}" for said, until in entries)
-    return ("- **OpenFactory 0.7's names are still read**, each until the BeeverForge release "
-            "named, which reads only the new name:\n" + rows)
+    return ("- **Older names and ways are still read**, each until the BeeverForge release "
+            "named, which no longer reads it:\n" + rows)
 
 
 def render(fragments: list[Fragment], still: list[tuple[str, str]] | None = None) -> str:

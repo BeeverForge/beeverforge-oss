@@ -1,4 +1,4 @@
-"""What this platform still reads under an old name, and the release that stops reading it (#264).
+"""What this platform still reads that a later release drops: old names and replaced ways (#264).
 
 ONE REGISTER, SO A CUT CANNOT FORGET ONE, AND NO RELEASE'S NOTES EITHER. Every version's notes
 list each entry's `said` with its `removed_in` (`scripts/release_notes.py` reads this file with
@@ -93,7 +93,8 @@ REMOVALS: tuple[Removal, ...] = (
     Removal("approver-store", "1.1",
             "the approver store: `beeverforge/approvals.py`, the `beeverforge approver` commands, "
             "and the name and password `approve_prod` and `promote` still read "
-            "(`_the_old_way` in `beeverforge/actions/catalog.py`, ADR-0057 D5)",
+            "(`_the_old_way` in `beeverforge/actions/catalog.py`, ADR-0057 D5); the password "
+            "hashing `beeverforge/identity/people.py` takes from `approvals.py` stays",
             said="the approver store (`~/.beeverforge/approvers.json`, `BEEVERFORGE_APPROVERS`, "
                  "`BEEVERFORGE_APPROVERS_FILE` and `beeverforge approver`), now the `approver` "
                  "role granted in the registry's `roles:` or by the identity provider's groups"),

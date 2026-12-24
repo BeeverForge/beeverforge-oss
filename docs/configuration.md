@@ -346,8 +346,8 @@ BeeverForge 1.1 — an entry in the legacy approver store.
 export TF_VAR_prod_approvers="alice,bob"   # comma-separated logins → BEEVERFORGE_PROD_APPROVERS
 ```
 Locally: `beeverforge approver add <login>` (password prompt; salted scrypt stored, a legacy
-unsalted SHA-256 entry still accepted). The verb writes the legacy store, which is deprecated for
-one release and prints that notice with the remedy: the role is granted in the registry's
+unsalted SHA-256 entry still accepted). The verb writes the legacy store, which is deprecated until
+BeeverForge 1.1 and prints that notice with the remedy: the role is granted in the registry's
 `roles:` or the identity provider's group map. Its entries — `~/.beeverforge/approvers.json`,
 `BEEVERFORGE_APPROVERS` or `BEEVERFORGE_APPROVERS_FILE` — are read as people holding the
 `approver` role. While that store is there and cannot be read, nobody approves a production release

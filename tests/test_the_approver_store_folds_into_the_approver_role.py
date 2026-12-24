@@ -1,7 +1,7 @@
 """The legacy approver store folds into people holding the approver role.
 
 The entries of `approvers.json`, `BEEVERFORGE_APPROVERS` and `BEEVERFORGE_APPROVERS_FILE` are
-people holding the `approver` role for this release: both the salted scrypt entries this platform
+people holding the `approver` role until BeeverForge 1.1: both the salted scrypt entries this platform
 writes and the legacy unsalted SHA-256 entries it still accepts. The verbs still write that store,
 carry a deprecation notice and are safe to repeat; a write is atomic and a rerun completes it. A
 corrupt store says its reason and neither grants silently nor denies silently.
@@ -35,6 +35,7 @@ from beeverforge.api.app import app as panel_app
 from beeverforge.cli import app as cli_app
 from beeverforge.contracts.manifest import Manifest
 from beeverforge.contracts.project import Project, ProviderRef
+from beeverforge.deprecations import removed_in
 from beeverforge.identity import oidc
 from beeverforge.identity.base import LOGIN_PATH, Subject
 from beeverforge.identity.people import PeopleStore
@@ -160,6 +161,7 @@ def test_the_approver_verbs_grant_and_revoke_the_role_with_a_deprecation_notice(
     assert added.exit_code == 0, added.output
     assert "deprecated" in added.output.lower()
     assert "roles:" in added.output and "group map" in added.output
+    assert f"until BeeverForge {removed_in('approver-store')}" in added.output
     assert "approver" in authz.roles_of(Subject(id="ana@acme.example", via="local"), env=os.environ)
 
     again = runner.invoke(cli_app, ["approver", "add", "ana@acme.example"],
