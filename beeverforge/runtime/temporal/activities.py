@@ -225,8 +225,13 @@ def _image_of_the_pass(project, inp: RunJobInput) -> str:
     and would replay differently; nor in the resume act, because the panel that performs it is not
     given the worker's `BEEVERFORGE_SANDBOX_IMAGE` in the shipped stack, and would answer for the
     framework's default. No job is launched with an `--image` of its own, so no one-run choice is
-    lost by asking again."""
-    return _resolved_image(project, sandbox=inp.sandbox) if inp.resumed else inp.image
+    lost by asking again.
+
+    AND A JOB STARTED OUTSIDE THE WORKER CARRIES NONE (#1467), for the same reason: its first pass
+    asks here (`stamp.image_the_registry_names`)."""
+    if inp.resumed or not inp.image:
+        return _resolved_image(project, sandbox=inp.sandbox)
+    return inp.image
 
 
 class NoEngineClientHere(ApplicationError):
@@ -8466,11 +8471,11 @@ def _named_columns(project, *keys: str) -> dict[str, str]:
     """What this project's board calls each of `keys` — the platform's word for a board that cannot
     be built or asked (#502). For a sentence about where a card went, never for a move: a move
     goes through the row's own map (`set_state`), and a name here is only what a person reads."""
-    from beeverforge.adapters.board import build_board
+    from beeverforge.adapters.board import build_polled_board
     from beeverforge.adapters.board.base import stage_column
 
     try:
-        board = build_board(project)
+        board = build_polled_board(project)
     except Exception as exc:  # noqa: BLE001 — a name in a note must not cost the split
         activity.logger.info("could not build %s's board to name its columns (%s)",
                              getattr(project, "name", "?"), str(exc)[:160])
@@ -8484,10 +8489,10 @@ def _pickup_column(project) -> str:
     Best-effort by design: this runs inside the poll tick's work-list build, which must not die
     because one project's board could not be constructed. The platform default is the fallback and
     it is the honest one, because a caller downstream reports which column it looked for."""
-    from beeverforge.adapters.board import build_board
+    from beeverforge.adapters.board import build_polled_board
 
     try:
-        board = build_board(project)
+        board = build_polled_board(project)
         got = board.pickup_column() if board is not None else ""
     except Exception as exc:  # noqa: BLE001 — one bad project must not stop the whole tick
         activity.logger.warning(
@@ -9866,11 +9871,6 @@ async def start_jobs(inp: StartJobsInput) -> list[str]:
     # not, which is why they ride on `JobParams` rather than being fetched later.
     project = ProjectRegistry().get(inp.project)
     image = _resolved_image(project, sandbox=inp.sandbox)
-    # THE BOX'S TRAITS, STAMPED HERE FOR THE SAME REASON AS THE IMAGE. The workflow asks whether
-    # its box is remote and idempotent, and may only ask the built-in table; an add-on's box is
-    # known on this side (`installed_box_traits` reads the entry points, which is I/O) and travels
-    # to the workflow as data — `JobParams.traits` says what happens when it is absent.
-    traits = installed_box_traits(inp.sandbox)
     # THE THIRD DOOR, AND THE ONE AN UNATTENDED FACTORY USES (ADR-0049 D3). The poller starts
     # durable jobs here; `start --durable` refused a box that bounds nothing and this did not, so
     # the schedule and the button disagreed about the same job in the same box. Refused ONCE, with
@@ -9885,8 +9885,11 @@ async def start_jobs(inp: StartJobsInput) -> list[str]:
     from beeverforge.contracts.tech_lead import deadline_skips, is_a_session
     from beeverforge.runtime import kept, lane_places
     from beeverforge.runtime.claims import shared_board
+    from beeverforge.runtime.temporal.stamp import stamped_at_the_start
 
     claims_first = shared_board(project)
+    # THE BOX'S TRAITS AND THE LANGUAGE, AS EVERY DOOR STAMPS THEM (#1435)
+    stamps = stamped_at_the_start(project, inp.sandbox)
     started: list[str] = []
     in_its_place = await _places_for_new_cards(client, inp.project)
     # ITS PLACE AMONG EVERY CARD WAITING IN THE COLUMN (#507), not among the cards this call was
@@ -9917,8 +9920,7 @@ async def start_jobs(inp: StartJobsInput) -> list[str]:
             await client.start_workflow(
                 "JobWorkflow",
                 JobParams(project=inp.project, issue=issue, sandbox=inp.sandbox, image=image,
-                          branch_prefix=prefix,
-                          language=str(getattr(project, "language", "") or ""), box=traits,
+                          branch_prefix=prefix, **stamps,
                           adjust_passes=project.adjust_passes, shared_board=claims_first,
                           queue_position=in_the_column.get(str(issue)),
                           deadline_skips=deadline_skips(project),

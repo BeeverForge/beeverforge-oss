@@ -102,7 +102,7 @@ panel=$(sed -n 's#^[[:space:]]*image:[[:space:]]*\(ghcr\.io/beeverforge/beeverfo
 if [ -n "$panel" ]; then
     cat <<EOF
 
-The panel this release was tested with, which \`docker-compose.yml\` starts when \`.env.compose\` turns it on, published by [BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel):
+The panel this release was tested with, which \`docker-compose.yml\` starts in front of the core, published by [BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel):
 
 - \`${panel}\`
 EOF
