@@ -217,7 +217,13 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     nobody vouched for would be a name in an audit line nobody stands behind. The people live in
     the metrics store the worker and the panel share (`BEEVERFORGE_METRICS_SINK=sqlite` on
     compose); a deployment whose sink keeps nothing is told so at the shell, before a link is
-    minted. **Once anybody is registered the panel is closed** — the same rule as setting a
+    minted. **An id the host grants `approver`** (a login in the legacy approver store, a name in
+    `BEEVERFORGE_PROD_APPROVERS`, an id under a project's `roles: approver`) **is invited at the
+    host only**, with `beeverforge people invite`: the `people_invite` action refuses it, and a link
+    the action issued before the grant no longer registers. No verb grants that role, and while the
+    store or the registry cannot be read the action invites nobody. Somebody already registered
+    keeps their registration, so look at `beeverforge people list` before granting a login
+    `approver`. **Once anybody is registered the panel is closed** — the same rule as setting a
     token variable. **And while that store cannot be read the panel is closed too**, answering
     `503 identity provider unavailable` rather than `401`: it cannot tell who is registered, and
     that is not the same as nobody being. The panel's log names the cause
@@ -296,12 +302,21 @@ names and serves its page there as this setting says, until the switch
 
 ## 4. Prod-release approvers (panel)
 
-Only relevant when a project promotes to prod. Approvers authenticate the durable
-approval signal.
+Only relevant when a project promotes to prod. Production is approved by the signed-in person
+holding the `approver` role (ADR-0057 D4/D5), within the step-up window
+(`BEEVERFORGE_APPROVAL_STEP_UP_SECONDS`, five minutes by default, `0` turns it off and the
+panel's approval dialog says so beside the approve button). The role is granted by
+the registry's `roles:`, `BEEVERFORGE_PROD_APPROVERS`, the identity provider's group map, or — for
+one release — an entry in the legacy approver store.
 ```bash
 export TF_VAR_prod_approvers="alice,bob"   # comma-separated logins → BEEVERFORGE_PROD_APPROVERS
 ```
-Locally: `beeverforge approver add <login>` (password prompt; salted-KDF stored).
+Locally: `beeverforge approver add <login>` (password prompt; salted scrypt stored, a legacy
+unsalted SHA-256 entry still accepted). The verb writes the legacy store, which is deprecated for
+one release and prints that notice with the remedy: the role is granted in the registry's
+`roles:` or the identity provider's group map. Its entries — `~/.beeverforge/approvers.json`,
+`BEEVERFORGE_APPROVERS` or `BEEVERFORGE_APPROVERS_FILE` — are read as people holding the
+`approver` role; a corrupt or unreadable store refuses with its reason and grants nobody.
 
 **Four eyes on production** is `BEEVERFORGE_PROD_FOUR_EYES=on` (off by default, so an upgrade
 behaves as before). When on, `approve_prod` and `promote` refuse an approval by the card's

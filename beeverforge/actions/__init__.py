@@ -592,7 +592,7 @@ async def perform(name: str, /, *, by: Actor, **params: object) -> Outcome:
                     project_grants=project_grants, on=on)
         # ADR-0057 D5 release 1: a name and password from the approver store are authenticated by
         # the row itself, so the role the credential lacks does not refuse them here
-        if not got.allowed and not (got.reason == NOT_ROLE
+        if not got.allowed and not (got.reason in (NOT_ROLE, UNAVAILABLE)
                                     and _old_way_approval(found, by, params)):
             if got.reason == OUT_OF_SCOPE:
                 log.warning("DENIED_SCOPE %s (%s) by %s (%s)", key, found.scope, by,

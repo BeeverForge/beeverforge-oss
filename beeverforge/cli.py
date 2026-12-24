@@ -3849,14 +3849,27 @@ def preview_read_cmd(
     typer.echo(outcome.message)
 
 
-approver_app = typer.Typer(help="Manage prod-release approvers (identity + password).")
+#: Said by the two verbs that still write the legacy approver store (ADR-0057 D5, release 1):
+#: the verb is deprecated, and where the role is granted after it.
+_APPROVER_STORE_NOTICE = (
+    "the approver store is deprecated: the approver role is granted in the registry's `roles:` by "
+    "whoever owns the host, or through the identity provider's group map; the legacy store is "
+    "still read for one release"
+)
+
+approver_app = typer.Typer(help="Manage prod-release approvers (deprecated: the approver role is "
+                               "granted in the registry's `roles:` or the identity provider's "
+                               "group map).")
 app.add_typer(approver_app, name="approver")
 
 
 @approver_app.command("add")
 def approver_add(login: str) -> None:
-    """Add/update an approver; prompts for a password (stored only as a hash)."""
+    """Add/update an approver; prompts for a password (stored as salted scrypt; a legacy SHA-256
+    hash is still accepted)."""
     from beeverforge import approvals
+
+    typer.echo(f"deprecated: {_APPROVER_STORE_NOTICE}")
 
     # THE STORE SAYS WHICH SOURCE IS IN FORCE, AND IT IS ASKED BEFORE THE PASSWORD (#202). This
     # prompted, wrote the file and printed `saved` whatever the deployment reads — so with
@@ -3915,6 +3928,7 @@ def approver_list() -> None:
 def approver_remove(login: str) -> None:
     from beeverforge import approvals
 
+    typer.echo(f"deprecated: {_APPROVER_STORE_NOTICE}")
     # THE STORE ANSWERS AND THIS VERB READS IT (#138's shape, found on the sweep). It printed
     # `removed '<login>'` for any string, so a mistyped login reported success while the person
     # kept their say over a production release.

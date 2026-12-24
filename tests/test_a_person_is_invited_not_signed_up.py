@@ -86,6 +86,16 @@ def invite_and_register(rows: Rows, ident="ana@acme.example", *, by="roberto", g
     return s, person
 
 
+@pytest.fixture(autouse=True)
+def _nobody_is_granted_approver(monkeypatch, tmp_path):
+    """A grant of `approver` closes the invitation and the registration, so no test here inherits
+    one from the environment or from a store an earlier test wrote."""
+    for name in ("BEEVERFORGE_APPROVERS", "BEEVERFORGE_PROD_APPROVERS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("BEEVERFORGE_APPROVERS_FILE", str(tmp_path / "approvers.json"))
+    monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(tmp_path / "registry.yaml"))
+
+
 @pytest.fixture
 def local(monkeypatch) -> Rows:
     """The panel as a token deployment with nothing configured, its people store in memory."""

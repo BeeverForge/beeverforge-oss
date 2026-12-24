@@ -154,7 +154,8 @@ EXCLUDED: tuple[Exclusion, ...] = (
             "newest release tag — IS in the model.",
         paths=("/api/promote/{project}/{issue}:approvers*",
                "/api/promote/{project}/{issue}:suggestions*",
-               "/api/promote/{project}/{issue}:tag_prefix")),
+               "/api/promote/{project}/{issue}:tag_prefix",
+               "/api/promote/{project}/{issue}:step_up_*")),
     Exclusion(
         what="an operator's controls — a command to type on the host, the buttons a screen "
              "draws, whether a page may merge by itself, how often a page may re-read the board, "

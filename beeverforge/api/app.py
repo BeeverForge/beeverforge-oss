@@ -3722,7 +3722,11 @@ def promote_info(project: str, issue: str) -> dict:
     imported from the action layer's catalog rather than duplicated here — they are the same
     lookups `approve_prod` and `promote` use to decide who may release, and a second copy is
     exactly the drift moving those two actions was meant to end."""
-    from beeverforge.actions.catalog import _env_prod_approvers, _its_forge_and_manifest
+    from beeverforge.actions.catalog import (
+        _env_prod_approvers,
+        _its_forge_and_manifest,
+        _step_up_window,
+    )
     from beeverforge.semver import suggest
 
     # ASKED FIRST, AND BY THE ONE HELPER (#204): this `try` catches the deployed panel's missing
@@ -3751,11 +3755,14 @@ def promote_info(project: str, issue: str) -> dict:
                             token=forge_token_for(p) or deployment_forge_token(p))
         approvers, tag_prefix = _env_prod_approvers() or list_approvers(), "v"
     latest = forge.latest_tag()
+    window = _step_up_window()
     return {
         "latest_tag": latest,
         "suggestions": suggest(latest),
         "approvers": approvers,
         "tag_prefix": tag_prefix,
+        "step_up_seconds": window if isinstance(window, int) else None,
+        "step_up_problem": window if isinstance(window, str) else "",
     }
 
 
@@ -5003,6 +5010,12 @@ async def what_a_caller_may_do(request: Request, project: str = "", card: str = 
         scopes = _scopes_of(subject)
     roles, problem = authz.roles_and_problem(subject, proj if proj is not None else None,
                                              env=os.environ)
+    # THE APPROVER STORE IS A GRANT SOURCE OF THIS READ (#1172): unreadable, the whole read is
+    # refused, while `perform` refuses only the rows that need `approver`. Asked of nobody, so one
+    # entry that is not a hash costs only its own login
+    if not problem:
+        unread = authz.approver_store_problem(None, os.environ)
+        problem = f"the approver store could not be read — {unread}" if unread else ""
     if problem:
         return JSONResponse({"detail": problem, "code": "unavailable"}, status_code=503)
     on: dict[str, object] | None = None

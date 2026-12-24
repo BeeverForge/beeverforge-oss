@@ -13219,7 +13219,10 @@ async def _people_invite(*, person: str, by: Actor, display: str = "",
     scoped actor, of either area, is refused; the administrator's credential is unscoped. That
     refusal was this body's first line and is the row's declaration now (`installation=True`,
     #741): `perform` asks it for every row that changes the installation, so the rows that came
-    after this one cannot forget it."""
+    after this one cannot forget it.
+
+    AN ID THE HOST GRANTS `approver` IS INVITED AT THE HOST ONLY (ADR-0057 D3): from anywhere else,
+    whoever holds the link would choose that approver's password."""
     from beeverforge.identity import people as _people
     from beeverforge.identity.local import BOARD_GROUP, PRODUCT_GROUP
 
@@ -13234,11 +13237,17 @@ async def _people_invite(*, person: str, by: Actor, display: str = "",
         return refused(UNAVAILABLE, why)
     from beeverforge.observability.query import StoreUnreadable
 
+    groups = (PRODUCT_GROUP,) if scoped else (BOARD_GROUP,) if boarded else ()
+    at_the_host = by.via == "cli"
     try:
-        got = _people.PeopleStore().invite(str(person or ""), display=str(display or ""),
-                                           groups=((PRODUCT_GROUP,) if scoped else
-                                                   (BOARD_GROUP,) if boarded else ()),
-                                           by=(by.id or "").strip())
+        store = _people.PeopleStore()
+        # somebody already registered is answered as before: nothing is created for them
+        if not at_the_host and str(person or "").strip() not in store.snapshot().people:
+            word, why = _people.host_approver_refusal(str(person or ""), groups)
+            if word:
+                return refused(UNAVAILABLE if word == "unavailable" else DENIED, why)
+        got = store.invite(str(person or ""), display=str(display or ""), groups=groups,
+                           by=(by.id or "").strip(), from_host=at_the_host)
     except StoreUnreadable as exc:
         # AN INVITATION IS CHECKED AGAINST WHO IS ALREADY REGISTERED, and a store that cannot be
         # read cannot say: the old empty answer minted a second link for somebody who already

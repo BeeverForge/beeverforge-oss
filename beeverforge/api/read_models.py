@@ -181,12 +181,15 @@ class CoordinatorMessagesRead(RootModel[list[CoordinatorMessage]]):
 
 class PromoteRead(ReadModel):
     """`/api/promote/{project}/{issue}` — what the production approval asks: the latest tag, the
-    suggested bumps of it, who may approve, and the prefix a release tag carries."""
+    suggested bumps of it, who may approve, the prefix a release tag carries, and the step-up
+    window the dialog shows."""
 
     latest_tag: str | None = None
     suggestions: dict[str, str | None] | None = None
     approvers: list[Any] | None = None
     tag_prefix: str | None = None
+    step_up_seconds: int | None = None
+    step_up_problem: str | None = None
 
 
 # ── the jobs ────────────────────────────────────────────────────────────────────────────────────
