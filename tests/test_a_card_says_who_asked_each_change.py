@@ -199,7 +199,7 @@ def test_who_asked_last_is_told_so_too(world, heard):
 
 
 def _untold(world) -> str:
-    return news.untold(places.home(world.project, ROOM))
+    return news.untold(world.project, ROOM)
 
 
 @pytest.mark.parametrize("turns", [("m1", "m1"), ("m1", "m2")])
@@ -405,7 +405,7 @@ def test_what_the_conversation_did_not_take_is_told_with_the_next_message(world,
     _change(world, MINE, ref, SIXTY)
     monkeypatch.setattr(events, "_tell", lambda *_a, **_k: False)
     _change(world, HIS, ref, NINETY)
-    assert "a request of somebody else" in news.untold(places.home(world.project, ROOM))
+    assert "a request of somebody else" in news.untold(world.project, ROOM)
 
 
 def test_a_card_that_cannot_be_read_when_it_is_told_is_as_it_was_left(world, heard, monkeypatch):
@@ -452,7 +452,7 @@ def test_a_role_that_could_not_be_asked_says_it_with_the_next_message(world, mon
     [ref] = existing(world, n=1)
     _change(world, MINE, ref, SIXTY)
     _change(world, HIS, ref, NINETY)
-    later = news.untold(places.home(world.project, ROOM))
+    later = news.untold(world.project, ROOM)
     assert "was changed since by a request of somebody else" in later
 
 
@@ -485,7 +485,7 @@ def test_who_asked_what_the_tech_lead_changed_is_told_with_their_next_message(wo
     _change(world, MINE, ref, SIXTY)
     _by_the_tech_lead(_the_tech_leads_own(world), ref, NINETY)
     assert len(_on(heard, ROOM)) == 1
-    later = news.untold(places.home(world.project, ROOM))
+    later = news.untold(world.project, ROOM)
     assert "changed since by the tech lead, who says why on the card" in later
     assert "somebody else" not in later, "nobody knows that somebody asked it"
     assert "It said: “it goes 60 days ahead”. It says now: “it goes 90 days ahead”." in later

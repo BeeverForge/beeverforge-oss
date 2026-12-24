@@ -542,5 +542,8 @@ def say_at_start(logger: logging.Logger) -> None:
                 pass  # said below, by name
         level, sentence = said()
         logger.log(level, "BEEVERFORGE_SEALING %s", sentence)
+        from beeverforge.roles import at_rest
+
+        at_rest.at_start(logger)
     except Exception:  # noqa: BLE001 — a process starts and says what it could not
         logger.error("BEEVERFORGE_SEALING could not be checked", exc_info=True)

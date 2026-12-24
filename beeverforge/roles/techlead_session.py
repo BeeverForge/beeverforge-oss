@@ -28,7 +28,7 @@ from beeverforge.adapters.agent.base import converses
 from beeverforge.contracts.tech_lead import SESSION, mode_of
 from beeverforge.locks import Waited
 from beeverforge.observability.limits import cut
-from beeverforge.roles import places, stop_waiting
+from beeverforge.roles import at_rest, places, stop_waiting
 from beeverforge.roles.desk import Desk
 from beeverforge.roles.running import Kept, Role, ask, lay_the_ground, one_turn_at_a_time
 from beeverforge.roles.tool import Tool
@@ -178,8 +178,9 @@ def wake(project, stop: Wake, *, before: int = 0, again: bool = False, module=No
 
             role = Role(phase=PHASE, instructions=INSTRUCTIONS, tools=_tools(),
                         edits=at_home / BENCH, seconds=SECONDS, renew_after=RENEW_AFTER)
-            text = ask(agent, role, desk, sandbox=sandbox, ground=ground, words=words)
-            acts = desk.acts()
+            with at_rest.answering(desk):
+                text = ask(agent, role, desk, sandbox=sandbox, ground=ground, words=words)
+                acts = desk.acts()
             _end(at_home, stop, before, text, acts=acts)
     finally:
         if module is not None:

@@ -19,6 +19,7 @@ from pathlib import Path
 
 from beeverforge.locks import Lock, lock_for
 from beeverforge.paths import journal_stem, product_state_dir
+from beeverforge.roles import at_rest
 
 log = logging.getLogger("beeverforge.roles.places")
 
@@ -85,6 +86,7 @@ def forget(project, conversation: str, *, docs: str | Path | None = None) -> dic
     went = {"home": 0, "ground": 0, "filed": 0, "proposals": 0}
     failed: Exception | None = None
     stem = journal_stem(conversation)
+    at_rest.forget(home(project, conversation))
     for name, path in (("home", home(project, conversation)),
                        ("ground", _ground_root(project, docs) / stem),
                        ("filed", shelf(project) / "techlead-changes" / stem)):
@@ -155,6 +157,8 @@ def forget_all(project) -> dict[str, int]:
     folder = shelf(project) / "conversations"
     if folder.is_dir():
         went["homes"] = sum(1 for one in folder.iterdir() if one.is_dir())
+        for one in folder.iterdir():
+            at_rest.forget(one)
         shutil.rmtree(folder)
     grounds = _ground_root(project, None)
     if grounds.is_dir():

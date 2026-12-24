@@ -227,7 +227,7 @@ def test_a_sessions_turn_at_its_end_is_answered_when_a_person_waits_for_it(tmp_p
                 time.sleep(0.05)
 
     desk = SimpleNamespace(home=tmp_path, project=SimpleNamespace(name="acme"), conversation="c",
-                           turn="t")
+                           turn="t", scratch=None, shown=None)
     (tmp_path / "i.md").write_text("x")
     role = running.Role(phase="p", instructions=tmp_path / "i.md", tools=())
     with stop.holding(halt), pytest.raises(

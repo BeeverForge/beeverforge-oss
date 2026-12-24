@@ -67,6 +67,7 @@ from beeverforge.adapters.credential import foundry
 from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace, run_the_pass
 from beeverforge.adapters.sandbox.timeouts import AGENT_TIMEOUT, timed_out
 from beeverforge.contracts import AgentRunResult
+from beeverforge.memory import sealed
 from beeverforge.observability import limits, logs
 from beeverforge.observability.limits import left_out
 
@@ -319,6 +320,10 @@ def _decode_handle(handle: str) -> dict | None:
 #: share ("chat", "techlead") so every project overwrote every other — and nothing ever read one
 #: back. Proved with a live probe during the review of #118, not reasoned about.
 _RESUMABLE_PHASES = ("plan", "execute")
+
+#: The one-shot calls that are handed what people said or sent.
+_NOTHING_KEPT = frozenset({"product_distil", "product_remember", "product_thread_summary",
+                           "documents_record", "documents_vision"})
 
 #: The phases whose session is continued, once, when a run ends with no result event (#1125): a
 #: job's own passes. Every other role answers somebody who is waiting and asks again themselves.
@@ -1015,6 +1020,11 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
             cmd += (["--append-system-prompt-file", shlex.quote(system_path)] if system_path
                     else ["--append-system-prompt", shlex.quote(system)])
             cmd += ["--exclude-dynamic-system-prompt-sections"]
+        # A CALL THAT CARRIES WHAT PEOPLE SAID LEAVES NO TRANSCRIPT OF IT ON THE DISK (ADR-0070),
+        # so a call taken up on another credential begins again instead of going on
+        if phase in _NOTHING_KEPT and sealed.sealing_on():
+            cmd += ["--no-session-persistence"]
+            resume_session = ""
         if resume_session:  # C2: continue the paused session instead of a cold start
             cmd += ["--resume", shlex.quote(resume_session)]
         if tools:
@@ -1399,6 +1409,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
             # a no (measured on 2.1.328, 2026-12-18).
             "--permission-mode", "default",
             *self._hands_of(turn),
+            *(["--add-dir", str(turn.shown.resolve())] if turn.shown is not None else []),
             "--max-turns", str(self.max_turns),
             *([f"--model={self.planner_model}"] if self.planner_model else []),
         ]
@@ -1471,6 +1482,8 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         # THE LONGER PROMPT CACHE: people answer minutes apart, and a cache that lives five is
         # written again, whole, at most answers. A deployment's own setting stays as it is
         env[_LONG_CACHE] = os.environ.get(_LONG_CACHE) or "1"
+        if turn.scratch is not None:    # its temporary files hold the words too
+            env["TMPDIR"] = env["CLAUDE_CODE_TMPDIR"] = str(turn.scratch)
         return {**env, **(stop.env() if stop is not None else {}), "HOME": str(turn.home),
                 "CLAUDE_CODE_DISABLE_ATTACHMENTS": "1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
                 "MCP_TIMEOUT": "60000", "MCP_TOOL_TIMEOUT": str(turn.seconds * 1000)}

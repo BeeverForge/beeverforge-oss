@@ -19,12 +19,12 @@ the default, not the only one.
 
 from __future__ import annotations
 
-import tempfile
 from pathlib import Path
 
 from beeverforge.adapters.extract import model as seam
 from beeverforge.adapters.extract.base import Extraction, Source, unreadable
 from beeverforge.adapters.extract.text import TITLE_CHARS, normalise
+from beeverforge.memory import in_memory
 
 #: The phase the harness is asked under — its telemetry label, and a phase a person reads, so the
 #: project's language directive applies (`adapters/agent/roles.py::needs_language_directive`).
@@ -65,7 +65,7 @@ class VisionRow:
             return unreadable(f"no model could describe this image: {why}", row=self.kind,
                               from_image=True)
         suffix = Path(source.path).suffix.lower() or ".png"
-        with tempfile.TemporaryDirectory(prefix="beeverforge-vision-") as scratch:
+        with in_memory.scratch("beeverforge-vision-") as scratch:
             room = Path(scratch)
             name = f"image{suffix}"
             (room / name).write_bytes(source.data)

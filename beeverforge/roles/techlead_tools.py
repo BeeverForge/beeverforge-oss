@@ -547,9 +547,9 @@ def wait_for_checks(desk: Desk, number: str, minutes: int = 8) -> Done | str:
             return f"The checks came to an end: {state}.\n{_checks_said(forge, pr)}"
         # A TURN NEVER WAITS FOR WHAT THE PLATFORM CAN TELL IT LATER: past two minutes, or at once
         # when another stop of the project waits for the session, it gives the turn back
-        other = stop_waiting.which(desk.home, datetime.now(UTC))
+        other = stop_waiting.which(desk.beside, datetime.now(UTC))
         if other or time.monotonic() >= end:
-            stop_waiting.awaiting(desk.home, ref, pr, datetime.now(UTC))
+            stop_waiting.awaiting(desk.beside, ref, pr, datetime.now(UTC))
             why = (f"Another stop of this project waits to be told: {other}. " if other else
                    f"It still runs after {waited} minutes. ")
             return Done(f"{why}It is still running: end your turn now, you are told when it ends."
@@ -1386,8 +1386,8 @@ class Work:
 def _work(desk: Desk, ref: str) -> Work:
     """BESIDE THE SHELF, NOT UNDER THE BENCH, and filed by the conversation: two projects of one
     product have cards of the same number."""
-    return Work(bench=desk.home / "bench" / ref,
-                kept=desk.shelf / "techlead-changes" / desk.home.name / ref)
+    return Work(bench=desk.beside / "bench" / ref,
+                kept=desk.shelf / "techlead-changes" / desk.beside.name / ref)
 
 
 def _index(work: Work) -> dict[str, str]:
@@ -1576,7 +1576,7 @@ def _sweep(desk: Desk, keep: str) -> None:
     """What was taken and never handed in, past `BENCH_KEPT_DAYS`: the other cards' benches and
     copies are removed, whatever became of their cards."""
     cutoff = time.time() - BENCH_KEPT_DAYS * 86400
-    for root in (desk.home / "bench", desk.shelf / "techlead-changes" / desk.home.name):
+    for root in (desk.beside / "bench", desk.shelf / "techlead-changes" / desk.beside.name):
         for old in root.glob("*") if root.is_dir() else ():
             try:
                 if old.name != keep and old.stat().st_mtime < cutoff:

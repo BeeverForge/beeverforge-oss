@@ -17,13 +17,13 @@ is evidence to cite, never truth (#266 decision 15: a person confirms before any
 
 from __future__ import annotations
 
-import tempfile
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
 
 from beeverforge.contracts.document import Decision, DocumentRecord
+from beeverforge.memory import in_memory
 
 #: The phase the harness is asked under.
 PHASE = "documents_record"
@@ -118,7 +118,7 @@ class ModelReader:
         harness = self._asker()
         if harness is None:
             return Reading(error=self._why or "no model can read documents here")
-        with tempfile.TemporaryDirectory(prefix="beeverforge-reading-") as scratch:
+        with in_memory.scratch("beeverforge-reading-") as scratch:
             room = Path(scratch)
             (room / "document.txt").write_text(record.text, encoding="utf-8")
             said, why = seam.ask(harness, self.project, room, prompt(record, part=part),
