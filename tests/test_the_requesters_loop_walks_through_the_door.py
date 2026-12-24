@@ -457,10 +457,7 @@ STILL_BROKEN = "still broken: the date column is missing"
 def _module(project):
     from beeverforge.product.module import ProductModule
 
-    pen = ProductModule(project, via="panel")
-    # a complaint that says what is wrong is read by the judge of "did it work?", a model's call
-    pen._judge_acceptance = lambda text, **_k: "did-not-work" if text == STILL_BROKEN else ""
-    return pen
+    return ProductModule(project, via="panel")
 
 
 def _settled(project, ref: str, text: str, *, worked: bool = False) -> str:
@@ -700,9 +697,10 @@ async def test_a_card_walks_the_requesters_whole_loop_through_its_door(
     assert released.by == ASKER
     assert (delivered.event, delivered.after) == ("delivered", "delivered")
     assert _column(project, ref) == "done"
-    # ── delivered: announced in their conversation, once: the platform adds no question ──
+    # ── delivered: announced in their conversation, once, with its question ──
     loop = next(x for x in _owed(project) if x.subject == f"cartao-{ref}")
-    announced = followup.delivered_text(loop, agent_name=AGENT, language=LANG)
+    announced = (followup.delivered_text(loop, agent_name=AGENT, language=LANG)
+                 + followup.acceptance_question(loop, agent_name=AGENT, language=LANG))
     assert _new(told, said) == [(THEIRS, announced)]
     assert sum(1 for t in told if t["text"] == announced) == 1
 

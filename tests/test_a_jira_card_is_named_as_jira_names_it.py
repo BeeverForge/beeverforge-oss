@@ -231,20 +231,6 @@ def test_a_numbered_card_reads_byte_for_byte_as_before(say, said):
     assert say() == said
 
 
-def test_the_releases_waiting_are_named_as_their_tracker_does(monkeypatch):
-    """"funcionou" with two releases waiting asks which — and names them so they can be typed back."""
-    from beeverforge.memory.ledger import ACCEPTANCE, Loop
-    from beeverforge.product import engine
-
-    monkeypatch.setattr(engine, "_waiting_release_refs", lambda project: ["CONT-412", "12"])
-    loop = Loop(kind=ACCEPTANCE, subject="4", context={"release_issue": "CONT-412"})
-
-    said = engine._maybe_release(NS(name=ROOM), None, loop, "worked", ANA, AGENT, "en",
-                                 ambiguous=True)
-
-    assert "(CONT-412, #12)" in said and "#CONT" not in said, said
-
-
 # ── promote and reorder: their own details, in both languages ────────────────────────────────────
 
 class _Site:

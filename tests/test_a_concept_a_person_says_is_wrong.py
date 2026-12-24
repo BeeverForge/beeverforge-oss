@@ -399,3 +399,36 @@ def test_another_text_about_the_same_module_is_not_what_was_corrected(tmp_path, 
     [new] = [c for c in read_concepts(bundle) if c.title == "The queue worker"]
     assert (new.status, new.corrections) == ("stable", [row["id"]])
     assert RIGHT in (bundle / new._file).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("module", ("queue", "billing"))
+def test_a_corrected_text_that_is_gone_is_still_owed_and_its_file_is_not_the_correction(
+        tmp_path, monkeypatch, module):
+    """Its module's newer text is in another file, or its own file holds a text of another module:
+    neither is what was corrected, and the module is described again, told of the record."""
+    prompts: list[str] = []
+    code, bundle = _world(tmp_path, monkeypatch, prompts)
+    (code / "billing").mkdir()
+    (code / "billing" / "worker.py").write_text("def bill():\n    pass\n", encoding="utf-8")
+    [old] = read_concepts(bundle)
+    row = _said(bundle, WRONG, RIGHT)
+    from beeverforge.knowledge.bundle import _sha256
+
+    cited = f"{module}/worker.py"
+    new = Concept(type="service", title="The queue" if module == "billing" else "Its consumer",
+                  module=module, generated_by="machine:backfill", generated_at=LATER,
+                  what_it_does="It works.", sources=[ConceptSource(
+                      path=cited, fingerprint=_sha256((code / cited).read_bytes()))])
+    write_okf(bundle, manifest=read_manifest(bundle), concepts=[new], replaced=[old._file])
+    [there] = read_concepts(bundle)
+    assert (there._file == old._file) is (module == "billing")
+    as_written = (bundle / there._file).read_text(encoding="utf-8")
+
+    said = corrections.apply(_project(), bundle, code, [there], {}, ["billing", "queue"], at=LATER)
+
+    assert said.owed == ("queue",) and said.changed == 0
+    assert (bundle / there._file).read_text(encoding="utf-8") == as_written
+
+    _renew(code, bundle)
+    assert any(f"ALREADY REFUTED (ana): {WRONG}" in p for p in prompts)
+    assert row["id"] in [i for c in read_concepts(bundle) for i in c.corrections]

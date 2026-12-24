@@ -3017,6 +3017,20 @@ def _named(gates: Sequence[str]) -> str:
     return ", ".join(f"`{g}`" for g in gates)
 
 
+def _a_start_would_turn_away(found, issue: str) -> bool:
+    """Whether the start door holds the card as it is (`endings.held_for`). A card that cannot be
+    read is not said to be held: the door judges it when it is started."""
+    from beeverforge.adapters.tracker.registry import build_tracker
+    from beeverforge.runtime import endings
+
+    try:
+        tracker = build_tracker(found)
+        return endings.held_for(found, tracker.get_ticket(issue), tracker=tracker) is not None
+    except Exception as exc:  # noqa: BLE001 — the door says it when the card is started
+        log.info("whether a start would take %s could not be read (%s)", issue, str(exc)[:160])
+        return False
+
+
 async def _open_with_no_job(client, found, issue: str) -> str:
     """What `merge` says of a card whose pull request is open with no job running (#1281), else
     "". A job that cannot be asked about is not said to be over."""
@@ -3034,8 +3048,13 @@ async def _open_with_no_job(client, found, issue: str) -> str:
             return ""
     if not await asyncio.to_thread(job_branch.open_change_of, found, issue):
         return ""
+    if await asyncio.to_thread(_a_start_would_turn_away, found, issue):
+        return (f"#{issue} has no job running, and its pull request is still open but not ready to "
+                f"merge, or what stopped the card still holds: `start` would turn it away as it "
+                f"is. Correct what stopped it, then start the card again.")
     return (f"#{issue} has no job running and its pull request is still open: start the card "
-            f"again (`start`), and that takes the change to its merge.")
+            f"again (`start`). Once the pull request conflicts with nothing and no check of it is "
+            f"failing or running, that takes the change to its merge.")
 
 
 async def _merge(*, project: str, issue: str, by: Actor, comment: str = "",
@@ -7128,9 +7147,8 @@ async def _product_say(*, project: str, message: str = "", by: Actor, thread: st
     the message is enqueued, and its answer lands in the conversation.
 
     ANYONE MAY SPEAK; EVERY WRITE IS GATED WHERE IT HAPPENS. By the action layer's measure the row
-    writes nothing (`needs_admin=False`): whatever a message can lead to is staged for a yes that
-    `may_act` gates, or — the two declared exceptions of `product/intents.py`, a typed breakdown
-    and a typed refine — refused by `may_act` in the engine before anything runs. That list is the
+    writes nothing (`needs_admin=False`): whatever a message can lead to is a tool of the
+    role's session, which asks `may_act` where it writes. That list is the
     deployment's own (`product.admins`), so a sentence reaches nothing the product's admins do not
     allow, whatever credential carried it.
 
@@ -10016,7 +10034,7 @@ def _submission_outcome(record: dict, *, submitting: bool = False) -> Outcome:
     if state == handoff_door.LANDED:
         return done(f"{ref} landed as the import {values['import_id']}.", **values)
     if state == handoff_door.REFUSED:
-        said = f"{ref} was refused: {values['sentence']}"
+        said = f"{ref or 'the handoff'} was refused: {values['sentence']}"
         return refused(INVALID, said, **values) if submitting else done(said, **values)
     return done(f"{ref} is waiting for a person: nothing has landed. Somebody who may import into "
                 f"{record['project']} runs `product_import` with `source` `{ref}`.", **values)
@@ -12094,7 +12112,10 @@ async def _product_file_ticket(*, project: str, title: str, by: Actor, body: str
         proven = {"filing_key": proof} if proof else {}
         result = module.file_ticket(title=name, described=described, reported_by=by.id, **proven)
         if wanted and result.ok and not result.existed:
-            lost.extend(cards.label_card(module._tracker(), result.ref, wanted))
+            # NAMED AS THEY WERE ASKED FOR, which is how a repeat of this key names them
+            asked_as = {label_key(one): one for one in named}
+            lost.extend(asked_as.get(label_key(one), one) for one in
+                        cards.label_card(module._tracker(), result.ref, wanted))
             if lost:
                 result.detail = _with_lost_labels(result.detail, lost)
         return result
@@ -13766,9 +13787,10 @@ async def _poller_hold(*, on: bool, by: Actor, note: object) -> Outcome:
                 else "the poller was already on. Nothing was changed")
         return done(said, changed=result["changed"], was_on=result["was_on"],
                     note=result["note"], intake=intake)
-    got = await floor.gather(want=("jobs", "watches", "breakdowns", "turns"))
+    got = await floor.gather(want=("jobs", "watches", "breakdowns", "turns", "other"))
     jobs, watches = got.jobs, got.watches
-    breaking, answering = got.breakdowns, got.turns
+    breaking, answering, other = got.breakdowns, got.turns, got.other
+    ended = [t for t in other or () if not t.get("safe")]
     running = None if jobs is None else [j for j in jobs if j.get("status") == "running"]
     said = ("the poller is paused — no card in TO-DO will be picked up anywhere"
             if result["changed"] else
@@ -13779,7 +13801,7 @@ async def _poller_hold(*, on: bool, by: Actor, note: object) -> Outcome:
     elif running:
         said += (f". The pause holds new pickups only, and {len(running)} job(s) are still "
                  f"running: wait for them before rolling the deployment")
-    elif breaking or answering or breaking is None or answering is None:
+    elif breaking or answering or ended or None in (breaking, answering, other):
         said += ". No job is running"
     else:
         said += ". Nothing is in flight"
@@ -13811,6 +13833,12 @@ async def _poller_hold(*, on: bool, by: Actor, note: object) -> Outcome:
             said += (" is safe for the message: the turn is run again once on the new worker, at "
                      "the cost of the time already spent, and a second restart under its second "
                      "try ends it with an apology to the person")
+    if other is None:
+        said += (". What else is running could not be read, so this cannot say whether a restart "
+                 "would end it: do not roll the deployment until it can")
+    elif ended:
+        said += (f". {len(ended)} other task(s) are running that a restart ends: "
+                 + ", ".join(f"{t['activity']} ({t['why']})" for t in ended))
     if watches is None:
         said += (". The deploy watches could not be read, so this cannot say whether a merged "
                  "card's deploy is still being watched")
@@ -13818,7 +13846,8 @@ async def _poller_hold(*, on: bool, by: Actor, note: object) -> Outcome:
         said += (f". {len(watches)} deploy(s) of merged cards are being watched — a restart is "
                  f"safe for them: a watch resumes by itself")
     return done(said, changed=result["changed"], was_on=result["was_on"], note=result["note"],
-                in_flight=running, watching=watches, breaking_down=breaking, answering=answering)
+                in_flight=running, watching=watches, breaking_down=breaking, answering=answering,
+                other_work=other)
 
 
 async def _poller_pause(*, by: Actor, note: object = "") -> Outcome:

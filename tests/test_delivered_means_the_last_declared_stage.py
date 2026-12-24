@@ -160,11 +160,7 @@ def _pen(project, tmp_path, monkeypatch):
                                           reason="fine"),
                          corpus=_corpus(), docs_path=str(tmp_path), docs_commit=COMMIT,
                          requirements_dir=REQUIREMENTS_DIR)
-    pen = ProductModule(project, context=ctx, agent=_Harness("{}"))
-    # …but the judge of "did it work?", who reads a complaint that says what is wrong
-    monkeypatch.setattr(pen, "_judge_acceptance",
-                        lambda text, **_k: "did-not-work" if text == STILL_BROKEN else "")
-    return pen
+    return ProductModule(project, context=ctx, agent=_Harness("{}"))
 
 
 def _asked_for(project, tracker, board, tmp_path, monkeypatch, *, where: str = KEY,
@@ -208,7 +204,8 @@ def _announced(project, ref: str) -> str:
     them (`loops.announce`)."""
     loop = open_loop(DELIVERY, f"cartao-{ref}", owner="product", ts="t",
                      context={"issues": ref, "ticket": "1", "title": TITLE})
-    return followup.delivered_text(loop, agent_name=AGENT, language=LANG)
+    return (followup.delivered_text(loop, agent_name=AGENT, language=LANG)
+            + followup.acceptance_question(loop, agent_name=AGENT, language=LANG))
 
 
 # ── 1. the job and the watch, on the real workflows ─────────────────────────────────────────────

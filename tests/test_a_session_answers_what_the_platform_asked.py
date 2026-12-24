@@ -208,3 +208,23 @@ def test_a_card_checked_by_hand_starts_on_the_word_of_who_asked_for_it(session):
     session.wrote("yes, I check it myself")
     _answer(session, question(), "yes", turn="says yes")
     assert not held()
+
+
+def test_an_answer_settles_the_delivery_it_names_whatever_else_they_wrote(session):
+    """They were asked about two deliveries and answered one, naming the other in the same words:
+    the other was closed with the answer, and they were told theirs was not waiting any more."""
+    from beeverforge.memory import store as loop_store
+    from beeverforge.memory.ledger import ACCEPTANCE, fold
+
+    _asked_whether_it_works(session, "1", issues="11")
+    _asked_whether_it_works(session, "2", issues="12")
+    session.wrote("funcionou. o requisito 2 ainda não vi")
+    [first] = [x for x in _open(session, "delivery") if x.about[0] == "1"]
+
+    text, refused, _ = _answer(session, first, "yes")
+
+    assert not refused, text
+    rows = {x.subject: x for x in fold(loop_store.read(session.project.name))
+            if x.kind == ACCEPTANCE}
+    assert (rows["1"].waiting, rows["1"].outcome) == (False, "worked"), text
+    assert rows["2"].waiting, "nobody answered it"

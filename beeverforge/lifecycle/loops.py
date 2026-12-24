@@ -371,8 +371,12 @@ def _news_of_what_is_due(project, delivered: set[str], cards: set[str] | None, n
             text = news.write(project, conversation=where,
                               event_id=events._event_id(events.DELIVERED, project, *loop.key),
                               facts=_facts_of(project, said_of, title=title, language=language))
-            out[loop.key] = text or followup.delivered_text(
-                said_of, agent_name=agent, language=language, corpus=wide, title=title)
+            # THE PLATFORM'S OWN SENTENCE ASKS WHETHER IT WORKS, as the session's does: the line is
+            # recorded as asking it, and a yes to it closes the delivery
+            out[loop.key] = text or (
+                followup.delivered_text(said_of, agent_name=agent, language=language, corpus=wide,
+                                        title=title)
+                + followup.acceptance_question(loop, agent_name=agent, language=language))
         except Exception as exc:  # noqa: BLE001 — this one is told as the platform always told it
             log.warning("BEEVERFORGE_NEWS_UNREAD [%s] what delivery %s means for its person could "
                         "not be gathered (%s)", getattr(project, "name", "?"), loop.subject,
@@ -420,9 +424,8 @@ def _facts_of(project, loop, *, title: str, language) -> object:
         asked=asked, cards=[f"{ref} {events._title_of(project, ref)}".strip() for ref in refs],
         where="; ".join(where) + (f" {documents}" if documents else ""),
         since=f"{datetime.now(UTC):%Y-%m-%d %H:%M} UTC, every card of it is done",
-        needs=("they are to say whether it works, when they have tried it. THE PLATFORM ASKS IT "
-               "under your message, in its own words: do not ask it, and ask nothing else. What "
-               "else is open here you may say; a question of yours is taken out."),
+        needs=("they are to say whether it works, when they have tried it. Ask them that, last, "
+               "and ask nothing else: a bare yes to your message closes this delivery."),
         language=str(language or ""))
 
 

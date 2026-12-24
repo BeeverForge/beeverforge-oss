@@ -35,12 +35,13 @@ import time
 from dataclasses import dataclass
 from datetime import UTC
 
+from temporalio.api.enums.v1 import PendingActivityState
 from temporalio.client import Client, WorkflowExecutionStatus
 
 from beeverforge.contracts.state import JobState
 from beeverforge.floor.ladder import answers_offered, need_kind, waits_on_a_person
 from beeverforge.listeners import ENGINE, ENGINE_UI
-from beeverforge.runtime.temporal import TASK_QUEUE
+from beeverforge.runtime.temporal import TASK_QUEUE, attempts
 from beeverforge.runtime.temporal.deadlines import (
     job_deadline,
     jobs_deadline,
@@ -1587,6 +1588,7 @@ async def list_turns(client: Client) -> list[dict]:
 
 #: How many conversations are described together, and how long all of them may take (`list_turns`).
 _DESCRIBED_TOGETHER = 32
+PENDING_ACTIVITY_STATE_SCHEDULED = PendingActivityState.PENDING_ACTIVITY_STATE_SCHEDULED
 _TURNS_SECONDS = 20.0
 
 
@@ -1610,6 +1612,61 @@ async def _answering(client: Client, ids: list[str]) -> list[dict]:
         return None
 
     rows = [r for r in await asyncio.gather(*(one(i) for i in ids)) if r]
+    return sorted(rows, key=lambda r: r["since"] or "")
+
+
+#: Listed by their own reads, so not said again as other work
+_SAID_ELSEWHERE = frozenset({"JobWorkflow", "DeployWatchWorkflow", "ProductBreakdownWorkflow"})
+
+
+async def list_other_work(client: Client) -> list[dict]:
+    """Every other activity a worker is running now (#1297), the longest-running first: the tech
+    lead's turns, the periodic rounds, document ingestion, card comments, previews, box proofs.
+    Each with `workflow_id`, `activity`, `since` (ISO), `attempt`, whether a restart is `safe`
+    for it, and `why` not or how.
+
+    ASKED OF EVERY RUNNING WORKFLOW, not of a list of kinds: a kind added later is in it. The
+    engine says of each pending activity whether a worker has it and how many tries it is given,
+    so what a restart does is read from the attempt that is running (`attempts`).
+
+    Bounded as `list_turns` is, and RAISES as it does: unread is never "nothing"."""
+    if left := unreachable_for():
+        raise _still_silent("the other work", left)
+    flows = await _within("the running workflows", _running_elsewhere(client))
+    try:
+        return await asyncio.wait_for(_working(client, flows), _TURNS_SECONDS)
+    except TimeoutError:
+        raise EngineUnreachable(
+            f"the {len(flows)} running workflows were not all described within "
+            f"{_TURNS_SECONDS:.0f}s, so this cannot say what else is running") from None
+
+
+async def _running_elsewhere(client: Client) -> list[str]:
+    return [wf.id async for wf in client.list_workflows('ExecutionStatus = "Running"')
+            if wf.workflow_type not in _SAID_ELSEWHERE]
+
+
+async def _working(client: Client, ids: list[str]) -> list[dict]:
+    gate = asyncio.Semaphore(_DESCRIBED_TOGETHER)
+
+    async def one(wf_id: str) -> list[dict]:
+        async with gate:
+            described = await client.get_workflow_handle(wf_id).describe()
+        found = []
+        for pending in described.raw_description.pending_activities:
+            name = pending.activity_type.name
+            # SCHEDULED AND NOT STARTED is waiting in the queue: no worker holds it
+            if name == _A_TURN or pending.state == PENDING_ACTIVITY_STATE_SCHEDULED:
+                continue
+            attempt = int(pending.attempt or 1)
+            safe, why = attempts.after_a_restart(name, attempt, int(pending.maximum_attempts))
+            since = (pending.last_started_time.ToDatetime(tzinfo=UTC).isoformat()
+                     if pending.last_started_time.seconds else None)
+            found.append({"workflow_id": wf_id, "activity": name, "attempt": attempt,
+                          "since": since, "safe": safe, "why": why})
+        return found
+
+    rows = [row for found in await asyncio.gather(*(one(i) for i in ids)) for row in found]
     return sorted(rows, key=lambda r: r["since"] or "")
 
 

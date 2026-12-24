@@ -7,7 +7,11 @@ import threading
 
 import pytest
 
+from tests import the_git_bed
 from tests.panel_reads_bed import PROJECT, Bed, publish
+from tests.the_git_bed import a_repository_with_files
+
+git_bed = the_git_bed.git_bed
 
 #: What each read asks of the forge when nothing has changed since the last one. One `ls-remote`
 #: per repository it stands on, and for the board what a hosted board cannot say without being read.
@@ -24,10 +28,10 @@ AGAIN = {
 
 
 @pytest.fixture
-def bed(tmp_path, monkeypatch):
+def bed(tmp_path, monkeypatch, git_bed):
     from beeverforge.product.board import forget_board
 
-    yield Bed(tmp_path / "bed", monkeypatch, cards=95)
+    yield Bed(tmp_path / "bed", monkeypatch, git_bed, cards=95)
     forget_board()
 
 
@@ -47,13 +51,13 @@ def test_what_was_merged_since_the_last_read_is_in_the_next_one(bed):
     before = bed.read(client, "product_status")["data"]["requirements"]
     assert bed.read(client, "factory")["review_mode"] == "advisory"
 
-    requirements = bed.trees / "context" / "requirements"
+    requirements = bed.tree("context") / "requirements"
     first = sorted(requirements.glob("0*.md"))[0].read_text()
     (requirements / "0009-a-new-promise.md").write_text(first.replace("# ", "# New: ", 1))
-    publish(bed.origins, "context", bed.trees / "context")
-    manifest = bed.trees / PROJECT / ".beeverforge" / "project.yaml"
+    publish(bed.origins, "context")
+    manifest = bed.tree(PROJECT) / ".beeverforge" / "project.yaml"
     manifest.write_text(manifest.read_text() + "review_mode: blocking\n")
-    publish(bed.origins, PROJECT, bed.trees / PROJECT)
+    publish(bed.origins, PROJECT)
 
     assert bed.read(client, "product_status")["data"]["requirements"] == before + 1
     assert bed.read(client, "factory")["review_mode"] == "blocking"
@@ -92,3 +96,46 @@ def test_the_open_card_is_read_beside_the_lists(bed, monkeypatch):
     card = bed.read(client, "board and card")["card"]
 
     assert seen and all(seen) and card["readable"]
+
+
+def test_the_requirements_list_reads_the_board_while_the_documents_come(bed, monkeypatch):
+    """Each waits for the other to have started, so reading them one after the other leaves the
+    first of them waiting for nothing."""
+    from beeverforge.actions import catalog
+    from beeverforge.product.module import ProductModule
+
+    documents, board, met = threading.Event(), threading.Event(), {}
+    context, read = ProductModule.context, catalog._read_for_the_list
+
+    def waiting(name, mine, other, real):
+        def call(module):
+            mine.set()
+            met.setdefault(name, other.wait(5))
+            return real(module)
+
+        return call
+
+    client = bed.client()
+    monkeypatch.setattr(ProductModule, "context", waiting("documents", documents, board, context))
+    monkeypatch.setattr(catalog, "_read_for_the_list", waiting("board", board, documents, read))
+
+    bed.read(client, "product_requirements")
+
+    assert met == {"documents": True, "board": True}
+
+
+def test_an_unmoved_checkout_holding_a_file_git_ignores_is_cleaned(tmp_path, git_bed):
+    """A checkout served from the cache is what its branch holds, and a file git ignores is not."""
+    from beeverforge.runtime.repo_cache import RepoCache
+
+    url = a_repository_with_files(git_bed, tmp_path / "repo", {"a.txt": "a"}).as_uri()
+    cache = RepoCache(root=tmp_path / "cache")
+    assert cache.sync("p", url, "main") is not None
+    master = tmp_path / "cache" / ".masters" / "p"
+    (master / ".git" / "info").mkdir(exist_ok=True)
+    (master / ".git" / "info" / "exclude").write_text("left.log\n")
+    (master / "left.log").write_text("left behind")
+
+    assert cache.sync("p", url, "main") is not None
+
+    assert not (master / "left.log").exists()

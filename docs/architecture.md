@@ -61,8 +61,8 @@ and otherwise nothing is handed. The measurement behind that decision is not pub
 **The Work Definition Layer** is the product role ([ADR-0019](adr/0019-product-role-and-requirements-repo.md),
 `beeverforge/product/`, [`reference/product-role.md`](reference/product-role.md)), opt-in per
 project. One agent acts as product owner and business analyst: requirements are reviewed documents
-in a context repository, a requirement is broken down into cards, each card is drafted, checked
-and judged before a person confirms it, and production sits behind a human release gate. There is
+in a context repository, a requirement is broken down into cards, each card is written
+and checked before it is filed, and production sits behind a human release gate. There is
 no separate architect role, and ordering across repositories is designed, not built
 ([ADR-0036](adr/0036-cross-repo-ordering.md)).
 

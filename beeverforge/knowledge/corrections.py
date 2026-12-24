@@ -203,8 +203,12 @@ def standing(project, source: Path, *, at: str,
 
 def targets(row: dict, concept: Concept) -> bool:
     """Whether `concept` is what `row` is about: the concept it names, and no other text of the same
-    module. When a pass gives that one a new title, the new text needs no search: it is written told
+    module. A file is used again (`okf.write_okf`): a concept of another module in it is another
+    text. When a pass gives that one a new title, the new text needs no search: it is written told
     of the record and carries its id (`stamp`). A confirmation is of one text, as it was written."""
+    ours, theirs = row.get("module"), concept.module
+    if ours and theirs and ours != theirs:
+        return False
     return concept._file == row.get("concept") and (
         bool(row.get("statement")) or concept.generated_at == row.get("generated_at", ""))
 
@@ -330,10 +334,9 @@ def apply(project, bundle_dir: Path, source: Path, concepts: Sequence[Concept],
             changed += 1
     # A TEXT CORRECTED AND GONE, with no other that carries the record (a newer one of the module
     # took its place, written by a pass that was not told): the module is described again, told
-    there = {c._file for c in concepts}
     carried = {i for c in concepts for i in c.corrections}
     owed += [r["module"] for r in by_id.values() if r.get("corrected")
-             and r.get("concept") not in there and r["id"] not in carried
+             and r["id"] not in carried and not any(targets(r, c) for c in concepts)
              and r.get("module") in modules]
     gaps = tuple(
         Gap(kind=LOOK_AGAIN, path=r.get("concept", ""),

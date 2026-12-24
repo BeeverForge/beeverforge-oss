@@ -42,11 +42,14 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
+    from beeverforge.runtime.temporal.attempts import once
     from beeverforge.runtime.temporal.io import CardComment, CardCommentMerge, CardCommentReply
     from beeverforge.techlead import comments
     from beeverforge.util.bounded import BoundedDict
 
-_ONCE = RetryPolicy(maximum_attempts=1)
+#: The answer is paid for and written down: posting it is tried for long.
+_REPLY = RetryPolicy(maximum_attempts=20, initial_interval=timedelta(seconds=5),
+                     maximum_interval=timedelta(minutes=5))
 #: A read or a write of the tracker that blinked is asked again within these.
 _TRACKER = RetryPolicy(maximum_attempts=6, initial_interval=timedelta(seconds=5))
 #: How long one answer may take, and how soon a worker that died during it is noticed.
@@ -344,7 +347,8 @@ class CardCommentsWorkflow:
     @workflow.run
     async def run(self) -> list[str]:
         return await workflow.execute_activity(
-            read_card_comments, start_to_close_timeout=timedelta(minutes=3), retry_policy=_ONCE)
+            read_card_comments, start_to_close_timeout=timedelta(minutes=3),
+            retry_policy=once(read_card_comments))
 
 
 @workflow.defn
@@ -382,8 +386,7 @@ class CardCommentWorkflow:
             start_to_close_timeout=timedelta(minutes=2),
             # THE WORDS ARE WORKED OUT AND PAID FOR: posting them is tried for as long as a
             # tracker's outage lasts (about an hour), never given up in a minute
-            retry_policy=RetryPolicy(maximum_attempts=20, initial_interval=timedelta(seconds=5),
-                                     maximum_interval=timedelta(minutes=5)))
+            retry_policy=_REPLY)
         if worked["merge_at"] >= 0:
             await self._merged_if_met(CardCommentMerge(
                 project=inp.project, card=inp.card, comment=inp.comment, left=worked["merge_at"]))
@@ -399,7 +402,7 @@ class CardCommentWorkflow:
             try:
                 came = await workflow.execute_activity(
                     look_at_authorised_merge, inp, start_to_close_timeout=timedelta(minutes=3),
-                    retry_policy=_TRACKER if inp.last else _ONCE)
+                    retry_policy=_TRACKER if inp.last else once(look_at_authorised_merge))
             except ActivityError:
                 continue        # a look that failed is looked again
             if came == comments.OVER:
@@ -420,7 +423,7 @@ class CardCommentWorkflow:
             try:
                 got = await workflow.execute_activity(
                     work_out_card_comment, inp, start_to_close_timeout=ANSWER_LIMIT,
-                    heartbeat_timeout=ANSWER_HEARTBEAT, retry_policy=_ONCE)
+                    heartbeat_timeout=ANSWER_HEARTBEAT, retry_policy=once(work_out_card_comment))
             except ActivityError:
                 got = {"state": comments.AGAIN}
             if got["state"] in (comments.DONE, comments.NOTHING):
@@ -457,7 +460,7 @@ class CardCommentWorkflow:
             try:
                 got = await workflow.execute_activity(
                     work_out_card_comment, inp, start_to_close_timeout=ANSWER_LIMIT,
-                    heartbeat_timeout=ANSWER_HEARTBEAT, retry_policy=_ONCE)
+                    heartbeat_timeout=ANSWER_HEARTBEAT, retry_policy=once(work_out_card_comment))
             except ActivityError:
                 got = {"state": comments.AGAIN}
             if got["state"] in (comments.DONE, comments.NOTHING):

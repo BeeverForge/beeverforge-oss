@@ -23,6 +23,7 @@ with workflow.unsafe.imports_passed_through():
         techlead_session_turn,
         wake_tech_lead,
     )
+    from beeverforge.runtime.temporal.attempts import AGAIN, once
     from beeverforge.runtime.temporal.io import TechLeadStopInput
 
 #: The turn's ceiling, past the wall its own harness runs under (`roles/techlead_session.SECONDS`)
@@ -43,9 +44,6 @@ LOOK_LIMIT = timedelta(minutes=2)
 
 #: How many projects are looked at at once.
 LOOKS_AT_ONCE = 4
-
-_ONCE = RetryPolicy(maximum_attempts=1)
-
 
 def workflow_id(project: str) -> str:
     """One per project: its tech lead is told of one stop at a time."""
@@ -75,7 +73,7 @@ class TechLeadWakeWorkflow:
     @workflow.run
     async def run(self) -> list[str]:
         names = await workflow.execute_activity(
-            tech_lead_projects, start_to_close_timeout=timedelta(minutes=1), retry_policy=_ONCE)
+            tech_lead_projects, start_to_close_timeout=timedelta(minutes=1), retry_policy=AGAIN)
         gate = asyncio.Semaphore(LOOKS_AT_ONCE)
 
         async def _one(name: str) -> str:
@@ -83,7 +81,7 @@ class TechLeadWakeWorkflow:
                 try:
                     return await workflow.execute_activity(
                         wake_tech_lead, name, start_to_close_timeout=LOOK_LIMIT,
-                        retry_policy=_ONCE)
+                        retry_policy=once(wake_tech_lead))
                 except ActivityError as exc:
                     workflow.logger.warning("the tech lead of %s was not looked at (%s)", name,
                                             getattr(exc, "cause", None) or exc)

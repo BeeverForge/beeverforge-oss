@@ -276,8 +276,9 @@ def _is_object_name(text: str) -> bool:
     return len(text) in (40, 64) and all(c in "0123456789abcdef" for c in text)
 
 
-def _worktree_dirty(path: Path) -> bool:
-    """Whether anything in `path` differs from its commit.
+def _worktree_dirty(path: Path, *, ignored: bool = False) -> bool:
+    """Whether anything in `path` differs from its commit. `ignored` counts a file git ignores
+    too, which only a `clean -fdx` removes.
 
     IN THE ENVIRONMENT A JOB HAS, NOT THE WORKER'S (#400). On the worktree box the jobs of a project
     write in the served tree's git directory, and `status` runs the filters its configuration
@@ -285,8 +286,8 @@ def _worktree_dirty(path: Path) -> bool:
     the program named there also answers what changed."""
     from beeverforge.adapters.sandbox.worktree import _scrubbed_env
 
-    rc, out = _git(["-c", "core.fsmonitor=", "status", "--porcelain"], cwd=path,
-                   base=_scrubbed_env())
+    rc, out = _git(["-c", "core.fsmonitor=", "status", "--porcelain",
+                    *(["--ignored"] if ignored else [])], cwd=path, base=_scrubbed_env())
     return rc != 0 or bool(out.strip())
 
 
@@ -577,7 +578,8 @@ class RepoCache:
         # (#369): the panel's reads bring the same checkouts up on every page, and each of them
         # fetched a commit the master already stood on. A torn or written-into master is reset.
         unmoved = bool(usable and tip and current_branch(master) == wanted
-                       and _head(master) == tip and not _worktree_dirty(master))
+                       and _head(master) == tip
+                       and not _worktree_dirty(master, ignored=True))
         if unmoved:
             _scrub_remote(master, clone_url)    # as `_reset` does on every sync
         if not (unmoved or (usable and self._reset(master, wanted, clone_url))):

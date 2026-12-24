@@ -475,15 +475,9 @@ def files_its_fault(desk, entry) -> bool:
 
 def _do_acceptance(project, entry, *, module, user, lang) -> tuple[str, list[dict]]:
     """A delivery closed with what the person said of it, and a "no" filed as the fault it reports
-    in the same act (`engine._a_defect_for_what_did_not_work`)."""
-    from beeverforge.product import last_asked
-
+    in the same act (`_its_fault`)."""
     loop, on, worked = the_loop(project, entry), str(entry["on"]), bool(entry["worked"])
-    settled = None if loop is None else module.settle_acceptance(
-        str(entry["text"]), conversation=str(entry["asked_in"]),
-        read="worked" if worked else "did-not-work",
-        asked=last_asked.Asked(kind=last_asked.ACCEPTANCE, ref=str(loop.subject)))
-    if settled is None or str(settled[1].subject) != str(loop.subject):
+    if loop is None or not module.settle_acceptance(loop, "worked" if worked else "did-not-work"):
         gone = say("gone", lang)
         return gone, [_row("acceptance", on, gone, written=False)]
     said = say("works" if worked else "does_not_work", lang, on=on)
@@ -587,7 +581,7 @@ def _do_release(project, entry, *, module, user, lang) -> tuple[str, list[dict]]
         return gone, [_row(act, on, gone, written=False)]
     said = str(engine._maybe_release(
         project, module, loop, "worked" if act == "release" else "did-not-work", user, "", lang,
-        ambiguous=False, via=getattr(module, "_via", "api"), said=str(entry["text"])) or "")
+        via=getattr(module, "_via", "api"), said=str(entry["text"])) or "")
     try:
         closed = the_loop(project, entry) is None
     except Exception as exc:  # noqa: BLE001 — it was answered: raised, they read "try again"

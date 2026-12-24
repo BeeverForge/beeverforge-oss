@@ -97,6 +97,7 @@ import tarfile
 import tempfile
 import zipfile
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 from beeverforge import gitpin, namespace
@@ -1579,7 +1580,6 @@ def land_import(*, docs_repo: str, clone_url: str, brought: Brought, forge,
     `agreed.floor` is the lowest number it may mint (`first_number`): what the product retired,
     which a fresh clone of the base alone cannot see (#490)."""
     import shutil
-    from datetime import UTC, datetime
 
     from beeverforge.policy.context_writes import import_record
     from beeverforge.product.authoring import (

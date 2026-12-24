@@ -155,15 +155,6 @@ class _Module:
     def asked(self, verb: str) -> list[dict]:
         return [kw for v, kw in self.calls if v == verb]
 
-    # ── the ledger: ProductModule's own verbs, recorded on the way in ───────────────────────────
-    def settle_acceptance(self, text):
-        self._record("settle_acceptance", text=text)
-        return ProductModule.settle_acceptance(self, text)
-
-    def _judge_acceptance(self, text, **of):
-        # the module's own: it reads the ledger FIRST and asks the model only with a delivery open
-        return ProductModule._judge_acceptance(self, text, **of)
-
     # the conversation and the person a decision is scoped to (#266 slice 4) pass straight through
     def record_decisions(self, labels, *, channel="", **scope):
         self._record("record_decisions", labels=list(labels), channel=channel)
@@ -179,13 +170,6 @@ class _Module:
 
     def _workspace(self):
         return None, None
-
-    def _role(self):
-        return SimpleNamespace(judge_acceptance=self._judged)
-
-    def _judged(self, *, sandbox, workspace, reply, delivered):
-        self._record("judge_acceptance", reply=reply, delivered=delivered)
-        return self.acceptance
 
     def confirmed(self, reply, *, proposal):
         self._record("confirmed", reply=reply, proposal=proposal)

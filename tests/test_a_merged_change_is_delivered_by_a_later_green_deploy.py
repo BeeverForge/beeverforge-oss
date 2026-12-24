@@ -62,7 +62,8 @@ def _delivery(ref: str) -> str:
     """The delivery's own sentence, as it is announced when the role could not write it."""
     loop = open_loop(DELIVERY, f"cartao-{ref}", owner="product", ts="t",
                      context={"issues": ref, "ticket": "1", "title": TITLE})
-    return followup.delivered_text(loop, agent_name=AGENT, language=LANG)
+    return (followup.delivered_text(loop, agent_name=AGENT, language=LANG)
+            + followup.acceptance_question(loop, agent_name=AGENT, language=LANG))
 
 
 class _Forge:
@@ -244,6 +245,24 @@ def test_the_round_delivers_a_held_card_a_later_green_run_contains(held):
     again = _act("recheck_held")
     assert again.ok and again.data["delivered"] == [], "a delivered card is held no more"
     assert held.told[len(told_before):] == [(KEY, _delivery(held.ref))], "told again"
+
+
+def test_the_session_that_tells_a_delivery_is_told_to_ask_whether_it_works(held, monkeypatch):
+    from beeverforge.roles import news
+
+    asked = []
+
+    def write(_project, *, facts, **_kw):
+        asked.append(facts.needs)
+        return ""
+
+    monkeypatch.setattr(news, "write", write)
+    held.state.forge = _Forge([_run(4, "c4", "success")], contains={(MERGE, "c4"): True})
+
+    _act("recheck_held")
+
+    assert len(asked) == 1, asked
+    assert "Ask them that" in asked[0] and "do not ask" not in asked[0]
 
 
 def test_a_held_card_no_green_run_contains_stays_and_says_why(held):

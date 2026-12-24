@@ -339,6 +339,25 @@ def _policy_subject(by: Actor):
                    roles=roles)
 
 
+def _a_project_that_grants(by: Actor, subject, role: str):
+    """A project whose own `roles:` give `subject` this role, for a row that names no project and
+    answers about none (#263): the grant is theirs on that project, and the row has nothing of any
+    project to keep from them. None when there is none, or the registry cannot be read."""
+    from beeverforge.policy import authz
+    from beeverforge.registry import ProjectRegistry
+
+    try:
+        return next((one for one in ProjectRegistry().list()
+                     if (by.projects is None or by.may_touch(one.name))
+                     and not authz._product_off(one)
+                     and any(authz.satisfies(held, role)
+                             for held in authz.roles_of(subject, one))), None)
+    except Exception as exc:  # noqa: BLE001 — a grant that cannot be read grants nothing
+        log.warning("the projects' roles could not be read for a row that names none (%s)",
+                    type(exc).__name__)
+        return None
+
+
 def _policy_project(name: object):
     key = str(name or "").strip()
     if not key:
@@ -452,6 +471,8 @@ def admit(found: ActionSpec, *, by: Actor, project: str = "", project_grants=Non
     subject = _policy_subject(by)
     if project_grants is None and project:
         project_grants = _policy_project(project)
+    elif project_grants is None and found.no_project_data:
+        project_grants = _a_project_that_grants(by, subject, found.role)
     decision = authz.may(subject, action=found, project=project_grants, on=on,
                          env=os.environ)
     if decision.unavailable:
