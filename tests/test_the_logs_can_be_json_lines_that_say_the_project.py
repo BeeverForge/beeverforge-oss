@@ -2489,8 +2489,11 @@ async def test_a_connect_refused_once_the_socket_took_it_keeps_no_runtime_alive(
     after twelve; on 8 CPUs ten refused connects left 91 threads, and one `gc.collect()` brought
     them back to 10). A port nobody listens on builds no runtime now, so the attempts here are
     the library's own, refused after the socket took them, each once its target's rest has ended:
-    however many fail, at most the last one's runtime is alive, and the process's threads stay
-    within one runtime of what they were after the first."""
+    however many fail, only the last one's runtime is alive, or the last two's where the last
+    collection found another thread's running: `gc.collect()` then answers 0 and frees nothing,
+    and the next one frees both (measured on 3.12 and 3.13; main failed on it five times on
+    2026-12-24). An older one alive is the leak. The process's threads stay within a runtime of
+    what they were after the first."""
     from beeverforge.runtime.temporal import connection
 
     monkeypatch.setenv(logs.FORMAT_VARIABLE, "json")
@@ -2509,11 +2512,12 @@ async def test_a_connect_refused_once_the_socket_took_it_keeps_no_runtime_alive(
     after_one = _threads_of_this_process()
     for _ in range(REFUSED_CONNECTS):
         await _refused()
-    alive = sum(ref() is not None for ref in costs.built)
+    alive = [n for n, ref in enumerate(costs.built) if ref() is not None]
     after_all = _threads_of_this_process()
 
     assert len(costs.built) == REFUSED_CONNECTS + 1, "every attempt is made on a runtime of its own"
-    assert alive <= 1, f"{alive} of {len(costs.built)} refused connects still hold their runtime"
+    assert set(alive) <= {REFUSED_CONNECTS - 1, REFUSED_CONNECTS}, (
+        f"attempts {alive} of {len(costs.built)} still hold their runtime")
     if after_one is not None and after_all is not None:
         assert after_all <= after_one + (os.cpu_count() or 1) + 2, (after_one, after_all)
 
