@@ -1186,6 +1186,14 @@ def file_cards(project, module, drafts: list, requirement, *, by: str, requester
             else:
                 made = _file_plain(module, tracker, draft, base, requirement.number, fault, by,
                                    conversation=conversation, unsaid=unsaid, linked=linked)
+                if requester != by and made.ok and not made.existed:
+                    # written by the Tech Lead for a person: the record names who asked, never
+                    # who wrote it, or the person could approve their own release
+                    from beeverforge import requester_record
+
+                    requester_record.record_opened(module.project, made.ref, requester=requester,
+                                                   conversation=conversation,
+                                                   via=getattr(module, "_via", ""))
         except Exception as exc:  # noqa: BLE001 — what was filed stays, and it is said which
             log.warning("BEEVERFORGE_ROLE_CARD_NOT_FILED project=%s card=%s: %s: %s",
                         getattr(project, "name", "?"), draft.title[:60],

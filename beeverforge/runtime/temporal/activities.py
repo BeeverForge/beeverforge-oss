@@ -3718,6 +3718,22 @@ def _unmarked(line: str) -> str:
     return text.strip("_*").strip()
 
 
+def _keep_the_requester(project, parent_ref: str, child_ref: str) -> None:
+    """A split's child is opened for whoever asked for its parent: the parent's requester record
+    is its own too. A parent with none leaves the child with none."""
+    from beeverforge import requester_record
+
+    try:
+        asked = requester_record.read(project, parent_ref)
+    except requester_record.Unreadable as exc:
+        activity.logger.error("BEEVERFORGE_REQUESTER_RECORD_UNREADABLE %s — %s is left with no "
+                              "recorded requester: %s", parent_ref, child_ref, str(exc)[:160])
+        return
+    if asked is not None:
+        requester_record.record_opened(project, child_ref, requester=asked.requester,
+                                       conversation=asked.conversation, via=asked.via)
+
+
 def _split_generation(title: str, raw: str) -> int:
     """How many splits deep a card is: 0 for a card nobody split, 1 for a child of this release,
     2 for a grandchild — and 2 (spent) for a child born BEFORE generations were written, which is
@@ -4223,6 +4239,7 @@ def _do_split(inp: SplitInput) -> str:
                                               limit=limit, parent_url=parent_url, title=title,
                                               generation=generation,
                                               front=front, after=list(refs)))
+            _keep_the_requester(project, parent_ref, ref)
             # A WRITE OF THE RUNNING TURN'S, when the door before the lane splits the card inside
             # one (#1016): a card created. One found by its title was written by an earlier pass
             from beeverforge.product import stop
