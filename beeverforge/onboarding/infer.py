@@ -95,6 +95,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -341,7 +342,8 @@ _SEPARATORS = re.compile(r"\s*(?:&&|\|\||;)\s*")
 
 #: noise that hides the real head of a command: make's silent/ignore prefixes, `sudo`, and
 #: leading `VAR=value` assignments.
-_PREFIX = re.compile(r"^(?:[-@+]\s*|sudo\s+|[A-Za-z_][A-Za-z0-9_]*=\S*\s+)+")
+_PREFIX = re.compile(
+    r"""^(?:[-@+]\s*|sudo\s+|[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"(?:\\.|[^"\\])*"|[^\s'"])*\s+)+""")
 
 # Ordered. FIRST MATCH WINS, and every pattern is anchored at the head of the command — that
 # anchoring is what stops `python -m pip install --quiet pytest` from being read as a test run,
@@ -550,6 +552,9 @@ class _Cmd(BaseModel):
     #: happened to type first: a `package.json` listing `test:watch` above `test` proposed
     #: `npm run test:watch`. The script whose NAME is the role gets 0; a variant we chose gets 1.
     precedence: int = 0
+    #: The literal `env:` of the step that holds it, and the names of it that are not carried.
+    env: dict[str, str] = Field(default_factory=dict)
+    env_left: list[str] = Field(default_factory=list)
     #: What its script's own lines put into it, or the question for one they cannot be followed to.
     said: str = ""
     blocked: str = ""
@@ -571,7 +576,7 @@ class _Cmd(BaseModel):
 
 def _cmds_from_script(
     script: Any, *, path: str, job: str, rank: int, source: str, lines: list[str],
-    named: str = "",
+    named: str = "", env: Any = None,
 ) -> list[_Cmd]:
     """Turn one `run:`/`script:` scalar (possibly a multi-line block) into classified commands.
 
@@ -582,6 +587,7 @@ def _cmds_from_script(
     out: list[_Cmd] = []
     if not isinstance(script, str):
         return out
+    literal, left = _step_env(env)
     written = script.splitlines() or [script]
     joined = script_lines.logical_lines(written)
     for offset, raw in enumerate(written):
@@ -636,11 +642,66 @@ def _cmds_from_script(
                     job=job,
                     rank=rank,
                     source=source,
+                    env=literal,
+                    env_left=left,
                     said=said,
                     blocked=blocked,
                 )
             )
     return out
+
+
+def _step_env(declared: Any) -> tuple[dict[str, str], list[str]]:
+    """`(what of a step's `env:` can be written down, the names that cannot)`: a value the forge
+    fills in at run time, and one that looks like a secret, stay where they are."""
+    literal: dict[str, str] = {}
+    left: list[str] = []
+    for name, value in (declared.items() if isinstance(declared, dict) else ()):
+        text = "" if value is None else str(value)
+        text = text.lower() if isinstance(value, bool) else text
+        if (re.fullmatch(r"[A-Za-z_]\w*", str(name)) and isinstance(value, str | int | float | None)
+                and not script_lines.SECRET_NAME.search(str(name))
+                and not re.search(r"\$\(|\$\{\{|\$\[|\n", text)):
+            literal[str(name)] = text
+        else:
+            left.append(str(name))
+    return literal, left
+
+
+def _in_env(command: str, env: dict[str, str]) -> str:
+    """`command` with `env` set for all of it."""
+    if not env:
+        return command
+    pairs = " ".join(f"{name}={shlex.quote(value)}" for name, value in env.items())
+    several = re.search(r"\n|&&|\|\||;|\|", command)
+    return f"export {pairs}\n{command}" if several else f"{pairs} {command}"
+
+
+def _carry_env(fields: dict[str, Proposal], commands: list[_Cmd]) -> None:
+    """Write each proposed command with the `env:` of the step it was read from: the box runs the
+    command alone, without the step. Last, so every reading before it sees the command itself."""
+    steps = {(c.evidence.path, c.evidence.line): c for c in commands if c.env or c.env_left}
+    for name, field in fields.items():
+        if not (name == "setup" or name.startswith("validate.")) or not field.value:
+            continue
+        values = field.value if isinstance(field.value, list) else [field.value]
+        written, carried, left = [], {}, {}
+        for value, evidence in zip(values, field.evidence, strict=False):
+            step = steps.get((evidence.path, evidence.line))
+            written.append(_in_env(value, step.env) if step else value)
+            if step:
+                carried.update(dict.fromkeys(step.env))
+                left.update(dict.fromkeys(step.env_left))
+        field.value = written if isinstance(field.value, list) else written[0]
+        for candidate in field.candidates:
+            evidence = candidate.evidence[0]
+            if step := steps.get((evidence.path, evidence.line)):
+                candidate.value = _in_env(candidate.value, step.env)
+        for names, said in ((carried, "the step's `env:` is written with the command: "),
+                            (left, "the step's `env:` also sets what is not written here, and the "
+                                   "box will not have: ")):
+            if names:
+                field.note = f"{field.note} {said}{', '.join(f'`{n}`' for n in names)}".strip()
 
 
 def _github_rank(doc: dict) -> int:
@@ -688,6 +749,7 @@ def _read_github(path: Path, rel: str) -> list[_Cmd]:
                     source="github_actions",
                     lines=lines,
                     named=str(step.get("name") or ""),
+                    env=step.get("env"),
                 )
     return out
 
@@ -697,8 +759,9 @@ def _read_github(path: Path, rel: str) -> list[_Cmd]:
 _ADO_SCRIPT_KEYS = ("script", "bash", "pwsh", "powershell")
 
 
-def _ado_steps(node: Any) -> list[tuple[str, Any, str]]:
-    """(job name, script scalar, step name) for every step reachable from an Azure pipeline doc.
+def _ado_steps(node: Any) -> list[tuple[str, Any, str, Any]]:
+    """(job name, script scalar, step name, the step's `env:`) for every step reachable from an
+    Azure pipeline doc.
 
     THE STEP NAME IS ADO'S `displayName` (#175) — the same fact GitHub spells `name:`. Threading
     it for one vendor and not the other would be this platform's signature defect committed one
@@ -710,7 +773,7 @@ def _ado_steps(node: Any) -> list[tuple[str, Any, str]]:
     is a reader that reports "no test command" on the pipelines that use the fourth. Every fixture
     in this platform's own toy-project set uses the deepest of the four for its deploy stage.
     """
-    found: list[tuple[str, Any, str]] = []
+    found: list[tuple[str, Any, str, Any]] = []
 
     def walk(obj: Any, job: str) -> None:
         if isinstance(obj, list):
@@ -732,7 +795,7 @@ def _ado_steps(node: Any) -> list[tuple[str, Any, str]]:
                         walk(hook, name)
         for key in _ADO_SCRIPT_KEYS:
             if key in obj:
-                found.append((name, obj[key], str(obj.get("displayName") or "")))
+                found.append((name, obj[key], str(obj.get("displayName") or ""), obj.get("env")))
 
     walk(node, "")
     return found
@@ -746,11 +809,12 @@ _DOTNET_TASK = re.compile(r"^DotNetCoreCLI@\d+$", re.IGNORECASE)
 _DOTNET_VERBS = frozenset({"restore", "build", "test"})
 
 
-def _dotnet_tasks(node: Any, target: str) -> list[tuple[str, str, Any]]:
-    """`(job, command, the task's own scalar)` for each `DotNetCoreCLI` step that restores, builds
-    or tests: the command its fields say. Where they name the projects by a pattern, which the
-    task expands and `dotnet` does not, the command takes `target`, the repository's solution."""
-    found: list[tuple[str, str, Any]] = []
+def _dotnet_tasks(node: Any, target: str) -> list[tuple[str, str, Any, Any]]:
+    """`(job, command, the task's own scalar, the step's `env:`)` for each `DotNetCoreCLI` step
+    that restores, builds or tests: the command its fields say. Where they name the projects by a
+    pattern, which the task expands and `dotnet` does not, the command takes `target`, the
+    repository's solution."""
+    found: list[tuple[str, str, Any, Any]] = []
 
     def walk(obj: Any, job: str) -> None:
         if isinstance(obj, list):
@@ -768,7 +832,8 @@ def _dotnet_tasks(node: Any, target: str) -> list[tuple[str, str, Any]]:
             if verb in _DOTNET_VERBS:
                 at = target if not named or re.search(r"[*?\s]", named) else named
                 extra = " ".join(str(fields.get("arguments") or "").split())
-                found.append((name, " ".join(w for w in ("dotnet", verb, at, extra) if w), task))
+                command = " ".join(w for w in ("dotnet", verb, at, extra) if w)
+                found.append((name, command, task, obj.get("env")))
             return
         for value in obj.values():
             walk(value, name)
@@ -790,14 +855,16 @@ def _azure_file(opened: pipeline_templates.Opened, rank: int, target: str,
     that named it, which is where a step with no job of its own runs."""
     lines = (_read(opened.root / opened.rel) or "").splitlines()
     out: list[_Cmd] = []
-    for job, script, step_name in _ado_steps(opened.doc):
+    for job, script, step_name, env in _ado_steps(opened.doc):
         out += _cmds_from_script(
             script, path=opened.said, job=job, rank=rank, source="azure_pipelines", lines=lines,
-            named=step_name)
-    for job, command, at in _dotnet_tasks(opened.doc, target):
+            named=step_name, env=env)
+    for job, command, at, env in _dotnet_tasks(opened.doc, target):
         line = _line_of(at)
         excerpt = lines[line - 1].strip() if line and line <= len(lines) else str(at)
+        literal, left = _step_env(env)
         out.append(_Cmd(
+            env=literal, env_left=left,
             command=command, role=classify(command), job=job, rank=rank, source=_A_TASK,
             evidence=Evidence(path=opened.said, line=line, excerpt=excerpt)))
     for cmd in out:
@@ -2753,6 +2820,7 @@ def infer(repo: str | Path, *, max_files: int = 20_000,
     # THE FIFTH FIELD, read from the same walk and with the same contract — files only, nothing
     # run. Its install step is the `setup:` just proposed, when the manifest declares none.
     preview = _preview_reading(root, tree, fields["setup"])
+    _carry_env(fields, commands)
 
     if dotnet_note and dotnet_note not in notes:
         notes.append(dotnet_note)

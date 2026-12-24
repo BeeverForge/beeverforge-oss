@@ -1,4 +1,5 @@
-"""A command that reads what the lines above it set is written whole or asked about. Files are read and nothing of them is run."""
+"""A command that reads what the lines above it set is written whole or asked about, and the `env:`
+of its step goes with it. Files are read and nothing of them is run."""
 
 from __future__ import annotations
 
@@ -57,14 +58,16 @@ def _extends(tmp_path: Path, leave_out: str = ""):
 
 
 @pytest.mark.parametrize(("leave_out", "tail"), [("Slow", " --filter 'Category!=Slow'"), ("", "")])
-def test_the_lines_above_are_followed_into_the_command(
+def test_the_lines_above_are_followed_and_the_steps_env_goes_with_the_command(
         tmp_path, leave_out, tail):
     test = _extends(tmp_path, leave_out).fields["validate.test"]
 
-    assert test.value == ('dotnet test "Acme.sln" '
+    assert test.value == ('DOTNET_ROLL_FORWARD=Major dotnet test "Acme.sln" '
                           f'--results-directory "/tmp/t"{tail}')
     assert test.confidence == OBSERVED
     assert "followed as written" in test.note and "`filter`" in test.note
+    assert "`DOTNET_ROLL_FORWARD`" in test.note
+    assert "will not have: `FEED_AUTH`" in test.note and "AccessToken" not in test.value
 
 
 def _script(tmp_path: Path, *lines: str):
@@ -122,3 +125,16 @@ def test_a_setup_line_that_cannot_be_written_is_asked_about_and_left_out(tmp_pat
 
     assert proposal.fields["setup"].value == ["pip install -e ."]
     assert any("`extra`" in q and "`pip install $extra`" in q for q in proposal.questions)
+
+
+def test_the_literal_env_of_a_step_is_written_before_its_command(tmp_path):
+    workflow = ("on: [pull_request]\njobs:\n  t:\n    steps:\n    - run: pytest -q\n"
+                "      env:\n        MODE: two words\n        STRICT: true\n"
+                "        API_TOKEN: abc\n        URL: ${{ secrets.URL }}\n")
+    proposal = infer(_write(tmp_path / "py", {".github/workflows/ci.yml": workflow}))
+
+    test = proposal.fields["validate.test"]
+
+    assert test.value == "MODE='two words' STRICT=true pytest -q"
+    assert "will not have: `API_TOKEN`, `URL`" in test.note
+    assert to_manifest_dict(proposal)["validate"]["test"] == test.value

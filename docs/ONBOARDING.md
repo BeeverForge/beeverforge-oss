@@ -520,7 +520,9 @@ are read where the pipeline writes them.
 the lines above a command, onboarding follows those lines when they only put plain words in
 variables, under `if` tests between literal values, and writes the values into the command. Anything
 else there (a command substitution, a loop, a test on a run-time value) makes the field a question
-that names the file and the line.
+that names the file and the line. The literal values of the step's `env:` are written before the
+command; a value the forge fills in at run time, or one whose name says it is a secret, is not, and
+the note on the field says which.
 
 **A pipeline you switched off is not proposed as a gate.** On disk a retired workflow is
 byte-identical to a living one, so reading files alone cannot tell them apart — but `onboard` has
