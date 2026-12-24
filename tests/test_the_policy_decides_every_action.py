@@ -158,6 +158,7 @@ def test_every_place_that_builds_an_actor_is_enumerated_and_carries_its_roles_or
                 {kw.arg for kw in node.keywords if kw.arg})
     explicit = {
         "beeverforge/actions/catalog.py",
+        "beeverforge/adapters/trigger/http.py",
         "beeverforge/api/app.py",
         "beeverforge/cli.py",
         "beeverforge/product/blockers_told.py",
