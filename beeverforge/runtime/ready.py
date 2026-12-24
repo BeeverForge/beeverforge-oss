@@ -775,6 +775,10 @@ def in_the_job(project_name: str, issue: str):
                                                              why=str(exc)[:160])
         log.warning("%s %s %s — %s", NOT_VERIFIED, project_name, issue, said)
         return PreflightVerdict(verdict="unverified", reasons=said)
+    if said := closed_before_its_pass(project, ticket):
+        # CLOSED BETWEEN ITS DOOR AND ITS JOB (#1574): nobody wants the work any more, whatever
+        # the verdict on its text says
+        return PreflightVerdict(verdict="unverified", reasons=said)
     verdict = latest(project, str(ticket.id))
     if verdict is not None and verdict.ready and verdict.digest == now:
         return PreflightVerdict(verdict="fit", touches=list(verdict.touches),
@@ -790,6 +794,18 @@ def in_the_job(project_name: str, issue: str):
     log.warning("%s %s %s — %s", NOT_VERIFIED, project_name, issue,
                 "its verdict is for another text" if verdict is not None else "it has no verdict")
     return PreflightVerdict(verdict="unverified", reasons=said)
+
+
+def closed_before_its_pass(project, ticket) -> str:
+    """The sentence a job ends with when its card is closed and no pass of it has run, or `""`
+    while the card is open."""
+    if getattr(ticket, "state", None) != "closed":
+        return ""
+    said = _words(getattr(project, "language", None))["closed_in_the_job"].format(
+        card=_shown(ticket.id))
+    log.warning("BEEVERFORGE_CARD_CLOSED_BEFORE_ITS_PASS %s %s — %s",
+                getattr(project, "name", "?"), ticket.id, said)
+    return said
 
 
 def handed(project, plan: str) -> str:
@@ -1083,6 +1099,7 @@ _SAID_TABLE = {
         "not_verified": "Not started: {card} was not verified before it took the lane (it changed "
                         "after its check, or reached the factory past every door). It stays in "
                         "its queue and is checked again at the next pickup.",
+        "closed_in_the_job": "Not started: {card} was closed before its job began.",
         "map_behind": "The code map of {project} could not be refreshed after {tries} tries, so it "
                       "describes the code as it was before: {why}. Nothing waits for it; the next "
                       "merge and the next scheduled refresh try again.",
@@ -1127,6 +1144,7 @@ _SAID_TABLE = {
         "not_verified": "Não iniciado: {card} não foi verificado antes de ocupar a raia (mudou "
                         "depois da verificação, ou chegou à fábrica sem passar por uma porta). "
                         "Ele fica na fila e é verificado de novo na próxima coleta.",
+        "closed_in_the_job": "Não iniciado: {card} foi fechado antes de o trabalho começar.",
         "map_behind": "O mapa do código de {project} não pôde ser atualizado em {tries} "
                       "tentativas e descreve o código como era antes: {why}. Nada fica à espera "
                       "dele; o próximo merge e a próxima atualização agendada tentam de novo.",

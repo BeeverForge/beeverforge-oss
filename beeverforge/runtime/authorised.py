@@ -129,8 +129,10 @@ def held_back(project, card: str) -> str:
 
 def still_queued(project, card: str, *, board=None) -> str:
     """Why `card` is not started after all, asked once more before any job of it exists — `""` when
-    it is still in the queue and nobody took it back. Read from the board, so a person who moved it
-    on the vendor's own screen while it was being checked is heard too."""
+    it is still in the queue, still open, and nobody took it back. Read from the board and from the
+    card itself, so a person who moved it or closed it on the vendor's own screen while it was being
+    checked is heard too: on a board where closing a card leaves it in its column, the queue alone
+    still names it (#1574)."""
     from beeverforge.adapters.board import build_polled_board
     from beeverforge.adapters.board.base import _polled_column
     from beeverforge.contracts.in_part import why_in_part
@@ -144,7 +146,8 @@ def still_queued(project, card: str, *, board=None) -> str:
         board = board if board is not None else build_polled_board(project)
         column = _polled_column(project, board) if board is not None else None
         if not column:
-            return ""           # no board, or one that names no queue: there is nothing to ask
+            # no board, or one that names no queue: only the card itself can be asked
+            return _closed_meanwhile(project, card)
         want = canonical_ref(card).upper()
         found = board.items_in_status(column)
         queued = {canonical_ref(ref).upper() for ref in found}
@@ -157,7 +160,25 @@ def still_queued(project, card: str, *, board=None) -> str:
                     # THE END IS KEPT: a `gh` failure opens with its whole query (#1466)
                     " ".join(describe_whole(exc, limit=300).split()))
         return "the queue could not be read again before it started"
-    return "" if want in queued else "it was taken out of the queue while it was being checked"
+    if want not in queued:
+        return "it was taken out of the queue while it was being checked"
+    return _closed_meanwhile(project, card)
+
+
+def _closed_meanwhile(project, card: str) -> str:
+    """Why `card` is not started for its own state — `""` while it is open."""
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.util.causes import describe_whole
+
+    try:
+        state = acts._tracker_for(project).get_ticket(card).state
+    except Exception as exc:  # noqa: BLE001 — not read is not "open": the next look asks again
+        log.warning("BEEVERFORGE_AUTHORISATION_UNREAD %s#%s — the card could not be read again "
+                    "before it started (%s): it is not started this time",
+                    getattr(project, "name", "?"), card,
+                    " ".join(describe_whole(exc, limit=300).split()))
+        return "the card could not be read again before it started"
+    return "it was closed while it was being checked" if state == "closed" else ""
 
 
 # ── the two acts ────────────────────────────────────────────────────────────────────────────────

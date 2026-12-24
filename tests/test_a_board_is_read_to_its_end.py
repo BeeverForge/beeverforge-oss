@@ -474,8 +474,12 @@ def test_a_card_the_part_does_not_hold_is_not_a_card_nobody_took(monkeypatch):
     assert not Ports(_Project(), tracker=tracker, board=board).seen("1").cannot_tell
 
 
-def test_a_queue_read_in_part_does_not_say_a_card_left_it():
+def test_a_queue_read_in_part_does_not_say_a_card_left_it(monkeypatch):
     from beeverforge.runtime import authorised
+    from beeverforge.runtime.temporal import activities as acts
+
+    monkeypatch.setattr(acts, "_tracker_for", lambda _p: SimpleNamespace(
+        get_ticket=lambda ref: SimpleNamespace(id=ref, state="open")))
 
     def why(found) -> str:
         board = SimpleNamespace(items_in_status=lambda _s: found, pickup_column=lambda: "TO-DO")

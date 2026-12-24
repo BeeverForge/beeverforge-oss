@@ -11,9 +11,11 @@ The board is the real GitHub one; what it would ask `gh` is answered here.
 from __future__ import annotations
 
 import logging
+from types import SimpleNamespace
 
 import pytest
 
+from beeverforge.adapters.tracker.github import GitHubIssuesTracker
 from beeverforge.adapters.tracker.github_project import GitHubProjectBoard
 from beeverforge.contracts.project import Project, ProviderRef
 from beeverforge.runtime import authorised, card_state
@@ -39,6 +41,8 @@ def worker(tmp_path, monkeypatch):
     monkeypatch.setattr(GitHubProjectBoard, "items_in_status",
                         lambda self, status: read(self, ["2"]))
     monkeypatch.setattr(GitHubProjectBoard, "columns", lambda self: read(self, {"2": "TO-DO"}))
+    monkeypatch.setattr(GitHubIssuesTracker, "get_ticket", lambda self, ref: read(
+        self, SimpleNamespace(id=ref, state="open")))
     return Project(name="demo", repo_path=str(tmp_path), language="en", tracker=ProviderRef(
         kind="github", repo="o/demo", options={"board_owner": "o", "board_number": "1"}))
 
@@ -49,6 +53,21 @@ def test_a_queued_card_starts_with_the_bot_token_alone(worker):
 
 def test_a_card_taken_out_of_the_queue_is_still_heard(worker):
     assert "taken out" in authorised.still_queued(worker, "3")
+
+
+def test_a_card_closed_in_its_column_is_not_started(worker, monkeypatch):
+    """GitHub leaves a closed issue in the column it was in (#1574)."""
+    monkeypatch.setattr(GitHubIssuesTracker, "get_ticket",
+                        lambda self, ref: SimpleNamespace(id=ref, state="closed"))
+    assert "closed" in authorised.still_queued(worker, "2")
+
+
+def test_a_card_that_cannot_be_read_again_is_not_taken_for_an_open_one(worker, monkeypatch):
+    def down(self, ref):
+        raise RuntimeError("HTTP 502")
+
+    monkeypatch.setattr(GitHubIssuesTracker, "get_ticket", down)
+    assert "could not be read" in authorised.still_queued(worker, "2")
 
 
 def test_where_a_card_sits_and_what_a_column_is_called_hold_it_too(worker):
