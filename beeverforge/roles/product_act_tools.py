@@ -188,6 +188,37 @@ def _back_to_work(desk: Desk, gate, ref: str, text: str, bar: list[str]) -> dict
             "criteria": bar, "conversation": desk.conversation}
 
 
+def choose_for_card(desk: Desk, number: str, option: str) -> Done:
+    """The option they chose of the ones a stopped card asks between, by whoever operates the
+    product (#489): the page's own choice on that card."""
+    from beeverforge.product import parked
+
+    ref, _ = _card(desk, number)
+    entry = {"kind": "session", "act": "choose", "number": ref, "text": str(option).strip(),
+             "conversation": desk.conversation}
+    no = door.may_not(desk, entry)      # whose it is, before what the card asks
+    if no:
+        raise Refused(f"Nothing was done: {no}")
+    found = parked.read(desk.project, only=ref)
+    if found is None:
+        raise Refused("What the factory is working on could not be read just now, so nothing was "
+                      "done. Try again in a moment.")
+    asks = found[ref].asks if ref in found else ()
+    if entry["text"] not in asks:
+        raise Refused(f"Nothing was done: {_shown(ref)} "
+                      + (f"asks which of {', '.join(asks)}, by these names." if asks else
+                         "asks no such question now. `do: send_on` gives a stopped card words."))
+    return door.ask(desk, entry, on=_shown(ref))
+
+
+def set_card_aside(desk: Desk, number: str) -> Done:
+    """The work on a stopped card ended without delivering, by whoever operates the product (#489):
+    the board's own act, which says where the card and its open pull request go."""
+    ref, _ = _card(desk, number)
+    return door.ask(desk, {"kind": "session", "act": "set_aside", "number": ref,
+                           "conversation": desk.conversation}, on=_shown(ref))
+
+
 # ── questions nobody writes down, read off the board and the engine ─────────────────────────────
 
 def _by_hand(desk: Desk) -> Iterable[Open]:
@@ -279,12 +310,17 @@ def _stopped(desk: Desk) -> Iterable[Open]:
     found = parked.read(desk.project)
     if found is None:
         raise RuntimeError("the engine's jobs could not be listed")
+    # THE TOOL IS NAMED ONLY TO WHOEVER IT ANSWERS: on every other project the choice is the card's
+    chosen = ("answered with `card` `do: choose` or on the card"
+              if any(one.asks for one in found.values()) and not door.may_not(
+                  desk, {"kind": "session", "act": "choose", "conversation": desk.conversation})
+              else "which is answered on the card")
     for ref, one in found.items():
         yield Open(kind="stopped", about=(ref, one.since), words=True, at=one.since,
                    asked=f"{_shown(ref)} “{one.title}” stopped. "
                          + parked_said("means", ref=ref, language="en")
-                         + (f" It asks which of {', '.join(one.asks)}, which is answered on the "
-                            f"card." if one.asks else ""),
+                         + (f" It asks which of {', '.join(one.asks)}, {chosen}."
+                            if one.asks else ""),
                    does="It goes back to work with their words as its instruction.",
                    settle=lambda desk, one, answer: send_card_on(
                        desk, one.about[0], answer.words))
