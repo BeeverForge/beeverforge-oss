@@ -755,6 +755,45 @@ def test_a_role_that_could_not_answer_is_undecided_and_never_a_wrong_answer(tmp_
     assert record.totals["abstained_correctly"].undecided == 1
 
 
+def test_the_command_ends_with_2_when_a_question_got_no_answer(tmp_path, monkeypatch):
+    down = _one(tmp_path / "run", lambda turn, call: AgentRunResult(ok=False, summary="not signed in"))
+    monkeypatch.setattr(cli, "run", lambda *a, **k: down)
+
+    assert cli.main(["--results", str(tmp_path / "results")]) == 2
+    assert len(list((tmp_path / "results").glob("*.json"))) == 1, "the record is written all the same"
+
+
+def test_a_role_that_worked_and_said_nothing_is_scored_and_compares_as_worse(tmp_path):
+    before = _one(tmp_path / "a", "7 days (REQ-0002).")
+    after = _one(tmp_path / "b", "")
+
+    assert after.answers[0].failed == "" and after.answers[0].correct.passed is False
+    assert [c.change for c in comparison.compare(before, after).cases] == ["worse"]
+
+
+def test_a_judge_that_raised_cost_an_unknown_sum_and_never_nothing(tmp_path):
+    def breaks(prompt):
+        raise RuntimeError("the judge is down")
+
+    record = _one(tmp_path, "7 days (REQ-0002).", judge=_Harness(breaks),
+                  battery=Battery(questions=[_unknown()]))
+
+    assert record.judge_cost_usd is None and record.answers[0].judge_cost_usd is None
+
+
+def test_a_file_s_digest_changes_with_its_text_and_its_name(tmp_path):
+    from beeverforge.product.evaluation.run import files_sha256
+
+    (tmp_path / "context").mkdir()
+    page, seen = tmp_path / "context" / "a.md", []
+    for text in ("one", "two"):
+        page.write_text(text)
+        seen.append(files_sha256(tmp_path, ("context",)))
+    page.rename(page.with_name("b.md"))
+    seen.append(files_sha256(tmp_path, ("context",)))
+    assert len(set(seen)) == 3
+
+
 # ══ 8. two records compared ════════════════════════════════════════════════════════════════════
 
 @pytest.fixture(scope="module")
@@ -773,6 +812,18 @@ def _with(record, **answers):
             answer.correct, answer.cited = new.correct, new.cited
     out.totals = totals(out.answers)
     return out
+
+
+def test_a_case_that_lost_one_verdict_is_worse_whatever_else_it_gained(_baseline):
+    after = _baseline.model_copy(deep=True)
+    lost, gained = after.answers[0], after.answers[1]
+    lost.correct = lost.correct.model_copy(update={"passed": False})
+    assert gained.correct.passed is False and gained.cited.passed is True
+    gained.correct = gained.correct.model_copy(update={"passed": True})
+    gained.cited = gained.cited.model_copy(update={"passed": False})
+
+    assert [c.change for c in comparison.compare(_baseline, after).cases] == [
+        "worse", "worse", "same"]
 
 
 def test_the_comparison_says_per_case_what_moved_and_counts_it(_baseline):
@@ -823,3 +874,6 @@ def test_the_compare_command_writes_markdown_and_json_and_needs_no_model(_baseli
     assert json.loads(written.read_text())["counts"]["same"] == 3
     assert "no difference in instructions" in capsys.readouterr().out
     assert cli.main(["compare", str(before), str(bad)]) == 1
+    other, _ = write_record(_baseline.model_copy(update={"fixture_sha256": "other"}),
+                            tmp_path / "c")
+    assert cli.main(["compare", str(before), str(other), "--out", str(tmp_path / "out")]) == 3

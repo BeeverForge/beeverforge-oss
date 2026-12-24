@@ -332,9 +332,10 @@ def bind_judge(harness, project, room: Path, spent: list | None = None) -> Judge
     workspace = Workspace(path=room, branch="main", base_branch="main")
 
     def ask(prompt: str) -> str | None:
+        costs = spent if spent is not None else []
+        costs.append(None)  # unknown until the call says: one that raises was not free
         res = harness.ask(sandbox=sandbox, workspace=workspace, prompt=prompt, phase=JUDGE_PHASE)
-        if spent is not None:
-            spent.append(getattr(res, "cost_usd", None))
+        costs[-1] = getattr(res, "cost_usd", None)
         return final_text(res) if getattr(res, "ok", False) else None
 
     return ask
@@ -422,7 +423,7 @@ def _ask(engine, module_type, project, ctx, agent: Watched, q: Question, *, judg
                              speaker=SPEAKERS[q.audience], text=q.question, via=VIA)
     began = time.monotonic()
     replies = engine.turn(project, message, module=module)
-    seconds = round(time.monotonic() - began, 2)
+    seconds = round(max(0.0, time.monotonic() - began - agent.listing), 2)
     # what the person reads: the receipt ("I am on it") carries no answer and is not scored
     said = "\n\n".join(r.text for r in replies if r.kind == "answer").strip()
     failed, before = agent.failure(), len(spent)

@@ -14,11 +14,10 @@ import hashlib
 import json
 import logging
 import subprocess
+import time
 from dataclasses import dataclass
 
 from pydantic import BaseModel
-
-from beeverforge.adapters.agent.base import final_text
 
 log = logging.getLogger("beeverforge.product.evaluation")
 
@@ -75,6 +74,8 @@ class Watched:
     def __init__(self, agent) -> None:
         self._agent = agent
         self.runs: list[_Run] = []
+        #: spent on listing the tools, which is the watcher's time and not the role's
+        self.listing = 0.0
 
     def __getattr__(self, name):
         return getattr(self._agent, name)
@@ -82,11 +83,13 @@ class Watched:
     def converse(self, turn, **named):
         run = _Run(session=turn.session)
         self.runs.append(run)
+        began = time.monotonic()
         try:
             run.instructions = identity_of(turn.instructions.name, turn.instructions.read_bytes(),
                                            _tools_offered(turn.tools))
         except Exception as exc:  # noqa: BLE001 — unknown is recorded as unknown, the turn goes on
             log.warning("could not read what the role was handed: %s", str(exc)[:200])
+        self.listing += time.monotonic() - began
         try:
             res = self._agent.converse(turn, **named)
         except BaseException as exc:
@@ -94,12 +97,14 @@ class Watched:
             raise
         # READ NOW: the platform rewrites `cost_usd` into the turn's difference afterwards
         run.cost = res.cost_usd
-        run.answered = bool(res.ok and final_text(res).strip())
+        # A RUN THAT WORKED AND SAID NOTHING IS THE ROLE'S OWN ANSWER, and is scored as one: read as
+        # an outage, a change that silenced the role would compare as inconclusive, never as worse
+        run.answered = bool(res.ok)
         run.why = "" if run.answered else " ".join(str(res.summary or "no answer").split())[:200]
         return res
 
     def failure(self) -> str:
-        """Why the role gave no answer of its own, or "" when it gave one."""
+        """Why no run of the role worked, or "" when one did, whatever it said."""
         if any(r.answered for r in self.runs):
             return ""
         return (self.runs[-1].why or "no answer") if self.runs else "the role was never asked"
