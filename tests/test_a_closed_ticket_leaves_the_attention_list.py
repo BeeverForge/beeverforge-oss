@@ -123,7 +123,7 @@ def _route(monkeypatch, *, running, closed):
         return (None if running is None else [
             {"project": p, "issue": i, "status": "running"} for p, i in running]), True
 
-    monkeypatch.setattr(app, "list_jobs", lambda: HELD + [
+    monkeypatch.setattr(app, "_journal_jobs", lambda _actor: HELD + [
         {"project": "acme", "issue": "3", "state": "running"}])
     monkeypatch.setattr(app, "_running_rows", _rows)
     monkeypatch.setattr(app, "_closed_refs_of", tracker)
