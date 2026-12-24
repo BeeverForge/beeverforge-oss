@@ -40,7 +40,7 @@ from beeverforge.adapters.tracker.github_project import (
     held_call,
     note_refusal,
 )
-from beeverforge.adapters.tracker.parse import parse_ticket_body
+from beeverforge.adapters.tracker.parse import depends_on_fields, parse_ticket_body
 from beeverforge.contracts import JobState, Ticket
 from beeverforge.contracts.in_part import WHOLE_BOARD_MAX, list_of, stopped_at
 from beeverforge.contracts.refs import canonical_ref, split_repo_ref
@@ -87,6 +87,7 @@ def _summary(row: dict, *, ref: str) -> TicketSummary:
         labels=[str(x.get("name") or "") for x in (row.get("labels") or [])],
         assignees=[str(x.get("login") or "") for x in (row.get("assignees") or [])],
         updated_at=str(row.get("updatedAt") or ""),
+        depends_on=depends_on_fields(str(row.get("body") or ""), ref)["depends_on"],
     )
 
 
@@ -979,6 +980,16 @@ class GitHubIssuesTracker(TrackerAdapter):
         self._gh(["api", "--method", "POST",
                   f"repos/{prepo}/issues/{pnum}/sub_issues",
                   "-F", f"sub_issue_id={cid}"])
+
+    def write_forecast(self, *, ref: str, field: str, date: str) -> str:
+        """Set `date` in the Projects board's date field `field` for `ref` (#511): delegates to
+        the board this tracker owns; a tracker with no board cannot write one."""
+        from beeverforge.adapters.tracker.base import FORECAST_UNSUPPORTED
+
+        if self.board is None:
+            return FORECAST_UNSUPPORTED
+        return self.board.write_date_field(issue=ref, issue_url=self.ticket_url(ref),
+                                           field=field, date=date)
 
     def children_of(self, parent_ref: str) -> list[str]:
         """The parent's native sub-issues as refs ('#378', …). Empty on none, error, or a repo

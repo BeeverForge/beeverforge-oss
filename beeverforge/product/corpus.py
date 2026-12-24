@@ -323,6 +323,14 @@ class Corpus(BaseModel):
     def live(self) -> list[Requirement]:
         return [r for r in self.requirements if r.is_live]
 
+    def left_behind(self, number: int) -> list[Requirement]:
+        """What REQ-`number` had replaced and dropping it still has to settle: what points at it,
+        but for what it already records as left without a requirement (#1306)."""
+        dropped = self.by_number(number)
+        settled = dropped.left_without if dropped else []
+        return [r for r in self.requirements
+                if r.superseded_by == number and r.number not in settled]
+
     @property
     def errors(self) -> list[Finding]:
         return [f for f in self.findings if f.level == "error"]

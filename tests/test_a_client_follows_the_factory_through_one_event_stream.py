@@ -144,7 +144,8 @@ async def test_every_source_arrives_as_an_envelope_its_schema_accepts(open_panel
         await stream.read(1)
         feed.publish_floor({"kind": "update", "project": "acme", "projects": []})
         feed.publish("/api/product/stream",
-                     {"kind": "presence", "state": "idle", "ahead": 0},
+                     {"kind": "presence", "state": "idle", "ahead": 0,
+                      "conversation": "acme"},
                      project="acme", product="project:acme")
         feed.publish_temporal({"connected": True, "address": "a", "ui_base": "",
                                "ui_hint": "", "jobs": [], "intake": {"known": True},
@@ -337,10 +338,12 @@ async def test_the_stream_narrows_to_one_product(open_panel):
         await stream.read(1)
         feed.publish_floor({"kind": "update", "project": "acme", "projects": []})
         feed.publish("/api/product/stream",
-                     {"kind": "presence", "state": "idle", "ahead": 0},
+                     {"kind": "presence", "state": "idle", "ahead": 0,
+                      "conversation": "acme"},
                      project="other", product="project:other")
         feed.publish("/api/product/stream",
-                     {"kind": "presence", "state": "idle", "ahead": 0},
+                     {"kind": "presence", "state": "idle", "ahead": 0,
+                      "conversation": "acme"},
                      project="acme", product="project:acme")
         got = await _until(stream, count=1)
 
@@ -381,7 +384,7 @@ async def test_private_words_reach_only_their_person_and_rooms_reach_every_reade
 
     def said(seq, text, speaker):
         return {"kind": "said", "seq": seq, "id": f"m{seq}", "text": text,
-                "speaker": speaker, "mine": False, "overheard": False}
+                "speaker": speaker, "mine": False, "overheard": False, "conversation": "acme"}
 
     async with Stream(app, EVENTS, cookie="tok-ana") as ana, \
             Stream(app, EVENTS, cookie="tok-bruno") as bruno:
@@ -427,7 +430,7 @@ def test_the_stream_is_in_the_openapi_description_and_the_contract():
 
 def _said(seq, text, speaker):
     return {"kind": "said", "seq": seq, "id": f"m{seq}", "text": text, "speaker": speaker,
-            "mine": False, "overheard": False}
+            "mine": False, "overheard": False, "conversation": "acme"}
 
 
 def _sub(person, conversation, *, restricted=False):
