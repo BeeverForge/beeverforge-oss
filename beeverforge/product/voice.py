@@ -7023,6 +7023,9 @@ _AGENDA_SAID = {
     # question itself, the decision and the text kept beside are the item's `what`
     "import_question": {"pt-BR": "uma resposta {from_who} sobre o que chegou de {origin}",
                         "en": "an answer {from_who} about what arrived from {origin}"},
+    "import_answered": {
+        "pt-BR": "a confirmação {from_who} de uma resposta sobre o que chegou de {origin}",
+        "en": "a confirmation {from_who} of an answer about what arrived from {origin}"},
     "import_decision": {"pt-BR": "uma decisão {from_who} que um documento de {origin} levanta",
                         "en": "a decision {from_who} that a document from {origin} raises"},
     "import_change": {"pt-BR": ("um sim {from_who} para mudar o requisito {subject} como "
@@ -7030,6 +7033,10 @@ _AGENDA_SAID = {
                       "en": "a yes {from_who} to change requirement {subject} as {origin} "
                             "proposes"},
 }
+#: An imported question the requester already answered (`#262`), as the item's `what`: the
+#: question, then the answer, so a screen that draws `what` alone shows both.
+_AGENDA_ANSWERED = {"pt-BR": "{question} — quem pediu já respondeu: {answer}",
+                    "en": "{question} — the requester already answered: {answer}"}
 #: The chip: whom the item waits on, as one phrase. ONLY WHAT IS AWAITED HAS ONE (ADR-0055 D11):
 #: what the role owes is not on the Pending tab, so its "owed to you" chip is gone with it.
 _AGENDA_CHIP = {
@@ -7061,6 +7068,10 @@ def agenda_said(key: str, *, yours: bool, subject: str = "", issue: str = "",
     return _pick(_AGENDA_SAID[key], language).format(who=who, from_who=from_who,
                                                      subject=subject, issue=ref_label(issue),
                                                      card=ref_label(subject), origin=origin)
+
+
+def agenda_answered(question: str, answer: str, *, language: str | None = None) -> str:
+    return _pick(_AGENDA_ANSWERED, language).format(question=question, answer=answer)
 
 
 def agenda_chip(direction: str, *, yours: bool, language: str | None = None) -> str:
