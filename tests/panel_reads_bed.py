@@ -10,11 +10,12 @@ box's image is not asked of any daemon.
 
 from __future__ import annotations
 
-import shutil
 import subprocess
 import time
 from collections import Counter
 from pathlib import Path
+
+from tests.the_git_bed import a_bare_origin
 
 HARBOURLINE = Path(__file__).parent / "fixtures" / "evaluation" / "harbourline"
 PROJECT = "harbourline"
@@ -82,7 +83,7 @@ class _Forge:
         self._origins, self._calls = origins, calls
 
     def clone_url(self, repo: str = "", *, token: str | None = None) -> str:
-        return (self._origins / f"{(repo or PROJECT).split('/')[-1]}.git").as_uri()
+        return origin_of(self._origins, (repo or PROJECT).split("/")[-1]).as_uri()
 
     def authenticated_url(self, url: str) -> str:
         return url  # no request: the adapter only writes its credential into the address
@@ -94,31 +95,32 @@ class _Forge:
         return call
 
 
-def _git(*args: str, cwd: Path) -> None:
-    subprocess.run(["git", "-c", "user.name=bed", "-c", "user.email=bed@example.invalid",
-                    "-c", "init.defaultBranch=main", *args], cwd=cwd, check=True,
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=bed",
+                    "-c", "user.email=bed@example.invalid", *args], check=True,
                    capture_output=True)
 
 
-def publish(origins: Path, name: str, tree: Path) -> None:
-    """Commit everything in `tree` and push it to the bare repository `name`."""
-    bare = origins / f"{name}.git"
-    if not bare.exists():
-        _git("init", "--bare", str(bare), cwd=origins)
-        _git("config", "uploadpack.allowFilter", "true", cwd=bare)
-        _git("init", cwd=tree)
-        _git("remote", "add", "origin", str(bare), cwd=tree)
-    _git("add", "-A", cwd=tree)
-    _git("commit", "-m", "bed", cwd=tree)
-    _git("push", "origin", "HEAD:main", cwd=tree)
+def origin_of(origins: Path, name: str) -> Path:
+    """The bare repository `name`, and beside it the checkout that pushes to it (`seed`)."""
+    return origins / name / "origin.git"
+
+
+def publish(origins: Path, name: str) -> None:
+    """Commit everything in the checkout of `name` and push it to its bare repository."""
+    seed = origins / name / "seed"
+    _git(seed, "add", "-A")
+    _git(seed, "commit", "-qm", "bed")
+    _git(seed, "push", "-q", str(origin_of(origins, name)), "HEAD:main")
 
 
 class Bed:
     """The deployment on disk under `root`; `calls` counts what reading it asks of the forge."""
 
-    def __init__(self, root: Path, monkeypatch, *, cards: int = 300, delay: float = 0.0) -> None:
+    def __init__(self, root: Path, monkeypatch, git_bed, *, cards: int = 300,
+                 delay: float = 0.0) -> None:
         self.root, self.calls = root, Calls(delay)
-        self.origins, self.trees = root / "origins", root / "trees"
+        self.origins = root / "origins"
         self.origins.mkdir(parents=True)
         for name, value in (("BOARD_DB", "board.db"), ("REGISTRY", "registry.yaml"),
                             ("LOG_DIR", "logs"), ("STATE_DIR", "state"),
@@ -127,24 +129,28 @@ class Bed:
             monkeypatch.setenv(f"BEEVERFORGE_{name}", str(root / value))
         monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
         monkeypatch.setenv("BEEVERFORGE_SANDBOX", "container")
-        self._publish_the_repositories()
+        self._publish_the_repositories(git_bed)
         self._stand_in_the_forge(monkeypatch)
         self.project = self._register()
         self._prove_the_box()
         self._fill_the_board(cards)
 
-    def _publish_the_repositories(self) -> None:
+    def _publish_the_repositories(self, git_bed) -> None:
         for name in ("context", *SOURCES):
-            tree = self.trees / name
             origin = (HARBOURLINE / "context" if name == "context" else
                       HARBOURLINE / "source" if name == PROJECT else
                       HARBOURLINE / "sources" / name)
-            shutil.copytree(origin, tree)
+            bare = a_bare_origin(git_bed, origin, self.origins / name)
+            _git(bare, "config", "uploadpack.allowFilter", "true")
             if name != "context":
-                manifest = tree / ".beeverforge" / "project.yaml"
+                manifest = self.tree(name) / ".beeverforge" / "project.yaml"
                 manifest.parent.mkdir(exist_ok=True)
                 manifest.write_text("docs_repo: bed/context\nvalidate:\n  test: 'true'\n")
-            publish(self.origins, name, tree)
+                publish(self.origins, name)
+
+    def tree(self, name: str) -> Path:
+        """The checkout `publish` sends `name` from."""
+        return self.origins / name / "seed"
 
     def _stand_in_the_forge(self, monkeypatch) -> None:
         from beeverforge import box_prove
@@ -187,7 +193,7 @@ class Bed:
         registry = ProjectRegistry()
         ref = ProviderRef(kind="github", repo=f"bed/{PROJECT}")
         registry.add(Project(name=PROJECT, language="en", tracker=ref, forge=ref,
-                             repo_path=(self.origins / f"{PROJECT}.git").as_uri(),
+                             repo_path=origin_of(self.origins, PROJECT).as_uri(),
                              product=ProductConfig(docs_repo="bed/context", admins=[ADMIN])))
         forget_board()
         return registry.get(PROJECT)

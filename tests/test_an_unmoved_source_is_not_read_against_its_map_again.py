@@ -12,8 +12,13 @@ from beeverforge.knowledge import build_bundle
 from beeverforge.knowledge.bundle import write_bundle_dir
 from beeverforge.product import sources
 from beeverforge.product.workspace import commit_of
+from tests import test_every_source_is_mounted as every
+from tests.the_git_bed import a_repository_with_files
 
 REPO = "acme/shop"
+
+#: The four-source product of the mounting tests, and the bed its repositories come from.
+bed, git_bed = every.bed, every.git_bed
 
 
 @pytest.fixture
@@ -76,19 +81,46 @@ def test_with_no_commit_named_every_check_reads(product):
     assert check("") == check("") == ("", ["rules.py"])
 
 
-def test_the_commit_of_a_worktree_is_read_from_its_git_directory(tmp_path):
+def test_the_commit_of_a_worktree_is_read_from_its_git_directory(tmp_path, git_bed):
+    src = a_repository_with_files(git_bed, tmp_path / "src", {"a.txt": "a"})
+
     def git(*args: str) -> str:
-        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
-                               *args], cwd=src, check=True, capture_output=True,
+        return subprocess.run(["git", "-C", str(src), *args], check=True, capture_output=True,
                               text=True).stdout.strip()
 
-    src, view = tmp_path / "src", tmp_path / "view"
-    src.mkdir()
-    git("init", "-q")
-    (src / "a.txt").write_text("a", encoding="utf-8")
-    git("add", "-A")
-    git("commit", "-qm", "a")
+    view = tmp_path / "view"
     git("worktree", "add", "-q", "--detach", str(view))
 
     assert commit_of(view) == git("rev-parse", "HEAD")
     assert commit_of(tmp_path / "nothing") == ""
+
+
+def test_a_turn_with_nothing_moved_reads_no_source_behind_a_map_that_matched(bed, monkeypatch):
+    monkeypatch.setattr(sources, "_TRUE_MAPS", {})
+    read: list[Path] = []
+    real = Path.read_bytes
+
+    def counted(path):
+        read.append(path)
+        return real(path)
+
+    monkeypatch.setattr(Path, "read_bytes", counted)
+
+    def turn():
+        """The sources a turn gave a map for, and those whose files its check read."""
+        module = bed.module()
+        module._workspace()
+        read.clear()
+        mounts = module.mounts()
+        view = Path(module._combined)
+        opened = {m.repo for m in mounts
+                  if any(p.is_relative_to(view / m.path) for p in read)}
+        module.release()
+        return {m.repo for m in mounts if m.map}, opened
+
+    mapped, first = turn()
+    again, second = turn()
+
+    assert mapped and again == mapped
+    assert mapped <= first
+    assert not second & mapped
