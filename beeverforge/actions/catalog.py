@@ -5048,6 +5048,45 @@ async def _product_refresh(*, project: str, by: Actor) -> Outcome:
     return done(knowledge.sentence_for(proj.name, flight), project=proj.name, refresh=flight,
                 knowledge=await asyncio.to_thread(knowledge.state, proj))
 
+async def _product_correct(*, project: str, by: Actor, concept: str, statement: str = "",
+                           corrected: str = "", confirm: object = False,
+                           repo: str = "") -> Outcome:
+    """Record that a statement of a concept is wrong, with the right wording when there is one, or
+    confirm a concept (#214, `knowledge/corrections.py`). It writes the record only: the knowledge
+    pipeline applies it on its next pass, and no bundle is edited here."""
+    import asyncio
+    from datetime import UTC, datetime
+
+    module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    del module
+    denied = _needs_product_owner(by, proj, doing="correcting what the product knows")
+    if denied is not None:
+        return denied
+    wrong = str(statement or "").strip()
+    if bool(wrong) == _said_yes(confirm):
+        return refused(INVALID, "say what is wrong (`statement`, with `corrected` when you know "
+                                "the right wording), or say yes to `confirm` the concept — one "
+                                "of the two. Nothing was recorded.")
+    from beeverforge.knowledge import corrections
+
+    try:
+        row, why = await asyncio.to_thread(
+            lambda: corrections.say(proj, str(concept or ""), statement=wrong,
+                                    corrected=str(corrected or ""), who=by.id,
+                                    at=datetime.now(UTC).isoformat(), repo=str(repo or "")))
+    except (OSError, TimeoutError, ValueError) as exc:
+        log.warning("[%s] could not record a correction (%s)", proj.name, exc)
+        return refused(UNAVAILABLE, "I could not record that just now, so nothing was recorded.",
+                       project=proj.name)
+    if row is None:
+        return refused(NOT_FOUND, why + " Nothing was recorded.", project=proj.name)
+    what = "Recorded as wrong" if wrong else "Recorded as confirmed"
+    return done(f"{what}: {row['title']}. The next knowledge refresh applies it.",
+                project=proj.name, id=row["id"], concept=row["concept"], repo=row["repo"])
+
+
 async def _product_pending(*, project: str, by: Actor) -> Outcome:
     """What the product role has STAGED and is waiting on a person for.
 
@@ -17073,7 +17112,7 @@ _WHY_A_MODE = ("why it is changed, in a sentence: kept with who changed it, and 
 _PRODUCT_OWNER_ROWS = frozenset({
     "preview_own_shape", "product_accept", "product_align_card", "product_baseline",
     "product_break_down", "product_close_card", "product_confirm_capability",
-    "product_correct_card", "product_correct_split", "product_document_audience",
+    "product_correct", "product_correct_card", "product_correct_split", "product_document_audience",
     "product_document_delete", "product_drop", "product_file_attachment", "product_import",
     "product_promote", "product_propose", "product_record_decision", "product_refine_card",
     "product_release", "product_reorder", "product_resume_parked",
@@ -17711,6 +17750,22 @@ CATALOG: dict[str, ActionSpec] = {
             # and the requirements are there before any code is. The one source that needs the
             # code — a project's board — is the pass's to skip, by name (`refresh._boards`)
             needs_code=False,
+        ),
+        ActionSpec(
+            name="product_correct",
+            scope=PRODUCT,
+            summary="record that a statement in a concept of the code map is wrong, or confirm "
+                    "the concept; the next knowledge refresh applies it",
+            run=_product_correct,
+            refuses=(INVALID, DENIED, NOT_FOUND, UNAVAILABLE),
+            required=("project", "concept"),
+            optional=("statement", "corrected", "confirm", "repo"),
+            params={"concept": "the concept's file in the bundle, or its title",
+                    "statement": "the statement that is wrong",
+                    "corrected": "the right wording — or nothing, and the concept is marked "
+                                 "deprecated",
+                    "confirm": "yes, to confirm the concept is right",
+                    "repo": "which source repository, when not the project's own"},
         ),
         ActionSpec(
             name="product_triage",

@@ -2125,11 +2125,40 @@ def _git_head(repo: Path) -> str:
     return head.strip()
 
 
+@knowledge_app.command("correct")
+def knowledge_correct(
+    project: str,
+    concept: str = typer.Argument(..., help="the concept's file in the bundle, or its title"),
+    statement: str = typer.Option(..., "--statement", help="the statement that is wrong"),
+    corrected: str = typer.Option("", "--corrected", help="the right wording; without it the "
+                                                          "concept is marked deprecated"),
+    repo: str = typer.Option("", "--repo", help="another of this product's repositories"),
+) -> None:
+    """Record that a statement in a concept is wrong; the next knowledge refresh applies it."""
+    _says_the_row(_perform("product_correct", project=project, concept=concept,
+                           statement=statement, corrected=corrected, repo=repo), project)
+
+
+@knowledge_app.command("confirm")
+def knowledge_confirm(
+    project: str,
+    concept: str = typer.Argument(..., help="the concept's file in the bundle, or its title"),
+    repo: str = typer.Option("", "--repo", help="another of this product's repositories"),
+) -> None:
+    """Record that a concept is right; the next knowledge refresh marks it `stable`."""
+    _says_the_row(_perform("product_correct", project=project, concept=concept, confirm=True,
+                           repo=repo), project)
+
+
 @knowledge_app.command("check-concepts")
 def knowledge_check_concepts(
     bundle: Path = typer.Argument(..., help="the bundle directory — the one holding concepts/, "  # noqa: B008
                                             "as published into the context repository"),
     repo: Path = typer.Argument(..., help="the checkout the bundle claims to describe"),  # noqa: B008
+    project: str = typer.Option("", "--project", help="also list this project's open "
+                                                      "corrections (`knowledge correct`)"),
+    source: str = typer.Option("", "--repo", help="with --project: which of its repositories "
+                                                  "this bundle describes"),
 ) -> None:
     """Re-verify a published bundle's CONCEPTS against a checkout; fail if any no longer hold.
 
@@ -2151,9 +2180,32 @@ def knowledge_check_concepts(
         for src in concept.sources:
             if src.verdict != FRESH:
                 typer.echo(f"      {src.verdict:<12} {src.path}  {src.detail}".rstrip())
-    typer.echo(report.summary())
+    open_lines = _corrections_of(bundle, repo, project, source)
+    for line in open_lines:
+        typer.echo(line)
+    typer.echo(report.summary()
+               + (f"; {len(open_lines)} correction(s) waiting" if open_lines else ""))
     if not report.holds:
         raise typer.Exit(code=1)
+
+
+def _corrections_of(bundle: Path, checkout: Path, project: str, source: str) -> list[str]:
+    """What people's corrections still ask of this bundle: what a refresh wrote into its manifest
+    to be looked at again, and, with a project named, the records no concept carries yet."""
+    from beeverforge.knowledge import corrections
+    from beeverforge.knowledge.okf import read_concepts, read_manifest
+
+    if not project:
+        manifest = read_manifest(bundle)
+        return [f"  correction   look again {gap.detail}"
+                for gap in (manifest.gaps if manifest else [])
+                if gap.kind == corrections.LOOK_AGAIN]
+    from beeverforge.adapters.forge.registry import repo_of
+    from beeverforge.registry import ProjectRegistry
+
+    found = ProjectRegistry().get(project)
+    rows = corrections.records(corrections.inbox_for(found), source or repo_of(found))
+    return corrections.report(rows, read_concepts(bundle), checkout)
 
 
 @knowledge_app.command("build")

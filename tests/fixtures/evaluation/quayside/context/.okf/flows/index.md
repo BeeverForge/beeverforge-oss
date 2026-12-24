@@ -10,4 +10,4 @@
 
 ### flow
 
-- [An order is invoiced the moment it is placed](concepts/flow/an-order-is-invoiced-the-moment-it-is-placed.md) — REQ-0001 across `quayside-orders`, `quayside-billing`, `quayside-freight`
+- [An order is invoiced the moment it is placed](concepts/flow/an-order-is-invoiced-the-moment-it-is-placed.md) **(draft)** — REQ-0001 across `quayside-orders`, `quayside-billing`, `quayside-freight`

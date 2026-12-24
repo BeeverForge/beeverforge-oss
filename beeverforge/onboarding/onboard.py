@@ -1160,7 +1160,7 @@ def _write_concepts(project, survey, source: Path, docs_clone: Path, *,
     concepts are the richer half and must never cost a client the part that already worked. A
     failure here is logged with its reason and returns nothing written — the caller still reports
     the documents it did write."""
-    from beeverforge.knowledge import identity
+    from beeverforge.knowledge import corrections, identity
     from beeverforge.knowledge.contracts import OkfManifest
     from beeverforge.knowledge.inventory import (
         inventory_gaps,
@@ -1186,10 +1186,12 @@ def _write_concepts(project, survey, source: Path, docs_clone: Path, *,
         # against — taken before the agent pass, so a pass that fails still leaves the repository
         # counted.
         inventory = take_inventory(source, commit=commit, generated_at=_now_iso())
+        # WHAT A PERSON SAID IS WRONG IS TOLD TO THIS PASS TOO (#214), while its code holds
+        holding, _ = corrections.standing(project, source, at=_now_iso(), repo=repo)
         concepts, gaps = propose_concepts(
             survey, ask=ask_fn, budget=budget, commit=commit,
             generated_at=_now_iso(),
-            language=getattr(project, "language", None))
+            language=getattr(project, "language", None), refuted=holding)
         manifest = OkfManifest(
             bundle_kind="source-repo", generated_at=_now_iso(), source_commit=commit,
             coverage=_coverage(survey, concepts, budget=budget, inventory=inventory),
