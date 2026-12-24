@@ -475,3 +475,41 @@ def test_an_unreadable_registry_refuses_a_confined_figure_or_stream(deployment, 
 
     assert answer.status_code == 503, (path, answer.text)
     assert "registry" in answer.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_a_line_told_once_survives_a_change_of_the_readers_projects():
+    """Project beta stays the reader's while another is taken away: its log loses no line."""
+    asked = iter((False, True, False, False, False, False))
+
+    class Watch:
+        projects = frozenset({"alpha", "beta"})
+
+        def due(self):
+            return next(asked, False)
+
+        async def ended(self):
+            self.projects = frozenset({"beta"})
+
+    async def lines():
+        yield "one"
+        yield "two"
+
+    async def told(**kwargs):
+        return [f async for f in app_module._while_the_credential_holds(
+            None, lines(), Watch(), **kwargs)]
+
+    assert await told() == ["one", "two"]
+    asked = iter((False, True, False, False, False, False))
+    assert await told(cut=True) == ["two"], "a frame made for the projects before is not sent"
+
+
+@pytest.mark.asyncio
+async def test_a_stalled_subscriber_that_changes_project_still_hears_the_goodbye():
+    queue = asyncio.Queue(maxsize=2)
+    app_module._tell_subscriber(queue, ("beta", {}))
+    app_module._tell_subscriber(queue, (app_module._CREDENTIAL_ENDED, {"why": "ended"}))
+    for _ in range(3):
+        app_module._tell_subscriber(queue, (app_module._RECHECKED, None))
+
+    assert queue.get_nowait()[0] is app_module._CREDENTIAL_ENDED, "the next thing it is told"
