@@ -5,12 +5,13 @@ from __future__ import annotations
 
 import os
 import shutil
+import threading
 
 import pytest
 
 from beeverforge.product import workspace
 from beeverforge.product.workspace import compose, turn_view
-from beeverforge.runtime.repo_cache import RepoCache
+from beeverforge.runtime.repo_cache import RepoCache, served_lock
 
 VIEWS = pytest.mark.parametrize("make", [
     lambda docs, into: compose(docs_checkout=docs, sources={}, root=into).docs,
@@ -57,16 +58,29 @@ def test_a_copy_a_swap_cuts_in_two_is_made_again(tmp_path, monkeypatch, make):
 
 
 @VIEWS
-def test_a_copy_does_not_wait_for_a_sync_that_fetches(tmp_path, monkeypatch, make):
-    from beeverforge.adapters.sandbox import worktree
-
-    def held(*_a, **_k):
-        raise AssertionError("the cache key's lock was asked for")
-
-    monkeypatch.setattr(worktree, "_cache_key_held", held)
+def test_a_copy_does_not_wait_for_a_sync_that_fetches(tmp_path, make):
+    """The key is held by another thread for the whole of the copy, as a sync holds it."""
     served = _tree(tmp_path / "acme--docs", "old")
+    (tmp_path / ".locks").mkdir()
+    (tmp_path / ".locks" / "acme--docs.lock").touch()
+    lock, made = served_lock(served), []
+    lock.acquire(timeout=5)
+    try:
+        turn = threading.Thread(target=lambda: made.append(make(served, tmp_path / "views")),
+                                daemon=True)
+        turn.start()
+        turn.join(20)
+        assert made, "the copy waits for the key"
+    finally:
+        lock.release()
+    assert _read(made[0]) == {"REQ-1.md": "old", "REQ-2.md": "old"}
 
-    assert _read(make(served, tmp_path / "views")) == {"REQ-1.md": "old", "REQ-2.md": "old"}
+
+def test_whether_it_is_there_is_asked_in_one_look(tmp_path, monkeypatch):
+    """A second look could meet the swap the first did not, and call the documentation missing."""
+    served = _tree(tmp_path / "acme--docs", "old")
+    monkeypatch.setattr(type(served), "is_dir", lambda _self, **_k: False)
+    assert workspace._there(served)
 
 
 def test_documentation_that_is_not_there_is_still_said(tmp_path):

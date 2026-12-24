@@ -99,9 +99,13 @@ def why_it_stopped(note: str, language: str | None) -> str:
     from beeverforge.techlead.classify import classify
 
     # the engine's own words, where it writes them: a message that only quotes them is another stop
-    if re.match(r"job errored after retries: (\w+: )?activity task timed out\b", note, re.I):
+    engine = re.match(r"job errored after retries: (\w+: )?(activity task timed out"
+                      r"|(activity )?heartbeat timed? ?out)\b", note, re.I)
+    if engine and engine[2].lower().startswith("activity task"):
         return say(NARRATION, "park.passed.out-of-time", language)
     detail = classify(note).detail
+    if detail == "engine-interrupted" and not engine:
+        detail = ""
     return say(DETAIL if detail in DETAIL else NARRATION,
                detail if detail in DETAIL else "park.passed.a-step", language)
 

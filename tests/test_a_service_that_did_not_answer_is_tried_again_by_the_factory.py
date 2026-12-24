@@ -608,6 +608,8 @@ def test_a_note_that_only_quotes_the_engines_words_did_not_run_out_of_time():
 
     quoted = voice.why_it_stopped("job errored after retries: ValueError: the check "
                                   "`activity task timed out` failed", "en")
-    assert "ran out of time" not in quoted
+    assert "ran out of time" not in quoted and "interrupted" not in quoted
     assert "ran out of time" in voice.why_it_stopped(
         "job errored after retries: TimeoutError: activity task timed out", "en")
+    assert "interrupted" in voice.why_it_stopped(
+        "job errored after retries: ActivityError: activity Heartbeat timeout", "en")

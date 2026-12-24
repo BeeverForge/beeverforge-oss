@@ -31,6 +31,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -528,12 +529,13 @@ _LOOKS, _PAUSE = 6, 0.05
 
 
 def _which(tree: Path) -> tuple[int, int] | None:
-    """Which directory `tree` names now, or None when it names none."""
+    """Which directory `tree` names now, or None when it names none. ONE LOOK answers both: a
+    second one may meet the moment of a swap the first did not."""
     try:
         at = tree.stat()
     except (FileNotFoundError, NotADirectoryError):
         return None
-    return at.st_dev, at.st_ino
+    return (at.st_dev, at.st_ino) if stat.S_ISDIR(at.st_mode) else None
 
 
 def _there(tree: Path) -> bool:
@@ -542,7 +544,7 @@ def _there(tree: Path) -> bool:
         if look:
             time.sleep(_PAUSE)
         if _which(tree) is not None:
-            return tree.is_dir()
+            return True
     return False
 
 
