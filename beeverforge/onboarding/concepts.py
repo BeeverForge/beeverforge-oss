@@ -265,8 +265,10 @@ class Authored(NamedTuple):
 
 
 def author_for_paths(project, source: Path, paths: list[str], *, commit: str,
-                     generated_at: str, answered: list[Gap] | None = None) -> Authored:
-    """Author concepts for the modules that own `paths`, under the project's budget.
+                     generated_at: str, answered: list[Gap] | None = None,
+                     repo: str = "") -> Authored:
+    """Author concepts for the modules that own `paths`, under the project's budget. `repo` is the
+    repository `source` is a checkout of — the project's own when none is named.
 
     ONE AUTHORING FOR EVERY TRIGGER — the renewal's rule, kept: the harness the backfill would
     use (`semantic_pass_for`), the survey, the modules owning the paths by longest prefix
@@ -288,13 +290,13 @@ def author_for_paths(project, source: Path, paths: list[str], *, commit: str,
 
     # A MODULE ASKED FOR BY ITS PATH IS IN THE SURVEY even past its first two hundred: the renewal
     # asks for modules, and one left out would be authored as its parent, for ever
-    survey = ctx.survey(str(source), history=read_history(source), label=repo_of(project),
+    survey = ctx.survey(str(source), history=read_history(source), label=repo or repo_of(project),
                         including=[p for p in paths if p])
     wanted = modules_for_sources(survey, [p for p in paths if p])
     if not wanted:
         return Authored([], [], NO_MODULE_OWNS, ran=False)
     budget = _concept_budget(project, source)
-    holding, _ = corrections.standing(project, Path(source), at=generated_at)
+    holding, _ = corrections.standing(project, Path(source), at=generated_at, repo=repo)
     concepts, gaps = propose_concepts(
         survey, ask=ask_fn, budget=budget, modules=wanted, commit=commit,
         generated_at=generated_at, language=getattr(project, "language", None),

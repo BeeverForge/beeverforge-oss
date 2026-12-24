@@ -271,6 +271,7 @@ def amended(text: str, *, status: str, corrections: list[str], notes: list[str])
     if not isinstance(head, dict):
         return None
     head["status"] = status
+    head.pop("corrections", None)
     if corrections:
         head["corrections"] = corrections
     body = match.group(2).rstrip()

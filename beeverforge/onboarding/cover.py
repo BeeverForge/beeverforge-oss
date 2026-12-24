@@ -56,8 +56,9 @@ class Covered(NamedTuple):
 
 
 def cover_paths(project, bundle_dir: Path, source: Path, paths: list[str], *, commit: str,
-                generated_at: str) -> Covered:
+                generated_at: str, repo: str = "") -> Covered:
     """Author concepts for `paths` into the bundle at `bundle_dir` and say what is still uncovered.
+    `repo` is the repository the bundle describes — the project's own when none is named.
 
     NEVER RAISES: the covering is the factory's own diligence before a change, and a diligence
     that crashed the job it was protecting would be the argument for switching it off. Writes
@@ -77,7 +78,8 @@ def cover_paths(project, bundle_dir: Path, source: Path, paths: list[str], *, co
         # WHAT WAS ALREADY ANSWERED RIDES INTO THE PROMPT, so the author does not mint the same
         # question in new words — the way a gather that asked once would ask for ever.
         authored = author_for_paths(project, Path(source), wanted, commit=commit,
-                                    generated_at=generated_at, answered=answered_gaps(previous))
+                                    generated_at=generated_at, answered=answered_gaps(previous),
+                                    repo=repo)
     except Exception as exc:  # noqa: BLE001 — the change is judged as it is; nothing is lost
         log.warning("BEEVERFORGE_KNOWLEDGE_COVER_FAILED project=%s (%s)",
                     getattr(project, "name", "?"), str(exc)[:160])

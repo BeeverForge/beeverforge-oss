@@ -9455,7 +9455,8 @@ class JobRunner:
             self._emit(ticket, "note", "knowledge gate: the concepts authored here carry no "
                                        f"source commit — {unread}")
         covered = cover_paths(self.project, bundle, self.repo_path, dark, commit=commit,
-                              generated_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
+                              generated_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                              repo=(getattr(self, "_card_repo", "") or "").strip())
         self._emit(ticket, "note", f"knowledge gate: {covered.summary()}")
         if not covered.authored:
             return report, 0
