@@ -1840,7 +1840,8 @@ app.add_typer(poller_app, name="poller")
 
 
 def _poller_reading() -> tuple[dict, list[dict] | None, list[dict] | None,
-                                list[dict] | None, list[dict] | None]:
+                                list[dict] | None, list[dict] | None,
+                                list[dict] | None]:
     """The schedule's state, the jobs in flight, the deploys being watched, the requirements being
     broken down and the conversation turns being answered, from ONE gather.
 
@@ -1859,12 +1860,15 @@ def _poller_reading() -> tuple[dict, list[dict] | None, list[dict] | None,
 
     AND A REQUIREMENT BEING BROKEN DOWN AND A TURN BEING ANSWERED, which no job list counts either:
     this said "in flight: nothing" while one ran, and an install made on that word restarted the
-    worker under it (`view.list_breakdowns`, `view.list_turns`)."""
+    worker under it (`view.list_breakdowns`, `view.list_turns`).
+
+    AND WHATEVER ELSE A WORKER IS RUNNING (`view.list_other_work`)."""
     from beeverforge.floor import reading as floor
 
-    got = asyncio.run(floor.gather(want=("intake", "jobs", "watches", "breakdowns", "turns")))
+    got = asyncio.run(floor.gather(
+        want=("intake", "jobs", "watches", "breakdowns", "turns", "other")))
     return ((got.intake or {"known": False, "on": None, "note": ""}), got.jobs, got.watches,
-            got.breakdowns, got.turns)
+            got.breakdowns, got.turns, got.other)
 
 
 def _in_flight(jobs: list[dict]) -> list[dict]:
@@ -1907,7 +1911,8 @@ _NOT_ASKED: list[dict] = []
 
 def _say_flight(jobs: list[dict] | None, watches: list[dict] | None,
                 breakdowns: list[dict] | None = _NOT_ASKED,
-                turns: list[dict] | None = _NOT_ASKED, *, after_pause: bool = False) -> None:
+                turns: list[dict] | None = _NOT_ASKED,
+                other: list[dict] | None = _NOT_ASKED, *, after_pause: bool = False) -> None:
     """What is in flight, in lines a script can read: `in flight: nothing` or `in flight: N
     job(s)` — with `, N breakdown(s)` and `, N turn(s)` when those run — then `watching: N
     deploy(s)`, `breaking down: N requirement(s)` and `answering: N conversation turn(s)`,
@@ -1916,15 +1921,21 @@ def _say_flight(jobs: list[dict] | None, watches: list[dict] | None,
 
     `in flight: nothing` IS SAID ONLY WHEN NO JOB, NO BREAKDOWN AND NO TURN RUNS: an installer
     parses it, and said over a breakdown it let a restart through. A list a caller did not ask for
-    (`_NOT_ASKED`) is left unsaid, as before there was one."""
-    _say_jobs(jobs, breakdowns, turns, after_pause=after_pause)
+    (`_NOT_ASKED`) is left unsaid, as before there was one.
+
+    OF THE OTHER WORK only what a restart ends is counted there: the periodic rounds are nearly
+    always running somewhere, and an installer that waited for them would never install. Every one
+    is listed all the same."""
+    _say_jobs(jobs, breakdowns, turns, other, after_pause=after_pause)
     _say_watches(watches)
     _say_breakdowns(breakdowns)
     _say_turns(turns)
+    _say_other(other)
 
 
 def _say_jobs(jobs: list[dict] | None, breakdowns: list[dict] | None = _NOT_ASKED,
-              turns: list[dict] | None = _NOT_ASKED, *, after_pause: bool = False) -> None:
+              turns: list[dict] | None = _NOT_ASKED,
+              other: list[dict] | None = _NOT_ASKED, *, after_pause: bool = False) -> None:
     if jobs is None:
         # AN UNREAD LIST IS NOT A DRAINED FLOOR (#298): say what could not be read, and after a
         # pause say what that means for a roll — the same caution as a job that IS running.
@@ -1938,8 +1949,10 @@ def _say_jobs(jobs: list[dict] | None, breakdowns: list[dict] | None = _NOT_ASKE
     counted = [f"{len(running)} job(s)"] if running else []
     counted += [f"{len(found)} {noun}" for found, noun in ((breakdowns, "breakdown(s)"),
                                                            (turns, "turn(s)")) if found]
-    unread = [what for found, what in ((breakdowns, "breakdowns"), (turns, "conversation turns"))
-              if found is None]
+    if ended := [t for t in other or () if not t.get("safe")]:
+        counted.append(f"{len(ended)} other task(s)")
+    unread = [what for found, what in ((breakdowns, "breakdowns"), (turns, "conversation turns"),
+                                       (other, "other work")) if found is None]
     if not counted and unread:
         typer.echo(f"in flight: UNKNOWN — the {' and the '.join(unread)} could not be read "
                    f"(is the engine reachable?)")
@@ -2012,6 +2025,23 @@ def _say_turns(turns: list[dict] | None) -> None:
                    f"{_RESTART_NOT_SAFE_TURN if second else _RESTART_SAFE_TURN}")
 
 
+def _say_other(other: list[dict] | None) -> None:
+    """Every other activity a worker is running (`view.list_other_work`), since when, and what a
+    restart does to it."""
+    if other is _NOT_ASKED:
+        return
+    if other is None:
+        typer.echo("other work: UNKNOWN — what else is running could not be read (is the engine "
+                   "reachable?)")
+        return
+    typer.echo(f"other work: {len(other)} task(s)")
+    for row in other:
+        verdict = "safe" if row.get("safe") else "NOT safe"
+        typer.echo(f"    {row.get('workflow_id') or '?'}  {row.get('activity') or '?'} since "
+                   f"{row.get('since') or '?'} (attempt {int(row.get('attempt') or 1)})  "
+                   f"restart: {verdict} — {row.get('why') or ''}")
+
+
 def _describe_intake(intake: dict) -> None:
     if not intake.get("known"):
         typer.echo("poller: UNKNOWN — the schedule could not be read (is the engine reachable?)")
@@ -2060,9 +2090,9 @@ def poller_status() -> None:
     # a question about a process, for a reader whose remedy is an install, while `beeverforge
     # floor` on the same machine named the install. Same sentence, same exit code as its siblings.
     _refuse_without_the_client("the poller's schedule cannot be read", code=2)
-    intake, jobs, watches, breakdowns, turns = _poller_reading()
+    intake, jobs, watches, breakdowns, turns, other = _poller_reading()
     _describe_intake(intake)
-    _say_flight(jobs, watches, breakdowns, turns)
+    _say_flight(jobs, watches, breakdowns, turns, other)
 
 
 @poller_app.command("pause")
@@ -2087,7 +2117,8 @@ def poller_pause(
         typer.echo(f'  note: "{reason}"')
     _say_flight(outcome.data["in_flight"], outcome.data.get("watching"),
                 outcome.data.get("breaking_down", _NOT_ASKED),
-                outcome.data.get("answering", _NOT_ASKED), after_pause=True)
+                outcome.data.get("answering", _NOT_ASKED),
+                outcome.data.get("other_work", _NOT_ASKED), after_pause=True)
 
 
 @poller_app.command("resume")

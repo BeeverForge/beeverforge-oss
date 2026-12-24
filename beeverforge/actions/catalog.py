@@ -13762,9 +13762,10 @@ async def _poller_hold(*, on: bool, by: Actor, note: object) -> Outcome:
                 else "the poller was already on. Nothing was changed")
         return done(said, changed=result["changed"], was_on=result["was_on"],
                     note=result["note"], intake=intake)
-    got = await floor.gather(want=("jobs", "watches", "breakdowns", "turns"))
+    got = await floor.gather(want=("jobs", "watches", "breakdowns", "turns", "other"))
     jobs, watches = got.jobs, got.watches
-    breaking, answering = got.breakdowns, got.turns
+    breaking, answering, other = got.breakdowns, got.turns, got.other
+    ended = [t for t in other or () if not t.get("safe")]
     running = None if jobs is None else [j for j in jobs if j.get("status") == "running"]
     said = ("the poller is paused — no card in TO-DO will be picked up anywhere"
             if result["changed"] else
@@ -13775,7 +13776,7 @@ async def _poller_hold(*, on: bool, by: Actor, note: object) -> Outcome:
     elif running:
         said += (f". The pause holds new pickups only, and {len(running)} job(s) are still "
                  f"running: wait for them before rolling the deployment")
-    elif breaking or answering or breaking is None or answering is None:
+    elif breaking or answering or ended or None in (breaking, answering, other):
         said += ". No job is running"
     else:
         said += ". Nothing is in flight"
@@ -13807,6 +13808,12 @@ async def _poller_hold(*, on: bool, by: Actor, note: object) -> Outcome:
             said += (" is safe for the message: the turn is run again once on the new worker, at "
                      "the cost of the time already spent, and a second restart under its second "
                      "try ends it with an apology to the person")
+    if other is None:
+        said += (". What else is running could not be read, so this cannot say whether a restart "
+                 "would end it: do not roll the deployment until it can")
+    elif ended:
+        said += (f". {len(ended)} other task(s) are running that a restart ends: "
+                 + ", ".join(f"{t['activity']} ({t['why']})" for t in ended))
     if watches is None:
         said += (". The deploy watches could not be read, so this cannot say whether a merged "
                  "card's deploy is still being watched")
@@ -13814,7 +13821,8 @@ async def _poller_hold(*, on: bool, by: Actor, note: object) -> Outcome:
         said += (f". {len(watches)} deploy(s) of merged cards are being watched — a restart is "
                  f"safe for them: a watch resumes by itself")
     return done(said, changed=result["changed"], was_on=result["was_on"], note=result["note"],
-                in_flight=running, watching=watches, breaking_down=breaking, answering=answering)
+                in_flight=running, watching=watches, breaking_down=breaking, answering=answering,
+                other_work=other)
 
 
 async def _poller_pause(*, by: Actor, note: object = "") -> Outcome:
