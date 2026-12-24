@@ -775,6 +775,11 @@ def in_the_job(project_name: str, issue: str):
                                                              why=str(exc)[:160])
         log.warning("%s %s %s — %s", NOT_VERIFIED, project_name, issue, said)
         return PreflightVerdict(verdict="unverified", reasons=said)
+    if str(getattr(ticket, "state", None) or "open").lower() == "closed":
+        # CLOSED SINCE ITS DOOR: the text is the one verified, and nobody wants the work
+        said = _words(language)["closed_in_the_job"].format(card=_shown(issue))
+        log.warning("%s %s %s — %s", NOT_VERIFIED, project_name, issue, said)
+        return PreflightVerdict(verdict="unverified", reasons=said)
     verdict = latest(project, str(ticket.id))
     if verdict is not None and verdict.ready and verdict.digest == now:
         return PreflightVerdict(verdict="fit", touches=list(verdict.touches),
@@ -1100,6 +1105,7 @@ _SAID_TABLE = {
         "map_behind_interrupted": "The last try was interrupted: the worker running it stopped "
                                   "answering{at}, as it does when it is restarted.",
         "map_behind_interrupted_at": " while on `{step}`",
+        "closed_in_the_job": "Not started: {card} is closed.",
         "unread_in_the_job": "Not started: {card} could not be read to confirm it was verified "
                              "before the lane ({why}). It stays in its queue and is checked "
                              "again at the next pickup.",
@@ -1145,6 +1151,7 @@ _SAID_TABLE = {
         "map_behind_interrupted": "A última tentativa foi interrompida: o worker que a executava "
                                   "parou de responder{at}, como acontece quando é reiniciado.",
         "map_behind_interrupted_at": " durante `{step}`",
+        "closed_in_the_job": "Não iniciado: {card} está fechado.",
         "unread_in_the_job": "Não iniciado: não foi possível ler {card} para confirmar que foi "
                              "verificado antes da raia ({why}). Ele fica na fila e é verificado "
                              "de novo na próxima coleta.",

@@ -1550,6 +1550,11 @@ async def _start(*, project: str, issue: str, by: Actor, sandbox: str = "",
                                                           force=_said_yes(force))
     if bad is not None:
         return bad
+    # …AND STILL OPEN: closed before or during the check, it is not started, forced or not
+    from beeverforge.runtime import authorised
+
+    if why := await asyncio.to_thread(authorised.not_open, found, issue):
+        return refused(CONFLICT, why)
 
     if durable:
         return await _start_durable(found, issue, by=by, sandbox=sandbox, promote=promote,

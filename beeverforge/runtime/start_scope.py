@@ -10,6 +10,18 @@ from beeverforge.adapters.abilities import BOARD
 log = logging.getLogger("beeverforge.start_scope")
 
 
+def tracker_of(project):
+    """The project's tracker with the pickup's credential: what a start reads its card with."""
+    from beeverforge.adapters.tracker.registry import build_tracker
+    from beeverforge.credentials import tracker_token_for
+    from beeverforge.factory import bot_token_provider_for
+
+    token = tracker_token_for(project)
+    return build_tracker(project, token=token,
+                         token_provider=None if token else bot_token_provider_for(project,
+                                                                                  "tracker"))
+
+
 def refusal(project, ref: str) -> str:
     """A reason not to start, or an empty string after both reads succeed."""
     from beeverforge.adapters.board import build_board

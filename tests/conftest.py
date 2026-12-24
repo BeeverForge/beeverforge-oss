@@ -587,7 +587,11 @@ def _a_card_is_verified_before_the_lane_unless_the_test_meets_the_door(monkeypat
     monkeypatch.setattr(ready, "DEFAULT_DOOR", ready.GATE)
     if request.node.get_closest_marker("the_door"):
         return
+    from beeverforge.runtime import authorised
     from beeverforge.runtime.temporal.io import PreflightVerdict
+
+    # …and the card read once more after its check reads open: most of these starts name no card
+    monkeypatch.setattr(authorised, "_closed", lambda project, card, tracker=None: False)
 
     monkeypatch.setattr(ready, "before_the_lane",
                         lambda project, ref, *, by="the workflow": ready.Ready(
