@@ -108,6 +108,12 @@ class DocumentRecord(BaseModel):
     #: the context repository's commit it was read at, when it was read from a checkout
     commit: str = ""
     ingested_at: str = ""
+    #: the source kind that read it: "" for the file source, "mcp" for a resource server (#274)
+    source_kind: str = ""
+    #: the resource's own address when it is not a file — what a citation names (#274)
+    source_uri: str = ""
+    #: the resource's version as its server names it, or its digest — cited with the resource (#274)
+    source_version: str = ""
 
     #: `text`, `markdown`, `mermaid`, `drawio`, `svg`, `email`, `pdf`, `image` — or "" for a format
     #: no row reads (`adapters/extract/registry.py::TYPES`)
