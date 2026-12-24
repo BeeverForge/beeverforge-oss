@@ -643,8 +643,9 @@ ask for a variable that is already set.
 What a person writes to the product role, and what it answers, is sealed where it rests
 ([ADR-0070](../adr/0070-what-a-person-says-rests-sealed.md)). Sealed today: each line of the record
 of a conversation (with the names of the files, documents and acts a line carries), its running
-summary, and the files people send with their names. Who said a line, when and in which conversation
-stay readable. The engine and the harness's session files are not sealed yet.
+summary, the files people send with their names, and what the durable engine keeps. Who said a
+line, when and in which conversation stay readable. The harness's session files are not
+sealed yet.
 
 **The words are kept in no other file of the search.** The lines of a conversation are not items of
 the product's search index and have no vectors; `searches.jsonl` keeps what a search found, not
@@ -654,6 +655,16 @@ words. **What this gives up:** a line is no longer found by its meaning, only by
 (distillates and what the role remembers are still found by meaning); and the search record no
 longer says what was searched for. Each look reads the whole record, so it takes longer as the record
 grows. Files an earlier version wrote are cleaned at their next use.
+
+**In the engine**, what a person says and what the role answers are sealed with their conversation's
+key before they enter, and every other payload (inputs, results, signals, memo values, failures) is
+sealed with a key derived from the installation's. Ids, type names, task queues, memo keys and the
+reason a run was terminated stay readable. What was in the engine before stays readable until the
+engine's retention ends it. The engine's web page and the `temporal` command line show sealed
+payloads, while the factory's own reads (the panel, `beeverforge` commands) still show what they
+showed. **Every process that talks to the engine** (the worker, the panel, a `beeverforge` command,
+a chat add-on) therefore needs the same installation key and keys folder. A worker that cannot have
+the key does not start: it says why and exits, and the work waits for it in the engine.
 
 Each conversation has a key of its own, kept wrapped by the installation's key in the keys folder.
 **Deleting a conversation deletes its key**, so no copy of what it sealed opens again.
