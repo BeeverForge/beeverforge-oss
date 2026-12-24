@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
-import fcntl
 import functools
 import json
 import logging
@@ -26,6 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from beeverforge.adapters.agent.base import SessionLost, SessionTurn, final_text
+from beeverforge.locks import Waited
 from beeverforge.roles import places
 from beeverforge.roles.desk import Desk
 from beeverforge.roles.hands import Hands
@@ -305,26 +305,29 @@ def one_turn_at_a_time(home: Path, *, wait: float | None = None) -> Iterator[Non
     private_home(home)
     mark = home / WAITING
     began, marked = time.monotonic(), False
-    with (home / "turn.lock").open("w") as held:
-        try:
-            while True:
-                stop.checkpoint()
-                try:
-                    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except BlockingIOError:
-                    if wait is not None and time.monotonic() - began >= wait:
-                        raise TimeoutError(
-                            f"the session at {home.name} was busy for {wait:.0f} s") from None
-                    if wait is None and not marked:
-                        mark.touch()
-                        marked = True
-                    time.sleep(0.2)
-        finally:
-            if marked:
-                with contextlib.suppress(OSError):
-                    mark.unlink()
+    lock = places.lock_of(home / "turn.lock")
+    try:
+        while True:
+            stop.checkpoint()
+            try:
+                lock.acquire(timeout=0)
+                break
+            except Waited:
+                if wait is not None and time.monotonic() - began >= wait:
+                    raise TimeoutError(
+                        f"the session at {home.name} was busy for {wait:.0f} s") from None
+                if wait is None and not marked:
+                    mark.touch()
+                    marked = True
+                time.sleep(0.2)
+    finally:
+        if marked:
+            with contextlib.suppress(OSError):
+                mark.unlink()
+    try:
         yield
+    finally:
+        lock.release()
 
 
 def lay_the_ground(module, project, conversation: str, *, keep: Iterable[str] = ()):

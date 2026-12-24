@@ -612,6 +612,27 @@ class AcmeKnowledge:
                                                    "Acme says so."),))
 
 
+def build_lock(path, *, key="", **_kw):
+    BUILT.append(("lock", "acme"))
+    return AcmeLock()
+
+
+class AcmeLock:
+    path = "acme.lock"
+
+    def held_here(self):
+        return False
+
+    def acquire(self, *, timeout):
+        return None
+
+    def release(self):
+        return None
+
+    def held(self, *, timeout):
+        raise NotImplementedError
+
+
 def build_knowledge_source(project=None):
     BUILT.append(("knowledge_source", "acme"))
     return AcmeKnowledge()
@@ -775,6 +796,7 @@ ENTRY_POINTS = {
     "embed.acme": "build_embedder",
     "knowledge_source.acme": "build_knowledge_source",
     "preview.acme": "preview_row",
+    "lock.acme": "build_lock",
 }
 
 #: kind → (the class a stranger names, the zero-arg factory FUNCTION they may name instead), for

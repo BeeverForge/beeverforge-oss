@@ -230,6 +230,33 @@ def test_an_import_the_room_did_not_hear_is_told_when_it_is_tried_again(deployme
     assert len(told) == 1, told
 
 
+def test_an_import_tried_again_on_another_day_is_still_told(deployment,  # noqa: F811
+                                                            monkeypatch):
+    """The import's id carries the day it was planned, so a retry after midnight computes another
+    one: the record of the same folder is still the one the telling is made from."""
+    reachable = iter([False, True, True])
+    told = _telling(monkeypatch, reached=lambda: next(reachable))
+    _seeded(deployment)
+    folder = _a_round(deployment.tmp)
+    day = [23]
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, day[0], 0, 0, 22, tzinfo=tz)
+
+    # `land_import` imports the class when it runs
+    monkeypatch.setattr("datetime.datetime", _Clock)
+
+    answers = []
+    for on in (23, 24, 25):
+        day[0] = on
+        answers.append(_act(source=str(folder), yes=True))
+
+    assert all(a.ok for a in answers) and answers[1].data["existed"]
+    assert len(told) == 1, told
+
+
 def _git_ls(bare: Path) -> list[str]:
     import subprocess
 

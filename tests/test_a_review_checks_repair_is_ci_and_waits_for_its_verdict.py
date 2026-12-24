@@ -15,6 +15,7 @@ twice with findings and then passes, and one that ends Inconclusive.
 from __future__ import annotations
 
 import asyncio
+import json
 import subprocess
 import uuid
 from datetime import timedelta
@@ -898,3 +899,26 @@ async def _go_with(env, mocks, until):
         got = await until(h, env)
         await h.terminate()
         return h, got
+
+
+def test_a_credential_the_tech_leads_advice_quotes_reaches_no_reader(monkeypatch):
+    """In every field, and before the field is cut (#447): the comment on the card, and what goes
+    back to the parked decision."""
+    token = "ghp_" + "q7" + "ADVICEKEY" * 4
+    said = {"summary": "s" * 590 + " " + token, "recommend": "resume " + token,
+            "rationale": "the log holds " + token, "watch_outs": "w" * 390 + " " + token}
+    _the_judge(monkeypatch, "resume")
+
+    class Judge:
+        def advise(self, *, sandbox, workspace, situation):
+            return SimpleNamespace(summary="```json\n" + json.dumps(said) + "\n```")
+
+    posted: list[str] = []
+    monkeypatch.setattr(acts, "_judge_for", lambda _p: Judge())
+    monkeypatch.setattr(acts, "_tracker_for", lambda _p: SimpleNamespace(
+        comment=lambda _card, body: posted.append(body)))
+
+    advice = acts._do_coordinate(_item())
+
+    assert posted, "no comment was posted — nothing is measured"
+    assert token[:8] not in posted[0] + json.dumps(advice)

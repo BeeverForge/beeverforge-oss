@@ -301,6 +301,12 @@ class BoardCard(ReadModel):
     areas: list[str] | None = None
     areas_source: str | None = None
     areas_said: str | None = None
+    #: The card's place in its epic and what it waits for (#510), as refs alone: `parent` is the
+    #: parent card's ref or `None`, `children` its linked children, `depends_on` the cards its
+    #: `depends_on` front matter names. Empty when the card has none or its bulk read cannot know.
+    parent: str | None = None
+    children: list[str] | None = None
+    depends_on: list[str] | None = None
 
 
 class CardComment(ReadModel):
@@ -375,6 +381,39 @@ class BoardRead(ReadModel):
     card: CardDetail | None = None
     pr: PullRequestDetail | None = None
     why: str | None = None
+
+
+class CardRead(ReadModel):
+    """`/api/v1/cards/{project}/{ref}` — one card's detail, as the board's drawer reads it, and no
+    part of the board around it: no columns, no other card. `readable: false` when the tracker did
+    not answer the card; `comments_count` is how many comments it has, `null` when the thread could
+    not be read, and the comments themselves are paged by `CardCommentsRead`."""
+
+    ref: str | None = None
+    readable: bool | None = None
+    state: str | None = None
+    title: str | None = None
+    body: str | None = None
+    opened_by_product: str | None = None
+    started: bool | None = None
+    finished: bool | None = None
+    removes: bool | None = None
+    open: bool | None = None
+    words: dict[str, Any] | None = None
+    comments_count: int | None = None
+
+
+class CardCommentsRead(ReadModel):
+    """`/api/v1/cards/{project}/{ref}/comments` — one page of a card's thread. `comments` is `null`
+    when the thread could not be read and `[]` when nobody has commented; `total` counts the whole
+    thread (also `null` when unreadable); `next_cursor` is the `cursor` of the page after this one,
+    `""` at the end."""
+
+    ref: str | None = None
+    readable: bool | None = None
+    comments: list[CardComment] | None = None
+    total: int | None = None
+    next_cursor: str | None = None
 
 
 # ── what needs a person ─────────────────────────────────────────────────────────────────────────

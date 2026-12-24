@@ -9,7 +9,6 @@ they wrote."""
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import os
 import secrets
@@ -27,8 +26,7 @@ def _dir(project):
 @contextlib.contextmanager
 def _locked(project):
     _dir(project).mkdir(parents=True, exist_ok=True)
-    with (_dir(project) / ".lock").open("w") as held:
-        fcntl.flock(held, fcntl.LOCK_EX)
+    with places.lock_of(_dir(project) / ".lock").held(timeout=places.RECORD_LOCK_SECONDS):
         yield
 
 
@@ -69,6 +67,19 @@ def waiting(project, person: str, conversation: str) -> list[dict]:
             continue
         if (row.get("state") == WAITS and row.get("person") == person
                 and row.get("conversation") == conversation):
+            out.append(row)
+    return sorted(out, key=lambda r: r["at"])
+
+
+def of_person(project, person: str) -> list[dict]:
+    """The rows that wait for this person's yes, wherever they were proposed, oldest first."""
+    out = []
+    for path in _dir(project).glob("S*.json") if _dir(project).is_dir() else ():
+        try:
+            row = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if row.get("state") == WAITS and row.get("person") == person:
             out.append(row)
     return sorted(out, key=lambda r: r["at"])
 

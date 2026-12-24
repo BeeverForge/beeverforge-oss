@@ -243,7 +243,8 @@ def _what_holds_the_work(desk: Desk) -> list[str]:
     found = blockers.now(desk.project, language="en", repositories={},
                          by=Actor(id=desk.person, via=desk.via, scopes=frozenset({PRODUCT})))
     asked = open_questions.open_now(desk, later=True)
-    out = ["# What waits, and on whom (answer an open question with `questions` `do: answer`)",
+    out = [*_the_lane(desk), "",
+           "# What waits, and on whom (answer an open question with `questions` `do: answer`)",
            open_questions.told(asked)]
     mine = _asked_by_this_person_here(desk)
     shown = [one for one in found.items if not one.key.startswith(("outside:", "notice:"))
@@ -258,6 +259,21 @@ def _what_holds_the_work(desk: Desk) -> list[str]:
         out.append(f"Not read just now: {', '.join(found.unread)}. Do not say that nothing holds "
                    f"those.")
     return out
+
+
+def _the_lane(desk: Desk) -> list[str]:
+    """THE PROJECT'S LANE: what stops a project is its own lane, never the floor's slots. A role
+    told only of the floor answered that two slots were free about a project that could start
+    nothing."""
+    from beeverforge.product import model, parked
+    from beeverforge.runtime import lanes
+
+    jobs = parked._jobs()
+    lane = None if jobs is None else model._lane_told(desk.project, jobs)
+    return ["# The project's lane",
+            *(lanes.told_lines(lane) if lane is not None else
+              ["The project's lane could not be read just now: never count the floor's slots as "
+               "room for it."])]
 
 
 def _asked_by_this_person_here(desk: Desk) -> set[str]:
@@ -1661,8 +1677,8 @@ def withdraw_requirement(desk: Desk, number: int, why: str, their_words: str = "
     _may(desk, "withdraw")
     found = _requirement(desk, number)
     on = f"REQ-{int(number):04d}"
-    behind = ", ".join(f"REQ-{r.number:04d}" for r in desk.module().context().corpus.requirements
-                       if r.superseded_by == int(number))
+    behind = ", ".join(f"REQ-{r.number:04d}"
+                       for r in desk.module().context().corpus.left_behind(int(number)))
     replaced = str(replaced or "").strip().lower()
     if behind and replaced not in ("restore", "none"):
         raise Refused(f"{on} had replaced {behind}. Ask them what becomes of {behind}, and give "

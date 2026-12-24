@@ -47,6 +47,22 @@ async def test_a_breakdown_started_from_the_panel(session, monkeypatch, started,
     assert _state(session.project) == state
 
 
+@pytest.mark.parametrize("filed, state", [([{"ref": "#7", "ok": True}], plans.BROKEN_DOWN),
+                                          ([{"ref": "", "ok": False}], plans.WRITTEN)])
+async def test_a_breakdown_that_was_running_moves_it_only_when_it_wrote_a_card(
+        session, monkeypatch, filed, state):
+    async def running(**_kw):
+        raise catalog._AlreadyBreakingDown(filed)
+
+    monkeypatch.setattr(catalog, "_broken_down_on_the_worker", running)
+    _planned(session.project, 1)
+
+    await actions.perform("product_break_down", by=_by("cli"), project="acme", number="1",
+                          yes=True)
+
+    assert _state(session.project) == state
+
+
 async def test_accepting_from_the_command_line(session, tmp_path, monkeypatch):
     where = tmp_path / "write"
     subprocess.run(["git", "clone", "-q", ProductModule(session.project)._clone_url("acme/docs"),

@@ -271,6 +271,10 @@ services:
     # after 39 hours, against a `pids.max` of 17,435, and could no longer start a thread. The image
     # carries `tini -s` as well, for a runtime that starts it with no init at all.
     init: true
+    # LONGER THAN THE WORKER TAKES TO STOP: a minute for what is running to finish
+    # (`worker.DRAIN_SECONDS`) and a minute for what is cancelled then to end its agent. Docker's
+    # own ten seconds would kill it in the middle.
+    stop_grace_period: 150s
     # COMES BACK BY ITSELF: after a crash (the worker died of SIGBUS on 2026-12-15 and stayed down
     # until somebody noticed) and after the machine restarts. `unless-stopped`, and not `always`:
     # a person's `docker stop` or `docker compose stop` keeps it stopped, even across a reboot.

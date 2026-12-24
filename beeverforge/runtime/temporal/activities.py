@@ -8290,8 +8290,13 @@ async def tracker_budgets() -> list[dict]:
     poller failing OPEN: it scans anyway, as it always has, and the floor says the safety net is
     missing rather than pretending the budget is fine."""
     from beeverforge.floor.reading import budgets
+    from beeverforge.lifecycle import project as project_record
 
-    return await asyncio.to_thread(budgets)
+    rows = await asyncio.to_thread(budgets)
+    # A VENDOR QUOTA'S PAUSE AND ITS END ARE IN THE CARD RECORD (#510): once per episode per
+    # project, however many ticks it spans; the read itself is unchanged.
+    await asyncio.to_thread(project_record.for_budgets, rows)
+    return rows
 
 
 @activity.defn
@@ -9821,6 +9826,9 @@ async def start_jobs(inp: StartJobsInput) -> list[str]:
     claims_first = shared_board(project)
     started: list[str] = []
     in_its_place = await _places_for_new_cards(client, inp.project)
+    # ITS PLACE AMONG EVERY CARD WAITING IN THE COLUMN (#507), not among the cards this call was
+    # handed: one the pre-flight refused or left unverified still holds its place
+    in_the_column = await _places_in_the_column(project, inp.pickup_status) if inp.issues else {}
     for issue in inp.issues:
         # THE PREFIX OF THE JOB'S BRANCH (#742), stamped as the image is. A setting that is no
         # prefix is about the deployment: refused for every card, as the box is above. A card whose
@@ -9849,6 +9857,7 @@ async def start_jobs(inp: StartJobsInput) -> list[str]:
                           branch_prefix=prefix,
                           language=str(getattr(project, "language", "") or ""), box=traits,
                           adjust_passes=project.adjust_passes, shared_board=claims_first,
+                          queue_position=in_the_column.get(str(issue)),
                           deadline_skips=deadline_skips(project),
                           lead_is_a_session=is_a_session(project),
                           stops_have_codes=True,
@@ -9879,6 +9888,30 @@ async def start_jobs(inp: StartJobsInput) -> list[str]:
                 raise
     activity.logger.info("poll started %s for %s", started, inp.project)
     return started
+
+
+async def _places_in_the_column(project, status: str) -> dict[str, int]:
+    """`{ref: 1-based place}` of every card in the pickup column as the board lists it now, or {}
+    when it cannot be read: a position nobody could read is absent from the job's row, never
+    made up (#507)."""
+    try:
+        from beeverforge.adapters.board import build_board
+        from beeverforge.credentials import tracker_token_for
+        from beeverforge.factory import bot_token_provider_for
+
+        token = tracker_token_for(project)
+        if not token:
+            provider = bot_token_provider_for(project, "tracker")
+            token = provider() if provider else None
+        board = build_board(project, token=token)
+        if board is None:
+            return {}
+        refs = await asyncio.to_thread(lambda: [str(n) for n in board.items_in_status(status)])
+    except Exception as exc:  # noqa: BLE001 — telemetry is additive; the card starts all the same
+        activity.logger.info("the pickup column of %s could not be read for its cards' places (%s)",
+                             project.name, str(exc)[:160])
+        return {}
+    return {ref: place for place, ref in enumerate(refs, start=1)}
 
 
 async def _places_for_new_cards(client, project_name: str):
@@ -9946,6 +9979,7 @@ def _do_coordinate(item: CoordinatorItem) -> dict:
     from beeverforge.adapters.sandbox.base import Workspace
     from beeverforge.adapters.sandbox.registry import judging_worktree
     from beeverforge.contracts import parse_advice
+    from beeverforge.product.model import WITHHELD_CREDENTIAL, scrub_credentials
 
     opts = "\n".join(
         f"- {o.get('key')}: {o.get('label')}"
@@ -9971,7 +10005,9 @@ def _do_coordinate(item: CoordinatorItem) -> dict:
             workspace=Workspace(path=tmp, branch="main", base_branch="main"),
             situation=situation,
         )
-        advice = parse_advice(_sizer_result_text(res))
+        advice = parse_advice(
+            _sizer_result_text(res),
+            withhold=lambda said: scrub_credentials(said, userinfo=WITHHELD_CREDENTIAL + "@"))
     except Exception as exc:  # noqa: BLE001 — the decision still parks; it just parks unexplained
         activity.logger.warning("could not read the coordinator's advice for %s (%s)",
                                 item.issue, str(exc)[:120])
@@ -11380,7 +11416,9 @@ async def record_job_metrics(inp: JobMetricsInput) -> None:
     def _do() -> None:
         record_job(project=inp.project, issue=inp.issue, ts=inp.ts, state=inp.state,
                    title=inp.title, wall_s=inp.wall_s, total_cost_usd=inp.total_cost_usd,
-                   pr_url=inp.pr_url, knowledge=inp.knowledge, agent_runs=inp.agent_runs)
+                   pr_url=inp.pr_url, knowledge=inp.knowledge, agent_runs=inp.agent_runs,
+                   spent_turns=inp.spent_turns, effort_budget_turns=inp.effort_budget_turns,
+                   lanes=inp.lanes, queue_position=inp.queue_position)
 
     try:
         await asyncio.to_thread(_do)

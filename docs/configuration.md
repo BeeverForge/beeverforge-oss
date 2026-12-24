@@ -368,6 +368,14 @@ post_merge_deploy:
 > Under `review_mode: blocking`, a rejected review with actionable findings gets the loop as
 > before.
 
+**`forecast_field:` — where an expected date is written.** A project whose board is GitHub
+Projects can name one of its DATE fields here, e.g. `forecast_field: "Expected finish"`. The
+catalogue action `card_forecast` (`project`, `issue`, `date` as `YYYY-MM-DD`) then writes that date
+into the field on the card's board item. Absent (the default), the action writes nothing and says
+why. Writing the same date twice changes nothing; a missing field or one that is not a date field
+is refused with its own coded reason and nothing is created; no comment is ever posted. Where the
+date comes from — a sizer, a planner, a person — is the caller's; the action only writes it.
+
 > **`e2e_workflow` — deliberate e2e, not every-PR (ADR-0008).** e2e is heavy, so it comes off
 > the PR CI and runs when you drop an `e2e`-labelled ticket: the platform dispatches the
 > workflow, watches it, and comments pass/fail on the ticket (DONE / ON_HOLD). Pair it with a
@@ -1082,6 +1090,57 @@ task queue is `beeverforge-jobs` and its schedules are named `beeverforge-*`; 0.
 - **Up to twice the concurrent activities while 0.7's work drains**: each queue's worker runs up
   to 8. One job at a time is still held by `max_concurrent_jobs`.
 
+### One namespace is one deployment: what it owns in the engine
+
+One Temporal namespace is one deployment. Everything a deployment owns in the engine lives inside
+that namespace and nowhere else: its task queue, its schedules and its floor. Never register two
+deployments in one namespace; two deployments each get their own namespace, and then nothing below
+can collide.
+
+- **The namespace** is `TEMPORAL_NAMESPACE` (unset: `default`). All the resources below are scoped
+  to it by Temporal.
+- **The task queue** is `beeverforge-jobs`. A 0.7 deployment upgraded in place also polls
+  `openfactory-jobs` until 1.0, as above; nothing new starts there.
+- **The schedules** are fixed ids inside the namespace, not prefixed with the namespace's name, for
+  the same reason: the namespace is the boundary. The deployment-wide ones are `beeverforge-poller`,
+  `beeverforge-preview-reaper`, `beeverforge-metrics-purge`, `beeverforge-metrics-backup`,
+  `beeverforge-work-history`, `beeverforge-card-comments` and `beeverforge-techlead-wake`. The per-project ones are
+  `<prefix>-<project>` for `beeverforge-product-sweep`, `beeverforge-techlead-watch`,
+  `beeverforge-card-questions` and `beeverforge-okf-refresh`.
+- **The floor's capacity** is `BEEVERFORGE_MAX_CONCURRENT_JOBS`, counted in that namespace: the
+  running `JobWorkflow` and `BoxProveWorkflow` executions of this namespace and no other. Each
+  deployment has its own capacity; one deployment's running jobs take no slot of another's.
+
+`beeverforge/runtime/temporal/scope.py::deployment_scope` is the code's one statement of this, and
+`tests/test_the_engine_is_one_deployment_per_namespace.py` runs two namespaces against a real
+self-hosted engine to hold it.
+
+### Locks: one host or every host
+
+Every lock the deployed processes take — the product's semaphore, the registry's write lock, the
+product stores, the box proof, the repository cache, the deferred queue, the telemetry publications
+and the base-red hold — is taken through one port (`beeverforge.locks`). One standalone lock stays
+outside the port by design: `beeverforge/orchestrator/session_guard.py`, a pytest plugin copied into
+a client's box where only that box's interpreter and pytest are guaranteed; the guard test names it
+as the one declared exception. `BEEVERFORGE_LOCK` names the kind:
+
+- **`file`** (unset, the default) is today's `flock`: every thread, process and container on one
+  host.
+- **`shared`** is a lease in `BEEVERFORGE_LOCK_STORE`, a directory every host of the deployment
+  sees (a shared volume; `mkdir` is the exclusion, and the lease lets go of a holder that died).
+  Select it on every host of a deployment whose workers span machines; without the directory it
+  refuses by name. The product's semaphore is keyed by the product, so two hosts with separate
+  journals still take one lock per product.
+
+What `shared` does not do yet: the product's write log (`work.json`) stays under each host's own
+journal root, so a write on one host does not see the items another host saved, unless the hosts
+share that directory. An onboarding or a box proof whose process died reads as running until its
+lease ends (two minutes). A holder whose lease cannot be renewed past that time is not stopped:
+another host may take the lock, and `BEEVERFORGE_LOCK_LEASE_LOST` is logged.
+
+The project registry stays a YAML file written only through its actions; there is no registry lock
+provider.
+
 ---
 
 ## 7. Temporal Cloud connection
@@ -1094,6 +1153,14 @@ TEMPORAL_API_KEY=<from $SSM_PREFIX/temporal-api-key>
 ```
 The panel's **Engine ↗** deep-links resolve automatically: a `*.tmprl.cloud` endpoint →
 the Cloud console; anything else → the local dev-server UI.
+
+**Temporal Cloud is a tested engine target.** The core's CI passes the repository secrets
+`TEMPORAL_CLOUD_ENDPOINT`, `TEMPORAL_CLOUD_NAMESPACE` and `TEMPORAL_CLOUD_API_KEY` to the
+integration job as `TEST_TEMPORAL_CLOUD_ENDPOINT`, `TEST_TEMPORAL_CLOUD_NAMESPACE` and
+`TEST_TEMPORAL_CLOUD_API_KEY`; `tests/test_the_engine_is_one_deployment_per_namespace.py` then
+connects with API-key TLS, runs a workflow through a worker and checks the connection presented
+its key. Without those secrets the test skips naming what is missing; self-hosted Temporal is
+the same file's other fixture and stays tested on every run.
 
 **The gate key.** The panel seals every answer to a human gate (the production approval, the
 merge gate) and the worker acts only on a sealed one, so a signal sent to the engine by anybody
@@ -1795,6 +1862,37 @@ behaviour.
   version and source, the attempt, the scores and the verdict. This is what you compare against the
   cards people later corrected or closed before you move the bar. The judge's cost is metered as
   `product_card_judge`.
+
+### Filing a card again: a key, its bounds and its secret (#1170, #1171)
+
+`product_file_defect` and `product_file_ticket` take an optional `key`: 8 to 128 characters of
+letters, digits and `.`, `_`, `:`, `-`. A repeat with the same key, row, caller and normalised
+parameters files nothing and answers the first card (`data.repeat: true`); the same key with
+different content answers 409 `key_reused` naming the card the key filed. A caller waiting on a
+pending key gets 409 `key_in_flight`, and callers that retry after a timeout do not file twice.
+Without a key the rows behave as before.
+
+A key belongs to one project and one caller (`by.id`; an anonymous caller is its credential's own
+name), and lives in one file per project under the product's state directory
+(`filing_keys-<project>.json` under `paths.product_state_dir`:
+`$BEEVERFORGE_LOG_DIR/_products/<product>/`, or `<registry dir>/logs/_products/<product>/`
+when the journal root is unset). A key is kept for **7 days**; a repeat after that files
+again. A project holds at most **10,000 live keys** — a bound per project, not per caller. At the
+bound a new keyed call is refused 503 `key_store_full` and files nothing; its sentence says the
+call may be sent without a key and when the oldest key expires. No key is dropped early to make
+room, and a repeat of a key already held still answers its card.
+
+The filed card's front matter carries `filing_key`, the HMAC-SHA256 of
+`project | subject | key` under the deployment secret `BEEVERFORGE_FILING_KEY_SECRET` (read through
+the credential store; when none is declared, `filing.key` beside the registry is made on first use,
+0600, and both halves of a deployment that share that directory use it). The key itself is never on
+the card. A call cut off after the card was written is settled on retry by reading the board for
+that proof; a proof copied onto a second card is refused 409 `key_ambiguous` naming every card it
+matches. A store, secret or board that cannot be read refuses a keyed call 503 `unavailable` before
+anything is filed, and a failed tracker write drops the pending record so a retry files.
+
+Full command-line and front-end behaviour is in
+[`docs/reference/the-front-end-api.md`](reference/the-front-end-api.md).
 
 ### Another pass on a change that waits on you (#448)
 

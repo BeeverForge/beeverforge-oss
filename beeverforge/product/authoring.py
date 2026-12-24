@@ -1266,7 +1266,8 @@ def _requester_front_matter(who: str, forge: str = "", belongs_to: str = "",
                             deliverable: str = "", manual_verify: bool = False,
                             proves_with: tuple[str, ...] = (), waits_by: str = "",
                             waits_at: str = "", needs: tuple | list = (),
-                            deliverable_path: str = "", unread: list[str] | None = None
+                            deliverable_path: str = "", unread: list[str] | None = None,
+                            filing_key: str = ""
                             ) -> list[str]:
     """`requester:` (and `requester_forge:`) as YAML front matter — the machine-readable half of
     `Pedido por`.
@@ -1322,6 +1323,8 @@ def _requester_front_matter(who: str, forge: str = "", belongs_to: str = "",
         keys.append(f"needs: {json.dumps(declared, ensure_ascii=False)}")
     if (deliverable_path or "").strip():
         keys.append(f"deliverable_path: {json.dumps(deliverable_path.strip(), ensure_ascii=False)}")
+    if filing_key:
+        keys.append(f"filing_key: {json.dumps(filing_key)}")
     if not keys:
         return []
     return ["---\n" + "\n".join(keys) + "\n---"]
@@ -2595,7 +2598,8 @@ def _delete_landed_branch(forge, docs_repo: str, branch: str) -> None:
 
 
 def ticket_body(*, described: str, reported_by: str, source: str, docs_repo: str = "",
-                requester_forge: str = "", card: str = "", language: str | None = None) -> str:
+                requester_forge: str = "", card: str = "", language: str | None = None,
+                filing_key: str = "") -> str:
     """The card a person asked for, as they described it — filed as described, not derived.
 
     NO REQUIREMENT IS CITED, BECAUSE NONE WAS ARGUED. `issue_body` cites the promise it executes and
@@ -2604,7 +2608,7 @@ def ticket_body(*, described: str, reported_by: str, source: str, docs_repo: str
     executor reads what the person said, attributed, and where; the criterion of done is theirs to
     confirm before the work starts."""
     said = _said(language)
-    lines = [*_requester_front_matter(reported_by, requester_forge),
+    lines = [*_requester_front_matter(reported_by, requester_forge, filing_key=filing_key),
              f"{_marker(_FROM_A_REQUEST, language)} — {said['request_kind']}",
              f"{said['requested_by']} {_named(reported_by, requester_forge, language)}"]
     if source:
@@ -2627,7 +2631,7 @@ def ticket_body(*, described: str, reported_by: str, source: str, docs_repo: str
 def defect_body(*, restated: str, reported_by: str, severity: str, source: str,
                 requirement, requirement_path: str, docs_repo: str, commit: str = "",
                 requester_forge: str = "", card: str = "", language: str | None = None,
-                linked: str = "") -> str:
+                linked: str = "", filing_key: str = "") -> str:
     """The issue body for a broken promise — classified, and citing what it breaks.
 
     The executor reads this cold, so everything it needs is HERE: what reality is doing, which
@@ -2643,7 +2647,7 @@ def defect_body(*, restated: str, reported_by: str, severity: str, source: str,
     # defect that cites none told the coding agent a requirement exists that nobody can find
     said = _said(language)
     kind = said["defect_breaks"] if requirement is not None else said["defect_broken"]
-    lines = [*_requester_front_matter(reported_by, requester_forge),
+    lines = [*_requester_front_matter(reported_by, requester_forge, filing_key=filing_key),
              f"{_marker(_FROM_A_DEFECT, language)} — {kind}"]
     if severity:
         # only when somebody actually judged one. The first version printed "Gravidade: média"
@@ -3791,8 +3795,8 @@ def drop_requirement(*, docs_repo: str, clone_url: str, path: str, number: int,
 
 
 def _left_behind(folder: Path, number: int) -> list:
-    """The requirements that `number` had replaced, and still point at it."""
-    return [r for r in load_corpus(folder).requirements if r.superseded_by == number]
+    """`Corpus.left_behind`, read off the clone being written."""
+    return load_corpus(folder).left_behind(number)
 
 
 def _under_the_status(text: str, line: str) -> str:

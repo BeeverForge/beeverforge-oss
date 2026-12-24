@@ -54,10 +54,11 @@ def test_a_mismatched_pair_is_named_and_the_card_is_not_said_to_be_outside(sessi
     monkeypatch.setattr(urllib.request, "urlopen", site)
     tracker = JiraTracker(site="https://acme.atlassian.net", project_key="DAR",
                           email="a@b.example", token="t", scope_jql='labels = "of-api"')
-    module = ProductModule(session.project)
+    module = ProductModule(session.project.model_copy(update={"language": "pt-BR"}))
     got = module.promote(["DAR-2"], actor=ADMIN, board=JiraProjectBoard(tracker))[0]
-    assert not got.ok and "a@b.example" in got.detail
-    assert got.detail != board_move_said("outside_the_slice", ref="DAR-2", project="acme")
+    assert not got.ok
+    # one sentence of the reply's own language, with nothing appended to it
+    assert got.detail == board_move_said("wrong_pair", email="a@b.example", language="pt-BR")
 
 
 def test_an_unread_board_is_said_in_the_projects_language(session):
