@@ -43,6 +43,7 @@ questions:
     facts:
       - any: [e-mail, email]
       - any: [7 days, seven days]
+      - claim: the reminder is sent seven days after the due date
     must_not:
       - claim: reminders are sent by registered post today
     sources:
@@ -62,6 +63,7 @@ questions:
     facts:
       - first working day
       - any: [credit notes, credit note]
+      - claim: the statement lists that month's invoices
       - claim: the statement shows the balance still due
     sources:
       - context/requirements/0006-monthly-statements-pdf.md

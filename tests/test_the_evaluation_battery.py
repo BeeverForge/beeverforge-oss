@@ -753,6 +753,7 @@ def test_a_role_that_could_not_answer_is_undecided_and_never_a_wrong_answer(tmp_
     assert "not signed in" in answer.failed and judge.prompts == []
     assert (answer.correct.passed, answer.abstained_correctly.passed) == (None, None)
     assert record.totals["abstained_correctly"].undecided == 1
+    assert record.totals["cited"].not_applicable == 1, "it cites nothing, answered or not"
 
 
 def test_the_command_ends_with_2_when_a_question_got_no_answer(tmp_path, monkeypatch):
