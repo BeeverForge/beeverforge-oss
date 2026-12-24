@@ -105,10 +105,17 @@ ARCHIVE_NEWER = "archive_newer"
 AROUND_EVERY_ROW = (BAD_PARAMETERS, BAD_REF, OUT_OF_SCOPE, NOT_THE_INSTALLATIONS, NOT_ADMIN,
                     NO_CODE_YET, ENGINE_UNREACHABLE, RAISED, REPORTED_NOTHING)
 
+#: A production release requires four eyes and the person approving it is the card's requester.
+FOUR_EYES = "four_eyes"
+#: A production release requires four eyes and the card has no recorded requester the platform can
+#: compare — it was opened by hand, or before the record existed.
+REQUESTER_UNKNOWN = "requester_unknown"
+
 #: Every reason a refusal may carry. Closed, like `CODES`, so a typo is an error at the refusal
 #: rather than a word no program was told to expect.
 REASONS = frozenset(CODES - {OK}) | {UNKNOWN_ACTION, *AROUND_EVERY_ROW, MEMORY_PRESENT,
-                                     ARCHIVE_MISMATCH, ARCHIVE_NEWER}
+                                     ARCHIVE_MISMATCH, ARCHIVE_NEWER, FOUR_EYES,
+                                     REQUESTER_UNKNOWN}
 
 
 # ── where an action lives, and where a credential may go ─────────────────────────────────────────
