@@ -8,7 +8,8 @@ import builtins
 import re
 
 _BUILT_IN = sorted(name for name, value in vars(builtins).items()
-                   if isinstance(value, type) and issubclass(value, BaseException))
+                   if isinstance(value, type) and issubclass(value, BaseException)
+                   and value is not Warning)    # a word people use
 #: a traceback, a built-in exception by its name, or a class named as one
 EXCEPTION = re.compile(r"Traceback \(most recent call last\)"
                        rf"|\b(?:{'|'.join(_BUILT_IN)})\b"

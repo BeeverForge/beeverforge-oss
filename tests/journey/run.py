@@ -293,7 +293,12 @@ def main() -> int:
     legs = [a for a in sys.argv[1:] if a in LEGS] or list(LEGS)
     if os.environ.get("JOURNEY_RUNS"):
         Path(os.environ["JOURNEY_RUNS"]).mkdir(parents=True, exist_ok=True)
-    fetch_engine()  # once, before the legs: they would all download it at once
+    try:
+        fetch_engine()  # once, before the legs: they would all download it at once
+    except Exception as exc:  # noqa: BLE001 — said by name, and no leg can run without it
+        print(f"FAIL the engine could not be fetched, so no leg ran: {type(exc).__name__}: "
+              f"{str(exc)[:600]}")
+        return 1
     if len(legs) == 1:
         return min(one(legs[0]), 99)
     # every leg is a process of its own: the platform keeps one deployment per process
