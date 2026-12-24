@@ -343,3 +343,67 @@ def test_a_missing_server_credential_is_said_and_no_request_is_sent(
     assert report.failed_sources and "mcp" in report.failed_sources[0].lower()
     assert server.requests == [] and report.ingested == ["README.md"]
     assert "mcp-missing" in caplog.text or "mcp-missing" in " ".join(report.failed_sources)
+
+
+@pytest.mark.parametrize("uri", [
+    "wiki://finance/../secret/payroll", "wiki://finance/a/./b",
+    "wiki://finance/%2e%2e/secret", "wiki://finance/%252E%252E/secret",
+    "wiki://finance/..\\secret",
+])
+def test_a_uri_that_climbs_out_of_its_scope_is_out_of_scope(uri):
+    from beeverforge.product.documents.mcp import in_scope
+
+    assert not in_scope(uri, ("wiki://finance",))
+    assert in_scope("wiki://finance/q3..q4", ("wiki://finance",))
+
+
+def test_a_kind_nobody_knows_is_said_and_the_files_are_still_read(tmp_path, monkeypatch, server):
+    project = _project(tmp_path, server.url)
+    documents = project.product.documents.model_copy(update={"kind": "mpc"})
+    object.__setattr__(project, "product",
+                       project.product.model_copy(update={"documents": documents}))
+
+    report = _ingest(project, _tree(tmp_path), monkeypatch, tmp_path)
+
+    assert report.ingested == ["README.md"]
+    assert report.failed_sources and "documents.kind" in report.failed_sources[0]
+
+
+def test_removing_the_source_takes_its_documents_out_of_the_index(tmp_path, monkeypatch, server):
+    from beeverforge.product.key import product_key
+
+    project = _project(tmp_path, server.url)
+    tree = _tree(tmp_path)
+    _ingest(project, tree, monkeypatch, tmp_path)
+    assert _mcp_records(product_key(project))
+
+    object.__setattr__(project, "product",
+                       project.product.model_copy(update={"documents": None}))
+    report = _ingest(project, tree, monkeypatch, tmp_path)
+
+    assert report.removed and all(p.startswith(".mcp/") for p in report.removed)
+    assert set(_records(product_key(project))) == {"README.md"}
+
+
+def test_the_budget_bounds_the_whole_pass_not_each_source(tmp_path, monkeypatch, server):
+    from beeverforge.product.documents.ingest import Report
+    from beeverforge.product.documents.sources import ingest_sources
+
+    now, given = [100.0], []
+
+    class Row:
+        def __init__(self, kind):
+            self.kind = kind
+
+        def ingest(self, project, *, root, budget_seconds, clock):
+            given.append(budget_seconds)
+            now[0] += 60.0
+            return Report(product="p")
+
+    monkeypatch.setattr("beeverforge.adapters.document_source.registry.configured_sources",
+                        lambda _p: [Row("file"), Row("mcp")])
+
+    ingest_sources(_project(tmp_path, server.url), root=tmp_path, budget_seconds=90,
+                   clock=lambda: now[0])
+
+    assert given == [90.0, 30.0]

@@ -236,10 +236,12 @@ exactly what it did by `explain`.
 deployment. The `.md` files directly in it are inlined; the ones under
 `$BEEVERFORGE_GUIDELINES_DIR/reference/` are indexed and read on demand.
 
-**How a change is shown to work.** The house rule for any behaviour is a guard and a mutation
-plan that proves the guard bites: `tools/mutations/` holds one plan per claim, run by
-`tools/mutate.py`, and every row must turn its test red. This page has one,
-`tools/mutations/the_developer_guide_runs.py`. When you change a prompt or a guideline, run
+**How a change is shown to work.** By what the platform left on record, never by a comparison with
+a sentence or with its own source. `tests/journey/` plays a card's whole life with scripted models
+on a real engine, board and repository (`python -m tests.journey.run`, about a minute and a half):
+a power cut, a refused change, a conflict, a divided card, a red main line. What the platform DOES
+gets one step there, or a small test on a real bed when the journey cannot reach it; what a role
+SAYS is mended on its page. When you change a prompt or a guideline, run
 `beeverforge explain --full` on a project and read the text the agent will read.
 
 **The one behaviour that is not written in markdown yet: the product role's gestures.** What a

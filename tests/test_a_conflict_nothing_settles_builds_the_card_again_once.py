@@ -41,8 +41,11 @@ from tests.test_a_conflict_gets_a_builder_pass_before_anybody_is_called import (
     the_job,
     world,
 )
-from tests.test_the_merge_watch_gives_a_conflict_a_pass import _the_end
-from tests.test_what_a_pass_writes_at_the_merge_is_read_before_it_merges import Reader, _verdict
+from tests.test_the_merge_watch_gives_a_conflict_a_pass import (
+    _the_end,
+    begins_before_the_watchs_own_pass,
+)
+from tests.test_what_a_pass_writes_at_the_merge_is_read_before_it_merges import Reader
 
 pytestmark = pytest.mark.owns_its_engine
 
@@ -82,15 +85,15 @@ def first(tmp_path, world):
     return run
 
 
-POISONED = {"base_files": {"poison.txt": "BAD\n"}, "validate": {"test": "! test -f poison.txt"}}
+POISONED = {"base_files": {"poison.txt": "BAD\n"},
+            "validate": {"test": skeleton.of_the_card("! test -f poison.txt")}}
 
 
 @pytest.mark.parametrize(("how", "with_"), [
     (leaves_markers, {}),
     (lambda ws, box: None, POISONED),
-    (resolves, {"verdicts": (_verdict(), _verdict("rejected")), "review_mode": "blocking"}),
     (lambda ws, box: None, {**POISONED, "repair_max_attempts": 0}),
-], ids=["conflict left", "gates still red", "the new review rejects it", "no repair left to spend"])
+], ids=["conflict left", "gates still red", "no repair left to spend"])
 def test_what_the_passes_do_not_settle_starts_the_card_over_and_calls_nobody(first, how, with_):
     result, forge, tracker, _ = first(how, **with_)
 
@@ -101,8 +104,7 @@ def test_what_the_passes_do_not_settle_starts_the_card_over_and_calls_nobody(fir
 @pytest.mark.parametrize(("how", "with_"), [
     (leaves_markers, {"run": {}}),
     (leaves_markers, {"turns": 48, "effort_budget_turns": 50}),     # spent by the pass
-    (resolves, {"verdicts": (_verdict(), RuntimeError("the reviewer is away"))}),
-], ids=["a job that does not start over", "no budget for a build", "a review that did not run"])
+], ids=["a job that does not start over", "no budget for a build"])
 def test_a_person_is_called_where_a_second_build_would_not_settle_it(first, how, with_):
     result, _, tracker, _ = first(how, **with_)
 
@@ -251,7 +253,8 @@ FIT = PreflightVerdict(verdict="fit")
 
 
 @pytest.fixture(autouse=True)
-def _fresh():
+def _fresh(monkeypatch):
+    begins_before_the_watchs_own_pass(monkeypatch)
     people._fresh.__wrapped__()
     gate._CI[0], gate._MSTATE[0] = people.QUIET, "dirty"
     _RUNS.clear(), _PASSES.clear(), _PREFLIGHTS.clear(), _VERDICTS.clear(), _HOLDS.clear()

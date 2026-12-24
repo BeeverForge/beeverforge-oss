@@ -564,6 +564,8 @@ def _approvers(r: Reading, n: Pseudonyms) -> Answer:
 
 
 def _proof(r: Reading, n: Pseudonyms) -> Answer:
+    from beeverforge.box_prove import FORGE_STEPS
+
     if not any(p.repositories for p in r.projects):
         return UNKNOWN, "no repository is registered here", []
     results, said, pointers = [], [], []
@@ -576,8 +578,15 @@ def _proof(r: Reading, n: Pseudonyms) -> Answer:
                 said.append(f"{who}: the proof could not be read")
                 continue
             state = repo.box.get("state", "")
+            # WHAT THE FORGE RUNS AND THE BOX DOES NOT (`box_prove.FORGE_STEPS`) IS SAID AND FAILS
+            # NOTHING: a deployment that certifies today does not stop because this learned to see
+            # more. The finding's first line names tools and never the repository's own words.
             results.append(PASS if repo.box.get("valid") is True else FAIL)
-            said.append(f"{who}: {state}")
+            behind = [f"warning: {str(a.get('message') or '').partition(chr(10))[0]} — "
+                      f"`beeverforge box prove` names each step; add it to `validate:`, or declare "
+                      f"it under `forge_only:`" for a in repo.box.get("advisories") or []
+                      if a.get("check") == FORGE_STEPS]
+            said.append("; ".join([f"{who}: {state}", *behind]))
     return combined(results), "; ".join(said), pointers
 
 

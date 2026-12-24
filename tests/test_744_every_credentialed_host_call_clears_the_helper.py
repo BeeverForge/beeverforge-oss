@@ -111,13 +111,13 @@ def _main_of(url: str, tmp_path: Path) -> str:
     """The forge's `main`, read with no helper (so the record is left alone)."""
     done = subprocess.run(["git", "-c", "credential.helper=", "ls-remote", "--", url,
                            "refs/heads/main"], capture_output=True, text=True, check=True,
-                          cwd=tmp_path)
+                          cwd=tmp_path, env=first.untraced())
     return done.stdout.split()[0]
 
 
 def test_a_modules_own_environment_is_kept_beside_the_cleared_helper(monkeypatch):
     """A module that builds its own environment (the knowledge pipeline, the preview) hands it to
-    `forge_env`: its entries stay, the count is read from it, and the helper lands after them."""
+    `signed`: its entries stay, the count is read from it, and the helper lands after them."""
     from beeverforge import gitcredential
 
     monkeypatch.delenv("GIT_CONFIG_COUNT", raising=False)
@@ -125,11 +125,15 @@ def test_a_modules_own_environment_is_kept_beside_the_cleared_helper(monkeypatch
            "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "beeverforge.probe",
            "GIT_CONFIG_VALUE_0": "kept"}
 
-    env = gitcredential.forge_env(f"https://x-access-token:{SECRET}@127.0.0.1:1/o/r.git", own)
+    argv, env = gitcredential.signed(
+        ["git", "ls-remote", "--", f"https://x-access-token:{SECRET}@127.0.0.1:1/o/r.git"], own)
 
-    assert env == {**own, "GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_1": "credential.helper",
-                   "GIT_CONFIG_VALUE_1": ""}
-    assert gitcredential.forge_env("/srv/forge/o/r.git", own) is None
+    assert argv == ["git", "ls-remote", "--", "https://127.0.0.1:1/o/r.git"]
+    assert {k: env[k] for k in own if k != "GIT_CONFIG_COUNT"} == {
+        k: v for k, v in own.items() if k != "GIT_CONFIG_COUNT"}
+    assert (env["GIT_CONFIG_KEY_1"], env["GIT_CONFIG_VALUE_1"]) == ("credential.helper", "")
+    assert gitcredential.signed(["git", "fetch", "--", "/srv/forge/o/r.git"], own) == (
+        ["git", "fetch", "--", "/srv/forge/o/r.git"], own)
 
 
 def test_the_served_forge_does_make_git_ask_the_helper_to_store_the_token(helper, served,
@@ -137,7 +141,7 @@ def test_the_served_forge_does_make_git_ask_the_helper_to_store_the_token(helper
     """The measure works: a credentialed clone with the person's config in effect stores the
     token, so an empty record below is the cleared list and not a forge that asks for nothing."""
     subprocess.run(["git", "clone", "-q", "--", served, str(tmp_path / "c")], check=True,
-                   capture_output=True)
+                   capture_output=True, env=first.untraced())
     assert "store" in _asked(helper)
 
 
@@ -395,9 +399,11 @@ def test_the_tech_leads_diagnosis_checkout_never_asks_the_operators_helper(helpe
 def test_the_boxed_jobs_clone_never_asks_the_operators_helper(helper, served, monkeypatch,
                                                               tmp_path):
     """`boxed_job._clone`: its clone of the job's repository."""
+    from beeverforge import gitcredential
     from beeverforge.runtime import boxed_job
 
-    monkeypatch.setattr(boxed_job, "clone_url", lambda cfg, token: served)
+    monkeypatch.setattr(boxed_job, "clone_url", lambda cfg, token: (
+        served if token else gitcredential.plain(served)))
     cfg = boxed_job.BoxConfig(project="p", issue="1", repo="o/r")
 
     boxed_job._clone(cfg, tmp_path / "job", token="t")

@@ -129,6 +129,15 @@ class FakeForge:
     def disable_auto_merge(self, *, pr: str) -> None:
         self.auto_merge_disabled = True
 
+    # WHETHER A MERGE IS ARMED, AS THE PORT'S ROWS SAY IT (`forge.base.arming_of`): armed once
+    # `merge_pr` armed it (`arm_only`) and until it is withdrawn. A fake that could not say would
+    # hold every pass on an open pull request, which is what a row that cannot say does.
+    def auto_merge_armed(self, *, pr: str):
+        from beeverforge.adapters.forge.base import Arming
+
+        armed = self._arm_only and self.merge_calls > 0 and not self.auto_merge_disabled
+        return Arming(armed=armed, ours=armed, is_open=not self.merged)
+
     # #187 — the pull request's own description is a surface the platform writes AND reads back.
     # A fake that cannot answer them makes every pass that re-dates a review fail here rather
     # than on the vendor, which is the point of keeping the fake honest to the contract.
@@ -167,6 +176,13 @@ class FakeReviewer:
             findings=[Finding(severity="low", description="minor nit")],
             summary="looks correct against the criteria",
         )
+
+
+def of_the_card(gate: str) -> str:
+    """`gate` as a card that broke it meets it: green on the base (which a walk stands on detached),
+    and what it was everywhere else. A gate red on the base too is the main line's, and no card is
+    repaired or held for it."""
+    return f"git symbolic-ref -q HEAD >/dev/null || exit 0; {gate}"
 
 
 class FakeRepairAgent:
@@ -801,7 +817,7 @@ def test_repair_loop_fixes_failing_validation_then_opens_pr(repo: Path, tmp_path
     tracker = FakeTracker(ticket)
     # `test` passes only once fixed.txt exists — the repair creates it.
     manifest = Manifest(
-        validate={"test": "test -f fixed.txt", "security": "true"}, repair_max_attempts=2
+        validate={"test": of_the_card("test -f fixed.txt"), "security": "true"}, repair_max_attempts=2
     )
     runner = _runner(repo, tracker, manifest, tmp_path, agent=FakeRepairAgent())
 
@@ -821,7 +837,7 @@ def test_repair_gives_up_after_max_attempts(repo: Path, tmp_path: Path):
     )
     tracker = FakeTracker(ticket)
     # `false` never passes; repair (creating fixed.txt) can't fix it -> give up.
-    manifest = Manifest(validate={"test": "false", "security": "true"}, repair_max_attempts=2)
+    manifest = Manifest(validate={"test": of_the_card("false"), "security": "true"}, repair_max_attempts=2)
     runner = _runner(repo, tracker, manifest, tmp_path, agent=FakeRepairAgent())
 
     result = runner.run("#11")
@@ -837,7 +853,7 @@ def test_failing_validation_does_not_open_pr(repo: Path, tmp_path: Path):
         acceptance_criteria=[AcceptanceCriterion(text="c")],
     )
     tracker = FakeTracker(ticket)
-    manifest = Manifest(validate={"test": "false", "security": "true"})  # `false` exits 1
+    manifest = Manifest(validate={"test": of_the_card("false"), "security": "true"})
     runner = _runner(repo, tracker, manifest, tmp_path)
 
     result = runner.run("#2")
@@ -1273,7 +1289,9 @@ def test_repair_ci_fixes_the_open_branch_and_repushes(repo: Path, tmp_path: Path
 
     result = runner.repair_ci("#9", "CI failed: test_x broke")
 
-    assert result.state is JobState.PR_OPEN and result.auto_merge is True
+    # A PASS SAYS NOTHING IS ARMED (it said `auto_merge is True` until a repair stopped leaving
+    # a merge armed on a head nobody had read): whose merge it is, is decided on a reading of it
+    assert result.state is JobState.PR_OPEN and result.auto_merge is False
     # the fix landed on the pushed branch (origin/beeverforge/9), on top of the PR's own commit
     _git(["fetch", "origin"], repo)
     exists = subprocess.run(

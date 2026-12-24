@@ -79,7 +79,11 @@ class Derived(BaseModel):
     vision row). `summary` and `decisions` are True once a model has written them. `by` names the
     harness and model that did, and `error` why the model step did not run or failed — a record
     with an error has no summary, which is not the same as a document with nothing to summarise.
-    `attempts` bounds the retries of that step; the extraction itself is never repeated."""
+    `attempts` bounds the retries of that step; the extraction itself is never repeated.
+
+    A DOCUMENT LONGER THAN ONE READING IS READ IN PARTS, over as many passes as it takes: `parts` is
+    what each part read so far is about, in order. Its decisions gather in the record meanwhile, and
+    the index takes them when `decisions` says the last part was read."""
 
     text: bool = False
     summary: bool = False
@@ -87,6 +91,7 @@ class Derived(BaseModel):
     by: str = ""
     error: str = ""
     attempts: int = 0
+    parts: list[str] = Field(default_factory=list)
 
 
 class DocumentRecord(BaseModel):

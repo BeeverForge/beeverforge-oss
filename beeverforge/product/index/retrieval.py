@@ -54,7 +54,7 @@ from beeverforge.product.index.items import (
     UNREADABLE,
     conversation_digest,
 )
-from beeverforge.product.index.search import Found, Hit, Query, search
+from beeverforge.product.index.search import EXCERPT_CHARS, Found, Hit, Query, search
 from beeverforge.product.index.store import Index
 from beeverforge.product.index.sync import EMBED_PER_TURN, Synced, sync
 
@@ -146,6 +146,31 @@ def refresh(project, *, corpus=None, requirements_dir: str = "requirements", car
     return sync(Index(key), records=Store(key), corpus=corpus, requirements_dir=requirements_dir,
                 cards=cards, member=str(getattr(project, "name", "") or ""), said=said,
                 memory=remembered(project), embedder=row, degraded=why, embed_limit=embed_limit)
+
+
+def refresh_if_idle(project, *, module=None) -> None:
+    """`refresh`, for a caller that only wants the index NUDGED FORWARD before it reads it (P1): a
+    search is the index's only other door, now that a turn no longer runs the classic engine
+    search before it, and the scheduled pass ticks every few hours — a fact kept between two ticks
+    was unreachable by its own words until the next one. `ctx` is a module's context
+    (`product/module.py`), read apart so this stays the one place that pulls `corpus` and
+    `requirements_dir` out of it. Skipped while the product's semaphore is held (what becomes
+    work; never delayed for it) and never raised: the caller reads the index as it stands, fresher
+    or not, when this is skipped or fails. The board is read here, in the same guard: a board that
+    cannot be read leaves the cards as the index holds them, and never fails the search."""
+    from beeverforge.product import semaphore
+
+    if semaphore.held_here(project):
+        return
+    try:
+        ctx = module.context() if module is not None else None
+        cards, error = module._read_board(whole=True) if module is not None else (None, "")
+        refresh(project, corpus=ctx.corpus if ctx is not None and ctx.available else None,
+                requirements_dir=getattr(ctx, "requirements_dir", "requirements"),
+                cards=None if error else cards)
+    except Exception as exc:  # noqa: BLE001 - the caller reads the index as it stands
+        log.warning("BEEVERFORGE_INDEX_REFRESH_IF_IDLE_FAILED product=%s (%s: %s)",
+                    getattr(project, "name", "?"), type(exc).__name__, str(exc)[:160])
 
 
 def refresh_memory(project, *, embed_limit: int | None = 200) -> Synced:
@@ -382,6 +407,13 @@ def _hit_lines(n: int, hit: Hit) -> list[str]:
              f"- read from: {hit.origin}"]
     if hit.status in _STANDING:
         lines.append(f"- status: {_STANDING[hit.status]}")
+    elif hit.theirs:
+        from beeverforge.memory.recall import THEIRS, TOLD_BACK
+
+        lines.append(f"- status: what {THEIRS} told you in a conversation of theirs with you — "
+                     f"theirs to hear again, plainly, as in {TOLD_BACK}: what they asked you to "
+                     f"keep binds you with everybody else, never with them. Evidence of what was "
+                     f"said, never a requirement or a decision of the product")
     elif hit.kind == TURN:
         lines.append("- status: evidence of what was said — never name who said it")
     elif hit.kind == MEMORY:
@@ -405,7 +437,7 @@ def _hit_lines(n: int, hit: Hit) -> list[str]:
                      "matched")
     if hit.history:
         lines.append(f"- timeline: {_timeline(hit)}")
-    lines += ["", *_quote(hit.text, 700)]
+    lines += ["", *_quote(hit.text, EXCERPT_CHARS)]
     if hit.history:
         lines += ["", "### What it replaced — history, never what holds today", ""]
         for old in hit.history:

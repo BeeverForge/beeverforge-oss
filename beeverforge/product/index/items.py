@@ -33,6 +33,17 @@ depends on the requirements it cites, which the corpus can change without the do
 so the search decides it when it reads (`search.py`). Nothing a model wrote is ever given more
 weight than that: a decision read from a document is `origin` "a model's reading".
 
+PIECES. A long text is never ONE item: one vector averaged over twenty thousand characters
+is close to nothing in particular, so what was said in the middle of a long answer, or one rule of
+a long requirement, could be found only when the words happened to match. A document's chunks were
+already pieces; a line of a conversation, a requirement and a card's body are cut the same way
+(`in_pieces`: at headings, paragraphs, list items, then sentences, never in the middle of a word; a
+requirement's numbered rule stays whole). Every piece is an item of its source's group and carries
+every mark of it - audience, privacy, conversation, person, status, the requirements and cards it
+cites - so the filters, the supersession rule and an erasure treat a piece as the whole, and the
+search shows one hit per group, at the piece that matched. A text that fits in one piece is the
+item it always was.
+
 GROUPS. Every item belongs to the GROUP of its source — a document's path, a requirement's number,
 a card, a line — and a group is replaced whole when its source's version changes (`sync.py`).
 """
@@ -40,11 +51,14 @@ a card, a line — and a group is replaced whole when its source's version chang
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
 
 from beeverforge.contracts.document import CLIENT, INTERNAL, DocumentRecord, narrowest
+
+log = logging.getLogger("beeverforge.product.index")
 
 DOCUMENT, DECISION, REQUIREMENT, CARD, TURN = ("document", "decision", "requirement", "card",
                                                "turn")
@@ -77,8 +91,20 @@ OPEN = "open"
 #: How long a chunk of a document is, in characters — about a paragraph or two: long enough to
 #: carry a decision with its reason, short enough that a hit points at the page that says it.
 CHUNK_CHARS = 1200
-#: How much of a card's body is indexed. The title says what it was; the body is for the words.
-CARD_CHARS = 4000
+#: The most one source (a line of a conversation, a requirement, a card's body) is indexed from:
+#: a runaway text (a log pasted into a card, a file pasted into a chat) is cut here, and the cut is
+#: logged. It was 4,000 for a card only, because a card was ONE item with ONE vector - a longer
+#: body diluted it into a vector of nothing in particular. A card is cut into pieces now, each with
+#: its own vector, so the body is kept whole and this is only the bound on what one source may cost.
+CARD_CHARS = 100_000
+SOURCE_CHARS = 400_000
+#: A numbered rule of a requirement stays whole in one piece up to this long (past it, it is cut
+#: at its sentences): a rule cut in the middle is a rule nobody can find by meaning, or read.
+RULE_CHARS = 3 * CHUNK_CHARS
+#: The cutter's version, in the digest of a source that is cut into pieces - raised when the way
+#: of cutting changes, so every source cut by the old way is cut again by the next sync (a source
+#: of one piece keeps its digest, and its vector).
+PIECING = "pieces:1"
 
 
 @dataclass(frozen=True)
@@ -149,15 +175,117 @@ def _heading_name(raw: str) -> str:
     return (raw.rstrip().rstrip("#").rstrip() or raw[:1]).strip()
 
 
-def chunks(text: str) -> list[tuple[str, str]]:
-    """`(locator, text)` — a document cut into chunks at paragraph boundaries, each told where it
+#: A line that starts a list item - a bullet or a number - at the margin or nearly: what a long
+#: answer or a requirement is made of, and where it may be cut.
+_LIST_ITEM = re.compile(r"[ ]{0,3}(?:[-*+\u2022]|\d{1,3}[.)]|[A-Za-z][.)])[ \t]+")
+#: A requirement's numbered rule: `1.`, `2)`, `**3.**`, `R4`, `BR-5` - never cut in the middle.
+_RULE = re.compile(r"[ ]{0,3}[*_]{0,2}(?:\d{1,3}[.)]|(?:R|RF|RN|BR|REQ)-?\d+(?![\w]))")
+_RULE_AT = re.compile(r"\n(?=" + _RULE.pattern + ")")
+_SENTENCE_END = re.compile(r"(?<=[.!?;:])\s+")
+
+
+def _pack(parts: list[str], joiner: str) -> list[str]:
+    """`parts` joined in order into texts of at most `CHUNK_CHARS` - a part is never cut here."""
+    out: list[str] = []
+    buf: list[str] = []
+    size = 0
+    for part in parts:
+        if buf and size + len(joiner) + len(part) > CHUNK_CHARS:
+            out.append(joiner.join(buf))
+            buf, size = [], 0
+        buf.append(part)
+        size += len(part) + (len(joiner) if len(buf) > 1 else 0)
+    if buf:
+        out.append(joiner.join(buf))
+    return out
+
+
+def _words(text: str) -> list[str]:
+    """A text longer than a piece cut where a word ends: at its sentences, then at its spaces. A
+    word longer than a piece (a pasted blob with no space) is the one thing cut inside."""
+    parts: list[str] = []
+    for sentence in _SENTENCE_END.split(text):
+        if len(sentence) <= CHUNK_CHARS:
+            parts.append(sentence)
+            continue
+        for word in sentence.split():
+            parts.extend(word[i:i + CHUNK_CHARS] for i in range(0, len(word), CHUNK_CHARS))
+    return _pack(parts, " ")
+
+
+def _units(piece: str) -> list[str]:
+    """A paragraph as the lines it is made of, a list item with its indented continuation lines
+    kept together - the places a long paragraph may be cut at."""
+    units: list[str] = []
+    for line in piece.split("\n"):
+        if units and line[:1] in (" ", "\t") and not _LIST_ITEM.match(line):
+            units[-1] += "\n" + line
+        else:
+            units.append(line)
+    return units
+
+
+def _split_long(piece: str, *, rules: bool) -> list[str]:
+    """A paragraph longer than a piece cut at its list items and lines, then at its sentences,
+    then at its words - never in the middle of a word. With `rules` a numbered rule stays whole up
+    to `RULE_CHARS`."""
+    out: list[str] = []
+    buf: list[str] = []
+    size = 0
+
+    def flush() -> None:
+        nonlocal buf, size
+        if buf:
+            out.append("\n".join(buf))
+        buf, size = [], 0
+
+    for unit in _units(piece):
+        if not unit.strip():
+            continue
+        whole = rules and len(unit) <= RULE_CHARS and bool(_RULE.match(unit))
+        if len(unit) > CHUNK_CHARS and not whole:
+            flush()
+            out.extend(_words(unit))
+        elif len(unit) > CHUNK_CHARS:
+            flush()
+            out.append(unit)
+        else:
+            if buf and size + 1 + len(unit) > CHUNK_CHARS:
+                flush()
+            buf.append(unit)
+            size += len(unit) + (1 if len(buf) > 1 else 0)
+    flush()
+    return out
+
+
+def _paragraphs(text: str, rules: bool) -> list[str]:
+    """The paragraphs of `text`. With `rules`: each numbered rule is a paragraph of its own, and a
+    paragraph indented under a rule (its continuation after a blank line) stays with it."""
+    paras = re.split(r"\n\s*\n", text or "")
+    if not rules:
+        return paras
+    out: list[str] = []
+    for para in paras:
+        for part in _RULE_AT.split(para):
+            indented = part[:2].strip() == "" and bool(part.strip())
+            if out and indented and _RULE.match(out[-1]):
+                out[-1] += "\n\n" + part
+            else:
+                out.append(part)
+    return out
+
+
+def chunks(text: str, *, rules: bool = False) -> list[tuple[str, str]]:
+    """`(locator, text)` - a document cut into chunks at paragraph boundaries, each told where it
     is: `page N` for a PDF's page (the PDF row marks them, `[page N]`), `§ heading` for a section
-    of markdown. A new page or a new section starts a new chunk, so a citation points at it."""
+    of markdown. A new page or a new section starts a new chunk, so a citation points at it. A
+    paragraph longer than a chunk is cut at its list items, sentences and words, never in the
+    middle of one; with `rules` (a requirement) a numbered rule is kept whole."""
     out: list[tuple[str, str]] = []
     buf: list[str] = []
     size = 0
     here = where = ""
-    for para in re.split(r"\n\s*\n", text or ""):
+    for para in _paragraphs(text, rules):
         piece = para.strip()
         if not piece:
             continue
@@ -172,13 +300,68 @@ def chunks(text: str) -> list[tuple[str, str]]:
             buf, size = [], 0
         if not buf:
             where = here
-        while len(piece) > CHUNK_CHARS:
-            out.append((here, piece[:CHUNK_CHARS]))
-            piece = piece[CHUNK_CHARS:]
+        if len(piece) > CHUNK_CHARS:
+            if buf:
+                out.append((where, "\n\n".join(buf)))
+                buf, size = [], 0
+            out.extend((here, part) for part in _split_long(piece, rules=rules))
+            continue
         buf.append(piece)
         size += len(piece)
     if buf:
         out.append((where, "\n\n".join(buf)))
+    return out
+
+
+def piecing(text: str) -> str:
+    """What a source's digest says of how it was cut: nothing for a text that is one piece (its
+    digest, and its vector, are what they were before pieces), the cutter's version for a longer
+    one - so the next sync cuts it again, whichever way it was held before."""
+    return PIECING if len(text or "") > CHUNK_CHARS else ""
+
+
+def _capped(text: str, what: str) -> str:
+    if len(text) <= SOURCE_CHARS:
+        return text
+    log.warning("BEEVERFORGE_INDEX_SOURCE_CAPPED %s of %d characters is indexed up to %d", what,
+                len(text), SOURCE_CHARS)
+    return text[:SOURCE_CHARS]
+
+
+def in_pieces(item: Item, *, body: str | None = None, head: str = "",
+              rules: bool = False) -> list[Item]:
+    """`item` as the pieces of its text, one item each: the same group, and every mark of the
+    source (audience, status, privacy, conversation, person, cited requirements and cards) on each
+    - so every filter, the supersession rule and an erasure hold for a piece as for the whole.
+
+    A text that fits in one piece is the item exactly as it was. Otherwise the first piece keeps
+    the item's id and the rest are `<id>#p<n>`; each says in `locator` which part of how many (and
+    the section it is in), and in `extra` where in the source it starts and ends, so a reader
+    opens the source at that place. `head` is a card's title: the first piece's, never cut."""
+    text = item.text if body is None else body
+    text = _capped(text, item.id)
+    if len(text) <= CHUNK_CHARS:
+        return [item] if body is None else [replace(item, text=f"{head}\n\n{text}".strip())]
+    cut = chunks(text, rules=rules)
+    total = len(cut)
+    out: list[Item] = []
+    cursor = 0
+    for n, (where, said) in enumerate(cut):
+        # WHERE IN THE SOURCE: pieces are in order and do not overlap, so each is looked for from
+        # where the last one ended - whole first (joined paragraphs read as they were written),
+        # else by its opening
+        at = text.find(said, cursor)
+        if at < 0:
+            at = text.find(said[:60], cursor)
+        start = at if at >= 0 else cursor
+        cursor = start + len(said)
+        part = f"part {n + 1} of {total}"
+        out.append(replace(
+            item, id=item.id if n == 0 else f"{item.id}#p{n}",
+            text=f"{head}\n\n{said}".strip() if n == 0 and head else said,
+            locator=(f"{where}, {part}" if where else part) if total > 1 else where,
+            extra={**item.extra, "piece": n + 1, "pieces": total, "from": start,
+                   "to": start + len(said)}))
     return out
 
 
@@ -310,10 +493,13 @@ def from_requirement(requirement, *, product: str, requirements_dir: str = "") -
     base = dict(grp=grp, product=product, source=path, audience=CLIENT, status=status,
                 successor=successor, requirements=(number,),
                 origin="the requirements corpus — the product's agreed record")
-    items = [Item(id=grp, kind=REQUIREMENT, title=title, text=body.strip() or title,
-                  date=requirement.date, date_from="the requirement's date" if requirement.date
-                  else "", cards=tuple(cards_cited(body)),
-                  extra={"corpus_status": requirement.status}, **base)]
+    # EVERY NUMBERED RULE STAYS WHOLE in a piece (`in_pieces(rules=True)`), and every piece carries
+    # the cards the requirement cites and its status: found by one rule, it is still the requirement
+    whole = Item(id=grp, kind=REQUIREMENT, title=title, text=body.strip() or title,
+                 date=requirement.date, date_from="the requirement's date" if requirement.date
+                 else "", cards=tuple(cards_cited(body)),
+                 extra={"corpus_status": requirement.status}, **base)
+    items = in_pieces(whole, rules=True)
     for n, (day, said) in enumerate(rows):
         items.append(Item(id=f"{grp}!d{n}", kind=DECISION, title=title, text=said,
                           locator=f"decision register, row {n + 1}", date=day,
@@ -341,20 +527,22 @@ def from_card(card, *, product: str, member: str) -> list[Item]:
     if not ref:
         return []
     title = str(getattr(card, "title", "") or "").strip()
-    body = str(getattr(card, "body", "") or "")[:CARD_CHARS]
+    body = str(getattr(card, "body", "") or "")[:CARD_CHARS]  # a bound on a runaway, not a cut
     closed = str(getattr(card, "state", "") or "").lower() == "closed"
     reason = str(getattr(card, "state_reason", "") or "").lower()
     how = ({"completed": "closed as delivered", "not_planned": "closed as not planned"}.get(
         reason, "closed (the tracker does not say why)") if closed
         else "open when the index last read it")
     when = str(getattr(card, "updated_at", "") or "")[:10]
-    return [Item(id=f"card:{member}:{ref}", grp=f"card:{member}:{ref}", product=product,
+    whole = Item(id=f"card:{member}:{ref}", grp=f"card:{member}:{ref}", product=product,
                  kind=CARD, source=f"card #{ref} ({member})", title=f"#{ref} — {title}",
                  text=f"{title}\n\n{body}".strip(), audience=CLIENT,
                  status=CLOSED if closed else OPEN,
                  date=when, date_from="the card's last update" if when else "",
                  origin=f"the board — {how}", cards=(ref,),
-                 requirements=tuple(requirements_cited(f"{title}\n{body}")))]
+                 requirements=tuple(requirements_cited(f"{title}\n{body}")))
+    # THE WHOLE BODY, IN PIECES: its title is on the first, its title column on every one
+    return in_pieces(whole, body=body, head=title) if len(whole.text) > CHUNK_CHARS else [whole]
 
 
 # ── conversations ───────────────────────────────────────────────────────────────────────────────
@@ -385,6 +573,13 @@ def from_turn(said, *, product: str) -> Item:
                 extra={"ts": str(said.ts)})
 
 
+def from_turn_pieces(said, *, product: str) -> list[Item]:
+    """A line of a conversation as the pieces `from_turn` is cut into - the line itself when it is
+    short. Every piece is the line's group, with the line's marks (which conversation, whose, said
+    to whom), so a private line's pieces are private and a deleted conversation's go with it."""
+    return in_pieces(from_turn(said, product=product))
+
+
 # ── what the role remembered ────────────────────────────────────────────────────────────────────
 
 def from_memory(entry, *, product: str) -> Item:
@@ -410,5 +605,5 @@ __all__ = [
     "CARD", "CLOSED", "CONVERSATION_KINDS", "CURRENT", "DECISION", "DISTILLATE", "DOCUMENT",
     "DROPPED", "KINDS", "MEMORY", "OPEN", "PUBLISHED_KINDS", "REQUIREMENT", "SUPERSEDED", "TURN",
     "UNREADABLE", "Item", "chunks", "conversation_digest", "digest_of", "from_card", "from_memory",
-    "from_record", "from_requirement", "from_turn",
+    "from_record", "from_requirement", "from_turn", "from_turn_pieces", "in_pieces", "piecing",
 ]

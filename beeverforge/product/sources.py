@@ -40,10 +40,13 @@ from __future__ import annotations
 import logging
 import os
 import re
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from beeverforge.util.bounded import BoundedDict
 
 log = logging.getLogger("beeverforge.product")
 
@@ -205,6 +208,83 @@ def declared(docs_path) -> Declared:
         plain = written.strip("/")
         out.append((coordinate, plain if plain.lower() == coordinate else coordinate))
     return Declared(sources=tuple(out), refused=refused)
+
+
+#: What each project's product declared when it was last read: until when that is used again, the
+#: answer, and how many readings in a row did not read it.
+_DECLARED_AT: BoundedDict[tuple[str, str, str], tuple[float, Declared, int]] = BoundedDict(512)
+DECLARED_KEPT_SECONDS = 60.0
+#: How long a forge that did not answer is left alone: the first time, doubled at each time after
+#: it, and never past the second.
+ASKED_AGAIN_FIRST = 30.0
+ASKED_AGAIN_AT_MOST = 300.0
+
+
+def _now() -> float:
+    return time.monotonic()
+
+
+def _pause(failed: int) -> float:
+    """The pause after `failed` fetches in a row that failed."""
+    return min(ASKED_AGAIN_FIRST * 2 ** min(failed - 1, 10), ASKED_AGAIN_AT_MOST)
+
+
+def declared_by(project) -> Declared:
+    """What the product of `project` declares, for a caller that has no checkout in hand — the
+    queue, the pickup, a start, a board read that says which cards are ready. `Declared()` for a
+    project of no product: nothing but its own repository is its product's. `error` says why it
+    could not be read, which is never "it declares nothing"; a product whose declarations disagree
+    with the registry is not read either (`config.resolve_product_link`).
+
+    ONE FETCH OF THE CONTEXT REPOSITORY, used again for `DECLARED_KEPT_SECONDS`: a queue is read
+    every few seconds and `sources:` changes a few times in a product's life. One that FAILED is
+    used again too, for a pause that grows (`_pause`), so a forge that is down is not asked at every
+    reading; the log says it once, until it is read again. The requirements are not read here."""
+    from beeverforge.runtime.repo_cache import default_root
+
+    product = getattr(project, "product", None)
+    docs_repo = str(getattr(product, "docs_repo", "") or "").strip()
+    if not docs_repo or getattr(product, "enabled", True) is False:
+        return Declared()
+    name = str(getattr(project, "name", "") or "")
+    key = (str(default_root()), name, docs_repo)
+    held = _DECLARED_AT.get(key)
+    if held is not None and _now() < held[0]:
+        return held[1]
+    found, fetched = _fetch_declared(project, name, docs_repo)
+    unread = (held[2] if held is not None else 0) + 1 if found.error else 0
+    _DECLARED_AT[key] = (_now() + (DECLARED_KEPT_SECONDS if fetched else _pause(unread)), found,
+                         unread)
+    if unread == 1:
+        log.warning("BEEVERFORGE_SOURCES_UNREAD project=%s — what the product declares could not "
+                    "be read (%s), so no card of another of its repositories starts. It is asked "
+                    "again by itself, and this is not said again until it was read", name,
+                    found.error)
+    return found
+
+
+def _fetch_declared(project, name: str, docs_repo: str) -> tuple[Declared, bool]:
+    """`(what the product declares, whether its context repository was fetched)`, asked now."""
+    from beeverforge.product.config import resolve_product_link
+    from beeverforge.product.loader import DOCS_CACHE_SUFFIX, _read_docs_manifest
+    from beeverforge.runtime.repo_cache import RepoCache
+
+    try:
+        from beeverforge.adapters.forge.registry import clone_url_for
+        from beeverforge.credentials import deployment_forge_token, forge_token_for
+
+        token = forge_token_for(project) or deployment_forge_token(project)
+        path = RepoCache().sync(f"{name}{DOCS_CACHE_SUFFIX}",
+                                clone_url_for(project, docs_repo, token=token),
+                                project.product.declared_docs_branch)
+    except Exception as exc:  # noqa: BLE001 — not read, said by the caller
+        return Declared(error=f"the context repository could not be checked out "
+                              f"({type(exc).__name__})"), False
+    if path is None:
+        return Declared(error="the context repository could not be checked out"), False
+    docs, error = _read_docs_manifest(path)
+    link = resolve_product_link(project=project, docs=docs, docs_error=error)
+    return (declared(path) if link.active else Declared(error=link.reason)), True
 
 
 # ── bringing them up ───────────────────────────────────────────────────────────────────────────

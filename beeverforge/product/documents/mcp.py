@@ -10,7 +10,7 @@ import logging
 import re
 import time
 from datetime import UTC, datetime
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import httpx
 
@@ -96,9 +96,19 @@ def checked_scopes(scopes):
     return tuple(out)
 
 
+def _climbs(uri):
+    """Whether `uri` has a `.` or `..` segment, however encoded: a server resolves it, so a
+    prefix says nothing about what such a URI names."""
+    said, before = uri, None
+    while said != before:
+        before, said = said, unquote(said)
+    path = said.split("?", 1)[0].split("#", 1)[0].replace("\\", "/")
+    return any(segment in (".", "..") for segment in path.split("/"))
+
+
 def in_scope(uri, scopes):
     target = str(uri or "")
-    if not target or any(ch.isspace() or ord(ch) < 32 for ch in target):
+    if not target or any(ch.isspace() or ord(ch) < 32 for ch in target) or _climbs(target):
         return False
     for raw in scopes:
         base = str(raw or "").strip().rstrip("/")
@@ -372,6 +382,9 @@ def ingest_mcp(project, *, endpoint, scopes, token_env="", reader=None, terms=()
     changed, removed, seen, changed_count = {}, [], set(), 0
     deadline = None if budget_seconds is None else clock() + budget_seconds
 
+    def more():
+        return deadline is None or clock() <= deadline
+
     def flush():
         store.update_index(dict(changed), removed=list(removed), checked_at=now, commit=commit)
         changed.clear()
@@ -383,7 +396,7 @@ def ingest_mcp(project, *, endpoint, scopes, token_env="", reader=None, terms=()
             inside = [item for item in client.resources()
                       if in_scope(str(item.get("uri") or ""), named_scopes)]
             for number, item in enumerate(inside):
-                if deadline is not None and clock() > deadline:
+                if not more():
                     report.left = len(inside) - number
                     break
                 uri = str(item["uri"])
@@ -403,7 +416,7 @@ def ingest_mcp(project, *, endpoint, scopes, token_env="", reader=None, terms=()
                 if store.has(path, digest):
                     report.unchanged += 1
                     if line.get("reading") == "pending":
-                        _reread(project, store, path, found, reader, report, changed)
+                        _reread(project, store, path, found, reader, report, changed, more)
                     elif line.get("digest") != digest or line.get("mtime_ns") != 0:
                         kept = store.get(path, digest)
                         if kept is not None:
@@ -426,7 +439,7 @@ def ingest_mcp(project, *, endpoint, scopes, token_env="", reader=None, terms=()
                                    now=now, terms=terms, doc_type=doc_type, title=title,
                                    source_kind="mcp", source_uri=uri, source_version=version)
                     if _needs_reading(made):
-                        made = _read_with_model(made, reader)
+                        made = _read_with_model(made, reader, more)
                     store.put(made)
                 finally:
                     lock.release()

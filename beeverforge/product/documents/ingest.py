@@ -47,9 +47,17 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from beeverforge.contracts.document import CLIENT, DEFAULT_AUDIENCE, DocumentRecord, may_read
+from beeverforge.contracts.document import (
+    CLIENT,
+    DEFAULT_AUDIENCE,
+    Decision,
+    DocumentRecord,
+    may_read,
+)
+from beeverforge.contracts.product import RESERVED_FOLDERS
 from beeverforge.product.documents import record as facts
-from beeverforge.product.documents.reading import ModelReader, Reader
+from beeverforge.product.documents.given import parts
+from beeverforge.product.documents.reading import READ_CHARS, ModelReader, Reader, Reading
 from beeverforge.product.documents.store import MCP_PREFIX, Store
 from beeverforge.util.filelock import Waited
 
@@ -192,6 +200,11 @@ def _told_where(record: DocumentRecord, *, brought_to: str, scheduled: bool, fir
         return None
     if facts.distillate_of(record.path) is not None:
         return None  # the platform's own reading of a conversation is nobody's news (#269 slice 3)
+    if not brought_to and record.path.split("/", 1)[0] == RESERVED_FOLDERS[0]:
+        # A REQUIREMENT IS THE ROLE'S OWN WORK, told where it was agreed and by its delivery (an
+        # import is told by `events.imported`): a room read "I have read the new document
+        # requirements/0014-….md" under each thing its people had asked for
+        return None
     if brought_to or not scheduled:
         return brought_to
     if not first and new:
@@ -513,19 +526,59 @@ def _needs_reading(record: DocumentRecord) -> bool:
             and facts.distillate_of(record.path) is None)
 
 
-def _read_with_model(record: DocumentRecord, reader: Reader) -> DocumentRecord:
+def _read_with_model(record: DocumentRecord, reader: Reader,
+                     more: Callable[[], bool] = lambda: True) -> DocumentRecord:
     """The record with the model's part written — or with why it was not, and one attempt more.
+
+    A document longer than one reading takes is read part by part, each kept as it is read: when
+    `more` says the pass's time is over, the record comes back with what was read so far and still
+    pending, and the next pass goes on from there. The first part of a pass is always read.
 
     `derived.by` names every model that wrote into the record: the vision row's, when the text
     itself is a model's, and the reader's."""
+    pieces = parts(record.text, READ_CHARS)
+    if len(pieces) == 1:
+        reading, error = _one_reading(record, reader)
+        return _with_the_reading(record, reading, error)
+    while len(record.derived.parts) < len(pieces):
+        at = len(record.derived.parts)
+        reading, error = _one_reading(record.model_copy(update={"text": pieces[at]}), reader,
+                                      part=(at + 1, len(pieces)))
+        if error:
+            return _with_the_reading(record, None, error)
+        record = record.model_copy(update={
+            "decisions": _added(record.decisions, reading.decisions),
+            "derived": record.derived.model_copy(update={
+                "error": "", "parts": [*record.derived.parts, reading.summary]})})
+        if not more():
+            return record
+    told = "\n\n".join(f"Part {n}: {said}" for n, said in enumerate(record.derived.parts, 1))
+    reading, error = _one_reading(record.model_copy(update={"text": told}), reader,
+                                  part=(0, len(pieces)))
+    if reading is not None:
+        reading = reading.model_copy(update={"decisions": record.decisions})
+    return _with_the_reading(record, reading, error)
+
+
+def _one_reading(record: DocumentRecord, reader: Reader, **part) -> tuple[Reading | None, str]:
     try:
-        reading = reader.read(record)
-        error = reading.error
+        reading = reader.read(record, **part)
     except Exception as exc:  # noqa: BLE001 — a reader that raised is a reading that failed
         log.warning("the reading of %s raised", record.path, exc_info=True)
-        reading, error = None, f"{type(exc).__name__}: {str(exc)[:200]}"
+        return None, f"{type(exc).__name__}: {str(exc)[:200]}"
+    return (None, reading.error) if reading.error else (reading, "")
+
+
+def _added(held: list[Decision], found: list[Decision]) -> list[Decision]:
+    """`held` and the ones of `found` it does not say already: a decision told again further on."""
+    said = {" ".join(d.text.casefold().split()) for d in held}
+    return [*held, *(d for d in found if " ".join(d.text.casefold().split()) not in said)]
+
+
+def _with_the_reading(record: DocumentRecord, reading: Reading | None, error: str
+                      ) -> DocumentRecord:
     derived = record.derived.model_copy(update={"attempts": record.derived.attempts + 1})
-    if reading is None or error:
+    if reading is None:
         return record.model_copy(update={"derived": derived.model_copy(update={"error": error})})
     writers = [w for w in (derived.by if derived.text else "", reading.by) if w]
     return record.model_copy(update={
@@ -583,6 +636,10 @@ def ingest(project, *, root: Path, paths: Iterable[str] | None = None, commit: s
     terms = [str(t) for t in terms]
     limit = max_bytes()
     deadline = None if budget_seconds is None else clock() + budget_seconds
+
+    def more() -> bool:
+        return deadline is None or clock() <= deadline
+
     now = datetime.now(UTC).isoformat(timespec="seconds")
     changed: dict[str, dict] = {}
     removed: list[str] = []
@@ -593,7 +650,7 @@ def ingest(project, *, root: Path, paths: Iterable[str] | None = None, commit: s
         removed.clear()
 
     for number, path in enumerate(wanted):
-        if deadline is not None and clock() > deadline:
+        if not more():
             report.left = len(wanted) - number
             break
         line = known.get(path) or {}
@@ -610,7 +667,7 @@ def ingest(project, *, root: Path, paths: Iterable[str] | None = None, commit: s
         if store.has(path, found.digest):
             report.unchanged += 1
             if line.get("reading") == "pending":
-                _reread(project, store, path, found, reader, report, changed)
+                _reread(project, store, path, found, reader, report, changed, more)
             elif line.get("digest") != found.digest or line.get("mtime_ns") != found.mtime_ns:
                 kept = store.get(path, found.digest)
                 if kept is not None:
@@ -629,7 +686,7 @@ def ingest(project, *, root: Path, paths: Iterable[str] | None = None, commit: s
             made = _record(project, key, root, path, found, rows=rows, commit=commit, now=now,
                            terms=terms)
             if _needs_reading(made):
-                made = _read_with_model(made, reader)
+                made = _read_with_model(made, reader, more)
             store.put(made)
         finally:
             lock.release()
@@ -661,8 +718,9 @@ def ingest(project, *, root: Path, paths: Iterable[str] | None = None, commit: s
 
 
 def _reread(project, store: Store, path: str, found: _Read, reader: Reader, report: Report,
-            changed: dict) -> None:
-    """The model step again for a version whose reading failed — the text is not extracted again."""
+            changed: dict, more: Callable[[], bool]) -> None:
+    """The model step again for a version whose reading failed, or is not at its end — the text is
+    not extracted again."""
     lock = store.version_lock(path, found.digest)
     try:
         lock.acquire(timeout=0)
@@ -674,7 +732,7 @@ def _reread(project, store: Store, path: str, found: _Read, reader: Reader, repo
         if kept is None:
             return
         if _needs_reading(kept):
-            kept = _read_with_model(kept, reader)
+            kept = _read_with_model(kept, reader, more)
             store.put(kept)
             report.reread.append(path)
         changed[path] = _entry(kept, found)

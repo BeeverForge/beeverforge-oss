@@ -23,6 +23,7 @@ from beeverforge.observability import InMemoryEventSink
 from tests.test_walking_skeleton import (
     FakeTracker,
     _runner,
+    of_the_card,
     repo,  # noqa: F401 — the fixture: a real repository with a bare origin to push to
 )
 
@@ -166,7 +167,7 @@ def test_tokens_are_unknown_when_the_cut_run_reported_none(job):
 
 
 def test_a_repair_that_was_cut_is_continued_before_the_gates_judge_it(job):
-    gate = Manifest(validate={"test": "grep -q 'RUN = 3' feature.py"})
+    gate = Manifest(validate={"test": of_the_card("grep -q 'RUN = 3' feature.py")})
 
     result, sessions, _ = job((0, _stream(_init("s1"), _result("s1"))),
                               (KILLED, _stream(_init("s2"), _working("s2", "a.py"))),
@@ -197,7 +198,7 @@ def test_a_pass_cut_twice_parks_and_one_cut_once_goes_on(job, pass_kind):
         cut_again = (KILLED, _stream(_init("s1"), _working("s1", "b.py")))
         good_sessions = park_sessions = ["", "s1"]
     else:
-        manifest = Manifest(validate={"test": "grep -q 'RUN = 3' feature.py"})
+        manifest = Manifest(validate={"test": of_the_card("grep -q 'RUN = 3' feature.py")})
         before = ((0, _stream(_init("s0"), _result("s0"))),)
         then_good = (0, _stream(_init("s2"), _result("s2")))
         after = ()

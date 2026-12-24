@@ -159,11 +159,14 @@ def refused_without_the_engine(project) -> str:
 
 
 def _where(project, card: str) -> tuple[str, str]:
-    """`(the repository the claim is made in, the card inside it)` — the card's own repository,
-    `""` for the project's default (C-18), so a qualified card is claimed where its change lives."""
-    from beeverforge.runtime.card_repo import _is_default_repo, _ref_repo
+    """`(the repository the claim is made in, the card inside it)` — the repository the card's REF
+    names, `""` for the project's default (C-18), so a qualified card is claimed where its change
+    lives. A card of the platform's own board is claimed in the project's own repository whichever
+    its change is in: its number is the project's, and a sibling project's card of that number, in
+    the other repository, is another card (#1288)."""
+    from beeverforge.runtime.card_repo import _is_default_repo, as_spelled
 
-    repo, bare = _ref_repo(project, card)
+    repo, bare = as_spelled(project, card)
     return ("" if _is_default_repo(project, repo) else repo), bare
 
 

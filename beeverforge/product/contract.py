@@ -71,8 +71,9 @@ because a complete contract that resolves needs no rehearsal: the card was born 
 
 WHAT IS NOT KNOWN IS NOT JUDGED. A reach the caller could not build (`None`) resolves nothing and
 refuses nothing: a door that could not read the trees does not call the card wrong, it says it
-could not check (`runtime/ready.py`), and a writer that has no code checkout leaves the code
-references to the door. PURE: data in, answer out, the same at writing and at starting.
+could not check (`runtime/ready.py`). A writer reads the same reach the door does
+(`runtime/builders_reach.py`), the code checkout included; only the part it could not read just now
+is left to the door. PURE: data in, answer out, the same at writing and at starting.
 """
 
 from __future__ import annotations
@@ -117,6 +118,7 @@ SCHEMES = ("code", "context", "requirement", "card", "attachment", "body", "comm
 
 #: Who supplies what each start-check kind lacks, and its cause.
 _READINESS_OWNERS = {
+    readiness.EARLIER_TEXT: (PRODUCT_OWNER, refinement.CARD_CONTENT),
     readiness.NOT_CODE: (PRODUCT_OWNER, refinement.CARD_CONTENT),
     readiness.UNCITED_MATERIAL: (REQUESTER, refinement.CARD_CONTENT),
     readiness.NO_CHECK: (TECH_LEAD, refinement.CARD_CONTENT),
@@ -736,6 +738,35 @@ def executable(check: str, card, reach: Reach, *, creates: Iterable[str] = (),
     if reach.gates is None:
         return None
     return any(low == g.split(":", 1)[0].strip().lower() for g in reach.gates)
+
+
+_TEST_FOLDERS = frozenset({"tests", "test", "__tests__", "spec", "specs", "fixtures", "testdata"})
+
+
+def writes_it(card) -> Callable[[str], bool]:
+    """WHETHER THE CARD ITSELF WRITES OR MAY WRITE a path, which no writer may then call missing:
+    its deliverable, anything in a test folder (a test's own data), and any file its own words name
+    — as the path or by its file name, in whatever words (the title, the objective, the scope, a
+    criterion). Only what a card is GIVEN and nobody writes is judged at writing."""
+    deliverable = relative(str(getattr(card, "deliverable_path", None) or ""))
+    words = " ".join(str(x or "") for x in [
+        getattr(card, "title", ""), getattr(card, "objective", ""),
+        *(getattr(card, "in_scope", None) or []),
+        *(getattr(c, "text", "")
+          for c in getattr(card, "acceptance_criteria", None) or [])]).lower()
+
+    def mine(path: str) -> bool:
+        clean = relative(path)
+        if not clean:
+            return False
+        under = deliverable.rstrip("/") + "/"
+        if clean == deliverable or (deliverable and clean.startswith(under)):
+            return True
+        if _TEST_FOLDERS & set(clean.lower().split("/")[:-1]):
+            return True
+        return clean.lower() in words or clean.rsplit("/", 1)[-1].lower() in words
+
+    return mine
 
 
 # ── the deliverable ────────────────────────────────────────────────────────────────────────────

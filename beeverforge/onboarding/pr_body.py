@@ -57,7 +57,7 @@ def source_body(repo: str, out: RepoOutcome, *, project: str, manifest_proposed:
     stand."""
     failures = out.failures_in_brief or out.proof_failures
     advisories = out.advisories_in_brief or out.proof_advisories
-    failed = not (out.proof == "proven" or out.proof.startswith("skipped"))
+    failed = not (out.proof in ("proven", "unverified") or out.proof.startswith("skipped"))
     again = f"`beeverforge box prove {project} --repo {repo}`"
     output = (f"{_journal_of(project)} has the last lines of each command's output, and {again} "
               f"runs them again")
@@ -73,6 +73,9 @@ def source_body(repo: str, out: RepoOutcome, *, project: str, manifest_proposed:
         if out.proof == "proven":
             rows.append("**Box proof: PASSED** — the manifest's commands ran green inside the real "
                         "box.")
+        elif out.proof == "unverified":
+            rows.append("**Box proof: UNVERIFIED** — nothing here is proven, whatever ran green: "
+                        + advisories[0])
         elif failed:
             rows.append("**Box proof: FAILED** — merge only after reading what failed, at the end "
                         "of this description. It is a measurement, not lint.")
