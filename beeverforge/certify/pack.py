@@ -699,9 +699,10 @@ def _survivors(redactor: Redactor, files: dict[str, str]) -> list[str]:
             yield node
 
     for path, text in files.items():
+        text = text.replace(redactor.salt_id, "")   # said in three of the files
         node = json.loads(text) if path.endswith(".json") else text
         if path == "pack.json":
-            node = {**node, "checksums": list(node["checksums"]), "salt_id": ""}
+            node = {**node, "checksums": list(node["checksums"])}
         found = sorted({kind for s in strings(node) for kind in redactor.survivors(s)})
         if found:
             out.append(f"{path}: {', '.join(found)}")
