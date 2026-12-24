@@ -165,7 +165,8 @@ is then sent a `staged` frame saying what still waits there, whichever client an
 **`product_agenda` lists what waits for the person asking**, in `data.items`; `kind` says what each
 is. A `proposal` is one of their own waiting for their yes, in the room or in a conversation of
 theirs: `text`, `since` (when it was put to them), `thread` with `at` and `session` (which
-conversation it opens) and `subject`, its id. One with a `token` is answered with `product_answer`;
+conversation it opens) and `subject`, its id. One with a `token` is answered with `product_answer`
+and carries what the `staged` frame of its conversation carries;
 one without has no button and no act, and is agreed by saying so in its conversation, which its
 `said` line says. A private conversation's proposal is listed to its owner alone, an admin
 included. A `requirement` is one written and not yet accepted or dropped, listed to whoever's yes

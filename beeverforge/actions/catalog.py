@@ -6772,6 +6772,7 @@ def _proposals_of(proj, by: Actor) -> list[dict] | None:
     None when they could not be read."""
     from datetime import UTC, datetime
 
+    from beeverforge.api.product_chat import staged_for
     from beeverforge.memory import messages
     from beeverforge.product.conversation import is_private, owner_of
     from beeverforge.product.staging import _thaw, conversation_of, requester_of
@@ -6789,11 +6790,14 @@ def _proposals_of(proj, by: Actor) -> list[dict] | None:
         rooms = {conversation_of(q.token.partition("|")[0], _thaw(q.payload), person=by.id)
                  for q in messages.pending(proj.name) if q.payload}
         for where in filter(may_see, rooms):
+            drawn = staged_for(proj, where, by.id) or {}      # what a page there draws it from
             for one in in_conversation(proj, where, by.id):
                 entry = _thaw(one.payload) if one.kind == PROPOSAL else None
                 if entry is not None and requester_of(entry) in ("", by.id):
-                    found[one.token] = {"id": one.token, "token": one.token, "text": one.text,
-                                        "conversation": where, "since": one.ts}
+                    found[one.token] = {
+                        "id": one.token, "token": one.token, "text": one.text,
+                        "conversation": where, "since": one.ts,
+                        "staged": drawn if drawn.get("token") == one.token else {}}
         for row in kept.of_person(proj, by.id):
             if may_see(row["conversation"]):
                 found[row["id"]] = {

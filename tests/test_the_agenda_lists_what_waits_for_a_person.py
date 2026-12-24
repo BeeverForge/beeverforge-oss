@@ -84,6 +84,8 @@ def test_each_person_is_listed_their_own_proposals_and_none_of_anothers(product)
     assert found[kept]["thread"] == MINE and found[kept]["since"]
     assert "say so in its conversation" in found[kept]["said"]
     assert found[staged]["token"] == staged and found[staged]["text"]
+    drawn = staged_for(product, "acme", ADMIN)
+    assert drawn["approve"] and {k: found[staged][k] for k in drawn} == drawn
     assert set(_proposals(_agenda(OTHER, THEIRS))) == {hers, hidden}
 
 

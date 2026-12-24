@@ -334,7 +334,8 @@ PROPOSAL, REQUIREMENT = "proposal", "requirement"
 
 def from_the_proposals(found: list[dict], *, language: str | None = None) -> list[Item]:
     """The viewer's own proposals that wait for their yes, one item each: `{id, token, text,
-    conversation, since}`, already only theirs (`catalog._proposals_of`). One with no token is
+    conversation, since, staged}`, already only theirs (`catalog._proposals_of`); `staged` is what
+    the `staged` frame of its conversation carries, for the one that has it. One with no token is
     agreed by saying so in its conversation, and the line says that. PURE."""
     from beeverforge.product.conversation import is_private, session_of
     from beeverforge.product.voice import agenda_chip, agenda_said, agenda_when
@@ -351,7 +352,8 @@ def from_the_proposals(found: list[dict], *, language: str | None = None) -> lis
             chip=agenda_chip(AWAITED, yours=True, language=language),
             when=agenda_when(row["since"], language=language), opens="conversation", at=at,
             session=session,
-            extra={"text": row["text"], "token": row["token"], "thread": where}))
+            extra={"text": row["text"], "token": row["token"], "thread": where,
+                   **row.get("staged", {})}))
     return out
 
 
