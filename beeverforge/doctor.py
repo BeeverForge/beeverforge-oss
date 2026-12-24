@@ -562,6 +562,8 @@ class Probes:
     #: role then answers every message with "I cannot answer" — else
     #: None. None = a project with no product module, or an older Probes: no line.
     product_conversation: Callable[[], tuple[str, str] | None] | None = None
+    #: `(ok, message, remedy, note)` of how conversations rest (ADR-0070)
+    sealing: Callable[[], tuple[bool, str, str, str]] | None = None
     #: `(project, harness)` when the registry asks for `tech_lead.mode: session` on a harness that
     #: cannot hold one — a stop is then told to nobody, until it reaches the operators after four
     #: tries — else None. None = a project that does not ask for it, or an older Probes: no line.
@@ -831,6 +833,8 @@ def diagnose(probes: Probes) -> Report:
         findings.extend(_tech_lead_session_findings(probes))
     if probes.inlined_documents:
         findings.append(_guarded("documents", lambda: _documents(probes)))
+    if probes.sealing:
+        findings.append(_guarded("sealing", lambda: _sealing(probes)))
     if probes.forwarding:
         findings.append(_guarded("forwarding",
                                  lambda: Finding("forwarding", *probes.forwarding())))
@@ -843,6 +847,11 @@ def diagnose(probes: Probes) -> Report:
         findings.insert(0, Finding("code", False, said,
                                    f"beeverforge product first-source {name} <repository>"))
     return Report(findings)
+
+
+def _sealing(p: Probes) -> Finding:
+    ok, message, remedy, note = p.sealing()
+    return Finding("sealing", ok, message, remedy, note=note)
 
 
 def _knowledge_bundle_findings(probes: Probes) -> list[Finding]:
@@ -4411,7 +4420,22 @@ def probes_for(project) -> Probes:
         held_claims=lambda: _held_claims_probe(project),
         repo_path=lambda: repo_path_line(project),
         forwarding=_forwarding_probe,
+        sealing=_sealing_probe,
     )
+
+
+def _sealing_probe() -> tuple[bool, str, str, str]:
+    """A key the factory made itself passes with a WARN in its line: the report has two marks."""
+    from beeverforge.memory import sealed
+
+    level, sentence = sealed.said()
+    if level >= logging.ERROR:
+        return False, sentence, (f"make the configured source answer, or name the one that "
+                                 f"wrapped the keys ({sealed.VAULT_ENV}, or "
+                                 f"{sealed.SECRET_NAME} in the credential store)"), ""
+    if level >= logging.WARNING:
+        return True, f"WARN — {sentence}", "", sentence
+    return True, sentence, "", ""
 
 
 def _forwarding_probe() -> tuple[bool, str, str]:
