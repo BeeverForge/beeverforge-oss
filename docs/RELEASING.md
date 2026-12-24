@@ -383,7 +383,9 @@ What a run does, each step being the one [Making a release](#making-a-release) d
 **What it leaves to a person:**
 - The site's installer (step 4 of [The tag](#4-the-tag)), until
   BeeverForge/beeverforge-website#45.
-- The end-to-end journey (#21, #35), a candidate, and a patch on a release branch.
+- A candidate, and a patch on a release branch. The fixed journey is not left to a person: it is
+  the job `journey` of CI, and the tracking issue links the run the release relied on.
+- A journey with a real model on a real forge (#21), which does not exist yet.
 
 **It does not lock `main`.** A pull request that merges after the version pull request is not in
 the release. One that merged beside it with a fragment stops the tag (step 3).
@@ -517,7 +519,10 @@ tracking issue.
   6. Remove the images and the directories.
 
   Never start the stack, and never touch a live installation.
-- **The end-to-end journey** (#21), where it exists, on the commit about to be tagged.
+- **The fixed journey** (`tests/journey/`, `make journey`) is green on the commit about to be
+  tagged: the job `journey` of its CI run, whose link goes in the tracking issue. It runs the
+  platform on a real engine with scripted models, so it asks no model and reaches no forge. A
+  journey with a real model on a real forge (#21) does not exist yet.
 
 ### 4. The tag
 
@@ -906,7 +911,7 @@ step's result as a comment. A release made by hand carries this list:
 - [ ] For a final: no fragment left in `changes/` at the commit to be tagged
 - [ ] CLI of the commit to be tagged <sha>: <digest of :main, or id of the image built from it>
 - [ ] Upgrade rehearsal from v<previous>, with that CLI: <result>
-- [ ] End-to-end journey on that commit, where it exists: <result>
+- [ ] Fixed journey on that commit (CI job `journey`): <link of the run>
 - [ ] vx.y.z tagged and published (Latest for a final, pre-release for a candidate), notes on its page
 - [ ] Fresh install of the published release: <result>
 - [ ] For a final: the site serves its installer (sha256 matches its SHA256SUMS)

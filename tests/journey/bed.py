@@ -17,9 +17,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-#: Temporal's own server, as its SDK downloads it; found before `HOME` becomes the journey's
-ENGINE = next((str(p) for p in sorted((Path.home() / ".temporalio" / "bin").glob("temporal*"))),
-              shutil.which("temporal") or "temporal")
+#: where Temporal's own server is kept; named before `HOME` becomes the journey's
+ENGINES = Path.home() / ".temporalio" / "bin"
 PATH = os.environ.get("PATH", "")
 PROJECT, ADMIN = "acme", "ana"
 MANIFEST = """version: 1
@@ -40,6 +39,25 @@ def git(where, *args) -> str:
     return done.stdout
 
 
+def engine() -> str | None:
+    """Temporal's server on this machine, or None."""
+    return next((str(p) for p in sorted(ENGINES.glob("temporal*"))), shutil.which("temporal"))
+
+
+def fetch_engine() -> None:
+    """On a machine with no server yet: the one the SDK downloads, kept for the next run."""
+    if engine():
+        return
+    from temporalio.testing import WorkflowEnvironment
+
+    ENGINES.mkdir(parents=True, exist_ok=True)
+
+    async def run():
+        async with await WorkflowEnvironment.start_local(download_dest_dir=str(ENGINES)):
+            pass
+    asyncio.run(run())
+
+
 def _free() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -53,6 +71,8 @@ class Bed:
         self.home, self.lead, self.more = home, lead, more
         self.port = _free()
         self.engine = self.worker = None
+        #: where in the engine's output the leg begins and ends, as its own processes come and go
+        self.engine_from = self.engine_to = None
 
     # ── what the deployment is ──
 
@@ -147,11 +167,30 @@ class Bed:
     # ── its two processes ──
 
     def start_engine(self) -> None:
-        self.engine = subprocess.Popen(
-            [ENGINE, "server", "start-dev", "--ip", "127.0.0.1", "--port", str(self.port),
-             "--headless", "--log-level", "error"],
-            stdout=(self.home / "engine.log").open("w"), stderr=subprocess.STDOUT)
-        self.wait("the engine", lambda: socket.create_connection(("127.0.0.1", self.port), 1), 30)
+        """The server picks further ports of its own, and with every leg starting at once one of
+        them may be taken: a server that ends while starting is started again, on a new port. Up is
+        what it says of itself: a port that answers may be another leg's server, holding the port
+        this one could not take."""
+        log = self.home / "engine.log"
+        for attempt in (1, 2, 3):
+            self.engine = subprocess.Popen(
+                [engine() or "temporal", "server", "start-dev", "--ip", "127.0.0.1", "--port",
+                 str(self.port), "--headless", "--log-level", "error"],
+                stdout=log.open("w"), stderr=subprocess.STDOUT)
+
+            def answers():
+                if self.engine.poll() is not None:
+                    return "ended"
+                return ("Temporal Server:" in log.read_text(errors="replace")
+                        and socket.create_connection(("127.0.0.1", self.port), 1))
+
+            if self.wait("the engine", answers, 30) != "ended":
+                return
+            if attempt < 3:
+                log.replace(self.home / f"engine-{attempt}.log")
+                self.port = _free()
+                os.environ.update(self.environment())
+        raise RuntimeError(f"the engine ended three times while starting: {log.read_text()[-600:]}")
 
     def start_worker(self) -> None:
         said = self.home / "worker.log"
@@ -161,6 +200,8 @@ class Bed:
             env={**os.environ, **self.environment()}, stdout=said.open("a"),
             stderr=subprocess.STDOUT)
         self.wait("the worker", lambda: said.read_text().count("worker up") > before, 60)
+        if self.engine_from is None:
+            self.engine_from = (self.home / "engine.log").stat().st_size
 
     def cut_the_worker(self) -> None:
         """The machine loses power under the worker: no warning, nothing drained."""
@@ -168,6 +209,8 @@ class Bed:
         self.worker.wait()
 
     def stop(self) -> None:
+        log = self.home / "engine.log"
+        self.engine_to = log.stat().st_size if log.exists() else None
         for p in (self.worker, self.engine):
             if p is not None and p.poll() is None:
                 p.terminate()
@@ -175,6 +218,14 @@ class Bed:
                     p.wait(10)
                 except subprocess.TimeoutExpired:
                     p.kill()
+
+    def said_while_it_ran(self) -> dict[str, str]:
+        """The worker's output, whole; the engine's from the worker being up to the leg's end. A
+        dev server says errors of its own while it comes up, with nothing of the platform's yet
+        connected, and while it is taken down."""
+        engine = (self.home / "engine.log").read_bytes()[self.engine_from or 0:self.engine_to]
+        return {"worker": (self.home / "worker.log").read_text(errors="replace"),
+                "engine": engine.decode(errors="replace")}
 
     def wait(self, what: str, look, seconds: float = 60):
         """What `look` answers once it answers something; what it was waiting for, in the error."""
@@ -304,6 +355,14 @@ class Bed:
         said = [json.loads(r["data"])["extra"] for r in self.rows(
             "select data from metrics where kind='message' order by ts", db="metrics.db")]
         return [str(m.get("text") or "") for m in said if not str(m.get("text")).startswith("JOURNEY")]
+
+    def shown(self) -> list[str]:
+        """Everything a person can read of what was said to them: the product owner's answers, the
+        conversations' messages and the comments on the cards."""
+        said = [json.loads(r["data"]).get("extra") or {} for r in self.rows(
+            "select data from metrics where kind='channel_message' order by ts", db="metrics.db")]
+        return (self.told() + [str(m.get("text") or "") for m in said]
+                + [r["body"] for r in self.rows("select body from comments order by ref, seq")])
 
     def handed(self) -> list[str]:
         """How each change handed to the Tech Lead stands."""
