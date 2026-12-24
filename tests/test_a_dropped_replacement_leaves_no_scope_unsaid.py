@@ -109,3 +109,13 @@ async def test_one_already_left_on_record_is_not_asked_about_again(session, tmp_
     assert (_corpus(session).by_number(2).body, _head(session)) == (body, head)
     assert [r["replaced_numbers"] for r in rows.data["requirements"]] == [[], []]
     assert refused
+
+
+def test_one_left_without_a_requirement_can_still_be_put_back_in_force(session, tmp_path):
+    _replaced(session, tmp_path)
+    assert ProductModule(session.project).drop(2, actor=ADMIN, replaced="none").ok
+
+    done = ProductModule(session.project).drop(2, actor=ADMIN, replaced="restore")
+
+    assert done.ok and not done.existed
+    assert _corpus(session).by_number(1).is_live

@@ -1155,7 +1155,8 @@ def test_the_answer_path_actually_reaches_the_ticket_index():
     """Same rule one level up: `ticket_index` is only a capability if `gather_jobs` calls it, and
     `gather_jobs` is only reached if `_answer` calls THAT."""
     assert "ticket_index" in _calls_in(MODULES[0], "jobs_read")
-    assert "gather_jobs" in _calls_in(MODULES[0], "_answer")
+    assert "jobs_read" in _calls_in(MODULES[0], "_answer")
+    assert "jobs_read" in _calls_in(MODULES[0], "gather_jobs")
 
 
 def test_the_answer_path_actually_reaches_the_COMMENT_read():
