@@ -657,6 +657,7 @@ def test_a_name_a_box_is_handed_never_becomes_a_credential(registered, box, said
             ("project_set_forge_options", {"project": "api", "options": {"token_env": said}}),
             ("project_set_tracker_options",
              {"project": "api", "options": {"token_env": said}}),
+            ("project_update", {"project": "api", "token_env": said}),
             ("project_add", {"project": "web", "token_env": said,
                              "repo_path": "https://dev.azure.com/acme/Desk/_git/web"}),
             ("product_start", {"project": "shop", "token_env": said,
@@ -680,9 +681,10 @@ def test_a_credential_named_by_reference_is_no_boxs_either_and_what_stands_is_sa
     registered.write_text(yaml.safe_dump(raw))
     assert _act("project_set_forge_options", project="api",
                 options={"token_env": "env:ACME_FORGE_TOKEN"}).ok
-    again = _act("project_add", project="api", token_env="ACME_FORGE_TOKEN",
-                 repo_path="https://dev.azure.com/acme/Desk/_git/api")
-    assert "is handed" not in again.message, again
+    for again in ("project_add", "project_update"):
+        out = _act(again, project="api", token_env="ACME_FORGE_TOKEN",
+                   repo_path="https://dev.azure.com/acme/Desk/_git/api")
+        assert "is handed" not in out.message, out
 
 
 def test_project_add_refuses_the_credential_it_names_itself_in_box_env(tmp_path, monkeypatch):

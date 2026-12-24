@@ -16380,6 +16380,9 @@ async def _project_update(*, project: str, by: Actor, repo_path: object = "",
     if not any(given.values()):
         return refused(INVALID, f"{project} was not updated — say what to change: "
                                 f"{', '.join(given)}", project=project)
+    if why := _a_box_is_handed(given["token_env"], project=project):
+        return refused(INVALID, f"{project} was not updated — {why}. Nothing was changed.",
+                       project=project)
     try:
         fields = list(ProjectRegistry().set_axes(
             project, lambda held: _axes_updated(held, name=project, **given)))
