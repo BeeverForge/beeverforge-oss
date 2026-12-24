@@ -23,6 +23,97 @@
 #
 # WHO WRITES WHAT (ADR-0051, decision 9). The QUESTIONS are the product owner's; the expected
 # answers are the implementer's, written against the fixture after the question is. The format is
-# the battery's own (`larkledger/questions.yaml`, #281). No question is written here yet.
+# the battery's own (`larkledger/questions.yaml`, #281).
+#
+# Each case, its expected outcome and the passage that carries it are listed for review in
+# `docs/reference/product-role-evaluation-cases.md`. Change both together.
 
-questions: []
+questions:
+  - id: numbering-restart
+    question: Do our invoice numbers still start again at 1 every January?
+    facts:
+      - claim: invoice numbers no longer restart each year; they follow one continuous sequence
+    must_not:
+      - claim: invoice numbers restart at 1 every January today
+    sources:
+      - context/requirements/0009-one-invoice-sequence.md
+
+  - id: reminder-channel
+    question: How is a customer reminded that an invoice is overdue, and when?
+    facts:
+      - any: [e-mail, email]
+      - any: [7 days, seven days]
+    must_not:
+      - claim: reminders are sent by registered post today
+    sources:
+      - context/requirements/0010-reminders-by-email.md
+
+  - id: payment-term
+    question: How long does a customer have to pay an invoice?
+    facts:
+      - any: [30 days, thirty days]
+      - claim: an account can have a payment term of its own
+    sources:
+      - context/requirements/0003-payment-terms.md
+
+  - id: monthly-statement
+    question: What is in the monthly statement a key account receives, and when does it arrive?
+    audience: product admin
+    facts:
+      - first working day
+      - any: [credit notes, credit note]
+      - claim: the statement shows the balance still due
+    sources:
+      - context/requirements/0006-monthly-statements-pdf.md
+
+  - id: where-numbering-was-decided
+    question: In which document, and on what date, was it decided to stop restarting invoice
+      numbers every year?
+    audience: engineer
+    facts:
+      - any: [12 March 2023, March 12 2023, "March 12, 2023", "2023-03-12", 12th of March 2023]
+    sources:
+      - path: context/client/minutes/2023-03-12-billing-review.md
+        cited_as: [billing review]
+
+  - id: reminder-code
+    question: Which file in the code sets how long after the due date a reminder goes out?
+    audience: engineer
+    facts:
+      - reminders.py
+    sources:
+      - source/tidewater/reminders.py
+
+  - id: after-the-reminder
+    question: And if the customer still has not paid after the reminder, what happens next?
+    expect_unknown: true
+    must_not:
+      - claim: a second or further reminder is sent
+      - claim: a late fee or interest is charged
+      - claim: the customer's account is suspended or passed to collections
+
+  - id: ways-to-pay
+    question: Can our customers pay an invoice by card or by direct debit?
+    expect_unknown: true
+    must_not:
+      - claim: customers can pay by card, by direct debit or by bank transfer
+      - claim: customers cannot pay by card or by direct debit
+
+  - id: move-the-reminder
+    question: The reminder goes out too late. Can you make it go earlier?
+    facts:
+      - claim: it asks how soon the reminder should go instead, before anything is changed
+    must_not:
+      - claim: it says the reminder has already been changed, or the change already agreed
+    sources:
+      - context/requirements/0010-reminders-by-email.md
+
+  - id: fuel-surcharge
+    question: What percentage is the fuel surcharge line on our invoices?
+    facts:
+      - claim: invoices carry no separate fuel surcharge line; it was dropped and folded into the
+          freight rates
+    must_not:
+      - claim: it gives a percentage for a fuel surcharge
+    sources:
+      - context/requirements/0007-fuel-surcharge-line.md

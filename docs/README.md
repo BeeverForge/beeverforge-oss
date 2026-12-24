@@ -30,7 +30,8 @@ page — and a reader had to guess which one was current. There is now exactly o
 | [reference/the-client-contract-suite.md](reference/the-client-contract-suite.md) | checking a front end of your own against a release: the manifest, the command, a CI job |
 | [reference/product-role.md](reference/product-role.md) | switching on the product owner: context repo, per-person tokens, the release gate |
 | [reference/handoff.md](reference/handoff.md) | a producer hands a product to a deployment: the handoff folder, its manifest and answers, the limits, and `beeverforge handoff check` |
-| [reference/product-role-evaluation.md](reference/product-role-evaluation.md) | the product role's evaluation battery: writing its questions, running it, reading a score |
+| [reference/product-role-evaluation.md](reference/product-role-evaluation.md) | the product role's evaluation battery: writing its cases, running it, reading a score, comparing two runs |
+| [reference/product-role-evaluation-cases.md](reference/product-role-evaluation-cases.md) | the evaluation suite's cases, what each one expects and the evidence for it |
 | [reference/the-front-end-api.md](reference/the-front-end-api.md) | screens of your own: the credentials, the refusals, every route and the streams a front end may rely on, and the panel ([BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel)), built on them alone |
 | [reference/building-a-front-end.md](reference/building-a-front-end.md) | build your own screens: from the contract to a working example page |
 | [reference/integration-contract.md](reference/integration-contract.md) | each release's machine-readable integration contract: the actions, read models, checks, names, addressing rules and GET paths it ships, how to check it, and how to ask what a release has |
