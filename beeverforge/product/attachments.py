@@ -140,7 +140,10 @@ def store(key: str, *, conversation: str, name: str, data: bytes) -> Attachment:
     try:
         if not blob.is_file():
             tmp = blob.with_suffix(".part")
-            tmp.write_bytes(data)
+            # MADE FOR THIS USER ALONE (#16): what a person sent is not the machine's to read
+            tmp.unlink(missing_ok=True)
+            with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
+                out.write(data)
             tmp.replace(blob)
         try:
             known = json.loads(meta.read_text(encoding="utf-8"))

@@ -174,7 +174,7 @@ def test_the_declaration_is_pushed_to_the_origin_its_clone_left(helper, served, 
 
     monkeypatch.setattr(onboard, "context_clone_url", lambda project, repo: served)
     monkeypatch.setattr(onboard, "context_forge", lambda project: every._Forge())
-    monkeypatch.setattr(onboard, "plan", lambda project, root, sources=None: SimpleNamespace(
+    monkeypatch.setattr(onboard, "plan", lambda project, root, sources=None, claims=None: SimpleNamespace(
         refusal="", already_correct=False, docs_repo="o/docs", requirements_dir="reqs",
         product_yaml="product: p\n", todo=[]))
     before = first._git(tmp_path, "ls-remote", "--heads", "--", served)

@@ -4284,15 +4284,20 @@ _BREAKDOWN_SAID = {
         "en": ("I could not record “{title}” just now. The team has been told and will sort it "
                "out.")},
     "unplaced": {
-        "pt-BR": ("criado, mas o quadro recusou a colocação — o cartão está sem coluna e o time "
-                  "foi avisado."),
-        "en": ("created, but the board refused to place it — the card has no column and the team "
-               "has been told.")},
+        "pt-BR": ("criado, mas o quadro recusou a colocação — o cartão está sem coluna, e tento "
+                  "de novo de hora em hora."),
+        "en": ("created, but the board refused to place it — the card has no column, and it is "
+               "tried again every hour.")},
+    "unplaced_by_hand": {
+        "pt-BR": ("criado, mas o quadro recusou a colocação — o cartão fica sem coluna até alguém "
+                  "o colocar lá."),
+        "en": ("created, but the board refused to place it — the card has no column until "
+               "somebody places it there.")},
     "unplaced_no_ref": {
-        "pt-BR": ("criado, mas o quadro não aceitou a colocação — o cartão está sem coluna e o "
-                  "time foi avisado."),
-        "en": ("created, but the board did not take the placement — the card has no column and "
-               "the team has been told.")},
+        "pt-BR": ("criado, mas o quadro não aceitou a colocação — o cartão fica sem coluna até "
+                  "alguém o colocar lá."),
+        "en": ("created, but the board did not take the placement — the card has no column until "
+               "somebody places it there.")},
     # NO "REPOSITORY" IN THE ENGLISH: it is delivery vocabulary the sanitiser hides, and this is
     # said under a card that WAS filed — swapped for "I couldn't record that", it would be a lie
     "outside_sources": {
@@ -9127,6 +9132,22 @@ def card_outside_the_slice(*, ref: str, project: str, within: str = "",
     names none."""
     return _pick(_CARD_OUTSIDE_THE_SLICE, language).format(
         ref=ref_label(ref), project=project, within=f" ({within})" if within else "")
+
+
+#: The same gate's sentence when the board could not be read at all.
+_CARD_BOARD_UNREAD = {
+    "pt-BR": ("Não consegui ler o quadro de {project}, então não há como saber se a fábrica já "
+              "pegou o {ref}. Nada foi alterado — tente de novo e, se o quadro continuar ilegível, "
+              "diga isso no próprio card."),
+    "en": ("{project}'s board could not be read, so there is no way to tell whether the factory "
+           "has already taken {ref} up. Nothing was changed — try again, and if the board stays "
+           "unreadable, say it on the card instead."),
+}
+
+
+def card_board_unread(*, ref: str, project: str, language: str | None = None) -> str:
+    """Why card `ref` may not be edited, closed or removed while `project`'s board is unread."""
+    return _pick(_CARD_BOARD_UNREAD, language).format(ref=ref, project=project)
 
 
 #: WHAT THE PRODUCT ROLE OWES, AS ONE LINE ON THE CARD ITSELF (ADR-0055 D11). The person cannot act

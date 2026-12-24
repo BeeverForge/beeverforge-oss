@@ -150,6 +150,22 @@ class AddressRead(ReadModel):
     refusal: str | None = None
 
 
+class RequesterRecordRead(ReadModel):
+    """`/api/v1/card/{project}/{issue}/requester` — the record the core kept when it opened a card:
+    the card's reference, the requester's identity as the core knows it, the conversation the
+    request came from and when. `recorded` is `false` for a card the core did not open (opened by
+    hand, or before this record existed), and the three fields are `null` then — which is not the
+    same as nobody having asked."""
+
+    project: str | None = None
+    issue: str | None = None
+    card: str | None = None
+    recorded: bool | None = None
+    requester: str | None = None
+    conversation: str | None = None
+    at: str | None = None
+
+
 class CoordinatorMessage(ReadModel):
     """One narrated update from a tech-lead coordinator (pickup, merge, deploy)."""
 

@@ -69,7 +69,10 @@ installation), `not_admin`, `no_code_yet` (a row that needs the project's code, 
 started before its code), `engine_unreachable`, `raised`, `reported_nothing`, `memory_present`,
 `archive_mismatch` and `archive_newer` (a project's memory moved between deployments, below), and
 `unknown_action` for a name no action has.
-`GET /api/v1/actions` lists, as `refusals`, every reason each action can answer.
+`GET /api/v1/actions` lists, as `refusals`, every reason each action can answer. When the
+deployment sets `BEEVERFORGE_PROD_FOUR_EYES` on, `approve_prod` and `promote` refuse the card's own
+requester with `data.reason: four_eyes` and a card with no recorded requester the platform can
+compare with `data.reason: requester_unknown`.
 
 **A product row's refusal is a refusal, not a 500.** When the product role declines a write on
 purpose, a `product_*` row (and `card_close`, `card_remove`) answers with the role's own sentence as
@@ -97,10 +100,9 @@ read as 409 `conflict` (a known limitation,
 one of these rows that writes, or from `product_refine_card`, `product_align_card`,
 `product_break_down`, `product_baseline` and `product_answer` (which the worker runs), carries
 `data.reference`, and the panel's log line for that failure carries the same `reference=…` — for a
-write the role reported, the `BEEVERFORGE_PRODUCT_FAILURE_ANSWERED` line. The rows that only read
-or converse — `product_pending`, `product_blockers`, `product_needs_action`, `product_say` and
-`product_queue` — do
-not carry one yet. A row whose implementation raised answers `code: "failed"` with
+write the role reported, the `BEEVERFORGE_PRODUCT_FAILURE_ANSWERED` line. So does a 500 `failed`
+from the rows that only read or converse: `product_pending`, `product_needs_action`, `product_say`
+and `product_queue`. A row whose implementation raised answers `code: "failed"` with
 `data.reason: "raised"`, and its `data.reference` names the `action … raised` log line.
 
 **`product_answer` says whether the staged write happened (#187).** An approval whose write the
@@ -182,6 +184,7 @@ means any credential the deployment issued.
 | GET | `/api/v1/attention` | floor | the jobs that need a person |
 | GET | `/api/v1/board/{project}` | floor; product, for a project with a product role and without `?pr=` | a project's board, as its tracker holds it |
 | GET | `/api/v1/budget` | floor | the API budget of the trackers this deployment reads |
+| GET | `/api/v1/card/{project}/{issue}/requester` | floor | who asked for one card, from the record the core kept when it opened it |
 | GET | `/api/v1/coordinator/messages` | floor | the tech-lead's recent narrated updates |
 | GET | `/api/v1/decisions` | floor | every job parked on a person's decision, with its question and options |
 | GET | `/api/v1/floor` | floor | whether the factory is working, for every project |
@@ -243,6 +246,17 @@ the text names nobody. `requester_read` is `false` when the tracker returned no 
 or the card has none: then who asked cannot be told, which is not the same as nobody. The read makes
 no request per card for them. They are the card's own text, and anybody who can write the card can
 change them: hold them no higher than you hold the card's body.
+
+**Who asked for a card, from the core's record.** `GET /api/v1/card/{project}/{issue}/requester`
+— and the `card_requester` action — answers the record the core kept when it opened the card:
+`project`, `issue` and `card` (the card's reference), `recorded`, `requester` (the identity as
+the core knows it), `conversation` (the conversation the request came from) and `at` (when the
+record was made, ISO-8601 UTC). Editing the card's front matter or body in the tracker never
+changes this record. A card with no record — one opened by hand, or before this record existed —
+answers `recorded: false` with `requester`, `conversation` and `at` null; the action's message
+says the core did not open it, or opened it before the record existed. That is not the same as
+nobody having asked. The read is the floor's, needs no admin, and a record that cannot be read
+answers 503 instead of looking like an empty one.
 
 **The requirement each card carries out.** Each card of `GET /api/v1/board/{project}`, the cards
 in Done that were closed as delivered included, and of the board published through the sink
@@ -568,6 +582,11 @@ message sent into the subscribed conversation, the `refused` of a conversation o
 of a message or a page asked of the subscribed conversation that broke on the server. It names
 none before a subscription, for a project with no product role, or to a credential that may not
 read the product area (#1088).
+
+Every frame about one conversation also names it, as `conversation` (the conversation's key):
+everything that follows a subscription — `subscribed` onwards — and the `ack` and `refused` of what
+was asked of the subscribed conversation (#239). A client that follows several conversations routes
+by it.
 
 **One typed description of every frame (#679).** The streams above still send their frames in
 the shapes the table gives; none of them sends an envelope yet. What #679 adds so far is a
