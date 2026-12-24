@@ -99,8 +99,6 @@ def take(project, module, *, place: Place, turn: str, role: Role, about: str,
                              user="", message=SimpleNamespace(id=turn))
 
         def words(opens: bool, kept: Kept) -> str:
-            if plan.note and not opens:
-                return plan.note
             plan.told = known = recollection.told(
                 project, memory=plan.memory, thread=place.name, home=home, session=kept.session,
                 opens=opens, last_here=None)
@@ -108,18 +106,15 @@ def take(project, module, *, place: Place, turn: str, role: Role, about: str,
             return "\n\n".join(x for x in (
                 session._who_you_are(ex) if opens else "", known.text, known.bearing,
                 said(again), f"Already done in this turn, by your tools. It stands:\n{did}"
-                if did else "", plan.note) if x)
+                if did else "") if x)
 
-        def ask_once(note: str, _bare: bool) -> str:
-            # (the ask with nothing held in confidence in front of it is the first one here: a
-            # place anybody may read is never handed any)
-            plan.note = note
+        def ask_once() -> str:
             answered = ask(watched, role, desk, sandbox=sandbox, ground=ground, words=words)
             if answered and plan.told is not None:
                 plan.told.keep(home)
             return answered
 
-        text = ask_once("", False)
+        text = ask_once()
     if not text and not (unread and getattr(watched.ran, "ok", False)):
         raise CannotBeAsked(_why_nothing(watched.ran))
     return str(text).strip()

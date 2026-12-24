@@ -101,12 +101,9 @@ def answer(ex, *, arrival_ts: str = "", again: bool = False):
                 ex.project, memory=state.memory, thread=ex.thread, home=home, session=kept.session,
                 opens=opens, last_here=_last_spoke_here(ex, arrival_ts) if opens else None)
             state.told = known
-            # A SESSION OPENED AFTER A FAILED CHECK reads the message as new: it is told what this
-            # turn's tools already did, as a turn taken up again after a cut is (`again`)
-            done = ""
-            said = said_to_it(ex, kept, opens=opens, again=again or bool(done),
+            said = said_to_it(ex, kept, opens=opens, again=again,
                               arrival_ts=arrival_ts, sent=sent, home=home,
-                              known=known.text, done=done,
+                              known=known.text,
                               asked=_what_is_open(ex, desk, asked), looking=_looking_at(ex),
                               bearing=known.bearing)
             _append(home / "composed.jsonl", {"turn": desk.turn, "at": composed})
@@ -115,13 +112,13 @@ def answer(ex, *, arrival_ts: str = "", again: bool = False):
         watched = _Watched(agent, desk)
         role = Role(phase=PHASE, instructions=page_of(ex.project), tools=tools_of(ex.project))
 
-        def ask_once(note: str, bare: bool) -> str:
+        def ask_once() -> str:
             text = ask(watched, role, desk, sandbox=sandbox, ground=ground, words=words)
             if text and state.told is not None:
                 state.told.keep(home)        # it heard it: what is told next is only what changed
             return text
 
-        text = ask_once("", False)
+        text = ask_once()
     ran = watched.ran
     # WHAT WAS DONE IS SAID WHATEVER THE ANSWER IS: a session that fails after a write leaves the
     # write, and the person is shown it beside the line that says the answer failed
@@ -282,7 +279,7 @@ def _agent_of(module):
 
 def said_to_it(ex, kept: Kept, *, opens: bool, again: bool, arrival_ts: str, sent: str = "",
                home: Path | None = None, known: str = "",
-               done: str = "", asked: str = "", looking: str = "",
+               asked: str = "", looking: str = "",
                bearing: str = "") -> str:
     """The person's message as the session reads it: what it has not heard, who writes and when,
     what their yes is worth now, and their words. A session that opens is told what was said here
@@ -310,9 +307,6 @@ def said_to_it(ex, kept: Kept, *, opens: bool, again: bool, arrival_ts: str, sen
         parts.append("Your answer to the message below was cut by a restart, and the person has "
                      "not seen it. Go on from where you were: what your tools reported done is "
                      "done; look before doing anything twice. Then answer it.")
-    if done:
-        parts.append("Already done in this turn, by your tools, before your reply was withdrawn. "
-                     f"It stands and is shown to the person beside your reply:\n{done}")
     parts += [x for x in (asked, looking, bearing) if x]
     parts.append(f"[{_now(ex.project)}, {ex.user} writes.]\n{ex.text}")
     if sent:

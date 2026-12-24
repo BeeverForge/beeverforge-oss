@@ -563,8 +563,8 @@ class Probes:
     #: cannot hold one — a stop is then told to nobody, until it reaches the operators after four
     #: tries — else None. None = a project that does not ask for it, or an older Probes: no line.
     tech_lead_session: Callable[[], tuple[str, str] | None] | None = None
-    #: `(ok, message, remedy)`: how this project's stopped cards are handled, how its start check
-    #: stands and who answers for its product role, with who set each; then which projects of the
+    #: `(ok, message, remedy)`: how this project's stopped cards are handled and how its start
+    #: check stands, with who set each; then which projects of the
     #: deployment run which, and the ones this version refuses for a word it does not know
     #: (`ops/modes.py`). None = an older Probes.
     project_modes: Callable[[], tuple[bool, str, str]] | None = None

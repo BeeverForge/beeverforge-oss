@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 from beeverforge.memory import people, recall
 
@@ -82,10 +82,6 @@ class Memory:
         """The ONE block the turn's prompt gets: the three parts that are there, apart."""
         return "\n\n".join(p for p in (self.person_block, self.product_block, self.held_block)
                            if p)
-
-    def without_confidence(self) -> Memory:
-        """The same turn with no confidence block."""
-        return replace(self, held_block="", held=())
 
     @property
     def guarded(self) -> bool:
