@@ -31,6 +31,10 @@ FAST_FALL_PER_HOUR = 1500
 #: minutes apart while there is plenty left; a little under that, so those are judged.
 MIN_SPAN_S = 240
 
+#: Two reads whose reset is this close, in seconds, are of ONE window: windows are an hour apart,
+#: and an answer that rounds its reset the other way is not a new one.
+SAME_WINDOW_S = 60
+
 #: The most kinds one tally names (the rest are "other"), and the most credentials remembered.
 MAX_KINDS = 32
 MAX_CREDENTIALS = 32
@@ -137,8 +141,9 @@ class Spend:
             now = self._clock()
             if not reset:
                 return
-            if reset != budget.reset or remaining > budget.remaining:  # a new window: no fall
-                if reset != budget.reset:
+            another = abs(reset - budget.reset) > SAME_WINDOW_S
+            if another or remaining > budget.remaining:  # a new window: no fall
+                if another:
                     budget.said = budget.fast = False
                 budget.at, budget.remaining, budget.reset = now, remaining, reset
                 budget.tally = {}

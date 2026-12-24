@@ -126,6 +126,14 @@ def test_a_new_window_is_not_a_fall(gh, clock, said):
     assert said() == []
 
 
+def test_a_reset_a_second_apart_is_the_same_window(gh, clock, said):
+    _read(gh, 4_600)
+    clock.now += 600
+    gh.reset = RESET + 1
+    _read(gh, 3_000)
+    assert len(said()) == 1
+
+
 def test_one_warning_a_window_unless_the_fall_goes_on(gh, clock, said):
     for remaining, lines in [(4_600, 0), (4_000, 1), (3_400, 2), (3_390, 2), (2_800, 2)]:
         _read(gh, remaining)
