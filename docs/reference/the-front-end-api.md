@@ -212,8 +212,11 @@ means any credential the deployment issued.
 | GET | `/api/v1/board/{project}` | floor; product, for a project with a product role and without `?pr=` | a project's board, as its tracker holds it |
 | GET | `/api/v1/budget` | floor | the API budget of the trackers this deployment reads |
 | GET | `/api/v1/card/{project}/{issue}/requester` | floor | who asked for one card, from the record the core kept when it opened it |
+| GET | `/api/v1/cards/{project}/{ref}` | floor; product, for a project with a product role | one card as the board's drawer reads it — no board, no other card, and its comments counted rather than inlined |
+| GET | `/api/v1/cards/{project}/{ref}/comments` | floor; product, for a project with a product role | one page of a card's comments, by `cursor` and `limit` |
 | GET | `/api/v1/coordinator/messages` | floor | the tech-lead's recent narrated updates |
 | GET | `/api/v1/decisions` | floor | every job parked on a person's decision, with its question and options |
+| GET | `/api/v1/events` | floor | every event the four streams push today, as one typed, resumable stream (stream, section 4) |
 | GET | `/api/v1/floor` | floor | whether the factory is working, for every project |
 | GET | `/api/v1/floor/{project}` | floor | whether the factory is working, for one project |
 | GET | `/api/v1/health` | floor | the factory's state for a monitor: the overall status, the factory's checks and the same checks for every project, each `ok`, `warn`, `fail` or `unknown` with its value, threshold and since when — every check in [`health.md`](health.md) |
@@ -273,6 +276,21 @@ the text names nobody. `requester_read` is `false` when the tracker returned no 
 or the card has none: then who asked cannot be told, which is not the same as nobody. The read makes
 no request per card for them. They are the card's own text, and anybody who can write the card can
 change them: hold them no higher than you hold the card's body.
+
+**One card, without its board.** `GET /api/v1/cards/{project}/{ref}` answers the detail the board's
+drawer reads — `ref`, `readable`, `state`, `title`, `body`, `opened_by_product` and the card's
+controls (`started`, `finished`, `removes`, `open`, `words`) — and nothing of the board: no columns,
+no other card. It is born under `/api/v1/` with no unversioned alias. A project that runs on tickets
+alone (no board configured) reads its card from the tracker the same way. The reference is cleaned
+as the action layer cleans it (`#12`, ` 12 ` and `12` name one card); a reference that is not a
+ticket reference is a 400. The authorization is the board read's: a product credential reads the
+cards of a project with a product role. Comments are not inlined: the answer carries
+`comments_count` (`null` when the thread could not be read, `0` when nobody has commented) and
+`GET /api/v1/cards/{project}/{ref}/comments` pages the thread oldest first with `cursor` (the
+`next_cursor` the page before gave, `""` at the end) and `limit` (1 to 200, 50 by default); it
+answers `ref`, `readable`, `comments` (`null` unreadable, `[]` empty), `total` and `next_cursor`.
+A cursor that page did not give, or a limit outside 1..200, is a 400. An unknown card is
+`readable: false`, never a 500.
 
 **Who asked for a card, from the core's record.** `GET /api/v1/card/{project}/{issue}/requester`
 — and the `card_requester` action — answers the record the core kept when it opened the card:
@@ -593,6 +611,7 @@ while it stays open: a credential that stops opening its path ends the stream.
 | `/api/product/stream` | WebSocket; the default front end opens it on the cookie alone, with no credential in its address | JSON with a `kind`: `hello`, `subscribed`, `history`, `earlier` (the page before the one shown, answering `{"kind": "earlier", "before": <cursor>}`), `said`, `reply`, `reply_partial` (the answer so far, whole, at most every 150 ms), `status` (what the turn is doing), `staged`, `presence`, `ack`, `refused`, `resync`, `bye`; a page may send `{"kind": "stop", "id": <an id of its own>}` to end the answer in progress, and is answered by an `ack` under that `id`: `ok: true` with `state: "stopping"` when the stop was taken, `ok: false` with the reason in `text` when the answer is not this person's to stop, nothing is running, or the conversation could not be asked just then | the same codes |
 | `/api/temporal/stream` | Server-sent events | a JSON frame of the jobs' state — the jobs, whether the poller runs, the build — on connect and whenever it changes; `"jobs": null` when the engine cannot be read | a named event, `ended`, with why: `signed_out`, `not_allowed` or `unavailable` |
 | `/api/jobs/{project}/{issue}/stream` | Server-sent events | the run's log events as they are written; a reconnect resumes from its `Last-Event-ID` (`v2-<n>`) | the same `ended` event |
+| `/api/v1/events` | Server-sent events; `Last-Event-ID` (or `?cursor=<id>`) to resume, `?product=<key>` or `?card=<project>/<ref>` to narrow | one JSON frame of the envelope [`events.schema.json`](events.schema.json) describes, with `id: <n>`; a cursor the kept journal does not cover is a `resync` frame | the same `ended` event |
 
 On `/api/product/stream`, an `ack` or a `refused` names the product it answers about, as
 `product` (the product's key), when it answers about one the credential may read: the `ack` of a
@@ -606,22 +625,42 @@ everything that follows a subscription — `subscribed` onwards — and the `ack
 was asked of the subscribed conversation (#239). A client that follows several conversations routes
 by it.
 
-**One typed description of every frame (#679).** The streams above still send their frames in
-the shapes the table gives; none of them sends an envelope yet. What #679 adds so far is a
-DESCRIPTION: [`events.schema.json`](events.schema.json), committed beside `openapi.json`, names one
-envelope — `kind`, `id`, `at`, `project`, `product` when one applies, and `data` — and a data model
-per kind: the sockets' `kind`s, `jobs` for the temporal stream's frame, `log` for a run's log line,
-and `ended`. A frame of today is that envelope's `data`, less the socket's own `kind` (and less
+**One typed description of every frame (#679).** The four streams above still send their frames
+in the shapes the table gives; the one stream that sends the envelope itself is `/api/v1/events`.
+[`events.schema.json`](events.schema.json), committed beside `openapi.json`, names one envelope —
+`kind`, `id`, `at`, `project`, `product` when one applies, and `data` — and a data model per kind:
+the sockets' `kind`s, `jobs` for the temporal stream's frame, `log` for a run's log line, and
+`ended`. A frame of the four above is that envelope's `data`, less the socket's own `kind` (and less
 the floor `update`'s `project`, and the `product` an `ack` or a `refused` names, which the
-envelope carries); `id` and `at` are not on today's frames. `product` is required for the kinds a product conversation emits (`subscribed`,
+envelope carries); `id` and `at` are not on those frames. `product` is required for the kinds a product conversation emits (`subscribed`,
 `history`, `earlier`, `said`, `reply`, `reply_partial`, `status`, `staged`, `presence`, `resync`), is what an `ack` or a
 `refused` frame names when it names one, and is absent or `null` for every other.
 It is generated, never edited by hand:
 `tests/test_the_event_models_describe_every_frame_the_streams_send.py` fails when it is not what
 the models generate, and when a stream's code writes a kind, or a key in a socket's or the
 temporal stream's frame, in a dict that frame spreads, or in a turn or what waits, that the models
-do not name; `python -m beeverforge.api.events` writes it again. One stream that sends the envelope
-itself is the next slice of #679.
+do not name; `python -m beeverforge.api.events` writes it again.
+
+**`GET /api/v1/events` is the one typed, resumable stream (#529).** What the four streams push
+arrives there as one JSON frame of that envelope, sent as an unnamed server-sent event
+with `id: <n>`; the frame validates against `events.schema.json`. Without an id the stream starts
+at the next event. A client that reconnects with `Last-Event-ID: <n>` (or `?cursor=<n>`) gets every
+event after it, in order, none lost and none repeated; a cursor older than the journal this process
+keeps (the last 4096 events), or one from before this process restarted, answers with the schema's
+`resync` frame rather than pretending nothing was lost (its `product` is the stream's `?product=`
+key, or `*` for an unfiltered stream). `?product=<key>` narrows the stream to the events whose
+envelope names that
+product, and `?card=<project>/<ref>` to the events of that card's run (a `log` frame whose
+`ticket_id` is the cleaned reference, and any frame naming it in `ticket_id`, `issue` or `ref`).
+It is the floor's, authorized at the open and asked again about every ten seconds like the other
+streams, and the four streams above keep working unchanged.
+
+**What it reads by itself, and what it only relays.** It reads the jobs' state, and with `?card=`
+that card's log (the last 1024 lines the first time). The floor's `update` frames, the logs of
+other cards and the product chat's frames arrive only while a connection to the stream that pushes
+them is open on the same process. A frame that answers or describes one person's chat socket
+(`ack`, `history`, `presence` and the like) reaches that person alone, and so does what is said in
+a conversation not every reader of the product may open.
 
 ## 5. What is not here yet
 
@@ -632,8 +671,8 @@ example is [BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beever
 the panel built outside this tree on this contract alone, which the compose file runs as the
 service `panel` when `.env.compose` turns it on, and which replaces the default front end at
 BeeverForge/beeverforge-panel#20. Only the reads that declare
-their model are under `/api/v1/` (#678, #940); the actions, the streams and the deliberately
-unversioned reads (section 3) are not versioned yet. No stream sends the envelope
-[`events.schema.json`](events.schema.json) describes (section 4): one stream at `/api/v1/events`
-that sends it, with an `id` a client resumes from after a reconnect, is the next part of #679, and
-the four streams above stay until the default front end has moved to it.
+their model are under `/api/v1/` (#678, #940); the actions and the deliberately unversioned reads
+(section 3) are not versioned yet. One stream sends the envelope
+[`events.schema.json`](events.schema.json) describes (section 4): `/api/v1/events`, with an `id` a
+client resumes from after a reconnect. The four streams above stay until the default front end has
+moved to it.
