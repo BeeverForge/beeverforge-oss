@@ -50,7 +50,7 @@ from starlette.routing import Match, WebSocketRoute, compile_path
 
 from beeverforge import __version__, actions, doors, former_names
 from beeverforge.adapters.abilities import FORGE
-from beeverforge.api import event_feed, read_models
+from beeverforge.api import event_feed, event_follow, read_models
 from beeverforge.api.project_route import AboutItsProject
 from beeverforge.contracts.project import Project
 from beeverforge.floor import reading as _floor_reading
@@ -3794,12 +3794,17 @@ def _stream_snapshot(project: str) -> dict:
         log.warning("stream: could not read the projects (%s)", str(exc)[:160])
         out["projects"] = None
     if project:
-        try:
-            out["chat"] = channel_messages(project)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("stream: could not read %s's messages (%s)", project, str(exc)[:160])
-            out["chat"] = None
+        out["chat"] = _stream_chat(project)
     return out
+
+
+def _stream_chat(project: str) -> object:
+    """The project's messages as the panel watches them, `None` when they could not be read."""
+    try:
+        return channel_messages(project)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("stream: could not read %s's messages (%s)", project, str(exc)[:160])
+        return None
 
 
 # ── ONE READ, MANY SUBSCRIBERS ──────────────────────────────────────────────────────────────────
@@ -3951,6 +3956,11 @@ async def stream(ws: WebSocket) -> None:
                 last = {}  # everything is new to this subscriber
                 watch.follow(project)
                 _broadcast.wants(project)
+                # what is already being read is published only when it changes, and this subscriber
+                # has seen none of it: it is told how the project stands
+                if queue.full():
+                    queue.get_nowait()
+                queue.put_nowait((_RECHECKED, None))
 
     # …AND IT IS ASKED AGAIN WHILE THE SOCKET IS OPEN (#208). The handshake above is this
     # socket's only gate, and a socket outlives a session by as long as the tab stays open: it
@@ -4015,7 +4025,7 @@ async def stream(ws: WebSocket) -> None:
                 event_feed.feed().publish("/api/stream", snap, only_reader=queue)
                 continue
             if for_project is _RECHECKED:
-                # the confinement changed: what was last read is cut again and sent as a change
+                # the confinement or the project changed: what was last read is cut again and sent
                 for_project, snap = project, _broadcast._seen.get(project)
                 if not snap:
                     continue
@@ -4425,6 +4435,90 @@ async def job_detail(project: str, issue: str) -> dict:
 _STREAM_SLOW_S = _INTAKE_TTL_S
 
 
+class _EngineFrames:
+    """The durable jobs' frame, read after read, as `/api/temporal/stream` sends it: the engine's
+    client and the slow facts are kept between two reads."""
+
+    def __init__(self) -> None:
+        self.tv, self.addr, self.ns = None, "", ""
+        self.client = None
+        self.slow: dict = {}  # the cached intake/build pair
+        self.slow_at = 0.0  # loop clock; 0.0 = never read
+
+    def configure(self) -> None:
+        """RAISES `RuntimeError` when this install cannot ask the engine (`_temporal`)."""
+        self.tv, self.addr, self.ns = _temporal()
+
+    async def next(self) -> dict:
+        if self.tv is None:
+            try:
+                self.configure()
+            except RuntimeError as exc:
+                return {"connected": False, "error": str(exc), "jobs": None}
+        tv, addr, ns = self.tv, self.addr, self.ns
+        try:
+            if self.client is None:
+                self.client = await tv.connect()
+            now = asyncio.get_event_loop().time()
+            if not self.slow or now - self.slow_at >= _STREAM_SLOW_S:
+                # `intake` answers `known: False` on its own when a schedule cannot be read,
+                # so a failed read reaches the page as "I could not check" rather than as a
+                # stale answer wearing a fresh timestamp.
+                #
+                # THE INTAKE READ IS THE SHARED MEMO'S NOW (#146, second pass); `_build_report`
+                # keeps this per-connection window. Two levels, on purpose: the local one bounds
+                # the file read and drops everything on a blip (`self.slow, self.slow_at`, which a
+                # process-wide memo has nothing to hang on), and the shared one stops N
+                # connected browsers each paying 1 + N + P describes on their own clocks.
+                #
+                # AND THE BLIP CLEARS BOTH, which is what keeps #139's claim true now that the
+                # read is shared: see the `except` branch below. Clearing only the local pair
+                # would force a re-read the process-wide memo could answer with a value from
+                # before the failure — the guard would still have read its line and the page
+                # would still have been shown a poller state from before the engine died.
+                self.slow = {"intake": await _floor_reading.intake_cached(self.client),
+                             "build": _build_report()}
+                self.slow_at = now
+            frame = {"connected": True, "address": addr, **_engine_ui(tv),
+                     "jobs": await tv.list_jobs(self.client, ns), **self.slow}
+        except Exception as exc:  # engine blip — emit a disconnected frame, retry
+            logging.getLogger("beeverforge.panel").warning("temporal_stream: %r", exc)
+            # THIS IS NO LONGER A RECONNECT, and it reads like one — so it says so here
+            # (GitHub issue #134). `tv.connect()` hands back the client this process already
+            # holds for the engine, so the next pass through the loop gets the SAME object;
+            # nothing here can evict it, and nothing tries. That is intended: an engine blip
+            # already reaches every caller as a degraded read, and dropping the pooled client
+            # on each one would reopen the per-request leak on exactly the path that is already
+            # unhappy. What dropping the LOCAL name still does is force the `if client is None`
+            # branch on the next pass, so the stream asks `tv.connect()` for the engine's
+            # client again instead of carrying this generator's own stale binding forward —
+            # which is what picks up a client the pool has since replaced (a re-keyed target:
+            # a moved address, a rotated API key, a cert rewritten in place).
+            self.client = None
+            # NEVER CARRY AN INTAKE READ FROM BEFORE THE BLIP (#139) — BOTH COPIES OF IT.
+            # Dropping the local pair stopped being enough the moment the schedule read became
+            # process-wide (#146, second pass): it forces a re-read, and the shared memo could
+            # answer that re-read with the very value this line exists to discard. So the blip
+            # clears the memo too, and the claim holds for every surface rather than for this
+            # generator's own dict. Costs one fresh 1 + N + P read after a blip, on the
+            # exceptional path; during a real outage there is nothing cached to drop, because
+            # a read that raised is never stored.
+            #
+            # AND BOTH MEMOS, since the job list became process-wide too (#754): for
+            # `tv.LIST_TTL_S` it hands every reader the list one of them scanned, and another
+            # browser's stream or the floor may have scanned it just before the engine failed.
+            # Without this line the pass after a blip, asked inside that window, was handed
+            # the list from before it (measured 2026-10-19 with no sleep between passes, the
+            # blip job-list case in `tests/test_a_frame_does_not_erase_what_it_omits.py`: 1
+            # scan across the blip, the third frame's rows built by the first).
+            self.slow, self.slow_at = {}, 0.0
+            _floor_reading.forget_intake()
+            tv.forget_jobs()
+            frame = {"connected": False, "address": addr, "error": str(exc)[:200],
+                     "jobs": None, "build": _build_report()}
+        return frame
+
+
 @app.get("/api/temporal/stream")
 async def temporal_stream(request: Request) -> StreamingResponse:
     """Push the durable engine's job state to the panel AS IT CHANGES (SSE) — the floor
@@ -4463,77 +4557,16 @@ async def temporal_stream(request: Request) -> StreamingResponse:
 
     async def gen():
         try:
-            tv, addr, ns = _temporal()
+            engine = _EngineFrames()
+            engine.configure()
         except RuntimeError as exc:
             frame = _confined_temporal({"connected": False, "error": str(exc), "jobs": None},
                                        watch.projects)
             yield f"data: {json.dumps(frame)}\n\n"
             return
-        client = None
         last = None
-        slow: dict = {}          # the cached intake/build pair
-        slow_at = 0.0            # loop clock; 0.0 = never read
         while not await request.is_disconnected():
-            try:
-                if client is None:
-                    client = await tv.connect()
-                now = asyncio.get_event_loop().time()
-                if not slow or now - slow_at >= _STREAM_SLOW_S:
-                    # `intake` answers `known: False` on its own when a schedule cannot be read,
-                    # so a failed read reaches the page as "I could not check" rather than as a
-                    # stale answer wearing a fresh timestamp.
-                    #
-                    # THE INTAKE READ IS THE SHARED MEMO'S NOW (#146, second pass); `_build_report`
-                    # keeps this per-connection window. Two levels, on purpose: the local one bounds
-                    # the file read and drops everything on a blip (`slow, slow_at = {}, 0.0`, which
-                    # a process-wide memo has nothing to hang on), and the shared one stops N
-                    # connected browsers each paying 1 + N + P describes on their own clocks.
-                    #
-                    # AND THE BLIP CLEARS BOTH, which is what keeps #139's claim true now that the
-                    # read is shared: see the `except` branch below. Clearing only the local pair
-                    # would force a re-read the process-wide memo could answer with a value from
-                    # before the failure — the guard would still have read its line and the page
-                    # would still have been shown a poller state from before the engine died.
-                    slow = {"intake": await _floor_reading.intake_cached(client),
-                            "build": _build_report()}
-                    slow_at = now
-                frame = {"connected": True, "address": addr, **_engine_ui(tv),
-                         "jobs": await tv.list_jobs(client, ns), **slow}
-            except Exception as exc:  # engine blip — emit a disconnected frame, retry
-                logging.getLogger("beeverforge.panel").warning("temporal_stream: %r", exc)
-                # THIS IS NO LONGER A RECONNECT, and it reads like one — so it says so here
-                # (GitHub issue #134). `tv.connect()` hands back the client this process already
-                # holds for the engine, so the next pass through the loop gets the SAME object;
-                # nothing here can evict it, and nothing tries. That is intended: an engine blip
-                # already reaches every caller as a degraded read, and dropping the pooled client
-                # on each one would reopen the per-request leak on exactly the path that is already
-                # unhappy. What dropping the LOCAL name still does is force the `if client is None`
-                # branch on the next pass, so the stream asks `tv.connect()` for the engine's
-                # client again instead of carrying this generator's own stale binding forward —
-                # which is what picks up a client the pool has since replaced (a re-keyed target:
-                # a moved address, a rotated API key, a cert rewritten in place).
-                client = None
-                # NEVER CARRY AN INTAKE READ FROM BEFORE THE BLIP (#139) — BOTH COPIES OF IT.
-                # Dropping the local pair stopped being enough the moment the schedule read became
-                # process-wide (#146, second pass): it forces a re-read, and the shared memo could
-                # answer that re-read with the very value this line exists to discard. So the blip
-                # clears the memo too, and the claim holds for every surface rather than for this
-                # generator's own dict. Costs one fresh 1 + N + P read after a blip, on the
-                # exceptional path; during a real outage there is nothing cached to drop, because
-                # a read that raised is never stored.
-                #
-                # AND BOTH MEMOS, since the job list became process-wide too (#754): for
-                # `tv.LIST_TTL_S` it hands every reader the list one of them scanned, and another
-                # browser's stream or the floor may have scanned it just before the engine failed.
-                # Without this line the pass after a blip, asked inside that window, was handed
-                # the list from before it (measured 2026-10-19 with no sleep between passes, the
-                # blip job-list case in `tests/test_a_frame_does_not_erase_what_it_omits.py`: 1
-                # scan across the blip, the third frame's rows built by the first).
-                slow, slow_at = {}, 0.0
-                _floor_reading.forget_intake()
-                tv.forget_jobs()
-                frame = {"connected": False, "address": addr, "error": str(exc)[:200],
-                         "jobs": None, "build": _build_report()}
+            frame = await engine.next()
             frame = _confined_temporal(frame, watch.projects)
             payload = json.dumps(frame, sort_keys=True)
             if payload != last:
@@ -4571,33 +4604,6 @@ def _event_about_card(envelope: dict, project: str, ref: str) -> bool:
                for key in ("ticket_id", "issue", "ref"))
 
 
-async def _event_temporal_once(feed, *, opening_for: object = None) -> None:
-    """Read the durable jobs through their read (`temporal_jobs`) and publish the frame."""
-    try:
-        frame = await temporal_jobs()
-    except asyncio.CancelledError:
-        raise
-    except Exception as exc:  # noqa: BLE001 — one failed read is a dropped frame, not a dead stream
-        log.info("the unified stream could not read the engine's jobs (%s)", str(exc)[:200])
-        return
-    if isinstance(frame, dict):
-        feed.publish_temporal(frame, opening_for=opening_for)
-
-
-async def _event_card_once(feed, project: str, ref: str) -> None:
-    """Read the card's journal through its read (`_events`) and publish its new lines."""
-    try:
-        lines = await asyncio.to_thread(_events, project, ref)
-    except asyncio.CancelledError:
-        raise
-    except Exception as exc:  # noqa: BLE001
-        log.info("the unified stream could not read %s#%s's journal (%s)", project, ref,
-                 str(exc)[:200])
-        return
-    if isinstance(lines, list):
-        feed.publish_log_lines(project, ref, lines)
-
-
 @app.get(EVENTS_STREAM_PATH)
 async def events_stream(request: Request, product: str = "", card: str = "",
                         cursor: str = "") -> StreamingResponse:
@@ -4607,8 +4613,9 @@ async def events_stream(request: Request, product: str = "", card: str = "",
     `project`, `product`, `data`), sent as an unnamed server-sent event with `id: <n>`; a client
     that reconnects with `Last-Event-ID: <n>` (or `?cursor=<n>`) gets every event after it, in
     order, none lost and none repeated. Without an id it starts at the next event. `?product=<key>`
-    narrows to one product's events and `?card=<project>/<ref>` to one card's run. The existing
-    four streams keep working."""
+    narrows to one product's events, its projects' floor, jobs and logs among them, and
+    `?card=<project>/<ref>` to one card's run. No other stream has to be open. The existing four
+    streams keep working."""
     from beeverforge.actions import _clean_ref
     from beeverforge.product.conversation import is_private, owner_of
 
@@ -4632,33 +4639,68 @@ async def events_stream(request: Request, product: str = "", card: str = "",
         card_ref = clean
     actor = await asyncio.to_thread(_actor, request)
     can_product = actor.scopes is None or actions.PRODUCT in actor.scopes
+    watch = _CredentialWatch(request.url.path, _credential_of(request), request.url.query)
+    watch.projects = getattr(request.state, "confined_to", None)
+    watch.subject = getattr(request.state, "subject", None)
+
+    def _reads_product() -> bool:
+        """As the credential stands at its last check, not as it stood when the stream opened."""
+        scopes = _scopes_of(watch.subject) if watch.subject is not None else None
+        return can_product and (scopes is None or actions.PRODUCT in scopes)
+
     conversation = getattr(actor, "conversation", "") or ""
     person = owner_of(conversation) if is_private(conversation) else ""
 
     opened = object()  # this connection, for the snapshot only it is told
+    # what a narrowed stream that resumes nothing has not been told yet is told even when only
+    # another product changed it: this reader has no earlier frame for it to repeat
+    untold: set[tuple] | None = set() if start is None else None
 
-    def _sends(record: dict) -> bool:
+    def _sends(record: dict, members: frozenset[str]) -> dict | None:
+        """The envelope this reader is sent for `record`, or None."""
         if record.get("only_reader") not in (None, opened):
-            return False
+            return None
         if record.get("only_person") and record["only_person"] != person:
-            return False
-        if record["source"] == "/api/product/stream" and not can_product:
-            return False
+            return None
+        if record["source"] == "/api/product/stream" and not _reads_product():
+            return None
         envelope = record["envelope"]
-        if product and envelope.get("product") != product:
-            return False
-        if card_ref and not _event_about_card(envelope, card_project, card_ref):
-            return False
-        return True
+        if product:
+            about = (envelope["kind"], envelope.get("project"), *sorted(envelope["data"]))
+            first = untold is not None and about not in untold
+            envelope = event_follow.narrowed(
+                {**record, "before": None} if first else record, product, members)
+            if first and envelope is not None:
+                untold.add(about)
+        if envelope is None or (card_ref and not _event_about_card(envelope, card_project,
+                                                                   card_ref)):
+            return None
+        return envelope
 
     async def gen():
         feed = event_feed.feed()
         seen = feed.latest() if start is None else start
-        await _event_temporal_once(feed, opening_for=opened)
-        if card_ref:
-            await _event_card_once(feed, card_project, card_ref)
+        follower = event_follow.follower()
+        follower.join(opened, actor if can_product else None,
+                      (card_project, card_ref) if card_ref else None)
+        try:
+            await follower.open(opened, seen, fresh=start is None)
+            async for frame in _told(feed, seen):
+                yield frame
+        finally:
+            follower.leave(opened)
+
+    async def _told(feed, seen: int):
         while True:
-            records, expired = feed.after(seen)
+            members: frozenset[str] | None = frozenset()
+            if product:
+                try:
+                    members = await asyncio.to_thread(event_follow.members_of, product)
+                except Exception as exc:  # noqa: BLE001 — read again before anything is passed
+                    log.warning("the event stream could not tell %s's projects (%s)", product,
+                                type(exc).__name__)
+                    members = None
+            records, expired = feed.after(seen) if members is not None else ([], False)
             sent = False
             if expired:
                 resync = feed.resync_frame(product)
@@ -4668,8 +4710,8 @@ async def events_stream(request: Request, product: str = "", card: str = "",
             else:
                 for record in records:
                     seen = record["seq"]
-                    if _sends(record):
-                        envelope = record["envelope"]
+                    envelope = _sends(record, members)
+                    if envelope is not None:
                         if envelope["kind"] == "said":
                             speaker = envelope["data"].get("speaker")
                             envelope = {**envelope, "data": {
@@ -4681,11 +4723,8 @@ async def events_stream(request: Request, product: str = "", card: str = "",
             if not sent:
                 yield ": hb\n\n"
             await asyncio.sleep(EVENT_STREAM_TICK)
-            await _event_temporal_once(feed)
-            if card_ref:
-                await _event_card_once(feed, card_project, card_ref)
 
-    return _event_stream(request, gen())
+    return _event_stream(request, gen(), watch)
 
 
 @app.post("/api/temporal/jobs", dependencies=_AUTH)
