@@ -33,7 +33,6 @@ Tech Lead or not at all, and a card is queued only when the proposal the person 
 from __future__ import annotations
 
 import logging
-import re
 from dataclasses import dataclass, field
 
 from beeverforge.contracts.refs import canonical_ref, ref_label
@@ -316,65 +315,6 @@ def _tickets(module) -> list | None:
                     "cards were asked for (%s)", str(error)[:160])
         return None
     return list(tickets)
-
-
-# ── what a person's own message asks to put in the queue ──────────────────────────────────────
-
-#: A REQUEST TO PUT CARDS IN THE QUEUE, in a person's words: a verb that puts, then where — the
-#: queue, first, next. "Put #14 in the queue", "start with #14", "põe o #14 na fila", "mete o #14
-#: em primeiro", "começa pelo #14". Read by the platform to compare with what the reply staged
-#: (`engine._asked_and_not_staged`): a reply that answered one act of two dropped the other.
-_PUTS = re.compile(
-    r"\b(?:put|add|place|move|queue(?=\s+(?:up\s+)?(?:#|[A-Za-z]\w*-\d|[\w.-]+/))|bump|push|p[oôõ]e|p[oô]r|ponha|coloca|coloque|colocar|mete|"
-    r"meta|meter|bota|bote|adiciona|adicione|junta|junte|inclui|inclua|passa|passe)\b"
-    r"(?P<rest>[^.?!;\n]{0,80}?)\b(?:in(?:to)? (?:the |your )?queue|on the queue|first|next|"
-    r"at the (?:top|front|end)|na fila|para a fila|em primeiro|à frente|no topo|no fim da fila)\b"
-    r"|\b(?:start|begin|go on) with\b(?P<start>[^.?!;\n]{0,40})"
-    r"|\b(?:começa|comece|começar|arranca|arranque|avança|avance)\s+(?:pelo|pela|com o|com a|"
-    r"com)\b(?P<begin>[^.?!;\n]{0,40})", re.IGNORECASE)
-#: A card the request names: `#14`, `acme/web#1`, `CONT-14`, or a bare number right after "o",
-#: "card" or a comma — never one that counts ("os 3 cartões").
-_ASKED_CARD = re.compile(
-    r"(?<![\w/#])(?P<ref>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#\d{1,12}|#\d{1,12}"
-    r"|[A-Z][A-Z0-9_]*-\d{1,12})"
-    r"|(?:\b(?:o|a|os|as|card|cards|cartão|cartões|ticket|e|and)|,)\s+(?P<bare>\d{1,12})\b"
-    r"(?!\s*(?:cart|card|ite|tick|coisa|thing|vez|dia|hora|min))", re.IGNORECASE)
-#: …and a card named as where the others go, or as what they wait for, is not asked for itself.
-_ANCHORED = re.compile(r"(?:after|before|behind|ahead of|for|on|depois d[oa]s?|antes d[oa]s?|"
-                       r"a seguir a[os]?|após|pelo|pela|por|de|do|da)\s+(?:o |a |card |cartão )?$",
-                       re.IGNORECASE)
-_THE_QUEUE = re.compile(r"\b(?:queue|fila)\b", re.IGNORECASE)
-_NOT = re.compile(r"\b(?:don't|do not|never|não|nunca|nem)\s+(?:\w+\s+){0,2}$", re.IGNORECASE)
-#: A question that is a request ("can you put #14 in the queue?") — any other question asks.
-_ASKS_FOR = re.compile(r"^\W*(?:can|could|would|will) you\b|^\W*(?:pode|podes|podia|podias|"
-                       r"consegue|consegues|dá para|dava para)\b", re.IGNORECASE)
-
-
-def asked_to_queue(text: str) -> list[str]:
-    """The cards `text` — a PERSON'S message — asks to put in the queue, in the order written, each
-    as `canonical_ref` spells it; `[]` for none. Narrow on purpose: a verb that puts and where it
-    puts, never a mention; a card named as the place of another ("after #7") or as what it waits
-    for is not asked for itself; a negation, or a question that is no request, asks nothing."""
-    found: list[str] = []
-    for sentence in re.split(r"(?<=[.!?;])\s+|\n+", str(text or "")):
-        if sentence.rstrip(" \t*_\"'”»)").endswith("?") and not _ASKS_FOR.search(sentence):
-            continue
-        for m in _PUTS.finditer(sentence):
-            if _NOT.search(sentence[:m.start()]):
-                continue
-            group = "rest" if m.group("rest") is not None else (
-                "start" if m.group("start") is not None else "begin")
-            if group == "rest" and not _THE_QUEUE.search(sentence):
-                # "put #9 first" alone may be an order of the backlog (`[[ORDEM]]`)
-                continue
-            # from the verb on: a card named before it is not what it puts
-            span = sentence[m.start():m.end()] if group == "rest" else m.group(group) or ""
-            for card in _ASKED_CARD.finditer(span):
-                which = "ref" if card.group("ref") else "bare"
-                if _ANCHORED.search(span[:card.start(which)][-24:]):
-                    continue
-                found.append(canonical_ref(card.group(which)))
-    return list(dict.fromkeys(r for r in found if r))
 
 
 def staged(moves: list[dict], *, channel: str, limit: int) -> dict:
