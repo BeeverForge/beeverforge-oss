@@ -5129,8 +5129,18 @@ async def _product_correct(*, project: str, by: Actor, concept: str, statement: 
         return refused(INVALID, "say what is wrong (`statement`, with `corrected` when you know "
                                 "the right wording), or say yes to `confirm` the concept — one "
                                 "of the two. Nothing was recorded.")
+    from beeverforge.adapters.forge.registry import repo_of
     from beeverforge.knowledge import corrections
+    from beeverforge.product.config import repo_match
 
+    # THE REFRESH RENEWS THE PROJECT'S OWN REPOSITORY; another one's concepts are written by its
+    # onboarding, and by a card of it for code nothing describes. Neither marks a text that is
+    # there, so a confirmation would be kept and never applied
+    named = str(repo or "").strip()
+    if not wrong and named and not repo_match(named, repo_of(proj)):
+        return refused(INVALID, f"only a concept of {repo_of(proj)} can be confirmed: the "
+                                f"knowledge refresh does not renew {named}, so nothing would "
+                                f"mark it. Nothing was recorded.", project=proj.name)
     try:
         row, why = await asyncio.to_thread(
             lambda: corrections.say(proj, str(concept or ""), statement=wrong,
@@ -5143,11 +5153,6 @@ async def _product_correct(*, project: str, by: Actor, concept: str, statement: 
     if row is None:
         return refused(NOT_FOUND, why + " Nothing was recorded.", project=proj.name)
     what = "Recorded as wrong" if wrong else "Recorded as confirmed"
-    # THE REFRESH RENEWS THE PROJECT'S OWN REPOSITORY; another one's concepts are written by its
-    # onboarding, and by a card of it for code nothing describes
-    from beeverforge.adapters.forge.registry import repo_of
-    from beeverforge.product.config import repo_match
-
     when = ("The next knowledge refresh applies it." if repo_match(row["repo"], repo_of(proj))
             else f"The knowledge refresh renews {repo_of(proj)} only: this is applied when the "
                  f"concepts of {row['repo']} are next written (`beeverforge onboard`).")

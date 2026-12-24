@@ -100,7 +100,7 @@ runtime = [
 # OCR is NOT a Python dependency — `tesseract` and `pdftoppm` are binaries a deployment installs
 # if it wants scanned PDFs read, and their absence is a reason on the panel, never a crash.
 ingest = [
-    "pypdf==6.19.0",
+    "pypdf==7.2.0",
 ]
 # THE PRODUCT INDEX'S LOCAL EMBEDDINGS (#269 slice 2, decision 14: a local model by default). One
 # library, MIT, maintained by MinishLab: a STATIC embedding model — a table of token vectors and a
@@ -164,7 +164,7 @@ dev = [
     "pytest-xdist>=3.6",
     # The suite reads real PDFs through the `ingest` extra's library (#269), at the same pin: a
     # PDF test that skipped where the library is absent would be green over nothing.
-    "pypdf==6.19.0",
+    "pypdf==7.2.0",
     # renders docs/pypi.md as the index does (tests/test_the_pypi_page_describes_the_project.py)
     "readme-renderer[md]>=43",
 ]
