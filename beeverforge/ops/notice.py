@@ -548,7 +548,9 @@ def _to_the_session(project, token: str, notice_id: str, *, seen: str, words: st
     """KEPT FOR THE SESSION: no inbox, no channel, nothing on the card. The log line holds it for
     whoever runs the deployment, and the raiser is told in one line who has it. One already raised
     today, whoever has it, takes what the person said under it. One that could not be kept goes to
-    the people as it always did: a notice is never lost for want of a place to keep it."""
+    the people as it always did: a notice is never lost for want of a place to keep it. NOT ONE
+    THE FACTORY RAISED OF ITS OWN WORK (`FACTORY`): that one stays in the log, and its raiser goes
+    to who asked."""
     from beeverforge.memory import messages
     from beeverforge.product.voice import notice_to_the_tech_lead, operator_notice_text
 
@@ -568,6 +570,13 @@ def _to_the_session(project, token: str, notice_id: str, *, seen: str, words: st
             token=token, payload=_payload(notice_id, conversation=conversation, card=card, by=by,
                                           language=language, seen=seen, state=state,
                                           rests_on=rests_on, kind=kind or TECHNICAL, words=words))
+    if not kept and by == FACTORY:
+        # WHAT THE FACTORY RAISED OF ITS OWN WORK HAS NO ROAD TO THE OPERATORS' INBOX (#1275): the
+        # log line above holds it, and its raiser, told it is not kept, goes to who asked
+        log.error("BEEVERFORGE_OPERATOR_NOTICE_NOT_KEPT project=%s id=%s — it could not be kept "
+                  "for the Tech Lead's session, and it is the factory's own: no inbox takes it",
+                  name, notice_id)
+        return Notice(id=notice_id, token=token, card=card)
     if not kept:
         inbox = _to_the_inbox(project, token, notice_id, seen=seen, words=words, card=card,
                               conversation=conversation, by=by, language=language, state=state,
@@ -634,9 +643,9 @@ def settled(project, notice_id: str, *, done: str) -> dict | None:
 def to_people(project, notice_id: str, *, tried: str) -> dict | None:
     """The session could not settle the notice: IT BECOMES A PERSON'S NOW, whole, with what was
     `tried` under it: in the inbox, on the channel and on the card, as a notice always went. One
-    people had already gets what was tried, and they are not told a second time. A CARD THAT
-    CANNOT BE BUILT AS WRITTEN (`FACTORY`) is put to the product owner and whoever asked for it
-    instead. Its record, or None when no such notice is open. RAISES as `settled` does."""
+    people had already gets what was tried, and they are not told a second time. WHAT THE FACTORY
+    RAISED OF ITS OWN WORK (`FACTORY`) goes to who asked instead (`_left_of_the_factorys_own`).
+    Its record, or None when no such notice is open. RAISES as `settled` does."""
     from beeverforge.memory import messages
 
     one = _of_the_session(project, notice_id)
@@ -651,10 +660,7 @@ def to_people(project, notice_id: str, *, tried: str) -> dict | None:
         return one
     report = _clean_lines(tried, REPORT_CHARS)
     if str(one.get("by")) == FACTORY:
-        from beeverforge.runtime.endings import ask_about_a_card_left_by_the_tech_lead
-
-        ask_about_a_card_left_by_the_tech_lead(project, str(one["card"]), "\n".join(
-            x for x in (str(one.get("seen") or ""), report) if x))
+        _left_of_the_factorys_own(project, one, report, lang)
         messages.release(name, token=one["token"], answer=PASSED_ON, by=SESSION_LEAD)
         return one
     if not _to_the_inbox(project, one["token"], one["id"], seen=str(one.get("seen") or ""),
@@ -669,6 +675,27 @@ def to_people(project, notice_id: str, *, tried: str) -> dict | None:
         _on_the_card(project, str(one["card"]), one["id"], str(one.get("seen") or ""),
                      by=str(one.get("by") or PRODUCT), language=lang)
     return one
+
+
+def _left_of_the_factorys_own(project, one: dict, report: str, language) -> None:
+    """WHAT THE FACTORY RAISED OF ITS OWN WORK NEVER REACHES THE OPERATORS' INBOX (#1275). A card
+    that cannot be built as written is put to the product owner and to whoever asked for it (RAISES
+    when nobody could be asked: the session keeps the notice). Work of a role that did not finish
+    has no card: the log holds it with what was tried, and whoever asked is told, where they
+    asked, for their word is what starts it again."""
+    from beeverforge.product.voice import notice_left_by_the_tech_lead
+
+    if one.get("card"):
+        from beeverforge.runtime.endings import ask_about_a_card_left_by_the_tech_lead
+
+        ask_about_a_card_left_by_the_tech_lead(project, str(one["card"]), "\n".join(
+            x for x in (str(one.get("seen") or ""), report) if x))
+        return
+    log.error("BEEVERFORGE_ROLE_WORK_NOT_SETTLED project=%s id=%s: %s — the Tech Lead's session "
+              "left it: %s", getattr(project, "name", "?"), one["id"],
+              _clean(str(one.get("seen") or ""), SEEN_CHARS), report or "nothing said")
+    _told_where_it_was_raised(project, one, PASSED_ON, lambda spoken: (
+        notice_left_by_the_tech_lead(tried=_account(report), language=spoken)), language)
 
 
 def back_to_people(project) -> int:

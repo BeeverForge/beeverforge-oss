@@ -228,6 +228,7 @@ def test_work_that_did_not_finish_is_kept_for_the_session_and_not_said_to_be_whe
     assert "REQ-0001" in kept["seen"] and _inbox(project) == []
     monkeypatch.setattr(messages, "hold", lambda *a, **k: False)
     assert not told("the work of REQ-0002 did not finish")
+    assert _inbox(project) == [], "the factory's own work reaches no inbox, kept or not"
 
 
 def test_a_refused_card_that_cannot_be_kept_for_the_session_is_asked_of_the_product_owner(
@@ -235,8 +236,9 @@ def test_a_refused_card_that_cannot_be_kept_for_the_session_is_asked_of_the_prod
     from beeverforge.memory import messages
 
     monkeypatch.setattr(messages, "hold", lambda *a, **k: False)
-    _is_refused(_is_a_session(floor))
-    assert len(asked.of_people) == 1
+    project = _is_a_session(floor)
+    _is_refused(project)
+    assert len(asked.of_people) == 1 and _inbox(project) == []
 
 
 def test_refused_twice_or_where_no_session_looks_the_product_owner_is_asked(floor, said, asked):
@@ -318,6 +320,34 @@ SHA = "m" * 40
 
 def _ran(n, status, sha=SHA):
     return {"id": str(n), "sha": sha, "status": status, "url": f"https://ci/{n}", "at": f"t{n}"}
+
+
+def _did_not_finish(project) -> bool:
+    from beeverforge.roles import prepared
+
+    return prepared.tell_the_tech_lead(project, what="the breakdown of REQ-0003 did not finish",
+                                       conversation=ROOM, language=None, who="ana")
+
+
+def test_work_of_a_role_that_did_not_finish_is_kept_for_the_session_as_the_factorys_own(
+        floor, said):
+    project = _is_a_session(floor)
+    assert _did_not_finish(project)
+    [kept] = notice.for_the_tech_lead(project)
+    assert kept["by"] == notice.FACTORY and "did not finish" in kept["seen"]
+    assert _inbox(project) == [] and said == []
+
+
+def test_what_the_session_leaves_of_that_work_is_told_to_who_asked_and_never_to_the_operators(
+        floor, said):
+    project = _is_a_session(floor)
+    _did_not_finish(project)
+    [wake] = what_stopped.open_notices(project)
+    assert handed_over.to_people(project, wake, "The model's key was refused twice.")
+    assert _inbox(project) == [] and notice.for_the_tech_lead(project) == []
+    [(where, text)] = said
+    assert where == ROOM and "could not settle it: The model's key was refused twice" in text
+    assert "Ask me again" in text and "run the factory" not in text
 
 
 @pytest.fixture()

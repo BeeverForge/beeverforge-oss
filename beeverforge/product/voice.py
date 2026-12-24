@@ -5710,6 +5710,8 @@ _OPERATOR_NOTICE = {
         "tech_lead": ("Isto é técnico, e o Tech Lead ficou com ele (aviso {id}){about}: ninguém "
                       "precisa fazer nada. O que ele fizer fica dito no cartão."),
         "settled": "O Tech Lead resolveu o aviso {id}{about}: {done}",
+        "left_no_card": ("O Tech Lead olhou para o que não terminou e não conseguiu resolver"
+                         "{tried}. É só pedir de novo que eu recomeço."),
         "maintainers": ("Isto é um defeito da própria fábrica (aviso {id}){about}: ficou "
                         "registrado para quem a mantém, e não há nada para você fazer."),
         "report": "O relatório do Tech Lead:\n{report}",
@@ -5756,6 +5758,8 @@ _OPERATOR_NOTICE = {
         "tech_lead": ("This is technical, and the Tech Lead took it (notice {id}){about}: nobody "
                       "needs to do anything. What it does is said on the card."),
         "settled": "The Tech Lead settled notice {id}{about}: {done}",
+        "left_no_card": ("The Tech Lead looked at what did not finish and could not settle it"
+                         "{tried}. Ask me again and I start it again."),
         "maintainers": ("This is a defect of the factory itself (notice {id}){about}: it is "
                         "recorded for who maintains the factory, and there is nothing for you to "
                         "do."),
@@ -5885,6 +5889,12 @@ def notice_settled_by_the_tech_lead(notice_id: str, *, done: str, card: str = ""
     settled it: what it did."""
     words = _notice_said(language)
     return words["settled"].format(id=notice_id, about=_notice_about(card, words), done=done)
+
+
+def notice_left_by_the_tech_lead(*, tried: str = "", language: str | None = None) -> str:
+    """The ONE line a person reads, where they asked, when work of a role did not finish and the
+    Tech Lead's session could not settle why: what it tried, and that their word starts it again."""
+    return _notice_said(language)["left_no_card"].format(tried=f": {tried}" if tried else "")
 
 
 def notice_to_maintainers(notice_id: str, *, card: str = "", language: str | None = None) -> str:

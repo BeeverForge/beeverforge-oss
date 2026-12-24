@@ -435,7 +435,9 @@ def failed_sentence(project, *, title: str, language, who_has_it: bool,
 def tell_the_tech_lead(project, *, what: str, conversation: str, language, who: str) -> bool:
     """The Tech Lead's session, told that work did not finish; whether it was. WHERE NO SESSION
     LOOKS, THE LOG HOLDS IT AND NOBODY IS SENT ANYTHING (#1275): the product role has no road to the
-    people who run the factory, and the person hears what starts the work again."""
+    people who run the factory, and the person hears what starts the work again. RAISED AS THE
+    FACTORY'S OWN (`notice.FACTORY`), so what the session leaves of it goes back to who asked and
+    never to the operators' inbox (`notice.to_people`)."""
     from beeverforge.ops import notice
 
     log.error("BEEVERFORGE_ROLE_WORK_DID_NOT_FINISH project=%s conversation=%s: %s",
@@ -443,13 +445,14 @@ def tell_the_tech_lead(project, *, what: str, conversation: str, language, who: 
     if not notice.a_session_looks(project):
         return False
     try:
-        kept = notice.notify(project, seen=what, conversation=conversation, by=notice.PRODUCT,
+        kept = notice.notify(project, seen=what, conversation=conversation, by=notice.FACTORY,
                              language=language, who=who, kind="technical")
+        # one that could not be kept for the session is not said to be with it
+        return any(one["id"] == kept.id for one in notice.for_the_tech_lead(project))
     except Exception:  # noqa: BLE001 — the log holds it, and the person hears it failed
         log.error("BEEVERFORGE_ROLE_WORK_NOT_REPORTED project=%s", getattr(project, "name", "?"),
                   exc_info=True)
         return False
-    return not kept.inbox  # one that could not be kept for the session is not said to be with it
 
 
 def never_began(project, row: dict) -> None:
