@@ -620,6 +620,7 @@ def _poller(monkeypatch, *, jobs):
                                  watches=None if jobs is None else [],
                                  breakdowns=None if jobs is None else [],
                                  turns=None if jobs is None else [],
+                                 other=None if jobs is None else [],
                                  connected=jobs is not None)
 
     async def _hold(*, on, note):

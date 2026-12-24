@@ -157,7 +157,7 @@ def test_the_status_command_asks_for_them_and_says_them(monkeypatch):
     async def gather(client=None, *, want=(), **_kw):
         asked.append(tuple(want))
         return FloorInputs(intake={"known": True, "on": True, "note": ""}, jobs=[], watches=[],
-                           breakdowns=[BREAKDOWN], turns=[TURN])
+                           breakdowns=[BREAKDOWN], turns=[TURN], other=[])
 
     monkeypatch.setattr(floor, "gather", gather)
     monkeypatch.setattr("beeverforge.runtime.host.the_client", lambda: True)
@@ -176,7 +176,7 @@ def _pause(monkeypatch, **flight):
     from beeverforge.runtime.temporal import schedule
 
     async def gather(client=None, *, want=(), **_kw):
-        return FloorInputs(jobs=[], watches=[], **flight)
+        return FloorInputs(jobs=[], watches=[], other=[], **flight)
 
     async def hold_poller(*, on, note):
         return {"changed": True, "was_on": True, "note": note}

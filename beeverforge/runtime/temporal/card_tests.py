@@ -20,9 +20,10 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
+    from beeverforge.runtime.temporal.attempts import AGAIN, once
     from beeverforge.runtime.temporal.io import CardTestsRun, CardTestsTold
 
-_ONCE = RetryPolicy(maximum_attempts=1)
+_THREE = RetryPolicy(maximum_attempts=3)
 #: How often the run is looked at, and how long it is watched for.
 EVERY = timedelta(minutes=1)
 WATCHED = timedelta(minutes=90)
@@ -143,7 +144,7 @@ class CardTestsWorkflow:
         try:
             told.before = await workflow.execute_activity(
                 ask_for_card_tests, inp, start_to_close_timeout=timedelta(minutes=2),
-                retry_policy=_ONCE)
+                retry_policy=once(ask_for_card_tests))
             told.asked = True
         except ActivityError:
             workflow.logger.warning("the pipeline %s could not be asked to run for %s#%s",
@@ -154,9 +155,9 @@ class CardTestsWorkflow:
             try:
                 told.run = await workflow.execute_activity(
                     look_at_card_tests, told, start_to_close_timeout=timedelta(minutes=1),
-                    retry_policy=_ONCE)
+                    retry_policy=AGAIN)
             except ActivityError:
                 continue      # a look that failed is looked again in a minute
         return await workflow.execute_activity(
             tell_card_tests, told, start_to_close_timeout=timedelta(minutes=3),
-            retry_policy=RetryPolicy(maximum_attempts=3))
+            retry_policy=_THREE)

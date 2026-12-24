@@ -466,7 +466,7 @@ def test_the_workflow_runs_its_one_activity_with_the_pass_s_bounds_and_a_heartbe
 
     assert ast.unparse(call.args[0]) == "refresh_product_knowledge"
     assert given == {"start_to_close_timeout": "KNOWLEDGE_PASS_CEILING",
-                     "heartbeat_timeout": "KNOWLEDGE_PASS_HEARTBEAT", "retry_policy": "_ONCE"}
+                     "heartbeat_timeout": "KNOWLEDGE_PASS_HEARTBEAT", "retry_policy": "once(refresh_product_knowledge)"}
     assert (wf.KNOWLEDGE_PASS_CEILING, wf.KNOWLEDGE_PASS_HEARTBEAT) == (
         knowledge.PASS_CEILING, knowledge.PASS_HEARTBEAT)
 
