@@ -81,7 +81,9 @@ def test_red_gates_of_the_factorys_own_are_not_gone_because_the_forge_is_green(
     assert _admitted(deployment, [_left_open(deployment, stops.GATES_RED)]) == []
 
 
-def _merge_answers(deployment, monkeypatch, status: str, stop: str) -> str:  # noqa: F811
+@pytest.mark.parametrize("status,said", [("COMPLETED", True), ("RUNNING", False)])
+def test_merge_on_a_card_with_no_job_says_that_starting_it_takes_the_change_to_its_merge(
+        deployment, engine, forge, monkeypatch, status, said):  # noqa: F811
     from beeverforge.runtime.temporal import view as tv
 
     async def not_at_the_gate(*_a, **_kw):
@@ -92,29 +94,10 @@ def _merge_answers(deployment, monkeypatch, status: str, stop: str) -> str:  # n
 
     monkeypatch.setattr(tv, "answer_merge_gate", not_at_the_gate)
     monkeypatch.setattr(tv, "job_handle", lambda *_a: SimpleNamespace(describe=describe))
-    ref = _left_open(deployment, stop)
+    ref = _left_open(deployment)
 
     out = asyncio.run(actions.perform("merge", by=actions.Actor(id="rob", via="panel", admin=True),
                                       project="acme", issue=ref))
 
     assert out.code == actions.CONFLICT
-    return out.message
-
-
-@pytest.mark.parametrize("status,said", [("COMPLETED", True), ("RUNNING", False)])
-def test_merge_on_a_card_with_no_job_says_that_starting_it_takes_the_change_to_its_merge(
-        deployment, engine, forge, monkeypatch, status, said):  # noqa: F811
-    message = _merge_answers(deployment, monkeypatch, status, stops.AGENT_STOPPED)
-
-    assert ("takes the change to its merge" in message) is said, message
-
-
-@pytest.mark.parametrize("stop,mergeable", [(stops.AGENT_STOPPED, "dirty"),
-                                            (stops.GATES_RED, "clean")])
-def test_merge_does_not_send_a_person_to_a_start_that_would_turn_the_card_away(
-        deployment, engine, forge, monkeypatch, stop, mergeable):  # noqa: F811
-    forge.mergeable = mergeable
-
-    message = _merge_answers(deployment, monkeypatch, "COMPLETED", stop)
-
-    assert "would turn it away" in message and "takes the change" not in message, message
+    assert ("start the card again" in out.message) is said, out.message

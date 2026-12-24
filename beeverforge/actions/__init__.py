@@ -339,25 +339,6 @@ def _policy_subject(by: Actor):
                    roles=roles)
 
 
-def _policy_project(name: object):
-    key = str(name or "").strip()
-    if not key:
-        return None
-    try:
-        from beeverforge.registry import ProjectRegistry
-
-        return ProjectRegistry().get(key)
-    except (KeyError, ValueError, OSError):
-        pass
-    try:
-        from beeverforge.actions import catalog as _catalog
-
-        _module, project, bad = _catalog._product_module(key, by=None)
-        return None if bad is not None else project
-    except (ImportError, KeyError, ValueError, OSError):
-        return None
-
-
 def _a_project_that_grants(by: Actor, subject, role: str):
     """A project whose own `roles:` give `subject` this role, for a row that names no project and
     answers about none (#263): the grant is theirs on that project, and the row has nothing of any
@@ -374,6 +355,25 @@ def _a_project_that_grants(by: Actor, subject, role: str):
     except Exception as exc:  # noqa: BLE001 — a grant that cannot be read grants nothing
         log.warning("the projects' roles could not be read for a row that names none (%s)",
                     type(exc).__name__)
+        return None
+
+
+def _policy_project(name: object):
+    key = str(name or "").strip()
+    if not key:
+        return None
+    try:
+        from beeverforge.registry import ProjectRegistry
+
+        return ProjectRegistry().get(key)
+    except (KeyError, ValueError, OSError):
+        pass
+    try:
+        from beeverforge.actions import catalog as _catalog
+
+        _module, project, bad = _catalog._product_module(key, by=None)
+        return None if bad is not None else project
+    except (ImportError, KeyError, ValueError, OSError):
         return None
 
 
