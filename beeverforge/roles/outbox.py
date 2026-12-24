@@ -150,7 +150,9 @@ def start(project, row: dict) -> str:
 
 def pump(project, *, now: float | None = None) -> list[str]:
     """A ROW `begun` WHOSE WORKER WAS LOST is started again, ONCE, under its own id; one held behind
-    a breakdown that runs waits. A second start that fails is let go, and whoever asked is told."""
+    a breakdown that runs waits. A second start that fails is let go, and whoever asked is told.
+    One whose requirement stands no more, or whose product has no code yet, did not fail: asking
+    again would start nothing, so nobody is asked to."""
     from beeverforge.product.breaking import holds, with_its_build
 
     now, began = time.time() if now is None else now, []
@@ -159,8 +161,13 @@ def pump(project, *, now: float | None = None) -> list[str]:
                 row.get("since") or 0) < OWED_AFTER or holds(project, row):
             continue
         move(project, row["id"], BEGUN, restarted=True)
-        if start(project, {**with_its_build(project, row), "restarted": True}) == BEGUN:
+        how = start(project, {**with_its_build(project, row), "restarted": True})
+        if how == BEGUN:
             began.append(row["id"])
+        elif how == LET_GO:
+            let_go(project, row["id"], "its requirement stands no more")
+        elif how == "waits":
+            let_go(project, row["id"], "the product has no code yet")
         else:
             let_go(project, row["id"], "the engine did not answer twice")
             from beeverforge.roles import prepared

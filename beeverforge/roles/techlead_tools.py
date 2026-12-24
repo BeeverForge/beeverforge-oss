@@ -1299,11 +1299,25 @@ def pass_on_notice(desk: Desk, notice_id: str, why: str, what_they_must_do: str)
                       "(`what_they_must_do`). Nothing was passed on.")
     return _the_notice(desk, "pass_on_notice", notice_id, why, lambda: notice.to_people(
         desk.project, notice_id, tried=f"{why.strip()}\n{what_they_must_do.strip()}"),
-        "The people who run the factory are told, with what you found and tried. It is theirs "
-        "from here.")
+        _whose_now)
 
 
-def _the_notice(desk: Desk, act: str, notice_id: str, why: str, do, said_by: str) -> Done:
+def _whose_now(one: dict) -> str:
+    """Who a notice the session passed on is with, as `notice.to_people` gave it."""
+    from beeverforge.ops import notice
+
+    if str(one.get("by")) != notice.FACTORY or not one.get("first"):
+        return ("The people who run the factory are told, with what you found and tried. It is "
+                "theirs from here.")
+    if one.get("card"):
+        return ("The product owner and whoever asked for the card are asked, with what you found. "
+                "It is theirs from here.")
+    return ("Whoever asked for the work is told that it did not finish: their word starts it "
+            "again. The people who run the factory are not told.")
+
+
+def _the_notice(desk: Desk, act: str, notice_id: str, why: str, do, said_by) -> Done:
+    """`said_by`: what the role is told, or what says it from the notice itself."""
     try:
         there = do()
     except Exception as exc:  # noqa: BLE001 — said to the role: nothing was recorded
@@ -1314,7 +1328,8 @@ def _the_notice(desk: Desk, act: str, notice_id: str, why: str, do, said_by: str
     if there is None:
         raise Refused(f"No open notice of yours is called {str(notice_id)[:40]}: it was answered "
                       f"or taken back, or is not technical. Nothing was changed.")
-    return _done(desk, str(there.get("card") or "-"), act, why, f"{there['id']}: {said_by}", "",
+    said = said_by(there) if callable(said_by) else said_by
+    return _done(desk, str(there.get("card") or "-"), act, why, f"{there['id']}: {said}", "",
                  attempt=False, on=there["id"])
 
 

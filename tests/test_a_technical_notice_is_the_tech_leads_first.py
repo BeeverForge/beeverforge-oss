@@ -258,6 +258,20 @@ def test_one_nobody_could_be_asked_about_stays_with_the_session_and_reaches_no_o
     assert len(asked.of_people) == 1 and notice.for_the_tech_lead(project) == []
 
 
+def test_the_session_is_told_who_a_notice_it_passed_on_is_with(floor, said, asked, readable):
+    project = _is_a_session(floor)
+    _is_refused(project)
+    assert _did_not_finish(project)
+    told = {}
+    for one in notice.for_the_tech_lead(project):
+        text, refused = floor.call("pass_on_notice", notice_id=one["id"], why="I looked.",
+                                   what_they_must_do="Say which table is meant.")
+        assert not refused and "run the factory are told" not in text
+        told[bool(one["card"])] = text
+    assert "product owner and whoever asked for the card" in told[True]
+    assert "Whoever asked for the work" in told[False] and _inbox(project) == []
+
+
 def test_one_that_cannot_be_given_back_does_not_hold_the_others(floor, said, asked, readable):
     project = _is_a_session(floor)
     _is_refused(project)
