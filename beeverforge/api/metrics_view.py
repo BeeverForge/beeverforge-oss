@@ -398,6 +398,8 @@ def dashboard(records: list[dict], project: str | None = None, *, only=None) -> 
         "date": str(r.get("ts") or "")[:10], "role": str(r.get("role") or ""),
         "model": str(r.get("model") or ""), "harness": str(r.get("harness") or ""),
         "cost_usd": round(r.get("cost_usd") or 0.0, 4), "turns": int(r.get("num_turns") or 0),
+        # a cost nobody reported is not a turn that cost nothing
+        "cost_reported": r.get("cost_usd") is not None,
         "input_tokens": int(r.get("input_tokens") or 0),
         "output_tokens": int(r.get("output_tokens") or 0),
         # Per invocation these stay None where they were not measured, for the same reason: the
@@ -436,7 +438,8 @@ def product_labels(language: str | None) -> dict:
     from beeverforge.techlead import voice
 
     keys = ("board", "product", "product_calls", "product_kind", "product_cost",
-            "product_tokens", "product_avg")
+            "product_tokens", "product_avg", "per_message", "per_role", "per_product",
+            "per_techlead", "per_messages", "per_median", "per_max", "per_unreported")
     return {k: voice.say(voice.AUTONOMY, f"label.{k}", language) for k in keys}
 
 
