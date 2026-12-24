@@ -402,6 +402,8 @@ READERS = {
 NOT_READERS = {
     "beeverforge/knowledge/okf.py": "defines the reading",
     "beeverforge/knowledge/check.py": "the check itself",
+    "beeverforge/knowledge/corrections.py": "finds the concept a person names; hands no reader its "
+                                            "text",
     "beeverforge/knowledge/reader_view.py": "the shared function",
     "beeverforge/knowledge/identity.py": "a writer: what a round removes and authors",
     "beeverforge/knowledge/gaps.py": "a writer: retires an answered question",
