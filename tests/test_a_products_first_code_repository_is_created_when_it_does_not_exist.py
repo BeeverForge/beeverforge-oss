@@ -795,3 +795,20 @@ def test_the_breakdowns_door_looks_for_the_manifest_off_the_event_loop(monkeypat
 
     loop, how = asyncio.run(ask())
     assert how == breaking.WAITS and looked and loop not in looked
+
+
+@pytest.mark.parametrize("yes", [True, False])
+def test_a_refusal_the_first_source_would_make_is_made_before_anything_is_created(
+        local_started, monkeypatch, onboarding, yes):
+    """A context that lists other sources refuses the first source: nothing is made first."""
+    forge = _hosted(local_started, monkeypatch, onboarding)
+    declared = yaml.safe_load(_git("--git-dir", str(_context_bare()), "show",
+                                   "main:.beeverforge/product.yaml").stdout)
+    _write_context_document(".beeverforge/product.yaml",
+                            yaml.safe_dump({**declared, "sources": ["acme/other-web"]}))
+
+    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True, yes=yes,
+               language="Python", framework="FastAPI", build="pip install -e .")
+
+    assert out.code == base.CONFLICT and "already lists 'acme/other-web'" in out.message, out
+    assert forge.calls == []
