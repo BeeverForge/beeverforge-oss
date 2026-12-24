@@ -262,7 +262,7 @@ means any credential the deployment issued.
 **Confined lists.** A list answers its bare JSON array when unconfined; a confined caller receives
 `{"items": [...], "confined_to": ["<project>", …]}`. The floor, the budget, the costs and each
 stream's first frame carry `confined_to` the same way; without it the server is too old to confine.
-A project outside is the unregistered 404; an unreadable registry refuses a confined caller's lists
+A project outside is the unregistered 404; an unreadable registry refuses a confined caller's figures, streams, lists
 and paths with a 503.
 
 **The audit read.** `GET /api/v1/audit` (and its unversioned alias) lists the durable records

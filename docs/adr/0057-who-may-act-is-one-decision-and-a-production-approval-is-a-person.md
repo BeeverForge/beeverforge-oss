@@ -253,7 +253,7 @@ as for a project nobody registered, and a socket whose project leaves the confin
 re-check closes `not_allowed`. A whole-deployment or stream answer given to a confined caller
 carries `confined_to`, its projects sorted; one without it means a server too old to confine. A
 confinement naming an unregistered project reaches nothing and reaches it once registered, as for
-`roles:`; an unreadable registry refuses a confined caller's project paths and lists with a 503,
+`roles:`; an unreadable registry refuses a confined caller's project paths, lists, figures and streams with a 503,
 never the unconfined answer. Nothing is migrated: existing subjects carry no `project:` group.
 
 ### D4 — Production approval is identity-backed, with a step-up hook

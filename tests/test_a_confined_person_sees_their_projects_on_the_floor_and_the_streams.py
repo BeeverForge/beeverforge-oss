@@ -204,7 +204,8 @@ def test_causes_that_hold_everywhere_stay_for_a_confined_caller(deployment, monk
     deployment.state.intake = {**deployment.state.intake, "on": False, "note": "paused for all"}
     reading_module.forget_intake()
     off = deployment.client.get("/api/v1/floor", headers=deployment.confined).json()
-    assert off["cause"] == "poller_paused" and "paused for all" in off["clause"]
+    # the cause holds for everybody; the pause note is free text that may name any project
+    assert off["cause"] == "poller_paused" and "paused for all" not in str(off)
     assert off["confined_to"] == [CONFINED_PROJECT]
 
     async def down(*_a, **_kw):
@@ -392,3 +393,80 @@ def test_the_costs_pick_the_first_confined_project_even_when_it_has_no_rows(
     assert answer["project"] == CONFINED_PROJECT
     assert answer["projects"] == ["gamma"]
 
+
+
+def _quick_stream(monkeypatch) -> dict:
+    """The stream's clock under the test's hand, and its ticks quick."""
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(app_module, "_stream_clock", lambda: clock["now"])
+    real_sleep = asyncio.sleep
+
+    async def _tick(_seconds):
+        await real_sleep(0.002)
+
+    monkeypatch.setattr(app_module.asyncio, "sleep", _tick)
+    return clock
+
+
+@pytest.mark.asyncio
+async def test_a_change_in_an_outside_project_sends_a_confined_stream_only_heartbeats(
+        deployment, monkeypatch):
+    _quick_stream(monkeypatch)
+    published = []
+    monkeypatch.setattr(app_module.event_feed.feed(), "publish_temporal",
+                        lambda frame, **_kw: published.append(frame))
+    async with Stream(app_module.app, "/api/temporal/stream",
+                      cookie=deployment.confined_session) as stream:
+        await stream.read(1)
+        deployment.state.jobs[2] = {**deployment.state.jobs[2], "title": "changed outside"}
+        from beeverforge.runtime.temporal import view as tv
+
+        tv.forget_jobs()
+        for _ in range(5):
+            assert (await stream.chunk()).startswith(": hb")
+    assert published == [], "a confined reader's cut frame reached the shared event feed"
+
+
+@pytest.mark.asyncio
+async def test_a_confined_stream_ends_when_its_session_is_revoked(deployment, monkeypatch):
+    clock = _quick_stream(monkeypatch)
+    async with Stream(app_module.app, "/api/temporal/stream",
+                      cookie=deployment.confined_session) as stream:
+        await stream.read(1)
+        assert deployment.store.revoke(deployment.confined_session)
+        clock["now"] += app_module._STREAM_RECHECK_S + 1
+        deployment.state.jobs[0] = {**deployment.state.jobs[0], "title": "after the revocation"}
+        seen = []
+        for _ in range(40):
+            chunk = await stream.chunk()
+            seen.append(chunk)
+            if chunk.startswith(f"event: {app_module.STREAM_ENDED_EVENT}"):
+                break
+        else:
+            raise AssertionError(f"the stream never ended: {seen[-3:]}")
+    assert "after the revocation" not in "".join(seen)
+
+
+def test_a_probe_s_error_text_is_not_given_to_a_confined_caller(deployment):
+    deployment.state.budgets[0] = {**deployment.state.budgets[0], "state": "unread",
+                                   "error": "404 for repos/org/gamma"}
+    for path in ("/api/v1/budget", "/api/v1/floor"):
+        reading_module.forget_intake()
+        confined = deployment.client.get(path, headers=deployment.confined)
+        assert confined.status_code == 200, confined.text
+        assert "repos/org" not in confined.text, path
+
+
+@pytest.mark.parametrize("path", (
+    "/api/v1/floor", "/api/v1/budget", "/api/v1/metrics", "/api/temporal/stream",
+))
+def test_an_unreadable_registry_refuses_a_confined_figure_or_stream(deployment, monkeypatch,
+                                                                    path):
+    def unreadable(self):
+        raise OSError("registry file is unreadable")
+
+    monkeypatch.setattr(ProjectRegistry, "list", unreadable)
+    answer = deployment.client.get(path, headers=deployment.confined)
+
+    assert answer.status_code == 503, (path, answer.text)
+    assert "registry" in answer.json()["detail"]

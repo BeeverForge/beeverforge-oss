@@ -908,14 +908,16 @@ def _confined_answer(template: str, params: dict, query: str, key_method: str,
     # a route the table does not class is closed, as a figure is
     if cls in (None, ROUTE_WHOLE_DEPLOYMENT_FIGURE, ROUTE_STREAM_OR_SOCKET):
         return _confined_refusal(template, subject, 403, _WHOLE_DEPLOYMENT)
-    if cls == ROUTE_FILTERED_LIST:
+    if cls in (ROUTE_FILTERED_LIST, ROUTE_FILTERED_FIGURE, ROUTE_FILTERED_STREAM):
         try:
             ProjectRegistry().list()
         except Exception as exc:  # noqa: BLE001 - an unreadable registry refuses, never unfilters
             log.warning("the registry could not be read for a confined list (%s); refused",
                         type(exc).__name__)
-            return _Refusal(503, {"detail": _UNREADABLE.replace("request", "list")})
-        return None
+            what = "list" if cls == ROUTE_FILTERED_LIST else "request"
+            return _Refusal(503, {"detail": _UNREADABLE.replace("request", what)})
+        if cls == ROUTE_FILTERED_LIST:
+            return None
     if cls == ROUTE_FILTERED_STREAM:
         return None
     may = template == API_V1 + "/may"
@@ -1800,7 +1802,8 @@ async def _with_the_confined_budget(inputs, projects):
     from dataclasses import replace
 
     if (inputs.budget or {}).get("state") not in ("low", "unread"):
-        return inputs
+        return replace(inputs, budget={k: v for k, v in inputs.budget.items() if k != "error"}
+                       ) if inputs.budget else inputs
     from beeverforge.floor.reading import budget_summary, budgets
 
     try:
@@ -1808,7 +1811,8 @@ async def _with_the_confined_budget(inputs, projects):
     except Exception as exc:  # noqa: BLE001 — unread is what the floor says of it
         log.warning("could not read the budget for a confined floor (%s)", type(exc).__name__)
         return replace(inputs, budget={"state": "unread"})
-    theirs = [row for row in rows if set(row.get("projects") or []) & projects]
+    theirs = [{k: v for k, v in row.items() if k != "error"}
+              for row in rows if set(row.get("projects") or []) & projects]
     return replace(inputs, budget=budget_summary(theirs))
 
 
@@ -2881,7 +2885,10 @@ def api_budget(request: Request = None) -> dict:
         for row in rows:
             names = [name for name in row.get("projects") or [] if name in actor.projects]
             if names:
-                kept.append({**row, "projects": names})
+                # a probe's error text may name the repository it was asked with, which can be
+                # another project's that shares the credential
+                kept.append({**{k: v for k, v in row.items() if k != "error"},
+                             "projects": names})
         rows = kept
     answer = {"summary": budget_summary(rows), "rows": rows}
     answer.update(_confined_field(actor))
@@ -4511,7 +4518,8 @@ async def temporal_stream(request: Request) -> StreamingResponse:
             payload = json.dumps(frame, sort_keys=True)
             if payload != last:
                 yield f"data: {payload}\n\n"
-                event_feed.feed().publish_temporal(frame)
+                if watch.projects is None:
+                    event_feed.feed().publish_temporal(frame)
                 last = payload
             else:
                 # HEARTBEAT: with no state change nothing would traverse the wire, and App
