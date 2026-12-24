@@ -680,7 +680,11 @@ def _measured(reading: c.Reading, since: datetime, until: datetime) -> dict:
 
 def _survivors(redactor: Redactor, files: dict[str, str]) -> list[str]:
     """Every file asked, the way it was scrubbed: a JSON file string by string (its keys too), a
-    text file whole. Answers WHAT survived and where — never the value."""
+    text file whole. Answers WHAT survived and where — never the value.
+
+    THE PACK'S OWN DIGESTS ARE NOT ASKED: `checksums` and `salt_id` are made here, of text already
+    scrubbed, and a digest can hold a short credential's characters by chance (an App id is six
+    digits). The pack was refused then, and the same command passed a second later."""
     out: list[str] = []
 
     def strings(node):
@@ -695,8 +699,10 @@ def _survivors(redactor: Redactor, files: dict[str, str]) -> list[str]:
             yield node
 
     for path, text in files.items():
-        found = sorted({kind for s in (strings(json.loads(text)) if path.endswith(".json")
-                                       else [text]) for kind in redactor.survivors(s)})
+        node = json.loads(text) if path.endswith(".json") else text
+        if path == "pack.json":
+            node = {**node, "checksums": list(node["checksums"]), "salt_id": ""}
+        found = sorted({kind for s in strings(node) for kind in redactor.survivors(s)})
         if found:
             out.append(f"{path}: {', '.join(found)}")
     return out

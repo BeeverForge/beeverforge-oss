@@ -133,6 +133,17 @@ def _failed(results, ident: str) -> list[str]:
     return [r.message for r in results if r.id == ident and not r.ok]
 
 
+def test_a_checksum_that_holds_an_app_ids_digits_by_chance_is_not_a_credential():
+    from beeverforge.certify.redact import Redactor
+
+    redactor = Redactor(salt=b"s" * 16, identifiers={}, secrets={"918273"})
+    document = {"checksums": {"summary.md": "sha256:" + "a918273b" * 8}, "salt_id": "0918273f" * 2}
+
+    assert pack._survivors(redactor, {"pack.json": json.dumps(document)}) == []
+    assert pack._survivors(redactor, {"pack.json": json.dumps(
+        {**document, "partner": "app 918273"})}) == ["pack.json: credential"]
+
+
 # ── the command ─────────────────────────────────────────────────────────────────────────────────
 
 def test_the_pack_certify_wrote_holds_together_and_is_unsigned(written):
