@@ -57,6 +57,7 @@ _PUBLISHED_MODEL_MODULES = (
     ("beeverforge.observability.work_history", "MODEL"),
     ("beeverforge.observability.board_publication", "MODEL"),
     ("beeverforge.observability.delivery", "MODELS"),
+    ("beeverforge.observability.requirements_publication", "MODEL"),
 )
 
 
