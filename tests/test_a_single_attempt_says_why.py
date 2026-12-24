@@ -7,10 +7,12 @@ policy, and no function of theirs builds a policy of its own.
 
 from __future__ import annotations
 
+import dis
 import importlib
 import inspect
 import pkgutil
 import sys
+from itertools import pairwise
 from types import CodeType
 
 import pytest
@@ -56,6 +58,19 @@ def test_a_single_attempt_with_no_reason_is_refused():
     assert attempts.once("run_job").maximum_attempts == 1
     with pytest.raises(KeyError):
         attempts.once("the_claim_id")
+
+
+@pytest.mark.parametrize("name", MODULES)
+def test_every_single_attempt_a_workflow_asks_for_has_its_reason(name):
+    """One with none is refused inside the workflow, which would leave the job stuck there."""
+    asked = set()
+    for value in vars(sys.modules[name]).values():
+        if getattr(value, "__module__", None) != name:
+            continue
+        for code in _codes(value):
+            names = [i.argval for i in dis.get_instructions(code) if i.opname == "LOAD_GLOBAL"]
+            asked |= {after for one, after in pairwise(names) if one == "once"}
+    assert asked <= set(attempts.MUST_NOT_RUN_TWICE), asked - set(attempts.MUST_NOT_RUN_TWICE)
 
 
 @pytest.mark.parametrize("name", MODULES)

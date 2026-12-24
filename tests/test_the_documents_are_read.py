@@ -587,6 +587,36 @@ def test_an_empty_user_password_opens_and_a_real_one_does_not():
     assert not broken.readable and broken.reason.startswith("a PDF this reader could not parse")
 
 
+def test_a_pdf_the_library_wrote_is_read_with_its_pages_title_author_and_date():
+    """The row's own process, over a file `pypdf` itself writes: what a release of it may change."""
+    import hashlib
+    import io
+
+    from pypdf import PdfReader, PdfWriter
+
+    from beeverforge.adapters.extract.base import Source
+    from beeverforge.adapters.extract.registry import build_extractor, row_for
+    from tests.documents_bed import text_pdf
+
+    writer = PdfWriter()
+    for words in ("The export leaves on the first Monday.", "Billing keeps a copy for a year."):
+        writer.append(PdfReader(io.BytesIO(text_pdf(words))))
+    writer.add_metadata({"/Title": "The monthly export", "/Author": "Maple Office",
+                         "/CreationDate": "D:20240312090000Z"})
+    out = io.BytesIO()
+    writer.write(out)
+
+    read = build_extractor(row_for("pdf")).extract(
+        Source(path="export.pdf", type="pdf", data=out.getvalue(),
+               digest=hashlib.sha256(out.getvalue()).hexdigest()))
+
+    assert read.readable and read.pages == 2, read
+    first, second = read.text.split("[page 2]")
+    assert "first Monday" in first and "copy for a year" in second
+    assert (read.title, read.authors) == ("The monthly export", ["Maple Office"])
+    assert read.date.startswith("2024-03-12")
+
+
 def test_a_pdf_that_will_not_finish_is_stopped_and_said(monkeypatch):
     from beeverforge.adapters.extract.pdf import PdfRow
 

@@ -7887,9 +7887,11 @@ class JobWorkflow:
                 preflight_check,
                 PreflightInput(project=params.project, issue=params.issue,
                                correlation_id=params.correlation_id),
-                start_to_close_timeout=timedelta(minutes=20),
+                # it reads the verdict the card's door recorded, so another try is quick, and the
+                # three together hold a job for less than the one try of twenty minutes it had
+                start_to_close_timeout=timedelta(minutes=5),
                 heartbeat_timeout=timedelta(seconds=120),
-                retry_policy=AGAIN,  # a flaky gate must not delay the job — degrade instead
+                retry_policy=AGAIN,
             )
         except Exception as exc:  # noqa: BLE001 — gate trouble → run the job, never block on it
             workflow.logger.warning("#%s: the pre-flight gate did not run (%s) — the job proceeds "
@@ -8321,7 +8323,7 @@ class JobWorkflow:
                             pr_url=result.pr_url or "", stages_follow=stages_follow,
                             merged_by=self._merged_by),
                 start_to_close_timeout=timedelta(minutes=2),
-                retry_policy=AGAIN,  # never raises; a telling is never repeated
+                retry_policy=AGAIN,  # the card's door says it once, however often it is asked
             )
         except Exception:  # noqa: BLE001 — never hold the floor on a courtesy
             workflow.logger.warning("#%s: the requester was not told the change went in",

@@ -157,15 +157,18 @@ def test_the_status_command_asks_for_them_and_says_them(monkeypatch):
     async def gather(client=None, *, want=(), **_kw):
         asked.append(tuple(want))
         return FloorInputs(intake={"known": True, "on": True, "note": ""}, jobs=[], watches=[],
-                           breakdowns=[BREAKDOWN], turns=[TURN], other=[])
+                           breakdowns=[BREAKDOWN], turns=[TURN], other=[
+                               {"workflow_id": "w", "activity": "onboard_product", "since": "t",
+                                "attempt": 1, "safe": False, "why": "y"}])
 
     monkeypatch.setattr(floor, "gather", gather)
     monkeypatch.setattr("beeverforge.runtime.host.the_client", lambda: True)
 
     out = CliRunner().invoke(app, ["poller", "status"]).output
 
-    assert asked and {"breakdowns", "turns"} <= set(asked[0]), asked
-    assert IN_FLIGHT.search(out).group(1) == "1 breakdown(s), 1 turn(s)", out
+    assert asked and {"breakdowns", "turns", "other"} <= set(asked[0]), asked
+    assert IN_FLIGHT.search(out).group(1) == "1 breakdown(s), 1 turn(s), 1 other task(s)", out
+    assert "onboard_product" in out, out
     assert "routing REQ-7" in out and "po-routing-sala" in out, out
 
 
