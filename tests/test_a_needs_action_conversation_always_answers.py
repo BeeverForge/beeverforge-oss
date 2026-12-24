@@ -242,9 +242,11 @@ def test_through_the_socket_a_message_naming_nobody_in_a_needs_action_conversati
     with TestClient(api.app) as client, _open(client, BRUNO) as bruno:
         frames = subscribe(bruno, thread=key)
         assert frames[-1]["kind"] == "history", frames
+        asked.engine.hold.clear()   # the reply comes after the acknowledgement is read
         sid = say(bruno, ANSWER)
         ack = until(bruno, lambda f: f["kind"] == "ack" and f["id"] == sid)[-1]
         assert ack["ok"] is True and ack["state"] != "overheard", ack
+        asked.engine.hold.set()
         reply = until(bruno, lambda f: f["kind"] == "reply" and f.get("in_reply_to") == sid
                       and f.get("final"))[-1]
     [arrival] = [a for a in asked.engine.arrivals if a.text == ANSWER]
@@ -260,9 +262,11 @@ def test_through_the_socket_an_admin_answering_in_the_conversation_is_answered_t
     key = _action(_product(), requester="bruno")
     with TestClient(api.app) as client, _open(client, ANA) as ana:
         subscribe(ana, thread=key)
+        asked.engine.hold.clear()   # the reply comes after the acknowledgement is read
         sid = say(ana, ANSWER)
         ack = until(ana, lambda f: f["kind"] == "ack" and f["id"] == sid)[-1]
         assert ack["ok"] is True and ack["state"] != "overheard", ack
+        asked.engine.hold.set()
         reply = until(ana, lambda f: f["kind"] == "reply" and f.get("in_reply_to") == sid
                       and f.get("final"))[-1]
     assert "Anotado." in reply["text"]
