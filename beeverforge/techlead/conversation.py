@@ -1492,7 +1492,12 @@ def gather_jobs(project) -> list[dict]:
     title from the TRACKER, its BOARD column, and what the factory's own review and gates found.
 
     Reuses `temporal/view.list_jobs`, the same read the panel does. Returns `[]` when Temporal is
-    unreachable; the caller says so rather than presenting an empty floor as a quiet one."""
+    unreachable; a caller that must not present an empty floor as a quiet one asks `jobs_read`."""
+    return jobs_read(project) or []
+
+
+def jobs_read(project) -> list[dict] | None:
+    """`gather_jobs`, with None when the engine could not be asked: `[]` is a floor with no job."""
     from beeverforge.runtime.temporal.standing import from_a_thread
 
     async def _run() -> tuple[list[dict], dict[str, dict]]:
@@ -1521,7 +1526,7 @@ def gather_jobs(project) -> list[dict]:
         jobs, verdicts = from_a_thread(_run)
     except Exception as exc:  # noqa: BLE001 — a Temporal hiccup must not sink the answer
         log.warning("could not read job state for %s: %s", getattr(project, "name", "?"), exc)
-        return []
+        return None
 
     # A JOB AT A MERGE THAT HAPPENED IS A MERGED CARD (`card_state.read_now`): the reading the
     # product owner role and the board are handed
