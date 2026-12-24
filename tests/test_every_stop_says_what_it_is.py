@@ -379,6 +379,9 @@ SENTENCES: list[tuple[str, str, str, str]] = [
      " That is more than one changeset a person can review; split it.", ""),
     (stops.GATES_RED, ON_HOLD, "validations failed after 2 repair attempt(s)\n\n`test` exit 1",
      "code"),
+    (stops.GATE_OUT_OF_TIME, ON_HOLD, "`test` was stopped after 30 minutes "
+     "(`timeouts.gate_minutes` in `.beeverforge/project.yaml` gives it more). It did not say what "
+     "it found, before and after a repair pass", "project"),
     (stops.GATE_DID_NOT_RUN, ON_HOLD, "a gate could not run, so nothing was proven about this "
      "diff: `test` (command not found).", ""),
     (stops.GATE_DID_NOT_RUN, ON_HOLD, "a gate could not run, so nothing was proven about this "

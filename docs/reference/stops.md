@@ -62,6 +62,7 @@ that failed said: a service that did not answer is tried for six hours, a refuse
 | `scope-too-wide` | the change is wider than the project lets one card be | `person` | `nothing` | `ended` | `refine` |
 | `gates-red` | the project's gates are red after the repairs | `tech_lead` | `once_from_the_work` | `kept_until_somebody_is_asked` | `resume` |
 | `gate-did-not-run` | a gate's command is missing where the gates run | `operators` | `by_its_cause` | `kept_until_somebody_is_asked` | `mend_then_resume` |
+| `gate-out-of-time` | a gate reached its time without saying what it found, and a repair did not change that | `tech_lead` | `nothing` | `given_up` | `mend_then_resume` |
 | `secret-on-the-forge` | a secret is in commits the forge already has | `operators` | `nothing` | `given_up` | `mend_then_resume` |
 | `secret-in-the-commits` | a secret is in the commits, so they were not pushed | `tech_lead` | `once` | `kept_until_somebody_is_asked` | `resume` |
 | `pass-broke-a-gate` | a pass that mended one thing turned a gate red | `tech_lead` | `once` | `kept_until_somebody_is_asked` | `resume` |

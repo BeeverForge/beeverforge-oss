@@ -215,6 +215,9 @@ GATES_RED = _kind("gates-red", "the project's gates are red after the repairs", 
                   cause="code", may_try=ONCE_FROM_THE_WORK)
 GATE_DID_NOT_RUN = _kind("gate-did-not-run", "a gate's command is missing where the gates run",
                          OPERATORS, MEND_THEN_RESUME, cause=AS_SAID, may_try=BY_ITS_CAUSE)
+GATE_OUT_OF_TIME = _kind(
+    "gate-out-of-time", "a gate reached its time without saying what it found, and a repair did "
+    "not change that", TECH_LEAD, MEND_THEN_RESUME, cause="project", may_try=NOTHING)
 SECRET_ON_THE_FORGE = _kind("secret-on-the-forge", "a secret is in commits the forge already has",
                             OPERATORS, MEND_THEN_RESUME, cause="gate", may_try=NOTHING)
 SECRET_IN_THE_COMMITS = _kind(

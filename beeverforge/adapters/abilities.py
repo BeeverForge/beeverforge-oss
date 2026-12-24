@@ -592,6 +592,13 @@ TRACKER = Abilities(
         instead={"en": "that part of the publication says it could not be read",
                  "pt-BR": "essa parte da publicação diz que não pôde ser lida"}),
     Ability(
+        "relations_of",
+        lost={"en": "see on the board what an epic holds and what a card waits for",
+              "pt-BR": "ver no quadro o que um épico contém e o que um cartão espera"},
+        instead={"en": "the board shows what the list of cards says",
+                 "pt-BR": "o quadro mostra o que a lista de cartões diz"},
+        needless={"local": "its list of cards already carries them"}),
+    Ability(
         "history_page_cost",
         instead={"en": "a page counts as one request", "pt-BR": "uma página conta como um pedido"},
         lacks={"jira": "a page there is one request",

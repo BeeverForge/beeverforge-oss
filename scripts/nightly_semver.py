@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from scripts.nightly_release import TAG_JOB
+from scripts.nightly_teams import send
 from scripts.release_notes import section_of
 
 REPO = "BeeverForge/beeverforge-oss"
@@ -142,17 +143,7 @@ def main(mode: str, *, now: datetime | None = None) -> None:
             print(f"OSS · v{previous} · {impact} ·",
                   message["attachments"][0]["content"]["body"][1]["text"], file=summary)
     elif mode == "send":
-        # No redirects or retries. Never include a signed URL or a response in diagnostics.
-        webhook = os.environ.get("NIGHTLY_TEAMS_WEBHOOK", "")
-        if not re.fullmatch(r"https://[^\s\"\\]+", webhook):
-            raise SystemExit("Configure NIGHTLY_TEAMS_WEBHOOK")
-        sent = subprocess.run(
-            ["curl", "--disable", "--globoff", "--silent", "--max-time", "20", "--config", "-",
-             "--header", "Content-Type: application/json", "--data-binary", "@card.json",
-             "--output", os.devnull, "--write-out", "%{http_code}"],
-            cwd=directory, input=f'url = "{webhook}"\n', capture_output=True, text=True)
-        if sent.returncode or not re.fullmatch(r"2\d\d", sent.stdout):
-            raise SystemExit("Teams did not accept the OSS comparison")
+        send(directory, "the OSS comparison")
     else:
         raise SystemExit("Expected prepare, compare or send")
 

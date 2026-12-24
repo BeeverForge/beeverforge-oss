@@ -1289,6 +1289,25 @@ def init_deployment(
             raise typer.Exit(2)
         work_dir = written
 
+    told = ""
+    if answers.runtime == "compose":
+        # PART OF THE WAY BACK IS REFUSED BEFORE IT REPLACES A FILE THAT RAN
+        # (BeeverForge/beeverforge-panel#20). The rows are only ever a person's, kept from the file
+        # above, and every upgrade through the installer comes by here before it starts the stack.
+        from beeverforge import envfile, way_back
+
+        port = way_back.core_port_to_write(envfile.parse(text))
+        if port:
+            text = (f"{text.rstrip()}\n\n# The core behind the panel: off its default port, which "
+                    f"this file gives to the panel.\n{way_back.PORT}={port}\n")
+            told = (f"the panel is on the port the core takes by default, so the core was given "
+                    f"another: `{way_back.PORT}={port}`. If it is taken here, write a free one")
+        why = way_back.refusal(envfile.parse(text))
+        if why:
+            typer.echo(f"✗ {_shown(dest)}: {why}, and re-run. Nothing was changed.")
+            raise typer.Exit(2)
+        told = ". ".join(filter(None, (told, way_back.a_page_comes_back(envfile.parse(text)))))
+
     # CREATED HERE RATHER THAN LEFT TO DOCKER, and that is the whole point of moving it out of
     # /var/lib. An absent bind source is not an error to Docker: the daemon creates it, owned by
     # ROOT, and the stack comes up looking healthy — the ownership surprises the operator later,
@@ -1325,6 +1344,8 @@ def init_deployment(
         # NAMES, NEVER VALUES. Echoing a secret puts it in a scrollback buffer, a screen recording
         # and a CI log — three places nobody remembers to clear.
         typer.echo(f"  filled without asking: {', '.join(obtained)}")
+    if told:
+        typer.echo(f"  ! {told}")
     if remaining:
         typer.echo("\nwhat is still yours to do:")
         for i, line in enumerate(remaining, 1):
@@ -1511,6 +1532,94 @@ def conformance_adapter(
         typer.echo(f"\nNOT CONFORMANT — {len(findings)} rule(s) broken")
         raise typer.Exit(1)
     typer.echo(f"CONFORMANT — {kind} adapter holds every rule this platform has paid for")
+
+
+def _client_http(address: str):
+    """The HTTP client the client suite asks the API through — one seam, so the suite's own tests
+    hand it the app in-process instead of a socket. Ten seconds a request: the suite only reads,
+    and a read the API cannot answer in that is a finding of its own, not a run that hangs."""
+    import httpx
+
+    return httpx.Client(base_url=address.rstrip("/"), timeout=10.0)
+
+
+@app.command("conformance-client")
+def conformance_client(
+    address: str = typer.Argument(..., help="where the API answers, e.g. "
+                                                 f"http://localhost:{_PANEL.default_port}"),
+    manifest: str = typer.Option("", "--manifest", help="the JSON manifest of what your client "
+                                                        "uses; without it, the default front "
+                                                        "end's, read from the page this release "
+                                                        "ships"),
+    token_env: str = typer.Option("", "--token-env", help="the environment variable holding the "
+                                                          "credential to present; the credential "
+                                                          "itself is never an argument"),
+    param: list[str] = typer.Option(None, "--param",  # noqa: B008 — typer's own idiom
+                                    help="name=value for a route's parameters, e.g. "
+                                         "project=acme; repeatable"),
+) -> None:
+    """Check YOUR client against this release's API: every route, field and event kind it uses,
+    and the typed event stream (envelope, order, resume).
+
+    The suite reads and changes nothing: it asks the API at ADDRESS for the routes your manifest
+    names and holds each answer to the release's models, statuses and refusals. Run it with the
+    release the API runs."""
+    import os
+
+    import httpx
+
+    from beeverforge.conformance.client import ManifestError, check_client, read_manifest
+    from beeverforge.conformance.front_end import declared as front_end
+
+    try:
+        declared = read_manifest(manifest) if manifest else front_end()
+    except ManifestError as exc:
+        typer.echo(str(exc))
+        raise typer.Exit(2) from None
+    credential = None
+    if token_env:
+        credential = os.environ.get(token_env, "").strip()
+        if not credential:
+            typer.echo(f"--token-env names {token_env}, and it is not set in this environment")
+            raise typer.Exit(2)
+    params = {}
+    for given in param or []:
+        name, eq, value = given.partition("=")
+        if not eq or not name:
+            typer.echo(f"--param {given!r} must be name=value")
+            raise typer.Exit(2)
+        params[name] = value
+    try:
+        with _client_http(address) as http:
+            report = check_client(http, declared, credential=credential, params=params)
+    except httpx.HTTPError as exc:
+        # the suite's first request is the one `check_client` speaks for; a later one that fails
+        # mid-run (the API went away) is said here, in one line, never as a traceback
+        typer.echo(f"the API at {address} stopped answering during the run: {exc}")
+        raise typer.Exit(1) from None
+    for note in report.notes:
+        typer.echo(f"NOTE  {note}")
+    if report.stream:
+        typer.echo(f"STREAM  {report.stream}")
+    for f in report.findings:
+        typer.echo(f"FAIL  {f.rule}")
+        typer.echo(f"      {f.detail}")
+        if f.taught_by:
+            typer.echo(f"      why: {f.taught_by}")
+    if any(f.rule == "client.credential" for f in report.findings):
+        # a credential the run cannot use is the run's configuration, not the API's answer: exit 2,
+        # as for an option, so a CI job tells a misconfigured secret from a client that broke
+        typer.echo(f"\nNOT CHECKED — the run's credential is not one the API takes, so nothing "
+                   f"was held for {declared.client}")
+        raise typer.Exit(2)
+    if report.findings:
+        typer.echo(f"\nNOT CONFORMANT — {len(report.findings)} rule(s) broken for "
+                   f"{declared.client}")
+        raise typer.Exit(1)
+    typer.echo(f"CONFORMANT — {declared.client}: {len(declared.routes)} route(s) and "
+               f"{len(declared.events)} event kind(s) hold against {address}, "
+               f"{report.asked} answer(s) asked")
+
 
 
 box_app = typer.Typer(help="The ephemeral environment a job runs in.")
@@ -4388,6 +4497,8 @@ def serve(
     port: int = typer.Option(_PANEL.default_port, help="Bind port"),
 ) -> None:
     """Serve the web panel (observability + management) at http://host:port."""
+    import os
+
     import uvicorn
 
     # The panel module no longer loads `.env` on import (a library must not mutate the process's
@@ -4405,6 +4516,18 @@ def serve(
     from beeverforge.observability import logs
 
     logs.configure()
+    # THE COMPOSE STACK'S CORE REFUSES PART OF THE WAY BACK (BeeverForge/beeverforge-panel#20): a
+    # person who only ran `docker compose up -d` met no other check, and Compose exits 0 on a file
+    # that leaves the panel's port with nobody on it. Asked there alone, by the role its file sets:
+    # the rows are that file's, and `beeverforge up` moves its panel with none of them.
+    if (os.environ.get("BEEVERFORGE_ROLE") or "").strip() == PANEL_ROLE:
+        from beeverforge import way_back
+
+        why = way_back.refusal_in_the_core(os.environ)
+        if why:
+            log.error("BEEVERFORGE_WAY_BACK_REFUSED .env.compose: %s, then run `docker compose "
+                      "--env-file .env.compose up -d` again", why)
+            raise typer.Exit(2)
     # SAY WHICH BUILD SERVES THIS PAGE, where the other halves can read it (#135). Symmetric with
     # the worker: whichever half was not rebuilt is the stale one, and the deployment can only name
     # it if both announce. Here rather than at import — a library that writes files when it is

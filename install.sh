@@ -766,8 +766,12 @@ wait_for_the_panel() {
     port=$(panel_port)
     step "Waiting for the panel on :${port}"
     waited=0
+    # `/healthz`, WHICH THE CORE ANSWERS, AND NOT `/`. The panel is an image of its own that serves
+    # its page from the moment it starts, with a core behind it still starting or refusing to: `/`
+    # said "ready" about a panel that could show nothing. This path is passed on to the core, and is
+    # a 502 until the core answers.
     while [ "$waited" -lt 180 ]; do
-        if curl -fsS "http://localhost:${port}/" >/dev/null 2>&1; then return 0; fi
+        if curl -fsS "http://localhost:${port}/healthz" >/dev/null 2>&1; then return 0; fi
         sleep 3
         waited=$((waited + 3))
     done

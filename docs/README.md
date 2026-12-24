@@ -27,10 +27,11 @@ page — and a reader had to guess which one was current. There is now exactly o
 | [reference/stops.md](reference/stops.md) | what a stopped job stopped on: every code, who acts on it first, what the factory tries by itself, and how the job goes on |
 | [reference/limits.md](reference/limits.md) | every fixed bound that cuts a text or stops work: its value, what happens when it is reached, who is told, and the setting if there is one |
 | [reference/metrics.md](reference/metrics.md) | the `job` rows (attempt or ending) and the `card_transition` rows (transition or effect): what to count, and by which field |
+| [reference/the-client-contract-suite.md](reference/the-client-contract-suite.md) | checking a front end of your own against a release: the manifest, the command, a CI job |
 | [reference/product-role.md](reference/product-role.md) | switching on the product owner: context repo, per-person tokens, the release gate |
 | [reference/handoff.md](reference/handoff.md) | a producer hands a product to a deployment: the handoff folder, its manifest and answers, the limits, and `beeverforge handoff check` |
 | [reference/product-role-evaluation.md](reference/product-role-evaluation.md) | the product role's evaluation battery: writing its questions, running it, reading a score |
-| [reference/the-front-end-api.md](reference/the-front-end-api.md) | screens of your own: the credentials, the refusals, every route and the streams a front end may rely on, and the new panel ([BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel)), built on them alone |
+| [reference/the-front-end-api.md](reference/the-front-end-api.md) | screens of your own: the credentials, the refusals, every route and the streams a front end may rely on, and the panel ([BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel)), built on them alone |
 | [reference/building-a-front-end.md](reference/building-a-front-end.md) | build your own screens: from the contract to a working example page |
 | [reference/integration-contract.md](reference/integration-contract.md) | each release's machine-readable integration contract: the actions, read models, checks, names, addressing rules and GET paths it ships, how to check it, and how to ask what a release has |
 | [project.yaml.example](project.yaml.example) | the annotated manifest |

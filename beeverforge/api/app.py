@@ -1513,6 +1513,10 @@ def _read(path: str, model: type[BaseModel], *, refusals: dict[int, str] | None 
     return register
 
 
+#: The 404 of a read that answers `_project_or_404`, as the description says it: a client branching
+#: on the statuses the description names had none to branch on.
+_NO_SUCH_PROJECT = "no project of that name in this deployment"
+
 #: The addresses `_read` served under `/api/v1`, as the router matches them.
 _VERSIONED_READS: list[re.Pattern] = []
 
@@ -2967,7 +2971,7 @@ from beeverforge.floor.delivered import (  # noqa: E402, F401 — re-exported wh
 )
 
 
-@_read("/api/board/{project}", read_models.BoardRead)
+@_read("/api/board/{project}", read_models.BoardRead, refusals={404: _NO_SUCH_PROJECT})
 def board_view(project: str, card: str = "", pr: str = "", done: str = "",
                done_offset: int = 0) -> dict:
     """This project's board, through the ports — one read, for every kind (ADR-0049 D6).
@@ -3069,6 +3073,7 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
                                     offset=offset)
         cards += delivered
         windows = {} if window is None else {"done": window}
+        _with_relations(cards, tracker)
 
     detail = None if reading is None else reading.result()
 
@@ -3092,6 +3097,43 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
                    f"`beeverforge project init {proj.name}` creates them"} if columnless
            else {"why": f"this is a part of {proj.name}'s board: {part}"} if part else {}),
     }
+
+
+#: The children one card of a board read names; `children_more` says there are others.
+CHILDREN_SHOWN_AT_MOST = 100
+
+
+def _with_relations(cards: list[dict], tracker) -> None:
+    """Complete each card's relations from the tracker's one bulk relation read (#510), where its
+    row has one (`ReadsRelations`). `relations_read: false` says the tracker could not answer for
+    the card: what the list did not carry is then `null`, unknown, never "none"."""
+    from beeverforge.adapters.abilities import TRACKER
+    from beeverforge.contracts.refs import canonical_ref
+
+    ask = TRACKER.ask(tracker, "relations_of")
+    found: dict | None = {}
+    if callable(ask) and cards:
+        try:
+            found = ask([card["ref"] for card in cards])
+        except Exception:  # noqa: BLE001 — the port promises not to raise; the cards stand
+            log.warning("a tracker raised reading its cards' relations", exc_info=True)
+            found = None
+    for card in cards:
+        more = (found or {}).get(card["ref"])
+        card["relations_read"] = not callable(ask) or more is not None
+        if more is not None:
+            # the relation read names the repository, the list may give a bare number
+            card["parent"] = canonical_ref(more.parent) or card["parent"] or None
+            for name in ("children", "depends_on"):
+                card[name] = list(dict.fromkeys(
+                    [*card[name], *filter(None, map(canonical_ref, getattr(more, name)))]))
+        card["children_more"] = (bool(more and more.children_more)
+                                 or len(card["children"]) > CHILDREN_SHOWN_AT_MOST)
+        card["children"] = card["children"][:CHILDREN_SHOWN_AT_MOST]
+        if not card["relations_read"]:
+            card["children"] = card["children"] or None
+            card["depends_on"] = card["depends_on"] or None
+            card["children_more"] = None
 
 
 def _relations_of(summary) -> dict:
@@ -5136,7 +5178,8 @@ def _attachment_conversation(request: Request, proj) -> tuple[str, str]:
     return product_chat.conversation_for(_actor(request), proj, asked)
 
 
-@_read("/api/product/{project}/attachments", read_models.AttachmentLimitsRead)
+@_read("/api/product/{project}/attachments", read_models.AttachmentLimitsRead,
+       refusals={404: _NO_SUCH_PROJECT})
 def product_attachment_limits(project: str, request: Request) -> dict:
     """What a message may carry, said BEFORE a file is sent — the types the rows read, the largest
     file and how many at once — and, for a conversation the page names (`room`, `session`), the
@@ -5401,7 +5444,8 @@ def product_system(project: str) -> dict:
     return out
 
 
-@_read("/api/product/{project}/documents", read_models.DocumentsRead)
+@_read("/api/product/{project}/documents", read_models.DocumentsRead,
+       refusals={404: _NO_SUCH_PROJECT})
 def product_documents(project: str, request: Request) -> dict:
     """The product's context repository as its ingestion found it (#269 slice 1): how many
     documents were read, and EVERY ONE THAT COULD NOT BE, with its type, its audience and why.
