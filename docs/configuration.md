@@ -138,7 +138,8 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     and **either variable alone closes the panel**. With *neither* set the panel is open, which is
     the local-development posture and must not be the production one.
   - **Areas and roles (ADR-0057).** `floor` and `product` are the two areas; a credential holds
-    one of six roles: `viewer`, `requester`, `product-owner`, `operator`, `approver` or `admin`.
+    one of seven roles: `viewer`, `requester`, `product-owner`, `operator`, `approver`, `admin` or
+    `producer`, which only hands a product over ([handoff](reference/handoff.md)).
     Every action declares its least role, `/api/actions` and `beeverforge actions` list it, and
     `/api/whoami` lists the asking credential's roles. `factory` is now `floor`
     (`policy.authz.FACTORY` logs `BEEVERFORGE_AUTHZ_SCOPE_RENAMED` for one release).

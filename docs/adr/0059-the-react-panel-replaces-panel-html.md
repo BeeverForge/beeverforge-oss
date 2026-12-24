@@ -3,14 +3,18 @@
 - **Status:** Accepted (decided on #547, 2026-11-16, 2026-11-17 and 2026-11-29; being built by the milestone "The new panel" in BeeverForge/beeverforge-panel; the core's compose file starts it by default since BeeverForge/beeverforge-panel#20, with D7's way back for one release)
 - **Date:** 2026-11-17; revised in review on 2026-11-29 (D4's release rules and D7's way back, decided on #547; counts measured again)
 - **Implements:** #547, for BeeverForge/beeverforge-panel#2.
-- **Relates to:** [ADR-0038](./0038-the-platform-is-complete-channels-are-add-ons.md) D1 (the panel
-  is the reference surface; it stands, D9), [ADR-0043](./0043-the-distribution-is-a-published-image.md)
+- **Relates to:** [ADR-0038](./0038-the-platform-is-complete-channels-are-add-ons.md) D1 (the reference
+  surface; D9), [ADR-0043](./0043-the-distribution-is-a-published-image.md)
   (the distribution is a published image; D4 amends it, with dated notes there), #22 (the default
-  front end is a module on the API contract; D4 answers how it ships), #272 (an open request for a
-  record that amends ADR-0038 D1; this record does not answer it), and the references to
+  front end is a module on the API contract; D4 answers how it ships), #272 (answered by
+  [ADR-0069](./0069-the-reference-surface-is-the-actions-and-the-reads.md), which amends ADR-0038 D1), and the references to
   `panel.html` in [ADR-0039](./0039-the-action-layer.md),
   [ADR-0051](./0051-one-door-parallel-conversations-one-semaphore-on-work.md) and
   [ADR-0052](./0052-the-owners-view.md), which D9 leaves as they are.
+
+- **Note (2026-12-24, #272):** ADR-0069 amends ADR-0038 D1, which this record left standing: the
+  reference surface is the action catalogue and the typed read models, and this panel is their
+  reference client. Nothing else here moves.
 
 ## Context
 
@@ -28,9 +32,8 @@ pages, has no axe serious or critical finding on the floor, a line, the board or
 and loads about 140 KB gzip of JavaScript on first load. It has only met a simulator.
 
 The core is headless in what it owns: the action catalogue, the read models and their contract; a
-front end is a client of that contract (#22). That is the reasoning of this record, not a decision
-already on record: ADR-0038 D1 stands (D9), and #272, which asks for a record that amends it, is
-open. A page served from the core's tree, and its source kept there, is what is left of the time the
+front end is a client of that contract (#22). That was the reasoning of this record when it was
+written, and is a decision on record since ADR-0069 (2026-12-24). A page served from the core's tree, and its source kept there, is what is left of the time the
 panel was the product.
 
 ## Decision
@@ -175,10 +178,10 @@ repository. Until the switch they are its development and CI tooling, held to th
 (BeeverForge/beeverforge-panel#5). They are removed once its browser tests run against the real API
 and a real engine in CI (BeeverForge/beeverforge-panel#22).
 
-### D9 — ADR-0038 D1 stands; the three records that cite `panel.html` cite it as it was
+### D9 — This record does not move ADR-0038 D1; the three records that cite `panel.html` cite it as it was
 
-ADR-0038 D1 stands: the panel is the reference surface. From the switch, the panel it names is this
-one. ADR-0039, ADR-0051 and ADR-0052 cite `panel.html` at a function, a line or a timer. Those are
+This record left ADR-0038 D1 as it was; ADR-0069 amended it on 2026-12-24, and from the switch the
+reference client it names is this panel. ADR-0039, ADR-0051 and ADR-0052 cite `panel.html` at a function, a line or a timer. Those are
 citations of the page as it was when each was written, not decisions: nothing in them moves, so the
 dated note `docs/adr/README.md` asks for when a decision moves does not apply, and none of the four
 is edited. ADR-0043 is different, because D4 moves a decision in it, and it carries the dated notes.
@@ -194,8 +197,7 @@ names the panel's issue.
 - **Not two panels for good.** Both exist only until BeeverForge/beeverforge-panel#21, and at the
   switch one answers: the compose file turns the core's page off (D7).
 - **Not Node in the core.** It is needed only to work on the panel and to build its image.
-- **Not #272.** That issue asks for a record that amends ADR-0038 D1; this record does not, and D9
-  leaves D1 standing. "The core is headless" is this record's reasoning, not a decision on record.
+- **Not #272.** The record that amends ADR-0038 D1 is ADR-0069, not this one.
 - **Not a private interface.** The panel reads nothing another front end could not.
 
 ## Considered and rejected

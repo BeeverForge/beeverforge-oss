@@ -1,8 +1,8 @@
 # ADR 0069 — The reference surface is the action catalogue and the typed read models
 
-- **Status:** Proposed (#272). Only a maintainer accepts it; until then ADR-0038 D1 stands as written.
+- **Status:** Accepted (2026-12-24, #272)
 - **Date:** 2026-12-24
-- **Amends:** [ADR-0038](./0038-the-platform-is-complete-channels-are-add-ons.md) D1, once accepted.
+- **Amends:** [ADR-0038](./0038-the-platform-is-complete-channels-are-add-ons.md) D1.
 - **Relates to:** [ADR-0039](./0039-the-action-layer.md) (the action layer),
   [ADR-0059](./0059-the-react-panel-replaces-panel-html.md) (the React panel, in a repository of its
   own, reads the public contract only), #22 (the default front end is a module on the API contract).
@@ -39,8 +39,9 @@ the platform asks them in it. ADR-0038 D1's testability claim holds through that
 is exercised end to end with no vendor's chat app.
 
 The distribution is the compose file, not the core image: from the switch of ADR-0059 the compose
-file starts the panel as an image of its own, and the core's wheel and images carry no page
-(ADR-0059 D4). A core run without the compose file then serves the API and no page.
+file starts the panel as an image of its own. The core's wheel and images still carry the former
+page, which that compose file turns off, until BeeverForge/beeverforge-panel#21 deletes it (ADR-0059
+D1 and D7). From then on a core run without the compose file serves the API and no page.
 
 ## What this does NOT mean
 
