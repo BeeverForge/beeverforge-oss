@@ -1360,13 +1360,15 @@ def _close_code(why: str) -> int:
     return 1011 if why == _ENDED_UNAVAILABLE else 1008
 
 
-async def _while_the_credential_holds(request: Request, frames, watch=None):
+async def _while_the_credential_holds(request: Request, frames, watch=None, *, cut=False):
     """`frames`, for as long as the credential `request` arrived with still opens its path.
 
     ASKED BEFORE A FRAME LEAVES, not after: the property is that nothing is delivered on an answer
     older than `_STREAM_RECHECK_S`, and asking after the `yield` would hand over one more frame
-    of the floor first. When the answer is no the stream says so ONCE, in a typed event, and
-    ends — EventSource cannot see a status code, so a bare close would read as a network drop
+    of the floor first. `cut` is for frames made for the projects `watch` held when they were read
+    and made again each time: one read before those projects changed is not delivered. A stream
+    that tells each thing once keeps it. When the answer is no the stream says so ONCE, in a
+    typed event, and ends — EventSource cannot see a status code, so a bare close would read as a network drop
     and be reconnected into a refusal it also cannot see."""
     if watch is None:
         watch = _CredentialWatch(request.url.path, _credential_of(request), request.url.query)
@@ -1382,7 +1384,7 @@ async def _while_the_credential_holds(request: Request, frames, watch=None):
                 if ended is not None:
                     yield f"event: {STREAM_ENDED_EVENT}\ndata: {json.dumps(ended, sort_keys=True)}\n\n"
                     return
-                if watch.projects != before:
+                if cut and watch.projects != before:
                     pending = None
             if pending is None:
                 try:
@@ -1394,11 +1396,11 @@ async def _while_the_credential_holds(request: Request, frames, watch=None):
             pending = None
 
 
-def _event_stream(request: Request, frames, watch=None) -> StreamingResponse:
+def _event_stream(request: Request, frames, watch=None, *, cut=False) -> StreamingResponse:
     """THE ONLY WAY THIS PANEL ANSWERS `text/event-stream`. One seam, so a third stream cannot
     forget to ask: `tests/test_a_stream_ends_when_its_credential_does.py` enumerates `app.routes`
     and fails the suite for any route that builds a streaming response some other way."""
-    return StreamingResponse(_while_the_credential_holds(request, frames, watch),
+    return StreamingResponse(_while_the_credential_holds(request, frames, watch, cut=cut),
                              media_type="text/event-stream")
 
 
@@ -3879,6 +3881,18 @@ class _Broadcast:
 _broadcast = _Broadcast()
 
 
+def _tell_subscriber(queue: asyncio.Queue, item: tuple) -> None:
+    """Queue `item` for a subscriber that may have stalled: the oldest frame makes room. NEVER THE
+    GOODBYE: the credential has ended, so it stays and nothing else is said."""
+    if queue.full():
+        oldest = queue.get_nowait()
+        if oldest[0] is _CREDENTIAL_ENDED:
+            while not queue.empty():
+                queue.get_nowait()
+            item = oldest
+    queue.put_nowait(item)
+
+
 #: what the one event stream says of a floor stream that ended on an error
 _STREAM_BROKE = "the stream ended on an error"
 
@@ -3941,11 +3955,9 @@ async def stream(ws: WebSocket) -> None:
                         _named_project_refusal, "/api/stream", watch.subject,
                         watch.projects, wanted)
                     if stop is not None:
-                        if queue.full():
-                            queue.get_nowait()
-                        queue.put_nowait((_FLOOR_FRAME,
-                                          {"kind": "refused",
-                                           "why": str(stop.body.get("detail", ""))}))
+                        _tell_subscriber(queue, (_FLOOR_FRAME,
+                                                 {"kind": "refused",
+                                                  "why": str(stop.body.get("detail", ""))}))
                         continue
                 project = wanted
                 last = {}  # everything is new to this subscriber
@@ -3953,9 +3965,7 @@ async def stream(ws: WebSocket) -> None:
                 _broadcast.wants(project)
                 # what is already being read is published only when it changes, and this subscriber
                 # has seen none of it: it is told how the project stands
-                if queue.full():
-                    queue.get_nowait()
-                queue.put_nowait((_RECHECKED, None))
+                _tell_subscriber(queue, (_RECHECKED, None))
 
     # …AND IT IS ASKED AGAIN WHILE THE SOCKET IS OPEN (#208). The handshake above is this
     # socket's only gate, and a socket outlives a session by as long as the tab stays open: it
@@ -3970,13 +3980,9 @@ async def stream(ws: WebSocket) -> None:
             ended = await watch.ended() if watch.due() else None
             if ended is None:
                 if watch.projects != before:
-                    if queue.full():
-                        queue.get_nowait()
-                    queue.put_nowait((_RECHECKED, None))
+                    _tell_subscriber(queue, (_RECHECKED, None))
                 continue
-            if queue.full():  # a stalled subscriber still hears the goodbye: a frame makes room
-                queue.get_nowait()
-            queue.put_nowait((_CREDENTIAL_ENDED, ended))
+            _tell_subscriber(queue, (_CREDENTIAL_ENDED, ended))
             return
 
     reader = asyncio.create_task(_resubscribe())
@@ -4555,7 +4561,7 @@ async def temporal_stream(request: Request) -> StreamingResponse:
                 yield ": hb\n\n"
             await asyncio.sleep(2)
 
-    return _event_stream(request, gen(), watch)
+    return _event_stream(request, gen(), watch, cut=True)
 
 
 #: The one typed stream every told event of this process arrives on (#529). Born under `/api/v1/`,

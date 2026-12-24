@@ -172,6 +172,15 @@ def test_a_provider_group_that_names_itself_a_project_is_dropped_and_logged(
     assert "project:alpha" in caplog.text and "dropped" in caplog.text
 
 
+def test_a_provider_group_called_like_a_project_confines_as_the_map_says(oidc_panel):
+    oidc_panel.monkeypatch.setenv(
+        oidc.GROUPS_ENV, "project:alpha=operator,project:alpha=project:beta")
+    who = oidc_panel.client.get("/api/v1/whoami", headers=_headers(
+        oidc_panel.issuer.token(groups=["project:alpha"]))).json()
+
+    assert (who["roles"], who["projects"]) == (["operator"], ["beta"])
+
+
 def test_people_invite_takes_projects_and_confines_the_invitee(deployment):
     client = deployment.client
     answer = client.post(
