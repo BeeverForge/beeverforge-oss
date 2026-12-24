@@ -217,3 +217,40 @@ def test_the_operators_are_told_and_what_is_outside_is_written_down(session, mon
 
 # ── a card's checks ─────────────────────────────────────────────────────────────────────────────
 
+
+@pytest.mark.parametrize("on", (False, True))
+def test_the_question_names_the_tool_only_to_who_may_use_it(session, stopped, on):
+    stopped.let_admins_operate(on)
+
+    [one] = _later_kind(session, "stopped")
+
+    assert "keep_both, drop_old" in one.asked and ("`do: choose`" in one.asked) is on
+
+
+@pytest.mark.parametrize(("tool", "given", "asked"), ON_A_STOPPED_CARD)
+def test_grants_that_cannot_be_read_are_unavailable_and_nothing_is_done(
+        session, stopped, monkeypatch, tool, given, asked):
+    from beeverforge.policy import authz
+
+    stopped.let_admins_operate()
+    session.wrote("keep both, or stop it")
+    desk = session.desk()
+
+    def away(*_a, **_k):
+        raise OSError("the store is away")
+
+    monkeypatch.setattr(authz, "_project_roles", away)
+
+    text, refused = session.call(desk, tool, number=stopped.ref, **given)
+
+    assert refused and stopped.asked == []
+    assert "could not read the grant source" in text and "the operators'" not in text, text
+
+
+def test_who_may_not_choose_is_not_told_the_options(session, stopped):
+    session.wrote("take the third one")
+
+    text, refused = session.call(session.desk(), "choose_for_card", number=stopped.ref,
+                                 option="third")
+
+    assert refused and "the operators'" in text and "keep_both" not in text

@@ -194,18 +194,21 @@ def choose_for_card(desk: Desk, number: str, option: str) -> Done:
     from beeverforge.product import parked
 
     ref, _ = _card(desk, number)
+    entry = {"kind": "session", "act": "choose", "number": ref, "text": str(option).strip(),
+             "conversation": desk.conversation}
+    no = door.may_not(desk, entry)      # whose it is, before what the card asks
+    if no:
+        raise Refused(f"Nothing was done: {no}")
     found = parked.read(desk.project, only=ref)
     if found is None:
         raise Refused("What the factory is working on could not be read just now, so nothing was "
                       "done. Try again in a moment.")
     asks = found[ref].asks if ref in found else ()
-    if str(option).strip() not in asks:
+    if entry["text"] not in asks:
         raise Refused(f"Nothing was done: {_shown(ref)} "
                       + (f"asks which of {', '.join(asks)}, by these names." if asks else
                          "asks no such question now. `do: send_on` gives a stopped card words."))
-    return door.ask(desk, {"kind": "session", "act": "choose", "number": ref,
-                           "text": str(option).strip(), "conversation": desk.conversation},
-                    on=_shown(ref))
+    return door.ask(desk, entry, on=_shown(ref))
 
 
 def set_card_aside(desk: Desk, number: str) -> Done:
@@ -307,12 +310,17 @@ def _stopped(desk: Desk) -> Iterable[Open]:
     found = parked.read(desk.project)
     if found is None:
         raise RuntimeError("the engine's jobs could not be listed")
+    # THE TOOL IS NAMED ONLY TO WHOEVER IT ANSWERS: on every other project the choice is the card's
+    chosen = ("answered with `card` `do: choose` or on the card"
+              if any(one.asks for one in found.values()) and not door.may_not(
+                  desk, {"kind": "session", "act": "choose", "conversation": desk.conversation})
+              else "which is answered on the card")
     for ref, one in found.items():
         yield Open(kind="stopped", about=(ref, one.since), words=True, at=one.since,
                    asked=f"{_shown(ref)} “{one.title}” stopped. "
                          + parked_said("means", ref=ref, language="en")
-                         + (f" It asks which of {', '.join(one.asks)}, answered with `card` "
-                            f"`do: choose` or on the card." if one.asks else ""),
+                         + (f" It asks which of {', '.join(one.asks)}, {chosen}."
+                            if one.asks else ""),
                    does="It goes back to work with their words as its instruction.",
                    settle=lambda desk, one, answer: send_card_on(
                        desk, one.about[0], answer.words))
