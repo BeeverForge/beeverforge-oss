@@ -82,9 +82,18 @@ _A_CONFLICT = frozenset({stops.CONFLICT, stops.CONFLICT_WHILE_IT_WAITED,
                          stops.FORGE_WILL_NOT_MERGE})
 _A_RED_CHECK = frozenset({stops.CHECKS_RED, stops.CHECK_NO_PASS_SETTLES,
                           stops.MERGE_HELD_BY_A_CHECK})
-#: The stops where the factory's own gates were red: the forge cannot say that is gone.
-_ITS_OWN_GATES_RED = frozenset({stops.GATES_RED, stops.PASS_BROKE_A_GATE, stops.CORRECTION_RED,
-                                stops.RED_ON_THE_NEW_BASE})
+#: The stops that say nothing against the change itself: the run, its limits, the forge or the time
+#: ended it. For any other, what was found (a red gate of the factory's, a secret, a check that was
+#: loosened, a document nobody proved) is not gone because the forge is green. `""` is a card set
+#: aside with no stop. A kind not named here holds.
+_NOT_OF_THE_CHANGE = _A_CONFLICT | _A_RED_CHECK | frozenset({
+    "", stops.SET_ASIDE, stops.USAGE_LIMIT, stops.LIMIT_OUTLASTED, stops.AGENT_REFUSED,
+    stops.AGENT_STOPPED, stops.AGENT_STILL_RUNNING, stops.EFFORT_SPENT, stops.COST_CEILING,
+    stops.PASS_OVER_TIME, stops.JOB_FAILED, stops.BOX_FAILED, stops.BOX_HOST_SILENT,
+    stops.WORKER_LOST, stops.OPEN_CHANGE_UNREAD, stops.CHECKS_UNREAD, stops.BRANCH_MOVED,
+    stops.MERGE_SET_BY_SOMEBODY, stops.PUSH_HELD_BACK, stops.REBASE_FAILED, stops.MERGE_REFUSED,
+    stops.BEHIND_ITS_BASE, stops.NOT_MERGED_IN_TIME, stops.MERGE_UNANSWERED,
+    stops.NO_PLACE_IN_TIME})
 #: The forge's words for a pull request that conflicts with nothing (`behind` is not one: a forge
 #: may say it before it looked for a conflict).
 _NO_CONFLICT = frozenset({"clean", "unstable", "has_hooks", "blocked"})
@@ -412,9 +421,10 @@ def judge(card: str, history, ticket, thread, *, requirement: str = "",
     else's merge removed, or a red check run again, leaves no commit. Asked after the branch, and
     only for a card set aside at such a stop.
 
-    AND SO DOES A CHANGE LEFT OPEN AND READY, whatever stopped it (#1281): a start takes it to its
-    merge gate and builds nothing, so there is no loop to guard against. Not where the factory's
-    own gates were red (`_ITS_OWN_GATES_RED`)."""
+    AND SO DOES A CHANGE LEFT OPEN AND READY (#1281): a start takes it to its merge gate and builds
+    nothing, so there is no loop to guard against. Only where the stop said nothing against the
+    change (`_NOT_OF_THE_CHANGE`), and not where the card waits for refinement: what it asks for is
+    not settled, so no change can be said to answer it."""
     endings = streak(history)
     if not endings:
         return None
@@ -441,7 +451,7 @@ def judge(card: str, history, ticket, thread, *, requirement: str = "",
     if cause_gone is not None and not held.refinement:
         code = _stopped_at(history, endings[0])
         of_the_forge = code in _A_CONFLICT | _A_RED_CHECK
-        if code not in _ITS_OWN_GATES_RED and (of_the_forge or opened_a_change(history)) \
+        if code in _NOT_OF_THE_CHANGE and (of_the_forge or opened_a_change(history)) \
                 and cause_gone(code):
             return None
     return held

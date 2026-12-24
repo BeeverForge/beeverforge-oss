@@ -3035,7 +3035,8 @@ async def _open_with_no_job(client, found, issue: str) -> str:
     if not await asyncio.to_thread(job_branch.open_change_of, found, issue):
         return ""
     return (f"#{issue} has no job running and its pull request is still open: start the card "
-            f"again (`start`), and that takes the change to its merge.")
+            f"again (`start`). Once the pull request conflicts with nothing and no check of it is "
+            f"failing or running, that takes the change to its merge.")
 
 
 async def _merge(*, project: str, issue: str, by: Actor, comment: str = "",
