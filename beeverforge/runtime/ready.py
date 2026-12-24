@@ -458,7 +458,8 @@ def forget(project, card: str) -> None:
 # ── the door ────────────────────────────────────────────────────────────────────────────────────
 
 #: Doors in a row that held a card for something they could not do, per `(project, card)`, in this
-#: process. A BoundedDict: an evicted card counts from one again, a few doors later.
+#: process: whatever it was, so causes that take turns still reach the operators. A BoundedDict: an
+#: evicted card counts from one again, a few doors later.
 _TRIED: BoundedDict[tuple[str, str], int] = BoundedDict(4096)
 #: Doors in a row where the check itself failed to run: counted apart, so that a card held for
 #: another reason is not one failed check away from starting.
@@ -562,6 +563,7 @@ def before_the_lane(project, ref: str, *, by: str = "the workflow") -> Ready:
         except Exception as exc:  # noqa: BLE001 — nothing is started; see `_split_failed`
             refusal = _the_split_refused(exc, acts.ApplicationError)
             if refusal:
+                _forget_tries((name, card))
                 return _split_refused_at_the_door(project, ref, card, refusal, acts)
             return _split_failed(project, ref, list(v.children), str(exc),
                                  by_hand=acts._split_by_hand)
@@ -600,6 +602,7 @@ def _in_a_circle(project, ref: str, card: str) -> Ready | None:
                     str(exc)[:160])
         return None
     if circle:
+        _forget_tries((str(getattr(project, "name", "") or ""), card))
         said = circles.said(circle, card=ref, language=getattr(project, "language", None))
         log.warning("BEEVERFORGE_IN_A_CIRCLE_OF_WAITS %s %s — %s: not started",
                     getattr(project, "name", "?"), card, circles.shown(circle))
@@ -722,14 +725,17 @@ def _check_failed(project, ref: str, why: str, *, by: str) -> Ready:
     then the card starts, not checked: a broken check must not leave a card waiting on the people
     who run the factory. Recorded, said on the card and to the operators."""
     name, card = str(getattr(project, "name", "") or ""), _canonical(ref)
-    _TRIED.pop((name, card), None)
     tries = _UNCHECKED.get((name, card), 0) + 1
     _UNCHECKED[(name, card)] = tries
     if tries < TRIES:
+        doors = _TRIED[(name, card)] = _TRIED.get((name, card), 0) + 1
         log.warning("%s %s %s — %s; not started, tried again at the next door (try %d of %d)",
                     COULD_NOT_RUN, name, card, why[:200], tries, TRIES)
+        if doors == TRIES:      # held in turns by this and by something else
+            tell_the_operators(project, card, _words(getattr(project, "language", None))[
+                "still_waits"].format(card=_shown(card), why=why[:300], tries=doors))
         return Ready(ok=False, card=card, could_not_run=why[:300])
-    _UNCHECKED.pop((name, card), None)
+    _forget_tries((name, card))
     log.warning("%s %s %s — %s; the card starts, not checked (try %d of %d)",
                 COULD_NOT_RUN, name, card, why[:200], tries, TRIES)
     _admitted_without_a_rehearsal(project, ref, f"not checked: {why}"[:300], by=by)

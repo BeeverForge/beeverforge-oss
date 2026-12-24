@@ -1445,6 +1445,39 @@ def test_a_wait_that_cannot_be_read_still_starts_nothing(world, monkeypatch):
     assert "not started until it can" in operators
 
 
+def test_a_check_and_a_wait_that_fail_in_turns_still_reach_the_operators(world, monkeypatch):
+    from beeverforge.runtime import circles
+
+    unread = {"now": True}
+    monkeypatch.setattr(circles, "of_a_card", lambda *a, **kw: (
+        None, "the board did not answer" if unread["now"] else ""))
+    world.model.down = "the model is not answering"
+    ref = queued(world)
+
+    for n in range(2 * ready.TRIES):
+        unread["now"] = n % 2 == 0
+        assert not door(world, ref).ok, "never three failed checks in a row"
+
+    [operators] = world.told
+    assert f"#{ref}" in operators and "not started until it can" in operators
+
+
+def test_a_card_held_in_a_circle_in_between_needs_three_failed_checks_again(world, monkeypatch):
+    from beeverforge.runtime import circles
+
+    circle = {"now": ()}
+    monkeypatch.setattr(circles, "of_a_card", lambda *a, **kw: (circle["now"], ""))
+    world.model.down = "the model is not answering"
+    ref = queued(world)
+    assert not any(door(world, ref).ok for _ in range(ready.TRIES - 1))
+    circle["now"] = (ref, "77", ref)
+    assert door(world, ref).circle
+
+    circle["now"] = ()
+    assert not any(door(world, ref).ok for _ in range(ready.TRIES - 1))
+    assert door(world, ref).ok
+
+
 # ── the job reads its verdict and asks no model ─────────────────────────────────────────────────
 
 def test_the_jobs_pre_flight_reads_the_verdict_and_a_card_changed_since_is_not_verified(world):
