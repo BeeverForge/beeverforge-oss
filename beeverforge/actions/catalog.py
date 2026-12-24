@@ -38,12 +38,21 @@ from beeverforge import gitcredential, gitowner, gitpin, namespace
 from beeverforge.actions.base import (
     ARCHIVE_MISMATCH,
     ARCHIVE_NEWER,
+    BAD_PARAMETERS,
     CONFLICT,
     DENIED,
     FAILED,
     FLOOR,
+    FORECAST_CARD_MISSING,
+    FORECAST_FIELD_MISSING,
+    FORECAST_FIELD_NOT_DATE,
+    FORECAST_UNSUPPORTED,
     FOUR_EYES,
     INVALID,
+    KEY_AMBIGUOUS,
+    KEY_IN_FLIGHT,
+    KEY_REUSED,
+    KEY_STORE_FULL,
     MEMORY_PRESENT,
     NOT_FOUND,
     PRODUCT,
@@ -2049,12 +2058,21 @@ async def _enable(*, project: str, by: Actor, enabled: bool = True) -> Outcome:
     Said explicitly because they look interchangeable from a channel and are not: disabling every
     project still leaves auto-split refilling TO-DO, and only pausing the schedule holds the queue
     (`emptying-todo-does-not-hold-the-queue`)."""
+    import asyncio
+
+    from beeverforge.lifecycle import project as project_record
     from beeverforge.registry import ProjectRegistry
 
     found, bad = _project(project)
     if bad:
         return bad
+    was = bool(getattr(found, "enabled", True))
     ProjectRegistry().set_enabled(found.name, bool(enabled))
+    if was != bool(enabled):
+        # THE RECORD SAYS WHEN PICKUP WAS OFF OR ON (#510): a repeated call that changes nothing
+        # records nothing. Best effort, as the card's own record is — the switch stands.
+        await asyncio.to_thread(project_record.pickup, found.name, enabled=bool(enabled),
+                                by=str(by.id or by))
     state = "enabled" if enabled else "disabled"
     tail = ("new tickets in TO-DO will be picked up." if enabled
             else "nothing new will be picked up; jobs already running are unaffected.")
@@ -4789,8 +4807,7 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
              "live": r.is_live,
              "superseded_by": r.superseded_by,
              # what dropping it has to say something about (#1306)
-             "replaced_numbers": [o.number for o in corpus.requirements
-                                  if o.superseded_by == r.number],
+             "replaced_numbers": [o.number for o in corpus.left_behind(r.number)],
              # a stale `Dropped by:` line on a requirement that is no longer dropped says nothing
              "dropped_reason": r.dropped_reason if r.status == "dropped" else "",
              "filed": filed.get(r.number, nothing_filed)}
@@ -7936,7 +7953,7 @@ async def _with_the_work_filed(accepted: Outcome, *, project: str, number: int,
                                                  asked_for=False)
         await asyncio.to_thread(_plan_item_broken_down, proj, number, filed)
     except _AlreadyBreakingDown as running:
-        await asyncio.to_thread(_plan_item_broken_down, proj, number)
+        await asyncio.to_thread(_plan_item_broken_down, proj, number, running.filed)
         data = {**accepted.data, "project": project, "number": number,
                 "filed": running.filed or [], "nothing_to_build": False, "running": True}
         return done(f"{accepted.message} {_the_running_breakdown(number, running.filed)}",
@@ -8249,7 +8266,7 @@ async def _product_break_down(*, project: str, number: str, by: Actor,
                                                  asked_for=True)
         await asyncio.to_thread(_plan_item_broken_down, proj, num, filed)
     except _AlreadyBreakingDown as running:
-        await asyncio.to_thread(_plan_item_broken_down, proj, num)
+        await asyncio.to_thread(_plan_item_broken_down, proj, num, running.filed)
         data = {"project": proj.name, "number": num, "filed": running.filed or [],
                 "running": True}
         said = _the_running_breakdown(num, running.filed) + kept
@@ -9729,9 +9746,158 @@ async def _product_import(*, project: str, by: Actor, source: str = "", origin: 
                           landed=list(getattr(result, "landed", []) or []))
 
 
+def _filing_key_text(raw: object) -> tuple[str, Outcome | None]:
+    """`(key, None)` for an optional filing key, or `("", refusal)` when it is the wrong shape."""
+    text = "" if raw is None else str(raw)
+    if not text:
+        return "", None
+    from beeverforge.product import filing_keys
+
+    if not filing_keys.valid_key(text):
+        return "", refused(
+            INVALID,
+            "a filing key is 8 to 128 characters of letters, digits and `.`, `_`, `:`, `-` — "
+            "nothing was filed.",
+            reason=BAD_PARAMETERS,
+        )
+    return text, None
+
+
+def _filing_outcome(module, proj, *, did: str, card: str, repeat: bool,
+                    result=None, detail: str = "") -> Outcome:
+    """The outcome of a keyed filing: the first call's, or a repeat answering its card."""
+    from types import SimpleNamespace
+
+    if repeat:
+        url = ""
+        try:
+            url = str(module._tracker().ticket_url(card) or "")
+        except Exception as exc:  # noqa: BLE001 — a repeat's link is a courtesy; the card ref is not
+            log.info("could not name the ticket URL for %s on a repeat (%s)",
+                     card, type(exc).__name__)
+            url = ""
+        result = SimpleNamespace(ok=True, ref=card, url=url, detail=detail, number=0,
+                                 merged=False, existed=False, thread="")
+    outcome = _write_outcome(result, did=did, project=proj.name)
+    if outcome.ok:
+        outcome = replace(outcome, data={
+            **outcome.data,
+            "card": str(card or getattr(result, "ref", "") or ""),
+            "repeat": bool(repeat),
+        })
+    return outcome
+
+
+async def _filed_with_key(*, project, module, by: Actor, key: str, digest: str, did: str,
+                          kind: str, file_it) -> Outcome:
+    """One keyed filing: reserve, settle a stale pending record by the board, file, record."""
+    import asyncio
+
+    from beeverforge.product import filing_keys
+    from beeverforge.product.module import unplaced_sentences
+
+    subject = filing_keys.subject_of(by)
+    unplaced = unplaced_sentences(project, kind)
+    try:
+        proof = await asyncio.to_thread(filing_keys.proof, project, subject, key)
+        decision = await asyncio.to_thread(
+            filing_keys.begin, project, subject=subject, key=key, digest=digest)
+    except filing_keys.Unavailable as exc:
+        return refused(UNAVAILABLE, exc.sentence, project=project.name)
+    if decision.kind == "settle":
+        original_at, claimed_at = decision.original_at, decision.claimed_at
+        reader = getattr(module, "cards_with_filing_key", None)
+        cards, unreadable = [], True
+        if callable(reader):
+            try:
+                cards, unreadable = await asyncio.to_thread(reader, proof)
+            except Exception as exc:  # noqa: BLE001 — an unreadable board is not an empty one
+                log.warning("the board could not be read while settling a filing key (%s)",
+                            type(exc).__name__)
+        if unreadable:
+            try:
+                await asyncio.to_thread(
+                    filing_keys.restore_pending, project, subject=subject, key=key,
+                    original_at=original_at, claimed_at=claimed_at)
+            except filing_keys.Unavailable as exc:
+                log.warning("could not restore the pending filing key record: %s", exc.sentence)
+            return refused(
+                UNAVAILABLE,
+                "the board could not be read to settle the earlier filing with this key — "
+                "nothing was filed; retry once the board is readable.",
+                project=project.name,
+            )
+        try:
+            decision = await asyncio.to_thread(
+                filing_keys.settle_result, project, subject=subject, key=key, digest=digest,
+                cards=cards, original_at=original_at, claimed_at=claimed_at)
+        except filing_keys.Unavailable as exc:
+            return refused(UNAVAILABLE, exc.sentence, project=project.name)
+    if decision.kind == "repeat":
+        return await asyncio.to_thread(
+            _filing_outcome, module, project, did=did, card=decision.card, repeat=True,
+            detail=unplaced.get(decision.unplaced, ""))
+    if decision.kind == "reused":
+        return refused(
+            CONFLICT,
+            f"this key already filed {decision.card} with different content — nothing was filed; "
+            "use a new key or send the same content.",
+            reason=KEY_REUSED, project=project.name, card=decision.card)
+    if decision.kind == "in_flight":
+        return refused(
+            CONFLICT,
+            "a call with this key is already being filed — nothing was filed; retry in a moment.",
+            reason=KEY_IN_FLIGHT, project=project.name)
+    if decision.kind == "ambiguous":
+        return refused(
+            CONFLICT,
+            f"this key's proof is on more than one card ({', '.join(decision.cards)}) — nothing "
+            "was filed; use a new key.",
+            reason=KEY_AMBIGUOUS, project=project.name)
+    if decision.kind == "full":
+        return refused(
+            UNAVAILABLE,
+            f"this project already holds {filing_keys.MAX_KEYS} live filing keys, and the oldest "
+            f"expires at {filing_keys.when(decision.expires_at)} — nothing was filed; send the "
+            "call without a key, or wait until then.",
+            reason=KEY_STORE_FULL, project=project.name)
+    try:
+        result = await asyncio.to_thread(file_it, proof)
+    except Exception:
+        try:
+            await asyncio.to_thread(
+                filing_keys.dropped, project, subject=subject, key=key, digest=digest)
+        except filing_keys.Unavailable as exc:
+            log.warning("could not drop the pending filing key after a failed write: %s",
+                        exc.sentence)
+        raise
+    if result.ok:
+        try:
+            await asyncio.to_thread(
+                filing_keys.settled, project, subject=subject, key=key,
+                card=str(getattr(result, "ref", "") or ""),
+                unplaced=next((how for how, words in unplaced.items()
+                               if str(getattr(result, "detail", "") or "").startswith(words)), ""))
+        except filing_keys.Unavailable as exc:
+            log.error("BEEVERFORGE_FILING_KEY_NOT_SETTLED project=%s (%s) — the card was filed; "
+                      "a retry settles it from the card's proof after the write bound",
+                      project.name, exc.sentence)
+        return await asyncio.to_thread(
+            _filing_outcome, module, project, did=did, card=str(result.ref), repeat=False,
+            result=result)
+    try:
+        await asyncio.to_thread(
+            filing_keys.dropped, project, subject=subject, key=key, digest=digest)
+    except filing_keys.Unavailable as exc:
+        log.warning("could not drop the pending filing key after a failed write: %s",
+                    exc.sentence)
+    return _write_outcome(result, did=did, project=project.name)
+
+
 @_publishes_requirements
 async def _product_file_defect(*, project: str, restated: str, by: Actor, violates: str = "",
-                               severity: str = "", yes: object = False) -> Outcome:
+                               severity: str = "", key: str = "",
+                               yes: object = False) -> Outcome:
     """Register a broken promise as work — classified, citing the requirement it violates.
 
     `violates` IS OPTIONAL AND MEANINGFUL WHEN ABSENT: a defect nobody can tie to a written
@@ -9750,12 +9916,27 @@ async def _product_file_defect(*, project: str, restated: str, by: Actor, violat
         against, bad_num = _requirement_number(violates)
         if bad_num:
             return bad_num
+    key_text, bad_key = _filing_key_text(key)
+    if bad_key:
+        return bad_key
     if not _said_yes(yes):
         return refused(INVALID, "nothing was filed: this puts a card on the client's board and "
                                 "needs `yes`.")
+    severity_text = (severity or "").strip()
+    if key_text:
+        from beeverforge.product import filing_keys
+
+        digest = filing_keys.content_digest("product_file_defect", restated=said,
+                                            violates=against, severity=severity_text)
+        return await _filed_with_key(
+            project=proj, module=module, by=by, key=key_text, digest=digest,
+            did="filed the defect", kind="defect",
+            file_it=lambda proof: module.file_defect(
+                restated=said, reported_by=by.id, violates=against, severity=severity_text,
+                filing_key=proof))
     result = await asyncio.to_thread(
         lambda: module.file_defect(restated=said, reported_by=by.id, violates=against,
-                                   severity=(severity or "").strip()))
+                                   severity=severity_text))
     return _write_outcome(result, did="filed the defect", project=proj.name)
 
 
@@ -11389,6 +11570,97 @@ async def _the_comment_is_read_now(proj) -> None:
                  "the minute", proj.name, str(exc)[:160])
 
 
+async def _card_forecast(*, project: str, issue: str, date: str, by: Actor) -> Outcome:
+    """Write the caller's expected date into the project's tracker date field (#511).
+
+    A project names that field in its manifest (`forecast_field:`); absent, the row does nothing
+    and says why. A named field is written through the tracker's `WritesForecast` capability —
+    idempotent when it already holds the date, never created, never a comment. The date is the
+    caller's; where it comes from is not this row's question."""
+    import asyncio
+    import datetime
+
+    from beeverforge import plugins
+    from beeverforge.adapters.tracker import base as tracker_base
+    from beeverforge.adapters.tracker.registry import tracker_kind, tracker_row
+    from beeverforge.loader import load_manifest
+    from beeverforge.util.causes import first_message
+
+    proj, tracker, _board, bad = _board_pair(project)
+    if bad:
+        return bad
+    try:
+        manifest = await asyncio.to_thread(load_manifest, proj)
+    except Exception as exc:  # noqa: BLE001 — no manifest is a refusal, not a traceback
+        return refused(
+            UNAVAILABLE,
+            f"nothing was written on {issue}: {proj.name}'s manifest could not be read "
+            f"({first_message(exc, limit=140)})", project=proj.name)
+    field = str(getattr(manifest, "forecast_field", "") or "").strip()
+    if not field:
+        return done(
+            f"{proj.name} names no forecast_field in its manifest, so nothing was written — set "
+            f"forecast_field: to the name of a date field on its board to turn card_forecast on",
+            project=proj.name, issue=str(issue), changed=False)
+    text = str(date or "").strip()
+    try:
+        parsed = datetime.date.fromisoformat(text)
+    except ValueError:
+        parsed = None
+    if parsed is None or parsed.isoformat() != text:
+        return refused(
+            INVALID,
+            f"nothing was written on {issue}: the date must be a calendar date as YYYY-MM-DD, "
+            f"not {text!r}.", project=proj.name)
+    cannot_write = plugins.sentence(
+        tracker_row(tracker_kind(proj)), "when_unwritable",
+        "tracker cannot write a date field", proj)
+    if not isinstance(tracker, tracker_base.WritesForecast) or not callable(
+            getattr(tracker, "write_forecast", None)):
+        return refused(
+            INVALID,
+            f"nothing was written on {issue}: {proj.name}'s {cannot_write}.",
+            project=proj.name, reason=FORECAST_UNSUPPORTED)
+    try:
+        outcome = await asyncio.to_thread(tracker.write_forecast, ref=str(issue), field=field,
+                                          date=text)
+    except Exception as exc:  # noqa: BLE001 — the tracker refused; nothing was written
+        return refused(
+            UNAVAILABLE,
+            f"nothing was written on {issue}: the tracker refused {text} in {field!r} "
+            f"({first_message(exc, limit=140)})", project=proj.name)
+    if outcome == tracker_base.FORECAST_FIELD_MISSING:
+        return refused(
+            NOT_FOUND,
+            f"{proj.name}'s board has no field named {field!r} (the manifest's forecast_field) — "
+            f"nothing was created; add the date field on the board, or correct forecast_field.",
+            project=proj.name, reason=FORECAST_FIELD_MISSING)
+    if outcome == tracker_base.FORECAST_FIELD_NOT_DATE:
+        return refused(
+            INVALID,
+            f"{field!r} on {proj.name}'s board is not a date field — nothing was written and no "
+            f"field was created; forecast_field must name a date field.",
+            project=proj.name, reason=FORECAST_FIELD_NOT_DATE)
+    if outcome == tracker_base.FORECAST_NO_CARD:
+        return refused(NOT_FOUND, f"{issue} is not on {proj.name}'s board — nothing was written.",
+                       project=proj.name, reason=FORECAST_CARD_MISSING)
+    if outcome == tracker_base.FORECAST_UNCHANGED:
+        return done(f"{issue}'s {field} is already {text} — nothing changed ({by})",
+                    project=proj.name, issue=str(issue), field=field, date=text, changed=False)
+    if outcome == tracker_base.FORECAST_SET:
+        return done(f"wrote {text} into {field} on {issue} ({by})", project=proj.name,
+                    issue=str(issue), field=field, date=text, changed=True)
+    if outcome == tracker_base.FORECAST_UNSUPPORTED:
+        return refused(
+            INVALID,
+            f"nothing was written on {issue}: {proj.name}'s {cannot_write}.",
+            project=proj.name, reason=FORECAST_UNSUPPORTED)
+    return refused(
+        UNAVAILABLE,
+        f"nothing was written on {issue}: the tracker answered {outcome!r} to the date write.",
+        project=proj.name)
+
+
 async def _card_comment(*, project: str, issue: str, message: str, by: Actor) -> Outcome:
     """Say something on a card, in the person's own name. Where the project's comments are answered
     (`comments.answered_here`), the comment starts its own answer."""
@@ -11431,7 +11703,8 @@ async def _card_comment(*, project: str, issue: str, message: str, by: Actor) ->
 
 @_publishes_requirements
 async def _product_file_ticket(*, project: str, title: str, by: Actor, body: str = "",
-                               yes: object = False, labels: object = None) -> Outcome:
+                               key: str = "", yes: object = False,
+                               labels: object = None) -> Outcome:
     """Open a card as the person described it — no requirement behind it, nothing started."""
     import asyncio
 
@@ -11441,11 +11714,15 @@ async def _product_file_ticket(*, project: str, title: str, by: Actor, body: str
     name = (title or "").strip()
     if not name:
         return refused(INVALID, "say what the card is called — an empty title opens nothing.")
+    key_text, bad_key = _filing_key_text(key)
+    if bad_key:
+        return bad_key
     if not _said_yes(yes):
         return refused(INVALID, "nothing was opened: this puts a card on the client's board and "
                                 "needs `yes`.")
     from beeverforge.product import cards
 
+    described = (body or "").strip()
     wanted: list[str] = []
     if labels:
         tickets, error = await asyncio.to_thread(module._read_board, whole=True)
@@ -11458,13 +11735,27 @@ async def _product_file_ticket(*, project: str, title: str, by: Actor, body: str
             return refused(INVALID, f"nothing was opened: the board does not use the labels "
                                     f"{', '.join(strange)}{' (it could not be read)' * bool(error)}"
                                     f". It uses: {used}.")
-    result = await asyncio.to_thread(
-        lambda: module.file_ticket(title=name, described=(body or "").strip(),
-                                   reported_by=by.id))
-    if wanted and result.ok and not result.existed:
-        lost = await asyncio.to_thread(cards.label_card, module._tracker(), result.ref, wanted)
-        if lost:
-            result.detail = f"{result.detail} Labels not written: {', '.join(lost)}.".strip()
+
+    def file_it(proof: str = ""):
+        proven = {"filing_key": proof} if proof else {}
+        result = module.file_ticket(title=name, described=described, reported_by=by.id, **proven)
+        if wanted and result.ok and not result.existed:
+            lost = cards.label_card(module._tracker(), result.ref, wanted)
+            if lost:
+                result.detail = f"{result.detail} Labels not written: {', '.join(lost)}.".strip()
+        return result
+
+    if key_text:
+        from beeverforge.product import filing_keys
+
+        # THE LABELS ARE PART OF WHAT WAS ASKED: the same key with others is another filing
+        asked = {"labels": sorted(one.casefold() for one in wanted)} if wanted else {}
+        digest = filing_keys.content_digest("product_file_ticket", title=name, body=described,
+                                            **asked)
+        return await _filed_with_key(
+            project=proj, module=module, by=by, key=key_text, digest=digest,
+            did="opened the card", kind="ticket", file_it=file_it)
+    result = await asyncio.to_thread(file_it)
     return _write_outcome(result, did="opened the card", project=proj.name)
 
 
@@ -16573,17 +16864,28 @@ _PRODUCT_OWNER_ROWS = frozenset({
     "product_break_down", "product_close_card", "product_confirm_capability",
     "product_correct_card", "product_correct_split", "product_document_audience",
     "product_document_delete", "product_drop", "product_file_attachment", "product_import",
-    "product_promote", "product_propose", "product_queue",
-    "product_record_decision", "product_refine_card", "product_release",
-    "product_reorder", "reopen_acceptance",
+    "product_promote", "product_propose", "product_record_decision", "product_refine_card",
+    "product_release", "product_reorder", "reopen_acceptance",
 })
 _REQUESTER_ROWS = frozenset({
     "preview_rebuild", "preview_start", "preview_stop", "product_accept_change", "product_adjust",
-    "product_announce", "product_answer", "product_discard_attachment", "product_document_upload",
+    "product_announce", "product_answer", "product_ask_queue", "product_ask_reorder",
+    "product_discard_attachment", "product_document_upload",
     "product_file_defect", "product_file_ticket", "product_memory_correct", "product_note_fact",
     "product_outside", "product_outside_ask_again", "product_outside_done",
     "product_resume_parked", "product_say", "product_session_delete", "product_session_rename",
     "product_session_share", "product_shared_create", "product_stop", "product_withdraw_card",
+})
+#: Product rows that change nothing. NAMED, like the two sets above: a new product row in none of
+#: them has no role, so it is refused to everybody until its author says which one it is
+_VIEWER_ROWS = frozenset({
+    "product_agenda", "product_blockers", "product_board", "product_board_columns",
+    "product_card_story", "product_cases", "product_conversation", "product_conversation_context",
+    "product_conversation_time", "product_document", "product_documents", "product_memory_of_me",
+    "product_needs_action", "product_pending", "product_queue", "product_recall",
+    "product_requests",
+    "product_requirement", "product_requirements", "product_sessions", "product_status",
+    "product_thread", "product_time", "product_triage",
 })
 _APPROVER_ROWS = frozenset({"approve_prod", "promote"})
 #: Product rows that only an admin ran before roles, and that ask nothing about the product's own
@@ -16599,7 +16901,9 @@ def _role_of(spec: ActionSpec) -> str:
     if spec.scope == PRODUCT:
         if spec.name in _PRODUCT_OWNER_ROWS:
             return "product-owner"
-        return "requester" if spec.name in _REQUESTER_ROWS else "viewer"
+        if spec.name in _REQUESTER_ROWS:
+            return "requester"
+        return "viewer" if spec.name in _VIEWER_ROWS else ""
     return "operator" if spec.needs_admin else "viewer"
 
 
@@ -16816,6 +17120,19 @@ CATALOG: dict[str, ActionSpec] = {
                         "deploy the factory watched as its last stage failed or was never seen to "
                         "finish: that delivers it and tells whoever asked for it. Every other move "
                         "into a column the factory writes is refused",
+        ),
+        ActionSpec(
+            name="card_forecast",
+            summary="write an expected date into the date field the project's manifest names",
+            run=_card_forecast,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE, FORECAST_FIELD_MISSING,
+                     FORECAST_FIELD_NOT_DATE, FORECAST_CARD_MISSING, FORECAST_UNSUPPORTED),
+            required=("project", "issue", "date"),
+            params={"date": "the expected date as YYYY-MM-DD; where it comes from is the "
+                            "caller's"},
+            choose_when="when a caller has computed an expected date and the project's manifest "
+                        "names a date field in `forecast_field:` — writing the same date twice "
+                        "changes nothing and no comment is posted",
         ),
         ActionSpec(
             name="card_comment",
@@ -17852,18 +18169,26 @@ CATALOG: dict[str, ActionSpec] = {
             scope=PRODUCT,
             summary="register a broken promise as work, citing the requirement it violates",
             run=_product_file_defect,
-            refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            refuses=(BAD_PARAMETERS, INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED,
+                     KEY_REUSED, KEY_IN_FLIGHT, KEY_STORE_FULL, KEY_AMBIGUOUS),
             required=("project", "restated"),
-            optional=("violates", "severity", "yes"),
+            optional=("violates", "severity", "key", "yes"),
+            params={"key": "an optional 8 to 128 character idempotency key of letters, digits, "
+                           "`.`, `_`, `:`, `-`; the same call with the same key answers the card "
+                           "already filed and files nothing"},
         ),
         ActionSpec(
             name="product_file_ticket",
             scope=PRODUCT,
             summary="open a card as the person described it — no requirement behind it",
             run=_product_file_ticket,
-            refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            refuses=(BAD_PARAMETERS, INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED,
+                     KEY_REUSED, KEY_IN_FLIGHT, KEY_STORE_FULL, KEY_AMBIGUOUS),
             required=("project", "title"),
-            optional=("body", "yes", "labels"),
+            optional=("body", "key", "yes", "labels"),
+            params={"key": "an optional 8 to 128 character idempotency key of letters, digits, "
+                           "`.`, `_`, `:`, `-`; the same call with the same key answers the card "
+                           "already filed and files nothing"},
         ),
         ActionSpec(
             name="product_queue",

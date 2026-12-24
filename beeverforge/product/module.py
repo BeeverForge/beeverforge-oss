@@ -1571,6 +1571,15 @@ _FILING = {
 }
 
 
+def unplaced_sentences(project, kind: str) -> dict[str, str]:
+    """What a filing of `kind` (`ticket` or `defect`) says when its card reached no column, by which
+    of the two it was: the hourly round places it, or a person has to."""
+    from beeverforge.product.voice import _pick
+
+    said = _pick(_FILING, getattr(project, "language", None))
+    return {how: said[f"{kind}_{how}"] for how in ("unplaced", "unplaced_by_hand")}
+
+
 def _filing_order(fronts, filed=()) -> list[int]:
     """The fronts' indexes with every front after the ones it builds on (#576), and otherwise in
     the decomposition's own order. Fronts that build on one another in a circle come before what
@@ -4399,7 +4408,8 @@ class ProductModule:
                     source=source, base=cfg.docs_branch, language=recorded(self.project),
                     as_read=as_read,
                     may_agree=may_act(self.project, actor, via=self._via),
-                    agreed=agreed and may_act(self.project, actor, via=self._via)),
+                    agreed=agreed and may_act(self.project, actor, via=self._via),
+                    agreed_by=actor),
                 # a number minted is a number saved, landed or not: the next writer must see it
                 saved=lambda r: ((f"REQ-{r.number:04d}", r.url)
                                  if r.number and not r.existed else None),
@@ -5603,10 +5613,40 @@ class ProductModule:
                 if str(getattr(t, "state", "") or "open") != "closed"
                 and _cited_requirement(getattr(t, "body", "") or "") == number]
 
+    def cards_with_filing_key(self, proof: str) -> tuple[list[str], bool]:
+        """`(cards, unreadable)` — the cards whose front matter carries exactly `proof` (#1171).
+
+        The board read that settles a filing key left pending past its write bound: one card is
+        the repeat to answer, two or more are ambiguous, and none means the earlier call never
+        reached the tracker. A board that cannot be read is an error, never an empty list."""
+        import hmac
+
+        from beeverforge.adapters.tracker.parse import front_matter_of
+        from beeverforge.contracts.refs import ref_label
+
+        wanted = str(proof or "")
+        if not wanted:
+            return [], False
+        try:
+            summaries = self._tracker().list_tickets(state="all", limit=0)
+        except Exception as exc:  # noqa: BLE001 — an unreadable board is an error, not an empty one
+            log.warning("the board could not be read while settling a filing key (%s)",
+                        type(exc).__name__)
+            return [], True
+        if summaries is None:
+            return [], True
+        wanted_bytes = wanted.encode("utf-8")
+        found: list[str] = []
+        for card in summaries:
+            carried = str(front_matter_of(getattr(card, "body", "") or "").get("filing_key") or "")
+            if carried and hmac.compare_digest(carried.encode("utf-8"), wanted_bytes):
+                found.append(ref_label(getattr(card, "ref", "")))
+        return found, False
+
     def file_ticket(self, *, title: str, described: str, reported_by: str, source: str = "",
                     tracker=None, board=_UNSET, seen: int | None = None,
                     card: str = "", conversation: str = "",
-                    requester: str = "") -> WriteResult:
+                    requester: str = "", filing_key: str = "") -> WriteResult:
         """Open the card a person asked for, as described — the first of the three verbs at the
         frontier (#33: create, reorder, move to `To Do`), and until now the one that did not exist:
         `file_defect` filed a broken promise and `breakdown` filed work from a matched gesture, and
@@ -5653,7 +5693,7 @@ class ProductModule:
             return held
 
         def _open() -> WriteResult:
-            existing = tracker.find_ticket(title=name)
+            existing = None if filing_key else tracker.find_ticket(title=name)
             if existing:
                 return WriteResult(ok=True, ref=str(existing), existed=True,
                                    url=self._issue_url(tracker, str(existing)),
@@ -5663,13 +5703,15 @@ class ProductModule:
                 body=ticket_body(described=described, reported_by=reported_by, source=source,
                                  docs_repo=ctx.link.docs_repo, card=card,
                                  language=recorded(self.project),
+                                 filing_key=filing_key,
                                  requester_forge=forge_identity_for(
                                      getattr(self, "project", None), reported_by, tracker)))
             return WriteResult(ok=True, ref=str(made), url=self._issue_url(tracker, made))
 
         try:
             opened = self._checked_write(
-                act="file a ticket", kind="ticket", text=name, seen=seen, against=_CARD_KINDS,
+                act="file a ticket", kind="ticket", text=name, seen=seen,
+                against=() if filing_key else _CARD_KINDS,
                 write=_open, saved=_saved_on_the_board, judge=self._same_as,
                 found=_the_card_just_asked_for)
         except Exception as exc:  # noqa: BLE001 — a chat listener must never see a traceback
@@ -5711,7 +5753,7 @@ class ProductModule:
                     severity: str = "", source: str = "", tracker=None,
                     board=_UNSET, seen: int | None = None, conversation: str = "",
                     requester: str = "", card: str = "", title: str = "",
-                    linked: str = "") -> WriteResult:
+                    linked: str = "", filing_key: str = "") -> WriteResult:
         """Register a broken promise as work — classified, citing the requirement it violates.
 
         A defect skips the requirement-drafting ceremony ON PURPOSE: the promise already exists;
@@ -5759,7 +5801,7 @@ class ProductModule:
             # prompt explicitly asks her for — crashed before the try, reached the channel's
             # catch-all as a generic "broke" message, and the consumed confirmation was gone.
             cited = ctx.corpus.by_number(violates) if violates else None
-            existing = tracker.find_ticket(title=title)
+            existing = None if filing_key else tracker.find_ticket(title=title)
             if existing:
                 return WriteResult(ok=True, ref=str(existing), existed=True,
                                    detail=said["defect_exists"])
@@ -5768,7 +5810,7 @@ class ProductModule:
                 body=defect_body(restated=restated, reported_by=reported_by,
                                  severity=severity, source=source, card=card,
                                  language=recorded(getattr(self, "project", None)),
-                                 linked=linked,
+                                 linked=linked, filing_key=filing_key,
                                  requester_forge=forge_identity_for(
                                      getattr(self, "project", None), reported_by, tracker),
                                  requirement=cited,
@@ -5782,7 +5824,8 @@ class ProductModule:
         try:
             # CHECKED AND FILED AS ONE STEP, like `file_ticket` and for its reason (ADR-0051 D7)
             filed = self._checked_write(
-                act="file a defect", kind="defect", text=title, seen=seen, against=_CARD_KINDS,
+                act="file a defect", kind="defect", text=title, seen=seen,
+                against=() if filing_key else _CARD_KINDS,
                 write=_open, saved=_saved_on_the_board, judge=self._same_as,
                 found=_the_card_just_asked_for)
         except Exception as exc:  # noqa: BLE001 — a chat listener must never see a traceback
@@ -6289,6 +6332,8 @@ class ProductModule:
             if branches is None:
                 return WriteResult(ok=False, refusal=NOT_REFUSED,
                                    detail=_w(lang, "branches_unreadable"))
+            from beeverforge.product.requirement_acceptance import product_of
+
             root = Path(ctx.docs_path)
             ident = importing.import_id(brought, _today())
             if importing.record_of(root, ident) is not None:
@@ -6298,7 +6343,8 @@ class ProductModule:
                 brought, root=root, requirements_dir=ctx.requirements_dir,
                 first=importing.first_number(root, ctx.requirements_dir, branches,
                                              self.next_requirement_number()),
-                ident=ident, origin=origin, existing_terms=ctx.domain)
+                ident=ident, origin=origin, existing_terms=ctx.domain,
+                product=product_of(ctx.link.docs_repo))
         except Exception as exc:  # noqa: BLE001 — a plan that cannot be made writes nothing
             return _could_not(import_said("failed", language=lang, origin=origin),
                               act="plan an import", cause=exc)
@@ -7740,13 +7786,13 @@ class ProductModule:
                                                    project=getattr(self.project, "name", ""),
                                                    language=lang)))
                     else:
-                        why = getattr(board, "unasked", "")
+                        pair = getattr(board, "wrong_pair", None)
                         out.append(WriteResult(
                             ok=False, refusal=NOT_REFUSED, ref=f"#{number}",
-                            detail=" ".join(filter(None, [board_move_said(
-                                "unreachable", ref=number,
-                                project=getattr(self.project, "name", ""), language=lang),
-                                why if isinstance(why, str) else ""]))))
+                            detail=board_move_said(
+                                "wrong_pair" if isinstance(pair, str) else "unreachable",
+                                ref=number, project=getattr(self.project, "name", ""),
+                                email=pair if isinstance(pair, str) else "", language=lang)))
                     continue
             try:
                 # THROUGH THE CARD'S DOOR (ADR-0055, #414): placed in the queue by the board's own
