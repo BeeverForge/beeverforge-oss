@@ -4778,8 +4778,7 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
              "live": r.is_live,
              "superseded_by": r.superseded_by,
              # what dropping it has to say something about (#1306)
-             "replaced_numbers": [o.number for o in corpus.requirements
-                                  if o.superseded_by == r.number],
+             "replaced_numbers": [o.number for o in corpus.left_behind(r.number)],
              # a stale `Dropped by:` line on a requirement that is no longer dropped says nothing
              "dropped_reason": r.dropped_reason if r.status == "dropped" else "",
              "filed": filed.get(r.number, nothing_filed)}
