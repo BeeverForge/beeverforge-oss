@@ -678,6 +678,13 @@ class Project(BaseModel):
     #: keeps exactly the admins it had.
     release_by_requester: bool = False
 
+    #: WHETHER A PRODUCT ADMIN (`product.admins`) ALSO OPERATES THIS PRODUCT'S FACTORY (#489): sees
+    #: its floor and its jobs, resumes or skips a stopped card, and corrects a card the product
+    #: role opened from the board (`policy/authz.py::operates`). Off, the product and the floor
+    #: stay two trusts. The operator's, in the registry and never the manifest, which the agent
+    #: edits. Never production, settings, credentials or another project.
+    product_admins_operate: bool = False
+
     #: THE LABELS THIS PROJECT PICKS UP FIRST, in order — empty by default, and empty is board
     #: order, exactly as before the setting existed. A card ranks by the first label of the list it
     #: carries (of several, the highest wins), a card with none of them comes after every card with

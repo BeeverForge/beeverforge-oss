@@ -1673,6 +1673,22 @@ opening the file. An entry that is broken in any other way still stops the whole
 An empty `admins` means nobody writes. Switching the module on never hands out authoring
 rights by itself.
 
+**Product admins who operate their product (`product_admins_operate`).** By default the product
+and the floor are two trusts: what stops, resumes or edits work on the floor is an operator's.
+With `product_admins_operate: true` in the project's registry entry, a person named in that
+project's `product.admins` also, on that project and no other:
+
+- reads its floor (`GET /api/floor/{project}`, parked cards included) and one job's detail with
+  the tech lead's triage (`GET /api/jobs/{project}/{issue}/detail`);
+- resumes a parked card, with one of the choices it offered (`resume`), or sets it aside
+  (`skip`);
+- corrects a card the product role opened, from the board (`card_edit`), before the factory has
+  taken it up; the new text must keep the card's source section, so its requirement still finds it.
+
+Queueing, reordering, closing, correcting and sending a stopped card back are a product admin's
+without the setting. It never gives production approval or merge, settings, credentials or another
+project. Each act is audited under the person's name. It is the operator's, never the manifest's.
+
 **Whose yes it is.** What the role stages in a conversation — a draft, a card, a fact, a decision,
 a queue — waits for the person who asked for it, in that conversation; in a room two people each
 keep their own. There a bare yes is to what was just shown: once somebody else has written, or was
