@@ -15,7 +15,9 @@ from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 from beeverforge import __version__
+from beeverforge.lifecycle.record import KIND as CARD_TRANSITION
 from beeverforge.observability.events import _never_raises
+from beeverforge.observability.forwarding import CARD_RECORD_FIELDS, JOB_FIELDS
 
 log = logging.getLogger("beeverforge.otel")
 
@@ -178,9 +180,12 @@ def _metric_attributes(rec) -> list[dict]:
         value = getattr(rec, field, "")
         if value:
             out.append({"key": f"beeverforge.{field}", "value": {"stringValue": str(value)}})
-    if rec.extra:
+    # nor a card record's `why` and facts, which live in `extra`: what leaves is what is forwarded
+    listed = {"job": JOB_FIELDS, CARD_TRANSITION: CARD_RECORD_FIELDS}.get(rec.kind)
+    extra = {k: v for k, v in (rec.extra or {}).items() if listed is None or k in listed}
+    if extra:
         out.append({"key": "beeverforge.extra",
-                    "value": {"stringValue": json.dumps(rec.extra, sort_keys=True, default=str)}})
+                    "value": {"stringValue": json.dumps(extra, sort_keys=True, default=str)}})
     return out
 
 

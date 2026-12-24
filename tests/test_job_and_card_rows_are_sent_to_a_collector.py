@@ -303,3 +303,15 @@ def test_a_command_that_exits_tries_once(collector, by_hand):
 
 def test_the_otel_sink_sends_no_title():
     assert TITLE not in json.dumps(otel.metrics_payload(_job()))
+
+
+def test_the_otel_sink_sends_a_card_records_transition_and_not_its_words():
+    row = MetricRecord(project="acme", ticket="7", ts="2026-01-02T03:04:05+00:00",
+                       kind="card_transition", extra={
+        "event": "started", "after": "running", "why": "the client's own words",
+        "facts": {"title": TITLE}, "by": "maple"})
+
+    sent = json.dumps(otel.metrics_payload(row))
+
+    assert "started" in sent and "running" in sent
+    assert "the client's own words" not in sent and TITLE not in sent and "maple" not in sent
