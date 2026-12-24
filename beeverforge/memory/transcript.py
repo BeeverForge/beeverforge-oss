@@ -76,17 +76,17 @@ def _place(name: str) -> str:
 
 
 def _sealed_extra(extra: dict, scope: str, thread: str) -> dict:
-    """`extra` as it is stored: every field of `SEALED_FIELDS` sealed, or all as they are with
-    sealing off."""
-    if not sealed.sealing_on():
-        return extra
+    """`extra` as it is stored: every field of `SEALED_FIELDS` as `sealed.seal` gives it. With
+    sealing off a field that is not a text stays as it is."""
     out = dict(extra)
     for name in SEALED_FIELDS:
-        if value := out.get(name):
-            out[name] = sealed.seal(scope, thread,
-                                    value if name == "text"
-                                    else json.dumps(value, ensure_ascii=False),
-                                    place=_place(name))
+        value = out.get(name)
+        if not value:
+            continue
+        if name != "text" and sealed.sealing_on():
+            value = json.dumps(value, ensure_ascii=False)
+        if isinstance(value, str):
+            out[name] = sealed.seal(scope, thread, value, place=_place(name))
     return out
 
 
@@ -107,7 +107,7 @@ def opened(found: list[dict], scope: str) -> list[dict]:
     gone = 0
     for row in found:
         extra = row.get("extra") or {}
-        marked = [n for n in SEALED_FIELDS if sealed.is_sealed(extra.get(n))]
+        marked = [n for n in SEALED_FIELDS if sealed.is_marked(extra.get(n))]
         if not marked:
             out.append(row)
             continue
@@ -117,7 +117,9 @@ def opened(found: list[dict], scope: str) -> list[dict]:
         try:
             for name in marked:
                 value = opener.text(extra[name], place=_place(name))
-                plain[name] = value if name == "text" else json.loads(value)
+                # a field that is not a text was made one only to be sealed
+                plain[name] = value if name == "text" or not sealed.is_sealed(extra[name]) \
+                    else json.loads(value)
         except sealed.Unopenable:
             gone += 1
             continue

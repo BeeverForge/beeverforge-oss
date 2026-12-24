@@ -229,6 +229,61 @@ def test_an_export_is_readable_and_its_import_is_sealed_again(books, tmp_path, m
     assert [f["name"] for f in attachments.listed_in(key, ANA)] == ["plan.txt"]
 
 
+# ── what was written is what is read ────────────────────────────────────────────────────────────
+
+LOOKS_SEALED = "bf1:" + "A" * 44
+
+
+@pytest.mark.parametrize("switch", ["on", "off"])
+@pytest.mark.parametrize("text", [LOOKS_SEALED, sealed.ESCAPE + "as typed",
+                                  sealed.ESCAPE + LOOKS_SEALED, "bf0: not the escape"])
+def test_a_line_that_looks_sealed_is_read_as_written(books, monkeypatch, switch, text):
+    monkeypatch.setenv("BEEVERFORGE_SEAL", switch)
+    _said(books, ANA, text)
+
+    assert _texts(books, ANA) == [text]
+    monkeypatch.setenv("BEEVERFORGE_SEAL", "on" if switch == "off" else "off")
+    assert _texts(books, ANA) == [text]
+
+
+@pytest.mark.parametrize("data", [sealed.MAGIC + b"x" * 40, sealed.ESCAPE_BYTES + b"x"])
+def test_a_file_that_looks_sealed_is_read_as_written_through_a_move(books, monkeypatch, data):
+    key = product_key(books)
+    sent = attachments.store(key, conversation=ANA, name="odd.txt", data=data)
+    monkeypatch.setenv("BEEVERFORGE_SEAL", "off")
+    # a sealed copy moved with the switch off is written again, unsealed, in the same layout
+    assert attachments.move_conversation(key, ANA, BRUNO) == 1
+
+    moved = attachments.find(key, conversation=BRUNO, ident=sent.id)
+    assert attachments.data_of(key, moved) == data
+
+
+def test_each_process_says_which_key_and_which_keys_folder_it_holds(books, monkeypatch, caplog,
+                                                                    tmp_path):
+    from beeverforge import doctor
+
+    def lines() -> tuple[str, str]:
+        caplog.clear()
+        with caplog.at_level("INFO"):
+            sealed.say_at_start(sealed.log)
+        [said] = [r.getMessage() for r in caplog.records
+                  if r.getMessage().startswith("BEEVERFORGE_SEALING")]
+        return said, doctor._sealing_probe()[1]
+
+    monkeypatch.setenv("BEEVERFORGE_SEAL_KEY", "0" * 64)
+    said, doctored = lines()
+    now = sealed.state()
+    ids = (f"[key id {now.key_id}, keys folder id {now.folder_id}: "
+           f"the worker and the panel must show the same]")
+    assert len(now.key_id) == 8 and now.folder_id and ids in said and ids in doctored
+
+    # the same named key over another folder shows it by the folder's id
+    monkeypatch.setenv("BEEVERFORGE_KEYS_DIR", str(tmp_path / "elsewhere"))
+    lines()
+    other = sealed.state()
+    assert other.key_id == now.key_id and other.folder_id != now.folder_id
+
+
 # ── the installation's key ──────────────────────────────────────────────────────────────────────
 
 def test_a_vault_that_does_not_answer_fails_by_name_and_makes_no_key(books, monkeypatch, caplog):

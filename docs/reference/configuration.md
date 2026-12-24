@@ -655,15 +655,38 @@ Each conversation has a key of its own, kept wrapped by the installation's key i
    (`https://<vault>.vault.azure.net/secrets/<name>`), read once per process with a token of the
    machine's own identity, which needs to be allowed to read that secret;
 2. else `BEEVERFORGE_SEAL_KEY`, in [the credential store](#the-credential-store) or the
-   environment: a long random value (`openssl rand -hex 32`);
+   environment;
 3. else a key the factory makes at its first start, in `installation.key` in the keys folder. It
    rests on the same disk as what it seals, and the start-up log and `beeverforge doctor` say so.
 
-A source that is configured and does not answer is never replaced by the next one: sealing and
-opening then fail, by name. A key that is not the one the conversation keys are wrapped under is
-refused the same way, so a secret cannot be rotated by changing its value. The one change that works
-is from the factory's own key to a vault or a secret: name it for **both** the worker and the panel,
-and at their next start the conversation keys are wrapped again and `installation.key` is removed.
+**The secret you name (1 or 2) must be random.** Make one with:
+
+```sh
+openssl rand -hex 32
+```
+
+Under 16 characters it is refused. Above that it is taken as it is: a short or guessable value
+protects no better than it is hard to guess.
+
+**While a configured vault or store does not answer**, nothing sealed is read and nothing is written
+readable in its place. In the panel, a person who opens a conversation sees it empty, with
+"something broke on our side — nothing was sent; try again in a moment."; a message they write then
+is acknowledged, but no answer shows on that page, even after the key is back, until they reload it.
+Lines said meanwhile are not kept in the record (the log says `could not record a turn`), and
+sending a file fails. Restore the source, or check `beeverforge doctor`, which names what failed.
+
+**The worker and the panel must mount the same keys folder at the same path.** If they do not, each
+keeps its own conversation keys and neither reads what the other wrote, which looks like
+conversations with no lines. To check, compare the `BEEVERFORGE_SEALING` line each writes at its
+start (or `beeverforge doctor` run in each): the `key id` **and** the `keys folder id` must be the
+same in both.
+
+**The installation's key cannot be changed for another once lines are sealed.** The keys folder
+remembers which key wrapped the conversation keys, and any other one is refused, so changing the
+value of the secret, or naming another vault or secret with a different value, stops sealing and
+reading until the old value is back. The one change that moves by itself is from the factory's own
+file to a vault or a secret you name: name it for **both** the worker and the panel, and at their
+next start the conversation keys are wrapped again and `installation.key` is removed.
 
 **What is not protected:**
 

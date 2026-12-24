@@ -58,6 +58,11 @@ PREFIX = "bf1:"
 MAGIC = b"bf1:\x00"
 _SEALED = re.compile(r"bf1:[A-Za-z0-9+/]{38,}={0,2}")
 
+#: With sealing off, what would be read as sealed (or as this) is written behind it, so that what
+#: was written is what is read. The control character keeps it apart from anything a person types.
+ESCAPE = "bf0:\x1f"
+ESCAPE_BYTES = b"bf0:\x00"
+
 #: A secret shorter than this is a placeholder somebody forgot, not a key.
 MIN_SECRET = 16
 
@@ -96,6 +101,9 @@ class State:
     problem: str = ""
     #: False only for the factory's own key before the first start made it
     made: bool = True
+    #: which installation key, and which keys folder: what two processes are compared by
+    key_id: str = ""
+    folder_id: str = ""
 
 
 def sealing_on() -> bool:
@@ -119,11 +127,19 @@ def is_sealed(value) -> bool:
     return isinstance(value, bytes) and value.startswith(MAGIC)
 
 
+def is_marked(value) -> bool:
+    """Whether what is stored is not what was written: sealed, or behind the escape."""
+    escape = ESCAPE if isinstance(value, str) else ESCAPE_BYTES
+    return is_sealed(value) or (isinstance(value, (str, bytes)) and value.startswith(escape))
+
+
 def seal(project, conversation: str, text: str, *, place: str) -> str:
-    """`text` sealed for this conversation and this place; unchanged when sealing is off or there
-    is nothing to seal."""
-    if not text or not sealing_on():
+    """`text` sealed for this conversation and this place. With sealing off, or nothing to seal,
+    it is stored as it is, behind the escape when it would not be read back as written."""
+    if not text:
         return text
+    if not sealing_on():
+        return ESCAPE + text if is_marked(text) else text
     sealed = _encrypt(project, conversation, text.encode("utf-8", "surrogatepass"), place)
     return PREFIX + base64.b64encode(sealed).decode("ascii")
 
@@ -136,7 +152,7 @@ def unseal(project, conversation: str, value, *, place: str):
 
 def seal_bytes(project, conversation: str, data: bytes, *, place: str) -> bytes:
     if not sealing_on():
-        return data
+        return ESCAPE_BYTES + data if is_marked(data) else data
     return MAGIC + _encrypt(project, conversation, data, place)
 
 
@@ -152,7 +168,11 @@ class Opener:
         self._key: bytes | None = None
 
     def text(self, value, *, place: str):
-        if not isinstance(value, str) or not is_sealed(value):
+        if not isinstance(value, str):
+            return value
+        if value.startswith(ESCAPE):
+            return value[len(ESCAPE):]
+        if not is_sealed(value):
             return value
         try:
             raw = base64.b64decode(value[len(PREFIX):], validate=True)
@@ -161,6 +181,8 @@ class Opener:
         return self._open(raw, place).decode("utf-8", "surrogatepass")
 
     def bytes(self, data: bytes, *, place: str) -> bytes:
+        if data.startswith(ESCAPE_BYTES):
+            return data[len(ESCAPE_BYTES):]
         if not is_sealed(data):
             return data
         return self._open(data[len(MAGIC):], place)
@@ -318,6 +340,20 @@ def _mark() -> str:
     """The key the conversation keys here are wrapped under, "" before there is one."""
     try:
         return (keys_dir() / "installation.id").read_text(encoding="ascii").strip()
+    except FileNotFoundError:
+        return ""
+
+
+def _folder_id(*, make: bool = False) -> str:
+    """Which keys folder this is. Two processes can hold one named key and still not share the
+    folder where the conversations' keys are."""
+    path = keys_dir() / "folder.id"
+    if make and not path.exists():
+        with _locked():
+            if not path.exists():
+                _write(path, secrets.token_hex(4).encode("ascii"))
+    try:
+        return path.read_text(encoding="ascii").strip()
     except FileNotFoundError:
         return ""
 
@@ -496,9 +532,10 @@ def state() -> State:
             own = None if source == FACTORY else _own_key()
             if own is None or _print(own) != mark:
                 raise _lost()
+        return State(on=on, source=source, where=where, key_id=_print(key)[:8],
+                     folder_id=_folder_id())
     except (SealError, OSError) as exc:
         return State(on=on, problem=str(exc))
-    return State(on=on, source=source, where=where)
 
 
 def said() -> tuple[int, str]:
@@ -508,18 +545,22 @@ def said() -> tuple[int, str]:
     if now.problem:
         return logging.ERROR, (f"sealing is {switch}; the installation's key cannot be had and "
                                f"no other is used in its place: {now.problem}")
+    ids = ""
+    if now.key_id:
+        folder = f", keys folder id {now.folder_id}" if now.folder_id else ""
+        ids = f" [key id {now.key_id}{folder}: the worker and the panel must show the same]"
     if now.source == VAULT:
-        return logging.INFO, f"sealing is {switch}; the installation's key is a vault secret"
+        return logging.INFO, f"sealing is {switch}; the installation's key is a vault secret{ids}"
     if now.source == STORE:
         return logging.INFO, (f"sealing is {switch}; the installation's key comes from the "
-                              f"credential store ({now.where})")
+                              f"credential store ({now.where}){ids}")
     if not now.on:
-        return logging.INFO, f"sealing is {switch}"
+        return logging.INFO, f"sealing is {switch}{ids}"
     made = "the factory made the installation's key itself" if now.made else \
         "no key is configured, and the factory makes one at its first start"
     return logging.WARNING, (f"sealing is {switch}; {made} ({now.where}): it rests on the same "
                              f"disk as what it seals: name a vault ({VAULT_ENV}) or a secret "
-                             f"({SECRET_NAME})")
+                             f"({SECRET_NAME}){ids}")
 
 
 def say_at_start(logger: logging.Logger) -> None:
@@ -528,7 +569,8 @@ def say_at_start(logger: logging.Logger) -> None:
         if sealing_on():
             try:
                 _installation(make=True)
-            except SealError:
+                _folder_id(make=True)
+            except (SealError, OSError):
                 pass  # said below, by name
         level, sentence = said()
         logger.log(level, "BEEVERFORGE_SEALING %s", sentence)
