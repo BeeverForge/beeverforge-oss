@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from beeverforge.product import events
-from beeverforge.roles import news, pickup_held
+from beeverforge.roles import news, pickup_held, places
 from beeverforge.roles.pickup_held import Held
 from tests.a_product_session import ADMIN, git_bed, session  # noqa: F401
 from tests.test_the_tech_lead_writes_the_cards_of_a_session_project import (  # noqa: F401
@@ -160,3 +160,57 @@ def test_the_queue_is_read_with_what_each_card_is_now(world):
     assert f"#{left}:" not in read, "a card that is not in the queue was named in it"
     whole, _ = session.call(session.desk(turn="o"), "overview")
     assert whole.count("The last 8 titles") == 1, "the overview names it twice"
+
+
+ASKED = "person:ana"
+
+
+def _tries(project):
+    """What puts a card's change in front of whoever asked, or the room, and where each says it."""
+    url = "https://preview.example/117"
+    return (
+        (ASKED, url, lambda: events.ready_to_try(project, card="117", pr_url="p1",
+                                                 preview_url=url)),
+        (ASKED, "117", lambda: events.went_in(project, card="117", pr_url="p1")),
+        (ASKED, url, lambda: events.to_try_at_the_stage(project, card="117", where=url, run="r")),
+        (ASKED, url, lambda: events.preview_up(project, card="117", url=url)),
+        (events.room_of(project), url, lambda: events.tried_it_right(project, card="117", run="r",
+                                                                     where=url)),
+    )
+
+
+@pytest.fixture()
+def asked_by_ana(monkeypatch):
+    monkeypatch.setattr(events, "requester_conversation", lambda project, card, rows=None: ASKED)
+    monkeypatch.setattr(events, "requester_of", lambda project, card, rows=None: (ASKED, "x"))
+    monkeypatch.setattr(events, "_card_url", lambda project, card: "https://cards.example/117")
+
+
+@pytest.mark.parametrize("which", range(5), ids=["ready", "merged", "staged", "preview", "tried"])
+def test_a_change_to_try_is_a_fact_the_role_tells_once(world, told, asked_by_ana, monkeypatch,
+                                                       which):
+    handed = _the_role_says(monkeypatch, "Já podes ver.")
+    where, address, happens = _tries(world.project)[which]
+    happens()
+    happens()
+    assert told == ["Já podes ver."] and len(handed) == 1
+    assert handed[0].kind == "event" and address in handed[0].asked
+
+
+@pytest.mark.parametrize("which", range(5), ids=["ready", "merged", "staged", "preview", "tried"])
+def test_a_change_to_try_is_kept_when_the_role_could_not_be_asked(world, told, asked_by_ana,
+                                                                   monkeypatch, which):
+    monkeypatch.setattr(news, "_written", lambda *a, **k: None)
+    where, address, happens = _tries(world.project)[which]
+    happens()
+    assert told == []
+    assert address in news.untold(places.home(world.project, where))
+
+
+def test_the_room_is_not_said_to_know_what_the_role_did_not_tell_it(world, told, asked_by_ana,
+                                                                    monkeypatch):
+    """Their "it worked" is answered "I have told the room" only when the room was told."""
+    _the_role_says(monkeypatch, "")
+    for _ in range(2):
+        assert events.tried_it_right(world.project, card="117", run="r").startswith("not said")
+    assert told == []

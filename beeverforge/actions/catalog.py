@@ -6786,12 +6786,68 @@ async def _product_agenda(*, project: str, by: Actor) -> Outcome:
     # — a product admin's alone; `None` when it could not be read, which is said (ADR-0041)
     stopped = await asyncio.to_thread(_parked_for, proj, by)
     found += agenda.from_the_parked(stopped, viewer, language=language)
-    unread = _parked_unread(stopped, language=language)
+    # THE PERSON'S OWN PROPOSALS, AND THE REQUIREMENTS THEIR YES SETTLES (#1479)
+    from beeverforge.product.voice import agenda_unread
+
+    proposals = await asyncio.to_thread(_proposals_of, proj, by)
+    unsettled = await asyncio.to_thread(module.unsettled_for, by.id)
+    found += agenda.from_the_proposals(proposals or [], language=language)
+    found += agenda.from_the_requirements(unsettled or [], language=language)
+    unread = "\n".join(filter(None, (
+        _parked_unread(stopped, language=language),
+        agenda_unread("proposal", language) if proposals is None else "",
+        agenda_unread("requirement", language) if unsettled is None else "")))
     agent = getattr(getattr(proj, "product", None), "agent_name", "") or ""
     return done(_agenda_said(found, unread, language=language), project=proj.name,
                 measured_on=_measured_on(by), items=[item.as_dict() for item in found],
                 about=agenda_about(agent_name=agent, language=language),
                 empty=agenda_empty(language), unread=unread)
+
+
+def _proposals_of(proj, by: Actor) -> list[dict] | None:
+    """The proposals that wait for `by`'s own yes, from the two places `product_pending` reads:
+    what is staged (`waiting.in_conversation`'s rule: not answered, expired or replaced) and what a
+    session kept (`roles/waiting.py`). A private conversation's only to its owner, whoever asks.
+    None when they could not be read."""
+    from datetime import UTC, datetime
+
+    from beeverforge.api.product_chat import staged_for
+    from beeverforge.memory import messages
+    from beeverforge.product.conversation import is_private, owner_of
+    from beeverforge.product.staging import _thaw, conversation_of, requester_of
+    from beeverforge.product.waiting import PROPOSAL, in_conversation
+    from beeverforge.roles import waiting as kept
+
+    def may_see(where: str) -> bool:
+        if not is_private(where):
+            return by.may_enter(PRODUCT)
+        own = getattr(by, "conversation", "") or ""
+        return bool(own) and owner_of(where) == owner_of(own)
+
+    try:
+        found: dict[str, dict] = {}
+        rooms = {conversation_of(q.token.partition("|")[0], _thaw(q.payload), person=by.id)
+                 for q in messages.pending(proj.name) if q.payload}
+        for where in filter(may_see, rooms):
+            drawn = staged_for(proj, where, by.id) or {}      # what a page there draws it from
+            for one in in_conversation(proj, where, by.id):
+                entry = _thaw(one.payload) if one.kind == PROPOSAL else None
+                if entry is not None and requester_of(entry) in ("", by.id):
+                    found[one.token] = {
+                        "id": one.token, "token": one.token, "text": one.text,
+                        "conversation": where, "since": one.ts,
+                        "staged": drawn if drawn.get("token") == one.token else {}}
+        for row in kept.of_person(proj, by.id):
+            if may_see(row["conversation"]):
+                found[row["id"]] = {
+                    "id": row["id"], "token": "", "text": str(row["draft"].get("title") or ""),
+                    "conversation": row["conversation"],
+                    "since": datetime.fromtimestamp(row.get("shown_at") or row["at"],
+                                                    UTC).isoformat()}
+    except Exception:  # noqa: BLE001 — unread is said, never an empty list
+        log.warning("could not read what waits for a person in %s", proj.name, exc_info=True)
+        return None
+    return list(found.values())
 
 
 def _parked_for(proj, by: Actor):

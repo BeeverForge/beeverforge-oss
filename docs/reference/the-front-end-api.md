@@ -159,7 +159,19 @@ that the breakdown did not begin — and a `data.reference`. An approval answers
 waited for the product's other writes and did not get its turn (#269) is staged again as it was,
 and the answer is `ok: true`, `data.outcome: "done"`, with the role's sentence telling the person
 nothing was recorded and to ask again — their next yes finds the proposal and writes it. A
-rejection answers `ok: true` with `data.outcome: "rejected"`.
+rejection answers `ok: true` with `data.outcome: "rejected"`. A page with that conversation open
+is then sent a `staged` frame saying what still waits there, whichever client answered.
+
+**`product_agenda` lists what waits for the person asking**, in `data.items`; `kind` says what each
+is. A `proposal` is one of their own waiting for their yes, in the room or in a conversation of
+theirs: `text`, `since` (when it was put to them), `thread` with `at` and `session` (which
+conversation it opens) and `subject`, its id. One with a `token` is answered with `product_answer`
+and carries what the `staged` frame of its conversation carries;
+one without has no button and no act, and is agreed by saying so in its conversation, which its
+`said` line says. A private conversation's proposal is listed to its owner alone, an admin
+included. A `requirement` is one written and not yet accepted or dropped, listed to whoever's yes
+settles it, with `number`, `title`, `status` and `came_from_the_code`. A list that could not be
+read is said in `data.unread`, and is never an empty one.
 
 A socket is refused before it is accepted: the upgrade is answered with a 403 and closed with code
 **1008** for a refusal, **1011** when nobody could be judged.
@@ -248,7 +260,7 @@ means any credential the deployment issued.
 | GET | `/api/v1/loops/{project}` | floor | everything the agents are still waiting on |
 | GET | `/api/v1/messages/{project}` | floor | what the factory has said to a project, and what it waits to hear |
 | GET | `/api/v1/may` | every credential | what this caller may do on a project, or on one card of it, from the one admission function `perform` asks |
-| GET | `/api/v1/metrics` | floor | spend by period, model, harness and role |
+| GET | `/api/v1/metrics` | floor | spend by period, model, harness and role; each entry of `runs` says in `cost_reported` whether its cost was reported |
 | GET | `/api/v1/product/projects` | product | the projects that have a product role |
 | GET | `/api/v1/product/{project}/attachments` | product | what a message may carry, before a file is sent; for a conversation the query names (`room`, `session`), also the `files` sent in it, each `{id, name, type, size, filed}`, where `filed` is the path a person filed it to in the context repository and `""` when nobody did |
 | GET | `/api/v1/product/{project}/documents` | product | the product's documents as their ingestion found them |

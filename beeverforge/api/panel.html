@@ -4912,6 +4912,7 @@ function _renderDashShell(d){
   </div>
   <div class="auto" id="dAuto"></div>
   <div class="chartbox" id="dProduct" style="overflow:auto;display:none"></div>
+  <div class="chartbox" id="dPerMessage" style="overflow:auto;display:none"></div>
   <div id="chartStatus" class="sub" role="status">${window.Chart?"":"Loading charts — totals and task details are available below."}</div>
   <div class="charts">
     <div class="chartbox"><div class="k">cost per day</div><div style="position:relative;height:200px"><canvas id="cDay"></canvas></div></div>
@@ -5076,6 +5077,29 @@ function _renderProduct(product,said){
       <tbody>${Object.keys(byKind).sort().map(k=>`<tr><td>${esc(k)}</td><td class="num">${byKind[k].n}</td>
         <td class="num">$${byKind[k].cost.toFixed(2)}</td><td class="num">${esc(_fmtTok(byKind[k].tok))}</td></tr>`).join("")}</tbody></table>`;
 }
+// What a message cost in each role's conversations (#1293): one run is one message. A cost
+// nobody reported is counted apart, never as zero.
+function _perMessage(runs){
+  return [["per_product","product_answer"],["per_techlead","techlead_session"]].map(([who,role])=>{
+    const mine=runs.filter(r=>r.role===role);
+    const cost=mine.filter(r=>r.cost_reported).map(r=>r.cost_usd).sort((a,b)=>a-b);
+    const n=cost.length, mid=n>>1;
+    return {who, messages:mine.length, unreported:mine.length-n,
+            median:n?(n%2?cost[mid]:(cost[mid-1]+cost[mid])/2):null, max:n?cost[n-1]:null};
+  }).filter(x=>x.messages);
+}
+function _renderPerMessage(rows,L){
+  const box=$("#dPerMessage"); if(!box)return;
+  box.style.display=rows.length?"block":"none";
+  const usd=x=>x==null?"—":"$"+x.toFixed(2);
+  box.innerHTML=rows.length?`<div class="k">${esc(L.per_message||"")}</div>
+    <table><thead><tr><th>${esc(L.per_role||"")}</th><th class="num">${esc(L.per_messages||"")}</th>
+      <th class="num">${esc(L.per_median||"")}</th><th class="num">${esc(L.per_max||"")}</th>
+      <th class="num">${esc(L.per_unreported||"")}</th></tr></thead>
+      <tbody>${rows.map(x=>`<tr><td>${esc(L[x.who]||"")}</td><td class="num">${x.messages}</td>
+        <td class="num">${usd(x.median)}</td><td class="num">${usd(x.max)}</td>
+        <td class="num">${x.unreported}</td></tr>`).join("")}</tbody></table>`:"";
+}
 function _dashApply(){
   if(!_DASH)return;
   const g=id=>($("#"+id)?$("#"+id).value:"");
@@ -5091,6 +5115,7 @@ function _dashApply(){
   $("#dAvg").textContent="$"+(tickets.length?boardCost/tickets.length:0).toFixed(2);
   $("#dTime").textContent=_fmtDur(walls.length?walls.reduce((a,b)=>a+b,0)/walls.length:null);
   _renderProduct(product,(_DASH.data.product||{}).said);
+  _renderPerMessage(_perMessage(runs),L);
   const byDay={}; runs.forEach(r=>{byDay[r.date]=(byDay[r.date]||0)+(r.cost_usd||0)});
   const days=Object.keys(byDay).sort();
   _mkChart("cDay","line",days,days.map(x=>+byDay[x].toFixed(2)),"#f0a54a");

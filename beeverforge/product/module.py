@@ -9013,6 +9013,20 @@ class ProductModule:
 
     # ---- a card whose work stopped and waits on a person (#482) --------------------------------
 
+    def unsettled_for(self, actor: str) -> list | None:
+        """The requirements written and not settled, for somebody whose yes settles them (#1479):
+        [] for anybody else, None when they could not be read."""
+        if not may_act(self.project, actor, via=self._via):
+            return []
+        try:
+            ctx = self.context()
+            if not ctx.available:
+                return None
+            return [r for r in ctx.corpus.requirements if r.is_live and not r.is_promise]
+        except Exception:  # noqa: BLE001 — unread is said, never an empty list
+            log.warning("could not read the requirements of %s", self.project.name, exc_info=True)
+            return None
+
     def may_resume_parked(self, actor: str, *, vouched: bool = False) -> bool:
         """WHO MAY answer a parked card from the product page: a product admin (`may_act`) or an
         operator a row vouches for. The requester alone does not count (`may_send_back` would):

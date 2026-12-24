@@ -64,6 +64,9 @@ log = logging.getLogger("beeverforge.api.product_chat")
 BUSY_TICK = 0.4
 IDLE_TICK = 1.5
 AWAY_TICK = 5.0
+#: How often what waits is read again while a page shows buttons for it: an answer given through
+#: `product_answer` adds nothing to the conversation this reads.
+STAGED_TICK = AWAY_TICK
 #: …and while a turn is writing its answer: about every 150 ms, which is how often the page asked
 #: to be told the text so far (#1030).
 STREAM_TICK = 0.15
@@ -326,6 +329,7 @@ class _Watch:
         #: the status is cleared or the text is gone (the turn ended)
         self.last_status: dict | None = None
         self.last_partial: dict | None = None
+        self._staged_at = 0.0
 
     async def run(self) -> None:
         while True:
@@ -360,12 +364,16 @@ class _Watch:
         # THE FIRST READ ONLY SETS THE CURSOR: what came before it is history, and a subscriber is
         # handed history from the transcript. A conversation started again from nothing (its
         # count below the cursor) is read from its beginning.
+        said = []
         if self.primed.is_set() or self.since is not None or seq < self.cursor:
             self._deliver(entries)
-            if entries:
-                # SOMETHING WAS SAID OR ANSWERED: what waits may have changed — a proposal staged,
-                # or one answered by a typed yes the reply after it only thanks for (#443)
-                await self.hub.restage(self.product, self.conversation)
+            said = entries
+        # SOMETHING WAS SAID OR ANSWERED: what waits may have changed — a proposal staged, or one
+        # answered by a typed yes the reply after it only thanks for (#443)
+        if said or (time.monotonic() >= self._staged_at
+                    and self.hub.shows_buttons(self.product, self.conversation)):
+            self._staged_at = time.monotonic() + STAGED_TICK
+            await self.hub.restage(self.product, self.conversation)
         self.cursor = seq
         self._present(got.get("presence") or {})
         raw = self.raw or {}
@@ -475,6 +483,11 @@ class ProductChat:
         watch = self._watches.pop(key, None)
         if watch is not None and watch.task is not None:
             watch.task.cancel()
+
+    def shows_buttons(self, product: str, conversation: str) -> bool:
+        """Whether a page of this conversation was told that something waits for its answer."""
+        return any(isinstance(s.staged, dict) for s in self._subs
+                   if (s.product, s.conversation) == (product, conversation))
 
     async def restage(self, product: str, conversation: str) -> None:
         """Tell every subscriber of this conversation what waits for its answer now, when that is

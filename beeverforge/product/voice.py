@@ -7721,6 +7721,13 @@ _AGENDA_SAID = {
     "question": {"pt-BR": "uma resposta sobre o {card}", "en": "an answer about {card}"},
     "context": {"pt-BR": "uma resposta sobre como o produto funciona",
                 "en": "an answer about how the product works"},
+    "proposal_said": {
+        "pt-BR": "o seu sim ao que lhe foi proposto: diga-o na conversa em que foi proposto",
+        "en": "your yes to what was proposed to you: say so in its conversation"},
+    "proposal_answer": {"pt-BR": "a sua resposta a uma proposta",
+                        "en": "your answer to a proposal"},
+    "requirement_unsettled": {"pt-BR": "o seu sim ou não ao requisito {subject}",
+                              "en": "your yes or no on requirement {subject}"},
     # WHAT AN IMPORT LEFT OPEN (#994): read from its record and the corpus as it is now — the
     # question itself, the decision and the text kept beside are the item's `what`
     "import_question": {"pt-BR": "uma resposta {from_who} sobre o que chegou de {origin}",
@@ -7775,6 +7782,19 @@ def agenda_when(since: str, chased: str = "", *, language: str | None = None) ->
     if chased:
         out += _pick(_AGENDA_REMINDED, language).format(chased=chased[:10])
     return out
+
+
+_AGENDA_UNREAD = {
+    "proposal": {"pt-BR": "Não consegui ler agora as propostas que esperam por si.",
+                 "en": "I could not read the proposals waiting for you just now."},
+    "requirement": {"pt-BR": "Não consegui ler agora os requisitos por decidir.",
+                    "en": "I could not read the requirements still to settle just now."},
+}
+
+
+def agenda_unread(key: str, language: str | None = None) -> str:
+    """A list of the agenda that could not be read — said, never shown as empty."""
+    return _pick(_AGENDA_UNREAD[key], language)
 
 
 def agenda_empty(language: str | None = None) -> str:
