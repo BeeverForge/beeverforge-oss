@@ -264,6 +264,33 @@ def test_the_product_socket_refuses_outside_exactly_as_an_unknown_project(deploy
         assert any(f["kind"] == "subscribed" and f["project"] == OTHER_PRODUCT for f in frames)
 
 
+def test_a_catch_up_that_cannot_be_read_leaves_no_subscription_holding_frames(
+        deployment, monkeypatch):
+    from beeverforge.api import product_chat
+
+    read = product_chat._history
+    failing = {"left": 1}
+
+    def history(*args, **kwargs):
+        if failing["left"]:
+            failing["left"] -= 1
+            raise RuntimeError("the store could not be read")
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(product_chat, "_history", history)
+    client = deployment.client
+    with client.websocket_connect("/api/product/stream", headers=deployment.unconfined) as ws:
+        refused = _subscribe_product(ws, CONFINED_PROJECT)[-1]
+        assert refused["kind"] == "refused" and "try again" in refused["why"]
+        assert not any(h._subs for h in product_chat._hubs.values()), \
+            "nothing is left subscribed, holding what comes"
+        ws.send_json({"kind": "say", "id": "m1", "text": "hello"})
+        ack = _until(ws, lambda f: f["kind"] == "ack")[-1]
+        assert ack["ok"] is False, "a page that is not subscribed is told so, not acknowledged"
+        ws.send_json({"kind": "subscribe", "project": CONFINED_PROJECT})
+        assert _until(ws, lambda f: f["kind"] in ("history", "refused"))[-1]["kind"] == "history"
+
+
 def test_a_later_product_subscription_outside_is_refused_and_the_socket_stays_put(deployment):
     client = deployment.client
     with client.websocket_connect("/api/product/stream", headers=deployment.confined) as ws:

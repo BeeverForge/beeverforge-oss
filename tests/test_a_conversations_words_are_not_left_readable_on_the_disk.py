@@ -32,8 +32,8 @@ def test_the_record_of_searches_and_a_file_somebody_sent_are_this_users_alone(tm
 
     sent = attachments.store("acme", conversation="person:ana", name="note.txt",
                              data=WORDS.encode())
-    blob = next(tmp_path.rglob(f"blobs/{sent.id}"))
-    assert blob.read_bytes() == WORDS.encode() and _mode(blob) == 0o600
+    [blob] = tmp_path.rglob(sent.id)
+    assert WORDS.encode() not in blob.read_bytes() and _mode(blob) == 0o600
 
 
 def test_the_proposals_of_a_product_are_in_a_folder_closed_to_others(tmp_path):

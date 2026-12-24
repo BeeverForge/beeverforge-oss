@@ -42,7 +42,7 @@ import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from beeverforge.memory import transcript
+from beeverforge.memory import sealed, transcript
 from beeverforge.memory.transcript import Turn
 
 log = logging.getLogger("beeverforge.memory")
@@ -303,11 +303,23 @@ def _withdrawn(project, thread: str) -> None:
 
 # ── the store ───────────────────────────────────────────────────────────────────────────────────
 
-def _cut_of(row: dict) -> Cut | None:
+def _kept(row: dict) -> bool:
     extra = row.get("extra") or {}
-    if extra.get("erased") or not str(extra.get("summary", "")).strip():
+    return not extra.get("erased") and bool(str(extra.get("summary", "")).strip())
+
+
+def _cut_of(row: dict, scope: str) -> Cut | None:
+    extra = row.get("extra") or {}
+    if not _kept(row):
         return None
-    return Cut(summary=str(extra["summary"]), notes=str(extra.get("notes", "")),
+    opener = sealed.Opener(str(extra.get(transcript.PRODUCT_MARK) or scope),
+                           str(row.get("ticket", "")))
+    try:
+        summary = opener.text(str(extra["summary"]), place="summary")
+        notes = opener.text(str(extra.get("notes", "")), place="summary.notes")
+    except sealed.Unopenable:
+        return None
+    return Cut(summary=summary, notes=notes,
                through=str(extra.get("through", "")), turns=int(extra.get("turns") or 0),
                at=str(extra.get("at", "")))
 
@@ -319,11 +331,12 @@ def read(project, thread: str) -> Cut | None:
         return None
     try:
         found = transcript._rows_of_conversation(project, thread, kind=KIND, ceiling=20)
+        scope = transcript._where(project, members=False).key
+        cuts = [c for c in (_cut_of(row, scope) for row in found) if c is not None]
     except Exception as exc:  # noqa: BLE001
         log.warning("BEEVERFORGE_THREAD_SUMMARY_UNREADABLE project=%s — %s",
                     getattr(project, "name", project), exc)
         return None
-    cuts = [c for c in map(_cut_of, found) if c is not None]
     return max(cuts, key=lambda c: when(c.through), default=None)
 
 
@@ -351,6 +364,8 @@ def _put(project, thread: str, extra: dict) -> bool:
 
     where = transcript._where(project, members=False)
     marked = {**extra, **({transcript.PRODUCT_MARK: where.key} if where.marked else {})}
+    for name, place in (("summary", "summary"), ("notes", "summary.notes")):
+        marked[name] = sealed.seal(where.key, thread, marked.get(name, ""), place=place)
     # A summary is model output - non-derived memory, kept with no expiry - unless the operator
     # bounded the conversations it summarises, and then it follows the same bound.
     expires = transcript._expiry(datetime.now(UTC))
@@ -382,8 +397,8 @@ def forget(project, thread: str) -> int:
         else:
             taken = sink.delete_ticket(where.key, KIND, thread)
         return int(taken or 0)
-    if not any(_cut_of(r) for r in transcript._rows_of_conversation(project, thread, kind=KIND,
-                                                                    ceiling=20)):
+    if not any(_kept(r) for r in transcript._rows_of_conversation(project, thread, kind=KIND,
+                                                                  ceiling=20)):
         return 0
     _put(project, thread, {"summary": "", "notes": "", "erased": True})
     return 1

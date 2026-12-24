@@ -4903,6 +4903,12 @@ def run(
     if why := start_scope_refusal(project, issue):
         typer.echo(why)
         raise typer.Exit(1)
+    from beeverforge.runtime import authorised
+
+    # STILL OPEN, asked after the check, which takes its time
+    if why := authorised.not_open(project, issue):
+        typer.echo(why)
+        raise typer.Exit(1)
     view, key = _runner_view(project, issue)
     box = _box_kind(sandbox)
     resolved = resolve_box_image(view, explicit=image, sandbox=box)
@@ -4987,6 +4993,7 @@ def poll(
     pauses or goes on hold (no parallelism). Run this on a cron/loop as the scheduler."""
 
     from beeverforge.credentials import deployment_tracker_token, tracker_token_for
+    from beeverforge.runtime import authorised
     from beeverforge.scheduler import ready_to_resume
 
     project = _with_its_code(_get_project(name), "picking up its cards")
@@ -5061,6 +5068,10 @@ def poll(
             held = held_by_repo[card_repo]
         if held:
             typer.echo(f"  #{num} held — {held}")
+            continue
+        # STILL OPEN, asked as its turn comes: the cards before it took their time
+        if why := authorised.not_open(project, str(num)):
+            typer.echo(f"  #{num} held — {why}")
             continue
         started += 1
         typer.echo(f"→ #{num}")

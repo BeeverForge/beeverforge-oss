@@ -210,12 +210,22 @@ def _transcript_kinds() -> set[str]:
 _STATE_PARTS = ("attachments", "sessions")
 
 
-def _state_files(t: forget.Target) -> dict[str, Path]:
+class _Opened(bytes):
+    """A file held readable in memory, read as a path is."""
+
+    def read_bytes(self) -> bytes:
+        return bytes(self)
+
+
+def _state_files(t: forget.Target) -> dict[str, Any]:
     from beeverforge.paths import product_state_dir
+    from beeverforge.product import attachments
 
     root = product_state_dir(_where(t).key)
-    found: dict[str, Path] = {}
-    for part in _STATE_PARTS:
+    # what was sent leaves readable and in the shared layout, sealed or not where it rests
+    found: dict[str, Any] = {rel: _Opened(data) for rel, data
+                             in attachments.as_kept_before(_where(t).key).items()}
+    for part in _STATE_PARTS[1:]:
         folder = root / part
         if not folder.is_dir():
             continue
@@ -250,7 +260,7 @@ def _as_text(data: bytes) -> tuple[str, str] | None:
         return None
 
 
-def _sent_files(t: forget.Target, found: dict[str, Path]) -> tuple[dict[str, bytes],
+def _sent_files(t: forget.Target, found: dict[str, Any]) -> tuple[dict[str, bytes],
                                                                    dict[str, tuple[str, int]]]:
     """The bytes of every file sent in the product's conversations, as they may leave — and the
     files whose bytes changed on the way, `old id → (new id, new size)`.
@@ -293,7 +303,7 @@ def _sent_files(t: forget.Target, found: dict[str, Path]) -> tuple[dict[str, byt
     return out, renamed
 
 
-def _meta_of(found: dict[str, Path], ident: str) -> dict:
+def _meta_of(found: dict[str, Any], ident: str) -> dict:
     meta = found.get(f"attachments/{ident}.json")
     try:
         held = json.loads(meta.read_bytes()) if meta else {}
@@ -302,11 +312,11 @@ def _meta_of(found: dict[str, Path], ident: str) -> dict:
     return held if isinstance(held, dict) else {}
 
 
-def _type_of(found: dict[str, Path], ident: str) -> str:
+def _type_of(found: dict[str, Any], ident: str) -> str:
     return str(_meta_of(found, ident).get("type") or "")
 
 
-def _called(found: dict[str, Path], ident: str) -> str:
+def _called(found: dict[str, Any], ident: str) -> str:
     names = sorted(set((_meta_of(found, ident).get("names") or {}).values()))
     return ", ".join(repr(n) for n in names) or "a file"
 
@@ -316,20 +326,24 @@ def _discard(ident: str) -> str:
             f"{ident}), then export again")
 
 
-def _unredactable(t: forget.Target, found: dict[str, Path], ident: str) -> str:
+def _unredactable(t: forget.Target, found: dict[str, Any], ident: str) -> str:
     return (f"{_called(found, ident)} (attachment {ident}), sent in a conversation of {t.name}, "
             f"holds what looks like a credential where it cannot be redacted without breaking "
             f"the file, so it may not leave in an archive — {_discard(ident)}")
 
 
-def _unread(t: forget.Target, found: dict[str, Path], ident: str, why: str) -> str:
+def _unread(t: forget.Target, found: dict[str, Any], ident: str, why: str) -> str:
     return (f"{_called(found, ident)} (attachment {ident}), sent in a conversation of {t.name}, "
             f"cannot be read whole to check it for a credential ({why}), so it may not leave in "
             f"an archive — {_discard(ident)}")
 
 
 def _read_conversations(t: forget.Target):
-    rows = _scrubbed(_rows(_partitions(t), _transcript_kinds()))
+    from beeverforge.memory import transcript
+
+    # readable in the archive: the deployment it goes to seals it under keys of its own
+    rows = _scrubbed(transcript.opened(_rows(_partitions(t), _transcript_kinds()),
+                                       _where(t).key))
     found = _state_files(t)
     files, renamed = _sent_files(t, found)
     for rel, path in found.items():
@@ -350,7 +364,8 @@ def _read_conversations(t: forget.Target):
         if rel in files and rel.startswith("attachments/") and isinstance(meta, dict):
             held = json.loads(files[rel])
             meta = {**held, **meta,
-                    "names": {**(held.get("names") or {}), **(meta.get("names") or {})}}
+                    **{k: {**(held.get(k) or {}), **(meta.get(k) or {})}
+                       for k in ("names", "of") if held.get(k) or meta.get(k)}}
         files[rel] = _json(meta)
     for row in rows:
         for sent in (row.get("extra") or {}).get("attachments") or []:
@@ -382,7 +397,12 @@ def _write_conversations(t: forget.Target, doc: dict, files: dict[str, bytes]) -
             continue
         with lock_beside(target).held(timeout=10.0):   # its names and titles: their store's lock
             _write_private(target, data)
-    return {"conversation rows": _write_rows(doc.get("rows") or []),
+    from beeverforge.memory import transcript
+    from beeverforge.product import attachments
+
+    attachments.seal_kept(_where(t).key)
+    rows = [transcript.sealed_row(row, _where(t).key) for row in doc.get("rows") or []]
+    return {"conversation rows": _write_rows(rows),
             "files": len(files)}
 
 

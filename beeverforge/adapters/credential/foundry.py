@@ -91,7 +91,12 @@ def _identity_mint(client_id: str = "") -> tuple[str, float] | None:
     would wait out a timeout on an endpoint that is not there. NEVER THROUGH A PROXY, for the
     reason `azure_devops._workload_mint` gives: `urlopen` honours `http_proxy`, and a link-local
     address behind one is the identity's request handed to a third party."""
-    query = {"api-version": IMDS_API_VERSION, "resource": AUDIENCE}
+    return machine_token(AUDIENCE, client_id)
+
+
+def machine_token(resource: str, client_id: str = "") -> tuple[str, float] | None:
+    """One token of this machine's own identity for `resource` (see `_identity_mint`)."""
+    query = {"api-version": IMDS_API_VERSION, "resource": resource}
     if client_id:
         query["client_id"] = client_id
     request = urllib.request.Request(f"{IMDS_TOKEN_URL}?{urllib.parse.urlencode(query)}",
@@ -102,7 +107,8 @@ def _identity_mint(client_id: str = "") -> tuple[str, float] | None:
             got = json.loads(resp.read().decode() or "{}")
     except (OSError, ValueError) as exc:
         # NOT AN ERROR LINE PER CALL: a laptop has no such endpoint, and the doctor says so once.
-        log.debug("the machine's identity did not answer for Foundry (%s)", type(exc).__name__)
+        log.debug("the machine's identity did not answer for %s (%s)", resource,
+                  type(exc).__name__)
         return None
     token = str(got.get("access_token") or "").strip()
     if not token:

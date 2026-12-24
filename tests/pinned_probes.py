@@ -36,6 +36,7 @@ import dataclasses
 from typing import Any
 
 from beeverforge import doctor
+from beeverforge.product.index.measure import Count, Measured
 
 
 def _a_manifest_that_meets_the_floor():
@@ -166,6 +167,10 @@ GREEN_ANSWERS: dict[str, Any] = {
     "product_reading": lambda: doctor.ReadingState(
         search="semantic", search_detail="a pinned model, verified", pdf_text=True, ocr=True,
         ocr_detail="languages: por+eng"),
+    # The search's own set measured with that model, every question found (#1302).
+    "search_measure": lambda: ("runs", Measured(
+        source=Count(28, (), ()), place=Count(28, (), ()), degraded="",
+        embedder="local:14b5eb39cb4ce566", seconds=3.0)),
     "processes": lambda: {"engine": (True, "localhost:7233"),
                           "engine UI": (True, "http://localhost:8080"),
                           "panel": (True, "http://localhost:8787")},
@@ -196,6 +201,7 @@ GREEN_ANSWERS: dict[str, Any] = {
                                                            "URL, which every job fetches"),
     # No telemetry collector configured — off, the ordinary case (#507).
     "forwarding": lambda: (True, "telemetry forwarding is off", ""),
+    "sealing": lambda: (True, "sealing is on; the installation's key is a vault secret", "", ""),
     # An App installation on the one organisation the registry names (#743) — the line reads the
     # account and compares. A test about no App, a spanning registry or another organisation
     # names its own scope.

@@ -558,6 +558,11 @@ def before_the_lane(project, ref: str, *, by: str = "the workflow") -> Ready:
                 else _check_failed(project, ref, v.degraded, by=by))
     if v.verdict == "split" and v.children:
         try:
+            # CLOSED WHILE IT WAS JUDGED: its children would be open cards for the next pickups
+            if gone := closed_before_its_pass(
+                    project, acts._tracker_for(project).get_ticket(str(ref).lstrip("#"))):
+                _forget_tries((name, card))
+                return Ready(ok=False, card=card, said=gone)
             note = acts._do_split(SplitInput(project=name, issue=str(ref).lstrip("#"),
                                              children=v.children, reasons=v.reasons))
         except Exception as exc:  # noqa: BLE001 — nothing is started; see `_split_failed`
@@ -838,6 +843,9 @@ def in_the_job(project_name: str, issue: str):
                                                              why=str(exc)[:160])
         log.warning("%s %s %s — %s", NOT_VERIFIED, project_name, issue, said)
         return PreflightVerdict(verdict="unverified", reasons=said)
+    if said := closed_before_its_pass(project, ticket):
+        # CLOSED SINCE ITS DOOR: the text is the one verified, and nobody wants the work
+        return PreflightVerdict(verdict="unverified", reasons=said)
     verdict = latest(project, str(ticket.id))
     if verdict is not None and verdict.ready and verdict.digest == now:
         return PreflightVerdict(verdict="fit", touches=list(verdict.touches),
@@ -853,6 +861,18 @@ def in_the_job(project_name: str, issue: str):
     log.warning("%s %s %s — %s", NOT_VERIFIED, project_name, issue,
                 "its verdict is for another text" if verdict is not None else "it has no verdict")
     return PreflightVerdict(verdict="unverified", reasons=said)
+
+
+def closed_before_its_pass(project, ticket) -> str:
+    """The sentence a job ends with when its card is closed and no pass of it has run, or `""`
+    while the card is open."""
+    if str(getattr(ticket, "state", None) or "open").lower() != "closed":
+        return ""
+    said = _words(getattr(project, "language", None))["closed_in_the_job"].format(
+        card=_shown(ticket.id))
+    log.warning("BEEVERFORGE_CARD_CLOSED_BEFORE_ITS_PASS %s %s — %s",
+                getattr(project, "name", "?"), ticket.id, said)
+    return said
 
 
 def handed(project, plan: str) -> str:
@@ -1170,6 +1190,7 @@ _SAID_TABLE = {
         "map_behind_interrupted": "The last try was interrupted: the worker running it stopped "
                                   "answering{at}, as it does when it is restarted.",
         "map_behind_interrupted_at": " while on `{step}`",
+        "closed_in_the_job": "Not started: {card} is closed.",
         "unread_in_the_job": "Not started: {card} could not be read to confirm it was verified "
                              "before the lane ({why}). It stays in its queue and is checked "
                              "again at the next pickup.",
@@ -1223,6 +1244,7 @@ _SAID_TABLE = {
         "map_behind_interrupted": "A última tentativa foi interrompida: o worker que a executava "
                                   "parou de responder{at}, como acontece quando é reiniciado.",
         "map_behind_interrupted_at": " durante `{step}`",
+        "closed_in_the_job": "Não iniciado: {card} está fechado.",
         "unread_in_the_job": "Não iniciado: não foi possível ler {card} para confirmar que foi "
                              "verificado antes da raia ({why}). Ele fica na fila e é verificado "
                              "de novo na próxima coleta.",

@@ -538,6 +538,10 @@ async def main() -> None:
     from beeverforge.registry import seed_registry
 
     seed_registry()
+    # WHERE THE KEY OF THE CONVERSATIONS COMES FROM (ADR-0070), said at every start
+    from beeverforge.memory import sealed
+
+    sealed.say_at_start(log)
     # ADR-0037 D2: the harness toolbox, copied out of the image into the volume the BOXES mount.
     # Same shape as the registry seed above and for the same reason — the image carries it, the
     # volume outlives the image — and idempotent, so a restart is not an 800 MB re-copy.
