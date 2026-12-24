@@ -71,6 +71,19 @@ def waiting(project, person: str, conversation: str) -> list[dict]:
     return sorted(out, key=lambda r: r["at"])
 
 
+def of_person(project, person: str) -> list[dict]:
+    """The rows that wait for this person's yes, wherever they were proposed, oldest first."""
+    out = []
+    for path in _dir(project).glob("S*.json") if _dir(project).is_dir() else ():
+        try:
+            row = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if row.get("state") == WAITS and row.get("person") == person:
+            out.append(row)
+    return sorted(out, key=lambda r: r["at"])
+
+
 def settle(project, row_id: str, state: str, outcome: str = "") -> None:
     with _locked(project):
         row = get(project, row_id)

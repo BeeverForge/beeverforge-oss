@@ -363,7 +363,9 @@ def _merged_awaiting_their_deploy(desk: Desk) -> set[str]:
 
 
 def floor(desk: Desk) -> str:
+    from beeverforge.runtime import lanes
     from beeverforge.runtime.waits import waits_of
+    from beeverforge.techlead import sight
     from beeverforge.techlead.conversation import parked, waiting_on
 
     rows = product._board(desk)
@@ -388,6 +390,11 @@ def floor(desk: Desk) -> str:
                        + (waiting_on(j) or ("STOPPED" if parked(j) else "working")))
     if not jobs:
         out.append("- none could be read, or none exists")
+    else:      # …and no lane is counted from a list that may not have been read
+        lane = sight.lane_of(desk.project, jobs)
+        out.append("\n# The project's lane")
+        out += (lanes.told_lines(lane) if lane is not None else
+                ["It could not be read: never count the floor's slots as room for it."])
     mine = limits.rows(desk)[-12:]
     out.append("\n# What you did before (newest last)\n" + ("\n".join(
         f"- {r['at'][:16]} #{r['card']} {r['act']}: {r['why'][:200]}" for r in mine)
@@ -1715,6 +1722,9 @@ TOOLS: tuple[Tool, ...] = (
           "the reviewer said, its change and the checks on it, what you already did and how many "
           "tries are left today.", _CARD_ONLY, look),
     _tool("read_log", "The log of the failed build of its change.", _CARD_ONLY, read_log),
+    _tool("search", "Search what the product holds (documents, requirements, cards) by meaning "
+          "and by exact terms, when there are too many to open. Read the hits before you rely on "
+          "them.", arguments({"text": TEXT, "limit": NUMBER}, ["text"]), product.search),
     _tool("read_change", "The whole change (diff) of a card. A merge, and a `carry_on` that lets "
           "a change in, are of the head you read here: `look` is not a reading of it.",
           _CARD_ONLY, read_change),

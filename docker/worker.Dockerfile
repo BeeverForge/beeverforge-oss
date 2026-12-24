@@ -407,13 +407,8 @@ RUN set -eu; \
       echo "apt fetches from Debian's own mirror over http (set DEBIAN_MIRROR to change it)"; \
     fi
 
-# OCR (#337): `tesseract` reads a scanned PDF's pages and `pdftoppm` (poppler) renders them, in the
-# languages the documents are written in — Portuguese and English here, `BEEVERFORGE_OCR_LANGS` to
-# choose among what is installed. Without them every scanned PDF a client sends was unreadable.
-#
 # `tini` is the init the ENTRYPOINT below runs (#532).
-RUN apt-get update && apt-get install -y --no-install-recommends git curl ca-certificates \
-       tesseract-ocr tesseract-ocr-por tesseract-ocr-eng poppler-utils tini \
+RUN apt-get update && apt-get install -y --no-install-recommends git curl ca-certificates tini \
     && mkdir -p -m 755 /etc/apt/keyrings \
     && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
        -o /etc/apt/keyrings/githubcli-archive-keyring.gpg \
@@ -422,6 +417,32 @@ RUN apt-get update && apt-get install -y --no-install-recommends git curl ca-cer
        > /etc/apt/sources.list.d/github-cli.list \
     && apt-get update && apt-get install -y --no-install-recommends gh \
     && rm -rf /var/lib/apt/lists/*
+
+# OCR (#337), OPTIONAL (#755): `tesseract` reads a scanned PDF's pages and `pdftoppm` (poppler)
+# renders them, in the languages the documents are written in — Portuguese and English here,
+# `BEEVERFORGE_OCR_LANGS` to choose among what is installed. Without them every scanned PDF a
+# client sends was unreadable, and with them every image carried their packages whether or not a
+# deployment ever read one, adding size and vulnerability-scan findings.
+#
+# ON BY DEFAULT, so an installation that upgrades reads scanned PDFs as it did before; `OCR=false`
+# leaves the four packages out. Without them the text layer still reads text PDFs, and a scanned
+# one is recorded as "OCR not available: tesseract is not installed on this machine"
+# (`adapters/extract/pdf.py`). Only `true` and `false` are accepted, so a typo fails the build
+# rather than silently choosing a variant.
+ARG OCR=true
+RUN set -eu; \
+    case "$OCR" in \
+      true) \
+        apt-get update \
+        && apt-get install -y --no-install-recommends \
+             tesseract-ocr tesseract-ocr-por tesseract-ocr-eng poppler-utils \
+        && rm -rf /var/lib/apt/lists/* ;; \
+      false) \
+        echo "OCR not installed: a scanned PDF reports OCR unavailable" ;; \
+      *) \
+        echo "OCR=$OCR is not true or false" >&2; \
+        exit 1 ;; \
+    esac
 
 # NODE IS THE PINNED RELEASE, NOT DEBIAN'S (#754). Debian's `nodejs` and `npm` brought `libnode*`
 # and several hundred `node-*` modules, where a scan found many HIGH findings and one CRITICAL,
@@ -556,7 +577,7 @@ COPY openfactory ./openfactory
 # and without the extra every PDF of a product would be recorded as unreadable for want of a
 # library. AND `embed` (#337): the library the baked model above is read with — without it the
 # product's search runs by words, whatever model the image carries. OCR's binaries are installed
-# above, with the documents' languages.
+# above when `OCR` is `true` (the default), with the documents' languages.
 COPY docker/install-addons.sh ./docker/install-addons.sh
 COPY addon[s] ./addons
 RUN sh docker/install-addons.sh '.[runtime,ingest,embed]'

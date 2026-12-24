@@ -140,7 +140,7 @@ def transition(project, card: str, event: CardEvent, *, by: str, why: str = "",
     Never raises: a refusal is a `Transition` with `refused`, and a port that failed is an outcome
     the sweep converges."""
     from beeverforge.contracts.refs import canonical_ref
-    from beeverforge.lifecycle.ports import Ports
+    from beeverforge.lifecycle.ports import Ports, Seen
     from beeverforge.product.voice import card_note, card_raced, card_refused
 
     card = canonical_ref(card)
@@ -178,6 +178,11 @@ def transition(project, card: str, event: CardEvent, *, by: str, why: str = "",
             card = seen.ref
             first_id = event_id
             continue
+        if seen.unread and event is CardEvent.FILED and (facts or {}).get("just_filed"):
+            # A CARD WRITTEN A MOMENT AGO IS OPEN AND ON NO COLUMN, whatever a tracker that does
+            # not answer would say: recorded all the same, so that a placement the forge refuses
+            # now is one the hourly round makes again (#951)
+            seen = Seen(state=None)
         if seen.cannot_tell:
             return Transition(card=card, event=event, refused=seen.cannot_tell,
                               unread=seen.unread)
@@ -257,14 +262,15 @@ def transition(project, card: str, event: CardEvent, *, by: str, why: str = "",
             known["observed"] = True
         if late:
             known["late"] = True
-        known.setdefault("title", seen.title)
-        known.setdefault("opened_by", seen.opened_by)
-        # WHERE THE REQUESTER ASKED, READ BEFORE ANYTHING IS APPLIED: the card's delivery loop
-        # says it, and a cancellation closes that loop — so a telling applied after it, or by the
-        # sweep an hour later, would find nobody's conversation and say it to the room
-        known.setdefault("conversation", ports.asked_in(card))
-        if "note" not in known:     # the caller's own words win, and only then is one composed
-            known["note"] = card_note(event.value, who=by, why=why, language=language)
+        if event is not CardEvent.SIZED:
+            known.setdefault("title", seen.title)
+            known.setdefault("opened_by", seen.opened_by)
+            # WHERE THE REQUESTER ASKED, READ BEFORE ANYTHING IS APPLIED: the card's delivery
+            # loop says it, and a cancellation closes that loop — a telling applied after it, or
+            # by the sweep an hour later, would find nobody's conversation and say it to the room
+            known.setdefault("conversation", ports.asked_in(card))
+            if "note" not in known:  # the caller's own words win, and only then is one composed
+                known["note"] = card_note(event.value, who=by, why=why, language=language)
         effects = consequences(event, known)
         lands = after(event, known)
         row = record.Row(card=card, seq=history.next_seq, event_id=this_id, event=event.value,

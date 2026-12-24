@@ -102,7 +102,8 @@ class World:
             project=self.project, _agent=agent, _docs_at="docs", _missing_sources={},
             context=lambda: SimpleNamespace(available=True, name="Shop",
                                             docs_path=str(tmp_path / "cache" / "docs")),
-            _workspace=lambda: (sandbox, SimpleNamespace(path=view)), release=lambda: None)
+            _workspace=lambda: (sandbox, SimpleNamespace(path=view)), sight=lambda: None,
+            release=lambda: None)
         self.metered: list = []
         monkeypatch.setattr(session, "_tools", lambda: TOOLS)
         monkeypatch.setattr(places, "shelf", lambda project: tmp_path / "shelf")

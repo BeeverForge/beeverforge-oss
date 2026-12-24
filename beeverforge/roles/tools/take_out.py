@@ -45,7 +45,10 @@ PARTS = (
          "Record that a requirement will not be done, with nothing in its place. One that another "
          "replaces is `take_out` `do: replaced` when that other is written already, and "
          "`requirement` `do: propose` with `replaces` when it is not.",
-         arguments({"number": NUMBER, "why": TEXT}, ["number", "why"]), withdraw_requirement,
+         arguments({"number": NUMBER, "why": TEXT,
+                    "replaced": said(TEXT, "only when it had replaced another: `restore` or "
+                                           "`none`, as they decided")},
+                   ["number", "why"]), withdraw_requirement,
          writes=True),
     Tool("mark_replaced",
          "Mark a requirement as replaced by another that is written already. It writes no text: "

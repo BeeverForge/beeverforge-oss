@@ -150,6 +150,22 @@ class AddressRead(ReadModel):
     refusal: str | None = None
 
 
+class RequesterRecordRead(ReadModel):
+    """`/api/v1/card/{project}/{issue}/requester` — the record the core kept when it opened a card:
+    the card's reference, the requester's identity as the core knows it, the conversation the
+    request came from and when. `recorded` is `false` for a card the core did not open (opened by
+    hand, or before this record existed), and the three fields are `null` then — which is not the
+    same as nobody having asked."""
+
+    project: str | None = None
+    issue: str | None = None
+    card: str | None = None
+    recorded: bool | None = None
+    requester: str | None = None
+    conversation: str | None = None
+    at: str | None = None
+
+
 class CoordinatorMessage(ReadModel):
     """One narrated update from a tech-lead coordinator (pickup, merge, deploy)."""
 
@@ -260,6 +276,11 @@ class BoardCard(ReadModel):
     empty string. `requester_read` is `false` when there was no text to read them from, so who asked
     cannot be told, which is not the same as nobody.
 
+    `requirement` is the number of the requirement the card says it carries out, read by
+    `_cited_requirement` from the card's own `## Source` section (or, for a defect, its heading).
+    `null` when the card cites none, or when its text cannot be parsed (which is logged and never
+    fails the read).
+
     THESE ARE THE CARD'S OWN TEXT: anybody who can write the card can change them. A rule about who
     may do what holds them no higher than the card's body."""
 
@@ -271,6 +292,9 @@ class BoardCard(ReadModel):
     requester: str | None = None
     requester_forge: str | None = None
     requester_read: bool | None = None
+    #: the requirement the card says it carries out (#1179), read from its own text; `null` when
+    #: it cites none. No more trustworthy than the body it came from.
+    requirement: int | None = None
     #: the areas of the repository the card is expected to touch (#1162), where they came from
     #: (`card`, `sizer`, `text` or `unknown`), and the one sentence that says it, in the project's
     #: language. A card written before the field reads `["unknown"]`.
