@@ -27,8 +27,12 @@ ATTACHMENT = "engine.attachment"
 REPLY = "engine.reply"
 PARTIAL = "engine.partial"
 
-#: The most bytes of text whose sealed form is within `conversation.HEARD_CHARS`.
-HEAD_BYTES = 2969
+#: `conversation.HEARD_CHARS`, said again here because this module is not read by a workflow's
+#: sandbox and that one is: a test holds the two equal.
+HEARD_CHARS = 4000
+#: The most bytes of text whose sealed form is within it: the prefix, then base64 of the text and
+#: of what sealing adds to it.
+HEAD_BYTES = (HEARD_CHARS - len(sealed.PREFIX)) // 4 * 3 - sealed.OVERHEAD
 _JOIN, _PART = "\n\n", "."
 _TOKEN = r"bf1:[A-Za-z0-9+/]+={0,2}"
 _PARTS = re.compile(rf"{_TOKEN}(?:\.{_TOKEN})*")
@@ -56,7 +60,12 @@ def open_text(opener: sealed.Opener, value: str) -> str:
     for piece in value.split(_JOIN):
         try:
             if _PARTS.fullmatch(piece):
-                said.append("".join(opener.text(t, place=TEXT) for t in piece.split(_PART)))
+                tokens = piece.split(_PART)
+                opened = [opener.text(t, place=TEXT) for t in tokens]
+                # a part that comes back the very value it was was not sealed here: the piece is
+                # what somebody wrote, dots and all
+                said.append(piece if any(o is t for o, t in zip(opened, tokens, strict=True))
+                            else "".join(opened))
             else:
                 said.append(opener.text(piece, place=TEXT))
         except sealed.Unopenable as exc:

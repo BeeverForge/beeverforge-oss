@@ -67,6 +67,8 @@ ESCAPE_BYTES = b"bf0:\x00"
 #: DOES NOT NAME THE KEYS FOLDER: a folder that is lost, or left out of a restored backup, would
 #: turn every sealed line into a text, and people and the model would be handed the cipher.
 _STAMP = 8
+#: The bytes a sealed value holds beyond what it seals: its nonce, the stamp and the cipher's tag.
+OVERHEAD = 12 + _STAMP + 16
 
 #: A secret shorter than this is a placeholder somebody forgot, not a key.
 MIN_SECRET = 16

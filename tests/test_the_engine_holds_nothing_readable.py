@@ -179,6 +179,7 @@ async def test_a_long_message_and_a_burst_reach_the_role_exactly_as_written(
         opened = engine_words.open_watched({"entries": shown}, first.product, "sala")["entries"]
 
     assert role.heard == [f"{long}\n\nand one more thing"]
+    assert engine_words.HEARD_CHARS == HEARD_CHARS
     kept = opened[0]["text"]
     assert long.startswith(kept) and len(kept.encode()) > 2900 and len(shown[0]["text"]) <= \
         HEARD_CHARS
