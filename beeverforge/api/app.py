@@ -34,6 +34,7 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -43,7 +44,7 @@ from fastapi.responses import (
     Response,
     StreamingResponse,
 )
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.routing import compile_path
 
 from beeverforge import __version__, actions, doors, former_names
@@ -3310,6 +3311,10 @@ class _Broadcast:
 _broadcast = _Broadcast()
 
 
+#: what the one event stream says of a floor stream that ended on an error
+_STREAM_BROKE = "the stream ended on an error"
+
+
 @app.websocket("/api/stream")
 async def stream(ws: WebSocket) -> None:
     """Push what changed, as it changes. `?token=` + optional `?project=`.
@@ -3425,7 +3430,10 @@ async def stream(ws: WebSocket) -> None:
         try:
             goodbye = {"kind": "bye", "reason": str(exc)[:200]}
             await ws.send_text(json.dumps(goodbye))
-            event_feed.feed().publish("/api/stream", goodbye, project=project)
+            # EVERY READER OF THE ONE STREAM GETS THIS COPY, so it names no exception: that is in
+            # the log above, and the socket whose stream broke is told it
+            event_feed.feed().publish("/api/stream", {**goodbye, "reason": _STREAM_BROKE},
+                                      project=project)
         except Exception as bye_failed:  # noqa: BLE001 — the socket is likely already gone
             # SAID, NOT SWALLOWED — `test_no_silent_failures` caught this as a bare `pass` and it
             # was right to. "The socket is already gone" is the LIKELY cause and not a measured
@@ -4016,12 +4024,10 @@ async def events_stream(request: Request, product: str = "", card: str = "",
         await _event_temporal_once(feed, opening_for=opened)
         if card_ref:
             await _event_card_once(feed, card_project, card_ref)
-        resynced = False
         while True:
             records, expired = feed.after(seen)
             sent = False
-            if expired and not resynced:
-                resynced = True
+            if expired:
                 resync = feed.resync_frame(product)
                 seen = int(resync["id"])
                 yield (f"id: {resync['id']}\ndata: {json.dumps(resync, sort_keys=True)}\n\n")
@@ -4092,6 +4098,52 @@ async def scan_now(project: str, request: Request) -> dict:
     return {"started": outcome.data.get("started", []), "skipped": outcome.data.get("skipped", []),
             "todo": outcome.data.get("todo", []), "running": outcome.data.get("running", []),
             "message": outcome.message}
+
+
+class ProjectChanged(BaseModel):
+    """The HTTP receiver's body: the platform's own "project P changed", never a vendor's event
+    shape."""
+
+    project: str
+
+
+@app.post("/hooks/project-changed", include_in_schema=False)
+async def project_changed_receiver(request: Request) -> dict:
+    """The `http` trigger row's authenticated receiver: `{"project": "P"}` with the deployment's
+    trigger credential as `Authorization: Bearer <secret>` starts the same `scan` action the
+    poller starts work through. A caller without the credential is refused before its body is
+    read, and the polling schedule stays in place as the fallback."""
+    from beeverforge.adapters.trigger.registry import build_trigger
+
+    trigger = build_trigger()
+    if not getattr(trigger, "receiver", False):
+        raise HTTPException(status_code=404,
+                            detail="no HTTP trigger receiver is configured — set "
+                                   "BEEVERFORGE_TRIGGER=http and BEEVERFORGE_TRIGGER_TOKEN")
+    authorization = request.headers.get("authorization", "")
+    given = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+    if not trigger.authorised(given):
+        log.warning("BEEVERFORGE_TRIGGER_REFUSED a caller without the receiver's credential was "
+                    "refused on POST /hooks/project-changed")
+        raise HTTPException(status_code=401, detail="unauthorized")
+    raw = await request.body()
+    try:
+        loaded = json.loads(raw) if raw else None
+    except ValueError:
+        raise RequestValidationError([{"type": "json_invalid", "loc": ("body",),
+                                       "msg": "JSON decode error", "input": {}}]) from None
+    try:
+        body = ProjectChanged.model_validate(loaded)
+    except ValidationError as exc:
+        raise RequestValidationError(exc.errors()) from None
+    project = str(body.project or "").strip()
+    if not project:
+        raise HTTPException(status_code=400, detail="project is empty — name the project that "
+                                                    "changed")
+    outcome = await trigger.project_changed(project)
+    _raise_unless_ok(outcome)
+    return {"ok": True, "trigger": trigger.kind, "project": project, "message": outcome.message,
+            **dict(outcome.data)}
 
 
 @app.post("/api/temporal/approve/{project}/{issue}", dependencies=_AUTH,
