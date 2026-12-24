@@ -8047,6 +8047,11 @@ class JobWorkflow:
             workflow.logger.warning("#%s: the gather did not run (%s) — the job proceeds without "
                                     "it", params.issue, exc)
             return None
+        if g.verdict == "closed" and not self._starts_over:
+            # closed while the gather ran, before any pass of it (#1574). No history recorded
+            # before this verdict existed holds it, so there is nothing to patch
+            return RunResult(ticket_id=params.issue, state=JobState.SKIPPED, note=g.note[:400],
+                             stop=_a_stop(params, stops.NOT_CHECKED))
         if g.verdict != "asked":
             return None
         return RunResult(ticket_id=params.issue, state=JobState.SKIPPED,

@@ -1191,6 +1191,21 @@ def test_a_split_at_the_door_takes_no_lane(world, monkeypatch):
     assert not out.ok and out.split and [s.issue for s in split] == [ref]
 
 
+def test_a_card_closed_while_it_was_judged_too_large_is_not_split(world, monkeypatch):
+    from beeverforge.runtime.temporal import activities as acts
+
+    split: list = []
+    monkeypatch.setattr(acts, "_do_split", lambda inp: split.append(inp) or "split into two")
+    ref = queued(world)
+    monkeypatch.setattr(acts, "_do_preflight", lambda inp: _tracker(world).close_ticket(
+        f"#{ref}", "Not wanted any more.", delivered=False) or acts.PreflightVerdict(
+            verdict="split", children=[{"title": "a"}, {"title": "b"}]))
+
+    out = door(world, ref)
+
+    assert not out.ok and not out.split and "is closed" in out.said and split == []
+
+
 def test_a_card_an_admin_started_as_it_is_is_not_refused_again_by_the_next_door(world):
     """FORCED IS FORCED: the admin was answered "started as it is", and the start then runs in
     another process that asks the door again. That door refused the same text again when a
@@ -1614,6 +1629,123 @@ def test_the_attended_run_asks_the_same_door_and_runs_a_refused_card_only_when_f
     again = CliRunner().invoke(cli.app, ["run", "acme", ref])
     assert again.exit_code == 1 and "awaiting refinement with the product owner" in again.output
     assert driven == [ref]
+
+
+# ── a card closed while it was being checked is not started ─────────────────────────────────────
+
+def _closed_in_its_column(w, monkeypatch, ref: str) -> None:
+    """Closed as a tracker's own screen closes it, on a board that keeps a closed card in its
+    column (this deployment's own board leaves it out)."""
+    _tracker(w).close_ticket(f"#{ref}", "Not wanted any more.", delivered=False)
+    board = type(_board(w))
+    read = board.items_in_status
+    monkeypatch.setattr(board, "items_in_status", lambda self, status: list(dict.fromkeys(
+        [*read(self, status), *([ref] if status == "TO-DO" else [])])))
+
+
+def _closed_after_its_check(w, monkeypatch) -> None:
+    """Somebody closes the card between the door's verdict and the second look."""
+    check = ready.before_the_lane
+
+    def checked_then_closed(project, ref, **kw):
+        out = check(project, ref, **kw)
+        assert out.ok, "the door verified it while it was open"
+        _closed_in_its_column(w, monkeypatch, str(ref).lstrip("#"))
+        return out
+
+    monkeypatch.setattr(ready, "before_the_lane", checked_then_closed)
+
+
+def _picked_up(*refs: str) -> list[str]:
+    from temporalio.testing import ActivityEnvironment
+
+    from beeverforge.runtime.temporal import activities as acts
+
+    return asyncio.run(ActivityEnvironment().run(
+        acts.ready_to_start, ReadyInput(project="acme", issues=list(refs))))
+
+
+def test_the_pickup_does_not_keep_a_card_closed_while_it_was_checked(world, monkeypatch, caplog):
+    ref = queued(world)
+    _closed_after_its_check(world, monkeypatch)
+
+    with caplog.at_level(logging.WARNING):
+        assert _picked_up(ref) == []
+
+    assert "it was closed while it was being checked" in caplog.text
+
+
+def test_the_manual_scan_does_not_start_a_card_closed_while_it_was_checked(
+        world, engine, monkeypatch, caplog):
+    from beeverforge import actions
+
+    queued(world)
+    _closed_after_its_check(world, monkeypatch)
+
+    with caplog.at_level(logging.WARNING):
+        out = asyncio.run(actions.perform("scan", by=actions.SYSTEM, project="acme"))
+
+    assert out.ok and engine.launched == [], out.message
+    assert "it was closed while it was being checked" in caplog.text
+
+
+@pytest.mark.parametrize("force", ["", "yes"])
+def test_a_start_by_name_of_a_card_closed_while_it_was_checked_is_refused(
+        world, engine, monkeypatch, force):
+    from beeverforge import actions
+
+    ref = queued(world)
+    _closed_after_its_check(world, monkeypatch)
+    admin = actions.Actor(id="cli", via="cli", admin=True)
+
+    out = asyncio.run(actions.perform("start", by=admin, project="acme", issue=ref,
+                                      durable=True, sandbox="container", force=force))
+
+    assert out.code == actions.CONFLICT and engine.launched == []
+    assert f"#{ref} is closed, so it was not started" in out.message
+
+
+@pytest.mark.parametrize("force", [(), ("--force",)])
+def test_the_command_line_starter_does_not_start_a_card_closed_while_it_was_checked(
+        world, monkeypatch, force):
+    ref = queued(world)
+    _closed_after_its_check(world, monkeypatch)
+
+    started, said = _from_the_command_line(world, monkeypatch, ref, *force)
+
+    assert started == [] and f"#{ref} is closed" in said
+
+
+def test_the_attended_run_and_the_poll_do_not_drive_a_closed_card(world, monkeypatch):
+    from typer.testing import CliRunner
+
+    from beeverforge import cli
+
+    ref = queued(world)
+    _closed_after_its_check(world, monkeypatch)
+    driven: list[str] = []
+    monkeypatch.setattr(cli, "_drive_one", lambda view, issue, **kw: driven.append(issue) or (
+        _ for _ in ()).throw(SystemExit(0)))
+    monkeypatch.setattr("beeverforge.box_prove.gate_reason", lambda *_a, **_kw: None)
+    monkeypatch.setattr(cli, "resolve_box_image", lambda *_a, **_kw: "beeverforge-python")
+
+    run = CliRunner().invoke(cli.app, ["run", "acme", ref])
+    assert run.exit_code == 1 and f"#{ref} is closed" in run.output, run.output
+
+    poll = CliRunner().invoke(cli.app, ["poll", "acme", "--sandbox", "worktree"])
+    assert f"#{ref} held" in poll.output and "is closed" in poll.output, poll.output
+    assert driven == []
+
+
+def test_the_jobs_first_step_ends_without_building_a_card_closed_since_its_door(
+        world, monkeypatch):
+    ref = queued(world)
+    assert door(world, ref).ok
+    _closed_in_its_column(world, monkeypatch, ref)
+
+    late = ready.in_the_job("acme", ref)
+
+    assert late.verdict == "unverified" and f"#{ref} is closed" in late.reasons
 
 
 # ── the poller: the door between the scan and the start ────────────────────────────────────────
