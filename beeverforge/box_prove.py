@@ -932,10 +932,16 @@ _READER = ("make the identity a Reader of that feed (the feed's settings, Permis
            "of its organisation, then re-run this")
 
 
-#: Azure Artifacts answers 404 both to a feed that is not there and to an identity that may not
-#: see it.
-_READER_OR_NAME = ("a 404 is either a wrong feed name in the address or an identity that may not "
-                   "see the feed: check the name in the address, then " + _READER)
+#: Azure Artifacts answers 404 to a feed that is not there, to an identity that may not see it, AND
+#: to a Reader of a feed inside a project who cannot see that project: measured, every address of
+#: the feed answered 404 until the identity could see the project, and 200 after.
+_READER_OR_NAME = ("a 404 is a wrong feed name in the address, or an identity that may not see "
+                   "the feed or the project it lives in: check the name in the address; make the "
+                   "identity a Reader of that feed (the feed's settings, Permissions) and a user "
+                   "of its organisation; and, for a feed inside a project, let it see that "
+                   "project too (a group of the project whose one right is to view it is enough: "
+                   "a Reader that cannot see the project is answered 404 as well), then re-run "
+                   "this")
 
 
 def _the_feeds(p: Probes, *, setup_failed: bool = False) -> list[Finding]:
