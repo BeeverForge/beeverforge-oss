@@ -1649,9 +1649,9 @@ def withdraw_requirement(desk: Desk, number: int, why: str, their_words: str = "
     _may(desk, "withdraw")
     found = _requirement(desk, number)
     on = f"REQ-{int(number):04d}"
-    behind = ", ".join(f"REQ-{r.number:04d}"
-                       for r in desk.module().context().corpus.left_behind(int(number)))
     replaced = str(replaced or "").strip().lower()
+    behind = ", ".join(f"REQ-{r.number:04d}" for r in desk.module().context().corpus.left_behind(
+        int(number), restoring=replaced == "restore"))
     if behind and replaced not in ("restore", "none"):
         raise Refused(f"{on} had replaced {behind}. Ask them what becomes of {behind}, and give "
                       f"`replaced`: `restore` (back in force) or `none` (no requirement, on "
