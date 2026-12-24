@@ -226,7 +226,7 @@ because it holds a particular installation's coordinates. It lives wherever
 | a role's doctrine | `beeverforge/org_defaults/roles/*.md` |
 | what a review asks for | `beeverforge/adapters/reviewer/harness.py` → `build_review_prompt` |
 | how the agent speaks to the client | `beeverforge/product/voice.py` — `AUDIENCE_RULES` and the fixed sentences |
-| what it recognises in a sentence | `beeverforge/product/intents.py` |
+| what the product role is told, and the acts it can call | `beeverforge/roles/instructions/product.md` and `beeverforge/roles/product_tools.py` |
 | what it can do, and the locks | `beeverforge/product/module.py` |
 | who may authorise | the registry → `product.admins` |
 | delete a client's conversations | `beeverforge project forget-conversations <project>` |

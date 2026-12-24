@@ -17,8 +17,6 @@ from tests.test_a_sessions_reply_is_held_against_what_happened import Scripted, 
 
 #: Each function that reads what people write, by word lists or patterns.
 READERS = {
-    "beeverforge.product.intents": ["match_intent", "orders_something", "asks_what_needs"],
-    "beeverforge.product.followup": ["acceptance_verdict", "reads_as_a_reply", "how_it_went"],
     "beeverforge.product.queueing": ["asked_to_queue"],
     "beeverforge.product.action_sessions": ["kind_of"],
     "beeverforge.actions.floor_intents": ["match_floor_intent", "is_affirmation", "doubt_of", "names_production", "verbs_named"],

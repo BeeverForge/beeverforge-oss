@@ -811,40 +811,6 @@ def approvers_of(project) -> list[str]:
     return as_people(approver_logins(project))
 
 
-#: A ticket ref as a person types it back: `412`, `#412`, or a Jira-style `CONT-412`. Bounded so
-#: ordinary conversation ("às 15h", a year, a phone number) cannot be swallowed whole — a stray
-#: match only matters if it coincides with an OPEN release ref, which is the actual filter.
-_REF_IN_TEXT = re.compile(r"#?\b([A-Za-z][A-Za-z0-9]{0,9}-\d{1,6}|\d{1,6})\b")
-
-
-def _named_release(text: str, loops: list) -> object | None:
-    """The one open loop among `loops` whose release ref is named in `text`, or None.
-
-    THE FIX FOR #24 ITEM 2 (2026-08-04): the ambiguous-release reply used to say "diga o número"
-    while no code anywhere read one back — the loop was already closed as a guess before the
-    client could even answer. This is what makes that instruction true.
-
-    ONLY RELEASE LOOPS ARE CANDIDATES. A delivery-acceptance loop's subject is a requirement, not
-    a ticket somebody would type back — matching against it would resolve the wrong kind of
-    ambiguity by coincidence.
-
-    TWO DIFFERENT RELEASE REFS NAMED RESOLVES NOTHING, same as none: "o 412 e o 430 funcionaram"
-    is still a guess about which ONE this reply settles, and a guess is exactly what this function
-    exists to refuse. Case-insensitive on purpose — Jira mints `CONT-412` and people type
-    `cont-412`, and those must not read as two tickets.
-    """
-    from beeverforge.product.followup import is_release
-
-    mentioned = {canonical_ref(m).upper() for m in _REF_IN_TEXT.findall(text or "")}
-    if not mentioned:
-        return None
-    candidates = [x for x in loops
-                  if is_release(x) and canonical_ref(is_release(x)).upper() in mentioned]
-    # ONE RELEASE, NOT ONE LOOP (#448 slice 4): asked in the room and of its requester, "funcionou
-    # o #12" names one release that has two loops — that is a name, not a second guess
-    return candidates[0] if len({_question_of(x) for x in candidates}) == 1 else None
-
-
 def reopen_acceptance(project, subject: str, *, by: str, why: str = "", conversation: str = "",
                       ask: bool = True, language: str | None = "en",
                       speaker: str | None = None, look: bool = False):
@@ -988,31 +954,7 @@ def _ask_again(project, loop) -> bool:
                         asks=last_asked.mark(last_asked.ACCEPTANCE, loop.subject))
 
 
-def _named_requirement(text: str, loops: list) -> object | None:
-    """The one open DELIVERY acceptance among `loops` whose requirement `text` names by number
-    ("requisito 8", "REQ-0008") — the newest copy of it — or None: none named, or two (K2)."""
-    from beeverforge.product.followup import is_release, requirements_named
-
-    named = requirements_named(text)
-    hits = [x for x in loops if not is_release(x) and str(x.subject) in named]
-    if len({str(x.subject) for x in hits}) != 1:
-        return None
-    return max(hits, key=lambda x: x.ts)
-
-
-def _named_by_its_card(text: str, loops: list) -> object | None:
-    """The one open delivery among `loops` that delivered a card `text` names ("o #15 funcionou") —
-    the newest copy of it — or None: none named, or cards of two."""
-    from beeverforge.product.followup import cards_delivered, cards_named
-
-    named = cards_named(text)
-    hits = [x for x in loops if named & cards_delivered(x)]
-    if len({_question_of(x) for x in hits}) != 1:
-        return None
-    return max(hits, key=lambda x: x.ts)
-
-
-def _close_a_delivery_s_acceptance(project_name: str, ledger, loop, verdict: str) -> None:
+def _close_a_delivery_s_acceptance(project_name: str, ledger, loop, verdict: str) -> bool:
     """Close the acceptance of a DELIVERY — "did it work?" about what was announced — with the
     person's verdict (`ProductModule.settle_acceptance`). Never a release's: its caller hands every
     release question back open, and the verdict on one counts only through the card's door, once
@@ -1023,19 +965,7 @@ def _close_a_delivery_s_acceptance(project_name: str, ledger, loop, verdict: str
     from beeverforge.memory.ledger import ACCEPTANCE, close_by_observation
 
     rows = close_by_observation(ledger, {(ACCEPTANCE, loop.subject, loop.about): verdict})
-    if rows:
-        loop_store.write(project_name, rows)
-
-
-def _question_of(loop) -> object:
-    """What `loop` asks, for telling questions apart: a RELEASE is one question wherever it was
-    asked — the room's copy and the requester's (#448 slice 4) — and any other loop is its own.
-    Ambiguity is between questions; two copies of one are not a choice anybody can be asked to
-    make."""
-    from beeverforge.product.followup import is_release
-
-    issue = is_release(loop)
-    return ("release", canonical_ref(issue).upper()) if issue else loop.key
+    return bool(rows) and bool(loop_store.write(project_name, rows))
 
 
 #: How the fact that nobody passed a board is told apart from a caller saying "do not place this".
@@ -2813,131 +2743,17 @@ class ProductModule:
             dirs.append(flows)
         return dirs
 
-    def settle_acceptance(self, text: str, *, conversation: str | None = None,
-                          asked=None, read: str = "") -> tuple[str, object, bool] | None:
-        """A reply that answers "did it work?" — closes the loop with the CLIENT's verdict.
-
-        Returns `(verdict, loop)` when one was settled, else None (the message was not an answer,
-        and belongs to the normal conversation). Never closes on silence and never on a guess:
-        `how_it_went` returns "" for anything ambiguous, and this returns None for it.
-
-        When several deliveries are awaiting an answer, a REF NAMED IN THE TEXT settles that one —
-        never a guess. Failing that, the NEWEST is settled and the caller names it in the reply, so
-        a wrong guess is at least visible and correctable.
-
-        A RELEASE LOOP COMES BACK OPEN, whatever the verdict (#273): this reads what was said and
-        cannot know who said it, and a release's verdict counts only from somebody who may act on
-        it. The release gate closes it (`engine._maybe_release`).
-
-        ONLY WHAT WAS ASKED WHERE THE REPLY IS WRITTEN (#267 slice 3): `conversation` is the
-        conversation the reply was written in, and an acceptance asked in somebody's private
-        conversation is not one it may answer (`_acceptances_here`). A caller that names none
-        reads every acceptance, as before.
-
-        WHAT WAS LAST ASKED THERE (K2, `product/last_asked.py`): `asked` is what the newest line of
-        the role or the platform asked before the reply. When it was an acceptance, a bare verdict
-        settles THAT one — the one just asked, not the newest — and when that one is not open any
-        more it settles NOTHING (never another that happens to be open). When it was anything
-        else, or nothing, a bare "sim" or "não" settles nothing (the role reads it), and so do a
-        requirement's number on its own and a verdict word on its own ("funcionou"): only a message
-        that names a delivery and says nothing but how it went settles one, that one. A caller that
-        hands none reads as before.
-        """
+    def settle_acceptance(self, loop, verdict: str) -> bool:
+        """Close the delivery `loop` asks about with `verdict` (`worked` | `did-not-work`): whether
+        it was still open and is closed now. A release is never closed here: its verdict counts
+        only through the release gate (`engine._maybe_release`)."""
         from beeverforge.memory import store as loop_store
-        from beeverforge.product.followup import (
-            about_something_else,
-            how_it_went,
-            is_release,
-        )
+        from beeverforge.product.followup import is_release
 
-        try:
-            ledger = loop_store.read(self.project.name)
-        except Exception:  # noqa: BLE001 — an unreadable ledger must not eat the message
-            log.warning("could not read the ledger to settle an acceptance", exc_info=True)
-            return None
-        open_acc = _acceptances_here(self.project, ledger, conversation)
-        if not open_acc:
-            return None
-        # A NAMED RELEASE WINS OVER "NEWEST" (found verifying #24 item 2, 2026-08-04): the ambiguous
-        # branch used to tell the client "diga o número" while nothing anywhere read one back — the
-        # loop was already closed as the newest guess before the client could even answer. Resolved
-        # here, BEFORE anything closes, so a correct reply never gets overruled by a guess.
-        named = _named_release(text, open_acc) or _named_requirement(text, open_acc)
-        from beeverforge.product import last_asked
-        from beeverforge.product.addressing import without_the_roles_address
-        from beeverforge.product.followup import says_only_how_it_went
-
-        # "@po funcionou" answers the role; "@ana funcionou" is said to Ana
-        said = without_the_roles_address(text, self.project)
-
-        just_asked = None
-        if asked is not None and getattr(asked, "kind", "") == last_asked.ACCEPTANCE:
-            just_asked = max((x for x in open_acc if str(x.subject) == getattr(asked, "ref", "")),
-                             key=lambda x: x.ts, default=None)
-            if just_asked is None and named is None:
-                # THE ONE ASKED LAST IS NOT OPEN ANY MORE (somebody else answered it, or the
-                # release was closed by a click): a "sim" answers what was asked of THIS person,
-                # and never another acceptance that happens to be open
-                return None
-        elif asked is not None and getattr(asked, "known", False):
-            # NOBODY HAD JUST ASKED THIS PERSON WHETHER IT WORKED: the role asked something else
-            # last, or nobody asked them anything here. A bare "sim" is the role's to read (K2), and
-            # so is a verdict word alone: "a reunião funcionou bem, obrigado" closed the newest
-            # delivery of the product. Only a message that NAMES a delivery and says nothing but how
-            # it went settles one, and it settles that one
-            named = named or _named_by_its_card(text, open_acc)
-            if named is None or not says_only_how_it_went(said, named):
-                return None
-        loop = named or just_asked or max(open_acc, key=lambda x: x.ts)
-        ambiguous = (named is None and just_asked is None
-                     and len({_question_of(x) for x in open_acc}) > 1)
-        # THE COPY ASKED HERE (#448 slice 4). A release asked of its requester in their own
-        # conversation is also the room's question, and both are open where they answer: the
-        # question is chosen above, and the copy it settles is the one asked where they wrote.
-        here = str(conversation or "")
-        loop = next((x for x in open_acc if _question_of(x) == _question_of(loop)
-                     and here and str((x.context or {}).get("conversation") or "") == here), loop)
-
-        # `read`: A VERDICT THE CALLER ALREADY READ IN `text` by this same reader or judge (a
-        # session checks the person's words before it answers for them), not read a second time
-        verdict = read if read in ("worked", "did-not-work") else ""
-        if not verdict:
-            # WHICH DELIVERY FIRST, THEN WHETHER THE MESSAGE IS ABOUT IT, AND ONLY THEN A VERDICT.
-            # The verdict was read first, from any short message with an "ainda" in it: an order
-            # about another requirement closed this delivery as not working
-            other = about_something_else(text, loop)
-            if other:
-                log.info("BEEVERFORGE_PRODUCT_NOT_ABOUT_THE_DELIVERY project=%s delivery=%s — %s; "
-                         "its question stays open", self.project.name, loop.subject, other)
-                return None
-            verdict = how_it_went(said, loop)
-        if not verdict:
-            # AMBIGUOUS IS NOT "NO ANSWER". "ok", "beleza", "conferi", "testei" all used to close a
-            # delivery as accepted; they now reach here, and a model decides whether the person
-            # actually said it works (ADR-0029) — of the delivery chosen above. No open acceptance
-            # → no call, so this costs nothing on an ordinary message.
-            verdict = (self._judge_acceptance(text, conversation=conversation, loop=loop)
-                       if conversation is not None else self._judge_acceptance(text, loop=loop))
-            if not verdict:
-                return None
-
-        # A RELEASE LOOP IS NEVER CLOSED HERE, and two defects taught it. The first was an
-        # AMBIGUOUS "funcionou": the guess was recorded as `worked` first and the "which one?"
-        # question went out second — so the client's later, correct answer found its loop already
-        # closed, and the ledger said a release was accepted that nobody had confirmed. The second
-        # was a REFUSED one (#273): a "funcionou" from somebody off the admin list closed the loop
-        # as `worked` here, before the release gate asked who was speaking. The gate refused them
-        # and released nothing, and the question an admin should still have been asked was gone,
-        # with the ledger saying the release was accepted. Whether a release's verdict counts
-        # depends on who gave it, which this method cannot see; the gate can, so the gate closes
-        # the loop — on a "não funcionou", and on a "funcionou" once `may_act` has passed.
-        #
-        # An ordinary delivery keeps the close-newest-and-name-it behaviour: a wrong guess there
-        # costs one visible correction, and nothing it closes spends anything.
         if is_release(loop):
-            return verdict, loop, ambiguous
-        _close_a_delivery_s_acceptance(self.project.name, ledger, loop, verdict)
-        return verdict, loop, ambiguous
+            return False
+        return _close_a_delivery_s_acceptance(
+            self.project.name, loop_store.read(self.project.name, strict=True), loop, verdict)
 
     def record_decisions(self, labels: list[str], *, channel: str = "", conversation: str = "",
                          person: str = "") -> int:
@@ -2982,8 +2798,8 @@ class ProductModule:
                                  person: str = "", only: str = "") -> int:
         """A person replied in this conversation — that IS the answer to what she asked them.
 
-        The observation here is the human speaking, which is the same standard `acceptance_verdict`
-        uses (ADR-0021: closed by observation, never self-report). Partial answers are safe: she
+        The observation here is the human speaking (ADR-0021: closed by observation, never
+        self-report). Partial answers are safe: she
         has the conversation in memory now, so if something is still undecided her next reply
         re-asks it and a new loop opens. The alternative — keeping them open — chases a person
         about things they just discussed, which is how a channel gets muted.
@@ -3135,45 +2951,6 @@ class ProductModule:
                 f"of it may be untrustworthy: {listed}")
 
     # ---- writing ----------------------------------------------------------------------------
-
-    def _judge_acceptance(self, text: str, *, conversation: str | None = None, loop=None) -> str:
-        """`worked` | `did-not-work` | "" for a reply the lexical gate could not classify — of the
-        delivery `loop`, the one the caller settles; with none given, the newest asked here.
-
-        THE JUDGE IS ASKED ABOUT THE DELIVERY ITS VERDICT SETTLES. It was told of the newest one
-        open while the verdict closed the one asked last. "Neither", and "about something else",
-        are no verdict.
-
-        Reads the ledger FIRST: with nothing awaiting acceptance there is nothing to judge, so an
-        ordinary message never pays for a model call — and with nothing awaiting it HERE
-        (`_acceptances_here`), neither does a message in another conversation."""
-        from beeverforge.memory import store as loop_store
-        from beeverforge.product.followup import reads_as_a_reply
-
-        # A QUESTION, OR A PARAGRAPH, IS NOT AN ANSWER TO "DID IT WORK?": no ledger read, no model
-        if not reads_as_a_reply(text):
-            return ""
-        try:
-            open_acc = _acceptances_here(self.project, loop_store.read(self.project.name),
-                                         conversation)
-        except Exception:  # noqa: BLE001
-            log.warning("could not read the ledger to judge an acceptance", exc_info=True)
-            return ""
-        if not open_acc:
-            return ""
-        loop = loop or max(open_acc, key=lambda x: x.ts)
-        ctx = self.context()
-        if not ctx.available:
-            return ""
-        try:
-            sandbox, ws = self._workspace()
-            verdict = self._role().judge_acceptance(
-                sandbox=sandbox, workspace=ws, reply=text,
-                delivered=_delivered_as(loop, ctx.corpus))
-        except Exception:  # noqa: BLE001
-            log.warning("could not judge an acceptance", exc_info=True)
-            return ""
-        return verdict if verdict in ("worked", "did-not-work") else ""
 
     def waits_held(self, number: str) -> list[str] | None:
         """The cards `number` waits for AS THE TRACKER HOLDS IT NOW — None when it could not be
@@ -9346,34 +9123,6 @@ def _cards_filed_from_the_file(tickets, path: str) -> list:
         if cited is None or not cited.path or file_name(cited.path) == file_name(path):
             out.append(t)
     return out
-
-
-def _delivered_as(loop, corpus) -> str:
-    """What the acceptance judge is told was delivered — what the person was told."""
-    from beeverforge.product import followup
-
-    marks = loop.context or {}
-    if marks.get("ticket"):
-        # A CARD SOMEBODY ASKED FOR IS NOT A REQUIREMENT (#481): the judge is told about the card,
-        # as the person was — the loop's subject is only a handle
-        title = str(marks.get("title") or "")
-        return "the card they asked for" + (f": {title}" if title else "")
-    if followup.gone_from(loop, corpus):
-        # THE REQUIREMENT IT WAS FILED FROM IS GONE (#490): another text may carry its number now,
-        # and "requirement N" would ask about that one
-        cards = ", ".join(ref_label(r.strip()) for r in str(marks.get("issues") or "").split(",")
-                          if r.strip())
-        return (f"the cards {cards} of the requirement filed as "
-                f"{followup.filed_from(loop)[0]}, since removed")
-    # WHAT IT IS, NOT ITS NUMBER ALONE: "requirement 11" told the judge nothing by which to say that
-    # a message is about something else
-    cards = ", ".join(ref_label(r.strip()) for r in str(marks.get("issues") or "").split(",")
-                      if r.strip())
-    req = followup.requirement_of(loop, corpus)
-    title = str(getattr(req, "title", "") or "")
-    return (f"requirement {loop.subject}" + (f": {title}" if title else "")
-            + (" (a reported defect)" if marks.get("defect") else "")
-            + (f" ({cards})" if cards else ""))
 
 
 def _with_their_cards(corpus, cards) -> list:

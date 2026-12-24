@@ -23,8 +23,6 @@ accompany a yes and never be one.
 
 from __future__ import annotations
 
-import re
-
 #: Single words that ASSERT assent, per language. Adding a language is a row here.
 CORE: dict[str, tuple[str, ...]] = {
     "en": ("yes", "yep", "yeah", "sure", "ok", "okay", "confirm", "confirmed", "approved",
@@ -51,43 +49,12 @@ CORE_PHRASES: dict[str, tuple[str, ...]] = {
 }
 
 
-#: THE SIGNS THAT AGREE with the yes they stand beside, each with the names a chat writes it by
-#: (":+1:"). A sign in no row says something more ("yes 👎", "ok ⏳"): no code acts on that yes.
-AGREES: dict[str, tuple[str, ...]] = {
-    "👍": ("+1", "thumbsup"), "👌": ("ok_hand",), "✅": ("white_check_mark",),
-    "✔": ("heavy_check_mark",), "☑": ("ballot_box_with_check",), "💯": ("100",),
-    "🙏": ("pray",), "🙌": ("raised_hands",), "👏": ("clap",), "🤝": ("handshake",),
-    "💪": ("muscle",), "🚀": ("rocket",), "🎉": ("tada",), "🥳": ("partying_face",),
-    "✨": ("sparkles",), "❤": ("heart",), "🙂": ("slightly_smiling_face",), "😊": ("blush",),
-    "😀": ("grinning",), "😃": ("smiley",), "😄": ("smile",), "😁": ("grin",), "😉": ("wink",),
-}
-#: …with the skin a hand may have, and the faces people type.
-_AGREEING = re.compile(
-    "(?:" + "|".join(AGREES) + ")[\U0001F3FB-\U0001F3FF\uFE0F]*|"
-    ":(?:" + "|".join(re.escape(n) for names in AGREES.values() for n in names) + "):"
-    r"(?::skin-tone-\d:)?|[:;=]-?(?:\)|d\b)", re.IGNORECASE)
-
 _A_WORD = r"[a-zà-ÿ]+(?:['’][a-zà-ÿ]+)*"
 #: A card, a requirement, a number: "acme/web#4", "REQ-0029", "#15".
 _A_NAME = r"#?[0-9a-zà-ÿ]+(?:[-_/#.'’][0-9a-zà-ÿ]+)*"
 #: The marks of a sentence, each where a sentence has it: not two dots ("yes..." trails off), nor
 #: the pieces of a face (":(", "-.-").
 _MARKS = r"[\s,!()]|\.(?!\s*\.)|(?<!\s)[:;](?!\S)|[-–—]+(?![.(])"
-_WORDS_ONLY = re.compile(f"{_A_WORD}|{_MARKS}", re.IGNORECASE)
-_WORDS_AND_NAMES = re.compile(f"{_A_NAME}|{_MARKS}", re.IGNORECASE)
-
-
-def only_words(text: str, *, names: bool = False) -> str | None:
-    """`text` without the signs that agree, or None when anything else stands beside its words: a
-    sign that does not agree, a quote, a question, a letter no row here writes, three dots.
-
-    ASKED FIRST BY EVERY READER OF A YES, AND OF "IT WORKED", of the classic role and of a session
-    alike. One of them took the words and dropped the rest, so "sim 👎" closed a card. `names` lets
-    cards, requirements and numbers stand in it: the caller reads them."""
-    left = _AGREEING.sub(" ", text or "")
-    return None if (_WORDS_AND_NAMES if names else _WORDS_ONLY).sub("", left) else left
-
-
 def _flat(table: dict[str, tuple[str, ...]]) -> frozenset[str]:
     """THE UNION, NOT THE CONFIGURED LANGUAGE'S ROW — for the reason #157 measured: the pilot's
     project is configured `en` and he answers in Portuguese, because people reply in their own

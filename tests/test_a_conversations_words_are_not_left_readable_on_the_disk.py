@@ -6,7 +6,6 @@ session) is not this: that needs a decision."""
 
 from __future__ import annotations
 
-import logging
 import stat
 from types import SimpleNamespace
 
@@ -15,7 +14,6 @@ from beeverforge.adapters.agent.claude_code import ClaudeCodeAdapter
 from beeverforge.product import attachments
 from beeverforge.product.index import retrieval
 from beeverforge.product.index.search import Found, Query
-from beeverforge.product.role import ProductRole
 from beeverforge.roles.desk import Shelf
 
 WORDS = "the orange ledger is closed on fridays"
@@ -59,13 +57,3 @@ def test_the_message_handed_to_a_session_is_gone_when_the_run_ends(tmp_path):
 
     assert WORDS in (home / "heard").read_text(), "the harness was handed the message"
     assert not (home / "message.txt").exists()
-
-
-def test_a_verdict_that_cannot_be_read_is_logged_without_its_words(caplog):
-    role = SimpleNamespace(_prompt=lambda *_a, **_k: "", _ask=lambda *_a, **_k: SimpleNamespace(
-        ok=True, summary=f"well, {WORDS}", final_text=f"well, {WORDS}", raw_tail=""))
-    with caplog.at_level(logging.WARNING, logger="beeverforge"):
-        said = ProductRole.judge_acceptance(role, sandbox=None, workspace=None, reply="hm",
-                                            delivered="a report")
-    assert said not in ("worked", "did-not-work")
-    assert "unparseable acceptance verdict" in caplog.text and "orange" not in caplog.text
