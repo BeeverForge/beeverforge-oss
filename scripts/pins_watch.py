@@ -21,6 +21,7 @@ Standard library only, like `scripts/release_notes.py`: nothing is installed bef
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
@@ -46,6 +47,7 @@ class GoPlugin:
 
     key: str
     title: str
+    priority: str     # the issue's one priority label (CONTRIBUTING.md)
     repo: str
     arg: str          # the `ARG` of the worker's Dockerfile that pins it
     module: str
@@ -58,6 +60,7 @@ class NpmDependency:
 
     key: str
     title: str
+    priority: str
     packages: tuple[str, ...]
     dependency: str
     arg: str          # the variable of `TAR_SCRIPT` that pins it
@@ -69,17 +72,21 @@ WAITS: tuple[GoPlugin | NpmDependency, ...] = (
     GoPlugin(
         key="buildx",
         title="The worker's buildx plugin can move to a release with the fixed go-archive",
-        repo="docker/buildx", arg="BUILDX_VERSION",
+        priority="p2", repo="docker/buildx", arg="BUILDX_VERSION",
         module="github.com/moby/go-archive", fixed="0.3.0"),
     GoPlugin(
         key="compose",
         title="The worker's Compose plugin can move to a release with the fixed golang.org/x/net",
-        repo="docker/compose", arg="COMPOSE_VERSION",
+        priority="p2", repo="docker/compose", arg="COMPOSE_VERSION",
         module="golang.org/x/net", fixed="0.62.0"),
     NpmDependency(
         key="tar",
-        title="The images' bundled tar can move to tar 8: npm and node-gyp accept it",
-        packages=("npm", "node-gyp"), dependency="tar", arg="TAR_VERSION", fixed="8.0.2"),
+        title="The images' bundled tar can move to tar 8: npm and what it bundles accept it",
+        priority="p2",
+        # npm bundles its consumers of tar, each with a range of its own, so npm accepting tar 8
+        # says nothing of them: read from npm 12.2.3's tarball, they are these three
+        packages=("npm", "node-gyp", "pacote", "libnpmdiff"),
+        dependency="tar", arg="TAR_VERSION", fixed="8.0.2"),
 )
 
 
@@ -271,10 +278,9 @@ def decide_plugin(wait: GoPlugin, pin: str, releases: list[dict],
             f"## Acceptance criteria\n"
             f"- `{wait.arg}` and the SHA-256 digests of both platforms move to {tag}, and the "
             f"version-check tests pass.\n{more}"
-            f"- A fresh-DB Trivy scan (`--scanners vuln --severity HIGH,CRITICAL`) of the worker "
-            f"image shows no HIGH or CRITICAL finding with a released fix under "
-            f"`/usr/local/lib/docker/cli-plugins/`. Each finding that still has no fix is listed "
-            f"in the PR.\n"
+            f"- The pull request states which HIGH or CRITICAL findings remain in the worker "
+            f"image under `/usr/local/lib/docker/cli-plugins/`, and which of them have no "
+            f"released fix. None with a released fix remains.\n"
             f"- `changes/<this issue>.security.md` describes the bump.\n"
             f"- The `{wait.key}` entry is removed from `WAITS` in `scripts/pins_watch.py`.\n\n"
             f"{_FOOT}\n")
@@ -312,12 +318,12 @@ def decide_dependency(wait: NpmDependency, pin: str, manifests: dict[str, dict],
         f"and the script replaces only copies of the pin's own major.\n\n"
         f"## Acceptance criteria\n"
         f"- `{wait.arg}` and `TAR_SHA256` move to the new release (or the script goes); "
-        f"`npm pack`, `npm install` and `node-gyp install` work in the built images, and the "
-        f"tests pass.\n"
-        f"- A fresh-DB Trivy scan (`--scanners vuln --severity HIGH,CRITICAL`) of the worker "
-        f"and sandbox images shows no HIGH or CRITICAL finding with a released fix in any "
-        f"`node_modules/{wait.dependency}`. Each finding that still has no fix is listed in "
-        f"the PR.\n"
+        f"`tests/test_the_images_bundle_no_tar_below_its_fix.py` passes in CI, including its "
+        f"run of the built worker and sandbox images, which packs and installs with the "
+        f"replaced copies.\n"
+        f"- The pull request states which HIGH or CRITICAL findings remain in a "
+        f"`node_modules/{wait.dependency}` of those images, and which of them have no released "
+        f"fix. None with a released fix remains.\n"
         f"- `changes/<this issue>.security.md` describes the bump.\n"
         f"- The `{wait.key}` entry is removed from `WAITS` in `scripts/pins_watch.py`.\n\n"
         f"{_FOOT}\n")
@@ -332,7 +338,7 @@ def _gh(what: str, *args: str) -> str:
     try:
         return subprocess.run(["gh", "api", *args], capture_output=True, text=True, check=True,
                               timeout=60).stdout
-    except (OSError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         detail = (getattr(error, "stderr", None) or str(error)).strip()
         raise Unreadable(f"GitHub did not answer for {what}: {detail}") from error
 
@@ -340,9 +346,16 @@ def _gh(what: str, *args: str) -> str:
 def _releases(repo: str) -> list[dict]:
     what = f"the releases of {repo}"
     try:
-        return json.loads(_gh(what, f"repos/{repo}/releases?per_page=100"))
+        found = json.loads(_gh(what, f"repos/{repo}/releases?per_page=100"))
     except ValueError as error:
         raise Unreadable(f"GitHub's answer for {what} is not JSON") from error
+    shape = {"tag_name": str, "draft": bool, "prerelease": bool}
+    if not isinstance(found, list) or not all(
+            isinstance(release, dict)
+            and all(isinstance(release.get(name), kind) for name, kind in shape.items())
+            for release in found):
+        raise Unreadable(f"GitHub's answer for {what} is not a list of releases")
+    return found
 
 
 def _gomod(repo: str, tag: str) -> str:
@@ -356,10 +369,15 @@ def _manifest(package: str) -> dict:
     try:
         with urllib.request.urlopen(url, timeout=60) as answer:
             found = json.load(answer)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, http.client.HTTPException) as error:
         raise Unreadable(f"the npm registry did not answer for {url}: {error}") from error
     if not isinstance(found, dict) or final(str(found.get("version"))) is None:
         raise Unreadable(f"the npm registry's answer for {url} has no release version")
+    dependencies = found.get("dependencies", {})
+    if not isinstance(dependencies, dict) or not all(
+            isinstance(spec, str) for spec in dependencies.values()):
+        raise Unreadable(f"the npm registry's answer for {url} has `dependencies` that are not "
+                         f"a mapping of ranges")
     return found
 
 
@@ -371,7 +389,7 @@ def decide(wait: GoPlugin | NpmDependency, root: Path = ROOT) -> Verdict:
                              lambda: _manifest(wait.dependency)["version"])
 
 
-def open_issue(repo: str, title: str, body: str) -> str:
+def open_issue(repo: str, title: str, body: str, label: str) -> str:
     """Open the issue unless an open one has exactly this title; what was done, as a line."""
     titles = _gh(f"the open issues of {repo}", "--paginate",
                  f"repos/{repo}/issues?state=open&per_page=100",
@@ -379,12 +397,14 @@ def open_issue(repo: str, title: str, body: str) -> str:
     if title in titles.splitlines():
         return f"already open: {title}"
     url = _gh(f"the new issue of {repo}", f"repos/{repo}/issues", "-f", f"title={title}",
-              "-f", f"body={body}", "--jq", ".html_url")
+              "-f", f"body={body}", "-f", f"labels[]={label}", "--jq", ".html_url")
     return f"opened {url.strip()}"
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="pins_watch.py", description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(prog="pins_watch.py", 
+                                     description="Say what each pinned tool waits for, and open "
+                                                 "the issue of one that can move.")
     parser.add_argument("--open", action="store_true", help="open the issues that are due")
     args = parser.parse_args(argv)
     repo = os.environ.get("GITHUB_REPOSITORY") or REPO
@@ -394,8 +414,8 @@ def main(argv: list[str]) -> int:
             verdict = decide(wait)
             print(verdict.line)
             if verdict.state == "due":
-                print(open_issue(repo, wait.title, verdict.body) if args.open
-                      else f"would open: {wait.title}\n\n{verdict.body}")
+                print(open_issue(repo, wait.title, verdict.body, wait.priority) if args.open
+                      else f"would open ({wait.priority}): {wait.title}\n\n{verdict.body}")
         except Unreadable as error:
             failed = 1
             print(f"::error::{wait.key}: {error}")

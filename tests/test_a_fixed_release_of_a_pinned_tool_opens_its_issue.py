@@ -1,16 +1,21 @@
 """A fixed release of a pinned tool opens its own issue, and nothing waits by hand (#770).
 
 WHAT WAS WRONG. #770 stayed open for releases of other projects' tools: a Compose and a buildx
-with two fixed Go modules, and an npm and a node-gyp that accept tar 8. Nobody could act until they
+with two fixed Go modules, and an npm, with what it bundles, that accepts tar 8. Nobody could act until they
 existed, and only a person reading the issue would have noticed that they did.
 
-`scripts/pins_watch.py` decides from data it is given, so these ask it with no network. The pins are
+`scripts/pins_watch.py` decides from data it is given, so these ask it with no network; the layer
+that fetches runs too, with only `subprocess.run` and `urlopen` faked. The pins are
 read from the files of this tree that build the images, and the workflow that runs the script every
 week is read for what it may write and how.
 """
 
 from __future__ import annotations
 
+import io
+import json
+import subprocess
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -56,8 +61,8 @@ def test_a_newer_release_with_the_fix_says_what_to_do():
                       {"v0.39.1": gomod("v0.2.0"), "v0.100.0": gomod("v0.3.0")})
     assert verdict.state == "due"
     for said in ("from v0.39.1 to v0.100.0", "`github.com/moby/go-archive` v0.3.0",
-                 "SHA-256 digests of both platforms", "--scanners vuln --severity HIGH,CRITICAL",
-                 "/usr/local/lib/docker/cli-plugins/", "listed in the PR",
+                 "SHA-256 digests of both platforms", "pull request states which HIGH or CRITICAL findings remain",
+                 "/usr/local/lib/docker/cli-plugins/", "have no released fix",
                  "changes/<this issue>.security.md", "`buildx` entry is removed"):
         assert said in verdict.body, said
 
@@ -135,26 +140,32 @@ def test_a_range_is_read_for_whether_it_allows_the_fixed_tar(spec, allows):
     assert watch.allows_at_least(spec, "8.0.2") is allows
 
 
-def manifests(npm: str, node_gyp: str) -> dict[str, dict]:
-    return {"npm": {"version": "13.0.0", "dependencies": {"tar": npm}},
-            "node-gyp": {"version": "14.0.0", "dependencies": {"tar": node_gyp}}}
+def manifests(**ranges: str) -> dict[str, dict]:
+    """Each watched package's latest, on tar 8 unless a range is given for it."""
+    return {name: {"version": "14.0.0",
+                   "dependencies": {"tar": ranges.get(name.replace("-", "_"), "^8.0.2")}}
+            for name in TAR.packages}
 
 
-@pytest.mark.parametrize("npm,node_gyp", [("^7.5.4", "^7.5.4"), ("^8.0.2", "^7.5.4"),
-                                          ("^7.5.4", "^8.0.2")])
-def test_tar_waits_until_both_npm_and_node_gyp_accept_8(npm, node_gyp):
-    verdict = watch.decide_dependency(TAR, "7.5.24", manifests(npm, node_gyp),
+def test_every_consumer_of_tar_that_npm_bundles_is_watched():
+    assert set(TAR.packages) == {"npm", "node-gyp", "pacote", "libnpmdiff"}
+
+
+@pytest.mark.parametrize("behind", ["npm", "node_gyp", "pacote", "libnpmdiff"])
+def test_tar_waits_while_any_one_of_them_asks_for_7(behind):
+    verdict = watch.decide_dependency(TAR, "7.5.24", manifests(**{behind: "^7.5.4"}),
                                       lambda: pytest.fail("asked for tar before it was due"))
     assert verdict.state == "waiting"
 
 
-def test_tar_is_due_once_both_accept_8():
-    verdict = watch.decide_dependency(TAR, "7.5.24", manifests("^8.0.2", "^7 || ^8"),
+def test_tar_is_due_once_all_accept_8():
+    verdict = watch.decide_dependency(TAR, "7.5.24", manifests(node_gyp="^7 || ^8"),
                                       lambda: "8.1.0")
     assert verdict.state == "due"
-    for said in ("from 7.5.24 to 8.1.0", "npm 13.0.0", "node-gyp 14.0.0", "TAR_SHA256",
-                 "changes/<this issue>.security.md", "`tar` entry is removed"):
+    for said in ("from 7.5.24 to 8.1.0", "npm 14.0.0", "pacote 14.0.0", "TAR_SHA256",
+                 "passes in CI", "changes/<this issue>.security.md", "`tar` entry is removed"):
         assert said in verdict.body, said
+    assert "Trivy" not in verdict.body
 
 
 def test_a_tar_pin_already_on_8_is_done():
@@ -187,31 +198,125 @@ def test_a_fetch_that_fails_stops_with_which_one_after_the_others_are_decided(mo
     assert "compose: nothing to do" in said and "tar: nothing to do" in said
 
 
-@pytest.mark.parametrize("titles,created", [
-    ("", True),
-    (f"{BUILDX.title} (again)\nanother\n", True),
-    (f"another\n{BUILDX.title}\n", False),
+# ── the layer that fetches: only the process and the socket are faked ──────────────────────────
+
+
+class World:
+    """GitHub behind `gh` and the npm registry behind `urlopen`, with every entry due."""
+
+    def __init__(self, monkeypatch):
+        self.asked: list[str] = []
+        self.created: list[dict[str, str]] = []
+        self.titles = ""
+        self.broken: set[str] = set()               # paths and addresses that fail
+        self.answers: dict[str, object] = {}        # the ones that answer something else
+        for wait in (BUILDX, COMPOSE):
+            old = watch.pin_of(wait)
+            self.answers[f"repos/{wait.repo}/releases?per_page=100"] = [release("v999.0.0")]
+            for tag, version in ((old, "v0.0.1"), ("v999.0.0", "v999.0.0")):
+                self.answers[f"repos/{wait.repo}/contents/go.mod?ref={tag}"] = gomod(
+                    version, module=wait.module)
+        for name in (*TAR.packages, "tar"):
+            self.answers[f"{watch.REGISTRY}/{name}/latest"] = {
+                "version": "8.1.0", "dependencies": {"tar": "^8.0.2"}}
+        monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+        monkeypatch.setattr(watch.subprocess, "run", self.run)
+        monkeypatch.setattr(watch.urllib.request, "urlopen", self.urlopen)
+
+    def run(self, command, **_):
+        assert command[:2] == ["gh", "api"], command
+        path = next(word for word in command[2:] if word.startswith("repos/"))
+        self.asked.append(path)
+        if path in self.broken:
+            raise subprocess.CalledProcessError(1, command, stderr="HTTP 502")
+        if path == "repos/o/r/issues?state=open&per_page=100":
+            out = self.titles
+        elif path == "repos/o/r/issues":
+            fields = [command[i + 1] for i, word in enumerate(command) if word == "-f"]
+            self.created.append(dict(field.split("=", 1) for field in fields))
+            out = "https://example.test/issues/1\n"
+        else:
+            out = self.answers[path]
+        return subprocess.CompletedProcess(command, 0, out if isinstance(out, str)
+                                           else json.dumps(out), "")
+
+    def urlopen(self, url, **_):
+        self.asked.append(url)
+        if url in self.broken:
+            raise urllib.error.URLError("no route")
+        return io.BytesIO(json.dumps(self.answers[url]).encode())
+
+
+@pytest.fixture
+def world(monkeypatch):
+    return World(monkeypatch)
+
+
+@pytest.mark.parametrize("wait", watch.WAITS, ids=[wait.key for wait in watch.WAITS])
+def test_each_entry_reads_its_own_repository_tags_and_packages(world, wait):
+    assert watch.decide(wait).state == "due"
+    if wait is TAR:
+        expected = [f"{watch.REGISTRY}/{name}/latest" for name in (*TAR.packages, "tar")]
+    else:
+        repo = {"buildx": "docker/buildx", "compose": "docker/compose"}[wait.key]
+        old = watch.pin_of(wait)
+        expected = [f"repos/{repo}/releases?per_page=100",
+                    f"repos/{repo}/contents/go.mod?ref={old}",
+                    f"repos/{repo}/contents/go.mod?ref=v999.0.0"]
+    assert set(world.asked) == set(expected)
+
+
+def test_open_creates_each_issue_in_the_configured_repository_with_its_priority(world):
+    assert watch.main(["--open"]) == 0
+    assert [(made["title"], made["labels[]"]) for made in world.created] == [
+        (wait.title, "p2") for wait in watch.WAITS]
+    assert "to v999.0.0" in world.created[0]["body"]
+    assert f"from {watch.pin_of(TAR)} to 8.1.0" in world.created[2]["body"]
+
+
+def test_no_issue_is_created_while_an_open_one_has_its_title(world):
+    world.titles = f"{BUILDX.title} (again)\n{COMPOSE.title}\n{TAR.title}\n"
+    assert watch.main(["--open"]) == 0
+    assert [made["title"] for made in world.created] == [BUILDX.title]
+
+
+@pytest.mark.parametrize("broken,key", [
+    ("repos/docker/buildx/releases?per_page=100", "buildx"),
+    (f"{watch.REGISTRY}/pacote/latest", "tar"),
 ])
-def test_an_issue_is_opened_only_when_no_open_one_has_its_title(monkeypatch, titles, created):
-    calls = []
-
-    def gh(what, *args):
-        calls.append(args)
-        return titles if "--paginate" in args else "https://example.test/issues/1\n"
-
-    monkeypatch.setattr(watch, "_gh", gh)
-    watch.open_issue("o/r", BUILDX.title, "body")
-    assert "repos/o/r/issues?state=open&per_page=100" in calls[0]
-    assert (len(calls) == 2) is created
-    if created:
-        assert f"title={BUILDX.title}" in calls[1]
+def test_a_failed_fetch_is_a_named_error_and_the_other_entries_go_on(world, capsys, broken, key):
+    world.broken.add(broken)
+    assert watch.main(["--open"]) == 1
+    assert f"::error::{key}: " in capsys.readouterr().out
+    assert [made["title"] for made in world.created] == [
+        wait.title for wait in watch.WAITS if wait.key != key]
 
 
-def test_without_open_nothing_is_written(monkeypatch, capsys):
-    monkeypatch.setattr(watch, "decide", lambda wait: watch.Verdict("due", "due", "the body"))
-    monkeypatch.setattr(watch, "open_issue", lambda *a: pytest.fail("wrote on a dry run"))
+@pytest.mark.parametrize("address,answer,key", [
+    ("repos/docker/buildx/releases?per_page=100", [{"tag_name": "v999.0.0"}], "buildx"),
+    ("repos/docker/buildx/releases?per_page=100", {"message": "rate limited"}, "buildx"),
+    ("repos/docker/buildx/releases?per_page=100", ["v999.0.0"], "buildx"),
+    (f"{watch.REGISTRY}/npm/latest", [], "tar"),
+    (f"{watch.REGISTRY}/npm/latest", {"version": "1.0.0", "dependencies": []}, "tar"),
+    (f"{watch.REGISTRY}/npm/latest", {"version": "1.0.0", "dependencies": {"tar": 8}}, "tar"),
+])
+def test_an_answer_of_another_shape_is_a_named_error_too(world, capsys, address, answer, key):
+    world.answers[address] = answer
+    assert watch.main(["--open"]) == 1
+    assert f"::error::{key}: " in capsys.readouterr().out
+    assert len(world.created) == len(watch.WAITS) - 1
+
+
+def test_without_open_nothing_is_written(world, capsys):
     assert watch.main([]) == 0
-    assert f"would open: {BUILDX.title}" in capsys.readouterr().out
+    assert world.created == []
+    assert f"would open (p2): {BUILDX.title}" in capsys.readouterr().out
+
+
+def test_the_help_names_no_card(capsys):
+    with pytest.raises(SystemExit):
+        watch.main(["--help"])
+    assert "#" not in capsys.readouterr().out
 
 
 def test_every_entry_has_its_own_title():
