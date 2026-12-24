@@ -12,13 +12,16 @@ import re
 from pydantic import BaseModel, Field
 
 from beeverforge.adapters.sandbox.registry import DEFAULT_BOX_IMAGE, BoxTraits, box_traits
-from beeverforge.contracts.project import ADJUST_PASSES
+from beeverforge.contracts.project import ADJUST_PASSES, STOPPED_DAYS
 from beeverforge.contracts.review import ReviewResult
 from beeverforge.contracts.review_threads import ThreadAnswer
 from beeverforge.contracts.run import (
     DeliveredDocument,
     ExpectedArtefact,
     FinishedChange,
+    KeptWork,
+    LeftToAPerson,
+    MainLine,
     PassAccount,
     RunResult,
     SetupRepair,
@@ -107,10 +110,22 @@ class JobParams(BaseModel):
     promote: bool = False
     approval_deadline_days: int = 3
     merge_deadline_days: int = 14  # how long to durably wait for the PR merge (A2)
-    # Single-line strict (ADR-0010): a job that hits an impediment PARKS holding the floor
-    # until the operator resumes/skips. This bounds a forgotten block — after it, the floor
-    # auto-frees (skip) so the queue can't be jammed forever by an unattended ticket.
-    impediment_deadline_days: int = 3
+    # HOW LONG A STOPPED JOB WAITS FOR AN ANSWER (ADR-0065) — the project's `stopped_days`, stamped
+    # by whoever starts the job. The people who can answer are told a day before; then the job ends,
+    # the card stays with them and its work is kept (`takes_up`). No clock skips a card.
+    impediment_deadline_days: int = STOPPED_DAYS
+    #: WHETHER THAT DEADLINE ENDS THE JOB (#1294): stamped False by whoever starts the job when
+    #: the project's Tech Lead's loop is ON (`contracts/tech_lead.py`), where a technical stop is
+    #: the Tech Lead's to try by its kind and then to escalate WITH ITS REPORT. Then the park waits
+    #: until somebody answers, as a decision does, for as long as a job may live. A history that
+    #: predates the field reads True: a job in flight replays the timer it started with.
+    deadline_skips: bool = True
+    #: WHAT AN EARLIER JOB OF THE CARD LEFT when it ended with no answer (`runtime/kept.py`), for
+    #: this one to go on from. None is every other job.
+    takes_up: KeptWork | None = None
+    #: When the job's first run began (ISO), for one that went on as a new run: the engine counts
+    #: the job's whole life from there. "" reads the run's own beginning.
+    began: str = ""
     #: The language this project's UNPROMPTED messages are written in (#124).
     #:
     #: A FIELD, NOT A LOOKUP, and the distinction is a replay one. The park announcement is
@@ -150,6 +165,8 @@ class JobParams(BaseModel):
     #: Defaults are a first run, so a history that predates them reads exactly what it did.
     another_pass: str = ""
     passes_spent: int = 0
+    #: of those, the ones a person asked for; None when the run before counted them all together
+    passes_asked: int | None = None
     change: int = 0
     #: WHETHER THIS JOB CLAIMS ITS CARD before it moves or writes anything (#749): the project's
     #: `shared_board`, stamped by whoever starts the job, for `language`'s reason — the workflow may
@@ -158,6 +175,20 @@ class JobParams(BaseModel):
     #: environment may name another. A history that predates the field reads False, and replays
     #: without a claim, as it ran.
     shared_board: bool = False
+    #: WHETHER THE PROJECT'S TECH LEAD IS A SESSION, stamped by whoever starts the job for the same
+    #: reason. It pushes with its own hands, also when no job holds the card, so a pull request this
+    #: job finds already open is read before anything is decided on it. A history that predates the
+    #: field reads False, and is asked nothing more.
+    lead_is_a_session: bool = False
+    #: WHETHER THE STOPS THIS JOB'S WORKFLOW MAKES CARRY THEIR CODE (`contracts/stop.py`), stamped
+    #: by whoever starts the job: what a stop is read as decides what the job does next. A history
+    #: that predates the field reads False, and is read by its words as it was.
+    stops_have_codes: bool = False
+    #: WHAT NAMES THE BRANCH OF THE CARD'S CHANGES when its ref alone does not (#1288): a card of
+    #: another repository, on a board that numbers its cards for its project
+    #: (`card_repo.branch_id`). Stamped by whoever starts the job, for `language`'s reason. "" is
+    #: the ref itself, for every other card and for every history that predates the field.
+    branch_id: str = ""
     #: THE PREFIX OF THIS JOB'S BRANCH (#742), stamped by whoever starts the job
     #: (`job_branch.for_a_new_job`), for `language`'s reason: the workflow may not read the
     #: environment, and a setting changed while this job's pull request is open must not move the
@@ -216,11 +247,19 @@ class RunJobInput(BaseModel):
     #: the source). Set by the workflow of a job that began after the rule (`_NAMES_ITS_TESTS`);
     #: False is every job recorded before it, whose builder was never asked: read per card.
     names_tests: bool = False
+    #: A PASS OF THIS JOB'S IS OUT AND NOBODY KNOWS HOW IT ENDED (a restart cut it): a walk that
+    #: finds the card's pull request open then calls nobody, for the job reads the change again
+    #: first and says itself whose the merge is (ADR-0003, "Who is told").
+    a_pass_is_out: bool = False
     #: HOW MANY TIMES THIS JOB ALREADY TRIED A SERVICE THAT DID NOT ANSWER AGAIN, and that it does
     #: so by itself: the box then calls no person about such a stop and says a usage limit once
     #: (`JobRunner._the_job_tries_again`). None is a run nothing tries again for: one of a job
     #: begun before this, or by hand.
     tried_again: int | None = None
+    #: THE CAUSES THIS JOB ALREADY RAN AGAIN FOR, once each, before anybody is asked (ADR-0065): the
+    #: box stays quiet about a stop the job is about to try (`techlead.one_try`). None is a job that
+    #: tries none, as above.
+    tried_once: list[str] | None = None
     #: THE JOB WAITED SINCE `image` WAS STAMPED ON IT (#694): it was parked and goes on, or this is
     #: a later change of its card. The activity then asks again which image the deployment uses
     #: (`activities._image_of_the_pass`). False is the pass that follows the launch.
@@ -410,6 +449,31 @@ class MergeCheckInput(BaseModel):
     head: str = ""
 
 
+class WhoseCommitsInput(BaseModel):
+    """Whether a pass a restart cut may be taken for a correction (`activities.only_the_factorys`,
+    #1303, F2): the pull request's commits the walk that found it open names, and what the factory
+    already knows it pushed itself."""
+
+    project: str
+    pr_url: str
+    first_read: str
+    known: list[str] = Field(default_factory=list)
+
+
+class MergeAskedInput(BaseModel):
+    """The project's merge policy, asked for a merge the Tech Lead wants to make
+    (`activities.what_holds_the_merge`): what the job last read of the change, and whether a pass
+    was made on it since the walk."""
+
+    project: str
+    result: RunResult
+    after_a_pass: bool = False
+
+
+#: What `complete_the_commit` answers when the forge says the head is another commit.
+THE_HEAD_MOVED = "moved"
+
+
 class PrEndingInput(BaseModel):
     """The question a job asks of its open pull request, on its own, until the answer changes:
     has it ended? `known` is the last answer (`open` | `unreadable`); `only_the_end` stops telling
@@ -419,6 +483,39 @@ class PrEndingInput(BaseModel):
     pr_url: str
     known: str = "open"
     only_the_end: bool = False
+
+
+class StopEndsInput(BaseModel):
+    """A stop nobody answered, said to the people who can answer it (ADR-0065): that its job ends
+    (`ended` False, with the moment in `until`), or that it has. `run` and `stop` name which stop of
+    which job, so each is said once. What the job had done travels with the second, to be kept."""
+
+    project: str
+    issue: str
+    run: str
+    stop: int = 0
+    ended: bool = False
+    until: str = ""
+    #: what it stopped on, in the job's own words, and the state it stopped in
+    note: str = ""
+    state: str = "on_hold"
+    #: an end nobody but the operators can do anything about: the requester is not told
+    operators_only: bool = False
+    #: the engine ended the job at its ceiling, whatever it was doing
+    by_time: bool = False
+    #: the pull request it had open; one that merged already and only its release was not answered
+    pr_url: str = ""
+    released: bool | None = None
+    work: KeptWork | None = None
+
+
+class PlaceInput(BaseModel):
+    """A job that a person answered asks for a place in its project's lane (ADR-0065), and since
+    when it waits for one: the one that waited longest is first."""
+
+    project: str
+    issue: str
+    since: str = ""
 
 
 class PrSeen(BaseModel):
@@ -446,11 +543,49 @@ class CiRepairInput(BaseModel):
     done_again: int = 0
     #: which change of the card the pull request is (#448 slice 4) — it names the branch
     change: int = 0
+    #: whether the job may have the build run again instead, when it is red only on the main line as
+    #: it was. False in an input written before it.
+    may_be_old: bool = False
+    #: whether the pass begins by taking today's main line into the branch: the card waited for a
+    #: red main line and nothing was pushed since. False in an input written before it.
+    main_in: bool = False
+
     #: `JobParams.branch_prefix` (#742), the other half of that name
     branch_prefix: str = ""
     #: THE CORRELATION ID OF THE ACTION THAT STARTED THE JOB (#43): every event this pass writes
     #: carries it. Empty on a history recorded before this field or a job no action started.
     correlation_id: str = ""
+
+class MainLookInput(BaseModel):
+    """Whether the main line moved since a card that waits for it was last held against it."""
+
+    project: str
+    issue: str
+    waits: MainLine
+
+
+class MainLook(BaseModel):
+    """Where the main line stands now ("" when the forge did not say), and whether the card's own
+    work is worth running on it: false when the line stands where it was red, for this card or for
+    another one of the project."""
+
+    commit: str = ""
+    go: bool = False
+
+
+class AfterMainInput(BaseModel):
+    """A card that waits for the main line, run on today's (`orchestrator/after_main.py`)."""
+
+    project: str
+    issue: str
+    pr_url: str
+    sandbox: str = Field(default_factory=default_sandbox)
+    #: which run of it this is, in the launcher's idempotency scope, as a repair's attempt is
+    attempt: int = 1
+    change: int = 0
+    branch_prefix: str = ""
+    #: what its merge is decided on (`RunResult.what_the_policy_reads`), and what it waits for
+    decided: dict = Field(default_factory=dict)
 
 
 class ConflictPassInput(CiRepairInput):
@@ -521,6 +656,8 @@ class AdjustInput(BaseModel):
     by: str = ""
     #: which change of the card the pull request is (#448 slice 4) — it names the branch
     change: int = 0
+    #: as `CiRepairInput.main_in`
+    main_in: bool = False
     #: `JobParams.branch_prefix` (#742), the other half of that name
     branch_prefix: str = ""
     #: THE CORRELATION ID OF THE ACTION THAT STARTED THE JOB (#43): every event this pass writes
@@ -538,6 +675,11 @@ class AnswerThreadsInput(BaseModel):
 
 #: `AdjustInput.source` for a pass whose words are the pull request's review comments (#330).
 REVIEW_THREAD = "review_thread"
+#: …and for the pass that brings the moved base into a pull request it conflicts with (ADR-0065).
+THE_BASE_MOVED = "the_base_moved"
+#: Whose name a pass the factory sends by itself is made in: `AdjustInput.by`, `AdjustedInput.by`.
+#: One a person asked the Tech Lead for carries the person's name beside it.
+THE_TECH_LEAD = "the Tech Lead"
 
 
 class ReviewPassInput(BaseModel):
@@ -569,6 +711,9 @@ class ReviewPassInput(BaseModel):
     #: THE CORRELATION ID OF THE ACTION THAT STARTED THE JOB (#43): every event this pass writes
     #: carries it. Empty on a history recorded before this field or a job no action started.
     correlation_id: str = ""
+    #: THE COMMIT THE CHANGE WAS FIRST READ AT, when the factory corrected it since and this reading
+    #: decides its merge (`orchestrator/read_again.py`). "" on every other reading.
+    first: str = ""
 
 
 class ReReviewSaidInput(BaseModel):
@@ -581,6 +726,33 @@ class ReReviewSaidInput(BaseModel):
     review: ReviewResult | None = None
     merges: bool = False
     reason: str = ""
+    #: WHY THE MERGE IS A PERSON'S FROM HERE, one of `contracts.run.WHY_A_PERSON_MERGES`: with no
+    #: `review`, the one telling a card gets; with one, the reading says what it did not look at.
+    #: "" elsewhere, and in every input recorded before it.
+    after_a_pass: str = ""
+    #: What its sentence names: the commit the head is no longer at, or the forge's last refusal.
+    detail: str = ""
+    #: …and what people had given to the head the pass may have replaced, taken back: `order`, a
+    #: Merge the forge had taken; `answer`, one that came while the pass ran.
+    taken_back: list[str] = Field(default_factory=list)
+    #: The card was told whose merge it is already, so the reading's comment does not say it again.
+    told: bool = False
+    #: No verdict stands from before, so the comment of a reading that came to nothing names none.
+    no_verdict: bool = False
+    #: Why a change asked for at the gate was not pushed (`review` None). "" elsewhere.
+    not_pushed: str = ""
+    #: Why a merge the Tech Lead asked for by itself was not made (`review` None). "" elsewhere.
+    not_merged: str = ""
+    #: THE TECH LEAD'S SESSION LOOKS AT THIS MERGE NEXT, before any person is asked: the reading's
+    #: comment says so in place of whose merge it is. False elsewhere.
+    lead_next: bool = False
+    #: A NEW REVIEW OF A CHANGE THE FACTORY CORRECTED: what it leaves to a person
+    #: (`review/left.py`), `[]` when it merges; None for every other reading, and on an input
+    #: recorded before it.
+    left: list[LeftToAPerson] | None = None
+    #: …the commit it read, and whether the Tech Lead sends the change back once more first.
+    commit: str = ""
+    sent_back: bool = False
 
 
 class PrDescriptionInput(BaseModel):
@@ -609,6 +781,8 @@ class WhoActsInput(BaseModel):
     said: str
     #: what did not answer, in the classifier's word (`voice.DETAIL`)
     detail: str = ""
+    #: …or what a job stopped on, in its own words
+    why: str = ""
     minutes: int = 0
     hours: int = 0
     tries: int = 0
@@ -634,6 +808,9 @@ class PromoteInput(BaseModel):
     #: THE CORRELATION ID OF THE ACTION THAT STARTED THE JOB (#43): every event this promotion
     #: writes carries it. Empty on a history recorded before this field or a job no action started.
     correlation_id: str = ""
+    #: How many minutes the workflow has waited for its deploys, when it looks again for as long as
+    #: one still runs (`PromotionRunner.waited`); None from a workflow that looks once.
+    waited: int | None = None
 
 
 class ReleaseInput(BaseModel):
@@ -646,6 +823,8 @@ class ReleaseInput(BaseModel):
     sandbox: str = ""
     #: see `PromoteInput.correlation_id`
     correlation_id: str = ""
+    #: see `PromoteInput.waited`
+    waited: int | None = None
 
 
 class GateSealInput(BaseModel):
@@ -793,6 +972,41 @@ class ProductBreakdownInput(BaseModel):
     #: next round while one is left, and told to the operators when none is. 0 by default, so a
     #: workflow started before rounds existed, which runs no other, never promises one.
     rounds_left: int = 0
+    #: how many rounds of this breakdown went on with the cards the one before had no time for: each
+    #: round's telling is its own
+    gone_on: int = 0
+    #: WHAT THE PRODUCT ROLE FOUND WHILE IT LOOKED (where this lives, what exists), handed to the
+    #: Tech Lead who writes the cards of a project whose role is a session (`roles/breakdown.py`);
+    #: never laid in the chat. A payload of an older caller carries none.
+    for_the_tech_lead: str = ""
+    #: WHETHER THE YES THAT AGREED THE REQUIREMENT ALSO HAD ITS WORK BUILT: the cards this
+    #: breakdown writes new go in the queue when it ends, and none else. False by default, so a
+    #: breakdown a page or a command line asks for puts nothing in the queue.
+    build: bool = False
+
+
+class TechLeadCardsInput(BaseModel):
+    """What the product role handed to the Tech Lead: a fault, a small change, or a card to correct
+    (`roles/handed_cards.py`), to be written ON THE WORKER, in the background, whoever asked.
+
+    `order` is the hand-over whole (what the person said in their words, what the role found,
+    whether it is a fault, the requirement or the card it is about, whether they asked to have it
+    built); `conversation`, `room` and `requester` are where it was asked and who asked, and that
+    conversation is told what became of it when it ends."""
+
+    project: str
+    order: dict
+    conversation: str = ""
+    room: str = ""
+    requester: str = ""
+    actor: str = ""
+    language: str = ""
+
+
+def techlead_cards_workflow_id(project: str, order_id: str) -> str:
+    """The one execution a hand-over runs as: asked again for the same turn, it is the same one,
+    so nothing is written twice."""
+    return f"beeverforge-techlead-cards-{project}-{order_id}"
 
 
 #: THE MOST ROUNDS ONE BREAKDOWN RUNS: the first, and one more for the cards only their writer can
@@ -802,6 +1016,10 @@ class ProductBreakdownInput(BaseModel):
 #: filed twice. So the bound is the cost of a second decomposition, once. Past it, the operators
 #: are told.
 BREAKDOWN_ROUNDS = 2
+#: …AND THE MOST THAT GO ON WITH THE CARDS A ROUND HAD NO TIME FOR, beside those: a large
+#: requirement is broken down to its end, where a person was asked to ask again. Each follows a
+#: round that filed a card, so one that files none ends as before.
+BREAKDOWN_GOES_ON = 6
 #: HOW MANY TIMES A ROUND OF THE BREAKDOWN IS RUN AGAIN BECAUSE ITS WORKER WENT AWAY — restarted by
 #: an install, or silent past the heartbeat — beyond its first run. A round run again is the SAME
 #: round (the same `rounds_left`), not the next one, and it files nothing twice: the cards it filed
@@ -980,6 +1198,9 @@ class Arrival(BaseModel):
     language: str = ""
     agent_name: str = ""
     fast: bool = False
+    #: the project's role is a session: the conversation writes none of its own sentences (hand-off
+    #: at the bound), the role speaks. Absent in an old history: False, as it was
+    session: bool = False
     replies: list[dict] = Field(default_factory=list)
     #: What the speaker was looking at (#266 slice 5) — the page context the row ADMITTED
     #: (`product/page.py::admit`), carried to the turn as data, never re-read from a browser.
@@ -1067,6 +1288,17 @@ class ConversationInput(BaseModel):
     seq: int = 0
     joined: bool = False
     overheard: list[Arrival] = Field(default_factory=list)
+
+
+class TechLeadStopInput(BaseModel):
+    """One stop told to a project's tech lead, where the tech lead is a session (#1294): what
+    stopped, in the factory's words, and how many times it was told before."""
+
+    project: str
+    key: str
+    text: str
+    card: str = ""
+    before: int = 0
 
 
 class TurnInput(BaseModel):
@@ -1185,6 +1417,11 @@ class HoldSyncInput(BaseModel):
     note: str = ""
     #: Who merged the pull request by hand, for the `merged` row's `by` ("" when the job did).
     merged_by: str = ""
+    #: THE JOB'S BOX, for a job that ends skipped: its kind and which change of the card it built,
+    #: so one a dead worker left on the host goes with the card (`settle_ticket`). `""` for an input
+    #: recorded before this field: nothing is looked for.
+    sandbox: str = ""
+    change: int = 0
     #: The job's pull request, for the ending row `record_outcome` writes (#609). `""` for an input
     #: recorded before this field, or a job that opened none.
     pr_url: str = ""
@@ -1232,6 +1469,12 @@ class HoldSyncInput(BaseModel):
     #: card's record (`facts["deploy"]`), where the roles read why a deploy failed. None for any
     #: other park, and for an input recorded before this field.
     deploy: dict | None = None
+    #: THE PARK IS THE TECH LEAD'S SESSION'S before any person's: the card says so, stays in its
+    #: column and nobody is told. False for every other park and every input before this field.
+    lead: bool = False
+    #: WHAT THE STOP IS, AS DATA (`contracts.stop.told`): its code for the card's record, and the
+    #: whole entry for the diagnosis. None for a stop made before stops had a code.
+    stop: dict | None = None
 
 
 class ReadyForYouInput(BaseModel):
@@ -1243,6 +1486,9 @@ class ReadyForYouInput(BaseModel):
     issue: str
     pr_url: str
     verdict: dict | None = None
+    #: the pull request's reviewers are asked on the forge too: nobody asked them while the Tech
+    #: Lead's session looked at it
+    ask_reviewers: bool = False
 
 
 class MergedInput(BaseModel):
@@ -1315,6 +1561,10 @@ class DeployWatchInput(BaseModel):
     #: THE CORRELATION ID OF THE ACTION OR JOB THAT STARTED THIS WATCH (#43), for the ending line
     #: it writes into the card's journal; empty on a watch started before this field.
     correlation_id: str = ""
+    #: THE PROJECT'S TECH LEAD IS A SESSION (`JobParams.lead_is_a_session`): a deploy that did not
+    #: go green goes to it before any person, and nobody's channel hears of it. False for every
+    #: watch started before this field.
+    lead_first: bool = False
 
 
 class RunContentsInput(BaseModel):
@@ -1331,6 +1581,9 @@ class DeployStatusInput(BaseModel):
     """One deploy-status probe: read the deploy workflow's run on a merge commit (ADR-0005)."""
 
     project: str
+    #: The card, whose repository the pipeline is of (C-18): a watch started before this field names
+    #: none, and reads the project's own as it did.
+    issue: str = ""
     pr_url: str
     workflow: str
 

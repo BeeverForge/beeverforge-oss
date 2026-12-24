@@ -355,7 +355,7 @@ async def test_a_durable_start_stamps_the_correlation_id_on_the_job_params(store
             if False:
                 yield None
 
-        async def start_workflow(self, workflow_type, params, *, id, task_queue):  # noqa: A002
+        async def start_workflow(self, workflow_type, params, *, id, task_queue, **_kw):  # noqa: A002
             self.launched.append((id, params))
 
     class _Await:
@@ -656,3 +656,35 @@ def test_the_cli_lists_records_by_actor_action_project_outcome_and_period(
     assert refused_filter.exit_code != 0 and "limit" in refused_filter.output.lower()
     bad_period = CliRunner().invoke(cli.app, ["audit", "--since", "yesterday-ish"])
     assert bad_period.exit_code != 0 and "since" in bad_period.output.lower()
+
+
+async def test_an_old_record_within_retention_is_still_read_past_one_page(store, registry,
+                                                                          monkeypatch):
+    from beeverforge.observability import audit
+
+    monkeypatch.setattr(audit, "PAGE_ROWS", 3, raising=False)
+    monkeypatch.setattr(audit, "SCAN_LIMIT", 3, raising=False)
+    _row(monkeypatch, "skip")
+    for number in range(1, 9):
+        await actions.perform("skip", by=actions.SYSTEM, project="demo", issue=str(number))
+
+    every = audit.records(limit=100)
+
+    assert [r.params["issue"] for r in every] == [str(n) for n in range(1, 9)]
+    assert [r.params["issue"] for r in audit.records(until=every[1].ts)] == ["1", "2"]
+    assert [r.params["issue"] for r in audit.records(limit=2)] == ["7", "8"]
+
+
+async def test_the_record_is_written_off_the_event_loop(store, registry, monkeypatch):
+    import threading
+
+    from beeverforge.observability import audit
+
+    wrote_on = []
+    monkeypatch.setattr(audit, "emit", lambda record, **_kw: wrote_on.append(
+        threading.get_ident()))
+    _row(monkeypatch, "skip")
+
+    await actions.perform("skip", by=actions.SYSTEM, project="demo", issue="1")
+
+    assert wrote_on and wrote_on != [threading.get_ident()]

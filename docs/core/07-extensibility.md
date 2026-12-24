@@ -555,6 +555,7 @@ its table is the panel, and the chat rows arrive as `beeverforge-slack`'s entry 
 ```yaml
 mixed_modules:
   - beeverforge/cli.py                          # adapters/github_app — `bot-token`, the deployment-level proof of the App trio (docs/setup/github.md)
+  - beeverforge/testing/vendors.py              # adapters/azure_devops — its REST client's stand-in, which refuses with the client's own error
 ```
 
 Nine entries left this list between 2026-08-25 and 2026-08-26. Four went with the cloud cut,
@@ -564,7 +565,8 @@ went when the API budget became a question on the tracker port (`TrackerAdapter.
 both) and the forge credential became a question on the credential registry: `actions/catalog.py`,
 `api/app.py`, `doctor.py`, `floor/reading.py` and `runtime/temporal/activities.py` no longer
 import a vendor module by name. What `cli.py` keeps is the one command that IS about the
-reference vendor's App by name.
+reference vendor's App by name. `testing/vendors.py` runs in no deployment: it stands in for each
+vendor while the shipped adapters are put to one contract (`conformance/contract.py`).
 
 ### 10.1 What a remote box's launcher is handed
 

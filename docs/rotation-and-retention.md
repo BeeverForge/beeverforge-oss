@@ -91,7 +91,8 @@ failure mode.
 similar ids stay distinguishable **without ever exposing the secret** — the credential is
 computed by the adapter (which holds the token); the core only surfaces the opaque dict. The
 tile updates at **phase boundaries** (plan/execute complete), not mid-phase. A paused job shows
-`⏸ paused (usage limit) — resumes after …` and holds the floor (single-line strict, ADR-0010).
+`⏸ paused (usage limit) — resumes after …` and holds its place: nothing is asked of a person
+(ADR-0065).
 
 ### One picture
 
@@ -383,6 +384,20 @@ in-box orchestrator, while the terminal state is decided by the workflow after t
 `#89`'s file stopped at `reviewing`, so a parked job read as still-reviewing for ever. Every exit
 of `JobWorkflow.run` now records its outcome (`record_outcome`), appended — the run's own states
 stay true, and what it became is added after them.
+
+### What a job that ended with no answer had done
+
+A card whose stop nobody answered keeps what its job had done (ADR-0065). Two small files in
+`BEEVERFORGE_STATE_DIR` belong to it and to the count of the places:
+
+| what | how long | where |
+|---|---|---|
+| the question, its options, the documents and the branch, for the card's next job | until a new job takes it up or a person sets the card aside | `kept/<project>/<card>.json`, readable by its owner only |
+| the places just given to a job, so that two doors do not give the same one | three minutes each | `lane-places.json` |
+
+The documents are also put on a branch of the product's context repository
+(`beeverforge/<card>-kept-<time>`), for a person to read. Nothing deletes that branch, nor the
+card's own branch on the forge: delete them when the card is done with.
 
 ### Where it lives
 

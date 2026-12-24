@@ -201,7 +201,7 @@ def _agent_finished(repo, tmp_path):
 
 def _gate_repair(repo, tmp_path):
     return (_run(repo, tmp_path, _Executor(repairs=(straddling(150),)),
-                 Manifest(validate={"test": "test -f fixed.txt"})), "repair 1: ")
+                 Manifest(validate={"test": spine.of_the_card("test -f fixed.txt")})), "repair 1: ")
 
 
 def _suppression_repair(repo, tmp_path):

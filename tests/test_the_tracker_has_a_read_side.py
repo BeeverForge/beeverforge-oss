@@ -32,7 +32,7 @@ import subprocess
 import pytest
 
 from beeverforge.adapters.azure_devops import AzureDevOpsClient, AzureDevOpsError
-from beeverforge.adapters.tracker.azure_devops import _LIST_CEILING, AzureBoardsTracker
+from beeverforge.adapters.tracker.azure_devops import _IDS_PAGE, AzureBoardsTracker
 from beeverforge.adapters.tracker.base import (
     LIST_STATES,
     TicketComment,
@@ -789,7 +789,7 @@ def test_a_LIMIT_is_spent_on_the_cards_that_SURVIVE_the_state_filter():
     assert [t.ref for t in tracker.list_tickets(state="closed", limit=1)] == ["9"]
 
     (wiql,) = [c for c in tracker.recorded.calls if c["path"] == "wit/wiql"]
-    assert wiql["params"]["$top"] == _LIST_CEILING, (
+    assert wiql["params"]["$top"] == _IDS_PAGE, (
         "the caller's limit reached the query, so it was spent before the filter ever ran")
 
 

@@ -1,19 +1,24 @@
-"""The environment that keeps a host git call carrying the platform's own forge credential from
-consulting any configured credential helper (#744).
+"""Git is handed its sign-in by its environment: the one door every host git call that carries the
+platform's own forge credential goes through (`signed`), and no configured credential helper is
+asked to get, store or erase it (#744).
 
-WHY. A helper in the person's system or user git config is asked by every git call that runs with
-that config in effect: to `get` a credential before an authenticated request, to `store` the one
-that worked and to `erase` the one the forge refused. On macOS the Command Line Tools' system
-gitconfig sets `credential.helper=osxkeychain`, so a clone or fetch made with the deployment's
-token in its URL wrote that token into the operator's login keychain. `GIT_TERMINAL_PROMPT=0`
-(#45) stops a prompt; it does not stop a helper from being asked. An empty `credential.helper` at
-command scope resets the helper list read from the system, global and local config, so no helper
-is asked at all.
+A forge answers an address with the credential in its userinfo (`https://x-access-token:<token>@…`,
+`https://beeverforge:<token>@dev.azure.com/…`). `signed` takes such a call and answers it with every
+address as anybody writes it, and the environment git signs in from. A clone made this way records
+the plain address as its `origin`, so a later push to `origin` is handed the address it was cloned
+from (`forge`).
 
-WHY THE ENVIRONMENT AND NOT `-c credential.helper=`. `GIT_CONFIG_COUNT/KEY/VALUE` composes with
-the entries already counted there (a deployment's own, the repo cache's `insteadOf`), and every
-git process that inherits it reads it — a partial clone's lazy blob fetches included, which no
-command line reaches.
+WHY NO OTHER HELPER IS ASKED. A helper in the person's system or user git config is asked by every
+git call that runs with that config in effect: to `get` a credential before an authenticated
+request, to `store` the one that worked and to `erase` the one the forge refused. On macOS the
+Command Line Tools' system gitconfig sets `credential.helper=osxkeychain`, so a clone or fetch made
+with the deployment's token wrote that token into the operator's login keychain.
+`GIT_TERMINAL_PROMPT=0` (#45) stops a prompt; it does not stop a helper from being asked. An empty
+`credential.helper` at command scope resets the helper list read from the system, global and local
+config, so no helper of theirs is asked at all.
+
+`GIT_CONFIG_COUNT/KEY/VALUE` composes with the entries already counted there (a deployment's own),
+and every git process that inherits it reads it, a partial clone's lazy blob fetches included.
 
 Apart from `gitpin`, which pins transports and hooks by command-line `-c`: this is a setting
 carried by the environment, with its own reason to change.
@@ -24,11 +29,25 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Mapping, Sequence
+from urllib.parse import unquote
 
-#: A URL's userinfo, which is how both forges hand git the platform's token
-#: (`https://x-access-token:<token>@…`, `https://beeverforge:<token>@dev.azure.com/…`). The scheme
-#: is captured, so `USERINFO_URL.sub(r"\1", url)` is the URL with its credential taken out.
+#: A URL's userinfo, which is how both forges answer the platform's token. The scheme is captured,
+#: so `USERINFO_URL.sub(r"\1", url)` is the URL with its credential taken out.
 USERINFO_URL = re.compile(r"([a-z][a-z0-9+.-]*://)[^@/\s]+@", re.IGNORECASE)
+
+#: An address with a name and a word to sign in with: its scheme, its userinfo, its host and port.
+#: An `ssh` one has a user name there, which is part of where it is. Only an argument that IS one:
+#: a message that quotes an address is a message.
+_SIGNED_ADDRESS = re.compile(
+    r"\A((?!(?:git\+)?ssh:)[a-z][a-z0-9+.-]*://)([^@/\s]+)@([^/?#\s]*)(?=\S*\Z)", re.IGNORECASE)
+
+#: What `_ANSWERS` reads: the name and the word of the one call they are set for.
+NAME_VARIABLE, WORD_VARIABLE = "BEEVERFORGE_GIT_NAME", "BEEVERFORGE_GIT_WORD"
+#: The helper git asks for them, of the address's own host and no other. A name with no word beside
+#: it is answered alone, and git goes on as it does for one.
+_ANSWERS = ("!f() { test \"$1\" = get || exit 0; printf 'username=%s\\n' \"$" + NAME_VARIABLE
+            + "\"; test -z \"$" + WORD_VARIABLE + "\" || printf 'password=%s\\n' \"$"
+            + WORD_VARIABLE + "\"; }; f")
 
 
 def carries_credential(url: str | None) -> bool:
@@ -44,22 +63,21 @@ def carries_credential(url: str | None) -> bool:
 
 
 def reached(argv: Sequence[str]) -> str | None:
-    """The argument of a git command line that carries a credential — the forge a clone, a probe,
-    a fetch or a push reaches with the platform's token — or None when none does. A module whose
-    runner hands every command it runs to `forge_env(reached(argv))` covers each of its calls that
-    names such a URL, the ones written later included.
-
-    A BARE REMOTE NAME IS NOT A FORGE URL. `origin` carries no userinfo, so a push or fetch that
-    names only `origin` is read as reaching none, even when `origin` was cloned from a
-    credentialed URL. That is safe at each caller because none leaves such a call to this
-    function alone: the runners that read the forge off the command line (the product role's,
-    the manifest proposal's — the context onboarding included —, the boxed job's, the preview's)
-    name the credentialed URL on every clone, probe, fetch and push they make (the manifest
-    proposal and the boxed job also rewrite `origin` to a tokenless URL after cloning), and the
-    modules that push to `origin` (the context's seeding, listing and declaration, the knowledge
-    pipeline's publish) build their environment from the URL they cloned, or hand the runner
-    that URL as its `forge`, so the push to `origin` clears the helper too."""
+    """The argument of a git call that carries a credential, or None when none does."""
     return next((arg for arg in argv if carries_credential(arg)), None)
+
+
+def plain(address: str) -> str:
+    """`address` as anybody writes it: with the name and the word git would sign in with taken out.
+    Anything else, an `ssh` address included, is answered as it is."""
+    return _SIGNED_ADDRESS.sub(r"\1\3", address, count=1)
+
+
+def _holds_a_word(address: str) -> bool:
+    """Whether `address` holds a word to sign in with, and not a user name alone: a person's own
+    remote may name its user (`https://org@dev.azure.com/…`), and their own helper answers it."""
+    found = _SIGNED_ADDRESS.match(address)
+    return bool(found and ":" in found[2])
 
 
 def appended(env: Mapping[str, str], key: str, value: str) -> dict[str, str]:
@@ -81,23 +99,30 @@ def helper_cleared(env: Mapping[str, str]) -> dict[str, str]:
     return appended(env, "credential.helper", "")
 
 
-def forge_env(remote_url: str | None,
-              env: Mapping[str, str] | None = None) -> dict[str, str] | None:
-    """The whole environment for a host call that reaches the forge's `remote_url` when it carries
-    the platform's own credential: `env` with every configured credential helper cleared, so none
-    is asked to get, store or erase the token. `env` is the environment the call would otherwise
-    run in — a module that builds its own passes it, and its entries are kept; None reads the
-    process environment, `os.environ`. None (the call runs as it would have, the person's own
-    helper included) when there is no forge URL and `origin` is used, or when the URL carries no
-    credential (a `forge: local` path)."""
-    if not carries_credential(remote_url):
-        return None
-    base = os.environ if env is None else env
-    return {**base, **helper_cleared(base)}
+def signed(argv: Sequence[str], env: Mapping[str, str] | None = None, *,
+           forge: str | None = None, theirs: bool = False
+           ) -> tuple[list[str], dict[str, str] | None]:
+    """`(argv, env)` of a host git call as it is started: GIT IS HANDED ITS SIGN-IN BY ITS
+    ENVIRONMENT. Every address in `argv` is the plain one, and `env`, the environment the call would
+    otherwise run in (None is this process's), has what git signs in with and every configured
+    credential helper cleared.
 
-
-def cleared_for(remote_url: str | None, env: Mapping[str, str]) -> dict[str, str]:
-    """`env`, the environment a module built for a call that may reach `remote_url`, as the call
-    runs with it: every configured credential helper cleared when the URL carries the platform's
-    own credential (`forge_env`), and `env` as it is when it carries none."""
-    return forge_env(remote_url, env) or dict(env)
+    The credential is the one of the first address that carries one: `forge`, for a push or a fetch
+    that names only `origin`, else one in `argv`. A call that reaches none is answered as it is,
+    `env` included: the person's own remote keeps their own configuration. `theirs` says the remote
+    is a person's `origin`: one that names its user and nothing more is answered by their helper."""
+    address = reached((forge or "", *argv))
+    if address is None or (theirs and not _holds_a_word(address)):
+        return list(argv), None if env is None else dict(env)
+    out = dict(os.environ if env is None else env)
+    out.update(helper_cleared(out))
+    if found := _SIGNED_ADDRESS.match(address):
+        scheme, userinfo, host = found.groups()
+        name, _, word = userinfo.partition(":")
+        out.update({NAME_VARIABLE: unquote(name), WORD_VARIABLE: unquote(word)})
+        out.update(appended(out, f"credential.{scheme}{host}.helper", _ANSWERS))
+        # THE ADDRESS STAYS THE ONE THE FORGE GAVE: a person's configuration may rewrite the host's
+        # (`url.git@….insteadOf`), and git takes the longest match
+        for rewrites in ("insteadOf", "pushInsteadOf"):
+            out.update(appended(out, f"url.{plain(address)}.{rewrites}", plain(address)))
+    return [plain(arg) for arg in argv], out

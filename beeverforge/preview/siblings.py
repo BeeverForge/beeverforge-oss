@@ -78,7 +78,9 @@ def cards_citing(requirement: int, tickets: Iterable, *, sources: Iterable[str],
             continue
         if _cited_requirement(getattr(card, "body", "") or "") != requirement:
             continue
-        repo, number = split_repo_ref(getattr(card, "number", ""), default_repo)
+        # …OR THE REPOSITORY ITS BOARD KEEPS BESIDE IT, when its ref cannot say it (#1288)
+        repo, number = split_repo_ref(getattr(card, "number", ""),
+                                      str(getattr(card, "repo", "") or "") or default_repo)
         number = number.lstrip("#")
         if not number.isdigit():
             continue
@@ -96,15 +98,25 @@ def of_requirement(requirement: int, tickets: Iterable, *, sources: Iterable[str
                    default_repo: str, forge, project=None) -> Changes:
     """The unit of a requirement: every sibling's pull request the platform opened and the forge
     reports open, each in its own repository — and a sentence for each sibling that has none, or
-    that could not be asked about."""
+    that could not be asked about. `project` is the board's, which names the branch of a card it
+    keeps for another repository (`card_repo.branch_id`)."""
+    from beeverforge.product.config import repo_match
+    from beeverforge.runtime.card_repo import beside_the_project
+
+    tickets = list(tickets)
     siblings, missing = cards_citing(requirement, tickets, sources=sources,
                                      default_repo=default_repo)
+    beside = {str(card.number) for card in tickets if getattr(card, "repo", "")
+              and not repo_match(card.repo, default_repo)}
     out: list[Change] = []
     for repo, number in siblings:
         card = f"{short(repo)}#{number}"
         branch = ""
+        own = (beside_the_project(str(getattr(project, "name", "") or ""), number)
+               if number in beside else "")
         try:
-            url, branch = pull_request_of(project, f"{repo}#{number}", forge, repo=repo)
+            url, branch = pull_request_of(project, f"{repo}#{number}", forge, repo=repo,
+                                          branch_id=own)
             state = forge.pr_status(pr=url, repo=repo) if url else ""
         except Exception as exc:  # noqa: BLE001 — unread is said, never judged open or absent
             log.info("could not ask about %s's pull request (%s)", card, redact(str(exc))[:160])

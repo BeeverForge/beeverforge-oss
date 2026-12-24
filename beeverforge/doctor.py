@@ -55,6 +55,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from beeverforge import namespace
+from beeverforge.adapters.abilities import BOARD, Ability
 
 if TYPE_CHECKING:
     from beeverforge.adapters.agent.base import DocumentFit
@@ -461,6 +462,9 @@ class Probes:
     #: method: it answered False on every deployment and only a test's lambda ever said True. A
     #: required review is one of these rows — a blocking `process` gate — so it is read from them.
     merge_gates: Callable[[], list[dict] | Exception | None] | None = None
+    #: What a merge under `merge_policy: auto` takes here (`takes_the_commit_that_was_read`);
+    #: it raises `TheBaseWasNotRead` when the forge did not answer. None = an older Probes.
+    takes: Callable[[], object] | None = None
     #: What the forge's credential may not read of this repository's checks, in the forge row's
     #: words (`forge/base.py::unread_checks_of`, #963), or "" for nothing: then no line is
     #: printed. None = an older Probes; the check is skipped.
@@ -542,6 +546,19 @@ class Probes:
     #: How this machine searches and reads a product (`ReadingState`) — None for a project with no
     #: product module, whose documents nobody reads (#337). None = an older Probes, too.
     product_reading: Callable[[], ReadingState] | None = None
+    #: `(project, harness)` when the registry asks for `product.conversation: session` on a harness
+    #: that cannot hold one — the role then answers every message with "I cannot answer" — else
+    #: None. None = a project with no product module, or an older Probes: no line.
+    product_conversation: Callable[[], tuple[str, str] | None] | None = None
+    #: `(project, harness)` when the registry asks for `tech_lead.mode: session` on a harness that
+    #: cannot hold one — a stop is then told to nobody, until it reaches the operators after four
+    #: tries — else None. None = a project that does not ask for it, or an older Probes: no line.
+    tech_lead_session: Callable[[], tuple[str, str] | None] | None = None
+    #: `(ok, message, remedy)`: how this project's stopped cards are handled, how its start check
+    #: stands and who answers for its product role, with who set each; then which projects of the
+    #: deployment run which, and the ones this version refuses for a word it does not know
+    #: (`ops/modes.py`). None = an older Probes.
+    project_modes: Callable[[], tuple[bool, str, str]] | None = None
     #: `(per_role_bytes, note, fit)` — how many BYTES each declared document role takes (after
     #: `_MAX_DOC_CHARS` truncation); on a deployment whose prompt rides the command line, how the
     #: prompt a pass carries for a blank card compares with the line the pass refuses at (#7,
@@ -618,6 +635,11 @@ class Probes:
     #: engine or the forge did not answer). Asked only when `shared_board` is on. None = an older
     #: Probes; the line is not printed.
     held_claims: Callable[[], list[str] | None] | None = None
+    #: `(the project's language, [(axis, what people lose on its adapter)])` for the forge, the
+    #: tracker and the board this project has (`adapters/abilities.py::Abilities.missing`); an
+    #: adapter that could not be built is left out, and another line says why. None = an older
+    #: Probes; the line is not printed.
+    abilities: Callable[[], tuple[str, list[tuple[str, list[Ability]]]]] | None = None
     #: Whether a job can clone the code from where the project is registered (#937). None = an
     #: older Probes; the line is not printed.
     repo_path: Callable[[], Finding] | None = None
@@ -630,7 +652,7 @@ class Probes:
 NEEDS_THE_CODE = frozenset({"repo_path", "manifest", "guidelines", "quality_floor", "ci_declared",
                             "box_proof", "api_budget", "box_identity", "board_columns",
                             "board_stages", "board_intake", "merge_gates", "ci_read",
-                            "post_merge", "documents", "knowledge_bundle"})
+                            "post_merge", "documents", "knowledge_bundle", "abilities"})
 
 
 #: The remedy every check inherits when it could not run because the manifest is not written yet.
@@ -752,6 +774,8 @@ def diagnose(probes: Probes) -> Report:
         *([_guarded("pickup_requires_any", lambda: _pickup_requires_any(probes))]
           if probes.pickup_requires_any else []),
         *([_guarded("rounds", lambda: _rounds(probes))] if probes.rounds else []),
+        *([_guarded("project_modes", lambda: Finding("project_modes", *probes.project_modes()))]
+          if probes.project_modes else []),
         *([_guarded("deployment", lambda: _deployment(probes)),
            _guarded("shared_board", lambda: _shared_board(probes))]
           if probes.shared_board else []),
@@ -761,6 +785,7 @@ def diagnose(probes: Probes) -> Report:
         *_board_stages(probes),
         *_pid_findings(probes),
         *([_guarded("merge_gates", lambda: _merge_gates(probes))] if probes.merge_gates else []),
+        *([_guarded("abilities", lambda: _abilities(probes))] if probes.abilities else []),
         *_ci_read(probes),
         _guarded("post_merge", lambda: _post_merge(probes)),
         _guarded("product_link", lambda: _product(probes)),
@@ -773,6 +798,10 @@ def diagnose(probes: Probes) -> Report:
         findings.extend(_preview_findings(probes))
     if probes.product_reading:
         findings.extend(_reading_findings(probes))
+    if probes.product_conversation:
+        findings.extend(_conversation_findings(probes))
+    if probes.tech_lead_session:
+        findings.extend(_tech_lead_session_findings(probes))
     if probes.inlined_documents:
         findings.append(_guarded("documents", lambda: _documents(probes)))
     name, said = probes.before_its_code
@@ -859,6 +888,42 @@ def _reading_findings(p: Probes) -> list[Finding]:
                         "raw error from inside the worker")]
     return [_guarded("product_search", lambda: _product_search(state)),
             _guarded("product_reading", lambda: _product_reading(state))]
+
+
+def _conversation_findings(p: Probes) -> list[Finding]:
+    """A line only when the setting cannot hold: a project on `classic`, or on `session` with a
+    harness that holds one, has nothing to report."""
+    try:
+        stuck = p.product_conversation()
+    except Exception as exc:  # a probe that fails is a line, never a missing one
+        return [Finding("product_conversation", False,
+                        f"could not check the product role's conversation setting: {exc}")]
+    if stuck is None:
+        return []
+    project, harness = stuck
+    return [Finding("product_conversation", False,
+                    f"{project} asks for `product.conversation: session`, and the product role's "
+                    f"harness `{harness}` cannot hold a continuing session — every message to the "
+                    f"role is answered with \"I cannot answer\"",
+                    f"beeverforge product conversation {project} classic")]
+
+
+def _tech_lead_session_findings(p: Probes) -> list[Finding]:
+    """A line only when the setting cannot hold, as the product role's own is."""
+    try:
+        stuck = p.tech_lead_session()
+    except Exception as exc:  # a probe that fails is a line, never a missing one
+        return [Finding("tech_lead_session", False,
+                        f"could not check the tech lead's session setting: {exc}")]
+    if stuck is None:
+        return []
+    project, harness = stuck
+    return [Finding("tech_lead_session", False,
+                    f"{project} asks for `tech_lead.mode: session`, and the tech lead's harness "
+                    f"`{harness}` cannot hold a continuing session — no stop is ever told to it, "
+                    f"and the operators hear of each stop only after four tries",
+                    f"set `harness:` (or BEEVERFORGE_HARNESS_TECHLEAD) to one that holds a "
+                    f"session, or go back: beeverforge project tech-lead {project} off")]
 
 
 def _product_search(state: ReadingState) -> Finding:
@@ -2737,29 +2802,13 @@ def _post_merge(p: Probes) -> Finding:
 
     So this check says which of the three worlds a project is in, and the remedy names the key.
 
-    A FAILURE FOR WHAT THIS DEPLOYMENT CANNOT DO (#172). A chain declared on a box that has no
-    promotion is not a choice, it is a job that fails after its merge — see the check below.
+    A CHAIN IS NOT REFUSED ON A LOCAL BOX ANY MORE (#1438; it was, by #172). The durable workflow
+    promotes whenever the manifest declares environments, and every box now walks the chain: a
+    remote box as a task of its own, any other on the worker (`activities._run_promotion`).
     """
     manifest = p.manifest()
     watch = getattr(manifest, "post_merge_deploy", None)
     envs = list(getattr(manifest, "environments", {}) or {})
-    # A CHAIN THIS DEPLOYMENT'S BOX CANNOT WALK (#172). The durable workflow promotes whenever the
-    # manifest declares environments — `should_promote = params.promote or
-    # bool(result.environments)`, and `result.environments` is `manifest.environments.keys()` —
-    # with or without a deploy watch, and `_run_promotion` refuses every box that is not remote.
-    # So this check said `ok … the promotion chain observes …` and the job it let through failed
-    # AFTER its merge, card short of Done, the remedy arriving on the path where it costs the most.
-    # Same question (`installed_box_traits(...).remote`), same words (`no_local_promotion`), asked
-    # before any card is taken. A box nothing here can name (`_traits` → None) reads as before.
-    # The start-time `--promote` flag is a job's, not the deployment's, so no check can see it.
-    box = _traits(p) if envs else None
-    if box is not None and not box.remote:
-        from beeverforge.after_merge import no_local_promotion
-
-        what, remedy = no_local_promotion(box.name)
-        return Finding("post_merge", False,
-                       f"after a merge: the promotion chain ({', '.join(envs)}) cannot run on "
-                       f"this deployment — {what}", remedy)
     # WHETHER ANYBODY CAN BE SENT ANYWHERE (#122). A watched deploy with no address reports that a
     # pipeline was green, which tells a reviewer nothing about whether the product is right — and
     # the whole reason the operator raised this was that a green staging deploy asked nobody to
@@ -2804,6 +2853,41 @@ def _post_merge(p: Probes) -> Finding:
     )
 
 
+#: WHAT A PROJECT WITH `merge_policy: auto` GETS, from the one answer
+#: (`merge_policy.takes_the_commit_that_was_read`): in one line, and what to change for the first.
+_IT_GETS = {
+    "yes": "after a correction a new review reads the commit it left, and if it approves it that "
+           "commit goes in with nobody asked (high risk, protected files, a check or a test "
+           "loosened, a suppression added and a criterion verified by hand still wait for a "
+           "person)",
+    "no-build": "the base branch requires no build, so after a correction a person merges; "
+                "whoever administers the repository makes the project's build required on the "
+                "base to get the other",
+    "queue": "the base branch merges through a queue, so after a correction a person merges; "
+             "that is not changed from here",
+    "up-to-date": "the base branch requires the branch to be up to date and the forge refuses "
+                  "otherwise, so after a correction a person merges; that is not changed from "
+                  "here",
+    "cannot-name": "this forge cannot merge a commit it is told, so after a correction a person "
+                   "merges",
+    "not-listed": "what the base requires could not be listed with this credential, so after a "
+                  "correction a person merges; give the credential read access to the branch's "
+                  "rules to get the other",
+}
+
+
+def _what_it_gets(p: Probes) -> str:
+    """One line: which of the two merges the project gets, and what to change for the first."""
+    from beeverforge.orchestrator.merge_policy import TheBaseWasNotRead
+
+    if p.takes is None:
+        return ""
+    try:
+        answer = p.takes()
+    except TheBaseWasNotRead:
+        return "which merge it gets after a correction was not checked: the forge did not answer"
+    return _IT_GETS["yes" if answer.yes else answer.why] if answer.yes or answer.why in _IT_GETS \
+        else ""
 def _ci_read(p: Probes) -> list[Finding]:
     """The `ci_read` line (#963), or none when nothing is missing. A pass with a note: cards run,
     and what they lose is said again in the closing verdict. Red when it could not be asked: the
@@ -2881,7 +2965,8 @@ def _merge_gates(p: Probes) -> Finding:
             "merge_gates", True,
             f"no gate on this repository needs a person on every pull request "
             f"({len(rows)} gate(s) read)"
-            + (" — merge_policy 'auto' is consistent with them" if policy == "auto" else ""))
+            + (" — merge_policy 'auto' is consistent with them" if policy == "auto" else "")
+            + (f". {_what_it_gets(p)}" if policy == "auto" else ""))
     named = "; ".join(
         f"'{r.get('name') or 'gate'}'" + (f" — {r['remedy']}" if r.get("remedy") else "")
         for r in ours)
@@ -2898,6 +2983,35 @@ def _merge_gates(p: Probes) -> Finding:
     return Finding("merge_gates", True, said,
                    note="every pull request waits for a person to settle: "
                         + ", ".join(f"'{r.get('name') or 'gate'}'" for r in ours))
+
+
+#: How a person is told what an adapter cannot do, by axis: the forge is said first.
+_CANNOT: dict[str, dict[str, str]] = {
+    "forge": {"en": "on this forge the factory cannot: {what}",
+              "pt-BR": "neste servidor de código a fábrica não consegue: {what}"},
+    "tracker": {"en": "on this tracker the factory cannot: {what}",
+                "pt-BR": "neste quadro de cartões a fábrica não consegue: {what}"},
+    "board": {"en": "on this board's columns the factory cannot: {what}",
+              "pt-BR": "nas colunas deste quadro a fábrica não consegue: {what}"},
+    "one": {"en": "{lost} (instead, {instead})", "pt-BR": "{lost} (em vez disso, {instead})"},
+    "nothing": {"en": "this project's forge, tracker and board can do all the factory asks of them",
+                "pt-BR": "o servidor de código e o quadro deste projeto fazem tudo o que a fábrica "
+                         "pede"},
+}
+
+
+def _abilities(p: Probes) -> Finding:
+    """What the factory cannot do on this project's vendors, and what it does instead, before a
+    card meets it. NEVER A FAIL: each is how that vendor is, and the factory has its other way."""
+    from beeverforge.techlead.voice import pick
+
+    assert p.abilities is not None
+    language, missing = p.abilities()
+    said = [pick(_CANNOT[axis], language).format(what="; ".join(
+        pick(_CANNOT["one"], language).format(lost=pick(dict(a.lost or {}), language),
+                                              instead=pick(dict(a.instead), language))
+        for a in lost)) for axis, lost in missing if lost]
+    return Finding("abilities", True, ". ".join(said) or pick(_CANNOT["nothing"], language))
 
 
 def _product(p: Probes) -> Finding:
@@ -3516,7 +3630,7 @@ def probes_for(project) -> Probes:
         intake_token = tracker_token_for(project)  # `_columns` says why (#737)
         board = build_board(project, token=intake_token,
                             token_provider=_board_credential(project))
-        if board is None or not callable(getattr(board, "intake_column", None)):
+        if board is None or not callable(BOARD.ask(board, "intake_column")):
             return None
         born = intake(build_tracker(project, token=intake_token,
                                     token_provider=_board_credential(project)), board)
@@ -3557,6 +3671,15 @@ def probes_for(project) -> Probes:
         base = getattr(load_manifest_quietly(project), "base_branch", "") or "main"
         return merge_gates_of(build_forge(project, token=forge_token_for(project)), base)
 
+    def _takes_probe():
+        from beeverforge.adapters.forge.registry import build_forge
+        from beeverforge.credentials import forge_token_for
+        from beeverforge.orchestrator.merge_policy import takes_the_commit_that_was_read
+
+        manifest = load_manifest(project)
+        return takes_the_commit_that_was_read(
+            manifest, build_forge(project, token=forge_token_for(project)),
+            manifest.base_branch or "main", pause=0)
     def _ci_read_probe() -> str:
         """Asked of the credential the JOBS use, a minting App included: its grants are read with
         the App's own signature, so nothing is minted to ask."""
@@ -3672,12 +3795,29 @@ def probes_for(project) -> Probes:
         # secret, and a Foundry project names the key instead of the token (#1236).
         guide = " and ".join(g for g, on in (
             ("docs/setup/azure-devops.md §1", _axis_declares_a_machine_identity(project)),
-            ("docs/setup/foundry.md", _chose_foundry_identity(project))) if on)
+            ("docs/setup/foundry.md", _chose_foundry_identity(project)),
+            ("docs/setup/azure-devops.md, the private package feeds",
+             _names_a_feed_identity(project))) if on)
         otherwise = " or ".join(w for w, on in (
             ("give the axis a stored secret instead of `identity: workload`",
              _axis_declares_a_machine_identity(project)),
             ("name ANTHROPIC_FOUNDRY_API_KEY in `box.env` instead of ANTHROPIC_FOUNDRY_AUTH_TOKEN",
-             _chose_foundry_identity(project))) if on)
+             _chose_foundry_identity(project)),
+            ("take `box.feeds` out of the registry", _names_a_feed_identity(project))) if on)
+        if _names_a_feed_identity(project):
+            from beeverforge.adapters.credential.package_feeds import (
+                PackageFeeds,
+                forge_identities,
+            )
+
+            feeds = PackageFeeds(project.box.feeds, forge_identities(project))
+            feeds.token()               # what it says of itself is compared too
+            if feeds.problem:
+                return (False, feeds.problem,
+                        "give this machine a second identity, make it a Reader of the feeds and "
+                        "nothing else, and write its client id as `identity_client_id` in "
+                        "`box.feeds`; or take `box.feeds` out of the registry — "
+                        "docs/setup/azure-devops.md, the private package feeds")
         kind = _sandbox()
         traits = installed_box_traits(kind)
         if traits.remote:
@@ -3691,12 +3831,14 @@ def probes_for(project) -> Probes:
                     f"run jobs in the container box (BEEVERFORGE_SANDBOX=container) with the "
                     f"metadata endpoint blocked for its network, or {otherwise} — {guide}")
         network = getattr(getattr(project, "box", None), "network", None) or "bridge"
-        # A FOUNDRY PROJECT'S BOX IS CUT OFF FROM THE ENDPOINT BY ITSELF (#1236), so what is
+        # A FOUNDRY PROJECT'S BOX IS CUT OFF FROM THE ENDPOINT BY ITSELF (#1236), and so is one
+        # handed a token for its package feeds, so what is
         # measured is a container started the way that box is. A project that only declares an
         # axis's identity is measured as before: its box is not cut off, and the host's rule is
         # what bounds it.
         reached, detail = (metadata_reached(network, cut_off=True)
-                           if _chose_foundry_identity(project) else metadata_reached(network))
+                           if _chose_foundry_identity(project) or _names_a_feed_identity(project)
+                           else metadata_reached(network))
         if reached is None and detail.startswith("something on"):
             # AN ANSWER NOBODY RECOGNISES IS NOT "SAFE" (review of #377): a metadata service this
             # build does not know, or Azure's refusal reworded, is a box that reaches a live
@@ -4060,6 +4202,7 @@ def probes_for(project) -> Probes:
         board_stages=_stages,
         pid_counts=pid_counts,
         merge_gates=_merge_gates_probe,
+        takes=_takes_probe,
         ci_read=_ci_read_probe,
         floor_enforced=floor_is_enforced,
         harness_kind=lambda: harness_kind(project, "executor"),
@@ -4087,6 +4230,10 @@ def probes_for(project) -> Probes:
         # same tier `build_context` feeds the agent, reported before the first ticket.
         operator_guidelines=lambda: _operator_guidelines_tier(),
         product_reading=_reading_probe if getattr(project, "product", None) else None,
+        product_conversation=(lambda: _conversation_probe(project)
+                              if _a_product(project) else None),
+        tech_lead_session=lambda: _tech_lead_session_probe(project),
+        project_modes=lambda: _project_modes_probe(project),
         inlined_documents=_inlined_documents,
         checkout=_checkout,
         installation_scope=_installation_scope_probe,
@@ -4098,6 +4245,7 @@ def probes_for(project) -> Probes:
         pickup_requires_any=lambda: list(getattr(project, "pickup_requires_any", None) or []),
         pickup_held=lambda: _pickup_held_probe(project),
         shared_board=lambda: _shared_board_probe(project),
+        abilities=lambda: _abilities_probe(project),
         held_claims=lambda: _held_claims_probe(project),
         repo_path=lambda: repo_path_line(project),
     )
@@ -4133,6 +4281,28 @@ def _held_claims_probe(project) -> list[str] | None:
     if not shared_board(project):
         return []
     return orphans_now(project)
+
+
+def _abilities_probe(project) -> tuple[str, list[tuple[str, list[Ability]]]]:
+    """What people lose on this project's forge, tracker and board. Building one makes no call."""
+    from beeverforge.adapters.abilities import FORGE, TRACKER
+    from beeverforge.adapters.board import build_board
+    from beeverforge.adapters.forge.registry import build_forge, forge_kind
+    from beeverforge.adapters.tracker.registry import build_tracker, tracker_kind
+
+    out = []
+    for table, build, kind in ((FORGE, build_forge, forge_kind),
+                               (TRACKER, build_tracker, tracker_kind),
+                               (BOARD, build_board, tracker_kind)):
+        try:
+            row = build(project)
+        except Exception as exc:  # noqa: BLE001 — its own line says why it cannot be built
+            log.info("the %s of %s could not be built to say what it cannot do (%s)", table.axis,
+                     getattr(project, "name", "?"), str(exc)[:160])
+            continue
+        if row is not None:
+            out.append((table.axis, table.missing(row, kind(project))))
+    return str(getattr(project, "language", "") or "en"), out
 
 
 def _shared_board_probe(project) -> tuple[bool, str, str]:
@@ -4272,6 +4442,42 @@ def _a_product(project) -> bool:
     return cfg is not None and getattr(cfg, "enabled", True)
 
 
+def _conversation_probe(project) -> tuple[str, str] | None:
+    """`(project, harness)` when `session` is asked for and its harness cannot hold one."""
+    from beeverforge.adapters.agent.registry import product_harness_converses
+
+    if getattr(project.product, "conversation", "classic") != "session":
+        return None
+    kind, can = product_harness_converses(project)
+    return None if can else (project.name, kind)
+
+
+def _tech_lead_session_probe(project) -> tuple[str, str] | None:
+    """`(project, harness)` when `tech_lead.mode: session` is set on a harness without sessions."""
+    from beeverforge.roles import techlead_session
+
+    if not techlead_session.chosen(project):
+        return None
+    kind, can = techlead_session.harness_converses(project)
+    return None if can else (project.name, kind)
+
+
+def _project_modes_probe(project) -> tuple[bool, str, str]:
+    """A pass, always said: what a project does with a stopped card, or with one that is not ready,
+    is explained by this line. It FAILS only for a project this version does not run."""
+    from beeverforge.ops import modes
+    from beeverforge.registry import ProjectRegistry
+
+    registry = ProjectRegistry()
+    said = (f"{project.name}: {modes.said_of(project)}. Here: "
+            f"{modes.said_of_all(registry.list())}")
+    if refused := registry.refused():
+        return (False, f"{said}. NOT RUN: {'; '.join(refused.values())}",
+                f"put a word this version knows, or run the version that wrote it, for "
+                f"{', '.join(sorted(refused))}")
+    return True, said, ""
+
+
 def _knowledge_bundle_probe(project) -> Callable[[], tuple[bool, str, str]] | None:
     """The `knowledge_bundle` probe — only for a product: a project with no product role has no
     bundle its role could read, and gets no line."""
@@ -4364,6 +4570,11 @@ def knowledge_source_line(project, *, transport=None) -> tuple[bool, str, str]:
         bound = registry.bound()
     except NotAsked as exc:
         return False, f"{name} is switched on, and {exc}", f"set it, or unset {registry.KIND_ENV}"
+    try:
+        verify = knowledge._verify()
+    except NotAsked as exc:
+        return (False, f"{name} is switched on, and {exc}",
+                f"fix {knowledge.CA_FILE_ENV}, or unset it")
     token_env = registry.token_env_of(project)
     if not token_env:
         return (False, f"{name} is switched on, and this product names no "
@@ -4387,17 +4598,23 @@ def knowledge_source_line(project, *, transport=None) -> tuple[bool, str, str]:
         return (False, f"`{token_env}`, this product's role token, holds nothing",
                 f"put the token of the role {name}'s administrator registered for this product in "
                 f"`{token_env}`")
+    ca_file = knowledge._ca_file_named()
+    trusted = (f"; it trusts the CA certificates in `{ca_file}` ({knowledge.CA_FILE_ENV})"
+               if ca_file else "")
     try:
         with httpx.Client(timeout=KNOWLEDGE_HEALTH_SECONDS, follow_redirects=False,
-                          transport=transport) as client:
+                          transport=transport,
+                          verify=verify if verify is not None else True) as client:
             answered = client.get(f"{url}/healthz").status_code
     except httpx.HTTPError as exc:
         answered = type(exc).__name__
     if answered != 200:
-        return (False, f"{name} at {url} did not answer its health check ({answered})",
-                f"check {knowledge.URL_ENV}, and that this machine may reach that address")
+        return (False, f"{name} at {url} did not answer its health check ({answered}){trusted}",
+                f"check {knowledge.URL_ENV}, and that this machine may reach that address"
+                + (f", and that `{ca_file}` ({knowledge.CA_FILE_ENV}) signs its certificate"
+                   if ca_file else ""))
     return (True, f"{name} at {url} answers; this product's role token is held in `{token_env}`, "
-                  f"and a turn waits at most {bound:g} seconds for it", "")
+                  f"and a turn waits at most {bound:g} seconds for it{trusted}", "")
 
 
 def launcher_credentials_line(project) -> tuple[bool, str, str]:
@@ -4466,8 +4683,14 @@ def launcher_credentials_line(project) -> tuple[bool, str, str]:
 
 def _declares_a_machine_identity(project) -> bool:
     """Whether `project` runs as this machine's own identity: an axis declares `identity:
-    workload` (#373), or its `box.env` names the Foundry token the worker mints (#1236)."""
-    return _axis_declares_a_machine_identity(project) or _chose_foundry_identity(project)
+    workload` (#373), its `box.env` names the Foundry token the worker mints (#1236), or its
+    `box.feeds` names the identity that reads its package feeds."""
+    return (_axis_declares_a_machine_identity(project) or _chose_foundry_identity(project)
+            or _names_a_feed_identity(project))
+
+
+def _names_a_feed_identity(project) -> bool:
+    return getattr(getattr(project, "box", None), "feeds", None) is not None
 
 
 def _axis_declares_a_machine_identity(project) -> bool:

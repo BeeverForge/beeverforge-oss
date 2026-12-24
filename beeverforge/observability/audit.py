@@ -32,6 +32,7 @@ import logging
 import re
 import time
 import uuid
+from collections import deque
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -49,10 +50,11 @@ PARTITION = "_deployment_"
 RETENTION_DAYS = 365
 
 #: The bound on one read: at most `limit` records are returned, and a limit above `MAX_LIMIT` is
-#: refused by sentence. The store is asked for at most `SCAN_LIMIT` recent rows of the kind.
+#: refused by sentence. The filters are applied to EVERY row kept, read `PAGE_ROWS` at a time: a
+#: record inside its retention is never out of a read's reach for being old.
 DEFAULT_LIMIT = 100
 MAX_LIMIT = 1000
-SCAN_LIMIT = 20_000
+PAGE_ROWS = 5_000
 
 #: The header a transport names the correlation id in, and the shape it may carry. A header is
 #: untrusted input, so a value outside this shape is ignored and a fresh id generated: no control
@@ -349,6 +351,35 @@ def _from_row(row: dict) -> AuditRecord | None:
         return None
 
 
+def _every_row(sink) -> Iterator[dict]:
+    """Every audit row the store still keeps, oldest first. A store that pages by a cursor
+    (`KindScanningSink`) is read a page at a time; one that cannot is asked for more until it comes
+    back short. Raises `StoreUnreadable` when the configured store cannot be read."""
+    from beeverforge.observability.metrics import KindScanningSink
+
+    if sink is None:
+        from beeverforge.api.metrics_view import _configured_sink
+
+        sink = _configured_sink(must_build=True)
+    if sink is None:
+        return
+    if isinstance(sink, KindScanningSink):
+        cursor = ("", "")
+        while True:
+            got = sink.records_of_kind_after(PARTITION, KIND, after=cursor, limit=PAGE_ROWS)
+            yield from got
+            if len(got) < PAGE_ROWS:
+                return
+            cursor = (str(got[-1].get("ts", "")), str(got[-1].get("sk", "")))
+    limit = PAGE_ROWS
+    while True:
+        got = sink.records_of_kind(PARTITION, KIND, limit=limit)
+        if len(got) < limit:
+            yield from got
+            return
+        limit *= 4
+
+
 def records(*, actor: str | None = None, action: str | None = None,
             project: str | None = None, outcome: str | None = None,
             since: str | None = None, until: str | None = None,
@@ -366,16 +397,8 @@ def records(*, actor: str | None = None, action: str | None = None,
     if start is not None and end is not None and start > end:
         raise FilterError("since is after until — no record can fall in that period.")
 
-    if sink is None:
-        from beeverforge.observability.query import records_of_kind
-
-        rows = records_of_kind(PARTITION, KIND, limit=min(SCAN_LIMIT, MAX_LIMIT * 20),
-                               must_answer=True)
-    else:
-        rows = sink.records_of_kind(PARTITION, KIND, limit=min(SCAN_LIMIT, MAX_LIMIT * 20))
-
-    matched: list[AuditRecord] = []
-    for row in rows or []:
+    matched: deque[AuditRecord] = deque(maxlen=bound)     # the newest ones, as the rows come
+    for row in _every_row(sink):
         record = _from_row(row)
         if record is None:
             continue
@@ -401,5 +424,4 @@ def records(*, actor: str | None = None, action: str | None = None,
             if at is None or (start is not None and at < start) or (end is not None and at > end):
                 continue
         matched.append(record)
-    matched.sort(key=lambda record: record.ts)
-    return matched[-bound:]
+    return sorted(matched, key=lambda record: record.ts)

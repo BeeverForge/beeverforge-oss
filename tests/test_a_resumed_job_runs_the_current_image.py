@@ -185,7 +185,7 @@ async def _inputs_of(env, params: JobParams, *, pauses: int = 0, ends=None, resu
                      ) -> list[RunJobInput]:
     """What each pass of a job was handed, when its first `pauses` passes hit a usage limit. `ends`
     says how every pass ends instead; each of `resumes` is called with the park's reason once the
-    job waits for a person, who then resumes it."""
+    job is parked, by a person who does not wait for its own next try."""
     seen: list[RunJobInput] = []
 
     @activity.defn(name="run_job")
@@ -208,7 +208,7 @@ async def _inputs_of(env, params: JobParams, *, pauses: int = 0, ends=None, resu
 
         async def waits() -> bool:
             return ((await handle.query(JobWorkflow.awaiting_action)) or {}
-                    ).get("kind") == "impediment"
+                    ).get("kind") in ("impediment", "self_healing")
 
         for passes, change in enumerate(resumes, start=1):
             await ended._until(waits, f"park {passes}, for a person")  # noqa: SLF001

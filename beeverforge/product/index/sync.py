@@ -39,7 +39,8 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
@@ -50,7 +51,10 @@ from beeverforge.product.index.items import (
     from_record,
     from_requirement,
     from_turn,
+    from_turn_pieces,
+    piecing,
 )
+from beeverforge.product.index.meaning_record import note_sync
 from beeverforge.product.index.store import Index
 
 log = logging.getLogger("beeverforge.product.index")
@@ -61,6 +65,12 @@ SYNC_WAIT_SECONDS = 3.0
 #: How many items a turn's sync embeds; the scheduled pass is unbounded (None).
 EMBED_PER_TURN = 2000
 EMBED_BATCH = 128
+#: How long a turn's sync spends cutting again a source that was cut by an older way (a long line,
+#: a requirement held whole under one vector, until pieces): the rest waits for the next turn, or
+#: for the scheduled pass, which is unbounded. Measured on an index of 5,400 items and 5 million
+#: characters of conversation, re-cutting all of it is 1.8 s, which is a person waiting; until a
+#: source is re-cut its old rows - whole, with the vector they had - serve every search.
+RECUT_SECONDS = 0.5
 
 _REQUIREMENT_FILE = re.compile(r"^\d{4}-[a-z0-9][a-z0-9-]*\.md$")
 
@@ -74,11 +84,22 @@ class Synced:
     forgotten: int = 0
     embedded: int = 0
     unembedded: int = 0
+    #: items written to REPLACE a source that was already in the index - a source cut again, by
+    #: a newer cutter or because its text grew: its vectors are made in this sync, not the next
+    recut: int = 0
     busy: bool = False
     #: why the documents could not be read this time — the index keeps what it had
     documents_unread: str = ""
     #: why no vector was made — "" when an embedder was there and worked
     degraded: str = ""
+    #: sources left to be cut again by a later sync, and the moment this one stops cutting again
+    deferred: int = 0
+    until: float | None = field(default=None, repr=False)
+
+    def late(self) -> bool:
+        """Whether this sync has spent what it may on sources cut by an older way - the old rows
+        stand for the others, and the next sync takes them."""
+        return self.until is not None and time.monotonic() > self.until
 
     def sentence(self) -> str:
         if self.busy:
@@ -86,6 +107,8 @@ class Synced:
         said = [f"{self.changed} group(s) changed", f"{self.removed} removed"]
         if self.forgotten:
             said.append(f"{self.forgotten} line(s) past retention forgotten")
+        if self.deferred:
+            said.append(f"{self.deferred} source(s) left to be cut into pieces by the next sync")
         said.append(f"{self.embedded} embedded, {self.unembedded} without a vector yet")
         if self.documents_unread:
             said.append(f"documents not read ({self.documents_unread})")
@@ -112,7 +135,8 @@ def sync(index: Index, *, records=None, corpus=None, requirements_dir: str = "re
     what the index file itself raises; a source that cannot be read is said in the result."""
     from beeverforge.util.filelock import Waited, lock_beside
 
-    done = Synced(degraded=degraded)
+    done = Synced(degraded=degraded,
+                  until=None if embed_limit is None else time.monotonic() + RECUT_SECONDS)
     lock = lock_beside(index.path)
     index.path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -135,12 +159,17 @@ def sync(index: Index, *, records=None, corpus=None, requirements_dir: str = "re
                 _memory(index, con, memory, done)
             _forget(con, now or datetime.now(UTC), done)
             if embedder is not None:
-                _embed(con, embedder, embed_limit, done)
+                # WHAT WAS CUT AGAIN IS EMBEDDED IN THE SAME SYNC, over the turn's own allowance
+                _embed(con, embedder, None if embed_limit is None else embed_limit + done.recut,
+                       done)
             total, with_vector = Index.counts(con)
             done.unembedded = total - with_vector
     finally:
         lock.release()
     log.info("BEEVERFORGE_PRODUCT_INDEX_SYNC product=%s %s", index.key, done.sentence())
+    # HOW MUCH OF THE INDEX CAN BE FOUND BY MEANING, where the health answer reads it
+    # (`meaning_record.py`) — after the index's lock is let go, and never raising
+    note_sync(index, embedder=embedder, items=total, with_vector=with_vector)
     return done
 
 
@@ -180,21 +209,28 @@ def _requirements(index: Index, con, corpus, requirements_dir: str, done: Synced
     wanted = {}
     for requirement in corpus.requirements:
         grp = f"req:{int(requirement.number):04d}"
-        wanted[grp] = (requirement, digest_of(requirement.body, requirement.status,
-                                              requirement.superseded_by, requirement.date,
-                                              requirement.path, requirements_dir))
+        parts = (requirement.body, requirement.status, requirement.superseded_by,
+                 requirement.date, requirement.path, requirements_dir)
+        # A LONG ONE'S VERSION SAYS IT WAS CUT BY THIS CUTTER: one cut by an older way is cut again
+        mark = piecing(str(requirement.body or ""))
+        wanted[grp] = (requirement, digest_of(*parts, mark) if mark else digest_of(*parts),
+                       digest_of(*parts) if mark else "")
     known = Index.groups(con, "req:")
     with con:
         gone = [grp for grp in known if grp not in wanted]
         Index.drop_groups(con, gone)
         done.removed += len(gone)
-        for grp, (requirement, version) in wanted.items():
+        for grp, (requirement, version, uncut) in wanted.items():
             if known.get(grp) == version:
                 continue
-            index.replace_group(con, grp, version,
-                                from_requirement(requirement, product=index.key,
-                                                 requirements_dir=requirements_dir))
+            if uncut and known.get(grp) == uncut and done.late():
+                done.deferred += 1  # only the cutting changed: its old rows serve until the next
+                continue
+            written = index.replace_group(con, grp, version,
+                                          from_requirement(requirement, product=index.key,
+                                                           requirements_dir=requirements_dir))
             done.changed += 1
+            done.recut += written if grp in known else 0
 
 
 def _cards(index: Index, con, cards, member: str, done: Synced) -> None:
@@ -206,11 +242,13 @@ def _cards(index: Index, con, cards, member: str, done: Synced) -> None:
                 continue
             # THE STATE IS PART OF THE VERSION, through `origin`: a card that opened or closed
             # since it was read is a new version of its group, never the old one kept
-            version = digest_of(made[0].text, made[0].origin, made[0].date)
+            # (every piece of a long card, in order: a card cut by an older way is cut again)
+            version = digest_of("\x1e".join(i.text for i in made), made[0].origin, made[0].date)
             if known.get(made[0].grp) == version:
                 continue
-            index.replace_group(con, made[0].grp, version, made)
+            written = index.replace_group(con, made[0].grp, version, made)
             done.changed += 1
+            done.recut += written if made[0].grp in known else 0
 
 
 def _said(index: Index, con, said, done: Synced) -> None:
@@ -232,11 +270,21 @@ def _said(index: Index, con, said, done: Synced) -> None:
                 # person asked and the admins read it, and what it settles is recorded elsewhere
                 continue
             item = from_turn(line, product=index.key)
-            version = digest_of(item.text, item.addressed)
+            # THE LINE IS CUT ONLY WHEN IT CHANGED: its version is read off the whole text, and a
+            # long one says in it that it was cut by this cutter - a line cut by an older way
+            # (held whole, one vector) is cut again, a short one keeps its row and its vector
+            version = (digest_of(item.text, item.addressed, piecing(item.text))
+                       if piecing(item.text) else digest_of(item.text, item.addressed))
             if known.get(item.grp) == version:
                 continue
-            index.replace_group(con, item.grp, version, [item])
+            if piecing(item.text) and known.get(item.grp) == digest_of(item.text, item.addressed) \
+                    and done.late():
+                done.deferred += 1  # only the cutting changed: its old row serves until the next
+                continue
+            written = index.replace_group(con, item.grp, version,
+                                          from_turn_pieces(line, product=index.key))
             done.changed += 1
+            done.recut += written if item.grp in known else 0
 
 
 def _memory(index: Index, con, memory, done: Synced) -> None:
@@ -270,7 +318,8 @@ def _forget(con, now: datetime, done: Synced) -> None:
         return
     cutoff = bound.isoformat()
     old = [str(r[0]) for r in con.execute(
-        "SELECT grp FROM items WHERE kind = 'turn' AND json_extract(extra, '$.ts') < ?",
+        "SELECT DISTINCT grp FROM items WHERE kind = 'turn' "
+        "AND json_extract(extra, '$.ts') < ?",
         (cutoff,))]
     if old:
         with con:

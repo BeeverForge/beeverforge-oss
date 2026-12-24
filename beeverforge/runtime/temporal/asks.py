@@ -22,6 +22,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 
+from beeverforge.adapters.abilities import TRACKER
 from beeverforge.knowledge import ask as knowledge_ask
 from beeverforge.knowledge import gather as g
 from beeverforge.util.bounded import BoundedDict
@@ -35,6 +36,10 @@ log = logging.getLogger("beeverforge.asks")
 _UNCOUNTED: BoundedDict[str, list] = BoundedDict(256)
 #: the rows kept per project, the newest: a ledger that stays down forgets the oldest of them
 UNCOUNTED_ROWS = 200
+
+#: `ask_first`'s trigger for the question of a card whose change waits for a person's merge
+#: (`product/action_sessions.py::AT_THE_MERGE`).
+AT_THE_MERGE = "merge"
 
 #: How the questions of one card ended.
 ANSWERED = "answered"      # the record settled everything: the card carries it and is back in TO-DO
@@ -152,6 +157,8 @@ def ask_first(project, tracker, ticket, questions: list[str], *, trigger: str, l
     where it is answered. `asked_of` puts the question to those people instead of the card's
     requester — the product admins, for a card whose refinement came back twice
     (`runtime/endings.py`): each is mentioned on the card, and the conversation names the first.
+    `trigger` `AT_THE_MERGE`, with `park=False`, is the question of a card whose change waits for a
+    person's merge: the card stays at its gate, and its words say so.
     `proposed` is a proposed wording of the card's correction (ready-before-the-lane): the
     conversation is seeded with it, and the person's yes is what writes it on the card.
 
@@ -411,7 +418,8 @@ def _asked_of_a_card_in_the_backlog(project, tracker, ticket, to_person, qs_text
               and not again.about.get("settled_at"))
     try:
         if not repeat:
-            say(ticket.id, tl_voice.say(tl_voice.NARRATION, "ask.asked-gate", lang,
+            say(ticket.id, tl_voice.say(tl_voice.NARRATION, "ask.asked-merge"
+                                        if trigger == AT_THE_MERGE else "ask.asked-gate", lang,
                                         mention=mention or _mention(tracker, requester),
                                         questions=qs_text, marker=g.marker_for(qhash)))
     except Exception as exc:  # noqa: BLE001 — the conversation is the path that stands
@@ -491,7 +499,9 @@ def _write_what_the_record_settled(tracker, ticket, settled, lang: str) -> str:
             tl_voice.say(tl_voice.NARRATION, "ask.card-heading.record", lang),
             [_facts(q, j, lang) for q, j in settled])
         if body != (getattr(ticket, "raw", "") or ""):
-            tracker.update_body(ticket.id, body)
+            from beeverforge.product import card_text
+
+            card_text.write(tracker, ticket.id, getattr(ticket, "raw", "") or "", body)
         return ""
     except Exception as exc:  # noqa: BLE001 — the comment still carries it
         log.warning("BEEVERFORGE_ASK_CARD_NOT_WRITTEN: could not write the record's answer on "
@@ -501,7 +511,7 @@ def _write_what_the_record_settled(tracker, ticket, settled, lang: str) -> str:
 
 
 def _mention(tracker, requester: str) -> str:
-    fn = getattr(tracker, "mention", None)
+    fn = TRACKER.ask(tracker, "mention")
     who = (requester or "").strip()
     if not fn or not who:
         return who
@@ -582,7 +592,9 @@ def write_the_answer_on_the_card(tracker, ref: str, *, question: str, answer: st
             _voice("ask.card-heading.person", lang, who=who),
             [_voice("ask.card-qa", lang, question=question, answer=answer)])
         if body != (getattr(ticket, "raw", "") or ""):
-            tracker.update_body(f"#{str(ref).lstrip('#')}", body)
+            from beeverforge.product import card_text
+
+            card_text.write(tracker, ref, getattr(ticket, "raw", "") or "", body)
         return True
     except Exception as exc:  # noqa: BLE001 — the comment holds the answer; the log says what failed
         log.warning("BEEVERFORGE_ASK_CARD_NOT_WRITTEN: could not write the answer on #%s (%s) — "

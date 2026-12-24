@@ -19,18 +19,23 @@ sentence:
     circle        it is in a circle of waits, or behind one
     front         it waits for a part of its breakdown that has no card yet
     refinement    it is awaiting refinement with the product owner (`runtime/endings.py`)
-    refused       the start check refused it, and its text has not changed since (`runtime/ready`)
+    refused       the start check refused it (`runtime/ready`); asked for again once what the
+                  check read has changed, it goes in the queue and is checked there (`asked_for`)
     question      …and what the check refused is a question its text leaves open
     asked         a question about it waits for a person's answer in a conversation
     vague         nothing testable is written on it (the parser's reading, `triage.has_criteria`)
     a_person      a person holds it, or it only groups other cards
+    repository    its change is in a repository no job of this board works: one the product does not
+                  declare, or another than the project's own on a board that keeps every card in one
+                  place (`card_repo.not_run_here`, the question every start door asks)
     not_ready     the start check, asked now with the project's gates, finds it cannot start
 
 ONLY `waits` LETS A CARD INTO THE QUEUE (`Startable.queueable`): it starts by itself once what it
 waits for is delivered, and a person who approves it approves that. Every other reason holds it
 (`Startable.holds`): a proposal lists it apart, with the reason, before the yes; `board.md` and the
 board page call it not ready, with the reason; and in the queue a card the start doors will turn
-away (`TURNED_AWAY`: awaiting refinement, refused and unchanged) has no number.
+away (`TURNED_AWAY`: awaiting refinement, refused and unchanged, of a repository no job here works)
+has no number.
 
 WHAT COULD NOT BE READ IS SAID AS THAT. A record that could not be read is `unknown`, never "no
 reason": a reader says the card is not known to start, never that it starts.
@@ -64,11 +69,12 @@ log = logging.getLogger("beeverforge.startable")
 WAITS, WAIT_UNREAD, CIRCLE, FRONT = "waits", "wait_unread", "circle", "front"
 REFINEMENT, REFUSED, QUESTION, ASKED = "refinement", "refused", "question", "asked"
 VAGUE, A_PERSON, NOT_READY = "vague", "a_person", "not_ready"
-KINDS = (REFINEMENT, REFUSED, QUESTION, ASKED, CIRCLE, FRONT, WAIT_UNREAD, WAITS, VAGUE, A_PERSON,
-         NOT_READY)
+REPOSITORY = "repository"
+KINDS = (REPOSITORY, REFINEMENT, REFUSED, QUESTION, ASKED, CIRCLE, FRONT, WAIT_UNREAD, WAITS, VAGUE,
+         A_PERSON, NOT_READY)
 #: The reasons a start door turns a card away whichever column it is in — so a queued card held
 #: for one has no number in the queue: it will not start as it is.
-TURNED_AWAY = frozenset({REFINEMENT, REFUSED, QUESTION})
+TURNED_AWAY = frozenset({REFINEMENT, REFUSED, QUESTION, REPOSITORY})
 #: The reasons read off a card's text by the platform's parser, not by the start check: they hold
 #: a card the platform SELECTS, never one a person names (the start check decides those).
 GUESSED = frozenset({VAGUE, A_PERSON})
@@ -79,12 +85,15 @@ _SAID = {
         "waits": "it waits for {deps}, not delivered yet",
         "words": ("what it waits for is written on it in words that name no card ({words}), and it "
                   "does not start before somebody says which card they mean"),
-        "refused": ("the start check refused it on {date}, and its text has not changed since: "
-                    "{why}"),
+        "refused": "the start check refused it on {date}: {why}",
+        "refused.again": (". Once its text, the main line, its documents or what was said on it "
+                          "changes, that refusal no longer stands"),
         "question": ("its text leaves a question open, which the start check asked on {date}: "
                      "{question}"),
         "asked": "a question about it waits for an answer in its conversation",
         "vague": "nothing testable is written on it yet",
+        "earlier_text": ("it was written from an earlier text of {requirement}, and waits to be "
+                         "written again"),
         "a_person": "a person holds it, or it only groups other cards",
         "unknown": "what the factory recorded about it could not be read just now",
         "refinement": "awaiting refinement with the product owner since {date}",
@@ -92,17 +101,24 @@ _SAID = {
                           "and wrote on the card"),
         "on_the_card": "what it still lacks is written on the card",
         "as_it_is": "it will not start as it is",
+        "undeclared": ("its change is in the code of `{home}`, which is not one of this product's "
+                       "repositories{declared}"),
+        "one_place": ("its change is in the code of `{home}`, and this board starts only the cards "
+                      "of its own repository"),
     },
     "pt-BR": {
         "waits": "espera por {deps}, ainda não entregue",
         "words": ("o que ele espera está escrito em palavras que não citam nenhum cartão "
                   "({words}), e ele não começa antes de alguém dizer qual cartão é"),
-        "refused": ("a checagem de início recusou o cartão em {date}, e o texto dele não mudou "
-                    "desde então: {why}"),
+        "refused": "a checagem de início recusou o cartão em {date}: {why}",
+        "refused.again": (". Quando mudar o texto dele, a linha principal, os documentos dele ou "
+                          "o que foi dito nele, essa recusa deixa de valer"),
         "question": ("o texto deixa uma pergunta em aberto, que a checagem de início fez em "
                      "{date}: {question}"),
         "asked": "uma pergunta sobre ele espera resposta na conversa dele",
         "vague": "ainda não há nada escrito ali que se possa testar",
+        "earlier_text": ("foi escrito a partir de um texto anterior do {requirement}, e espera "
+                         "ser escrito de novo"),
         "a_person": "uma pessoa cuida dele, ou ele só agrupa outros cartões",
         "unknown": "não deu para ler agora o que a fábrica registrou sobre ele",
         "refinement": "aguardando refinamento com o PO desde {date}",
@@ -110,6 +126,10 @@ _SAID = {
                           "{date} e escreveu no cartão"),
         "on_the_card": "o que ainda falta está escrito no cartão",
         "as_it_is": "ele não começa como está",
+        "undeclared": ("a mudança dele é no código de `{home}`, que não está entre os repositórios "
+                       "deste produto{declared}"),
+        "one_place": ("a mudança dele é no código de `{home}`, e este quadro só começa os cartões "
+                      "do próprio repositório"),
     },
 }
 
@@ -133,6 +153,8 @@ class Why:
     #: (`contract.Missing` as data) and the builder's finding part by part
     date: str = ""
     quoted: str = ""
+    #: — or, of a repository no job here works (`REPOSITORY`, `quoted` its name), why, and what
+    #: the product declares
     missing: tuple = ()
     finding: dict | None = field(default=None, compare=False)
 
@@ -222,7 +244,8 @@ class Startable:
 class Reading:
     """What `judge` reads, for every card asked at once. `awaiting`, `refusals` and `questions` are
     None when they could not be read; `checked` is the start check's conclusive verdicts (None for
-    a card it clears), or None when it was not asked."""
+    a card it clears), or None when it was not asked. `repositories` is why a card's repository is
+    not worked from this board (`card_repo.NotRunHere`)."""
 
     cards: dict = field(default_factory=dict)
     waits: dict = field(default_factory=dict)
@@ -234,6 +257,7 @@ class Reading:
     refusals: dict | None = field(default_factory=dict)
     questions: dict | None = field(default_factory=dict)
     checked: dict | None = None
+    repositories: dict = field(default_factory=dict)
 
 
 #: "Read it from the store" — the default of `read`'s record arguments.
@@ -245,10 +269,11 @@ def _keyed(found: Mapping | None) -> dict | None:
 
 
 def reading(project, tickets, refs, *, stages=None, checked=None, decided=None,
-            awaiting=None, refusals=None, questions=None) -> Reading:
+            awaiting=None, refusals=None, questions=None, repositories=None) -> Reading:
     """`Reading` for `refs` out of the board read `tickets` (`triage.Ticket`s) and the facts the
     caller hands: `awaiting` (`{ref: endings.Ending}`), `refusals` (`{ref: ready.Verdict}`),
-    `questions` (`{ref: conversation}`), each None when it could not be read. Reads nothing.
+    `questions` (`{ref: conversation}`), each None when it could not be read, and `repositories`
+    (`repositories_of`). Reads nothing.
     NEVER RAISES: a part of the board that could not be read is left out, and said in the log."""
     from beeverforge.product.queue import readiness, waiting
     from beeverforge.runtime import circles
@@ -258,7 +283,8 @@ def reading(project, tickets, refs, *, stages=None, checked=None, decided=None,
     asked = [canonical_ref(r) for r in refs or () if canonical_ref(r)]
     by_ref = {canonical_ref(t.number): t for t in tickets}
     out = Reading(awaiting=_keyed(awaiting), refusals=_keyed(refusals),
-                  questions=_keyed(questions), checked=_keyed(checked))
+                  questions=_keyed(questions), checked=_keyed(checked),
+                  repositories=_keyed(repositories) or {})
     try:
         parse = sight._from_the_board(project, tickets)
         for ref in asked:
@@ -299,17 +325,68 @@ def reading(project, tickets, refs, *, stages=None, checked=None, decided=None,
 
 
 def read(project, tickets, refs, *, stages=None, checked=None, decided=None, awaiting=_READ,
-         refusals=_READ, questions=_READ) -> Reading:
+         refusals=_READ, questions=_READ, asked_for=False) -> Reading:
     """`reading`, with what the caller did not hand read from the stores ONCE for every card: the
     cards' record (awaiting refinement), the start check's recorded verdicts and the open
-    conversations. NEVER RAISES."""
+    conversations. `asked_for`: somebody asks for these very cards to start, and a refusal of one
+    is compared with what a run would have now (`_still_refused`). A page that only shows a card
+    never asks that: it costs a look at the code repository. NEVER RAISES."""
     pre = reading(project, tickets, refs, stages=stages, checked=checked, decided=decided)
     pre.awaiting = (_keyed(awaiting) if awaiting is not _READ
                     else _awaiting_of(project, pre.cards))
     pre.refusals = (_keyed(refusals) if refusals is not _READ
                     else _refusals_of(project, list(pre.cards)))
+    if asked_for:
+        pre.refusals = _still_refused(project, pre)
     pre.questions = (_keyed(questions) if questions is not _READ else _questions_of(project))
+    pre.repositories = repositories_of(project, pre.cards)
     return pre
+
+
+def repositories_of(project, cards: Mapping[str, object]) -> dict:
+    """`{ref: card_repo.NotRunHere}` for each of `cards` (`{ref: contract Ticket}`) whose change is
+    in a repository no job of this board works — BY THE QUESTION EVERY START DOOR ASKS
+    (`card_repo.not_run_here`), so what is said ready is what starts. Asked once per repository.
+    NEVER RAISES: one that could not be asked is left out, and said in the log."""
+    from beeverforge.runtime import card_repo
+
+    answers: dict[str, object] = {}
+    out = {}
+    for ref, card in cards.items():
+        home = str(getattr(card, "belongs_to", "") or "")
+        if not home:
+            continue
+        try:
+            if home not in answers:
+                answers[home] = card_repo.not_run_here(project, home)
+        except Exception as exc:  # noqa: BLE001 — the door asks it again at the start
+            log.warning("BEEVERFORGE_STARTABLE_UNREAD %s — whether a card of %s runs from this "
+                        "board could not be asked (%s)", getattr(project, "name", "?"), home,
+                        str(exc)[:160])
+            answers[home] = None
+        if answers[home] is not None:
+            out[canonical_ref(ref)] = answers[home]
+    return out
+
+
+def not_worked_here(project, tickets, refs, *, language=None) -> dict[str, str]:
+    """`{ref: why}` for each of `refs`, out of the board read `tickets`, whose change is in a
+    repository no job of this board works — for a door that asks nothing else of a card before it
+    puts a question to a person. One that could not be asked is not in it: the queue asks it
+    again."""
+    from beeverforge.runtime import card_repo
+    from beeverforge.techlead import sight
+
+    parse = sight._from_the_board(project, list(tickets or ()))
+    cards = {}
+    for ref in refs:
+        try:
+            cards[str(ref)] = parse(str(ref))
+        except Exception as exc:  # noqa: BLE001 — the queue reads the card again
+            log.info("BEEVERFORGE_STARTABLE_UNREAD %s (%s)", ref, str(exc)[:120])
+    return {ref: _repository_said(held.home, (held.kind, *held.declared), language)
+            for ref, held in repositories_of(project, cards).items()
+            if held.kind != card_repo.UNREAD}
 
 
 def _awaiting_of(project, cards: dict) -> dict | None:
@@ -327,6 +404,39 @@ def _refusals_of(project, refs: list[str]) -> dict | None:
     from beeverforge.runtime import ready
 
     return _keyed(ready.newest_of(project, refs))
+
+
+def _still_refused(project, reading_: Reading) -> dict | None:
+    """The recorded refusals without those the start door itself would not hold a card for any more:
+    the code, the product's documents or what was said on the card moved since (`Verdict.valid_for`,
+    THE PICKUP'S OWN RULE). The queue's door compared the card's text alone, so a card refused for
+    code that had reached the main line since was refused to whoever asked for it, for ever. What
+    could not be read is not a move: the refusal stands."""
+    from beeverforge.adapters.tracker.registry import build_tracker
+    from beeverforge.runtime import endings, ready
+
+    if reading_.refusals is None:
+        return None
+    out = {}
+    for ref, verdict in reading_.refusals.items():
+        card = reading_.cards.get(ref)
+        try:
+            if _refused(reading_, ref) is not None and not _by_hand_unaccepted(verdict, card):
+                now = ready.commits_now(project, card)
+                if now is not None and not verdict.valid_for(
+                        verdict.digest, now["code"], now["context"], ready.spoken(
+                            endings.instruction_for(project, ref,
+                                                    tracker=build_tracker(project)))):
+                    log.info("BEEVERFORGE_STARTABLE_MOVED %s %s — refused on %s, and what the "
+                             "check read has changed since: it is checked again in the queue",
+                             getattr(project, "name", "?"), ref, verdict.at[:10])
+                    continue
+        except Exception as exc:  # noqa: BLE001 — not known is not a move
+            log.warning("BEEVERFORGE_STARTABLE_UNREAD %s %s — whether what its refusal read has "
+                        "changed could not be asked (%s)", getattr(project, "name", "?"), ref,
+                        str(exc)[:160])
+        out[ref] = verdict
+    return out
 
 
 def _questions_of(project) -> dict | None:
@@ -400,7 +510,7 @@ def _refusal_said(verdict, language) -> Why:
 
 
 def _refusal(date: str, missing: tuple, said: str, language) -> tuple[str, str]:
-    from beeverforge.product import contract
+    from beeverforge.product import contract, readiness
 
     items = [m for m in map(contract.Missing.from_dict, missing) if m is not None]
     asked = [m for m in items if m.kind == contract.UNCLEAR]
@@ -418,7 +528,10 @@ def _refusal(date: str, missing: tuple, said: str, language) -> tuple[str, str]:
         why = said.rstrip(".")
     else:
         why = _say("on_the_card", language) if (items or said) else "?"
-    return REFUSED, _say("refused", language, date=date, why=why)
+    # A PERSON'S ACCEPTANCE IS THE ONE WAY OUT of a refusal for it: no change is said to lift it
+    again = "" if any(m.kind == readiness.MANUAL_UNACCEPTED for m in items) else _say(
+        "refused.again", language)
+    return REFUSED, _say("refused", language, date=date, why=why) + again
 
 
 def _awaiting_said(date: str, reason: str, finding: dict | None, language) -> str:
@@ -440,9 +553,20 @@ def _endings_said(date: str, reason: str, finding: dict | None, language) -> str
                                                 finding=finding), language=language)
 
 
+def _repository_said(home: str, why: Iterable[str], language) -> str:
+    """Why a card of `home` does not start from this board: `why` is the reason's kind, then what
+    the product declares."""
+    kind, *declared = [str(w) for w in why] or ["undeclared"]
+    listed = f" ({', '.join(f'`{d}`' for d in declared)})" if declared else ""
+    return _say("one_place" if kind == "one_place" else "undeclared", language, home=home,
+                declared=listed)
+
+
 def said_in(why: Why, language) -> str:
     """`why` said again in `language`, from what it was said from (`Why.date`, `quoted`,
     `missing`, `finding`) — for a reason that travelled with the queue."""
+    if why.kind == REPOSITORY:
+        return _repository_said(why.quoted, why.missing, language)
     if why.kind == REFINEMENT and why.date:
         return _awaiting_said(why.date, why.quoted, why.finding, language)
     if why.kind in (REFUSED, QUESTION) and why.date:
@@ -467,10 +591,15 @@ def said_again(place, language) -> str:
 def judge(ref, reading_: Reading, *, language=None) -> Startable:
     """Whether `ref` can start now, and every reason it does not — see the module. Pure."""
     from beeverforge.product.voice import waits_on_no_card
-    from beeverforge.runtime import circles
+    from beeverforge.runtime import card_repo, circles
 
     ref = canonical_ref(ref)
     whys: list[Why] = []
+    elsewhere = reading_.repositories.get(ref)
+    if elsewhere is not None and elsewhere.kind != card_repo.UNREAD:
+        why = (elsewhere.kind, *elsewhere.declared)
+        whys.append(Why(REPOSITORY, _repository_said(elsewhere.home, why, language),
+                        quoted=elsewhere.home, missing=why))
     ending = (reading_.awaiting or {}).get(ref)
     if ending is not None:
         whys.append(Why(REFINEMENT, _awaiting_said(ending.date, ending.reason, ending.finding,
@@ -479,7 +608,7 @@ def judge(ref, reading_: Reading, *, language=None) -> Startable:
     refused = _refused(reading_, ref) if ending is None else None
     if refused is not None:
         whys.append(_refusal_said(refused, language))
-    if not whys and ref in (reading_.questions or {}):
+    if ending is None and refused is None and ref in (reading_.questions or {}):
         whys.append(Why(ASKED, _say("asked", language)))
     circle = reading_.circles.get(ref)
     if circle:
@@ -496,14 +625,18 @@ def judge(ref, reading_: Reading, *, language=None) -> Startable:
         deps = ", ".join(ref_label(d) for d in held)
         whys.append(Why(WAITS, _say("waits", language, deps=deps), tuple(held)))
     if ref in reading_.vague:
-        whys.append(Why(VAGUE, _say("vague", language)))
+        of = str(getattr(reading_.cards.get(ref), "earlier_text", "") or "")
+        whys.append(Why(VAGUE, _say("earlier_text", language, requirement=of) if of
+                        else _say("vague", language)))
     if ref in reading_.persons:
         whys.append(Why(A_PERSON, _say("a_person", language)))
     verdict = (reading_.checked or {}).get(ref)
     if verdict is not None:
         whys.append(Why(NOT_READY, " ".join(str(getattr(verdict, "reason", "") or "").split())))
-    unknown = ("record",) if reading_.awaiting is None or reading_.refusals is None else ()
-    return Startable(ref=ref, whys=tuple(whys), unknown=unknown)
+    unknown = [*(["record"] if reading_.awaiting is None or reading_.refusals is None else []),
+               *(["repository"] if elsewhere is not None and elsewhere.kind == card_repo.UNREAD
+                 else [])]
+    return Startable(ref=ref, whys=tuple(whys), unknown=tuple(unknown))
 
 
 def of(project, tickets, refs, *, language=None, **given) -> dict[str, Startable]:
@@ -522,7 +655,8 @@ def turned_away(project, cards: Mapping[str, object], *, language=None) -> dict[
     if not keyed:
         return {}
     found = Reading(cards=keyed, awaiting=_awaiting_of(project, keyed),
-                    refusals=_refusals_of(project, list(keyed)), questions={})
+                    refusals=_refusals_of(project, list(keyed)), questions={},
+                    repositories=repositories_of(project, keyed))
     out = {}
     for ref in keyed:
         whys = judge(ref, found, language=language).turned_away

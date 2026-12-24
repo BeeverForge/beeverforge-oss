@@ -183,6 +183,42 @@ class Filed(EventData):
     cards: list[str]
 
 
+class Fold(EventData):
+    """Where one proposal appended whole lies in a reply's text, in the units a page counts
+    (UTF-16 code units): `text[start:end]` is the proposal's own words, and the counts say what is
+    inside it without reading it."""
+
+    title: str
+    start: int
+    end: int
+    terms: int
+    out: int
+    decided: int
+
+
+class SeeAllPart(EventData):
+    """One part of the whole a page opens under a short text: `kind` (`rules`, `out`, `decided`,
+    `cards`, or `text` for a whole text said as it is), its heading in the person's language, its
+    lines, and the words of a `text` part."""
+
+    kind: str
+    title: str
+    items: list[str]
+    text: str
+
+
+class SeeAll(EventData):
+    """THE WHOLE BEHIND A SHORT TEXT, one click away: `label` is the quiet line the page draws
+    ("See everything · 12 rules"), `parts` what it opens. `line_start`/`line_end` say where the
+    plain line that names the same step lies in `text` (UTF-16 code units, `-1` when none): a page
+    that draws the control leaves that line out."""
+
+    label: str
+    parts: list[SeeAllPart]
+    line_start: int
+    line_end: int
+
+
 class Performed(EventData):
     """One act a person's yes performed, as the platform records it: the act, what it was on (the
     card as the board spells it, a requirement as `REQ-NNNN`, or ""), whether it was written now,
@@ -220,6 +256,11 @@ class Turn(EventData):
     #: What a person's yes performed, card by card, when this turn is the platform's record of it;
     #: there only when it performed any.
     performed: list[Performed] | None = None
+    #: Where the proposals appended whole to this answer lie in its text; there only when it has
+    #: any, so a row without them is as it always was.
+    folds: list[Fold] | None = None
+    #: The whole behind this answer's short text, one click away; there only when it has one.
+    see_all: SeeAll | None = None
 
 
 class Relations(EventData):
@@ -372,6 +413,10 @@ class ReplyData(EventData):
     #: What the person's yes this answer settled performed, card by card; `[]` when it performed
     #: nothing.
     performed: list[Performed]
+    #: Where the proposals appended whole lie in `text`; there only when the answer has any.
+    folds: list[Fold] | None = None
+    #: The whole behind the answer's short text, one click away; there only when it has one.
+    see_all: SeeAll | None = None
 
 
 class ReplyPartialData(EventData):

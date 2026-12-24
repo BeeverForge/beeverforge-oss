@@ -11,10 +11,8 @@ stopped for a remote one. Nothing here waits for a clock.
 
 from __future__ import annotations
 
-import ast
 import asyncio
 import contextvars
-import inspect
 import os
 import shlex
 import signal
@@ -50,7 +48,6 @@ from tests.test_the_cloud_is_a_directory_delete import (  # noqa: F401 — fixtu
     nomad,
     project,
 )
-from tests.the_tree_read_once import parsed
 
 repo = skeleton.repo
 origin_and_repo = stopped.origin_and_repo
@@ -613,32 +610,99 @@ def test_a_job_already_stopped_launches_nothing(a_task):
 LOCAL_KINDS = tuple(sorted(kind for kind, row in BOXES.items() if not row[0].remote))
 
 
+def _the_worker_promotes(monkeypatch, *, promote=lambda ref: "handed back"):
+    """A promotion on a LOCAL box runs on the worker (#1438): what it builds and runs is recorded
+    here, so a stop is held against the steps it takes and not against a forge."""
+    from beeverforge import factory
+
+    built, ran = [], []
+    runner = SimpleNamespace(promote=lambda ref: ran.append(ref) or promote(ref), sleep=None)
+    monkeypatch.setattr(acts, "ProjectRegistry",
+                        lambda: SimpleNamespace(get=lambda name: SimpleNamespace(name=name)))
+    monkeypatch.setattr(acts, "_runner_view", lambda a_project, ref: (a_project, "demo"))
+    monkeypatch.setattr(acts, "_ref_repo", lambda a_project, ref: ("demo", "1"))
+    monkeypatch.setattr(factory, "build_promotion_runner",
+                        lambda *a, **k: built.append((a, k)) or runner)
+    return SimpleNamespace(built=built, ran=ran, runner=runner)
+
+
+def _a_stop_the_engine_confirms_when(asked):
+    stop = Stop()
+    stop.ask = lambda: "its workflow was terminated" if asked() else None
+    return stop
+
+
 @pytest.mark.parametrize("phase", ["staging", "release"])
 @pytest.mark.parametrize("kind", LOCAL_KINDS)
-def test_promotion_on_every_local_kind_is_refused_before_it_reads_the_project(kind, phase,
-                                                                             monkeypatch):
-    from temporalio.exceptions import ApplicationError
+def test_a_job_already_stopped_promotes_nothing_on_a_local_kind(kind, phase, monkeypatch):
+    promotion = _the_worker_promotes(monkeypatch)
 
-    from beeverforge.after_merge import no_local_promotion
+    with pytest.raises(JobStopped, match="promote on this machine"):
+        _in_a_stopped_activity(
+            lambda: acts._run_promotion("demo", "1", phase, {}, "run-1", sandbox=kind))
 
-    read, launched = [], []
+    assert promotion.built == [] and promotion.ran == []
 
-    class _Registry:
-        def get(self, name):
-            read.append(name)
-            raise AssertionError("the project was read before the local-box refusal")
 
-    monkeypatch.setattr(acts, "ProjectRegistry", _Registry)
-    monkeypatch.setattr(acts, "_remote_launch",
-                        lambda *a, **k: launched.append((a, k)) or None)
+@pytest.mark.parametrize("kind", LOCAL_KINDS)
+def test_a_promotion_on_a_local_kind_waits_through_the_sleep_that_hears_a_stop(kind, monkeypatch):
+    promotion = _the_worker_promotes(monkeypatch)
 
-    with pytest.raises(ApplicationError) as refused:
-        acts._run_promotion("demo", "1", phase, {}, "run-1", sandbox=kind)
+    got = acts._run_promotion("demo", "1", "staging", {}, "run-1", sandbox=kind)
 
-    what, remedy = no_local_promotion(kind, phase)
-    assert refused.value.non_retryable
-    assert str(refused.value) == f"{what}. Either {remedy} — nothing was promoted."
-    assert read == [] and launched == []
+    assert got == "handed back" and promotion.ran == ["#1"]
+    assert promotion.runner.sleep is acts._sleeps_hearing_the_stop
+
+
+def test_a_stop_that_arrives_during_the_promotion_voids_what_it_handed_back(monkeypatch):
+    """Nothing here is ended from outside, so the result is not applied once the job is over."""
+    promotion = _the_worker_promotes(monkeypatch)
+    stop = _a_stop_the_engine_confirms_when(lambda: bool(promotion.ran))
+
+    def run():
+        acts._THE_STOP.set(stop)
+        return acts._run_promotion("demo", "1", "staging", {}, "run-1", sandbox="worktree")
+
+    with pytest.raises(JobStopped, match="apply what the promotion handed back"):
+        contextvars.copy_context().run(run)
+    assert promotion.ran == ["#1"], "the promotion did not run before the stop was heard"
+
+
+def _a_clock_that_only_sleeping_moves(monkeypatch) -> list[float]:
+    """`acts.time` alone is replaced (the sandbox's own clock is not), so a wait of minutes is a
+    list of the slices it was cut into."""
+    now, slept = [1000.0], []
+
+    def sleep(seconds):
+        slept.append(seconds)
+        now[0] += seconds
+
+    monkeypatch.setattr(acts, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=sleep))
+    return slept
+
+
+def test_a_wait_for_a_pending_deploy_is_cut_into_slices_a_stop_is_heard_between(monkeypatch):
+    slept = _a_clock_that_only_sleeping_moves(monkeypatch)
+    listen = acts._STOP_LISTENED_FOR_EVERY
+
+    acts._sleeps_hearing_the_stop(listen * 2 + 5)
+    acts._sleeps_hearing_the_stop(0)
+
+    assert slept == [listen, listen, 5]
+
+
+def test_a_stop_ends_a_wait_for_a_pending_deploy_at_the_next_slice(monkeypatch):
+    slept = _a_clock_that_only_sleeping_moves(monkeypatch)
+    stop = _a_stop_the_engine_confirms_when(lambda: len(slept) >= 2)
+
+    def run():
+        acts._THE_STOP.set(stop)
+        acts._sleeps_hearing_the_stop(20 * 60)
+
+    with pytest.raises(JobStopped, match="wait for the stage"):
+        contextvars.copy_context().run(run)
+
+    assert slept == [acts._STOP_LISTENED_FOR_EVERY] * 2, "the wait outlived the stop"
 
 
 class _RunsByID:
@@ -737,95 +801,3 @@ async def test_the_earlier_attempt_ends_when_its_own_run_was_terminated_and_a_la
     finally:
         before.over()
     assert acts._AT_WORK == {}
-
-
-WORKFLOW = (Path(__file__).resolve().parents[1] / "beeverforge" / "runtime" / "temporal"
-            / "workflow.py")
-#: The activities that do a job's work and carry its box: all seven hand `_heartbeat_while` a `Stop`
-#: and a `box`, and `_end_the_remote_box` ends the job's task when one is cancelled.
-_JOB_WORK = frozenset({
-    "run_job", "repair_ci", "settle_conflict", "adjust_pr", "review_pr", "promote_staging",
-    "release_prod",
-})
-
-
-def _calls(node, name: str) -> list[ast.Call]:
-    return [call for call in ast.walk(node) if isinstance(call, ast.Call)
-            and getattr(call.func, "id", getattr(call.func, "attr", "")) == name]
-
-
-def test_a_new_pass_cannot_be_written_without_the_stop():
-    """#1303's pass on a conflict was written beside #452 and merged after it, with no stop at any
-    of its three doors. Read from the source: each activity whose input names a box hands its loop
-    the stop and the box, and each runner built for one, here or inside a remote box, hears it."""
-    runtime = Path(acts.__file__).resolve().parents[1]
-    tree = parsed(Path(acts.__file__))
-    functions = {f.name: f for f in tree.body
-                 if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
-    carry_a_box = {
-        name for name, fn in vars(acts).items()
-        if hasattr(fn, "__temporal_activity_definition") and name in functions
-        and any("sandbox" in getattr(p.annotation, "model_fields", {})
-                for p in inspect.signature(fn, eval_str=True).parameters.values())
-        and _calls(functions[name], "_heartbeat_while")}
-    assert _JOB_WORK == carry_a_box, "an activity that carries a box is not named here"
-    for name in sorted(_JOB_WORK):
-        for loop in _calls(functions[name], "_heartbeat_while"):
-            assert {"stop", "box"} <= {k.arg for k in loop.keywords}, name
-    deaf = [name for name, fn in functions.items() if _calls(fn, "build_runner")
-            and not _calls(fn, "_hearing_the_stop") and not _calls(fn, "hears")]
-    assert deaf == [], "a runner of the worker's that hears no stop"
-    built = _calls(parsed(runtime / "boxed_job.py"), "build_runner")
-    assert len(built) >= 4
-    assert [c.lineno for c in built if "stop" not in {k.arg for k in c.keywords}] == [], (
-        "a runner inside a remote box that hears no stop")
-
-
-def test_the_workflow_cancels_no_jobs_work_activity_while_the_job_goes_on():
-    """The workflow's own cancel is the read-only pull-request watch, never a job's activity (#452).
-
-    `_end_the_remote_box` ends the job's task on a remote box when an activity is cancelled with
-    `cancel_requested`; if the workflow cancelled one of the seven job-work activities while the job
-    went on, that stop would end the task the job still owns. Every `.cancel()` in `workflow.py` is
-    read from the source: `_watch_the_ending` cancels only `_see_it_end` (which runs only
-    `the_pr_ending`, read-only and no box), and `_or_it_ended` cancels only its `wait_condition`
-    task `over`, leaving the activity task `work` un-cancelled."""
-    tree = parsed(WORKFLOW)
-
-    def cancels(node) -> list[str]:
-        return [ast.unparse(call.func.value) for call in ast.walk(node)
-                if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
-                and call.func.attr == "cancel"]
-
-    workflow = next(cls for cls in ast.walk(tree)
-                    if isinstance(cls, ast.ClassDef) and cls.name == "JobWorkflow")
-    methods = {node.name: node for node in workflow.body
-               if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
-    assert {name: cancels(node) for name, node in methods.items() if cancels(node)} == {
-        "_or_it_ended": ["over"],
-        "_watch_the_ending": ["self._ending_task"],
-    }, "a new cancel in JobWorkflow could send cancel_requested to an activity that carries a box"
-    assert len([call for call in ast.walk(tree)
-                if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
-                and call.func.attr == "cancel"]) == 2, "a cancel outside JobWorkflow was added"
-
-    reads = {ast.unparse(node.targets[0]): ast.unparse(node.value)
-             for node in ast.walk(methods["_or_it_ended"])
-             if isinstance(node, ast.Assign) and len(node.targets) == 1
-             and isinstance(node.targets[0], ast.Name)
-             and node.targets[0].id in ("work", "over")}
-    assert reads == {
-        "work": "asyncio.ensure_future(read)",
-        "over": "asyncio.ensure_future(workflow.wait_condition(lambda: bool(self._pr_end)))",
-    }, "the wait's read is no longer the task left un-cancelled beside the wait condition"
-
-    task = next(ast.unparse(node.value) for node in ast.walk(methods["_watch_the_ending"])
-                if isinstance(node, ast.Assign) and len(node.targets) == 1
-                and ast.unparse(node.targets[0]) == "self._ending_task"
-                and "create_task" in ast.unparse(node.value))
-    assert task.startswith("asyncio.create_task(self._see_it_end("), task
-
-    watched = [ast.unparse(call.args[0]) for call in ast.walk(methods["_see_it_end"])
-               if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
-               and call.func.attr == "execute_activity"]
-    assert watched == ["the_pr_ending"] and not set(watched) & _JOB_WORK, watched

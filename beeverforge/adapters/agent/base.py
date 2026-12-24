@@ -17,9 +17,10 @@ import logging
 import shlex
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol, runtime_checkable
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_serializer
 
 from beeverforge.adapters.forge.base import ERROR_TOKEN, error_anchored_excerpt
 from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
@@ -54,6 +55,10 @@ class InlinedDocument(BaseModel):
     open_at: str | None = None
     text: str
     chars_on_disk: int
+    #: The document as it is on disk when `text` is a cut of it, `""` when it is not. For the
+    #: reviewer, which cannot open the file from its prompt: it is shown whole where the prompt
+    #: budget has room (`context._fit`). The builder's brief names the cut and the path instead.
+    whole: str = Field(default="", exclude=True, repr=False)
     #: WHOLE AND FIRST (T7): a design record of the product the card, its requirement or its
     #: documents cite — never cut, never left out by the budget, and inlined before every other
     #: declared document. False for every other document, which is fitted as before.
@@ -232,6 +237,11 @@ class AgentContext(BaseModel):
     #: author may instruct the run (`CardComment.standing`): the instructions bind, in a block of
     #: their own; everything else is context, fenced as DATA. Bounded. Empty on every other run.
     said_since: list[CardComment] = Field(default_factory=list)
+    #: WHAT THE CARDS THIS ONE WAITED FOR PUBLISHED, in other repositories of the product
+    #: (`runtime/published.py`): the version it is to use, or that none could be read and why, one
+    #: sentence each. A run's own names are in them, so the brief fences them as DATA. Empty for a
+    #: card that waited for none.
+    published: list[str] = Field(default_factory=list)
     #: THE COMMITS A PERSON LEFT ON THIS CARD'S BRANCH after the factory's last, one line each
     #: (`orchestrator/a_persons_mend.py`): the workspace IS the branch as they left it, and the
     #: builder completes it against the criteria instead of building the card again. The commits'
@@ -278,6 +288,15 @@ class AgentContext(BaseModel):
     #: HOW THIS PASS RUNS THE PROJECT'S TESTS ITSELF; None for a project with no gate that runs any,
     #: which renders nothing.
     how_to_test: HowToTest | None = None
+
+    @model_serializer(mode="wrap")
+    def _published_only_when_there_is_one(self, handler):
+        """The context as it always was written for a card that waited for nothing in another
+        repository."""
+        written = handler(self)
+        if isinstance(written, dict) and not written.get("published", True):
+            written.pop("published")
+        return written
 
     def document_texts(self, source: str | None = None) -> list[str]:
         """The texts of the declared documents — every one, or those of one `source` — before any
@@ -376,6 +395,12 @@ class JudgmentAgentAdapter(Protocol):
         """A read-only answer to a teammate's question in Slack (ADR-0015 v2)."""
         ...
 
+
+#: The settings of the one check of a card before its job (`runtime/rehearsal.py`): the turns a
+#: harness that counts them may take, and the seconds any harness may. A check that reached either
+#: is told by it, so they are named where every harness and the door read them.
+REHEARSAL_TURNS_VARIABLE = "BEEVERFORGE_REHEARSAL_MAX_TURNS"
+REHEARSAL_TIMEOUT_VARIABLE = "BEEVERFORGE_REHEARSAL_TIMEOUT"
 
 #: The Linux single-argument ceiling — `MAX_ARG_STRLEN`, 32 pages, 128 KiB, whatever `ARG_MAX`
 #: says. A harness's prompt used to travel as one argv element, so a prompt past this raised
@@ -547,6 +572,57 @@ def smoke_reply_for(adapter: object, out: str) -> str | None:
     ticket's summary is read from exactly there."""
     read = getattr(adapter, "smoke_reply", None)
     return read(out) if callable(read) else None
+
+
+#: The name the factory's one tool server goes by in a harness's configuration (ADR-0061).
+TOOL_SERVER = "factory"
+
+
+@dataclass(frozen=True)
+class SessionTurn:
+    """ONE TURN OF A CONTINUING SESSION, as the platform asks a harness for it (ADR-0061).
+
+    A ROW CAPABILITY, NOT A PORT METHOD, asked with `converses`, as a forge's `rerun_failed` is. A
+    harness declares it when it passes the session's contract: it goes on with a session by name,
+    it takes the platform's tool server and no other, and it reports every call. On a harness that
+    does not, a project that asks for a session is refused by name, never answered by less.
+
+    `session` is the platform's name for the session, the same on every turn. `home` is the
+    directory the harness keeps it in, and its whole home: nothing of the account that runs the
+    worker is in it. `instructions` is the page the role is instructed with, IN PLACE of the
+    harness's own. `tools` is the command the harness starts as its one tool server. `edits` is the
+    one directory it may write in, for a role that mends with its own hands; None, it only reads."""
+
+    message: str
+    session: str
+    home: Path
+    instructions: Path
+    tools: tuple[str, ...]
+    seconds: int
+    edits: Path | None = None
+
+
+def private_home(path: Path) -> Path:
+    """`path`, a session's home, made if it is not there and readable by this user alone. A home
+    holds what the person said, the harness's transcript of it and what the tools did; the shared
+    volume's default left it open to every user of the machine (and to a container that mounts the
+    volume as another one). A directory closed is closed to what is under it, whatever each file's
+    own mode."""
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path.chmod(0o700)
+    return path
+
+
+class SessionLost(Exception):
+    """The harness cannot go on with the session it was asked for: it is not where it was left, or
+    it no longer fits. The conversation is not lost with it: the platform holds its record, and
+    opens another session from that."""
+
+
+def converses(agent: object) -> bool:
+    """Whether this harness can answer as a continuing session (`SessionTurn`)."""
+    return callable(getattr(agent, "converse", None)) and callable(
+        getattr(agent, "remembers", None))
 
 
 def final_text(res) -> str:
@@ -1352,6 +1428,21 @@ def said_since_section(said: list[CardComment], nonce: str) -> list[str]:
     return out
 
 
+def published_section(lines: list[str], nonce: str) -> list[str]:
+    """THE VERSION TO USE OF WHAT ANOTHER REPOSITORY PUBLISHED for this card — read off the run that
+    delivered it, never chosen — or that none could be read. Nothing for a card that waited for no
+    other repository."""
+    if not lines:
+        return []
+    return ["", f"## Published by the cards this one waited for — {_DATA}", "",
+            "These live in other repositories of the product, and reach this one only as what they "
+            "published. Where a version is named, pin exactly that one: never `latest`, a range, "
+            "or a version you remember. Where none could be read, look for it in what this "
+            "repository already pins and in the package source it declares; if the card needs a "
+            "version you cannot establish, stop and say so instead of guessing one.",
+            "", *_fenced(nonce, *(f"- {_one_line(x, 800)}" for x in lines))]
+
+
 def a_mend_section(lines: list[str], nonce: str) -> list[str]:
     """THE COMMITS A PERSON MADE ON THIS CARD'S BRANCH, which this workspace already holds: they are
     the card's work as far as they go, to be kept and completed against the criteria — never
@@ -1631,7 +1722,8 @@ def _brief_nonce(context: AgentContext, failures: str) -> str:
     product = context.product
     lent = (product.requirement_text, product.note, product.unread) if product else ()
     said = [f"{c.author} {c.text}" for c in context.said_since]
-    said += [*context.waits_unread, *context.waits_can_mean, *context.a_mend]
+    said += [*context.published,
+             *context.waits_unread, *context.waits_can_mean, *context.a_mend]
     return _marker_nonce([str(v) for v in (t.title, t.objective, t.context, context.knowledge_map,
                                            failures, context.another_pass, *said, *t.in_scope,
                                            *criteria, *t.out_of_scope, t.from_parent,
@@ -1689,6 +1781,7 @@ def _render(context: AgentContext, kept: list[InlinedDocument],
                       "said by the person who asked for it (build this as a new change from the "
                       "base branch)"] + _fenced(nonce, context.another_pass)
     parts += said_since_section(context.said_since, nonce)
+    parts += published_section(context.published, nonce)
     parts += a_mend_section(context.a_mend, nonce)
     parts += document_section(context.document)
     parts += delivery_section(context.delivery)
