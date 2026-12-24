@@ -14150,7 +14150,7 @@ async def _box_prove(*, project: str, by: Actor, repo: str = "", ref: str = "", 
                                 f"never recorded, so a proof of it here would answer nobody. "
                                 f"Nothing was started.", project=found.name, ref=ref)
     from beeverforge.adapters.sandbox.registry import durable_refusal, installed_box_traits
-    from beeverforge.factory import resolve_box_image
+    from beeverforge.factory import image_outside_namespaces, resolve_box_image
     from beeverforge.runtime.temporal import TASK_QUEUE
     from beeverforge.runtime.temporal.io import BoxProveInput, default_sandbox
 
@@ -14173,6 +14173,9 @@ async def _box_prove(*, project: str, by: Actor, repo: str = "", ref: str = "", 
     # image the box cannot honour, would otherwise be answered `running` and fail on the worker
     # where nobody reads it. The box is stamped into the input, so the worker proves what was asked.
     box_kind = (sandbox or "").strip().lower() or default_sandbox()
+    if image and (why := image_outside_namespaces(image.strip())):
+        return refused(INVALID, f"{why}. Nothing was started.", project=found.name,
+                       sandbox=box_kind)
     try:
         resolve_box_image(view, explicit=image or None, sandbox=box_kind)
         why = durable_refusal(box_kind)
@@ -14637,14 +14640,15 @@ async def _project_set_box_image(*, project: str, by: Actor, image: str = "") ->
 
     REFUSES WHAT `box prove` REFUSES BEFORE IT STARTS (#539): the same `resolve_box_image`, asked
     of the box this deployment runs, says an image its sandbox kind cannot honour; and a reference
-    that does not parse is refused with it. Every refusal is `INVALID` with "Nothing was changed".
+    that does not parse, or one outside the deployment's allowed namespaces (#665), is refused with
+    it. Every refusal is `INVALID` with "Nothing was changed" and never repeats the value.
 
     AN IMAGE THAT CHANGED MARKS EVERY RECORDED PROOF OF THE PROJECT STALE, so the gate holds with
     the reason and the next job or `box prove` proves the box in the new image. The same image set
     again is no change: nothing is written and no proof is marked."""
     from beeverforge import box_prove
     from beeverforge.contracts.project import BoxConfig
-    from beeverforge.factory import image_refused, resolve_box_image
+    from beeverforge.factory import image_outside_namespaces, image_refused, resolve_box_image
     from beeverforge.registry import ProjectRegistry
     from beeverforge.runtime.temporal.io import default_sandbox
 
@@ -14652,7 +14656,7 @@ async def _project_set_box_image(*, project: str, by: Actor, image: str = "") ->
     if bad:
         return bad
     wanted = str(image or "").strip()
-    why = image_refused(wanted) if wanted else ""
+    why = (image_refused(wanted) or image_outside_namespaces(wanted)) if wanted else ""
     if not why and wanted:
         box = (found.box or BoxConfig()).model_copy(update={"image": wanted})
         try:
@@ -14662,7 +14666,7 @@ async def _project_set_box_image(*, project: str, by: Actor, image: str = "") ->
     if why:
         return refused(INVALID, f"the image was not changed — "
                                 f"{' '.join(why.split())[:_REFUSAL_WHY_CHARS]}. "
-                                f"Nothing was changed.", project=found.name, image=wanted)
+                                f"Nothing was changed.", project=found.name)
     try:
         changed = ProjectRegistry().set_box_image(found.name, wanted)
     except KeyError:
@@ -16069,9 +16073,10 @@ async def _project_add(*, project: str, repo_path: str, by: Actor, provider: obj
 
             box_asked = dict(extra["box"])
             if "image" in box_asked and not _clearing(box_asked["image"]):
-                from beeverforge.factory import image_refused
+                from beeverforge.factory import image_outside_namespaces, image_refused
 
-                why = image_refused(str(box_asked["image"]).strip())
+                asked_image = str(box_asked["image"]).strip()
+                why = image_refused(asked_image) or image_outside_namespaces(asked_image)
                 if why:
                     return refused(INVALID, f"{name} was not registered — "
                                            f"{' '.join(why.split())[:_REFUSAL_WHY_CHARS]}. "

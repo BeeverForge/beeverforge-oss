@@ -380,9 +380,53 @@ def image_refused(image: str) -> str:
     [:tag][@sha256:digest]`. A value `docker run` would read as a flag or split on a space is
     refused here, where the setting is written."""
     if not _IMAGE_REFERENCE.fullmatch(image or ""):
-        return (f"{image!r} is not an image reference — name[:tag] or "
-                f"host/name[:tag][@sha256:...], with no spaces")
+        # the value is not repeated: a refusal reaches a response, a log and the audit (#665)
+        return ("the value given is not an image reference — name[:tag] or "
+                "host/name[:tag][@sha256:...], with no spaces")
     return ""
+
+
+#: Optional, comma-separated: the registry namespaces a project's box image may be named from by an
+#: action (`ghcr.io/acme`, `registry.local:5000`, `docker.io/library`). Unset: any.
+BOX_IMAGE_NAMESPACES_ENV = "BEEVERFORGE_BOX_IMAGE_NAMESPACES"
+_HUB_HOSTS = ("docker.io", "index.docker.io", "registry-1.docker.io")
+
+
+def _host_and_path(name: str) -> tuple[str, tuple[str, ...]]:
+    """`(registry, path components)` of a name by docker's own rule: the first part is a registry
+    when it has a dot, a port or a capital, or is `localhost`; else the name is Docker Hub's."""
+    first, _sep, rest = name.partition("/")
+    if "." in first or ":" in first or first == "localhost" or first != first.lower():
+        host, path = first.lower(), rest
+    else:
+        host, path = "docker.io", name
+    return ("docker.io" if host in _HUB_HOSTS else host), tuple(p for p in path.split("/") if p)
+
+
+def image_outside_namespaces(image: str) -> str:
+    """Why this deployment does not let an action name `image`, or "" when it does (#665). The
+    deployment's own default and a `--image` in the host's shell are not asked.
+
+    WHOLE COMPONENTS, NEVER A TEXT PREFIX: the registry is compared as a host (with its port) and
+    the path part by part, so `ghcr.io/acme` allows neither `ghcr.io/acme-evil/x` nor
+    `ghcr.io.evil/acme/x`. The path is compared by case. The sentence never repeats the value."""
+    listed = os.environ.get(BOX_IMAGE_NAMESPACES_ENV, "").strip()
+    if not listed:
+        return ""
+    head, slash, last = image.split("@", 1)[0].rpartition("/")
+    name = head + slash + last.split(":", 1)[0]
+    host, path = _host_and_path(name) if slash else ("docker.io", (name,))
+    if host == "docker.io" and len(path) == 1:
+        path = ("library", *path)
+    for entry in listed.split(","):
+        if not (entry := entry.strip().rstrip("/")):
+            continue
+        allowed_host, allowed = _host_and_path(entry)
+        if host == allowed_host and path[:len(allowed)] == allowed:
+            return ""
+    return (f"the image is outside the registry namespaces this deployment allows "
+            f"(`{BOX_IMAGE_NAMESPACES_ENV}`) — name one inside them, or ask whoever owns the host "
+            f"to add its namespace")
 
 
 def resolve_box_image(project=None, *, explicit: str | None = None,
@@ -440,7 +484,7 @@ def resolve_box_image(project=None, *, explicit: str | None = None,
             honours = True
         if not honours:
             raise ValueError(
-                f"project {getattr(project, 'name', '?')!r} declares box.image={declared!r}, but "
+                f"project {getattr(project, 'name', '?')!r} declares a box.image, but "
                 f"this deployment's box is {kind!r}, which cannot honour it — so the declaration "
                 "would be silently ignored. Use the 'container' box, or remove box.image "
                 "(ADR-0037 D1; the cloud path is phase 2)."

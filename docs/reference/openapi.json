@@ -3760,7 +3760,7 @@
     "/api/v1/audit": {
       "get": {
         "summary": "Audit Read",
-        "description": "The durable audit records: who asked the factory to do what, allowed or refused.\n\nThe same filters and bound as `beeverforge audit` (`observability/audit.py::records`): `actor`\nmatches an actor id or display, `action` one action, `project` one project, `outcome` is `ok`,\n`refused` or a refusal code or reason, `since` and `until` are inclusive ISO-8601 bounds, and\n`limit` is 1 to 1000 (default 100), the newest matching records in chronological order. A\nmalformed filter is a 400 in one sentence; a store that was named and cannot be read is a 503.\nThe route is a read of the floor: a credential scoped to another area is refused by the gate.\nA confined credential reads the records of its projects only.",
+        "description": "The durable audit records: who asked the factory to do what, allowed or refused.\n\nThe same filters and bound as `beeverforge audit` (`observability/audit.py::records`): `actor`\nmatches an actor id or display, `action` one action, `project` one project, `outcome` is `ok`,\n`refused` or a refusal code or reason, `since` and `until` are inclusive ISO-8601 bounds, and\n`limit` is 1 to 1000 (default 100), the newest matching records in chronological order. A\nmalformed filter is a 400 in one sentence; a store that was named and cannot be read is a 503.\nThe route is a read of the floor: a credential scoped to another area is refused by the gate.\nIt takes the `operator` role held deployment-wide, which `admin` implies (ADR-0057 D3).\nA confined credential reads the records of its projects only.",
         "operationId": "audit_read_api_v1_audit_get",
         "parameters": [
           {
@@ -3891,6 +3891,16 @@
               }
             }
           },
+          "403": {
+            "description": "the credential does not reach the floor, or does not hold the operator role",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
           "503": {
             "description": "the deployment's metrics store could not be read",
             "content": {
@@ -3917,7 +3927,7 @@
     "/api/audit": {
       "get": {
         "summary": "Audit Read",
-        "description": "The durable audit records: who asked the factory to do what, allowed or refused.\n\nThe same filters and bound as `beeverforge audit` (`observability/audit.py::records`): `actor`\nmatches an actor id or display, `action` one action, `project` one project, `outcome` is `ok`,\n`refused` or a refusal code or reason, `since` and `until` are inclusive ISO-8601 bounds, and\n`limit` is 1 to 1000 (default 100), the newest matching records in chronological order. A\nmalformed filter is a 400 in one sentence; a store that was named and cannot be read is a 503.\nThe route is a read of the floor: a credential scoped to another area is refused by the gate.\nA confined credential reads the records of its projects only.",
+        "description": "The durable audit records: who asked the factory to do what, allowed or refused.\n\nThe same filters and bound as `beeverforge audit` (`observability/audit.py::records`): `actor`\nmatches an actor id or display, `action` one action, `project` one project, `outcome` is `ok`,\n`refused` or a refusal code or reason, `since` and `until` are inclusive ISO-8601 bounds, and\n`limit` is 1 to 1000 (default 100), the newest matching records in chronological order. A\nmalformed filter is a 400 in one sentence; a store that was named and cannot be read is a 503.\nThe route is a read of the floor: a credential scoped to another area is refused by the gate.\nIt takes the `operator` role held deployment-wide, which `admin` implies (ADR-0057 D3).\nA confined credential reads the records of its projects only.",
         "operationId": "audit_read_api_audit_get",
         "deprecated": true,
         "parameters": [
@@ -4041,6 +4051,16 @@
           },
           "400": {
             "description": "a filter was not a valid value — `since` or `until` not ISO-8601, an unknown `outcome`, or `limit` outside 1 to 1000",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "the credential does not reach the floor, or does not hold the operator role",
             "content": {
               "application/json": {
                 "schema": {
@@ -10599,7 +10619,7 @@
         "additionalProperties": true,
         "type": "object",
         "title": "ProjectRow",
-        "description": "One project this deployment runs: the kind of each axis, its board, whether pickup is on,\nthe labels it picks up first (`pickup_priority`, empty for board order) and its box's verdict\n(`box_prove.health`). `board` is the tracker's board option as the registry holds it, a number\nor a name."
+        "description": "One project this deployment runs: the kind of each axis, its board, whether pickup is on,\nthe labels it picks up first (`pickup_priority`, empty for board order) and its box's verdict\n(`box_prove.health`), whose `image_in_effect`, `digest_in_effect` (empty when only a tag is\nknown) and `image_said` name the image the next job runs. `board` is the tracker's board option\nas the registry holds it, a number or a name."
       },
       "ProjectsRead": {
         "properties": {

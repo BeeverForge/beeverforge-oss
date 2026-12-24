@@ -49,6 +49,9 @@ from beeverforge.policy.vocabulary import (
 log = logging.getLogger("beeverforge.policy")
 PROD_APPROVERS_ENV = "BEEVERFORGE_PROD_APPROVERS"
 APPROVERS_ENV = "BEEVERFORGE_APPROVERS"
+#: The least role that reads the audit (`GET /api/v1/audit`, ADR-0057 D3): the trail says who was
+#: allowed and refused what across the deployment, so reading the floor is not enough.
+AUDIT_READER = OPERATOR
 
 
 @dataclass(frozen=True)
@@ -227,6 +230,13 @@ def _denied_role(subject, role: str, name: str) -> Decision:
     if subject is None or not getattr(subject, "known", False):
         held = f"{who} holds no role here — {name} needs the {role} role"
     return Decision(False, f"{held} — ask somebody who holds the {role} role")
+
+
+def may_read_audit(subject: Subject | None, held) -> Decision:
+    """Whether `held`, the roles a credential holds deployment-wide, reads the audit."""
+    if any(satisfies(role, AUDIT_READER) for role in held):
+        return Decision(True)
+    return _denied_role(subject, AUDIT_READER, "the audit read")
 
 
 #: The card rows that a card's own requester may do on their own card (#1174, ADR-0057 D3). A

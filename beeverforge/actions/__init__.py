@@ -780,6 +780,11 @@ def _loggable(key: str, params: dict[str, object],
 
     out = {k: ("***" if k in _SECRET else v if k in _SAFE or not _says(v) else _words(v))
            for k, v in params.items()}
+    if (key in ("project_set_box_image", "box_prove") and _says(params.get("image"))
+            and not (outcome is not None and outcome.ok)):
+        # A REFUSED IMAGE IS NOT REPEATED (#665), in the log or the audit: it may be a host nobody
+        # here named, or a value pasted into the wrong field
+        out["image"] = _words(params["image"])
     if key == "product_people_set" and "people" in out:
         # THE COUNTS, THE DIGEST AND THE PEOPLE CHANGED (#528): the line is the record of who was
         # added and removed; the list as a whole is not repeated, and no credential is in it

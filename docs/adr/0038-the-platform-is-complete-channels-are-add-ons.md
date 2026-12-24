@@ -7,6 +7,7 @@
   ADR-0022 (provider seams), ADR-0026 (two surfaces, same floor), C-23 (#51, the action layer),
   [`docs/core/07`](../core/07-extensibility.md) (the extension model).
 - **Amended by:** [ADR-0057](./0057-who-may-act-is-one-decision-and-a-production-approval-is-a-person.md) (Accepted): the production gate's wording below — "the panel with a password" becomes the signed-in person holding the `approver` role, with a step-up (D4).
+- **Proposed amendment (2026-12-24, #272):** [ADR-0069](./0069-the-reference-surface-is-the-actions-and-the-reads.md) (Proposed) would make D1's reference surface the action catalogue and the typed read models, with the shipped front end as their reference client.
 
 ## Context
 
@@ -53,6 +54,9 @@ function.**
 Three consequences, in the order they bind:
 
 ### D1 — The panel is the reference surface
+
+*Proposed to become the action catalogue and the typed read models, with the front end as their
+reference client, [ADR-0069](./0069-the-reference-surface-is-the-actions-and-the-reads.md).*
 
 Whatever a human can do, they can do in the panel. Not "eventually" and not "the important ones":
 the panel is where the platform is whole, and a capability that exists only in a channel is a
