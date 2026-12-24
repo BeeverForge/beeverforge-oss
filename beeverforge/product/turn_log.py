@@ -49,13 +49,6 @@ def begin() -> tuple[Count, contextvars.Token]:
     return count, _OPEN.set(count)
 
 
-def note_conversation(chars: int) -> None:
-    """The characters of the conversation block this turn's prompt carried."""
-    count = _OPEN.get()
-    if count is not None:
-        count.conversation_chars = max(count.conversation_chars, int(chars))
-
-
 def note_call(res, *, prompt_chars: int = 0) -> None:
     """One model call of the open turn, with what the harness reported of it. Never raises."""
     count = _OPEN.get()

@@ -426,7 +426,7 @@ def _proposed(world) -> int:
 
 @pytest.mark.parametrize("case", ["no such requirement", "not agreed", "may not", "unreadable",
                                   "before its code", "read off the code"])
-def test_every_refusal_is_the_classic_one_word_for_word_and_asks_no_model(world, monkeypatch,
+def test_every_refusal_is_one_result_with_its_reason_and_asks_no_model(world, monkeypatch,
                                                                          case):
     given = {"actor": ADMIN, "asked_for": True}
     number = {"no such requirement": 99, "not agreed": 0}.get(case, AGREED) or _proposed(world)
@@ -442,9 +442,8 @@ def test_every_refusal_is_the_classic_one_word_for_word_and_asks_no_model(world,
     if case == "read off the code":
         given["asked_for"] = False
         monkeypatch.setattr(Requirement, "came_from_the_code", property(lambda self: True))
-    classic = ProductModule(world.project, via="api", agent=Scripted()).break_down(number, **given)
     ours = breakdown.cards_of(world.project, number, **given)
-    assert ours == classic and len(ours) == 1 and not ours[0].ok and ours[0].detail
+    assert len(ours) == 1 and not ours[0].ok and ours[0].detail
     assert world.harness.runs == []
 
 
@@ -652,11 +651,10 @@ class _Engine:
         self.started.append((name, inp))
 
 
-@pytest.mark.parametrize("conversation", ["classic", "session"])
 @pytest.mark.parametrize("button", ["break down", "accept"])
-def test_the_pages_two_buttons_start_it_and_answer_the_same_on_both(world, monkeypatch,
-                                                                    conversation, button):
-    """The row, the progress and the answer are one code for both; who writes is the activity's."""
+def test_the_pages_two_buttons_start_it_and_the_session_writes(world, monkeypatch, button):
+    """The row, the progress and the answer are one code for both buttons; the activity's session
+    writes."""
     engine = _Engine()
 
     async def the_engine():
@@ -667,7 +665,6 @@ def test_the_pages_two_buttons_start_it_and_answer_the_same_on_both(world, monke
 
     monkeypatch.setattr(door, "_engine", the_engine)
     monkeypatch.setattr(breaking, "former_running", nobody_running)
-    ProjectRegistry().set_conversation("acme", conversation)
     by = Actor(id=ADMIN, via="panel", admin=True)
     number = AGREED if button == "break down" else _proposed(world)
     act = catalog._product_break_down if button == "break down" else catalog._product_accept
@@ -677,21 +674,9 @@ def test_the_pages_two_buttons_start_it_and_answer_the_same_on_both(world, monke
     [(name, inp)] = engine.started
     assert name == "ProductBreakdownWorkflow" and inp.actor == ADMIN and inp.conversation
     # …AND WHAT THE WORKER DOES WITH IT
-    asked = []
-    monkeypatch.setattr(activities, "_product_break_down", lambda *a, **k: asked.append(a) or [])
     world.harness.plans.append(writes(card()))
     forget_board()
     asyncio.run(_its_activity().run(activities.product_role_break_down, inp))
-    by_the_session = conversation == "session"
-    assert bool(asked) is not by_the_session and bool(world.harness.runs) is by_the_session
+    assert world.harness.runs
 
 
-def test_a_classic_projects_breakdown_is_asked_as_ever(world, monkeypatch):
-    ProjectRegistry().set_conversation("acme", "classic")
-    asked = []
-    monkeypatch.setattr(activities, "_product_break_down",
-                        lambda project, *a, **k: asked.append((a, k)) or [])
-    world.run(requester=OUTSIDER, rounds_left=1)
-    assert asked == [((AGREED, ADMIN, True), {"conversation": ROOM, "requester": OUTSIDER,
-                                             "rounds_left": 1})]
-    assert world.harness.runs == []

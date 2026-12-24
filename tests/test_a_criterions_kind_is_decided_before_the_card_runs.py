@@ -346,18 +346,6 @@ def test_both_reviewers_list_the_criteria_with_their_kinds():
 
 # ── 5. the writers may declare a reading ───────────────────────────────────────────────────────
 
-def test_the_writers_of_cards_are_told_they_may_declare_a_reading():
-    from pathlib import Path
-
-    import beeverforge
-    from beeverforge.product import role
-
-    cards = (Path(beeverforge.__file__).parent / "org_defaults" / "roles" /
-             "techlead_cards.md").read_text()
-    assert "`reading`" in cards
-    assert "`reading`" in role._ISSUES_SCHEMA  # noqa: SLF001
-
-
 # ── 6. a card that delivers documents into the product's context repository (T7) ───────────────
 #
 # A card whose documents are filed into the context repository has no pull request and no merge

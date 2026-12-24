@@ -1,12 +1,13 @@
 """Prod-approval identity gate (ADR-0001 D-12): production requires a human action.
 
 An approver must be in the project's `prod_approvers` allowlist AND authenticate
-with a password. Passwords are stored only as SHA-256 hashes, in a file-backed store
-(`~/.beeverforge/approvers.json`, gitignored) — manage it with `beeverforge approver add <login>`.
-An env override (`BEEVERFORGE_APPROVERS` as JSON) wins, for CI and for a deployed panel with no
-home directory to mount — and while it is set the file is neither read nor written: `source()` is
-the one place that says which of the two is in force. Every approval is recorded on the ticket
-(who + when + version + comment).
+with a password. Passwords are stored as salted scrypt hashes; a legacy unsalted SHA-256 hash is
+still accepted. They live in a file-backed store (`~/.beeverforge/approvers.json`, gitignored) —
+manage it with `beeverforge approver add <login>`. For one release the store's entries are the
+people holding the `approver` role (ADR-0057 D5). An env override (`BEEVERFORGE_APPROVERS` as JSON)
+wins, for CI and for a deployed panel with no home directory to mount — and while it is set the
+file is neither read nor written: `source()` is the one place that says which of the two is in
+force. Every approval is recorded on the ticket (who + when + version + comment).
 
 THE DIRECTION OF FAILURE, since this is an authorization store: a store that cannot be read
 authorizes NOBODY and says so by name (`ApproverSource.problem`), a write never replaces a file it
@@ -87,8 +88,8 @@ def _password_matches(pw: str, stored: str) -> bool:
     return hmac.compare_digest(hashlib.sha256(pw.encode()).hexdigest(), stored)  # legacy
 
 
-def _store_path() -> Path:
-    explicit = os.environ.get("BEEVERFORGE_APPROVERS_FILE")
+def _store_path(env=None) -> Path:
+    explicit = (os.environ if env is None else env).get("BEEVERFORGE_APPROVERS_FILE")
     if explicit:
         return Path(explicit)
     from beeverforge import namespace as _ns
@@ -272,9 +273,10 @@ def _read(text: str, what: str) -> dict:
             "malformed": malformed, "entries": data}
 
 
-def source() -> ApproverSource:
-    path = _store_path()
-    raw = os.environ.get(VARIABLE, "").strip()
+def source(env=None) -> ApproverSource:
+    """The store in force for `env`, the process environment when none is handed in."""
+    path = _store_path(env)
+    raw = str((os.environ if env is None else env).get(VARIABLE, "") or "").strip()
     if raw:
         return ApproverSource(variable=True, path=path, **_read(raw, "its value"))
     text, problem = _file_text(path)
@@ -304,10 +306,11 @@ def _the_file_in_force() -> ApproverSource:
 
 
 def add_approver(login: str, password: str) -> None:
+    from beeverforge.util.filelock import replace_atomically
+
     src = _the_file_in_force()
     store = {**src.entries, login: hash_password(password)}
-    src.path.parent.mkdir(parents=True, exist_ok=True)
-    src.path.write_text(json.dumps(store, indent=2, sort_keys=True))
+    replace_atomically(src.path, json.dumps(store, indent=2, sort_keys=True))
 
 
 def remove_approver(login: str) -> bool:
@@ -323,8 +326,10 @@ def remove_approver(login: str) -> bool:
     src = _the_file_in_force()
     if login not in src.entries:  # a malformed entry IS there, and removing it is one of its cures
         return False
+    from beeverforge.util.filelock import replace_atomically
+
     store = {k: v for k, v in src.entries.items() if k != login}
-    src.path.write_text(json.dumps(store, indent=2, sort_keys=True))
+    replace_atomically(src.path, json.dumps(store, indent=2, sort_keys=True))
     return True
 
 

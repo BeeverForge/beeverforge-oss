@@ -15,13 +15,11 @@ And a draft that puts a record elsewhere is sent back for a redraft before anybo
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
-from beeverforge.product import cards, design_records
+from beeverforge.product import design_records
 from tests.a_product_with_its_context import a_project
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "design_records"
@@ -74,40 +72,9 @@ def test_what_is_not_known_is_not_claimed(tmp_path, code):
 
 # ── the first draft ────────────────────────────────────────────────────────────────────────────
 
-def _composed(home, *drafts):
-    prompts: list[str] = []
-    answers = iter(drafts)
-
-    def draft(prompt: str):
-        prompts.append(prompt)
-        return next(answers)
-
-    said = cards.compose(draft=draft, judge=None, rubric=cards.load_rubric(),
-                         template=cards.load_template(language="en"),
-                         conversation="person: write down last week's decision as an ADR",
-                         request="write down last week's decision as an ADR", language="en",
-                         records=home)
-    return said, prompts
-
 
 def _home():
     return design_records.home(_project(), docs_path=CONTEXT, code_path=CODE)
-
-
-def test_the_drafter_is_told_where_the_records_live():
-    composed, [prompt] = _composed(_home(), _draft(RIGHT))
-
-    assert "`design-records/NNNN-short-title.md`" in prompt and "acme/shop-context" in prompt
-    assert composed.ok and RIGHT in composed.card
-
-
-def test_a_first_draft_that_puts_it_in_the_code_repository_never_reaches_the_person():
-    """THE AFTERNOON'S DRAFT: redrafted with the right place, inside the same turn."""
-    composed, prompts = _composed(_home(), _draft(WRONG, where=" in the code repository"),
-                                  _draft(RIGHT))
-
-    assert len(prompts) == 2 and f"`{RIGHT}`" in prompts[1], prompts[1][-900:]
-    assert composed.ok and RIGHT in composed.card and WRONG not in composed.card
 
 
 @pytest.mark.parametrize("draft, misplaced", [
@@ -128,71 +95,4 @@ def test_only_a_record_written_elsewhere_is_misplaced(draft, misplaced):
     assert bool(why) is misplaced, why
 
 
-def test_why_a_draft_was_sent_back_is_said_to_a_person_in_their_language():
-    for language, words in (("en", "design record"), ("pt-BR", "registro de design")):
-        [said] = cards.review_said([cards._problem("record_misplaced", "x")], None,  # noqa: SLF001
-                                   language)
-        assert words in said
-
-
 # ── the Tech Lead's cards, and the roles' own prompts ──────────────────────────────────────────
-
-def test_a_requirements_card_that_puts_its_record_in_the_code_repository_is_written_again():
-    fields = {"title": "Record the decision", "objective": "Write the design record of it.",
-              "acceptance_criteria": ["The record says why."], "out_of_scope": [],
-              "proves_with": ["reading"], "depends_on": [], "needs": [[]],
-              "deliverable_path": WRONG}
-    asked: list[str] = []
-    from beeverforge.product.authoring import issue_body
-    from beeverforge.product.role import IssueDraft
-
-    def redraft(prompt: str):
-        asked.append(prompt)
-        return {**fields, "objective": f"Write the design record `{RIGHT}`.",
-                "deliverable_path": ""}
-
-    kept, why = cards.vet_issue(
-        fields, body_of=lambda f: issue_body(IssueDraft(**f), requirement_path="requirements/1.md",
-                                             docs_repo="acme/shop-context", commit=""),
-        source="REQ-0001", rubric=cards.load_rubric(), judge=None, redraft=redraft,
-        records=_home())
-
-    assert asked and f"`{RIGHT}`" in asked[0], (why, asked)
-    assert kept is not None, why
-    assert json.dumps(kept).count(WRONG) == 0 and RIGHT in kept["objective"]
-
-
-class _Asked:
-    def __init__(self):
-        self.prompts: list[str] = []
-
-    def ask(self, *, sandbox, workspace, prompt, phase):
-        from beeverforge.contracts import AgentRunResult
-
-        self.prompts.append(prompt)
-        return AgentRunResult(ok=True, summary='{"issues": []}')
-
-
-def test_the_answer_and_the_breakdown_are_both_told(tmp_path):
-    """THROUGH THE REAL MODULE: what `_role` hands every role it builds, the Tech Lead's included."""
-    from beeverforge.product.config import ProductLink
-    from beeverforge.product.loader import ProductContext
-    from beeverforge.product.module import ProductModule
-    from tests.test_card_maintenance import COMMIT, REQUIREMENTS_DIR, _corpus
-
-    ctx = ProductContext(link=ProductLink(active=True, docs_repo="acme/shop-context", kind="ok",
-                                          reason="fine"),
-                         corpus=_corpus(), docs_path=str(CONTEXT), docs_commit=COMMIT,
-                         requirements_dir=REQUIREMENTS_DIR)
-    for author in ("", cards.AUTHOR_TECHLEAD):
-        agent = _Asked()
-        module = ProductModule(_project(), context=ctx, agent=agent, tracker=SimpleNamespace())
-        module._techlead_harness = lambda agent=agent: agent        # noqa: SLF001
-        module._board_cards = lambda: []                           # noqa: SLF001
-        module._workspace = lambda: (None, None)                   # noqa: SLF001
-        role = module._role(author=author)                         # noqa: SLF001
-        assert "`design-records/`" in role.records_rule
-        role.issues_for(sandbox=None, workspace=None, requirement=ctx.corpus.requirements[0],
-                        sources=["acme/shop"])
-        assert role.records_rule in agent.prompts[-1], author
-        assert role.records_rule in "\n".join(role._agency_section())  # noqa: SLF001

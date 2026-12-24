@@ -28,8 +28,11 @@ def test_the_history_the_ack_and_the_reply_name_the_conversation(chat):
 
     with TestClient(api.app) as client, _open(client, ANA) as ana:
         opened = subscribe(ana, room=False)
+        chat.engine.hold.clear()   # the reply comes after the acknowledgement is read
         say(ana, "qual é o estado")
-        then = until(ana, answered("qual é o estado"))
+        then = until(ana, lambda f: f["kind"] == "ack")
+        chat.engine.hold.set()
+        then += until(ana, answered("qual é o estado"))
 
     frames = opened + then
     assert {"subscribed", "history", "ack", "reply"} <= {f["kind"] for f in frames}

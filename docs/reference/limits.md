@@ -384,7 +384,7 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `product/role.py::TESTS_PER_REPLY` | `3` | cards a reply gives test evidence of | the rest are not read | `silent` | — |
 | `product/role.py::NOTICES_PER_REPLY` | `2` | notices one reply carries | the rest are left to the log | `logged` | — |
 | `product/from_chat.py::INGEST_SECONDS` | `90` | the reading of a file just filed | it is read by a later pass | `said` | — |
-| `product/engine.py::DICTATED_LIMIT` | `4000` | what a person dictates to be recorded | it is refused, with the bound | `refused` | — |
+| `product/engine.py::DICTATED_LIMIT` | `4000` | the reason given with a card's correction | it is refused, with the bound | `refused` | — |
 | `product/page.py::COMMENTS` | `4` | comments of a card the role is handed | older ones are not | `silent` | — |
 | `product/page.py::COMMENT_CHARS` | `600` | one such comment | its end is cut | `silent` | — |
 | `product/board.py::PEOPLE_SAID` | `5` | comments of people on a card's view | older ones are not | `silent` | — |
@@ -396,13 +396,7 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `product/sent_file_scan.py::DEPTH` | `6` | files nested in a file | it is not read, and says so | `refused` | — |
 | `product/sent_file_scan.py::MAX_BYTES` | `512 * 1024 * 1024` | what a file unpacks to | it is not read, and says so | `refused` | — |
 | `product/sent_file_scan.py::MAX_MEMBERS` | `10000` | parts of one archive | it is not read, and says so | `refused` | — |
-| `product/blockers_told.py::TOLD` | `8` | blocked items in the prompt | the rest are counted | `said` | — |
-| `product/blockers_told.py::_TEXT` | `220` | one item's text | cut, with a mark | `said` | — |
-| `product/briefing.py::MAX_LINES` | `12` | lines of a briefing | the rest are counted | `said` | — |
-| `product/briefing.py::MAX_CHARS` | `2000` | the same in characters | the rest are counted | `said` | — |
-| `product/briefing.py::LINE_CHARS` | `280` | one line | cut, with a mark | `said` | — |
 | `product/capabilities.py::PROMPT_LIMIT` | `12` | capabilities a prompt names | the rest are counted | `said` | — |
-| `product/known.py::WHOLE_MAX` | `6000` | open questions read whole | cut, with the bound and the file | `said` | — |
 | `product/known.py::NAMED_OPEN` | `5` | requirements with open questions named | the rest are counted | `said` | — |
 | `product/known.py::QUESTION_MAX` | `200` | the first question quoted | its end is cut | `silent` | — |
 | `product/sight.py::MAX_LINES` | `14` | blind spots told | the rest are counted | `said` | — |
@@ -430,9 +424,7 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | bound | value | what it bounds | when it is reached | told | set by |
 |---|---|---|---|---|---|
 | `product/cards.py::TITLE_LIMIT` | `80` | a card's title | the role writes it again; then it is shortened with a mark | `said` | — |
-| `product/cards.py::TITLE_REDRAFTS` | `3` | tries of a shorter title | the title is shortened | `said` | — |
 | `product/cards.py::ATTEMPTS` | `2` | drafts of one card | the person is told what is still wrong | `said` | — |
-| `product/cards.py::BREAKDOWN_BUDGET_SECONDS` | `45 * 60` | the checking of a breakdown's cards | the rest are said as not checked | `said` | — |
 | `product/adjust.py::INSTRUCTION_LIMIT` | `2000` | an adjust instruction | it is refused, with both sizes | `refused` | — |
 | `product/adjust.py::ATTEMPTS` | `2` | drafts of one | the person is asked again | `said` | — |
 | `product/sizing.py::CONVENTION_CHARS` | `1500` | one convention file in a breakdown (#1008) | cut, with the bound and the path | `said` | — |
@@ -449,13 +441,7 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `product/queue.py::_CRITERION_CHARS` | `160` | one criterion | cut, with a mark | `said` | — |
 | `product/plans.py::_TITLE_MAX` | `200` | a part's title in a plan | its end is cut | `silent` | — |
 | `product/plans.py::_ITEMS_MAX` | `30` | the parts of a plan | the 31st and later are dropped | `silent` | — |
-| `product/plans.py::_PLANS_MAX` | `200` | plans of one project | the oldest goes | `silent` | — |
 | `product/plans.py::_BLOCK_ITEMS` | `20` | parts a prompt lists | the rest are counted | `said` | — |
-| `product/chain.py::LIMIT` | `200` | requirements, flows and parts the chain file walks | the rest are dropped | `silent` | — |
-| `product/model.py::THREAD_READS` | `40` | card threads read per turn | the file says which were not | `said` | — |
-| `product/model.py::JOBS_LISTED` | `50` | the floor's jobs listed | the states are asked one by one | `said` | — |
-| `product/model.py::STATES_READ` | `40` | cards whose state is read | the file says which were not | `said` | — |
-| `product/model.py::FINISHED_DETAILS` | `5` | finished jobs read in detail | the rest are counted | `said` | — |
 | `product/board.py::_LIMIT` | `300` | cards of a board read without a window | the rest are missing from the answer | `silent` | — |
 | `product/board_view.py::MAX_DONE` | `30` | finished cards shown | the count is whole | `said` | — |
 | `product/parked.py::RUNNING_LIMIT` | `200` | running jobs one read lists | the rest are missing from the answer | `logged` | — |
@@ -498,7 +484,6 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `product/index/search.py::HISTORY_PER_HIT` | `4` | replaced items under a hit | the older are left out | `silent` | — |
 | `product/index/search.py::MAX_CHAIN` | `20` | replacements followed | the chain is said as broken | `said` | — |
 | `product/index/retrieval.py::QUERY_CHARS` | `300` | a search over the API | it is refused, with the bound | `refused` | — |
-| `product/index/retrieval.py::HISTORY_EXCERPT` | `300` | a replaced item quoted | cut, with a mark | `said` | — |
 | `product/index/retrieval.py::KNOWLEDGE_MAX` | `50` | hits a client may ask for | a larger number is lowered to it | `said` | — |
 | `product/index/sync.py::EMBED_PER_TURN` | `2000` | items one turn embeds | the rest wait for the scheduled pass | `silent` | — |
 | `product/index/sync.py::SYNC_WAIT_SECONDS` | `3.0` | the wait for another sync | the index is read as it stands | `logged` | — |
@@ -573,8 +558,8 @@ entry of a store: the work does not rest on what is lost.
   `product/lacking.py::_STEM`, `techlead/pack.py::_MIN_BODY`.
 - **How many names a sentence says before it counts the rest, and how much of one it quotes**:
   `product/blockers.py::_NAMED`, `product/blockers.py::SHOWN`,
-  `product/blockers_told.py::CLOSED_TOLD`, `product/board_claims.py::NAMED`,
-  `product/briefing.py::NAMED`, `product/confirm.py::REASONS_MAX`, `product/facts.py::WRITTEN_MAX`,
+  `product/board_claims.py::NAMED`,
+  `product/confirm.py::REASONS_MAX`, 
   `product/queueing.py::NAMED_MAX`, `product/sight.py::NAMED`, `product/voice.py::APPROVERS_NAMED`,
   `product/action_sessions.py::MAX_LAST`, `product/agenda.py::_WHAT_CHARS`,
   `product/documents_view.py::MAX_TEXT`, `product/importing.py::MAX_PATH_CHARS`,

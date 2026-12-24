@@ -244,14 +244,9 @@ gets one step there, or a small test on a real bed when the journey cannot reach
 SAYS is mended on its page. When you change a prompt or a guideline, run
 `beeverforge explain --full` on a project and read the text the agent will read.
 
-**The one behaviour that is not written in markdown yet: the product role's gestures.** What a
-person can ask the product role to do beyond talking — announce, triage, accept, close, refine,
-break down — is recognised by a word list of regular expressions, in Portuguese and English,
-anchored and conservative on purpose: `beeverforge/product/intents.py`. It is correct, and it is
-not something a client customises; changing what it recognises is a code change with its own
-tests. Turning it into a typed decision the model returns — so that changing how the agents
-behave is role markdown and profiles all the way down — is the half of this work that has not
-been built.
+**No sentence of a person is read by a word list.** The product role understands what it is told, and
+each act it can do is a tool it calls (`beeverforge/roles/product_tools.py`), checked where the act
+is written. Changing how it behaves is a change to its page, `beeverforge/roles/instructions/product.md`.
 
 ---
 

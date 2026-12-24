@@ -529,11 +529,9 @@ def test_a_card_nobody_touched_for_years_is_on_the_board_like_the_others(a_modul
     assert module._cards_executing(7) == ["#5"]
     assert module._the_card_on_the_board("5", act="correct", language="en")[0] is None
     assert module.correction_blocked("6")[0] == "closed"
-    assert module.what_only_it_carries("5", "100") is not None
     assert module._what_a_split_meets("6", only_the_waits=True, ctx=None, language="en")[
         0].refusal == product_module.ALREADY_CLOSED
     assert module._remove_one("6", actor="x", reason="y").refusal == product_module.ALREADY_CLOSED
-    assert product_module._Fence(module, 7, []).before(SimpleNamespace(title="t")) is not None
     assert events._title_of(_Project(), "5") == "card 5"
     assert "6" in events._delivered_now(_Project())
     assert activities._queued_tickets(_Project()) == ["7"]

@@ -80,6 +80,8 @@ class Parked:
     asks: tuple[str, ...] = ()
     #: the park takes words for the builder: one pass on its open pull request (`adjust`)
     hears_adjust: bool = False
+    #: a resume of the park runs no builder, so no instruction is read by one
+    builds_nothing: bool = False
 
 
 def _line(text: str) -> str:
@@ -151,7 +153,8 @@ def parked_of(rows: Iterable[dict], project: str,
         out[ref] = Parked(ref=ref, title=str(row.get("title") or ""),
                           recommendation=_recommended(thread_of(ref)) if thread_of else "",
                           since=str(action.get("parked_at") or row.get("start_time") or ""),
-                          asks=_asks(action), hears_adjust=action.get("hears_adjust") is True)
+                          asks=_asks(action), hears_adjust=action.get("hears_adjust") is True,
+                          builds_nothing=action.get("builds_nothing") is True)
     return out
 
 
@@ -286,18 +289,7 @@ def resume(project, ref: str, *, by: str) -> str:
         return UNREACHABLE
 
 
-def register_of(person, *, private: bool) -> str:
-    """How a parked card is said to `person` (ADR-0052 D10): `speaker.ENGINEER` — the tech-lead's
-    diagnosis — to an engineer in a private conversation alone (`briefing.raw_for`); `ADMIN` —
-    what the stop means and what is needed from them — to a person whose confirmation records
-    (`approver`); `CLIENT` — what the stop means — to everybody else."""
-    from beeverforge.product.briefing import raw_for
-    from beeverforge.product.speaker import ADMIN, CLIENT, ENGINEER
-
-    if raw_for(person, private=private):
-        return ENGINEER
-    return ADMIN if getattr(person, "approver", False) else CLIENT
-
-
-__all__ = ["ANSWERED_BY_A_RESUME", "DECISION", "NOT_PARKED", "UNREACHABLE", "Parked", "of_card",
-           "parked_of", "read", "recommendation_of", "register_of", "resume"]
+__all__ = [
+    "ANSWERED_BY_A_RESUME", "DECISION", "NOT_PARKED", "UNREACHABLE", "Parked", "of_card",
+    "parked_of", "read", "recommendation_of", "resume",
+]

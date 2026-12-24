@@ -14,10 +14,7 @@ a card that opens or closes since is replaced, its state with it. The search bef
 
 from __future__ import annotations
 
-from beeverforge.contracts.document import CLIENT
 from beeverforge.product.index.items import CLOSED, OPEN, from_card
-from beeverforge.product.index.retrieval import render
-from beeverforge.product.index.search import Query, search
 from beeverforge.product.index.store import Index
 from beeverforge.product.index.sync import sync
 from beeverforge.product.key import product_key
@@ -88,23 +85,3 @@ def test_a_card_that_closes_is_replaced_closed_and_one_that_reopens_is_kept_open
 
 
 # ── the search ──────────────────────────────────────────────────────────────────────────────────
-
-def test_TODAYS_RUN_a_question_about_two_open_cards_finds_both_bodies(tmp_path):
-    _project, index = _index(tmp_path, KEEP, LIST)
-
-    found = search(index, Query(text="o #1000009 e o #1000010 se sobrepõem?", audience=CLIENT))
-
-    assert {"1000009", "1000010"} <= {c for h in found.hits for c in h.cards}, [
-        h.grp for h in found.hits]
-    said = render(found, heading="this message")
-    assert "Building on the per-version storage introduced for REQ-0066" in said, said
-    assert "Each delivered version is kept instead of deleted" in said, said
-
-
-def test_an_open_card_is_shown_to_the_role_as_open_and_where_it_stands_is_the_boards(tmp_path):
-    _project, index = _index(tmp_path, LIST)
-
-    said = render(search(index, Query(text="#1000010", audience=CLIENT)), heading="this message")
-
-    assert "an open card, as the board showed it when last read" in said, said
-    assert "`board.md`" in said, said

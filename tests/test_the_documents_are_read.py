@@ -21,7 +21,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -31,6 +30,15 @@ from beeverforge.contracts.document import DocumentRecord
 from beeverforge.product.documents.ingest import ingest, overview
 from beeverforge.product.documents.store import Store, documents_dir
 from tests import documents_bed as bed
+
+
+@pytest.fixture(autouse=True)
+def _the_role_says_the_fact(monkeypatch):
+    """What happened is handed to the role to word (record 0068), which is a model's turn over the
+    context repository; here it says the fact as it was handed it."""
+    from beeverforge.roles import news
+
+    monkeypatch.setattr(news, "write", lambda project, *, facts, **_kw: facts.asked)
 
 
 def _every_unreadable(key: str) -> list[dict]:
@@ -660,144 +668,6 @@ def test_a_row_that_raises_or_cannot_be_built_is_a_reason_never_a_crash(lark, tr
     assert why["diagrams/checkout.mmd"].startswith(
         "the row configured for mermaid documents cannot be built (unknown extract row "
         "'nonexistent' — known: ")
-
-
-@pytest.fixture
-def both_kinds(lark, tree, monkeypatch):
-    """The read model of a product with an unreadable document of each audience — built the way a
-    turn builds it, less the engine and the members' boards, which are not what is under test."""
-    from beeverforge.product import model as read_model
-
-    (tree / "client").mkdir()
-    (tree / "client" / "terms.pdf").write_bytes(bed.protected_pdf("Terms"))
-    (tree / "internal" / "plano-de-demissoes.pdf").write_bytes(bed.protected_pdf("Layoffs"))
-    ingest(lark, root=tree, reader=bed.StubReader())
-    monkeypatch.setattr(read_model, "_engine_reads", lambda names: {
-        "error": "", "floors": {}, "jobs": [], "details": {}})
-    monkeypatch.setattr(read_model, "_one_member", lambda *a, **k: None)
-    return read_model.build(lark, corpus=None)
-
-
-INTERNAL_LINE = ("- `internal/plano-de-demissoes.pdf` — type: pdf; audience: internal; why: a "
-                 "protected PDF: it needs a password to be opened")
-CLIENT_LINE = ("- `client/terms.pdf` — type: pdf; audience: client; why: a protected PDF: it "
-               "needs a password to be opened")
-
-
-def _documents_md(model, person, *, private: bool) -> str:
-    from beeverforge.product import facts
-    from beeverforge.product.documents.record import turn_audience
-
-    files, _gaps = facts.gather("lark", [], model=model,
-                                audience=turn_audience(person, private=private))
-    return files["documents.md"]
-
-
-@pytest.mark.parametrize(("role", "private"), [
-    ("engineer", False), ("admin", False), ("client", True), ("client", False),
-    ("engineer", True), ("admin", True),
-])
-def test_the_role_s_facts_name_every_document_to_every_turn(both_kinds, role, private):
-    """The product owner's decision of 2026-09-25: whoever talks to the role reads everything the
-    product exposes — an internal document is named to a client and in a room alike."""
-    from beeverforge.product.speaker import Person
-
-    said = _documents_md(both_kinds, Person(id="p1", role=role), private=private)
-
-    assert "7 read, 2 could not be read" in said
-    assert CLIENT_LINE in said and INTERNAL_LINE in said
-    assert "EXISTS in the context repository and could not be read" in said
-    assert "not listed here" not in said
-    assert "never for a client" not in said, "the role is still told to keep a document back"
-
-
-def test_a_turn_nobody_named_and_a_pack_another_turn_may_read_name_every_document(
-        both_kinds):
-    """The default is everything: a caller that says nothing about the turn, and a view another
-    conversation's turn may read (`_the_read_model`), are both shown every document — only the
-    person asking is left unnamed in a view that is not the turn's own."""
-    from beeverforge.product import facts
-    from beeverforge.product.module import _the_read_model
-
-    files, _ = facts.gather("lark", [], model=both_kinds)
-    assert "demissoes" in files["documents.md"]
-
-    module = SimpleNamespace(project=None, _facts_for="p1", _documents_audience="internal",
-                             _product_model=both_kinds, _turn_view="/views/mine")
-    assert _the_read_model(module, "/views/mine")["audience"] == "internal"
-    shared = _the_read_model(module, "/views/shared")
-    assert shared["audience"] == "internal" and shared["speaker"] == ""
-
-
-def test_a_turn_s_documents_are_decided_by_the_speaker_and_the_conversation(monkeypatch):
-    """Through the path a turn takes: `answer` hands the facts and the briefing the audience of the
-    turn — every document, whoever the speaker and whatever the conversation."""
-    from beeverforge.product.config import ProductLink
-    from beeverforge.product.loader import ProductContext
-    from beeverforge.product.module import ProductModule
-    from beeverforge.product.speaker import ADMIN, CLIENT, ENGINEER, Person
-
-    seen: list = []
-    module = ProductModule(bed.project(Path("/tmp")), context=ProductContext(
-        link=ProductLink(active=True, docs_repo="lark/context")))
-    monkeypatch.setattr(module, "_workspace", lambda: (None, None))
-    monkeypatch.setattr(module, "already_asked", lambda _q: "")
-
-    class _Role:
-        def answer(self, **_kw):
-            seen.append(module._documents_audience)
-            return SimpleNamespace(ok=True, text="ok", reading=None)
-
-    monkeypatch.setattr(module, "_role", lambda **_kw: _Role())
-    monkeypatch.setattr("beeverforge.product.module._bound_answer", lambda _m, answer: answer)
-    for role, private in ((ENGINEER, True), (ADMIN, True), (ENGINEER, False), (CLIENT, True)):
-        module.answer("what could not be read?", speaker=Person(id="p1", role=role),
-                      private=private)
-
-    # EVERY TURN READS EVERY DOCUMENT, whoever speaks (the product owner's decision of 2026-09-25)
-    assert seen == ["internal", "internal", "internal", "internal"]
-
-
-def test_the_briefing_names_a_document_only_to_a_turn_that_may_read_it(both_kinds):
-    from beeverforge.product import briefing
-
-    def line(audience: str) -> str:
-        said = briefing.render(both_kinds, audience=audience)
-        found = [x for x in said.lines if "document(s) in the context repository" in x]
-        assert len(found) == 1, said.lines
-        return found[0]
-
-    internal = line("internal")
-    assert "2 document(s) in the context repository could not be read: " in internal
-    assert "internal/plano-de-demissoes.pdf" in internal and "client/terms.pdf" in internal
-    client = line("client")
-    assert "demissoes" not in client and "client/terms.pdf" in client
-    assert "1 internal document(s) that could not be read, not named here" in client
-    assert "(document records — read " in client, "its source, and the pass's own age"
-
-
-@pytest.mark.parametrize(("audience", "named"), [("client", False), ("internal", True)])
-def test_the_module_briefs_in_the_audience_its_turn_was_answered_in(both_kinds, audience,
-                                                                     named):
-    from beeverforge.product.module import _the_briefing
-
-    module = SimpleNamespace(project=SimpleNamespace(name="lark"), _facts_for="p1",
-                             _raw_diagnosis=False, _documents_audience=audience,
-                             _product_model=both_kinds)
-    said = _the_briefing(module).text
-    assert ("internal/plano-de-demissoes.pdf" in said) is named
-    assert "client/terms.pdf" in said
-
-
-def test_records_that_cannot_be_read_are_a_gap_in_the_role_s_facts_never_none(lark, monkeypatch):
-    from beeverforge.product import model as read_model
-
-    documents_dir(bed.KEY).mkdir(parents=True)
-    (documents_dir(bed.KEY) / "index.json").write_text("[not an index")
-    model = read_model.ProductModel(key=bed.KEY, members=["lark"])
-
-    assert read_model._documents(model) is None
-    assert any("could not be read" in gap and "not none" in gap for gap in model.gaps)
 
 
 # ── what is never done ──────────────────────────────────────────────────────────────────────────

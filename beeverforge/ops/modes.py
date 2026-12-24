@@ -1,6 +1,6 @@
-"""THE THREE SETTINGS OF A PROJECT THAT ARE ONE WORD: how its stopped cards are handled
-(`tech_lead.mode`), how its start check stands (`door`) and who answers for its product role
-(`product.conversation`). Who set each, when and why; and which projects run which.
+"""THE TWO SETTINGS OF A PROJECT THAT ARE ONE WORD: how its stopped cards are handled
+(`tech_lead.mode`) and how its start check stands (`door`). Who set each,
+when and why; and which projects run which.
 
 THE RECORD IS THE DEPLOYMENT'S. The audit line of an act says who, and only a digest of a person's
 words, so the reason somebody gave was read by nobody afterwards. Each change is one row of the
@@ -26,25 +26,19 @@ _PREFIX = "mode#"
 #: The most characters kept of the reason somebody gave.
 WHY_CHARS = 300
 
-STOPS, START_CHECK, PRODUCT_ROLE = "tech_lead.mode", "door", "product.conversation"
+STOPS, START_CHECK = "tech_lead.mode", "door"
 #: Every setting, with what a line for an operator calls it and its words.
 SETTINGS: dict[str, tuple[str, tuple[str, ...]]] = {
     STOPS: ("stopped cards", authority.PROJECT_MODES),
     START_CHECK: ("start check", (DOOR_SHADOW, DOOR_GATE)),
-    PRODUCT_ROLE: ("product role", ("classic", "session")),
 }
 
 
 def word_of(project, setting: str) -> str:
-    """What `project` runs for `setting`; "" for the product role of a project that has none."""
+    """What `project` runs for `setting`."""
     from beeverforge.runtime import ready
 
-    if setting == STOPS:
-        return authority.mode_of(project)
-    if setting == START_CHECK:
-        return ready.mode_of(project)
-    product = getattr(project, "product", None)
-    return str(getattr(product, "conversation", "") or "classic") if product is not None else ""
+    return authority.mode_of(project) if setting == STOPS else ready.mode_of(project)
 
 
 def remember(project: str, setting: str, *, was: str, now: str, by: str, why: str = "") -> bool:
@@ -93,7 +87,7 @@ def _since(project: str, setting: str, word: str) -> str:
 
 
 def said_of(project) -> str:
-    """The three settings of one project, with who set each and why."""
+    """The settings of one project, with who set each and why."""
     name = project.name
     return "; ".join(f"{called} `{word}`{_since(name, setting, word)}"
                      for setting, (called, _words) in SETTINGS.items()

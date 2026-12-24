@@ -29,10 +29,8 @@ from types import SimpleNamespace
 import pytest
 
 from beeverforge.product import action_sessions as sessions
-from beeverforge.product import confirm, engine, staging, voice
-from beeverforge.product.authoring import WriteResult
+from beeverforge.product import confirm, staging, voice
 from beeverforge.product.corpus import answered_questions, open_questions
-from beeverforge.product.role import ProductAnswer, RequirementDraft, read_answer
 from tests import test_an_answered_question_leaves_the_open_ones_and_the_gate_gates as gates
 from tests.test_an_answered_question_leaves_the_open_ones_and_the_gate_gates import (  # noqa: F401
     ADMIN,
@@ -271,55 +269,32 @@ def test_an_acceptance_an_admin_forces_asks_no_model_which_questions_it_answers(
 
 # ── no agreement is offered that would be refused ──────────────────────────────────────────────
 
-class _Asked:
-    """The real module of `gates`, with the role's answers scripted."""
+def _agreeing_is_refused(project, module) -> str:
+    """What the session's `agree` is answered before anything is put in front of the person."""
+    from beeverforge.roles import door_acts
 
-    def __init__(self, module, *replies):
-        self._module, self.replies, self.told = module, list(replies), []
-
-    def __getattr__(self, name):
-        return getattr(self._module, name)
-
-    def answer(self, question, *, conversation="", elsewhere="", **_kw):
-        self.told.append(f"{question}\n{conversation}\n{elsewhere}")
-        reply = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
-        return reply if isinstance(reply, ProductAnswer) else read_answer(reply)
+    return door_acts._agree_refused(project, {"number": 1}, ADMIN, via="panel", module=module)
 
 
-def _turn(project, module, text):
-    replies = engine.turn(project, engine.Message(
-        project=project.name, conversation=MINE, speaker=ADMIN, text=text), module=module)
-    return replies[-1]
-
-
-def test_an_agreement_is_not_offered_while_questions_are_open_and_each_is_named(
-        docs_base, monkeypatch):
+def test_an_agreement_is_not_offered_while_questions_are_open_and_each_is_named(docs_base):
     project = gates._project()
-    module = _Asked(gates._fresh(project, docs_base),
-                    "Good, I will put it forward as agreed.\n[[ACORDO: REQ-0001]]",
-                    "Thank you for that.")
+    module = gates._fresh(project, docs_base)
     gates._gate(project)
 
-    reply = _turn(project, module, "It is agreed: I accept requirement 1.")
+    said = _agreeing_is_refused(project, module)
 
-    assert reply.options is None, "an agreement the platform refuses was offered for a yes"
-    assert staging.pending_for(staging.key_for(MINE, ADMIN), project=project) is None
     for question in QUESTIONS:
-        assert question in reply.text, reply.text
-    assert "put it forward as agreed" not in reply.text, reply.text
-    assert "Needs action" not in reply.text, "the person is sent elsewhere to answer"
+        assert question in said, said
+    assert "Needs action" not in said, "the person is sent elsewhere to answer"
 
 
-def test_it_is_offered_once_the_last_question_is_answered(docs_base, monkeypatch):
+def test_it_is_offered_once_the_last_question_is_answered(docs_base):
     project = gates._project()
-    real = gates._fresh(project, docs_base)
+    module = gates._fresh(project, docs_base)
     gates._gate(project)
-    assert real.record_decision(1, decision="All of it.", actor=ADMIN, settles=QUESTIONS).ok
+    assert module.record_decision(1, decision="All of it.", actor=ADMIN, settles=QUESTIONS).ok
 
-    reply = _turn(project, _Asked(real, "Then it is agreed.\n[[ACORDO: REQ-0001]]"),
-                  "I accept requirement 1.")
-
-    assert reply.options is not None and "requirement 1" in reply.text, reply.text
+    assert _agreeing_is_refused(project, module) == ""
 
 
 def test_it_is_not_offered_to_somebody_whose_yes_the_platform_refuses(docs_base):
@@ -342,55 +317,7 @@ def test_it_is_not_offered_to_somebody_whose_yes_the_platform_refuses(docs_base)
     refused = real.accept(1, actor=ADMIN)
     assert not refused.ok, "the platform takes that yes, so there is nothing to hold back"
 
-    reply = _turn(project, _Asked(real, "Then it is agreed.\n[[ACORDO: REQ-0001]]", "Noted."),
-                  "I accept requirement 1.")
-
-    assert reply.options is None and refused.detail.rstrip(".") in reply.text, reply.text
-
-
-class _Writes(_Asked):
-    """…and its first yes: the requirement written, its card opened."""
-
-    cards = ("#41",)
-
-    def propose(self, answer, **_kw):
-        return WriteResult(ok=True, number=1, merged=True, url="https://forge.example/pull/5")
-
-    def open_cards_for(self, number, *, actor, **_kw):
-        return [WriteResult(ok=True, ref=c) for c in self.cards]
-
-
-def _first_yes(project, module, *, lang="en"):
-    entry = {"kind": "draft", "answer": ProductAnswer(ok=True, draft=RequirementDraft(
-        title="Late fees", must_be_true=["a late payment is charged"], questions=QUESTIONS)),
-        "asked_by": ADMIN, "conversation": MINE, "channel": ""}
-    return str(confirm._confirm_draft(project, entry, module=module, user=ADMIN, lang=lang)), entry
-
-
-@pytest.mark.parametrize("repo_path", ["/t", ""], ids=["with-its-code", "before-its-code"])
-def test_the_first_yes_asks_for_no_agreement_while_its_questions_are_open(docs_base, repo_path):
-    project = gates._project().model_copy(update={"repo_path": repo_path})
-    gates._gate(project)
-
-    said, entry = _first_yes(project, _Writes(gates._fresh(project, docs_base)))
-
-    assert "next" not in entry, "an agreement the platform refuses is the next thing asked"
-    assert "Do you confirm this is what the product promises?" not in said, said
-    assert "say yes and requirement" not in said, said
-    assert "#41" in said or not repo_path
-    for question in QUESTIONS:
-        assert question in said, said
-
-
-def test_the_first_yes_still_asks_for_it_when_nothing_is_open(docs_base):
-    project = gates._project()
-    real = gates._fresh(project, docs_base)
-    real.record_decision(1, decision="All of it.", actor=ADMIN, settles=QUESTIONS)
-
-    said, entry = _first_yes(project, _Writes(real))
-
-    assert entry["next"]["kind"] == "accept"
-    assert "Do you confirm this is what the product promises?" in said, said
+    assert _agreeing_is_refused(project, real)
 
 
 def test_a_check_that_fails_costs_nothing_and_is_in_the_log(caplog):
@@ -496,11 +423,3 @@ def test_the_sentence_lists_the_questions_in_each_language(language):
     said = {voice.questions_before_agreeing(number=7, questions=["x"], language=lang)
             for lang in ("en", "pt-BR")}
     assert len(said) == 2
-
-
-def test_the_role_is_told_an_agreement_waits_for_the_open_questions():
-    from beeverforge.product import acts
-
-    text = " ".join(acts.procedure("agree").split())
-
-    assert "OPEN QUESTIONS" in text and "[[REGISTRO" in text

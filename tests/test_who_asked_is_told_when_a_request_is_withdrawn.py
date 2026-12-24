@@ -182,14 +182,6 @@ def test_a_ledger_that_does_not_answer_leaves_the_withdrawal_written(world, told
     assert "BEEVERFORGE_REQUIREMENT_GONE_NOT_TOLD" in caplog.text and not told
 
 
-def test_a_product_whose_role_is_no_session_is_told_as_before(world, told, monkeypatch):
-    monkeypatch.setattr(events, "_a_session_tells", lambda _p: False)
-    monkeypatch.setattr(events, "_tell", lambda *_a, **given: told.append(given) or True)
-    _asked_for(world, HIS)
-    _withdrawn(world)
-    assert not told and events._and_its_requirement(world.project, "7") == ""
-
-
 def test_a_requirement_in_force_is_told_to_nobody(world, told):
     _asked_for(world, HIS)
     assert events.requirement_gone(world.project, 1) == 0 and not told

@@ -66,9 +66,13 @@ def tracker(deployment):
 def told(monkeypatch) -> list[dict]:
     """What the conversation was told — the door itself is the events suite's."""
     from beeverforge.product import events
+    from beeverforge.roles import news
 
     said: list[dict] = []
     monkeypatch.setattr(events, "_tell", lambda project, **kw: said.append(kw) or True)
+    # what happened is handed to the role as a fact, for it to tell (record 0068)
+    monkeypatch.setattr(news, "write", lambda project, *, facts, **kw: said.append(
+        {**kw, "text": facts.asked}) or "")
     return said
 
 

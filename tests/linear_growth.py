@@ -1,9 +1,10 @@
 """How the time a reader takes grows with the size of its text: measured as a RATIO, never in seconds.
 
 A reader is run on n and on 4n, and the ratio of their processor times must stay below 8, where
-linear work gives about 4 and quadratic work 16 or more. A ratio of two readings in the same process
-at the same moment is what machine load cannot move, so a test that uses this runs in the unit gate,
-with neighbours. It lives outside the test modules because a shard never imports a file another
+linear work gives about 4 and quadratic work 16 or more. Load slows both readings alike, so a test
+that uses this runs in the unit gate, with neighbours. What load does move is a scan whose small text
+fits the processor's cache and whose large one does not: a step met once, at one size, which is why
+`linear` reads one size up before it fails. It lives outside the test modules because a shard never imports a file another
 shard owns (CONTRIBUTING.md, "The shard table").
 """
 
@@ -52,6 +53,12 @@ def growth(read: Callable[[str], object], make: Callable[[int], str], n: int) ->
 
 
 def linear(read: Callable[[str], object], make: Callable[[int], str], n: int = 1_000) -> None:
+    """Fails when `read` grows too fast from n to 4n AND from 4n to 16n. The cache's step is behind
+    the larger pair, where linear work is back at 4; quadratic work is at 16 there too."""
     ratio = growth(read, make, n)
-    assert ratio < LINEAR_AT_MOST, (
-        f"4× the input took {ratio:.1f}× the processor time; linear is about 4, quadratic 16")
+    if ratio < LINEAR_AT_MOST:
+        return
+    above = growth(read, make, 4 * n)
+    assert above < LINEAR_AT_MOST, (
+        f"4× the input took {ratio:.1f}× the processor time, and {above:.1f}× one size up; "
+        f"linear is about 4, quadratic 16")

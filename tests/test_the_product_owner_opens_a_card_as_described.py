@@ -22,7 +22,6 @@ from types import SimpleNamespace
 
 import pytest
 
-import beeverforge.product.channel as pc
 from beeverforge.actions import catalog
 from beeverforge.actions.base import PRODUCT, Actor
 from beeverforge.product import confirm as confirm_module
@@ -30,67 +29,13 @@ from beeverforge.product.authoring import ticket_body
 from beeverforge.product.config import ProductLink
 from beeverforge.product.loader import ProductContext
 from beeverforge.product.module import ProductModule
-from beeverforge.product.role import _TICKET_RE, TICKET_MARKER, ProductAnswer
-from beeverforge.product.voice import ticket_confirmation, ticket_filed
+from beeverforge.product.voice import ticket_filed
 from tests.test_card_maintenance import COMMIT, DOCS, REQUIREMENTS_DIR, _corpus, _Harness
 from tests.test_card_maintenance import _project as _module_project
-from tests.test_confirmation_by_click import ADMIN, KEY, _project
-from tests.the_chat_turn import chat_turn
+from tests.test_confirmation_by_click import ADMIN, _project
 
 ROOT = Path(__file__).resolve().parents[1]
 
-
-@pytest.fixture(autouse=True)
-def _clean():
-    pc._PENDING.clear()
-    yield
-    pc._PENDING.clear()
-
-
-# ── the marker ──────────────────────────────────────────────────────────────────────────────────
-
-def test_the_marker_carries_the_title_in_the_persons_words():
-    m = _TICKET_RE.search("Certo, abro.\n[[TICKET: Exportar relatório em CSV]]")
-
-    assert m and m.group("title") == "Exportar relatório em CSV"
-    assert _TICKET_RE.search("[[TICKET]]").group("title") is None
-    assert TICKET_MARKER.startswith("[[TICKET")
-
-
-def test_the_answer_model_has_the_two_fields_and_they_default_off():
-    a = ProductAnswer(text="x")
-
-    assert (a.is_ticket, a.ticket_title) == (False, "")
-
-
-def test_the_prompt_teaches_the_marker_beside_the_defect_one():
-    """The marker is DECLARED by the model, so the prompt is where the verb is born. Read out of
-    the source: the paragraph that teaches `[[DEFEITO` is immediately followed by the one that
-    teaches `[[TICKET: <title>]]`, and it says what a card is NOT — a promise, a wish."""
-    from tests.the_po_turn_bed import role_source
-
-    src = role_source()
-    defect_at = src.index("Do NOT use the defect marker for a new capability")
-    ticket_at = src.index("[[TICKET: <title>]]", defect_at)  # the PROMPT's, not the constant's comment
-
-    assert 0 < ticket_at - defect_at < 500, "the ticket paragraph does not follow the defect one"
-    assert "A card is not a promise" in src
-
-
-def test_the_marker_is_parsed_into_the_answer_and_stripped_from_the_text(tmp_path):
-    """Through `ProductModule.answer` and the real parser, with a harness that says the marker —
-    the module built exactly as `test_product_module.py` builds one that answers."""
-    from tests.test_product_module import _module as _answering_module
-
-    mod, _harness = _answering_module(tmp_path, answer="Abro sim.\n[[TICKET: Exportar CSV]]")
-
-    answer = mod.answer("abre um card para exportar o relatório em CSV")
-
-    assert answer.is_ticket and answer.ticket_title == "Exportar CSV"
-    assert "[[TICKET" not in answer.text and answer.text.strip() == "Abro sim."
-
-
-# ── the channel: staged, asked, confirmed ───────────────────────────────────────────────────────
 
 class _World:
     """The boundary fake `test_confirmation_by_click.py` uses, plus the one verb under test."""
@@ -120,44 +65,6 @@ class _World:
         self.filed.append(kw)
         return SimpleNamespace(ok=True, ref="#77", url="https://forge/x/77", detail="",
                                existed=False)
-
-
-def test_the_channel_stages_a_ticket_draft_and_asks_with_the_title():
-    world = _World()
-
-    reply = chat_turn(_project(), text="abre um card para exportar o relatório em CSV",
-                      user=ADMIN, thread=KEY, module=world)
-
-    staged = pc.find_waiting(KEY, KEY, project=_project())[1]
-    assert staged and staged["kind"] == "ticket"
-    assert staged["title"] == "Exportar CSV"
-    assert "exportar o relatório" in staged["described"]
-    assert staged["reported_by"] == ADMIN
-    assert world.filed == [], "nothing is opened before the yes"
-    assert reply and "Exportar CSV" in str(reply) and "Confirma" in str(reply)
-
-
-def test_with_no_title_from_the_model_the_persons_words_become_the_title():
-    world = _World(title="")
-
-    chat_turn(_project(), text="cria uma tarefa: revisar o cadastro de clientes",
-              user=ADMIN, thread=KEY, module=world)
-
-    assert pc.find_waiting(KEY, KEY, project=_project())[1]["title"] == "cria uma tarefa: revisar o cadastro de clientes"
-
-
-def test_a_yes_opens_it_through_the_module_and_the_reply_carries_the_url():
-    world = _World()
-    chat_turn(_project(), text="abre um card para exportar CSV", user=ADMIN, thread=KEY,
-              module=world)
-
-    reply = chat_turn(_project(), text="sim", user=ADMIN, thread=KEY, module=world)
-
-    [call] = world.filed
-    assert call["title"] == "Exportar CSV" and "exportar CSV" in call["described"]
-    assert call["reported_by"] == ADMIN
-    assert "https://forge/x/77" in str(reply), reply
-    assert pc.find_waiting(KEY, KEY, project=_project())[1] is None, "the draft was consumed"
 
 
 def test_the_ticket_kind_is_registered_beside_the_others():
@@ -332,13 +239,6 @@ def test_the_row_is_declared_in_the_product_area_with_the_title_required():
 
 
 # ── the voice and the body ──────────────────────────────────────────────────────────────────────
-
-@pytest.mark.parametrize("lang", ["pt-BR", "en"])
-def test_the_confirmation_names_the_title_and_says_it_is_not_a_requirement(lang):
-    text = ticket_confirmation(title="Exportar CSV", language=lang)
-
-    assert "Exportar CSV" in text
-    assert "requisito" in text or "requirement" in text
 
 
 def test_the_filed_sentence_carries_the_url_and_is_honest_about_the_backlog():

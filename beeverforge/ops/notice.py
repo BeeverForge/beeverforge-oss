@@ -110,8 +110,6 @@ ADDITIONS = 20
 #: A message of at least this many words that is already under a notice is the same message, however
 #: the role words it the second time; a shorter one ("yes") may be said of two things.
 SAME_MESSAGE_WORDS = 6
-#: A notice as it is written to a person: `id_of`.
-_NAMED = re.compile(r"\bN-[0-9a-f]{10}\b", re.IGNORECASE)
 
 #: The notices this process filed, `token -> id`, so a repeat costs no read of the store.
 _FILED: BoundedDict[str, str] = BoundedDict(512)
@@ -341,16 +339,6 @@ def _gather(project, day: str, notice_id: str, *, seen: str, words: str, card: s
     return "", False
 
 
-def named(text: str) -> list[str]:
-    """The notices `text` names by their id, as `id_of` spells them."""
-    return list(dict.fromkeys("N-" + m[2:].lower() for m in _NAMED.findall(str(text or ""))))
-
-
-def without_its_name(text: str) -> str:
-    """`text` without the ids of the notices it names, and without what joined them to it."""
-    return re.sub(r"\s+", " ", _NAMED.sub("", str(text or ""))).strip(" :;,.-–—")
-
-
 def raised(project, *ids: str) -> list[dict]:
     """The notices named by `ids`, or every one when none is named, oldest first: each one's record
     with its `id`, its `token`, when it was raised (`at`), what the operators read (`text`) and
@@ -371,34 +359,6 @@ def raised(project, *ids: str) -> list[dict]:
              "text": ask.text, "open": closed is None}
             for ask, closed in rows
             if ask.token.startswith(TOKEN) and (not ids or id_of(ask.token).upper() in wanted)]
-
-
-def about(project, *, ids=(), conversation: str = "", cards=(), requirements=(),
-          matter: str = "") -> list[dict]:
-    """The notices that can be about what somebody says, WHOEVER RAISED THEM AND WHEREVER
-    (`raised`): named by `ids`, raised in `conversation`, about or naming one of `cards` or
-    `requirements`, or, for one that names no card, about the same `matter` in words. The closest
-    last: what names nothing of it but the words, then a card or a requirement, then this
-    conversation's, then one named by its id. With nothing to tell them by — no card, no requirement
-    and no id — every notice can be it. RAISES as `raised` does."""
-    from beeverforge.contracts.refs import canonical_ref
-    from beeverforge.product.asked import _plausible, overlap, tokens
-    from beeverforge.product.followup import requirements_named
-
-    cards = {canonical_ref(c).upper() for c in cards}
-    requirements, wanted = set(requirements), {str(i).upper() for i in ids}
-    nothing_named = not (cards or requirements or wanted)
-    found = []
-    for one in raised(project):
-        its = {c.upper() for c in named_cards(one)}
-        near = (4 if one["id"].upper() in wanted
-                else 3 if conversation and one.get("conversation") == conversation
-                else 2 if cards & its or requirements & requirements_named(one["text"])
-                else 1 if nothing_named or (not its and _plausible(
-                    *overlap(tokens(matter), tokens(one.get("seen") or "")))) else 0)
-        if near:
-            found.append((near, one))
-    return [one for _near, one in sorted(found, key=lambda x: x[0])]
 
 
 def _record_of(ask) -> dict:
@@ -1005,7 +965,6 @@ CLOSED = "closed"
 def named_cards(record: dict) -> list[str]:
     """The cards a notice is about or names, each as `canonical_ref` spells it: its own card first,
     then every card its text writes with `#` (or as a key). `[]` for none."""
-    import re
 
     from beeverforge.contracts.refs import REF_AS_WRITTEN, canonical_ref
 
@@ -1062,68 +1021,6 @@ def changes_since(record: dict, now: dict[str, dict]) -> list[Change]:
                                                          now[card].get("column"))]
 
 
-def whole_cause(record: dict, moved: list[Change]) -> bool:
-    """Whether the card state was the notice's WHOLE cause: the card the notice is ABOUT closed
-    since it was raised. A card a notice only names is a side remark of it — its cause may be a
-    rule or a fault the closed card has nothing to do with — and a notice about no card has no
-    cause that is a card state to read: neither is ever withdrawn on a named card's state, which
-    is shown beside it instead."""
-    from beeverforge.contracts.refs import canonical_ref
-
-    own = canonical_ref(record["card"]) if record.get("card") else ""
-    return bool(own) and any(c.card == own and c.over for c in moved)
-
-
-def what_changed(record: dict, moved: list[Change], *, language=None) -> str:
-    """The clause that says what the notice rested on and what the board says now."""
-    from beeverforge.contracts.refs import ref_label
-    from beeverforge.product.blockers import _words
-
-    words = _words(language)["notice"]
-    return "; ".join(words["rested"].format(
-        card=ref_label(c.card), was=said_state(c.was, language=language),
-        now=said_state(c.now, language=language)) if whole_cause(record, moved)
-        else words["was_now"].format(card=ref_label(c.card),
-                                     was=said_state(c.was, language=language),
-                                     now=said_state(c.now, language=language)) for c in moved)
-
-
-def withdraw_what_moved(project, tickets, *, language=None, conversation: str = "") -> list[str]:
-    """Take back each notice the product owner raised whose WHOLE cause the board now contradicts —
-    the card it is about closed since it was raised (`whole_cause`): closed in the operators' inbox
-    as withdrawn by the product owner, with the reason said on the card and to whoever was told. A
-    notice whose cause only partly moved stays (`changes_since` is shown beside it wherever it is
-    listed). Returns the lines for `conversation`, the one asking now; the notice of another
-    conversation is told there. NEVER RAISES."""
-    from beeverforge.memory import messages
-
-    name = getattr(project, "name", "") or ""
-    try:
-        pending = [(a.token, json.loads(a.payload or "{}")) for a in messages.pending(name)
-                   if a.token.startswith(TOKEN)]
-    except Exception as exc:  # noqa: BLE001 — a notice left open costs the operators one look
-        log.info("BEEVERFORGE_OPERATOR_NOTICE_UNREAD project=%s (%s) — whether one rested on a "
-                 "card that moved is not known", name, str(exc)[:160])
-        return []
-    lines = []
-    for token, record in pending:
-        if not isinstance(record, dict) or record.get("by") != PRODUCT:
-            continue
-        moved = changes_since(record, readings(tickets, record.get("rests_on") or {}))
-        if not moved or not whole_cause(record, moved):
-            continue
-        said = overtaken(project, token=token, record=record, language=language,
-                         state=what_changed(record, moved, language=language))
-        if not said:
-            continue
-        where = str(record.get("conversation") or "")
-        if where and where != conversation:
-            _told_there(project, token, where, said)
-        else:
-            lines.append(said)
-    return lines
-
-
 def _told_there(project, token: str, conversation: str, text: str) -> None:
     """The line of a withdrawal, said in the conversation the notice was raised in."""
     try:
@@ -1133,31 +1030,6 @@ def _told_there(project, token: str, conversation: str, text: str) -> None:
     except Exception as exc:  # noqa: BLE001 — withdrawn all the same; only the telling is lost
         log.warning("BEEVERFORGE_OPERATOR_NOTICE_UNTOLD project=%s token=%s (%s)",
                     getattr(project, "name", "?"), token, str(exc)[:160])
-
-
-def overtaken_by_the_merge(project, *, conversation: str) -> list[tuple[str, dict]]:
-    """`(token, record)` of each notice the product owner raised in `conversation` that is still
-    open and whose card STOOD AT ITS MERGE when it was raised — the only ones a merge can make
-    stale. Whether it merged is the caller's to read. `[]`, said in the log, when the inbox could
-    not be read. NEVER RAISES."""
-    from beeverforge.memory import messages
-
-    name = getattr(project, "name", "") or ""
-    found = []
-    try:
-        for ask in messages.pending(name):
-            if not ask.token.startswith(TOKEN):
-                continue
-            record = json.loads(ask.payload or "{}")
-            if (record.get("by") == PRODUCT and record.get("conversation") == conversation
-                    and record.get("card")
-                    and str(record.get("waiting_on") or "").endswith("merge")):
-                found.append((ask.token, record))
-    except Exception as exc:  # noqa: BLE001 — a notice left open costs the operators one look
-        log.info("BEEVERFORGE_OPERATOR_NOTICE_UNREAD project=%s (%s) — whether one was overtaken "
-                 "is not known", name, str(exc)[:160])
-        return []
-    return found
 
 
 def overtaken(project, *, token: str, record: dict, state: str, language=None,
@@ -1257,10 +1129,11 @@ def _reset_for_tests() -> None:
     _FILED.clear()
 
 
-__all__ = ["ADDITIONS", "Change", "DEFECT", "INFORMATION", "NOT_OURS", "Notice", "OUTSIDE",
-           "PASSED_ON", "PER_DAY", "PRODUCT", "RESOLVED", "SESSION_LEAD", "TECHNICAL", "TECH_LEAD",
-           "TOKEN", "WITHDRAWN", "about", "add_to", "answered", "back_to_people", "changes_since",
-           "for_the_tech_lead", "id_of", "named", "named_cards", "notify", "over", "overtaken",
-           "overtaken_by_the_merge", "raised", "readings", "said_state", "settled", "to_people",
-           "token_of", "under", "what_changed", "whole_cause", "withdraw_for_the_tech_lead",
-           "withdraw_what_is_over", "withdraw_what_moved", "without_its_name"]
+__all__ = [
+    "ADDITIONS", "Change", "DEFECT", "INFORMATION", "NOT_OURS", "Notice", "OUTSIDE", "PASSED_ON",
+    "PER_DAY", "PRODUCT", "RESOLVED", "SESSION_LEAD", "TECHNICAL", "TECH_LEAD", "TOKEN",
+    "WITHDRAWN", "add_to", "answered", "back_to_people", "changes_since", "for_the_tech_lead",
+    "id_of", "named_cards", "notify", "over", "overtaken", "raised", "readings", "said_state",
+    "settled", "to_people", "token_of", "under", "withdraw_for_the_tech_lead",
+    "withdraw_what_is_over",
+]

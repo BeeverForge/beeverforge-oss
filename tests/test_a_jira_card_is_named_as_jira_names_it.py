@@ -98,8 +98,6 @@ COMPOSERS = {
         for how in ("closed", "removed", "only_closed", "not_yours")],
     "defect_filed": lambda a, b, lang: voice.defect_filed(ref=a, violates=3, language=lang,
                                                           just_asked=True),
-    "reorder_confirmation": lambda a, b, lang: voice.reorder_confirmation(numbers=[a, b],
-                                                                          language=lang),
     "reordered": lambda a, b, lang: voice.reordered([a, b], language=lang, agent_name=AGENT),
     "ticket_filed": lambda a, b, lang: [voice.ticket_filed(ref=a, language=lang),
                                         voice.ticket_filed(ref=a, language=lang, just_asked=True)],
@@ -109,19 +107,12 @@ COMPOSERS = {
     "triage_report": lambda a, b, lang: voice.triage_report(
         NS(observations=[NS(kind="no_criteria", ticket=a), NS(kind="no_criteria", ticket=b)],
            skipped=[]), language=lang),
-    "queue_proposal": lambda a, b, lang: voice.queue_proposal(*_proposal(a, b), titles={a: "Ta"},
-                                                              language=lang),
     "_listed": lambda a, b, lang: [voice._listed([a, b], language=lang),
                                    voice._listed([a, b], limit=1, language=lang)],
-    "close_confirmation": lambda a, b, lang: [
-        voice.close_confirmation(number=a, language=lang),
-        voice.close_confirmation(number=a, in_favour_of=b, reason="r", language=lang)],
     "card_closed": lambda a, b, lang: [
         voice.card_closed(number=a, in_favour_of=other, linked=linked, reasoned=reasoned,
                           language=lang)
         for other in (None, b) for linked in (True, False) for reasoned in (True, False)],
-    "correct_confirmation": lambda a, b, lang: voice.correct_confirmation(number=a, text="t",
-                                                                          language=lang),
     "card_corrected": lambda a, b, lang: [
         voice.card_corrected(number=a, existed=existed, noted=noted, criteria_removed=removed,
                              language=lang)
@@ -135,26 +126,14 @@ COMPOSERS = {
         for reason in voice._ADJUST_SAID],
     "adjust_sent": lambda a, b, lang: voice.adjust_sent(ref=a, instruction="i", number=1,
                                                         passes=2, language=lang),
-    "adjust_confirmation": lambda a, b, lang: [
-        voice.adjust_confirmation(number=a, instruction="i", criteria=["c"], language=lang),
-        *[voice.adjust_confirmation(number=a, instruction="i", keeps=keeps, language=lang)
-          for keeps in ("requirement", "board")]],
-    "align": lambda a, b, lang: [
-        voice.align_confirmation(number=a, requirement=4, title="T", language=lang),
+    "card_aligned": lambda a, b, lang: [
         voice.card_aligned(number=a, requirement=4, language=lang),
-        voice.card_aligned(number=a, requirement=4, noted=False, language=lang),
-        voice.align_refused(number=a, requirement=4, successor=6, language=lang),
-        voice.align_refused(number=a, requirement=4, language=lang),
-        voice.align_refused(number=a, requirement=4, replaced=True, language=lang),
-        voice.align_to_unagreed(number=a, requirement=4, successor=6, language=lang),
-        voice.align_to_dropped_replacement(number=a, requirement=4, successor=6, language=lang)],
+        voice.card_aligned(number=a, requirement=4, noted=False, language=lang)],
     "refine": lambda a, b, lang: [
         voice.refine_refused(number=a, language=lang),
         voice.refine_would_be_ignored(number=a, language=lang),
         voice.criteria_written(number=a, measure="3 c", language=lang),
         voice.criteria_written(number=a, noted=False, language=lang)],
-    "still_waiting": lambda a, b, lang: voice.still_waiting(questions=[a, b], deliveries=1,
-                                                            language=lang),
     "events": lambda a, b, lang: [
         voice.ci_went_red(ref=a, title="T", language=lang),
         voice.pull_request_waiting(ref=a, language=lang),
@@ -171,7 +150,6 @@ COMPOSERS = {
         voice.agenda_said("release", yours=True, issue=a, language=lang),
         voice.agenda_said("question", yours=False, subject=a, language=lang)],
     "named_cards": lambda a, b, lang: [
-        voice.cards_opened_awaiting(cards=[a], number=5, language=lang),
         voice.acceptance_stamped(cards=[a, b], language=lang)],
     "board_move_said": lambda a, b, lang: [
         voice.board_move_said(reason, ref=a, language=lang)
@@ -220,9 +198,6 @@ def test_a_decorated_ref_is_the_same_card(name):
 
 #: What `main` said for a numbered card, byte for byte — the sentences the issue names.
 NUMBERED_AS_BEFORE = [
-    (lambda: voice.reorder_confirmation(numbers=["12", "31"], language="pt-BR"),
-     "Coloco o backlog nesta ordem, de cima para baixo: #12, #31. Isso só grava a ordem — nada "
-     "começa agora; a próxima leva segue ela. Confirma?"),
     (lambda: voice.reordered(["12", "31"], language="en", agent_name=AGENT),
      "Nina: Order recorded on the board: #12, #31. The next batch follows it."),
     (lambda: voice.ticket_filed(ref="12", language="pt-BR"),
@@ -231,18 +206,10 @@ NUMBERED_AS_BEFORE = [
     (lambda: voice.defect_filed(ref="12", violates=3, language="en", just_asked=True),
      "This has just been asked for — the card already exists: #12. I did not open another for the "
      "same thing."),
-    (lambda: voice.queue_proposal(*_proposal("12", "31"), titles={"12": "Ta"}, language="pt-BR"),
-     "A fábrica está parada e tem trabalho pronto esperando — isso é capacidade indo embora. Minha "
-     "sugestão de por onde seguir, nesta ordem:\n\n1. **#12** — Ta\n   _w_\n2. **#31**\n\nDeixei de "
-     "fora por enquanto:\n• #31 — h\n\n(1 outros no backlog ainda não dizem quando estariam "
-     "prontos.)\n\nAprovo? Responda *sim* e eu coloco na fila nessa ordem, "
-     "depois dos que já estão lá."),
     (lambda: voice.card_closed(number="12", in_favour_of="31", language="pt-BR",
                                agent_name=AGENT),
      "Nina: Encerrado o *#12* em favor do *#31*. Escrevi nos dois: no que saiu, para onde o assunto "
      "foi; no que fica, que ele responde pelos dois agora. Nada começou por causa disso."),
-    (lambda: voice.still_waiting(questions=["12", "31"], deliveries=1, language="en"),
-     "waiting on an answer about #12, #31 · following the delivery of 1 request"),
     # the module's and the release's details, moved to the voice by #513, say in pt-BR what the
     # literals said
     (lambda: voice.card_said("survivor_missing", number="12", other="31", language="pt-BR"),
@@ -262,35 +229,6 @@ NUMBERED_AS_BEFORE = [
 @pytest.mark.parametrize(("say", "said"), NUMBERED_AS_BEFORE)
 def test_a_numbered_card_reads_byte_for_byte_as_before(say, said):
     assert say() == said
-
-
-def test_the_conversation_follow_ups_name_the_card_as_its_tracker_does():
-    """The question and its one reminder (`followup`), said to a person about a stalled card."""
-    from beeverforge.memory.ledger import QUESTION, Loop
-    from beeverforge.product import followup
-
-    def ask(subject):
-        loop = Loop(kind=QUESTION, subject=subject, context={"title": "Exportar", "asked": "?"})
-        return [followup.ask_text(loop, language="pt-BR"),
-                followup.chase_text(loop, language="en")]
-
-    numbered, keyed = ask("12"), ask("CONT-412")
-    assert all("#12 (Exportar)" in s for s in numbered), numbered
-    assert keyed == [s.replace("#12", "CONT-412") for s in numbered]
-
-
-def test_the_releases_waiting_are_named_as_their_tracker_does(monkeypatch):
-    """"funcionou" with two releases waiting asks which — and names them so they can be typed back."""
-    from beeverforge.memory.ledger import ACCEPTANCE, Loop
-    from beeverforge.product import engine
-
-    monkeypatch.setattr(engine, "_waiting_release_refs", lambda project: ["CONT-412", "12"])
-    loop = Loop(kind=ACCEPTANCE, subject="4", context={"release_issue": "CONT-412"})
-
-    said = engine._maybe_release(NS(name=ROOM), None, loop, "worked", ANA, AGENT, "en",
-                                 ambiguous=True)
-
-    assert "(CONT-412, #12)" in said and "#CONT" not in said, said
 
 
 # ── promote and reorder: their own details, in both languages ────────────────────────────────────
@@ -418,9 +356,10 @@ def _yes(project, module, kind: str, numbers: list[str]) -> str:
     from beeverforge.product.confirm import confirm
 
     lang = project.language
-    staging.remember(ROOM, {"kind": kind, "channel": ROOM, "numbers": list(numbers)},
+    key = staging.key_for(ROOM, ANA)
+    staging.remember(key, {"kind": kind, "channel": ROOM, "numbers": list(numbers)},
                      lang=lang, project=project, person=ANA)
-    key, waiting = staging.find_waiting(ROOM, ROOM, project=project, person=ANA)
+    waiting = staging.pending_for(key, project=project)
     assert waiting is not None and waiting["kind"] == kind, "nothing is staged"
     return confirm(project, key=key, entry=waiting, module=module, user=ANA, lang=lang)
 

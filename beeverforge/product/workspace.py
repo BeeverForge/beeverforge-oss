@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -264,6 +265,18 @@ def _already_at(dest: Path, want: str) -> bool:
         return False
     at = _run(["git", "rev-parse", "HEAD"], cwd=dest)
     return at.returncode == 0 and at.stdout.strip() == want
+
+
+def commit_of(worktree: str | Path) -> str:
+    """The commit a source's worktree stands on, read from its git directory without starting git
+    — "" when it cannot be read."""
+    try:
+        pointer = (Path(worktree) / ".git").read_text(encoding="utf-8").strip()
+        head = (Path(pointer.removeprefix("gitdir:").strip()) / "HEAD").read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return ""
+    head = head.strip()
+    return head if re.fullmatch(r"[0-9a-f]{40,64}", head) else ""
 
 
 def _place(src: Path, dest: Path) -> str:

@@ -18,6 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from beeverforge.contracts.project import CardsConfig
 from beeverforge.product import authoring, semaphore, staging, voice
 from beeverforge.product.authoring import (
     ALREADY_THERE,
@@ -28,13 +29,11 @@ from beeverforge.product.authoring import (
     settle_questions,
 )
 from beeverforge.product.corpus import load_corpus
-from beeverforge.product.module import ProductModule
 from beeverforge.product.role import Conflict, ProductAnswer, RequirementDraft
 from beeverforge.product.template import RequirementTemplate, TemplateField, TemplateSection
 from tests import the_git_bed
 from tests.a_product_session import ADMIN, OUTSIDER, ROOM, Session, git_bed, session  # noqa: F401
 from tests.test_product_authoring import DOCS, _Forge
-from tests.the_chat_turn import chat_turn
 
 KEY = staging.key_for(ROOM, ADMIN)
 PATH = "requirements/0005-close-pack.md"
@@ -506,72 +505,6 @@ def test_the_question_that_is_no_longer_asked_says_why(language, says):
     assert _say("action.ack.requirement.revised", language, requirement="REQ-0005") == says
 
 
-# ── 4. the classic role ─────────────────────────────────────────────────────────────────────────
-
-class _Classic(ProductModule):
-    """The real module; the role's reply, its draft and the cards it opens are the test's."""
-
-    def __init__(self, project, draft: RequirementDraft):
-        super().__init__(project, token="t")
-        self.drafted = draft
-
-    def answer(self, question, **_):
-        from beeverforge.product.role import read_answer
-
-        return read_answer("Understood.\n[[PEDIDO]]")
-
-    def draft(self, request, **_):
-        return ProductAnswer(ok=True, draft=self.drafted)
-
-    def open_cards_for(self, number, **_):
-        return []
-
-
-def _says(session: Session, text: str, draft: RequirementDraft, *, language: str = "en") -> str:
-    project = session.project.model_copy(update={"language": language})
-    return str(chat_turn(project, text=text, user=ADMIN, thread=ROOM, channel=ROOM,
-                         module=_Classic(project, draft)))
-
-
-@pytest.mark.parametrize("language, asked, yes, before, after", [
-    ("pt-BR", "queria um por cliente, por favor", "sim", "Este é um texto novo do *requisito {n}*, que ninguém aceitou ainda: ele "
-                     "continua com o mesmo número, as mesmas decisões e quem o pediu.",
-     "É o mesmo requisito {n} de antes, agora com este texto: o número, as decisões e quem o pediu "
-     "ficaram como estavam."),
-    ("en", "one per client, please", "yes", "This is a new text of *requirement {n}*, which nobody has agreed to yet: it "
-                  "keeps its number, its decisions and who asked for it.",
-     "It is the same requirement {n} as before, now with this text: its number, its decisions and "
-     "who asked for it are as they were.")])
-def test_the_classic_role_says_it_before_the_yes_and_after_it(
-        session, language, asked, yes, before, after):
-    number = _proposed(session).number
-    draft = _draft(supersedes=[number])
-
-    shown = _says(session, asked, draft, language=language)
-
-    entry = staging.pending_for(KEY, project=session.project)
-    assert before.format(n=number) in shown, shown
-    assert (entry["revises"], entry["number"]) == (number, number)
-    from beeverforge.product.engine import proposal_of
-
-    assert proposal_of(entry, session.project).supersedes == []
-    done = _says(session, yes, draft, language=language)
-    assert after.format(n=number) in done, done
-    assert voice.jargon_in(before) == voice.jargon_in(after) == []
-    assert _corpus(session).by_number(number).title == "Close pack, by client"
-
-
-def test_the_classic_role_says_nothing_of_it_for_a_new_requirement(session):
-    draft = _draft(supersedes=[1])           # agreed: it is replaced, as before
-
-    shown = _says(session, "one per client, please", draft)
-
-    entry = staging.pending_for(KEY, project=session.project)
-    assert "new text of" not in shown and (entry["revises"], entry["number"]) == (0, 2)
-    assert "It is the same requirement" not in _says(session, "yes", draft)
-    assert _corpus(session).by_number(1).superseded_by == 2
-
-
 # ── 5. the session ──────────────────────────────────────────────────────────────────────────────
 
 TERMS = {"title": "Close pack, by client", "why": "each client signs their own",
@@ -580,21 +513,15 @@ CARD = {"title": "The pack: one per client", "objective": "One pack per client."
         "criteria": [{"must": "the export writes one pack per client", "proof": "test"}]}
 
 
-@pytest.fixture
-def _the_start_check_is_ready(monkeypatch):
-    monkeypatch.setattr("beeverforge.actions.catalog._LiveWorld.verdict", lambda self, card: None)
-
-
-
-
-
-
 def test_its_cards_are_checked_under_the_number_it_keeps(session, monkeypatch):
     from beeverforge.roles import product_tools
 
     seen = []
     monkeypatch.setattr(product_tools, "checked_cards", lambda project, module, cards, found:
                         seen.append(found.number) or ([], []))
+    # a proposal carries its cards where the product role writes them
+    session.project = session.project.model_copy(
+        update={"cards": CardsConfig(author="product")})
     number = _proposed(session).number
     session.wrote("one per client, please")
     for turn, replaces in (("t1", number), ("t2", 1)):

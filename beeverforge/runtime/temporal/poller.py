@@ -27,6 +27,7 @@ with workflow.unsafe.imports_passed_through():
         start_jobs,
         tracker_budgets,
     )
+    from beeverforge.runtime.temporal.attempts import once
     from beeverforge.runtime.temporal.io import (
         PollInput,
         RatePauseInput,
@@ -111,7 +112,7 @@ class PollWorkflow:
                         ready_to_start, ReadyInput(project=p["project"], issues=take),
                         start_to_close_timeout=_READY_PER_CARD * max(1, len(take)),
                         heartbeat_timeout=timedelta(seconds=120),
-                        retry_policy=RetryPolicy(maximum_attempts=1))
+                        retry_policy=once(ready_to_start))
                 except Exception as exc:  # noqa: BLE001 — nothing starts; the next tick asks again
                     workflow.logger.warning(
                         "%s: the door before the lane did not answer (%s) — nothing of it is "

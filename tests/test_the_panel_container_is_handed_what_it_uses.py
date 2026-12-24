@@ -66,6 +66,7 @@ CREDENTIALS = {
     "BEEVERFORGE_PRODUCT_TOKENS": "the same, by name (`login_names.PRODUCT_PEOPLE_ENV`)",
     "BEEVERFORGE_BOARD_TOKEN": "admits a caller of the board (`login_names.BOARD_SHARED_ENV`)",
     "BEEVERFORGE_BOARD_TOKENS": "the same, by name (`login_names.BOARD_PEOPLE_ENV`)",
+    "BEEVERFORGE_PRODUCER_TOKENS": "admits a producer (`login_names.PRODUCER_PEOPLE_ENV`)",
     "BEEVERFORGE_OIDC_CLIENT_SECRET": "signs the panel in to the identity provider (`identity.oidc`)",
     "BEEVERFORGE_PREVIEW_SECRET": "signs the links of a preview (`preview`)",
 }
@@ -187,6 +188,8 @@ def test_a_document_filed_from_the_panel_is_read_by_the_model_in_this_process(
     module = SimpleNamespace(context=lambda: SimpleNamespace(
         docs_path=str(tree), docs_commit="", reason="", domain=SimpleNamespace(live=list)))
     monkeypatch.setattr(catalog, "_product_module", lambda name, by=None: (module, product, None))
+    # the role's own line about it in the conversation is another model call, not this one
+    monkeypatch.setattr("beeverforge.roles.news.write", lambda *_a, **_k: None)
 
     out = asyncio.run(actions.perform(
         "product_ingest", by=actions.Actor(id="ana", display="Ana", via="panel", admin=True),

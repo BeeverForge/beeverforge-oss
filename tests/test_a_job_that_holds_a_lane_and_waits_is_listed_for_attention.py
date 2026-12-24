@@ -81,7 +81,7 @@ def _engine(monkeypatch, journal=(), rows=ROWS):
     from beeverforge.api import app
 
     monkeypatch.setattr(app, "_temporal", lambda: (Engine(rows), "addr", "ns"))
-    monkeypatch.setattr(app, "list_jobs", lambda: list(journal))
+    monkeypatch.setattr(app, "_journal_jobs", lambda _actor: list(journal))
     monkeypatch.setattr(app, "_closed_refs_of", lambda project, refs, timeout: set())
     return app
 

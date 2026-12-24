@@ -12,7 +12,7 @@
   "yes" is read), ADR-0039 (the action layer), ADR-0040 (the core runs on the client's own
   machines), ADR-0051 (one door, a serial queue per conversation), ADR-0053 (the guardian's memory;
   Proposed), ADR-0054 (a card is judged before the yes), ADR-0057 (who may act is one decision;
-  Proposed), ADR-0060 (the PO says what its audience may hear).
+  Accepted), ADR-0060 (the PO says what its audience may hear).
 
 ## Context
 
@@ -239,6 +239,23 @@ lasts for weeks.
    classic conversation is a list in a test, each with its reason
    (`tests/test_nothing_but_a_classic_project_reaches_the_classic_conversation.py`), and the deletion
    stands on it.
+
+### Amended 2026-12-23 (#1295): the classic conversation is deleted now, and every product is on sessions
+
+Decided by the product owner. Point 9 waited until every product in use had run on sessions for a
+week without switching back. It does not wait any more:
+
+- **The code that imitates a conversation is deleted now** (#1295). What point 9 says stays (the
+  staging record, the executors of a yes and their sentences) stays.
+- **Every product's role is a session.** `product.conversation` is ignored: both of its words still
+  load, so a registry written before is not refused. There is no way back to the classic role by a
+  setting. The way back is the version before.
+- **A harness that cannot hold a session has no conversation roles**, which is what point 9 left to
+  be decided on this day. That day's measurement, on the deployment this was decided for: each of
+  its nine products with a product role runs on a harness that holds a session, two of them had
+  been switched to it that day, and no proposal staged by the classic role waited for an answer.
+
+What was given up is the week of use that would have shown a fault before the way back closed.
 
 ### Amended 2026-12-19 (#1294, #1296): the tech lead's session hears of a stop before any person
 

@@ -191,26 +191,6 @@ def test_what_the_product_declares_not_read_is_not_known_never_ready(shelf, monk
     assert not card.can and card.unknown == ("repository",) and not card.holds
 
 
-def test_TODAYS_RUN_the_proposal_names_it_before_the_question(shelf, monkeypatch):
-    """`put every ready card in the queue`: the cards that can start are the question, and the one
-    that cannot is said with why above it — never after the yes."""
-    from beeverforge.product import queueing
-
-    shelf.declares(OWN, LIB)
-    goes, never = shelf.card("the page", belongs_to=LIB), shelf.card("the list", belongs_to=API)
-    tickets = _tickets(shelf)
-    module = SimpleNamespace(
-        project=shelf.project, _read_board=lambda whole=False: (tickets, ""),
-        _stages=lambda t: {"Backlog": "backlog"})
-    monkeypatch.setattr(queueing, "backlog_now", lambda m: [goes, never])
-
-    chosen = queueing.select(module, {}, "en")
-    by_name, said = queueing.cannot_go(module, [goes, never], "en")
-
-    assert chosen.cards == [goes] and len(chosen.left) == 1 and f"`{API}`" in chosen.left[0]
-    assert by_name == [goes] and f"`{API}`" in said[0]
-
-
 def test_a_queued_one_has_no_number_and_the_board_page_says_why(shelf, monkeypatch):
     from beeverforge.product.board_view import product_board
 
@@ -260,22 +240,6 @@ def test_a_declaration_nobody_could_read_refuses_no_card_there(session, monkeypa
     text, refused = session.call(session.desk(), "start_work", cards=[ref])
 
     assert not refused, text
-
-
-@pytest.mark.parametrize(("language", "words"), [
-    ("en", "I left out #1: its change is in the code of `somebody/else`"),
-    ("pt-BR", "Deixei de fora o #1: a mudança dele é no código de `somebody/else`")])
-def test_TODAYS_RUN_the_roles_own_proposal_offers_none_either(session, language, words):
-    from beeverforge.product.voice import queue_proposal
-
-    module = session.desk().module()
-    module.project = module.project.model_copy(update={"language": language})
-    module._tracker().create_ticket(title="the list", body=BODY, repo="somebody/else")
-
-    state, proposal, error = module.propose_queue()
-
-    assert not error and not proposal.items, (proposal, error)
-    assert words in queue_proposal(state, proposal, language=language)
 
 
 # ── 3. the gates of its own repository ──────────────────────────────────────────────────────────

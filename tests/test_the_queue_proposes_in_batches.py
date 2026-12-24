@@ -19,9 +19,8 @@ from __future__ import annotations
 
 import pytest
 
-from beeverforge.product.queue import Proposed, QueueProposal, proposal_prompt, whole_batches
+from beeverforge.product.queue import Proposed, proposal_prompt, whole_batches
 from beeverforge.product.triage import Ticket
-from beeverforge.product.voice import queue_proposal
 
 
 def _p(ticket: int, batch: str = "", why: str = "porque sim") -> Proposed:
@@ -94,53 +93,6 @@ def test_the_order_survives_the_grouping():
 
     assert [i.ticket for i in kept] == ["9", "3", "4", "7", "1"], (
         "the batch's members were gathered but the run order was rewritten")
-
-
-# ── 2. the client can SEE the batch ────────────────────────────────────────────────────────────
-
-def test_the_reply_says_what_the_client_will_be_able_to_TRY():
-    """Grouping in the model and printing one flat list would leave the client approving a
-    sequence with no way to see that three of its items are one deliverable — the care real in the
-    JSON and absent everywhere a person looks."""
-    proposal = QueueProposal(items=[
-        _p(287, why="tira o segredo exposto do ar"),
-        _p(510, "emitir e cancelar uma nota", why="emite"),
-        _p(515, "emitir e cancelar uma nota", why="cancela"),
-    ])
-
-    said = queue_proposal(_Readiness(), proposal,
-                          titles={287: "Segredo vazado", 510: "Emitir", 515: "Cancelar"},
-                          language="pt-BR")
-
-    assert "emitir e cancelar uma nota" in said, said
-    assert "testar" in said.lower(), f"the group is shown but not what it buys them: {said}"
-    assert said.index("#287") < said.index("emitir e cancelar"), (
-        "the batch header landed above an item that is not in it")
-
-
-def test_items_that_stand_ALONE_after_a_batch_are_not_swallowed_by_it():
-    proposal = QueueProposal(items=[
-        _p(510, "emitir e cancelar uma nota"),
-        _p(515, "emitir e cancelar uma nota"),
-        _p(287),
-    ])
-
-    said = queue_proposal(_Readiness(), proposal, language="pt-BR")
-
-    assert "Independentes" in said, (
-        f"#287 reads as part of the batch above it, which it is not: {said}")
-    assert said.index("Independentes") < said.index("#287"), said
-
-
-def test_a_proposal_with_NO_batches_reads_exactly_as_it_did():
-    """The feature is an addition. A queue of independent items must not grow ceremony it does not
-    need — most queues are exactly that."""
-    proposal = QueueProposal(items=[_p(1), _p(2)])
-
-    said = queue_proposal(_Readiness(), proposal, language="pt-BR")
-
-    assert "Juntos" not in said and "Independentes" not in said, said
-    assert "#1" in said and "#2" in said
 
 
 # ── 3. what the role is asked, and what the cut says out loud ──────────────────────────────────

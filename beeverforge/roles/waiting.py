@@ -37,11 +37,13 @@ def _write(project, row: dict) -> None:
     tmp.replace(path)
 
 
-def put(project, *, person: str, conversation: str, message: str, draft: dict) -> dict:
+def put(project, *, person: str, conversation: str, message: str, draft: dict,
+        heard: dict | None = None) -> dict:
     """A proposal kept, not yet shown: `shown` becomes true when the turn ends with the role's own
-    words sent to the person (`mark_shown`)."""
+    words sent to the person (`mark_shown`). `heard` is what their yes touches as it is now, for
+    the write to be held against (`new_text.Does.read`)."""
     row = {"id": "S" + secrets.token_hex(3), "person": person, "conversation": conversation,
-           "message": message, "at": time.time(), "shown": False, "draft": draft,
+           "message": message, "at": time.time(), "shown": False, "draft": draft, "heard": heard,
            "state": WAITS, "outcome": ""}
     with _locked(project):
         _write(project, row)
@@ -69,17 +71,19 @@ def waiting(project, person: str, conversation: str) -> list[dict]:
     return sorted(out, key=lambda r: r["at"])
 
 
-def of_person(project, person: str) -> list[dict]:
-    """The rows that wait for this person's yes, wherever they were proposed, oldest first."""
-    out = []
+def of_person(project, person: str) -> tuple[list[dict], bool]:
+    """`(the rows that wait for this person's yes, wherever they were proposed, oldest first;
+    whether every row was read)`. One that cannot be read could be theirs, so the list is then not
+    all there is, and whoever shows it says so."""
+    out, whole = [], True
     for path in _dir(project).glob("S*.json") if _dir(project).is_dir() else ():
         try:
             row = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if row.get("state") == WAITS and row.get("person") == person:
-            out.append(row)
-    return sorted(out, key=lambda r: r["at"])
+            if row["state"] == WAITS and row["person"] == person:
+                out.append({**row, "at": float(row["at"]), "draft": dict(row["draft"])})
+        except (OSError, ValueError, KeyError, TypeError):      # not a row of ours is unread too
+            whole = False
+    return sorted(out, key=lambda r: r["at"]), whole
 
 
 def settle(project, row_id: str, state: str, outcome: str = "") -> None:
@@ -87,6 +91,15 @@ def settle(project, row_id: str, state: str, outcome: str = "") -> None:
         row = get(project, row_id)
         if row is not None and row.get("state") == WAITS:
             _write(project, {**row, "state": state, "outcome": outcome})
+
+
+def to_be_heard_again(project, row_id: str, *, message: str, heard: dict) -> None:
+    """What `row_id` touches changed since they heard it: kept, and heard only when the turn that
+    answers `message` tells them, so that only a later message of theirs can agree to it."""
+    with _locked(project):
+        row = get(project, row_id)
+        if row is not None and row.get("state") == WAITS:
+            _write(project, {**row, "message": message, "shown": False, "heard": heard})
 
 
 def mark_shown(project, message: str, at: float | None = None) -> None:

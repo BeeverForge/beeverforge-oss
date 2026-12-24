@@ -120,6 +120,26 @@ def pull_request_of(project, card: str, forge, *, repo: str | None = None, branc
     return (None if unread else ""), branches[0]
 
 
+def open_change_of(project, card: str) -> str:
+    """The pull request a job of `card` opened that the forge says is still open, else "". The
+    forge is asked only when the card's record says one was opened. NEVER RAISES: one that cannot
+    be read is "", and the card is judged as any other."""
+    from beeverforge.runtime import endings
+
+    try:
+        history = endings.history_of(project, card)
+        if not endings.opened_a_change(history):
+            return ""
+        forge = _forge_of(project)
+        url, _branch = pull_request_of(project, card, forge)
+        if url and str(forge.pr_status(pr=url) or "") == "open":
+            return url
+    except Exception as exc:  # noqa: BLE001 — not known is not open
+        log.info("whether %s %s has an open pull request could not be read (%s)",
+                 getattr(project, "name", "?"), card, str(exc)[:160])
+    return ""
+
+
 def _prefixes(project, card: str) -> list[str]:
     try:
         configured = namespace.job_branch_prefix()

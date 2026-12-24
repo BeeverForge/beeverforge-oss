@@ -233,6 +233,7 @@ with workflow.unsafe.imports_passed_through():
         withdraw_the_arming,
         work_history_projects,
     )
+    from beeverforge.runtime.temporal.attempts import AGAIN, once
     from beeverforge.runtime.temporal.io import (
         BREAKDOWN_GOES_ON,
         BREAKDOWN_RE_RUNS,
@@ -367,13 +368,6 @@ with workflow.unsafe.imports_passed_through():
     from beeverforge.techlead import voice as tl_voice
     from beeverforge.util.causes import describe, describe_whole
 
-# run_job is one COARSE activity (the whole JobRunner): re-running it re-invokes
-# the agent (cost) and duplicates tracker comments, so it stays single-attempt
-# until the sandbox is externalized (Fargate) and the job is split into finer,
-# individually-idempotent activities. Fail loud instead.
-_ONCE = RetryPolicy(maximum_attempts=1)
-
-
 def _a_stop(params: JobParams | None, code: str, *, note: str = "",
             tried: dict[str, int] | None = None, **data: object) -> stops.Stop | None:
     """The entry of a stop the WORKFLOW makes (`contracts/stop.py`); `note` is what the thing that
@@ -416,6 +410,13 @@ def _the_handle_a_park_resumes_with(parked: RunResult) -> str | None:
             and "validations then failed" in (parked.note or "")):
         return OLD_RED_REBASE_PARK
     return parked.resume_handle
+
+
+def _goes_on_with_no_builder(parked: RunResult) -> bool:
+    """Whether a resume of `parked` runs no builder: it files the documents again (T7), or runs
+    the end-to-end suite again."""
+    code = parked.stop.code if parked.stop else ""
+    return bool(parked.documents_unfiled) or code.startswith("end-to-end-")
 
 
 def _the_park_of_a_failed_run_job(exc: BaseException, params: JobParams) -> RunResult:
@@ -483,6 +484,8 @@ def _an_attempt_past_its_limit(exc: BaseException, params: JobParams) -> RunResu
 # (find-or-create), so transient GitHub/network failures during a release can be
 # retried safely — exactly where resilience matters most.
 _RETRY = RetryPolicy(maximum_attempts=4, initial_interval=timedelta(seconds=2))
+_THREE = RetryPolicy(maximum_attempts=3)
+_TWICE = RetryPolicy(maximum_attempts=2)
 # The Fargate job is idempotent by job tag (a retry re-attaches to the running task or
 # reconciles a finished one), so it CAN retry — recovering from a dead/expired worker.
 _RETRY_REATTACHING = RetryPolicy(maximum_attempts=5, initial_interval=timedelta(seconds=10))
@@ -612,6 +615,7 @@ _A_SERVICE_IS_TRIED_AGAIN = "a-service-that-did-not-answer-is-tried-again-soon"
 #: THE MARKER OF A STOP RUN ONCE MORE BEFORE ANYBODY IS ASKED (`_one_more_run`), suffixed with the
 #: stop it is, and asked only where one is due: a job parked on such a stop before this replays it.
 _A_STOP_IS_RUN_ONCE_MORE = "a-stop-is-run-once-more-before-a-person"
+_A_STOP_THAT_PASSED_IS_SAID = "a-stop-that-passed-by-itself-is-said-on-the-card"
 #: …BUT NOT ONE OF A JOB SOMEBODY CANCELLED. Asked only of such a job, after the marker above, so a
 #: history that ran it again replays as it did.
 _A_CANCELLED_JOB_IS_NOT_RUN_AGAIN = "a-cancelled-job-is-not-run-once-more"
@@ -837,6 +841,9 @@ _A_PLACE_IS_ASKED_FOR = "a-place-is-asked-for-again"
 #: THE MARKER OF A STOP NOBODY ANSWERED (ADR-0065), suffixed with the stop: said a day before its
 #: job ends, and again when it has. A job whose deadline passed before this replays it in silence.
 _A_STOP_ENDS_WITH_WORDS = "a-stop-ends-with-words"
+#: THE MARKER OF WORDS AT A STOP THE RUN ITSELF LEFT ON AN OPEN PULL REQUEST (#1279), where no
+#: watch holds a result to go back to: a job parked there before this keeps `resume` alone.
+_A_STOP_OF_THE_RUN_HEARS_ADJUST = "a-stop-the-run-left-on-a-pull-request-hears-adjust"
 #: …of a job that reads, as it watches its pull request, that its own time is nearly over.
 _ITS_TIME_IS_READ = "a-watch-reads-the-jobs-own-time"
 #: …and of a release that goes on waiting past its window, told once.
@@ -1070,7 +1077,7 @@ class GateKeyProbeWorkflow:
             verify_gate_seal,
             GateSealInput(kind="gate_key_probe", fields=["probe"], seal=seal),
             start_to_close_timeout=timedelta(minutes=1),
-            retry_policy=RetryPolicy(maximum_attempts=1),
+            retry_policy=AGAIN,
         )
 
 
@@ -1089,7 +1096,7 @@ class DeploymentProbeWorkflow:
         return await workflow.execute_activity(
             the_claim_id,
             start_to_close_timeout=timedelta(seconds=30),
-            retry_policy=RetryPolicy(maximum_attempts=1),
+            retry_policy=AGAIN,
         )
 
 
@@ -1107,7 +1114,7 @@ class ClaimReleaseWorkflow:
         return await workflow.execute_activity(
             release_claim, inp,
             start_to_close_timeout=timedelta(minutes=2),
-            retry_policy=RetryPolicy(maximum_attempts=3),
+            retry_policy=_THREE,
         )
 
 
@@ -1131,7 +1138,7 @@ class AskWorkflow:
             techlead_ask, inp,
             # clone + read-only agent pass; generous, and far under the merge-watch scale
             start_to_close_timeout=timedelta(minutes=6),
-            retry_policy=RetryPolicy(maximum_attempts=1),  # a question is not idempotent spend
+            retry_policy=once(techlead_ask),  # a question is not idempotent spend
         )
 
 
@@ -1157,16 +1164,15 @@ class ProductAskWorkflow:
     a worktree of the documentation repository AND the product's code — the role's own prompt
     promises it opens the source rather than inferring from documents — before the pass begins.
 
-    ONE ATTEMPT, like its sibling: a draft is spend, not an idempotent read, and a retry would
-    produce a DIFFERENT text for the same words — which is the one thing `product_propose` exists
-    to prevent."""
+    TRIED AGAIN when its worker goes away: the activity runs no model now and records nothing, so a
+    second run gives the same answer (`attempts.AGAIN`)."""
 
     @workflow.run
     async def run(self, inp: ProductAskInput) -> dict:
         return await workflow.execute_activity(
             product_role_ask, inp,
             start_to_close_timeout=timedelta(minutes=10),
-            retry_policy=RetryPolicy(maximum_attempts=1),
+            retry_policy=AGAIN,
         )
 
 
@@ -1223,7 +1229,7 @@ class ProductBreakdownWorkflow:
                         inp.model_copy(update={"rounds_left": rounds_left, "gone_on": gone_on}),
                         start_to_close_timeout=_ROUND_CEILING,
                         heartbeat_timeout=_ROUND_HEARTBEAT,
-                        retry_policy=RetryPolicy(maximum_attempts=1),
+                        retry_policy=once(product_role_break_down),
                     )
                 except ActivityError as lost:
                     # A WORKER THAT WENT AWAY ENDS THE ROUND, NOT THE BREAKDOWN: the same round is
@@ -1254,7 +1260,7 @@ class ProductBreakdownWorkflow:
                     await workflow.execute_activity(
                         product_breakdown_did_not_finish, inp,
                         start_to_close_timeout=timedelta(minutes=2),
-                        retry_policy=RetryPolicy(maximum_attempts=3),
+                        retry_policy=_THREE,
                     )
             raise
 
@@ -1280,7 +1286,7 @@ class TechLeadCardsWorkflow:
                         techlead_writes_cards, inp,
                         start_to_close_timeout=_ROUND_CEILING,
                         heartbeat_timeout=_ROUND_HEARTBEAT,
-                        retry_policy=RetryPolicy(maximum_attempts=1),
+                        retry_policy=once(techlead_writes_cards),
                     )
                 except ActivityError as lost:
                     if re_runs_left <= 0 or not _the_worker_went_away(lost):
@@ -1291,7 +1297,7 @@ class TechLeadCardsWorkflow:
                 await workflow.execute_activity(
                     techlead_cards_did_not_finish, inp,
                     start_to_close_timeout=timedelta(minutes=2),
-                    retry_policy=RetryPolicy(maximum_attempts=3),
+                    retry_policy=_THREE,
                 )
             raise
 
@@ -1316,7 +1322,7 @@ class ProductAnswerWorkflow:
         return await workflow.execute_activity(
             product_role_answer, inp,
             start_to_close_timeout=timedelta(minutes=12),
-            retry_policy=RetryPolicy(maximum_attempts=1),
+            retry_policy=once(product_role_answer),
         )
 
 
@@ -1345,7 +1351,7 @@ class ProductBaselineWorkflow:
         return await workflow.execute_activity(
             product_role_baseline, inp,
             start_to_close_timeout=timedelta(minutes=40),
-            retry_policy=RetryPolicy(maximum_attempts=1),
+            retry_policy=once(product_role_baseline),
         )
 
 
@@ -1367,7 +1373,7 @@ class ProductNeedsActionWorkflow:
         return await workflow.execute_activity(
             product_role_needs_action, inp,
             start_to_close_timeout=timedelta(minutes=20),
-            retry_policy=RetryPolicy(maximum_attempts=2),
+            retry_policy=_TWICE,
         )
 
 
@@ -1385,7 +1391,7 @@ class ProductQueueWorkflow:
         return await workflow.execute_activity(
             product_role_queue, inp,
             start_to_close_timeout=timedelta(minutes=10),
-            retry_policy=RetryPolicy(maximum_attempts=2),
+            retry_policy=_TWICE,
         )
 
 
@@ -1402,7 +1408,7 @@ class ProductCardWorkflow:
         return await workflow.execute_activity(
             product_role_card, inp,
             start_to_close_timeout=timedelta(minutes=10),
-            retry_policy=RetryPolicy(maximum_attempts=1),
+            retry_policy=once(product_role_card),
         )
 
 
@@ -1424,7 +1430,7 @@ class ProductSayWorkflow:
         return await workflow.execute_activity(
             product_role_say, inp,
             start_to_close_timeout=timedelta(minutes=10),
-            retry_policy=RetryPolicy(maximum_attempts=1),
+            retry_policy=AGAIN,
         )
 
 
@@ -1568,7 +1574,7 @@ class DeployWatchWorkflow:
                     deploy_failure_detail,
                     DeployFailureInput(project=inp.project, issue=inp.issue, pr_url=inp.pr_url,
                                        workflow=inp.workflow, env=inp.env, watched=status),
-                    start_to_close_timeout=timedelta(minutes=3), retry_policy=_ONCE)
+                    start_to_close_timeout=timedelta(minutes=3), retry_policy=AGAIN)
             except Exception:  # noqa: BLE001 — the park stands without its reason
                 workflow.logger.warning("could not read why %s#%s's %s deploy did not go green",
                                         inp.project, inp.issue, inp.env)
@@ -1577,7 +1583,7 @@ class DeployWatchWorkflow:
                 settle_ticket,
                 HoldSyncInput(project=inp.project, issue=inp.issue, state=state.value, note=note,
                               deploy=deploy, lead=inp.lead_first and not green),
-                start_to_close_timeout=timedelta(minutes=2), retry_policy=_ONCE)
+                start_to_close_timeout=timedelta(minutes=2), retry_policy=AGAIN)
         except Exception:  # noqa: BLE001 — the deploy's outcome stands whatever the board says
             workflow.logger.warning("could not settle %s#%s as %s after its %s deploy",
                                     inp.project, inp.issue, state.value, inp.env)
@@ -1585,7 +1591,7 @@ class DeployWatchWorkflow:
             await workflow.execute_activity(
                 record_outcome,
                 HoldSyncInput(project=inp.project, issue=inp.issue, state=state.value,
-                              note=note[:400]),
+                              note=note[:400], correlation_id=inp.correlation_id),
                 start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY)
         except Exception:  # noqa: BLE001 — never fail a watch over its record
             workflow.logger.warning("%s#%s reached %s and its journal does not say so",
@@ -1594,7 +1600,7 @@ class DeployWatchWorkflow:
             try:        # …and the session looks at it now; the round looks again by itself
                 await workflow.execute_activity(
                     wake_tech_lead, inp.project, start_to_close_timeout=_A_LOOK_ENDS_WITHIN,
-                    retry_policy=_ONCE)
+                    retry_policy=once(wake_tech_lead))
             except ActivityError as exc:
                 workflow.logger.warning("the Tech Lead of %s was not woken at once about #%s (%s)",
                                         inp.project, inp.issue, describe(exc))
@@ -1631,7 +1637,8 @@ class DeployWatchWorkflow:
                 CoordinatorSayInput(project=inp.project,
                                     text=f"{icon} #{inp.issue} {inp.env} deploy {status}",
                                     kind="deploy"),
-                start_to_close_timeout=timedelta(minutes=1), retry_policy=_ONCE)
+                start_to_close_timeout=timedelta(minutes=1),
+                retry_policy=once(notify_coordinator_say))
         except Exception:  # noqa: BLE001 — narration is additive; never fail a deploy over it
             workflow.logger.warning("deploy narration failed for #%s (%s)", inp.issue, inp.env)
 
@@ -1691,7 +1698,8 @@ class CoordinatorWorkflow:
                     advice = await workflow.execute_activity(
                         coordinator_advise, item,
                         start_to_close_timeout=timedelta(minutes=10),
-                        heartbeat_timeout=timedelta(seconds=120), retry_policy=_ONCE,
+                        heartbeat_timeout=timedelta(seconds=120),
+                        retry_policy=once(coordinator_advise),
                     )
                 except Exception:  # noqa: BLE001 — a flaky briefing must not kill the coordinator
                     # The human gets the raw decision with no humanised take, which is the whole
@@ -1724,7 +1732,7 @@ class TechLeadWatchWorkflow:
             techlead_watch,
             project_name,
             start_to_close_timeout=timedelta(minutes=10),
-            retry_policy=_ONCE,
+            retry_policy=once(techlead_watch),
         )
 
 
@@ -1745,7 +1753,7 @@ class CardQuestionSweepWorkflow:
             card_question_sweep,
             project_name,
             start_to_close_timeout=timedelta(minutes=10),
-            retry_policy=_ONCE,
+            retry_policy=once(card_question_sweep),
         )
 
 
@@ -1767,7 +1775,7 @@ class ProductSweepWorkflow:
             product_sweep,
             project_name,
             start_to_close_timeout=timedelta(minutes=10),
-            retry_policy=_ONCE,
+            retry_policy=once(product_sweep),
         )
 
 
@@ -1837,7 +1845,7 @@ class KnowledgeRefreshWorkflow:
                 refresh_knowledge,
                 KnowledgeRefreshInput(project=project_name),
                 start_to_close_timeout=timedelta(minutes=10),
-                retry_policy=_ONCE,
+                retry_policy=once(refresh_knowledge),
             )
         # A PROJECT NOBODY HOLDS HAS NO MORE TO DO (#695). Not behind a `patched`: the refresh never
         # answered this word before, so no recorded history takes another road here
@@ -1849,7 +1857,7 @@ class KnowledgeRefreshWorkflow:
                 distil_conversations,
                 KnowledgeRefreshInput(project=project_name),
                 start_to_close_timeout=timedelta(minutes=10),
-                retry_policy=_ONCE,
+                retry_policy=once(distil_conversations),
             )
         if not workflow.patched("documents-ingested"):
             return refreshed
@@ -1857,7 +1865,7 @@ class KnowledgeRefreshWorkflow:
             ingest_documents,
             KnowledgeRefreshInput(project=project_name),
             start_to_close_timeout=timedelta(minutes=10),
-            retry_policy=_ONCE,
+            retry_policy=once(ingest_documents),
         )
         if workflow.patched(_THE_MEMORY_CATCHES_UP):
             workflow.logger.info("memory of %s: %s", project_name,
@@ -1868,7 +1876,7 @@ class KnowledgeRefreshWorkflow:
                     tell_the_operators_the_memory_is_behind,
                     KnowledgeRefreshInput(project=project_name),
                     start_to_close_timeout=timedelta(minutes=2),
-                    retry_policy=_ONCE,
+                    retry_policy=once(tell_the_operators_the_memory_is_behind),
                 )
             except ActivityError as exc:
                 if is_cancelled_exception(exc):
@@ -1901,7 +1909,7 @@ class KnowledgeRefreshWorkflow:
                     KnowledgeRefreshInput(project=project_name),
                     start_to_close_timeout=MEMORY_PASS_CEILING,
                     heartbeat_timeout=MEMORY_PASS_HEARTBEAT,
-                    retry_policy=_ONCE,
+                    retry_policy=once(remember_conversations),
                 )
             except ActivityError as exc:
                 if is_cancelled_exception(exc):
@@ -1933,7 +1941,7 @@ class KnowledgeRefreshWorkflow:
                         KnowledgeRefreshInput(project=project, issue=after),
                         start_to_close_timeout=KNOWLEDGE_ROUND_CEILING,
                         heartbeat_timeout=KNOWLEDGE_ROUND_HEARTBEAT,
-                        retry_policy=_ONCE,
+                        retry_policy=once(refresh_knowledge),
                     )
                 except ActivityError as exc:
                     if is_cancelled_exception(exc):
@@ -1967,7 +1975,7 @@ class KnowledgeRefreshWorkflow:
                                      tries=_REFRESH_RETRY.maximum_attempts,
                                      interrupted=interrupted, step=step),
                 start_to_close_timeout=timedelta(minutes=2),
-                retry_policy=_ONCE,
+                retry_policy=once(tell_the_operators_the_map_is_behind),
             )
         except ActivityError as exc:
             if is_cancelled_exception(exc):
@@ -1998,7 +2006,7 @@ class ProductKnowledgeRefreshWorkflow:
             refresh_product_knowledge, inp,
             start_to_close_timeout=KNOWLEDGE_PASS_CEILING,
             heartbeat_timeout=KNOWLEDGE_PASS_HEARTBEAT,
-            retry_policy=_ONCE,
+            retry_policy=once(refresh_product_knowledge),
         )
 
 
@@ -2022,7 +2030,7 @@ class BoxProveWorkflow:
             prove_box, inp,
             start_to_close_timeout=BOX_PROOF_CEILING,
             heartbeat_timeout=BOX_PROOF_HEARTBEAT,
-            retry_policy=_ONCE,
+            retry_policy=once(prove_box),
         )
 
 
@@ -2046,7 +2054,7 @@ class OnboardWorkflow:
             onboard_product, inp,
             start_to_close_timeout=ONBOARD_CEILING,
             heartbeat_timeout=ONBOARD_HEARTBEAT,
-            retry_policy=_ONCE,
+            retry_policy=once(onboard_product),
         )
 
 
@@ -2061,7 +2069,7 @@ class MetricsPurgeWorkflow:
         return await workflow.execute_activity(
             purge_expired_records,
             start_to_close_timeout=timedelta(minutes=10),
-            retry_policy=_ONCE,
+            retry_policy=AGAIN,
         )
 
 
@@ -2075,7 +2083,7 @@ class MetricsBackupWorkflow:
         return await workflow.execute_activity(
             back_up_product_state,
             start_to_close_timeout=timedelta(minutes=30),
-            retry_policy=_ONCE,
+            retry_policy=AGAIN,
         )
 
 
@@ -2107,7 +2115,7 @@ class WorkHistoryWorkflow:
         names = await workflow.execute_activity(
             work_history_projects,
             start_to_close_timeout=timedelta(minutes=1),
-            retry_policy=_ONCE,
+            retry_policy=AGAIN,
         )
         gate = asyncio.Semaphore(WORK_HISTORY_AT_ONCE)
 
@@ -2118,7 +2126,7 @@ class WorkHistoryWorkflow:
                         publish_work_history, name,
                         start_to_close_timeout=WORK_HISTORY_PROJECT_LIMIT,
                         heartbeat_timeout=timedelta(seconds=WORK_HISTORY_HEARTBEAT_SECONDS),
-                        retry_policy=_ONCE,
+                        retry_policy=once(publish_work_history),
                     )
                 except ActivityError as exc:
                     cause = getattr(exc, "cause", None) or exc
@@ -2140,7 +2148,7 @@ class PreviewReapWorkflow:
         return await workflow.execute_activity(
             reap_previews,
             start_to_close_timeout=timedelta(minutes=5),
-            retry_policy=_ONCE,
+            retry_policy=once(reap_previews),
         )
 
 
@@ -2233,7 +2241,7 @@ class PreviewWorkflow:
                 try:
                     seen = await workflow.execute_activity(
                         preview_watch, step, start_to_close_timeout=timedelta(minutes=2),
-                        heartbeat_timeout=_PREVIEW_HEARTBEAT, retry_policy=_ONCE)
+                        heartbeat_timeout=_PREVIEW_HEARTBEAT, retry_policy=AGAIN)
                 except ActivityError:
                     # one look that could not be taken is not a verdict; the next minute's is
                     workflow.logger.warning("preview %s %s: a look failed", params.project,
@@ -2253,21 +2261,21 @@ class PreviewWorkflow:
         try:
             got = await workflow.execute_activity(
                 preview_materialise, step, start_to_close_timeout=timedelta(minutes=minutes),
-                heartbeat_timeout=_PREVIEW_HEARTBEAT, retry_policy=_ONCE)
+                heartbeat_timeout=_PREVIEW_HEARTBEAT, retry_policy=once(preview_materialise))
             if not got.ok or got.layout is None:
                 self._state = "failed"
                 return 0
             planned = await workflow.execute_activity(
                 preview_plan, PreviewPlanInput(step=step, layout=got.layout),
                 start_to_close_timeout=timedelta(minutes=10),
-                heartbeat_timeout=_PREVIEW_HEARTBEAT, retry_policy=_ONCE)
+                heartbeat_timeout=_PREVIEW_HEARTBEAT, retry_policy=once(preview_plan))
             if not planned.ok or planned.plan is None:
                 self._state = "failed"
                 return 0
             up = await workflow.execute_activity(
                 preview_up, PreviewUpInput(step=step, plan=planned.plan),
                 start_to_close_timeout=timedelta(minutes=minutes + 5),
-                heartbeat_timeout=_PREVIEW_HEARTBEAT, retry_policy=_ONCE)
+                heartbeat_timeout=_PREVIEW_HEARTBEAT, retry_policy=once(preview_up))
         except ActivityError as exc:
             said = str(exc.cause or exc)
             cause = said.splitlines()[0][:160] if said else "the step died"
@@ -2287,7 +2295,7 @@ class PreviewWorkflow:
             try:
                 await workflow.execute_activity(
                     fn, ending, start_to_close_timeout=timedelta(minutes=minutes),
-                    heartbeat_timeout=_PREVIEW_HEARTBEAT, retry_policy=_ONCE)
+                    heartbeat_timeout=_PREVIEW_HEARTBEAT, retry_policy=AGAIN)
             except ActivityError:
                 workflow.logger.warning("preview %s %s: %s did not finish", step.project,
                                         step.unit, fn.__name__)
@@ -2498,6 +2506,9 @@ class JobWorkflow:
         # marker `a-tree-in-the-way-holds-the-pass`, so a history from before it never has one,
         # and consuming it needs no marker of its own.
         self._held_pass: dict | None = None
+        # WORDS GIVEN AT A STOP THE RUN LEFT ON AN OPEN PULL REQUEST (#1279), as `(pr_url,
+        # answer)`: handed to the gate once the run has found that pull request open again
+        self._words: tuple[str, dict] | None = None
         # WHAT A STEP DONE AGAIN TAKES UP (#1125, `_take_up_what_was_in_hand`). The answer the watch
         # is acting on, with the passes counted before it: a worker that goes away in the middle of
         # what a person asked for must not take the asking with it. The bounds of the watch (until
@@ -2515,6 +2526,8 @@ class JobWorkflow:
         #: THE TRIES OF A SERVICE THAT DID NOT ANSWER (`_the_next_try`): since when, how many, the
         #: seconds waited between them and when the last one began; and whether they are over
         self._tries: dict | None = None
+        #: why the job stopped, while the last wait was ended by the clock and no person
+        self._passed_by_itself = ""
         self._given_up = False
         self._service_stops = 0
         #: since when a run that costs a pass is run again by itself, on its own shorter bound
@@ -2871,7 +2884,7 @@ class JobWorkflow:
         try:
             await workflow.execute_activity(
                 wake_tech_lead, self._params.project, start_to_close_timeout=_A_LOOK_ENDS_WITHIN,
-                retry_policy=_ONCE)
+                retry_policy=once(wake_tech_lead))
         except ActivityError as exc:
             workflow.logger.warning("#%s: the Tech Lead was not woken at once (%s)",
                                     self._params.issue, describe(exc))
@@ -3608,7 +3621,8 @@ class JobWorkflow:
             await workflow.execute_activity(
                 notify_coordinator_say,
                 CoordinatorSayInput(project=self._params.project, text=text, kind=kind),
-                start_to_close_timeout=timedelta(minutes=1), retry_policy=_ONCE)
+                start_to_close_timeout=timedelta(minutes=1),
+                retry_policy=once(notify_coordinator_say))
         except Exception:  # noqa: BLE001 — a job must not fail because a channel did
             # Logged rather than swallowed: this is how a park, a pickup or a merge goes unsaid,
             # and silence here is indistinguishable from nothing having happened.
@@ -3634,7 +3648,7 @@ class JobWorkflow:
             try:
                 refused = await workflow.execute_activity(
                     verify_gate_seal, GateSealInput(kind=kind, fields=fields, seal=seal),
-                    start_to_close_timeout=timedelta(minutes=1), retry_policy=_ONCE)
+                    start_to_close_timeout=timedelta(minutes=1), retry_policy=AGAIN)
             except ActivityError as exc:
                 if (keep_on_a_lost_worker and _the_job_lost_its_worker(exc)
                         and workflow.patched(_A_JOB_GOES_ON)):
@@ -3870,6 +3884,8 @@ class JobWorkflow:
                 may_start_over=(workflow.patched(_A_CONFLICT_STARTS_OVER)
                                 and not self._started_over),
                 merges_in_turn=workflow.patched(_MERGES_IN_ITS_TURN),
+                # the action that started this job put its audit record's id here (#43)
+                correlation_id=params.correlation_id,
             ),
             # strictly MORE than the agent's own wall, so the wall fires first and the
             # stop arrives as a diagnosis rather than a silent cancel — see timeouts.py
@@ -3880,7 +3896,8 @@ class JobWorkflow:
             # Retry only a box that RE-ATTACHES to work already in flight. For one that does
             # not, a retry costs a second agent pass and duplicates every comment the first wrote —
             # which is a property of the box, not of one provider's name (C-10).
-            retry_policy=_RETRY_REATTACHING if params.traits().idempotent else _ONCE,
+            retry_policy=(_RETRY_REATTACHING if params.traits().idempotent
+                              else once(run_job)),
         )
         # COST TELEMETRY (observability.metrics → the panel's cost dashboard): persist this
         # attempt's per-invocation spend (by model/harness/role) + a summary. Every run_job
@@ -3908,7 +3925,7 @@ class JobWorkflow:
                         queue_position=params.queue_position,
                     ),
                     start_to_close_timeout=timedelta(seconds=30),
-                    retry_policy=_ONCE,
+                    retry_policy=once(record_job_metrics),
                 )
             except Exception:  # noqa: BLE001 — telemetry is additive; never fail the job
                 workflow.logger.info("metrics record skipped for %s#%s",
@@ -4024,6 +4041,8 @@ class JobWorkflow:
                         "failure": result.failure or "",
                         **({} if first or kind != "impediment" else self._lead_left),
                         **({"acting": dict(acting)} if acting else {}),
+                        # NO BUILDER RUNS WHEN THIS GOES ON: whoever answers with words is told
+                        **({"builds_nothing": True} if _goes_on_with_no_builder(result) else {}),
                         **hears}
         self._action = None
         self._choice = None
@@ -4043,7 +4062,8 @@ class JobWorkflow:
                         options=[o.model_dump() for o in result.decision.options],
                         note=result.note or "",
                         declared_checks=list(declared)),
-                    start_to_close_timeout=timedelta(minutes=1), retry_policy=_ONCE)
+                    start_to_close_timeout=timedelta(minutes=1),
+                    retry_policy=once(notify_coordinator))
             except Exception:  # noqa: BLE001 — advice is additive; never block the park
                 workflow.logger.warning(
                     "coordinator advice failed for #%s — the park holds without it",
@@ -4082,6 +4102,9 @@ class JobWorkflow:
             act = default
         choice = self._choice
         self._paused = None
+        # NO PERSON RELEASED IT: the clock did, and the card hears once it went through
+        self._passed_by_itself = (ci_park.short(result.note or "—")
+                                  if not answered and kind != "impediment" else "")
         return act, choice, answered
 
     def _as_told(self, result: RunResult, kind: str = "impediment") -> dict | None:
@@ -4156,7 +4179,7 @@ class JobWorkflow:
         try:
             line = await workflow.execute_activity(
                 tell_a_stop_ends, said, start_to_close_timeout=timedelta(minutes=10),
-                retry_policy=_ONCE)
+                retry_policy=once(tell_a_stop_ends))
         except ActivityError as exc:
             workflow.logger.warning("#%s: that its job %s with no answer was not said (%s)",
                                     params.issue, "ended" if ended else "ends", describe(exc))
@@ -4361,10 +4384,19 @@ class JobWorkflow:
                              detail=detail, minutes=minutes, why=why,
                              hours=TRY_FOR_SECONDS // 3600,
                              tries=self._tries["made"] if self._tries else 0),
-                start_to_close_timeout=timedelta(minutes=2), retry_policy=_ONCE)
+                start_to_close_timeout=timedelta(minutes=2), retry_policy=once(say_who_acts))
         except ActivityError:
             workflow.logger.warning("#%s: who acts now (%s) was not said on the card",
                                     self._params.issue, said)
+
+    async def _say_it_passed(self, result: RunResult) -> None:
+        """One line on the card when a job the factory released got past what stopped it."""
+        if not self._passed_by_itself or result.state in (*_A_PARK, JobState.SKIPPED):
+            return
+        why, self._passed_by_itself = self._passed_by_itself, ""
+        if workflow.patched(_A_STOP_THAT_PASSED_IS_SAID):
+            await self._say_who_acts(
+                "park.passed.pr" if result.state == JobState.PR_OPEN else "park.passed", why=why)
 
     @staticmethod
     def _pause_backoff(resumes: int, retry_at: str | None = None) -> timedelta:
@@ -4467,7 +4499,8 @@ class JobWorkflow:
         call = workflow.execute_activity(
             record_outcome,
             HoldSyncInput(project=params.project, issue=params.issue, state=state,
-                          note=(note or "")[:400], pr_url=pr_url),
+                          note=(note or "")[:400], pr_url=pr_url,
+                          correlation_id=params.correlation_id),
             start_to_close_timeout=timedelta(minutes=2),
             retry_policy=_RETRY,
         )
@@ -4508,7 +4541,7 @@ class JobWorkflow:
                                    passes=[*result.agent_passes, *self._asked_passes],
                                    proof_of=result.model_copy(update={
                                        "agent_account": "", "agent_passes": []})),
-                start_to_close_timeout=timedelta(minutes=3), retry_policy=_ONCE)
+                start_to_close_timeout=timedelta(minutes=3), retry_policy=AGAIN)
         except ActivityError as exc:
             workflow.logger.warning("#%s: the description of %s was not brought up to date (%s)",
                                     params.issue, pr_url, str(exc.cause or exc)[:160])
@@ -4542,7 +4575,7 @@ class JobWorkflow:
         try:
             said = await workflow.execute_activity(
                 pr_ended_by, MergeCheckInput(project=params.project, pr_url=pr_url),
-                start_to_close_timeout=timedelta(minutes=2), retry_policy=_ONCE) or {}
+                start_to_close_timeout=timedelta(minutes=2), retry_policy=AGAIN) or {}
         except Exception:  # noqa: BLE001 — a name is a courtesy; the ending does not wait on it
             workflow.logger.info("#%s: who ended %s could not be read", params.issue, pr_url)
         return str(said.get("who") or ""), said.get("by_the_factory")
@@ -4832,7 +4865,8 @@ class JobWorkflow:
                 why = await workflow.execute_activity(
                     rerun_declared_check,
                     RerunCheckInput(project=params.project, pr_url=pr_url, name=name),
-                    start_to_close_timeout=timedelta(minutes=2), retry_policy=_ONCE)
+                    start_to_close_timeout=timedelta(minutes=2),
+                    retry_policy=once(rerun_declared_check))
             except Exception as exc:  # said: the person asked is told why it was not re-run
                 if _the_job_lost_its_worker(exc) and workflow.patched(_A_JOB_GOES_ON):
                     raise  # the worker went, not the forge: the next one runs this step again
@@ -4960,7 +4994,7 @@ class JobWorkflow:
                     HoldSyncInput(project=params.project, issue=params.issue,
                                   state=parked.state.value, note=note,
                                   stop=stops.told(parked.stop)),
-                    start_to_close_timeout=timedelta(minutes=2), retry_policy=_ONCE)
+                    start_to_close_timeout=timedelta(minutes=2), retry_policy=AGAIN)
             except Exception:  # noqa: BLE001 — the board move is additive; never block the park
                 workflow.logger.warning(
                     "board not moved for the merge decision on #%s", params.issue)
@@ -4998,15 +5032,31 @@ class JobWorkflow:
         with them; None, or of another pull request, and there is nothing to hand them to. Before
         this the only answer was `resume`, which ran again what had failed with nothing changed.
 
+        WITH NO SUCH RESULT, the run itself stopped on the pull request of its branch (a rebase,
+        a refused merge, a push): the words wait while the run finds it open again, and are the
+        watch's then. A stop with no `branch` names no pull request (the end-to-end run's url).
+
         PATCHED, at the park, for `_hears_adjust`'s reason, and asked only where the watch can
         read the answer (`the-gate-is-heard-on-every-path`)."""
-        if not (open_at is not None and parked.pr_url and open_at.pr_url == parked.pr_url
-                and not parked.documents_unfiled
-                and workflow.patched("a-stop-on-an-open-pull-request-hears-adjust")
+        if open_at is None:
+            of_the_change = bool(parked.branch)
+            marker = _A_STOP_OF_THE_RUN_HEARS_ADJUST
+        else:
+            of_the_change = open_at.pr_url == parked.pr_url
+            marker = "a-stop-on-an-open-pull-request-hears-adjust"
+        if not (parked.pr_url and of_the_change and not parked.documents_unfiled
+                and workflow.patched(marker)
                 and workflow.patched("the-gate-is-heard-on-every-path")):
             return _HEARS_NOTHING
         return {"hears_adjust": True, "pr_url": parked.pr_url,
                 **self._what_the_gate_says_of_passes(params)}
+
+    def _hand_over_the_words(self, pr_url: str) -> None:
+        """Words given at a stop of the run (#1279) become the gate's stored answer once the run
+        has found their pull request open: the watch checks its seal and makes the one pass. Kept
+        out of the gate until then, or the next stop would wake on them again and again."""
+        if self._words and self._words[0] == pr_url:
+            self._gate, self._words = self._words[1], None
 
     def _hears_merge(self, parked: RunResult) -> Mapping[str, object]:
         """What the park on a pull request whose last gates were red publishes (#574), or empty:
@@ -5508,14 +5558,15 @@ class JobWorkflow:
                         pr_url=pr_url, sandbox=params.sandbox, attempt=attempts,
                         done_again=self._done_again,
                         change=params.change,  # #448 slice 4: the branch of this change
+                        correlation_id=params.correlation_id,
                         may_be_old=self._old_reds < _OLD_REDS_ARE_RUN_AGAIN,
                         main_in=self._main_comes_in(),
                         branch_prefix=params.branch_prefix,
                     ),
                     start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
                     heartbeat_timeout=timedelta(seconds=120),
-                    retry_policy=(_RETRY_REATTACHING
-                                  if params.traits().idempotent else _ONCE),
+                    retry_policy=(_RETRY_REATTACHING if params.traits().idempotent
+                              else once(repair_ci)),
                 )
                 await self._the_pass_is_back(params, result, pr_url, rep, before, A_REPAIR_PASS)
                 # THE PASS IS OVER, so the gate is a question again — for a job that can hear the
@@ -6084,7 +6135,8 @@ class JobWorkflow:
                                    **({"read_after": True} if read_after else {})}),
                 start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
                 heartbeat_timeout=timedelta(seconds=120),
-                retry_policy=(_RETRY_REATTACHING if params.traits().idempotent else _ONCE))
+                retry_policy=(_RETRY_REATTACHING if params.traits().idempotent
+                              else once(go_on_after_main)))
         except ActivityError as exc:
             # IT BROKE, WHICH SAYS NOTHING OF THE LINE NOR OF THE CARD: tried again, slower once the
             # operators were told, and the build from before is read for neither
@@ -6416,13 +6468,15 @@ class JobWorkflow:
                     project=params.project, issue=params.issue, pr_url=pr_url,
                     sandbox=params.sandbox, attempt=self._conflict_runs, change=params.change,
                     branch_prefix=params.branch_prefix, review=params.review, auto=auto,
+                    correlation_id=params.correlation_id,
                     decided_from=result.decision_inputs(),
                     may_start_over=(workflow.patched(_A_CONFLICT_STARTS_OVER)
                                     and not self._started_over),
                     in_turn=in_turn, unread=self._merged_by_the_machine),
                 start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
                 heartbeat_timeout=timedelta(seconds=120),
-                retry_policy=(_RETRY_REATTACHING if params.traits().idempotent else _ONCE),
+                retry_policy=(_RETRY_REATTACHING if params.traits().idempotent
+                              else once(settle_conflict)),
             )
         except ActivityError as exc:
             if is_cancelled_exception(exc) or _the_job_lost_its_worker(exc):
@@ -6718,12 +6772,13 @@ class JobWorkflow:
                                 change=params.change,
                                 done_again=self._done_again,
                                 branch_prefix=params.branch_prefix,
+                                correlation_id=params.correlation_id,
                                 # what the first decision read, so the merge is asked again (K8)
                                 decided_from=result.decision_inputs() if decides else None),
                 start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
                 heartbeat_timeout=timedelta(seconds=120),
-                retry_policy=(_RETRY_REATTACHING
-                              if params.traits().idempotent else _ONCE),
+                retry_policy=(_RETRY_REATTACHING if params.traits().idempotent
+                              else once(review_pr)),
             )
             self._in_hand = None
             if self._a_tree_holds_the_pass(read, result, gate):
@@ -6779,10 +6834,12 @@ class JobWorkflow:
                                      str(gate.get("instruction") or "")[:_ADJUST_CHARS]),
                         source=gate.get("source") or (REVIEW_THREAD if threads else ""), by=who,
                         change=params.change, branch_prefix=params.branch_prefix,
+                        correlation_id=params.correlation_id,
                         main_in=gate.get("source") != THE_BASE_MOVED and self._main_comes_in()),
             start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
             heartbeat_timeout=timedelta(seconds=120),
-            retry_policy=(_RETRY_REATTACHING if params.traits().idempotent else _ONCE),
+            retry_policy=(_RETRY_REATTACHING if params.traits().idempotent
+                              else once(adjust_pr)),
         )
         self._in_hand = None
         await self._the_pass_is_back(params, result, pr_url, passed, before, why)
@@ -7277,11 +7334,13 @@ class JobWorkflow:
                 ReviewPassInput(project=params.project, issue=params.issue, pr_url=pr_url,
                                 sandbox=params.sandbox, attempt=attempt + self._head_reads,
                                 change=params.change, branch_prefix=params.branch_prefix,
+                                correlation_id=params.correlation_id,
                                 decided_from=result.decision_inputs(),
                                 first=first),
                 start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
                 heartbeat_timeout=timedelta(seconds=120),
-                retry_policy=(_RETRY_REATTACHING if params.traits().idempotent else _ONCE),
+                retry_policy=(_RETRY_REATTACHING if params.traits().idempotent
+                              else once(review_pr)),
             )
         except ActivityError as exc:
             if _the_job_lost_its_worker(exc) and workflow.patched(_A_JOB_GOES_ON):
@@ -7314,7 +7373,7 @@ class JobWorkflow:
                                              and not self._the_merge_is_the_peoples()),
                                   no_verdict=not (self._verdict or {}).get("decision"),
                                   left=left, commit=commit, sent_back=sent_back),
-                start_to_close_timeout=timedelta(minutes=2), retry_policy=_ONCE)
+                start_to_close_timeout=timedelta(minutes=2), retry_policy=once(say_the_re_review))
         except ActivityError:
             workflow.logger.warning("#%s: what the re-review came to was not said on the card",
                                     params.issue)
@@ -7387,7 +7446,7 @@ class JobWorkflow:
                               restored=list(passed.pass_restored) if said else [],
                               measured=said),
                 start_to_close_timeout=timedelta(minutes=2),
-                retry_policy=_ONCE,
+                retry_policy=AGAIN,
             )
         except Exception:  # noqa: BLE001 — never block the watch on a courtesy
             workflow.logger.warning("#%s: adjust pass %s was not recorded as such — the round "
@@ -7404,7 +7463,7 @@ class JobWorkflow:
                 refresh_knowledge,
                 KnowledgeRefreshInput(project=params.project, issue=params.issue),
                 start_to_close_timeout=timedelta(minutes=10),
-                retry_policy=_ONCE,
+                retry_policy=once(refresh_knowledge),
             )
             workflow.logger.info("knowledge refresh: %s", outcome)
         except Exception:
@@ -7464,7 +7523,7 @@ class JobWorkflow:
                               event_id=recorded_park(result),
                               finding=finding.parts() if finding is not None else None,
                               cause=cause, cost_usd=result.total_cost_usd),
-                start_to_close_timeout=timedelta(minutes=20), retry_policy=_ONCE)
+                start_to_close_timeout=timedelta(minutes=20), retry_policy=once(end_for_refinement))
         except Exception:  # noqa: BLE001 — the job ends and the lane frees whatever the door did
             workflow.logger.warning(
                 "#%s needed refinement and could not be put back in the backlog through its door "
@@ -7587,7 +7646,7 @@ class JobWorkflow:
             f"Skipped from the operator's surface — the factory has stopped working on this and "
             f"the queue is free. {left} What it was skipped from: {why[:400]}"
             + (f"\n\n{kept_said}" if kept_said else ""),
-            open_pr=pr, event_id=self._skip_event())
+            open_pr=pr, event_id=self._skip_event(), stop=result.stop)
         return RunResult(ticket_id=result.ticket_id, state=JobState.SKIPPED,
                          pr_url=result.pr_url, note=why,
                          total_cost_usd=result.total_cost_usd,
@@ -7608,14 +7667,16 @@ class JobWorkflow:
                               note=result.note or "", state=result.state.value,
                               operators_only=True, pr_url=self._job_pr or result.pr_url or "",
                               released=True, work=work),
-                start_to_close_timeout=timedelta(minutes=10), retry_policy=_ONCE)
+                start_to_close_timeout=timedelta(minutes=10),
+                retry_policy=once(keep_what_a_skip_leaves))
         except ActivityError as exc:
             workflow.logger.warning("#%s: the documents of the card set aside were not kept (%s)",
                                     params.issue, describe(exc))
             return ""
 
     async def _settle(self, params: JobParams, state: JobState, note: str, *,
-                      open_pr: str = "", event_id: str = "") -> None:
+                      open_pr: str = "", event_id: str = "",
+                      stop: stops.Stop | None = None) -> None:
         """Record a job's terminal outcome on the tracker — the column and one comment.
 
         ONE HELPER, TWO ENDINGS. `_finish_at_the_merge` and the skip above both need exactly this,
@@ -7636,9 +7697,10 @@ class JobWorkflow:
                               pr_url=open_pr, pr_left_open=bool(open_pr),
                               event_id=event_id,
                               merged_by=self._merged_by if state == JobState.MERGED else "",
-                              **({"sandbox": params.sandbox, "change": params.change}
+                              **({"sandbox": params.sandbox, "change": params.change,
+                                  "stop": stops.told(stop)}
                                  if state == JobState.SKIPPED else {})),
-                start_to_close_timeout=timedelta(minutes=2), retry_policy=_ONCE)
+                start_to_close_timeout=timedelta(minutes=2), retry_policy=AGAIN)
         except Exception:  # noqa: BLE001 — the outcome stands whatever the tracker says
             workflow.logger.warning("could not settle %s#%s as %s — the card may still show what "
                                     "was true before", params.project, params.issue, state.value)
@@ -7747,6 +7809,7 @@ class JobWorkflow:
                     workflow=cfg.workflow, env=cfg.env, timeout_minutes=cfg.timeout_minutes,
                     url=getattr(cfg, "url", "") or "", delivers=delivers,
                     expects=list(getattr(result, "expected_artefacts", None) or []),
+                    correlation_id=params.correlation_id,
                     lead_first=params.lead_is_a_session,
                 ),
                 id=watch_id,
@@ -7779,7 +7842,7 @@ class JobWorkflow:
                 fetch_ticket_title,
                 TicketRef(project=params.project, issue=params.issue),
                 start_to_close_timeout=timedelta(seconds=30),
-                retry_policy=RetryPolicy(maximum_attempts=2),
+                retry_policy=_TWICE,
             )
             if title:
                 workflow.upsert_memo({"title": title})
@@ -7806,10 +7869,11 @@ class JobWorkflow:
         try:
             v = await workflow.execute_activity(
                 preflight_check,
-                PreflightInput(project=params.project, issue=params.issue),
+                PreflightInput(project=params.project, issue=params.issue,
+                               correlation_id=params.correlation_id),
                 start_to_close_timeout=timedelta(minutes=20),
                 heartbeat_timeout=timedelta(seconds=120),
-                retry_policy=_ONCE,  # a flaky gate must not delay the job — degrade instead
+                retry_policy=AGAIN,  # a flaky gate must not delay the job — degrade instead
             )
         except Exception as exc:  # noqa: BLE001 — gate trouble → run the job, never block on it
             workflow.logger.warning("#%s: the pre-flight gate did not run (%s) — the job proceeds "
@@ -7858,14 +7922,15 @@ class JobWorkflow:
             while True:
                 try:
                     split_in = SplitInput(project=params.project, issue=params.issue,
-                                          children=v.children, reasons=v.reasons)
+                                          children=v.children, reasons=v.reasons,
+                                          correlation_id=params.correlation_id)
                     if workflow.patched("split-requires-child-criteria"):
                         split_in.child_criteria_required = v.child_criteria_required
                     note = await workflow.execute_activity(
                         split_ticket,
                         split_in,
                         start_to_close_timeout=timedelta(minutes=5),
-                        retry_policy=RetryPolicy(maximum_attempts=2),  # idempotent (search-first)
+                        retry_policy=_TWICE,  # idempotent (search-first)
                     )
                     return RunResult(ticket_id=params.issue, state=JobState.SPLIT, note=note)
                 except ActivityError as exc:
@@ -7930,12 +7995,13 @@ class JobWorkflow:
         try:
             g = await workflow.execute_activity(
                 gather_context,
-                GatherInput(project=params.project, issue=params.issue, touches=list(v.touches)),
+                GatherInput(project=params.project, issue=params.issue, touches=list(v.touches),
+                            correlation_id=params.correlation_id),
                 # the sum of its parts: a clone, up to `okf_concept_budget` authoring passes, a
                 # publish, and up to QUESTIONS_PER_CARD product-role answers at ~12 minutes each
                 start_to_close_timeout=timedelta(minutes=90),
                 heartbeat_timeout=timedelta(seconds=120),
-                retry_policy=_ONCE,  # a gather that could not run must not delay the job
+                retry_policy=once(gather_context),  # one that could not run delays no job
             )
         except Exception as exc:  # noqa: BLE001 — the gather informs; it never blocks a job
             workflow.logger.warning("#%s: the gather did not run (%s) — the job proceeds without "
@@ -8209,7 +8275,7 @@ class JobWorkflow:
                                  verdict=dict(self._verdict) if self._verdict else None,
                                  ask_reviewers=ask_reviewers),
                 start_to_close_timeout=timedelta(minutes=2),
-                retry_policy=_ONCE,  # never raises; the round is the retry
+                retry_policy=once(tell_the_requester),  # never raises; the round is the retry
             )
         except Exception:  # noqa: BLE001 — never block the watch on a courtesy
             workflow.logger.warning("#%s: the requester was not told the change is theirs to "
@@ -8239,7 +8305,7 @@ class JobWorkflow:
                             pr_url=result.pr_url or "", stages_follow=stages_follow,
                             merged_by=self._merged_by),
                 start_to_close_timeout=timedelta(minutes=2),
-                retry_policy=_ONCE,  # never raises; a telling is never repeated
+                retry_policy=AGAIN,  # never raises; a telling is never repeated
             )
         except Exception:  # noqa: BLE001 — never hold the floor on a courtesy
             workflow.logger.warning("#%s: the requester was not told the change went in",
@@ -8451,8 +8517,10 @@ class JobWorkflow:
                         self._documents, self._delivers = list(result.documents), result.delivers
                     # Hold the floor until the PR actually MERGES — auto-merge (ADR-0004) and
                     # the human-review path (ADR-0007) both wait here, repairing red CI.
+                    await self._say_it_passed(result)
                     if result.state == JobState.PR_OPEN and result.pr_url:
                         watched = result
+                        self._hand_over_the_words(result.pr_url)
                         result = await self._watch_to_merge(params, result)
                     # …AND FILE THE DOCUMENTS: now, for a card that delivers only documents; once
                     # its pull request merged, for one that also changes code
@@ -8505,6 +8573,8 @@ class JobWorkflow:
                 if lost_in_a_row > 1:
                     result = _the_park_of_a_job_that_keeps_losing_its_worker(exc, params)
                 lost_in_a_row = 0
+            if not result.documents_unfiled:
+                await self._say_it_passed(result)   # a wait that ended in the watch or the filing
             if result.pr_url:
                 self._job_pr = result.pr_url
             if result.state == JobState.MERGED or result.documents_unfiled:
@@ -8781,7 +8851,7 @@ class JobWorkflow:
                                                    is not None else None),
                                           cost_usd=parked.total_cost_usd,
                                           stop=stops.told(parked.stop)),
-                            start_to_close_timeout=timedelta(minutes=1), retry_policy=_ONCE)
+                            start_to_close_timeout=timedelta(minutes=1), retry_policy=AGAIN)
                     except Exception:  # noqa: BLE001 — reconciliation must never block the park
                         # The board now LIES: the card still reads "In progress" while the ticket
                         # waits for a person. Worth knowing about; not worth blocking a park.
@@ -8814,7 +8884,8 @@ class JobWorkflow:
                                           failure=parked.failure or "", stop=self._as_told(parked),
                                           declared_checks=list(parked.declared_checks),
                                           asks=conflict_question.asked_by(parked.decision)),
-                            start_to_close_timeout=timedelta(minutes=10), retry_policy=_ONCE)
+                            start_to_close_timeout=timedelta(minutes=10),
+                            retry_policy=once(diagnose_impediment))
                     except Exception:  # noqa: BLE001 — the diagnosis is additive; never block the park
                         # THE ONE THAT COST EIGHTEEN HOURS. When this failed it took the only Slack
                         # message with it and #478 sat unmentioned. The alert no longer rides on it,
@@ -8944,6 +9015,10 @@ class JobWorkflow:
                         return await self._ends_unanswered(parked)
                     resume_into_merge, result = open_at, None
                     self._refused_merge = None
+                    if open_at is None:     # the run goes first, and finds the pull request open
+                        self._words, self._gate = (parked.pr_url, self._gate), None
+                        resume_handle = _the_handle_a_park_resumes_with(parked)
+                        pre_pending = (parked.note or "").startswith("pre-flight:")
                     continue
                 if act == "resume" and parked.documents_unfiled and self._unfiled is not None:
                     # THE PARK WAS THE FILING (T7): the resume files the documents again
@@ -9107,13 +9182,14 @@ class JobWorkflow:
         staging = await self._until_its_deploys_end(
             promote_staging,
             PromoteInput(project=params.project, issue=params.issue,
+                         correlation_id=params.correlation_id,
                          **self._promotion_box(
                              params, live=workflow.patched("promotion-box-kind"))),
             start_to_close_timeout=timedelta(minutes=40),  # > the launcher's 30min (R2)
             heartbeat_timeout=timedelta(seconds=120),
             # single-attempt: it posts a non-idempotent "staging verified" comment, so a
             # retry would duplicate it. A transient failure fails visibly (L5).
-            retry_policy=_ONCE,
+            retry_policy=once(promote_staging),
         )
         # WHERE A PERSON LOOKS, carried back from the box that read the client's manifest (#122).
         # Set before every return below, so the query answers for a job parked at the gate AND for
@@ -9242,13 +9318,14 @@ class JobWorkflow:
         released = await self._until_its_deploys_end(
             release_prod,
             ReleaseInput(project=params.project, issue=params.issue, **self._approval,
+                         correlation_id=params.correlation_id,
                          **self._promotion_box(
                              params, live=workflow.patched("promotion-box-kind"))),
             start_to_close_timeout=timedelta(minutes=40),  # > the launcher's 30min (R2)
             heartbeat_timeout=timedelta(seconds=120),
             # single-attempt: it posts a non-idempotent "prod release approved by @x"
             # comment before the idempotent tag, so a retry would duplicate it (M7).
-            retry_policy=_ONCE,
+            retry_policy=once(release_prod),
         )
         # THE OUTCOME, EITHER WAY. A production release that succeeded and a production release
         # that failed were equally silent — and the second is the one somebody needs to hear.

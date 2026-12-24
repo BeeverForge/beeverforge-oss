@@ -1,14 +1,8 @@
-"""An answer given in the conversation a question opened reaches the card, on every project, and a
-turn there never ends with the question open in silence.
-
-SEEN IN USE. A project's product role became a continuing session, and its messages were handed to it
-before any stage of the classic path ran. The stage that offers "your answer for the Tech Lead" never
-ran: the person answered, was thanked, and the card stayed stopped with its question open. The seeded
-line of the same conversation had promised that the answer would be given to the Tech Lead.
+"""An answer given in the conversation a question opened reaches the card: the session is told the
+question with each message there, and gives the answer to the card by the question's id (#1276).
 
 The whole turn (`engine.turn`) on the real module, the local board and the card's own door, with a
-harness that says "Thanks, noted." to the person in both of the ways it can be asked, and one that
-gives the answer by the question's id.
+harness that gives the answer by that id when it is told to, and otherwise only thanks.
 """
 # ruff: noqa: F811 — `session` and `git_bed` are fixtures, imported by name
 
@@ -34,16 +28,14 @@ ANSWER = "Euros, also for the months before 2020."
 
 
 class ThanksNoted:
-    """A harness that thanks the person and does nothing else, as a session (`converse`) and as one
-    call (`ask`), and keeps what it was handed as a session. Asked by the platform to word the
-    answer for the tech lead, it words it in `composes`."""
+    """A harness that thanks the person, as a session (`converse`) and as one call (`ask`), and keeps
+    what it was handed as a session. With `gives`, it gives that answer to the open question."""
 
     name = "scripted"
 
     def __init__(self) -> None:
         self.conversed: list[str] = []
         self.gives = ""
-        self.composes = json.dumps({"settled": True, "record": ANSWER, "person": ANSWER})
 
     def remembers(self, **_k) -> bool:
         return False
@@ -56,8 +48,8 @@ class ThanksNoted:
             return self._said("I gave your answer to the tech lead.")
         return self._said()
 
-    def ask(self, *, prompt: str = "", **_k):
-        return self._said(self.composes if f"Latest message: {ANSWER}" in prompt else "")
+    def ask(self, **_k):
+        return self._said()
 
     @staticmethod
     def _said(text: str = ""):
@@ -160,41 +152,20 @@ def _card(session: Session, ref: str):
     return next(t for t in _board(session) if str(t.number) == ref.lstrip("#"))
 
 
-def test_on_a_classic_project_the_answer_is_offered_and_the_yes_gives_it_to_the_card(
-        session, says):
+def test_the_answer_the_session_gives_by_the_questions_id_reaches_the_card(session, says):
     card, conversation = a_question_about(session)
     assert _card(session, card).column == "Needs Tech Intervention"
-    says.project = session.project
+    says.harness.gives = ANSWER
 
-    offered = says(ANSWER, conversation)
-    assert ANSWER in offered and "pass to the Tech Lead" in offered, offered
-    assert ANSWER not in _card(session, card).body, "nothing is given before their yes"
+    given = says(ANSWER, conversation)
 
-    given = says("yes", conversation)
-    assert "I gave it to the Tech Lead" in given, given
+    assert "I gave your answer to the tech lead." in given, given
     now = _card(session, card)
     assert QUESTION in now.body and ANSWER in now.body
     assert now.column == "TO-DO", f"the card did not go back to the queue: {now.column}"
     assert not action_sessions.is_open(session.project, conversation)
 
 
-
-
-
-
 def test_any_other_conversation_of_the_project_is_the_sessions(session, says):
     said = says("what is the state of the pack?", "room:0a1b2c3d")
     assert said.startswith("Thanks, noted.") and says.harness.conversed
-
-
-def test_a_harness_that_says_the_same_to_everything_still_leaves_the_answer_in_front_of_them(
-        session, says):
-    """On the classic path, the platform's question to the role, "has the person settled it?", was
-    answered "Thanks, noted." too, and that was read as "not yet": the turn ended there."""
-    card, conversation = a_question_about(session)
-    says.project = session.project
-    says.harness.composes = ""
-    offered = says(ANSWER, conversation)
-    assert f"> {ANSWER}" in offered and "Shall I send it?" in offered, offered
-    assert "I gave it to the Tech Lead" in says("yes", conversation)
-    assert ANSWER in _card(session, card).body

@@ -22,11 +22,11 @@ the product does with what it hears:
 WHERE THE PARTIAL GOES. `partials(sink)` installs the turn's sink for the thread (the worker's,
 `activities._Stages.partial`), and `listening`, which the role's one `_ask` opens around EVERY
 model call of the turn, builds the pipe and installs the listener around the product's answer
-and around nothing else: a judge or a draft has no reader. THE STOP IS LENT TO EVERY CALL
-(`lent`): a person who presses Stop while the turn drafts, judges, reviews a card or breaks a
-requirement down ends that harness too, where it used to run to its end or its timeout.
-`engine.turn` lends it for the whole turn, so a call that does not pass `_ask` (the card's draft
-and judge, `cards.in_a_room`) is killed the same. With no sink and no stop installed, nothing is
+and around nothing else: a judge or a summary has no reader. THE STOP IS LENT TO EVERY CALL
+(`lent`): a person who presses Stop while the turn judges, sums up or breaks a requirement
+down ends that harness too, where it used to run to its end or its timeout.
+`engine.turn` lends it for the whole turn, so a call that does not pass `_ask` (the summary's
+`cards.in_a_room`) is killed the same. With no sink and no stop installed, nothing is
 listened to and the run is what it always was. NOTHING HERE RAISES INTO THE TURN: a partial that
 could not be told costs the partial, never the answer.
 """

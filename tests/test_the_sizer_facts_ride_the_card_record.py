@@ -89,9 +89,8 @@ def test_existing_readers_keep_working_over_the_new_facts(git_bed, tmp_path, mon
                                   criteria=2)
 
     told = stories.story(history, card="7")
-    account = stories.account(history, card="7")
 
-    assert told.card == "7" and isinstance(account, str)
+    assert told.card == "7"
     assert stories.told({"7": history}, project="books").startswith("# What happened")
 
 

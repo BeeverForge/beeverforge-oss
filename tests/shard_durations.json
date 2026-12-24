@@ -3,7 +3,7 @@
  "tests/test_a_board_that_maps_a_review_column_gets_its_pull_requests_there.py": 0.2,
  "tests/test_a_board_that_maps_no_review_column_keeps_todays_board.py": 2.2,
  "tests/test_a_box_the_daemon_is_slow_to_remove_is_named.py": 0.8,
- "tests/test_a_card_is_drafted_and_judged_before_the_yes.py": 2.2,
+ "tests/test_a_card_is_checked_before_it_is_filed.py": 2.2,
  "tests/test_a_card_nobody_started_can_be_closed_and_removed.py": 4.0,
  "tests/test_a_codex_run_with_no_last_message_publishes_no_stream.py": 0.9,
  "tests/test_a_concept_is_earned_not_declared.py": 0.2,
@@ -196,7 +196,6 @@
  "tests/test_the_product_chat_pages_the_whole_conversation.py": 9.5,
  "tests/test_the_product_conversation_is_core.py": 39.5,
  "tests/test_the_product_owner_opens_a_card_as_described.py": 0.6,
- "tests/test_the_product_owner_orders_the_backlog_from_chat.py": 0.7,
  "tests/test_the_product_owner_reads_an_intake_and_teaches.py": 1.0,
  "tests/test_the_product_role_lives_outside_slack.py": 10.1,
  "tests/test_the_product_search_read_model.py": 7.2,
@@ -214,7 +213,6 @@
  "tests/test_the_review_findings_stay_fixed.py": 4.7,
  "tests/test_the_reviewers_findings_reach_the_pull_request_with_any_credential_withheld.py": 4.4,
  "tests/test_the_reviewers_words_link_nothing.py": 0.2,
- "tests/test_the_role_proposes_what_a_requirement_needs.py": 1.1,
  "tests/test_the_role_reads_the_breakdowns_state.py": 0.3,
  "tests/test_the_roles_run_on_the_local_rows.py": 2.1,
  "tests/test_the_second_yes_is_the_requesters.py": 0.4,
@@ -233,6 +231,5 @@
  "tests/test_three_commands_one_verdict.py": 21.0,
  "tests/test_transcript_memory.py": 9.2,
  "tests/test_walking_skeleton.py": 27.2,
- "tests/test_what_the_agent_says_it_did_reaches_the_pull_request.py": 8.7,
- "tests/test_what_the_role_waits_for_survives_a_restart.py": 28.6
+ "tests/test_what_the_agent_says_it_did_reaches_the_pull_request.py": 8.7
 }

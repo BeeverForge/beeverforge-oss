@@ -35,7 +35,6 @@ import logging
 import re
 import threading
 import time
-from datetime import datetime
 
 from beeverforge.util.bounded import BoundedDict
 
@@ -67,23 +66,6 @@ DELETED = "deleted"
 #: leak, and the oldest unconfirmed draft is the least likely to be confirmed.
 _MAX_PENDING = 200
 
-#: THE APPROVAL VOCABULARY LIVES IN `beeverforge/language/assent.py` (#161). What used to be here
-#: — `_YES_TOKENS`/`_YES_CORE` — is the CORE/FILLER pair there, with the reason this file learned
-#: first: a reply is a yes when the WHOLE message is made of catalogued words and at least one of
-#: them asserts, which is how "sim, pode registrar" (the most Brazilian confirmation there is)
-#: counts while "ok mas e o prazo?" does not — `mas` is in no row. The first version here was an
-#: anchored phrase list, and the owner's natural "sim, pode registrar" fell through to the model:
-#: he believed he had confirmed, and nothing was written.
-#: The English "no" is NOT in the word-start list: it is also the Portuguese preposition "no"
-#: ("No sistema de férias…"), so any pt-BR sentence opening with it read as a rejection — and a
-#: rejection DESTROYS the staged proposal before the judge ever sees the sentence. English "no"
-#: still counts, but only as the whole message, where it cannot be a preposition.
-#: The words a rejection may OPEN with, read by the pattern below and by the test that sweeps them.
-NO_OPENERS = ("não", "nao", "nope", "errado", "not quite", "not right")
-#: …and the one that only counts as the whole message.
-NO_ALONE = "no"
-_NO = re.compile(r"^\s*(" + "|".join(map(re.escape, NO_OPENERS)) + r")\b|^\s*"
-                 + re.escape(NO_ALONE) + r"\s*[.,!…]*\s*$", re.IGNORECASE)
 
 #: Proposals that aged out, so the NEXT yes can be told what happened instead of being silently
 #: swallowed. A person who steps away and comes back to type "sim" deserves "that expired, ask me
@@ -99,34 +81,8 @@ _EXPIRED_TOMBSTONES: BoundedDict[str, float] = BoundedDict(64)
 _LAPSED: BoundedDict[str, tuple[dict, str, bool]] = BoundedDict(64)
 
 
-#: THE QUESTIONS A DRAFT IS WAITING ON, kept so "show it" can list all of them while the chat asks
-#: one (#670): `key -> the questions, in the person's language`. Nothing is staged while they wait,
-#: so this is not a proposal and has no yes; the next staged draft under the key replaces it.
-_ASKING: BoundedDict[str, list[str]] = BoundedDict(64)
-
-
-def asking(key: str, questions: list[str] | None) -> None:
-    """Remember what the draft under `key` waits on — or, with none, that it waits on nothing."""
-    if questions:
-        _ASKING[key] = list(questions)
-    else:
-        _ASKING.pop(key, None)
-
-
-def asked_under(thread: str, channel: str = "", *, person: str = "") -> list[str]:
-    """What the draft waits on where this person is typing, or none."""
-    for where in dict.fromkeys(k for k in (thread, channel) if k):
-        for key in ((key_for(where, person), where) if person else (where,)):
-            found = _ASKING.get(key)
-            if found:
-                return list(found)
-    return []
-
-
 #: What the store keeps of a lapsed proposal is closed under: this prefix and its token.
 LAPSED_TOKEN = "lapsed:"
-#: …and how long one is kept to be brought back, in seconds: past a week it is no news to anybody.
-LAPSED_KEPT_S = 7 * 24 * 3600
 
 
 def _has_a_text(entry: dict | None) -> bool:
@@ -258,13 +214,6 @@ def _pop_if(key: str, verified: dict) -> None:
         _PENDING.pop(key, None)
 
 
-def _own_copies(project) -> list[tuple[str, dict]]:
-    """This process's copies that are this product's (#471), taken under the lock."""
-    product = _product_of(project)
-    with _PENDING_LOCK:
-        return [(k, e) for k, e in _PENDING.items() if _belongs(e, product)]
-
-
 def _settle_slot(thread: str, entry: dict | None, own: bool) -> None:
     """What a read leaves in `_PENDING[thread]`, under the lock: the entry it believed, or nothing.
 
@@ -286,48 +235,6 @@ def _stem(key: str, person: str) -> str:
     never cut short."""
     stem, mark, _tail = str(key or "").rpartition(_PERSON)
     return stem if mark and key_for(stem, person) == key else str(key or "")
-
-
-def is_yes(text: str, *, project=None) -> bool:
-    """The FAST, high-precision path: every word an approval token, at least one a core yes.
-
-    Kept deliberately narrow. It accepts "sim", "sim, pode registrar", "aprovado" — and nothing
-    that needs interpretation. Widening it was tried and abandoned: a first-sentence rule accepted
-    "Sim — registre." (correct) and also "certo — e quem audita isso?" (a question), because no
-    vocabulary list can tell an affirmation from a word that happens to appear in one.
-
-    Anything this does not recognise is not treated as "no". It goes to `judge_confirmation`, where
-    a model reads it — which is the only thing that can, and is why this function no longer has to
-    grow. See ADR-0028.
-
-    THE VOCABULARY MOVED (#161). This file held one of three hand-rolled yes-lists, and the sweep
-    measured them disagreeing: `certo` was CORE here — asserting approval of a proposal that can
-    promote tickets and spend money — while the operator channel allowed it without letting it
-    assert, and the floor's table had audited it out in as many words. The lists are one table now,
-    in `beeverforge/language/assent.py`, and this is the mapping onto it.
-
-    READ WITHOUT THE ROLE'S ADDRESS (#667): "@po sim" is a yes; "@ana sim" is not one to the role.
-    `project` names the role (`addressing.role_names`); without one, its handles alone do.
-    """
-    from beeverforge.language import assent
-    from beeverforge.product.addressing import without_the_roles_address
-
-    return assent.asserts_assent(without_the_roles_address(text, project))
-
-
-def a_yes_and_more(text: str, *, project=None) -> bool:
-    """The words of a yes, and no yes to act on (`assent.a_yes_and_more`)."""
-    from beeverforge.language import assent
-    from beeverforge.product.addressing import without_the_roles_address
-
-    return assent.a_yes_and_more(without_the_roles_address(text, project))
-
-
-def is_no(text: str, *, project=None) -> bool:
-    """A rejection, read without the role's address — see `is_yes` (#667)."""
-    from beeverforge.product.addressing import without_the_roles_address
-
-    return bool(_NO.match(without_the_roles_address(text, project)))
 
 
 def pending_for(thread: str, *, project=None) -> dict | None:
@@ -583,190 +490,6 @@ def waiting_in(project, conversation: str, person: str = "", *,
     except Exception:  # noqa: BLE001 — no buttons is the safe reading of a store nobody can read
         log.info("could not read what waits in %s", conversation, exc_info=True)
     return None
-
-
-def _lapsed_keys(thread: str, channel: str, person: str) -> list[str]:
-    rooms = [k for k in dict.fromkeys((thread, channel)) if k]
-    return ([key_for(where, person) for where in rooms] if person else []) + rooms
-
-
-def _epoch(stamp: str) -> float:
-    """A stored row's ISO stamp as seconds; 0 when it cannot be read."""
-    try:
-        return datetime.fromisoformat(stamp).timestamp()
-    except (TypeError, ValueError):
-        return 0.0
-
-
-def _lapsed_on_record(project, keys: list[str]
-                     ) -> dict[str, tuple[dict, str, bool, float] | None]:
-    """What lapsed under each of `keys`, as the store's rows say it: `(entry, why, mentioned,
-    told_at)`, or
-    None for a key under which nothing did. A key the store has no text of is not there, and is not
-    there either when no store can be read: this process's copy is all there is.
-
-    THE ROWS WERE ALWAYS THERE, and nothing read them back: a proposal that expired was offered
-    again only by the process that had staged it, so a restart lost the text a person had read."""
-    if project is None:
-        return {}
-    try:
-        from beeverforge.memory import messages
-
-        rows = messages.read(getattr(project, "name", "") or "")
-    except Exception:  # noqa: BLE001 — see above
-        log.info("the proposals that lapsed could not be read from the store", exc_info=True)
-        return {}
-    out: dict[str, tuple[dict, str, bool] | None] = {}
-    #: under each key: its last text, how it stands ("" while it waits or was decided) and whether
-    #: the line about it was said; and one a brought-back text took the place of (`set_aside`)
-    last: dict[str, list] = {}
-    aside: dict[str, list] = {}
-    for row in rows:
-        told = row.token.startswith(LAPSED_TOKEN)
-        token = row.token.removeprefix(LAPSED_TOKEN)
-        key = token.partition("|")[0]
-        if key not in keys:
-            continue
-        here = last.get(key)
-        if told:
-            if not row.answer:
-                out[key] = None
-                aside[key] = [_thaw(row.payload), "set_aside", True, token, _epoch(row.ts)]
-            for held in (last, aside):
-                if (one := held.get(key)) is not None and one[3] == token:
-                    one[2] = one[2] or row.answer == "told"
-                    if row.answer == "told":
-                        one[4] = _epoch(row.ts)
-                    if row.answer == "taken":
-                        held.pop(key)
-        elif row.kind == messages.ASKED:
-            entry = _thaw(row.payload) if row.payload else None
-            if _has_a_text(entry):
-                if here is not None and (here[1] or _displaces(here[0], entry)):
-                    aside[key] = [here[0], here[1] or "set_aside", here[2], here[3], here[4]]
-                last[key] = [entry, "", False, token, 0.0]
-                out[key] = None
-            elif here is not None and not here[1] and entry is not None and _displaces(
-                    here[0], entry):
-                here[1] = "set_aside"
-        elif row.kind == messages.ANSWERED and here is not None and here[3] == token:
-            if row.answer == EXPIRED:
-                here[1] = here[1] or "expired"
-            elif here[1] != "set_aside":
-                last.pop(key)
-    for key in out:
-        one = next((h[key] for h in (last, aside) if key in h and h[key][0] and h[key][1]), None)
-        staged = float((one[0].get("staged_at") if one else 0) or 0)
-        if one is not None and (not staged or time.time() - staged < LAPSED_KEPT_S):
-            out[key] = (one[0], one[1], one[2], one[4])
-    return out
-
-
-def peek_lapsed(thread: str, channel: str = "", *, person: str = "",
-                project=None) -> tuple[str, dict, str, bool] | None:
-    """`(key, entry, why, mentioned)` of a proposal that expired or was set aside for this person in
-    this conversation, left where it is — or None (#1012). `mentioned` is whether the one line that
-    says so was already said. THE STORE DECIDES, so what another process offered again is not
-    offered twice; this process's copy where there is none to ask."""
-    keys = _lapsed_keys(thread, channel, person)
-
-    on_record = _lapsed_on_record(project, keys)
-    with _PENDING_LOCK:
-        found = {key: on_record[key] if key in on_record else _LAPSED.get(key) for key in keys}
-    return next(((key, *held[:3]) for key, held in found.items() if held is not None and (
-        not person or requester_of(held[0]) in ("", person))), None)
-
-
-def lapsed_said_since(thread: str, channel: str = "", *, person: str = "", project=None,
-                      since: float = 0.0) -> bool:
-    """Whether the lapsed proposal of this person here had its line said together with, or after,
-    `since` (a waiting proposal's `staged_at`). The store's time decides; where there is none to
-    read (no store, a line not said yet) the line is the reply being written, and it counts."""
-    found = peek_lapsed(thread, channel, person=person, project=project)
-    if found is None or not since:
-        return found is not None
-    held = _lapsed_on_record(project, [found[0]]).get(found[0])
-    told_at = held[3] if held is not None else 0.0
-    return not told_at or told_at >= since
-
-
-def take_lapsed(thread: str, channel: str = "", *, person: str = "",
-                project=None) -> tuple[str, dict, str] | None:
-    """`(key, entry, why)` of the lapsed proposal, taken — so it is offered once (#1012)."""
-    found = peek_lapsed(thread, channel, person=person, project=project)
-    if found is None:
-        return None
-    key, entry, why, _said = found
-    with _PENDING_LOCK:
-        _LAPSED.pop(key, None)
-    _close_lapsed(project, key, entry, "taken")
-    return key, entry, why
-
-
-def _close_lapsed(project, key: str, entry: dict, answer: str) -> None:
-    """What became of a lapsed proposal, for the process that reads its rows next."""
-    if project is None:
-        return
-    from beeverforge.memory import messages
-
-    messages.release(getattr(project, "name", "") or "",
-                     token=f"{LAPSED_TOKEN}{proposal_token(key, entry)}", answer=answer)
-
-
-def set_aside(key: str, entry: dict, *, project=None) -> bool:
-    """A requirement draft another draft is about to take the place of, kept to be brought back
-    like any draft set aside (#1012) — and marked said, because the reply that replaces it says so.
-    `remember` sets aside only what another KIND displaces: one draft over another is a revision,
-    except when "record it" brings a lapsed one back over the newer one the person just read.
-    Whether it was kept (only a draft is)."""
-    if not _has_a_text(entry):
-        return False
-    with _PENDING_LOCK:
-        _LAPSED[key] = ({k: v for k, v in entry.items() if k != "staged_at"}, "set_aside", True)
-    if project is not None:
-        from beeverforge.memory import messages
-
-        messages.hold(getattr(project, "name", "") or "", "", payload=_freeze(entry),
-                      token=f"{LAPSED_TOKEN}{proposal_token(key, entry)}",
-                      channel=conversation_of(key, entry))
-    return True
-
-
-def mention_lapsed(key: str, *, project=None) -> None:
-    """The one line about a lapsed proposal was said: it stays to be brought back, and is never
-    mentioned again, by this process or the next."""
-    with _PENDING_LOCK:
-        held = _LAPSED.get(key)
-        if held is not None:
-            _LAPSED[key] = (held[0], held[1], True)
-    if held is None:
-        held = _lapsed_on_record(project, [key]).get(key)
-    if held is not None:
-        _close_lapsed(project, key, held[0], "told")
-
-
-_BRING_BACK = re.compile(
-    r"^(please )?((record|register|save)( it| that)?|"
-    r"(registar|regista|registrar|registra|guardar|guarda)( isso| aquilo| a proposta)?)$")
-
-
-def brings_back(text: str) -> bool:
-    """Whether the whole message asks for the lapsed proposal back: "record it", "regista",
-    "registar isso". The whole message, never a sentence that happens to contain the word."""
-    said = " ".join(re.findall(r"[\w']+", (text or "").lower()))
-    return bool(_BRING_BACK.match(said))
-
-
-#: What a person says to go on with a card whose question ended (`cards.ended_question`).
-_GOES_ON = re.compile(
-    r"^(please )?(go on|resume|continue)( with)?( it| the card| the question)?$"
-    r"|^(retomar?|continuar?)( (com )?(isso|o cart[ãa]o|a pergunta))?$")
-
-
-def goes_on(text: str) -> bool:
-    """Whether the whole message asks for the card's question again, as `brings_back` reads one that
-    asks for the text."""
-    return bool(_GOES_ON.match(" ".join(re.findall(r"[\w']+", (text or "").lower()))))
 
 
 def _reset_for_tests() -> None:
@@ -1241,95 +964,6 @@ def _yes_on_the_record(key: str, entry: dict, *, project, by: str) -> None:
     log.error("BEEVERFORGE_PRODUCT_YES_UNRECORDED project=%s key=%s: a yes could not be recorded, "
               "so nothing was done on it", getattr(project, "name", "?"), key)
     raise NotRecorded(key)
-
-
-def find_waiting(thread: str, channel: str = "", *, project=None,
-                 person: str = "") -> tuple[str | None, dict | None]:
-    """The staged proposal this confirmation can mean, WITH the key it is staged under.
-
-    A person confirms wherever they happen to be typing: inside the thread the proposal was shown
-    in, or back at channel level. The first two lookups cover "staged where I am typing"; the scan
-    covers the case they do not — a proposal staged inside a thread, answered with a bare channel
-    message. Entries record their channel precisely so this direction is findable; without it the
-    bare "sim" fell through to the conversational model, which answered politely and wrote NOTHING.
-
-    Returning the KEY is what lets the caller consume exactly what it read. The old shape
-    (`forget(thread) or forget(channel) or waiting`) re-supplied an already-consumed entry from the
-    closure — two concurrent confirmations of one proposal became two writes.
-
-    THE SPEAKER'S OWN FIRST (#266 slice 4). Each person's proposal is staged under a key of their
-    own (`key_for`), so `person`'s "sim" looks for THEIR proposal first — where they are typing,
-    at channel level, then in the room's other threads — then for one staged under the
-    conversation alone, and only then for anybody else's, newest first. Somebody else's is still
-    returned: the gate refuses it OUT LOUD unless the product lets an admin accept on the
-    requester's behalf (`confirm.confirm`), and an admin's "não" may still throw it away. A
-    proposal that is not found cannot be refused, and a "sim" the model answers politely as if
-    nothing were staged is the silence this function exists to remove.
-    """
-    rooms = [k for k in dict.fromkeys((thread, channel)) if k]
-    tried: set[str] = set()
-    if person:
-        for where in rooms:
-            key = key_for(where, person)
-            tried.add(key)
-            entry = pending_for(key, project=project)
-            if entry is not None:
-                return key, entry
-    for where in rooms:
-        tried.add(where)
-        entry = pending_for(where, project=project)
-        if entry is not None:
-            return where, entry
-    # the scan runs for the BARE message too (where thread == channel): that is precisely the
-    # person answering "sim" at channel level about a proposal shown inside a thread — and, in a
-    # room, every other person's proposal staged in this conversation under a key of their own
-    staged = [(k, e) for k, e in _staged_here(thread, channel, project) if k not in tried]
-    own = [kv for kv in staged if person and requester_of(kv[1]) == person]
-    # newest first within each: with several proposals waiting, a bare confirmation means the one
-    # most recently put in front of the person
-    for key, _ in [*own, *[kv for kv in staged if kv not in own]]:
-        entry = pending_for(key, project=project)  # re-read under the TTL check
-        if entry is not None:
-            return key, entry
-    return None, None
-
-
-def _staged_here(thread: str, channel: str, project) -> list[tuple[str, dict]]:
-    """Every proposal staged in this conversation or in its room, under any key, newest first —
-    this process's, and the durable store's, which holds what another process (or this one before
-    a restart) staged."""
-
-    def here(key: str, entry: dict) -> bool:
-        return ((bool(channel) and entry.get("channel") == channel)
-                or conversation_of(key, entry) == thread)
-
-    # only this product's copies (#471); its own store's entries are added below
-    found = {k: e for k, e in _own_copies(project) if here(k, e)}
-    for key, entry in _stored(project):
-        if key not in found and here(key, entry):
-            found[key] = entry
-    return sorted(found.items(), key=lambda kv: kv[1].get("staged_at") or 0, reverse=True)
-
-
-def _stored(project) -> list[tuple[str, dict]]:
-    """The durable store's staged proposals, as `(key, entry)` — [] for none, and for a store
-    that cannot be read (said): the scan is additive, and a local miss stays a miss."""
-    if project is None:
-        return []
-    try:
-        from beeverforge.memory import messages as _panel_store
-
-        out = []
-        for q in _panel_store.pending(getattr(project, "name", "") or ""):
-            if "|" not in (q.token or "") or not q.payload:
-                continue
-            entry = _thaw(q.payload)
-            if entry is not None:
-                out.append((q.token.partition("|")[0], entry))
-        return out
-    except Exception:  # noqa: BLE001 — the scan is additive; the lookups before it stand
-        log.info("could not read the durable staging to look for proposals here", exc_info=True)
-        return []
 
 
 #: THE LABELS OF A PROPOSAL'S SUMMARY, per language (#429). THE FINGERPRINT READS THE pt-BR ONES,

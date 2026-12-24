@@ -42,11 +42,15 @@ implemented by none of them.**
 from __future__ import annotations
 
 import asyncio
+import dataclasses
+import functools
 import hashlib
 import inspect
 import logging
+import os
 import re
 from collections.abc import Callable
+from dataclasses import dataclass, replace
 
 from beeverforge.actions.base import (
     AROUND_EVERY_ROW,
@@ -60,8 +64,9 @@ from beeverforge.actions.base import (
     FLOOR,
     INVALID,
     NO_CODE_YET,
-    NOT_ADMIN,
+    NO_SUCH_PROJECT,
     NOT_FOUND,
+    NOT_ROLE,
     NOT_THE_INSTALLATIONS,
     OK,
     OUT_OF_SCOPE,
@@ -84,6 +89,7 @@ from beeverforge.actions.base import (
     Outcome,
     done,
     failure_reference,
+    no_project_sentence,
     not_moved_yet,
     refused,
     step,
@@ -95,7 +101,8 @@ __all__ = [
     "CATALOG", "CODES", "CONFLICT", "DENIED", "FAILED", "FLOOR", "INVALID", "NOT_FOUND", "OK",
     "PRODUCT", "REASONS", "SCOPES", "STEP_ALREADY", "STEP_DONE", "STEP_FAILED", "STEP_SKIPPED",
     "STEP_STATES", "SYSTEM", "UNAVAILABLE", "UNIMPLEMENTED", "ActionSpec", "Actor", "Outcome",
-    "done", "names", "not_moved_yet", "perform", "proposable", "reasons", "refused", "run_staged",
+    "admit", "audit", "done", "names", "not_moved_yet", "perform", "proposable", "reasons",
+    "refused", "row_for_staged", "run_staged",
     "spec", "step",
 ]
 
@@ -215,7 +222,6 @@ def reasons(name: str) -> tuple[str, ...]:
         around = [r for r in AROUND_EVERY_ROW
                   if (r != BAD_REF or "issue" in found.parameters)
                   and (r != NOT_THE_INSTALLATIONS or found.installation)
-                  and (r != NOT_ADMIN or found.needs_admin)
                   and (r != NO_CODE_YET or waits_for_code(found))]
         out += [r for r in (*around, *found.refuses) if r not in out]
         todo += list(found.relays)
@@ -274,7 +280,7 @@ def proposable(by: Actor) -> tuple[str, ...]:
             continue
         if not by.may_enter(found.scope):
             continue
-        if found.needs_admin and not by.admin:
+        if not by.has_role(found.role):
             continue
         if set(found.required) - _ADDRESSABLE or "issue" not in found.required:
             continue
@@ -312,6 +318,313 @@ def announce(name: str, outcome: Outcome) -> None:
             log.warning("a listener of action %s raised (%s)", name, str(exc)[:160])
 
 
+def _policy_subject(by: Actor):
+    from beeverforge.identity.base import Subject
+    from beeverforge.policy.vocabulary import ROLES
+
+    if by.subject is not None:
+        return by.subject
+    if by.roles:
+        return Subject(id=str(by.id or ""), display=str(by.display or ""), via=str(by.via or ""),
+                       roles=tuple(by.roles))
+    if by.admin:
+        return Subject(id=str(by.id or ""), display=str(by.display or ""), via=str(by.via or ""),
+                       roles=ROLES)
+    roles: tuple[str, ...] = ()
+    if by.id or by.via == "product" or by.scopes is not None:
+        roles = ("viewer", "requester")
+        if by.scopes is not None and PRODUCT not in by.scopes:
+            roles = ("viewer",)
+    return Subject(id=str(by.id or ""), display=str(by.display or ""), via=str(by.via or ""),
+                   roles=roles)
+
+
+def _a_project_that_grants(by: Actor, subject, role: str):
+    """A project whose own `roles:` give `subject` this role, for a row that names no project and
+    answers about none (#263): the grant is theirs on that project, and the row has nothing of any
+    project to keep from them. None when there is none, or the registry cannot be read."""
+    from beeverforge.policy import authz
+    from beeverforge.registry import ProjectRegistry
+
+    try:
+        return next((one for one in ProjectRegistry().list()
+                     if (by.projects is None or by.may_touch(one.name))
+                     and not authz._product_off(one)
+                     and any(authz.satisfies(held, role)
+                             for held in authz.roles_of(subject, one))), None)
+    except Exception as exc:  # noqa: BLE001 — a grant that cannot be read grants nothing
+        log.warning("the projects' roles could not be read for a row that names none (%s)",
+                    type(exc).__name__)
+        return None
+
+
+def _policy_project(name: object):
+    key = str(name or "").strip()
+    if not key:
+        return None
+    try:
+        from beeverforge.registry import ProjectRegistry
+
+        return ProjectRegistry().get(key)
+    except (KeyError, ValueError, OSError):
+        pass
+    try:
+        from beeverforge.actions import catalog as _catalog
+
+        _module, project, bad = _catalog._product_module(key, by=None)
+        return None if bad is not None else project
+    except (ImportError, KeyError, ValueError, OSError):
+        return None
+
+
+def _registry_unread() -> str:
+    """Why the projects cannot be read, or "": `_policy_project` answers None for that and for a
+    project nobody registered."""
+    from beeverforge.registry import ProjectRegistry
+
+    try:
+        ProjectRegistry().list()
+    except Exception as exc:  # noqa: BLE001 — unread is said, never answered as a refusal
+        return f"the projects cannot be read just now ({type(exc).__name__}); nothing was done"
+    return ""
+
+
+def operates_its_product(by: Actor, project_grants) -> bool:
+    """`authz.operates` for this actor (#489)."""
+    from beeverforge.policy import authz
+
+    return authz.operates(_policy_subject(by), project_grants)
+
+
+def _old_way_approval(found, by: Actor, params: dict[str, object]) -> bool:
+    """ADR-0057 D5 release 1: an approval presented as a login and password from the approver store
+    is authenticated by the row itself, even though the row's role gate refused the credential's
+    own roles — the shared panel token is `admin`, and `admin` never approves in its own name."""
+    if getattr(found, "role", "") != "approver" or not params.get("password"):
+        return False
+    # …from a credential that could act on the floor before roles existed: a transport's own actor
+    # that was neither an admin nor an operator was refused then, and is refused now
+    if not (by.admin or by.has_role("operator")):
+        return False
+    if params.get("approver"):
+        return True
+    subject = getattr(by, "subject", None)
+    return subject is not None and bool(getattr(subject, "known", False))
+
+
+@dataclass(frozen=True)
+class Admission:
+    """One row's answer from the one admission function `perform` and `GET /api/v1/may` share."""
+
+    allowed: bool
+    reason: str = ""
+    why: str = ""
+    code: str = OK
+    role: str = ""
+    per_card: bool = False
+    per_param: str = ""
+    step_up: bool = False
+    refusal: str = ""
+
+
+def admit(found: ActionSpec, *, by: Actor, project: str = "", project_grants=None,
+          on: dict | None = None) -> Admission:
+    """Whether this actor may run this row, with the refusal reason and sentence (#1172).
+
+    THE ONE DECISION: the area, the installation, the policy (`authz.may`), and the code the row
+    waits for. `perform` calls it before running a row and `GET /api/v1/may` answers it for every
+    row, so the two cannot disagree. A grant source the policy cannot read refuses `unavailable`,
+    never "allowed" (ADR-0057 D1).
+    """
+    from beeverforge.policy import authz
+
+    # A PRODUCT ADMIN OPERATING THEIR OWN PRODUCT (#489) enters the floor for these rows, on the
+    # project that says so and no other; `authz.may` below decides the rest
+    entered = by.may_enter(found.scope)
+    if (not entered and found.name in authz.PRODUCT_OPERATOR_ROWS and project
+            and (by.projects is None or by.may_touch(project))):
+        grants = project_grants or _policy_project(project)
+        unread = (authz.operator_grants_unread(_policy_subject(by), grants, env=os.environ)
+                  if grants is not None else _registry_unread())
+        if unread:
+            return Admission(False, UNAVAILABLE, unread, UNAVAILABLE, found.role)
+        entered = operates_its_product(by, grants)
+    if not entered:
+        remedy = ("ask somebody who administers this deployment" if found.installation
+                  else f"ask somebody whose credential covers the {found.scope}")
+        return Admission(False, OUT_OF_SCOPE, (
+            f"this credential is scoped to {', '.join(sorted(by.scopes or ())) or 'nothing'} "
+            f"and {found.name} belongs to the {found.scope}. Nothing was done — {remedy}."),
+            DENIED, found.role)
+    # A CONFINED CREDENTIAL IS REFUSED BEFORE ANY ROLE DECIDES (#1175): a row outside its projects
+    # is answered as an unregistered project is; a row that names no project commits the whole
+    # deployment, and every installation row is closed to it
+    if by.projects is not None:
+        refusal = _outside_the_confinement(found, by, project)
+        if refusal:
+            return Admission(False, NO_SUCH_PROJECT, refusal, NOT_FOUND, found.role)
+    if found.installation and by.scopes is not None:
+        return Admission(False, NOT_THE_INSTALLATIONS, (
+            f"{found.name} changes this installation, which is the administrator's; this "
+            f"credential is scoped to {', '.join(sorted(by.scopes)) or 'nothing'}. Nothing was "
+            f"done — ask somebody who administers this deployment."), DENIED, found.role)
+    subject = _policy_subject(by)
+    if project_grants is None and project:
+        project_grants = _policy_project(project)
+    elif project_grants is None and found.no_project_data:
+        project_grants = _a_project_that_grants(by, subject, found.role)
+    decision = authz.may(subject, action=found, project=project_grants, on=on,
+                         env=os.environ)
+    if decision.unavailable:
+        return Admission(False, UNAVAILABLE, decision.why, UNAVAILABLE, found.role)
+    if not decision.allowed:
+        return Admission(False, NOT_ROLE, decision.why, DENIED, found.role,
+                         refusal=decision.refusal)
+    if waits_for_code(found):
+        waiting = _waiting_for_its_code(project, found.name)
+        if waiting:
+            return Admission(False, NO_CODE_YET, waiting, CONFLICT, found.role)
+    return Admission(True, role=found.role, per_card=bool(found.per_card),
+                     per_param=str(found.per_param or ""), step_up=bool(found.step_up))
+
+
+def _outside_the_confinement(found: ActionSpec, by: Actor, project: str) -> str:
+    """Why a confined caller may not run this row, or "" when the row names one of its projects."""
+    named = str(project or "").strip() if "project" in found.parameters else ""
+    if named and not by.may_touch(named):
+        return no_project_sentence(named)
+    if found.installation:
+        return (f"{found.name} changes this installation, which a confined credential may not do "
+                f"— nothing was done. Ask somebody with an unconfined credential.")
+    if not named and not found.no_project_data:
+        return (f"{found.name} names no project, and this credential is confined to "
+                f"{', '.join(sorted(by.projects or ())) or 'no projects'} — nothing was done. Ask "
+                f"somebody with an unconfined credential.")
+    return ""
+
+
+def audit(row: str, *, by: Actor, project: str, outcome: Outcome) -> None:
+    """One audit line and one durable record, in `perform`'s shape, for a write route outside it
+    (#1173, #43). It writes the store, so an `async` caller runs it off the event loop.
+
+    Never carries a person's words, a file's name or a credential: only the actor, the row, the
+    project and the outcome."""
+    label = str(getattr(by, "label", "") or "")
+    log.info("action=%s by=%s%s ok=%s code=%s params=%s", row, by,
+             f" label={label!r}" if label else "", outcome.ok, outcome.code or "-",
+             _loggable(row, {"project": project}, outcome))
+    _record(row, by=by, params={"project": project}, outcome=outcome)
+
+
+def _record(key: str, *, by: Actor, params: dict[str, object], outcome: Outcome) -> None:
+    """The durable audit record of one call (#43). A record that cannot be built or written is
+    logged and never fails the action."""
+    from beeverforge.observability import audit as _audit
+
+    try:
+        _audit.emit(_audit.make_record(
+            action=key, by=by, params=_loggable(key, params, outcome),
+            ok=outcome.ok, code=outcome.code,
+            reason="" if outcome.ok else str(outcome.data.get("reason") or "")))
+    except Exception as exc:  # noqa: BLE001 — the action's answer stands whatever it did
+        log.warning("could not build the audit record for %s (%s)", key, str(exc)[:160])
+
+
+async def _call_context(found: ActionSpec, params: dict[str, object], by: Actor):
+    """The card or conversation a per-card/per-parameter row's admission answers for (#1174)."""
+    if not (found.per_card or found.per_param):
+        return None
+    try:
+        from beeverforge.actions import catalog
+
+        return await catalog.admission_context(found, params, by)
+    except Exception as exc:  # noqa: BLE001 — the row itself still asks its own board
+        log.info("could not read the call context for %s (%s); the row asks its own board",
+                 found.name, type(exc).__name__)
+        return None
+
+
+#: The catalogue row a staged product proposal's confirmation runs (#1173). The answer route asks
+#: the policy for this row, exactly as if the act were performed through `POST /api/act/{name}`.
+_STAGED_ROWS = {
+    "draft": "product_propose", "accept": "product_accept", "drop": "product_drop",
+    "breakdown": "product_break_down", "decision": "product_record_decision",
+    "queue": "product_promote", "reorder": "product_reorder", "defect": "product_file_defect",
+    "ticket": "product_file_ticket", "close": "product_close_card",
+    "correct": "product_correct_card", "align": "product_align_card",
+    "waits": "product_correct_split", "adjust": "product_adjust",
+    "accept_change": "product_accept_change", "fact": "product_note_fact",
+    "refine": "product_refine_card", "file": "product_file_attachment",
+    "instruct": "product_adjust", "manual_verify": "product_accept_change",
+    "tl_answer": "product_answer", "tests": "product_answer",
+}
+
+
+def row_for_staged(entry: dict | None) -> str:
+    """The row a staged proposal runs, for `POST /api/messages/{project}/answer` (#1173)."""
+    if not isinstance(entry, dict):
+        return "product_answer"
+    kind = str(entry.get("kind") or "draft")
+    if kind == "batch":
+        kind = str(entry.get("of") or "draft")
+    elif kind == "together":
+        parts = entry.get("parts") or []
+        return row_for_staged(parts[0]) if parts and isinstance(parts[0], dict) \
+            else "product_answer"
+    return _STAGED_ROWS.get(kind, "product_say")
+
+
+#: The rows `read_unrecorded` runs: reads alone, each named here.
+_WATCHED_READS = frozenset({"product_sessions"})
+
+
+async def read_unrecorded(name: str, /, *, by: Actor, project: str) -> Outcome:
+    """A read row run on a clock while `by` watches, under the admission `perform` asks. NO LINE AND
+    NO AUDIT RECORD: nobody asked for it at that moment, and the trail says who asked for what."""
+    from beeverforge.policy import authz
+
+    if name not in _WATCHED_READS:
+        raise ValueError(f"{name} is run by `perform`, which records it")
+    found = _catalog()[name]
+    grants = await asyncio.to_thread(_policy_project, project)
+    got = admit(found, by=by, project=project, project_grants=grants)
+    if not got.allowed:
+        return refused(got.code, got.why, reason=got.reason)
+    roles = frozenset(authz.roles_of(_policy_subject(by), grants, env=os.environ))
+    return await found.run(by=replace(by, roles=roles), project=project)
+
+
+def _with_audit_record(call):
+    """Wrap `perform` so every return path leaves one durable audit record (#43).
+
+    The record is built after the row's own Outcome comes back — allowed or refused, early or
+    after the runner — with the transport's correlation id (taken from the request header, the
+    CLI's generated id, or one generated here), inside a context the job's events read. A sink
+    that cannot write is logged and never fails the action."""
+    @functools.wraps(call)
+    async def audited(name: str, /, *, by: Actor, **params: object) -> Outcome:
+        from beeverforge.observability import audit as _audit
+
+        key = (name or "").strip().lower()
+        correlation_id = (_audit.sanitize_correlation_id(getattr(by, "correlation_id", ""))
+                          or _audit.new_correlation_id())
+        actor = dataclasses.replace(by, correlation_id=correlation_id)
+        with _audit.correlation_scope(correlation_id):
+            outcome = await call(name, by=actor, **params)
+        # OFF THE LOOP: it reads the registry and writes the store, and a locked store waits
+        recorded = params
+        named = str(params.get("project") or "").strip()
+        if named and actor.projects is not None and not actor.may_touch(named):
+            # a project outside the confinement is not written down, so the row is the same whether
+            # it is registered or not: the registry is not asked, and no product is read from it
+            recorded = {k: v for k, v in params.items() if k != "project"}
+        await asyncio.to_thread(_record, key, by=actor, params=recorded, outcome=outcome)
+        return outcome
+
+    return audited
+
+
+@_with_audit_record
 async def perform(name: str, /, *, by: Actor, **params: object) -> Outcome:
     """Run one action. Always returns an `Outcome`; only what is not an `Exception` passes through.
 
@@ -371,62 +684,48 @@ async def perform(name: str, /, *, by: Actor, **params: object) -> Outcome:
                 return refused(INVALID, bad, reason=BAD_REF)
             params["issue"] = ref
 
-        # SCOPE BEFORE ADMIN, because they answer different questions and the order is the point: a
-        # business analyst holding a product credential IS an admin of the product area — accepting
-        # a requirement is the most consequential act there — and must still be refused `merge`
-        # outright. Asking `admin` first would let that credential through on every row it happens
-        # to satisfy.
-        if not by.may_enter(found.scope):
-            log.warning("DENIED_SCOPE %s (%s) by %s (%s)", key, found.scope, by,
-                        _loggable(key, params))
-            # AN INSTALLATION ROW NAMES THE ADMINISTRATOR, NOT THE AREA (#741): a row that changes
-            # the installation is refused to a credential of ANY area, so sending a product
-            # credential to "somebody whose credential covers the floor" is the wrong remedy — a
-            # floor credential is refused it too. The reason stays `out_of_scope` (the area check is
-            # what refused), but the sentence points where the fix is.
-            remedy = ("ask somebody who administers this deployment" if found.installation
-                      else f"ask somebody whose credential covers the {found.scope}")
-            return refused(
-                DENIED,
-                f"this credential is scoped to {', '.join(sorted(by.scopes or ())) or 'nothing'} "
-                f"and {key} belongs to the {found.scope}. Nothing was done — {remedy}.",
-                reason=OUT_OF_SCOPE,
-            )
-
-        # THE INSTALLATION IS THE ADMINISTRATOR'S (#741), asked after the area and before `admin`. A
-        # credential scoped to ANY area — a board token, a product token, an invitation to one of
-        # them — is somebody's operator or requirement-writer, and it is `admin` on its own surface;
-        # what it may never do is change what the deployment is: its projects, the people it names,
-        # whether it picks work up. Only an unscoped credential reaches these rows, which is the
-        # panel's own token and its per-person rows, an invitation to neither area, and a shell on
-        # the host.
-        if found.installation and by.scopes is not None:
-            log.warning("DENIED_INSTALLATION %s by %s (%s)", key, by, _loggable(key, params))
-            return refused(
-                DENIED,
-                f"{key} changes this installation, which is the administrator's; this credential "
-                f"is scoped to {', '.join(sorted(by.scopes)) or 'nothing'}. Nothing was done — ask "
-                f"somebody who administers this deployment.",
-                reason=NOT_THE_INSTALLATIONS,
-            )
-
-        if found.needs_admin and not by.admin:
-            log.warning("DENIED %s by %s (%s)", key, by, _loggable(key, params))
-            return refused(
-                DENIED,
-                f"{by} is not allowed to {key} — ask somebody listed as an admin for this project.",
-                reason=NOT_ADMIN,
-            )
-
-        # WHO FIRST, THEN WHAT THE PROJECT IS (#992): a row that needs the code is refused, by name
-        # and before it runs, on a project whose product started before its code — a refusal
-        # somebody can act on, where running it would fail in a clone, a board or a box with a
-        # sentence about that
-        if waits_for_code(found):
-            waiting = _waiting_for_its_code(params.get("project"), key)
-            if waiting:
+        # THE SAME ADMISSION THE READ (`GET /api/v1/may`) ASKS (#1172): area, installation, the
+        # policy, and the code a row waits for, in one function. The card context, where a row
+        # depends on one (#1174), is read once here and given to that same function.
+        # …and no card of a project outside a confinement is read on the way to refusing it
+        outside = by.projects is not None and bool(
+            _outside_the_confinement(found, by, str(params.get("project") or "")))
+        on = None if outside else await _call_context(found, params, by)
+        project_grants = None if outside else _policy_project(params.get("project"))
+        got = admit(found, by=by, project=str(params.get("project") or ""),
+                    project_grants=project_grants, on=on)
+        # ADR-0057 D5 release 1: a name and password from the approver store are authenticated by
+        # the row itself, so the role the credential lacks does not refuse them here
+        if not got.allowed and not (got.reason in (NOT_ROLE, UNAVAILABLE)
+                                    and _old_way_approval(found, by, params)):
+            if got.reason == NO_SUCH_PROJECT:
+                # the act's own line, without the project's name: the log is no oracle either
+                label = str(getattr(by, "label", "") or "")
+                shown = {k: v for k, v in params.items() if k != "project"}
+                log.info("action=%s by=%s%s ok=False code=%s params=%s", key, by,
+                         f" label={label!r}" if label else "", NOT_FOUND, _loggable(key, shown))
+            elif got.reason == OUT_OF_SCOPE:
+                log.warning("DENIED_SCOPE %s (%s) by %s (%s)", key, found.scope, by,
+                            _loggable(key, params))
+            elif got.reason == NOT_THE_INSTALLATIONS:
+                log.warning("DENIED_INSTALLATION %s by %s (%s)", key, by,
+                            _loggable(key, params))
+            elif got.reason == NO_CODE_YET:
                 log.info("NO_CODE_YET %s by %s (%s)", key, by, _loggable(key, params))
-                return refused(CONFLICT, waiting, reason=NO_CODE_YET)
+            elif got.reason == UNAVAILABLE:
+                log.warning("DENIED_UNAVAILABLE %s by %s (%s)", key, by,
+                            _loggable(key, params))
+            else:
+                log.warning("DENIED %s by %s (%s)", key, by, _loggable(key, params))
+            extra = {"role": found.role} if got.reason == NOT_ROLE else {}
+            if got.refusal:
+                extra["refusal"] = got.refusal
+            return refused(got.code, got.why, reason=got.reason, **extra)
+        from beeverforge.policy import authz
+
+        subject = _policy_subject(by)
+        by = replace(by, roles=frozenset(authz.roles_of(subject, project_grants,
+                                                         env=os.environ)))
 
         from beeverforge.runtime.temporal.vocabulary import EngineUnreachable
 
@@ -498,7 +797,8 @@ _SAFE = frozenset({
     "board_number", "board_owner", "card", "choice", "ci", "column", "cpus",
     "docs_repo", "durable", "enabled", "force", "head", "hours", "image", "in_favour_of", "issue",
     "labels", "language", "limit", "memory", "message_id", "model", "network", "number", "numbers",
-    "organization", "override", "path", "people", "pickup", "pr", "product", "project", "promote",
+    "organization", "override", "path", "people", "pickup", "pr", "product", "project", "projects",
+    "promote",
     "provider", "ref", "replace", "repo", "repo_path", "repository", "required", "role", "room",
     "sandbox", "session", "severity", "source", "target", "thread", "token_env", "unit", "version",
     "wait", "work_item_type", "write", "yes",
@@ -551,6 +851,11 @@ def _loggable(key: str, params: dict[str, object],
 
     out = {k: ("***" if k in _SECRET else v if k in _SAFE or not _says(v) else _words(v))
            for k, v in params.items()}
+    if (key in ("project_set_box_image", "box_prove") and _says(params.get("image"))
+            and not (outcome is not None and outcome.ok)):
+        # A REFUSED IMAGE IS NOT REPEATED (#665), in the log or the audit: it may be a host nobody
+        # here named, or a value pasted into the wrong field
+        out["image"] = _words(params["image"])
     if key == "product_people_set" and "people" in out:
         # THE COUNTS, THE DIGEST AND THE PEOPLE CHANGED (#528): the line is the record of who was
         # added and removed; the list as a whole is not repeated, and no credential is in it
@@ -559,6 +864,10 @@ def _loggable(key: str, params: dict[str, object],
         said = outcome.data if outcome is not None and outcome.ok else {}
         out["people"] = loggable(out["people"], {r: said[r] for r in ("admins", "engineers")
                                                  if r in said})
+    if key == "product_handoff_submit" and outcome is not None:
+        # WHAT WAS SUBMITTED: the row is handed an upload's throwaway name, so the record names
+        # the reference the submission is followed by, a refused one's too
+        out["reference"] = str(outcome.data.get("reference") or "")
     if key == "claim_release" and outcome is not None and outcome.ok:
         # WHOSE CLAIM WAS FREED (#750): the one release that is not the holder's is audited with
         # the holder it had, on the line that names who released it

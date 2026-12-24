@@ -255,6 +255,17 @@ def test_every_builder_is_handed_an_env_that_pins_dates_and_identity(tmp_path, m
     assert {key: os.environ.get(key) for key in AMBIENT["A"]} == AMBIENT["A"]
 
 
+def test_a_build_leaves_no_maintenance_running_whatever_git_is_configured_to_do(
+        tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_TRACE", str(tmp_path / "trace"))
+
+    the_git_bed.a_repository_with_files(Bed(tmp_path / "bed"), tmp_path / "copy", {"a.py": "A = 1"})
+
+    ran = (tmp_path / "trace").read_text()
+    assert "commit" in ran and "maintenance" not in ran, ran
+
+
 def test_two_builds_of_one_shape_are_one_commit_whatever_the_ambient_date(tmp_path, monkeypatch):
     """Two builds under two ambient dates and identities, on two roots so the second really
     builds: one `HEAD`. No sleep and no clock: the dates differ because the test set them."""

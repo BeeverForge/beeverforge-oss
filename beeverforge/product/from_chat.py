@@ -34,25 +34,6 @@ _PLAIN = frozenset({".md", ".txt", ".csv", ".rst", ".json", ".yaml", ".yml", ".t
 
 
 @dataclass(frozen=True)
-class FiledDocument:
-    """One attachment, as the product keeps it: where it is now and what it says."""
-
-    name: str
-    #: the path in the context repository (`from-chat/…`); "" when it could not be filed
-    path: str
-    #: what the file says, whole; "" when it could not be read
-    text: str = ""
-    #: why it was not filed, in one plain sentence — "" when it was
-    why: str = ""
-    #: it was already the product's before this
-    already: bool = False
-    #: why its text could not be read — "" when it was
-    unread: str = ""
-    #: how many characters of it whoever read it never got
-    left_out: int = 0
-
-
-@dataclass(frozen=True)
 class Filing:
     """What `file_attachment` did: `path` when it is the product's now."""
 
@@ -154,65 +135,3 @@ def text_of(project, found, data: bytes) -> tuple[str, str]:
         log.warning("BEEVERFORGE_FROM_CHAT_UNREADABLE file=%s — its text could not be read",
                     found.name, exc_info=True)
     return "", why
-
-
-def file_cited(module, project, text: str, *, conversation: str, by: str) -> list[FiledDocument]:
-    """Every attachment `text` names, filed (`file_attachment`) and read: one `FiledDocument` each,
-    in the order they are cited. A file that could not be filed comes back with `why`."""
-    from beeverforge.product import attachments as files
-    from beeverforge.product.key import product_key
-
-    key = product_key(project)
-    out: list[FiledDocument] = []
-    for item in cited(key, conversation, text):
-        found = files.find(key, conversation=conversation, ident=item["id"])
-        data = files.data_of(key, found) if found else None
-        if found is None or data is None:
-            out.append(FiledDocument(name=str(item["name"]), path="",
-                                     why="the file is no longer in this conversation."))
-            continue
-        filing = file_attachment(module, project, key=key, conversation=conversation, found=found,
-                                 data=data, by=by)
-        if not filing.ok:
-            out.append(FiledDocument(name=found.name, path="", why=filing.why))
-            continue
-        text, unread = text_of(project, found, data)
-        out.append(FiledDocument(name=found.name, path=filing.path, text=text, unread=unread,
-                                 already=filing.already))
-    return out
-
-
-def kept_for(project, requirement, docs_path: str) -> list[FiledDocument]:
-    """The documents people gave that `requirement` names, read from the product's own copy
-    (`docs_path`, the context repository): what a breakdown asked for AFTER the first yes is handed,
-    which had none of them. Each by the path it is kept at, or by the name it was sent with."""
-    from pathlib import Path
-
-    from beeverforge.adapters.extract.registry import document_type
-    from beeverforge.product.attachments import Attachment
-    from beeverforge.product.authoring import FILED_FOLDER
-    from beeverforge.product.documents import provenance
-    from beeverforge.product.key import product_key
-
-    folder = Path(docs_path) / FILED_FOLDER if docs_path else None
-    if folder is None or not folder.is_dir():
-        return []
-    said = f"{requirement.title}\n{requirement.body}"
-    try:
-        sent_as = provenance.read(product_key(project))
-    except (OSError, ValueError) as exc:
-        log.warning("BEEVERFORGE_DOCUMENT_PROVENANCE_UNREAD (%s) — a document is known by the name "
-                    "it is kept with alone", str(exc)[:120])
-        sent_as = {}
-    out = []
-    for file in sorted(f for f in folder.iterdir() if f.is_file()):
-        path = f"{FILED_FOLDER}/{file.name}"
-        name = str((sent_as.get(path) or {}).get("name") or "") or re.sub(
-            r"^\d{4}-\d{2}-\d{2}-", "", file.name)
-        if not (_names(said, file.name) or _names(said, name)):
-            continue
-        data = file.read_bytes()
-        text, unread = text_of(project, Attachment(
-            id="", name=file.name, type=document_type(file.name), size=len(data)), data)
-        out.append(FiledDocument(name=name, path=path, text=text, unread=unread, already=True))
-    return out

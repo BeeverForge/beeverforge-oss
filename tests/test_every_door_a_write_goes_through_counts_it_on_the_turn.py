@@ -367,7 +367,6 @@ DOORS = {
     ("product/module.py", "_checked_write"): "the product's record: each write its semaphore ran",
     ("memory/store.py", "write"): "the ledger",
     ("memory/messages.py", "write"): "the message store",
-    ("product/plans.py", "_change"): "the plans",
     ("product/case.py", "_save"): "the cases",
     ("lifecycle/card.py", "transition"): "the card door: a move, its record, the proofs on it",
     ("knowledge/requests.py", "_write"): "the knowledge inbox",
@@ -430,6 +429,9 @@ NOT_A_TURNS = {
     ("product/memory_archive.py", "_write_rows"):
         "a project's memory restored by an operator (`project_memory_import`, from the command "
         "line or the deployment's import endpoint), which is refused while a turn runs on it",
+    ("observability/audit.py", "emit"):
+        "an action's durable record, written on the deployment's metrics store by the action call "
+        "itself and never inside a product turn",
 }
 
 #: The vendors' own trackers, whose `create_ticket` IS the write the doors above make.

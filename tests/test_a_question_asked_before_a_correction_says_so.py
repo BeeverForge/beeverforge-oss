@@ -145,7 +145,7 @@ def test_one_that_a_check_was_thinking_of_while_the_card_was_corrected_says_it(
 
 def test_a_long_question_says_it_wherever_its_end_is_cut(world):
     from beeverforge.actions.base import PRODUCT, Actor
-    from beeverforge.product import blockers, blockers_told
+    from beeverforge.product import blockers
     from beeverforge.roles import open_questions
 
     [ref] = existing(world, queued=False, n=1)
@@ -158,7 +158,7 @@ def test_a_long_question_says_it_wherever_its_end_is_cut(world):
     found = blockers.now(world.project, language="en", repositories={}, by=Actor(
         id=ADMIN, via="panel", scopes=frozenset({PRODUCT})))
     [item] = [x for x in found.items if x.source == "asked"]
-    assert blockers_told._short(item.why).startswith(LISTED), item.why
+    assert LISTED in item.why, item.why
 
 
 def test_a_register_that_cannot_be_read_leaves_the_card_corrected(world, monkeypatch, caplog):

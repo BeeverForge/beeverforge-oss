@@ -53,6 +53,8 @@ _SAID = {
         "confirm": "Confirm?",
         "agreed": "REQ-{n:04d} “{title}” is written down and agreed, on your word.",
         "written": "REQ-{n:04d} “{title}” is written down and is NOT agreed yet: {why}",
+        "requested": "REQ-{n:04d} “{title}” is written down as your request. It is not agreed, "
+                     "and nothing is built until one of these agrees: {who}.",
         "revised": "REQ-{n:04d} “{title}” has its new text; it is not agreed, and nothing is "
                    "built from it.",
         "cards": "On the board: {cards}.",
@@ -157,6 +159,8 @@ _SAID = {
         "confirm": "Confirma?",
         "agreed": "O REQ-{n:04d} “{title}” está escrito e aprovado, com a sua palavra.",
         "written": "O REQ-{n:04d} “{title}” está escrito e ainda NÃO foi aprovado: {why}",
+        "requested": "O REQ-{n:04d} “{title}” está escrito como pedido seu. Não está "
+                     "aprovado, e nada se constrói enquanto uma destas pessoas não aprovar: {who}.",
         "revised": "O REQ-{n:04d} “{title}” tem o texto novo; não está aprovado e nada se constrói "
                    "a partir dele.",
         "cards": "No quadro: {cards}.",

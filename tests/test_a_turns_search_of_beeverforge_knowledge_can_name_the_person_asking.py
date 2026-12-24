@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 import logging
-from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -25,7 +24,6 @@ from beeverforge.adapters.knowledge_source.service import (
     KnowledgeService,
 )
 from beeverforge.product import knowledge_found
-from beeverforge.product.role import ProductRole
 from tests.test_the_product_role_reads_beeverforge_knowledge_when_switched_on import FOUND
 from tests.the_product_role_as_recorded import TOKEN, TOKEN_ENV, a_module, a_project, built
 
@@ -199,18 +197,15 @@ def test_a_turn_with_no_person_hands_none():
 # ── the module: the binding asks, the identity's subject is the person ──────────────────────────
 
 def _the_turn(tmp_path, monkeypatch, *, binding: dict, speaker: str, question: str = ""):
-    """What a row is handed when the module's turn is searched."""
-    from beeverforge.product.module import _the_knowledge_search
+    """What a row is handed when a session searches for the person of its turn."""
+    from beeverforge.product.module import found_by_the_source
 
     row = _Takes()
     project = a_project(tmp_path, knowledge=binding)
     monkeypatch.setitem(registry.SOURCES, "fake-row", lambda project=None, **_: row)
     monkeypatch.setenv(registry.KIND_ENV, "fake-row")
-    module = a_module(tmp_path, built(tmp_path, project), _facts_for=speaker,
-                      **({"_question": question} if question else {}))
-    asked = _the_knowledge_search(module)
-    assert asked is not None
-    asked.found()
+    module = a_module(tmp_path, built(tmp_path, project))
+    found_by_the_source(module, question or "invoice numbering", person=speaker)
     return row.calls
 
 
@@ -258,97 +253,6 @@ def test_a_403_with_another_reason_keeps_the_token_refusal():
     with pytest.raises(NotAsked, match="HTTP 403") as raised:
         _search(_row(fake), person=SUBJECT)
     assert "not known" not in str(raised.value)
-
-
-# ── through ProductModule.answer: the CLI's shell user is never a person ────────────────────────
-
-def _stubbed_module(tmp_path, monkeypatch, *, binding=None):
-    """A real `ProductModule` run to a row that takes `person`, and that row: the answer is a stub
-    that writes the facts pack, which is where the turn's search is asked."""
-    from beeverforge.product.config import ProductLink
-    from beeverforge.product.loader import ProductContext
-    from beeverforge.product.module import ProductModule
-
-    row = _Takes()
-    project = built(tmp_path, a_project(
-        tmp_path, knowledge=binding or {"token_env": TOKEN_ENV, "names_person": True}))
-    monkeypatch.setitem(registry.SOURCES, "fake-row", lambda project=None, **_: row)
-    monkeypatch.setenv(registry.KIND_ENV, "fake-row")
-    module = ProductModule(project, agent=SimpleNamespace(), context=ProductContext(
-        link=ProductLink(active=True, docs_repo="tidewater/context")))
-    ready = a_module(tmp_path, project)
-    monkeypatch.setattr(module, "_workspace", lambda: (None, None))
-    module._combined = module._turn_view = ready._combined
-    monkeypatch.setattr(module, "context", ready.context)
-    monkeypatch.setattr(module, "_board_cards", ready._board_cards)
-    monkeypatch.setattr(module, "already_asked", lambda _q: "")
-    monkeypatch.setattr("beeverforge.product.module._bound_answer", lambda _m, answer: answer)
-
-    def answered(role, **_kw):
-        module._the_pack = module._write_facts()
-        return SimpleNamespace(ok=True, text="ok", reading=None)
-
-    monkeypatch.setattr(ProductRole, "answer", answered)
-    return module, row, project
-
-
-def _answer(tmp_path, monkeypatch, *, speaker, binding=None):
-    """`ProductModule.answer` for `speaker`: what the row was handed."""
-    module, row, _project = _stubbed_module(tmp_path, monkeypatch, binding=binding)
-    module.answer("invoice numbering", speaker=speaker)
-    return row.calls
-
-
-def test_a_cli_turn_names_no_person_because_the_shell_user_is_no_subject(tmp_path, monkeypatch):
-    from beeverforge.product.speaker import person
-
-    shell = "deploy-user"
-    speaker = person(a_project(tmp_path), shell, via="cli")
-    calls = _answer(tmp_path, monkeypatch, speaker=speaker)
-    assert calls and all(call == {"person": ""} for call in calls)
-    assert shell not in json.dumps(calls)
-
-
-def test_the_real_cli_command_marks_its_turn_as_the_shells_and_names_no_person(
-        tmp_path, monkeypatch):
-    """`beeverforge product ask`, run as the command a person types, through the row, the door and
-    the worker's own turn to the knowledge row: the binding asks for the person, the shell's login
-    is no subject, and the row is handed none."""
-    from typer.testing import CliRunner
-
-    from beeverforge.actions import catalog
-    from beeverforge.cli import app
-    from beeverforge.product import module as module_mod
-    from tests.the_door_in_process import DoorInProcess
-
-    shell = "deploy-user"
-    monkeypatch.setenv("LOGNAME", shell)
-    monkeypatch.setenv("USER", shell)
-    module, row, project = _stubbed_module(tmp_path, monkeypatch)
-    door = DoorInProcess(project)
-
-    async def _connected():
-        return door, None
-
-    monkeypatch.setattr(catalog, "_project", lambda _n: (project, None))
-    monkeypatch.setattr(catalog, "_product_module", lambda _n, **_k: (object(), project, None))
-    monkeypatch.setattr(catalog, "_connected", _connected)
-    monkeypatch.setattr(module_mod, "ProductModule", lambda _project, *, via="": module)
-
-    result = CliRunner().invoke(app, ["product", "ask", "tidewater", "invoice numbering"])
-
-    assert result.exit_code == 0, result.output
-    assert [a.via for a in door.arrivals] == ["cli"], "the CLI did not mark its turn as the shell's"
-    assert row.calls and all(call == {"person": ""} for call in row.calls)
-    assert shell not in json.dumps(row.calls)
-
-
-def test_a_panel_turn_with_an_identified_subject_names_it(tmp_path, monkeypatch):
-    from beeverforge.product.speaker import person
-
-    speaker = person(a_project(tmp_path), SUBJECT, via="panel")
-    calls = _answer(tmp_path, monkeypatch, speaker=speaker)
-    assert calls and all(call == {"person": SUBJECT} for call in calls)
 
 
 # ── a registry write does not add the setting to a binding that never said it ───────────────────

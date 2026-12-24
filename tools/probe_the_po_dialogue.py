@@ -19,8 +19,8 @@ WHY IT CANNOT WRITE, FOUR WAYS:
      is given: it talks to a real model on a real project, and nothing here knows which projects
      are somebody's.
   2. A LINT refuses to start when any of the twenty messages could be read as an assent by
-     `language/assent.py`'s word list in any catalogued language, or by `staging.is_yes`: a yes
-     beside a staged proposal is how the product writes.
+     `language/assent.py`'s word list in any catalogued language: a yes beside a staged proposal is
+     how the product writes.
   3. AFTER EVERY MESSAGE it checks that nothing is staged for the conversation and that the
      product's write sequence has not moved. If something is staged it says no to it, through the
      same door, and aborts; if the sequence moved it aborts. The messages are discussion and
@@ -106,24 +106,21 @@ def _parser() -> argparse.ArgumentParser:
 
 def lint(messages) -> list[str]:
     """Every message that could be read as an assent — by `language/assent.py`'s word list (any
-    catalogued language, whole words and phrases) or by the product's own `is_yes` — named with the
-    word that gives it away. Empty when none can."""
+    catalogued language, whole words and phrases) — named with the word that gives it away. Empty
+    when none can."""
     from beeverforge.language import assent
-    from beeverforge.product import staging
 
     core, phrases = assent.core_words(), assent.core_phrases()
     problems: list[str] = []
     for message in messages:
         text = str(message)
-        words = [w.lower() for w in assent.words_of(text)]
+        words = re.findall(r"[^\W\d_]+(?:['’][^\W\d_]+)*", text.lower())
         flat = " ".join(words)
         why = ([f"the word {w!r}" for w in dict.fromkeys(words) if w in core]
                + [f"the phrase {p!r}" for p in sorted(phrases) if re.search(
                    rf"(?<!\w){re.escape(p)}(?!\w)", flat)])
-        if not why and (assent.is_bare_assent(text) or assent.asserts_assent(text)):
+        if not why and assent.is_bare_assent(text):
             why = ["the whole message"]
-        if not why and staging.is_yes(text):
-            why = ["the product's own yes"]
         if why:
             problems.append(f"{text!r} could be read as an assent: {', '.join(why)}")
     return problems

@@ -484,6 +484,9 @@ class Probes:
     #: one question is how the two drift.
     #: None = an older Probes; the check is skipped rather than invented.
     box_gate: Callable[[], str | None] | None = None
+    #: The sentence naming the image in effect (#665), given whether the gate holds; "" for a box
+    #: that runs no image.
+    box_image: Callable[[bool], str] | None = None
     #: `(ok, sentence, remedy)` for the project's registry options (#213): where each option in
     #: effect comes from (the registry key, the deployment environment or the framework default)
     #: and any key in the entry the model does not know, which `extra="ignore"` drops. None = an
@@ -555,16 +558,16 @@ class Probes:
     #: How this machine searches and reads a product (`ReadingState`) — None for a project with no
     #: product module, whose documents nobody reads (#337). None = an older Probes, too.
     product_reading: Callable[[], ReadingState] | None = None
-    #: `(project, harness)` when the registry asks for `product.conversation: session` on a harness
-    #: that cannot hold one — the role then answers every message with "I cannot answer" — else
+    #: `(project, harness)` when the product role's harness cannot hold a continuing session — the
+    #: role then answers every message with "I cannot answer" — else
     #: None. None = a project with no product module, or an older Probes: no line.
     product_conversation: Callable[[], tuple[str, str] | None] | None = None
     #: `(project, harness)` when the registry asks for `tech_lead.mode: session` on a harness that
     #: cannot hold one — a stop is then told to nobody, until it reaches the operators after four
     #: tries — else None. None = a project that does not ask for it, or an older Probes: no line.
     tech_lead_session: Callable[[], tuple[str, str] | None] | None = None
-    #: `(ok, message, remedy)`: how this project's stopped cards are handled, how its start check
-    #: stands and who answers for its product role, with who set each; then which projects of the
+    #: `(ok, message, remedy)`: how this project's stopped cards are handled and how its start
+    #: check stands, with who set each; then which projects of the
     #: deployment run which, and the ones this version refuses for a word it does not know
     #: (`ops/modes.py`). None = an older Probes.
     project_modes: Callable[[], tuple[bool, str, str]] | None = None
@@ -907,21 +910,22 @@ def _reading_findings(p: Probes) -> list[Finding]:
 
 
 def _conversation_findings(p: Probes) -> list[Finding]:
-    """A line only when the setting cannot hold: a project on `classic`, or on `session` with a
-    harness that holds one, has nothing to report."""
+    """A line only when the conversation cannot be held: a harness that holds a session has nothing
+    to report."""
     try:
         stuck = p.product_conversation()
     except Exception as exc:  # a probe that fails is a line, never a missing one
         return [Finding("product_conversation", False,
-                        f"could not check the product role's conversation setting: {exc}")]
+                        f"could not check the product role's conversation: {exc}")]
     if stuck is None:
         return []
     project, harness = stuck
     return [Finding("product_conversation", False,
-                    f"{project} asks for `product.conversation: session`, and the product role's "
-                    f"harness `{harness}` cannot hold a continuing session — every message to the "
-                    f"role is answered with \"I cannot answer\"",
-                    f"beeverforge product conversation {project} classic")]
+                    f"{project}'s product role runs on the `{harness}` harness, which cannot hold "
+                    f"a continuing session — every message to the role is answered with "
+                    f"\"I cannot answer\"",
+                    "choose a harness that can, with `BEEVERFORGE_HARNESS_PRODUCT` or the "
+                    "project's `harness:` setting")]
 
 
 def _tech_lead_session_findings(p: Probes) -> list[Finding]:
@@ -1346,10 +1350,12 @@ def _box_proof(p: Probes) -> Finding:
     through rather than composing a rival one, which is the difference between one answer and
     two that will disagree by next month."""
     held = p.box_gate() if p.box_gate else None
+    said = p.box_image(bool(held)) if p.box_image else ""
+    named = f"; {said}" if said else ""
     if not held:
         return Finding("box_proof", True,
-                       "the box is proven — this project can be picked up")
-    return Finding("box_proof", False, held,
+                       f"the box is proven — this project can be picked up{named}")
+    return Finding("box_proof", False, f"{held}{named}",
                    "the sentence above is the poller's own: until it clears, cards stay in the "
                    "pickup column and nothing runs",
                    next_step="clear the line above — it is what the poller checks before it "
@@ -3989,6 +3995,16 @@ def probes_for(project) -> Probes:
 
         return gate_reason(project, sandbox=_sandbox())
 
+    def _box_image(held: bool) -> str:
+        from beeverforge.box_prove import image_in_effect, load
+
+        try:
+            return image_in_effect(project, sandbox=_sandbox(), proof=load(project.name),
+                                   held=held)["image_said"]
+        except Exception as exc:  # noqa: BLE001 — a name that cannot be read never fails the gate
+            log.info("could not name the box image (%s)", type(exc).__name__)
+            return ""
+
     def _foreign_proofs() -> bool:
         """THE POLLER'S SECOND QUESTION, asked of the same function it asks (C-18)."""
         from beeverforge.box_prove import foreign_proofs_recorded
@@ -4293,6 +4309,7 @@ def probes_for(project) -> Probes:
         harness_on_path=_on_path,
         manifest=lambda: load_manifest(project),
         box_gate=_box_gate,
+        box_image=_box_image,
         project_options=lambda: project_options_line(project),
         foreign_proofs=_foreign_proofs,
         api_budget=_api_budget_probe,
@@ -4548,11 +4565,9 @@ def _a_product(project) -> bool:
 
 
 def _conversation_probe(project) -> tuple[str, str] | None:
-    """`(project, harness)` when `session` is asked for and its harness cannot hold one."""
+    """`(project, harness)` when the product role's harness cannot hold a session."""
     from beeverforge.adapters.agent.registry import product_harness_converses
 
-    if getattr(project.product, "conversation", "classic") != "session":
-        return None
     kind, can = product_harness_converses(project)
     return None if can else (project.name, kind)
 

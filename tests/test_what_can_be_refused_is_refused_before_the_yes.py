@@ -20,24 +20,18 @@ THE RULES.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import pytest
 
-from beeverforge.product import cards, confirm, staging
-from beeverforge.product.board import forget_board
+from beeverforge.product import confirm
 from beeverforge.product.module import ProductModule
-from beeverforge.product.role import read_answer
 from tests.test_a_card_that_stopped_unchanged_is_not_started_again import (  # noqa: F401
     ADMIN,
     _board,
     _tracker,
     deployment,
 )
-from tests.the_chat_turn import chat_turn
 
 ROOM = "the-room"
-KEY = staging.key_for(ROOM, ADMIN)
 RECORD = {"title": "Design record: a connection is one line",
           "objective": "Write the design record `design-records/0006-a-connection.md` of the "
                        "decision REQ-0001 settled.",
@@ -45,96 +39,9 @@ RECORD = {"title": "Design record: a connection is one line",
                          "chosen and why it was not.",
           "done_when": ["The record states the decision and why."], "out_of_scope": [],
           "related": [], "source_quote": "", "questions": []}
-WORK = {**RECORD, "title": "Show a connection as one line",
-        "objective": "Build the page REQ-0001 promises.",
-        "description": "The page of REQ-0001 lists each connection on one line.",
-        "done_when": ["The page lists them."]}
-
-
-@pytest.fixture(autouse=True)
-def _nothing_staged():
-    staging.forget(KEY)
-    yield
-    staging.forget(KEY)
-
-
-class _Corpus:
-    """A corpus of one accepted requirement, as the module asks it."""
-
-    requirements: list = []
-
-    def by_number(self, number):
-        return SimpleNamespace(number=1, is_promise=True, is_live=True, title="Connections",
-                               slug="connections", path="requirements/0001-x.md",
-                               body="") if int(number) == 1 else None
-
-
-class _Role(ProductModule):
-    """The real module over the deployment's board; the role's words and the card it drafts are the
-    test's. The drafting runs the real loop (`cards.compose`), with no judge."""
-
-    def __init__(self, project, says: str, draft: dict | None = None):
-        super().__init__(project, token="t")
-        self.says, self.drafted = says, draft
-
-    def context(self):
-        return SimpleNamespace(available=True, reason="", corpus=_Corpus(), docs_path="",
-                               link=SimpleNamespace(docs_repo="acme/docs"), docs_commit="")
-
-    def answer(self, question, *, context="", conversation="", **_):
-        return read_answer(self.says)
-
-    def compose_card(self, *, request, kind="ticket", language=None, **_):
-        return cards.compose(draft=lambda _prompt: self.drafted, judge=None,
-                             rubric=cards.load_rubric(),
-                             template=cards.load_template(kind=kind, language="en"),
-                             conversation=request, request=request, kind=kind, language="en")
-
-
-def _asked(project, text: str, says: str, *, draft=None) -> str:
-    return str(chat_turn(project, text=text, user=ADMIN, thread=ROOM,
-                         module=_Role(project, says, draft)))
-
-
-def _staged(project):
-    return staging.pending_for(KEY, project=project)
-
-
-def _card(project, title: str, *, body: str = "x", column: str = "") -> str:
-    ref = _tracker(project).create_ticket(title=title, body=body).lstrip("#")
-    if column:
-        assert _board(project).set_column(issue=ref, issue_url="", name=column)
-    forget_board()
-    return ref
 
 
 # ── 1. the record of a decision is not the requirement's work ──────────────────────────────────
-
-def test_the_record_of_a_requirements_decision_is_proposed_and_opened(deployment):
-    said = _asked(deployment, "write down the decision of REQ-0001 as a design record",
-                  f"Ok.\n[[TICKET: {RECORD['title']}]]", draft=RECORD)
-    entry = _staged(deployment)
-    assert entry is not None and entry["kind"] == "ticket", said
-
-    reply = confirm.confirm(deployment, key=KEY, entry=entry, user=ADMIN, lang="en",
-                            module=_Role(deployment, ""))
-
-    [card] = _tracker(deployment).list_tickets()
-    assert card.title == RECORD["title"] and reply.startswith("Opened:"), reply
-
-
-def test_the_requirements_own_work_is_refused_before_the_question(deployment, caplog):
-    _card(deployment, "The front that is filed",
-          body="## Source\n\nExecutes **REQ-0001** in `acme/docs` — `requirements/0001-x.md`.\n")
-
-    with caplog.at_level("INFO"):
-        said = _asked(deployment, "open a card to build REQ-0001's page",
-                      f"Vou abrir.\n[[TICKET: {WORK['title']}]]", draft=WORK)
-
-    assert _staged(deployment) is None, "the person was asked to confirm what is refused"
-    assert "requirement 1" in said.lower() or "REQ-0001" in said, said
-    assert "BEEVERFORGE_PRODUCT_REFUSED_BEFORE" in caplog.text
-    assert len(_tracker(deployment).list_tickets()) == 1
 
 
 @pytest.mark.parametrize("title, objective, criteria, records", [
@@ -159,107 +66,11 @@ def test_what_records_a_decision_and_what_only_mentions_one(title, objective, cr
 
 # ── 2. every act whose write may be refused ────────────────────────────────────────────────────
 
-def _closed(project) -> str:
-    ref = _card(project, "Done with")
-    _tracker(project).close_ticket(ref, "done")
-    forget_board()
-    return ref
-
 
 WITH_CRITERIA = "## Acceptance criteria\n\n- [ ] It is listed\n"
 
-REFUSED = {
-    "a close of a card closed already": (
-        lambda p: f"[[FECHAR: #{_closed(p)}]]", "already"),
-    "a close of a card that is not there": (lambda p: "[[FECHAR: #77]]", "#77"),
-    "a close in favour of one that is closed": (
-        lambda p: f"[[FECHAR: #{_card(p, 'Twin')}; em favor de #{_closed(p)}]]", "closed"),
-    "a wait of a card that is not there": (lambda p: "[[ESPERA: #77; nenhum]]", "#77"),
-    "a wait for itself": (
-        lambda p: (lambda r: f"[[ESPERA: #{r}; #{r}]]")(_card(p, "Alone")), "itself"),
-    "a wait of a card being built": (
-        lambda p: f"[[ESPERA: #{_card(p, 'Built', column='In progress')}; nenhum]]", "In progress"),
-    "criteria of a card that has them": (
-        lambda p: f"[[REFINAR: #{_card(p, 'Clear', body=WITH_CRITERIA)}]]", "already"),
-    "criteria of a card that is not there": (lambda p: "[[REFINAR: #77]]", "#77"),
-    "an alignment of a card that is not there": (
-        lambda p: "[[ALINHAR: #77; REQ-0001]]", "#77"),
-    "an instruction to a card that is closed": (
-        lambda p: f"[[INSTRUIR: #{_closed(p)}; use the shared file]]", "cannot be edited"),
-    "the queue for a card being built": (
-        lambda p: f"[[FILA: {_card(p, 'Built', column='In progress')}; primeiro]]", "In progress"),
-    "a place beside a card that is not queued": (
-        lambda p: f"[[FILA: {_card(p, 'New')}; antes de {_card(p, 'Other')}]]",
-        "not in the queue"),
-    "an order of a card being built": (
-        lambda p: f"[[ORDEM: {_card(p, 'Built', column='In progress')}]]", "In progress"),
-}
-
-
-@pytest.mark.parametrize("marker, says", REFUSED.values(), ids=REFUSED)
-def test_what_the_write_would_refuse_is_said_and_nothing_is_staged(deployment, marker, says):
-    before = len(_tracker(deployment).list_tickets())
-    words = marker(deployment)
-    filed = len(_tracker(deployment).list_tickets())
-
-    said = _asked(deployment, "do it", f"Right away.\n{words}")
-
-    assert _staged(deployment) is None, f"staged: {_staged(deployment)}"
-    assert says in said, said
-    assert len(_tracker(deployment).list_tickets()) == filed >= before
-
-
-ALLOWED = {
-    "a close": lambda p: f"[[FECHAR: #{_card(p, 'Old')}]]",
-    "a wait": lambda p: f"[[ESPERA: #{_card(p, 'First')}; nenhum]]",
-    "criteria": lambda p: f"[[REFINAR: #{_card(p, 'Vague')}]]",
-    "an alignment": lambda p: f"[[ALINHAR: #{_card(p, 'Late')}; REQ-0001]]",
-    "an instruction": lambda p: f"[[INSTRUIR: #{_card(p, 'Told')}; use the shared file]]",
-    "the queue": lambda p: f"[[FILA: {_card(p, 'New')}; primeiro]]",
-}
-
-
-@pytest.mark.parametrize("marker", ALLOWED.values(), ids=ALLOWED)
-def test_what_the_write_would_take_is_asked_as_before(deployment, marker):
-    _asked(deployment, "do it", f"Right away.\n{marker(deployment)}")
-
-    assert _staged(deployment) is not None
-
-
-def test_a_batch_leaves_out_the_card_its_write_would_refuse(deployment):
-    good, closed = _card(deployment, "Old one"), _closed(deployment)
-    other = _card(deployment, "Old two")
-
-    said = _asked(deployment, "close them", "Right away.\n" + "\n".join(
-        f"[[FECHAR: #{ref}]]" for ref in (good, closed, other)))
-
-    entry = _staged(deployment)
-    assert entry["kind"] == "batch" and [i["number"] for i in entry["items"]] == [good, other]
-    assert f"#{closed}" in said and "already" in said, said
-
 
 # ── 3. the write asks again, and an unread board refuses nothing early ─────────────────────────
-
-def test_a_card_closed_between_the_question_and_the_yes_is_still_refused_at_the_write(deployment):
-    ref = _card(deployment, "Old")
-    _asked(deployment, "close it", f"Right away.\n[[FECHAR: #{ref}]]")
-    entry = _staged(deployment)
-    _tracker(deployment).close_ticket(ref, "somebody else did")
-    forget_board()
-
-    said = confirm.confirm(deployment, key=KEY, entry=entry, user=ADMIN, lang="en",
-                           module=_Role(deployment, ""))
-
-    assert isinstance(said, confirm.Refused) and said.refusal == "already_closed", said
-
-
-def test_a_board_that_cannot_be_read_refuses_nothing_before_the_yes(deployment, monkeypatch):
-    ref = _card(deployment, "Old")
-    monkeypatch.setattr(_Role, "_read_board", lambda self, **_k: ([], "429"))
-
-    _asked(deployment, "close it", f"Right away.\n[[FECHAR: #{ref}]]")
-
-    assert _staged(deployment) is not None
 
 
 # ── 4. every act is accounted for ──────────────────────────────────────────────────────────────

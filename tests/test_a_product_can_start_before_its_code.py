@@ -512,48 +512,17 @@ def test_an_acceptance_records_the_promise_and_says_its_breakdown_waits(started,
     assert "**Status:** accepted" in _context_file(started, "requirements/0001-export.md")
 
 
-def test_every_conversation_door_into_a_breakdown_says_the_wait(started, monkeypatch):
-    """The person's own request and the acceptance's second act start the breakdown through
-    `breaking.start`, which asks no engine; the conversation's just-written requirement stages
-    its second yes on the requirement itself, with no card."""
-    from beeverforge.product import breaking, confirm, door
-    from beeverforge.product.authoring import WriteResult
-    from beeverforge.product.voice import breakdown_waits_for_code, written_before_code
-    from beeverforge.registry import ProjectRegistry
-
-    async def _no_engine():
-        raise AssertionError("the engine was asked about a product with no code")
-
-    monkeypatch.setattr(door, "_engine", _no_engine)
-    project = ProjectRegistry().get("myapp")
-    waits = breakdown_waits_for_code(number=4)
-
-    assert breaking.start_now(project, 4, actor="ana", asked_for=True) == breaking.WAITS
-    assert confirm._confirm_breakdown(project, {"number": 4}, module=None, user="ana",
-                                      lang="en") == waits
-    assert confirm._also_broke_it_down(4, "ana", "Agreed.", "en", project) == f"Agreed.\n\n{waits}"
-
-    def _propose(answer, **_kw):
-        return WriteResult(ok=True, merged=True, number=4, url="u")
-
-    entry = {"answer": SimpleNamespace(draft=SimpleNamespace(title="Export")), "asked_by": "ana"}
-    said = confirm._confirm_draft(project, entry, module=SimpleNamespace(propose=_propose),
-                                  user="ana", lang="en")
-    assert said.endswith(written_before_code(number=4, language="en"))
-    assert entry["next"]["kind"] == "accept" and entry["next"]["cards"] == []
-
-
 def test_the_breakdown_itself_files_nothing_and_asks_no_model(started, monkeypatch):
     """The sink asks as well as the doors: a door nobody has written yet still gets the wait."""
     from beeverforge.product import module as product_module
-    from beeverforge.product.module import ProductModule
     from beeverforge.registry import ProjectRegistry
+    from beeverforge.roles import breakdown
 
     _write_requirement(started, 1, accepted=True)
-    monkeypatch.setattr(product_module.ProductModule, "_role", lambda self: (_ for _ in ()).throw(
-        AssertionError("a model was asked to draft cards for a product with no code")))
-    module = ProductModule(ProjectRegistry().get("myapp"), via="cli")
-    results = module.break_down(1, actor="ana", asked_for=True)
+    monkeypatch.setattr(product_module, "may_act", lambda *a, **k: True)
+    monkeypatch.setattr(breakdown, "_Work", lambda *a, **k: pytest.fail(
+        "a turn was opened to draft cards for a product with no code"))
+    results = breakdown.cards_of(ProjectRegistry().get("myapp"), 1, actor="ana", asked_for=True)
 
     assert [(r.ok, r.waits_for_code) for r in results] == [(False, True)]
 

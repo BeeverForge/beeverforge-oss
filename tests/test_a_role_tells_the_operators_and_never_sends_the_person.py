@@ -5,7 +5,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from beeverforge.product.role import read_answer
 from tests.the_sink_door import SINK_DOOR
 
 ADMIN, KEY = "UADM", "C1"
@@ -65,9 +64,6 @@ class _Module:
     def context(self):
         return SimpleNamespace(available=True, corpus=SimpleNamespace(by_number=lambda n: None),
                                reason="")
-
-    def answer(self, question, **_):
-        return read_answer(self.said)
 
     def settle_acceptance(self, *_a, **_k):
         return None

@@ -669,6 +669,18 @@ def _unasked(workflow_id: str, exc: BaseException) -> None:
                  str(exc)[:160] or type(exc).__name__)
 
 
+def _with_correlation(correlation_id: str, fn):
+    """Run `fn` inside `correlation_id`'s scope, so every `JobEvent` it builds carries the id of
+    the action that started this job (#43)."""
+    from beeverforge.observability import audit
+
+    def within():
+        with audit.correlation_scope(correlation_id):
+            return fn()
+
+    return within
+
+
 async def _heartbeat_while(fn, detail: str, *, tick=None, stop=None, box=None) -> RunResult:
     """Run blocking work in a thread while heartbeating every ~30s, so Temporal sees the
     activity is alive (a dead worker trips heartbeat_timeout instead of the full ceiling).
@@ -688,6 +700,9 @@ async def _heartbeat_while(fn, detail: str, *, tick=None, stop=None, box=None) -
     `stop` is what `fn` hears when the job is stopped (`_THE_STOP`), and `box` the activity's
     input, which names the job whose task on a remote box then has to end (#452) and whose earlier
     attempt has to end first (#872)."""
+    correlation = getattr(box, "correlation_id", "") if box is not None else ""
+    if correlation:
+        fn = _with_correlation(correlation, fn)
     if stop is not None and box is not None:
         await _the_earlier_attempt_ends(box, detail)
         fn = _at_work(box, stop, fn)
@@ -927,40 +942,46 @@ async def run_job(inp: RunJobInput) -> RunResult:
     review → open PR. The whole existing JobRunner, as one durable step.
 
     A REMOTE box (`installed_box_traits(kind).remote`) runs the whole job on another machine
-    through the row's own runner; a local one runs the JobRunner here (container/worktree)."""
-    # Discriminates THIS run's tasks (R8) AND this lifecycle-loop iteration: an operator
-    # "Resume" after an impediment must launch a FRESH task, not reconcile the previous
-    # iteration's stale stopped result (same shape as repair_ci's -r{attempt}).
-    run_id = activity.info().workflow_run_id
-    if inp.attempt:
-        run_id = f"{run_id}-a{inp.attempt}"
-    # THE WATCHER IS BUILT HERE BECAUSE THIS IS THE ONLY PLACE THAT IS AWAKE (C-39). `_do_run_job`
-    # blocks a worker thread for the whole pass; the heartbeat loop below is the one thing still
-    # running, so it is what pulls on the box. `watch` is None for a box that cannot be read, and
-    # `_watch_for` says so in the log rather than attaching a watcher that would see nothing.
-    watch = _watch_for(inp)
-    applied = _this_activitys_event("handed-back")
-    # WHAT THE RUNNER THREAD HEARS WHEN THE JOB IS STOPPED (#44): the loop below requests it on a
-    # cancel that ends the work, and `_do_run_job` hands it to the runner and its box
-    stop = Stop()
-    result = await _heartbeat_while(
-        lambda: _its_plan_is_compared(inp.project, inp.issue, _the_worker_applies(
-            inp.project, inp.issue, applied, _do_run_job(inp, run_id, watch=watch, stop=stop))),
-        f"{inp.project}#{inp.issue} via {inp.sandbox}",
-        tick=watch.tick if watch else None,
-        stop=stop, box=inp,
-    )
-    try:
-        # BOUNDED, BECAUSE NOTHING BEATS FOR IT: the loop above stopped beating when the job
-        # returned, and the engine is still counting (`_A_PREVIEW_STARTS_WITHIN`)
-        await asyncio.wait_for(_a_preview_starts_on_its_own(inp.project, inp.issue, result),
-                               timeout=_A_PREVIEW_STARTS_WITHIN)
-    except TimeoutError:
-        activity.logger.warning(
-            "BEEVERFORGE_PREVIEW_AUTO_START_CUT %s#%s — starting its preview outlived %ss; the "
-            "job's result is returned without it, and the card's button starts one",
-            inp.project, inp.issue, _A_PREVIEW_STARTS_WITHIN)
-    return result
+    through the row's own runner; a local one runs the JobRunner here (container/worktree). Every
+    event the pass writes into the journal carries the correlation id of the action that started
+    it (#43)."""
+    from beeverforge.observability import audit
+
+    with audit.correlation_scope(getattr(inp, "correlation_id", "")):
+        # Discriminates THIS run's tasks (R8) AND this lifecycle-loop iteration: an operator
+        # "Resume" after an impediment must launch a FRESH task, not reconcile the previous
+        # iteration's stale stopped result (same shape as repair_ci's -r{attempt}).
+        run_id = activity.info().workflow_run_id
+        if inp.attempt:
+            run_id = f"{run_id}-a{inp.attempt}"
+        # THE WATCHER IS BUILT HERE BECAUSE THIS IS THE ONLY PLACE THAT IS AWAKE (C-39).
+        # `_do_run_job` blocks a worker thread for the whole pass; the heartbeat loop below is the
+        # one thing still running, so it is what pulls on the box. `watch` is None for a box that
+        # cannot be read, and `_watch_for` says so in the log rather than attaching a watcher that
+        # would see nothing.
+        watch = _watch_for(inp)
+        applied = _this_activitys_event("handed-back")
+        # WHAT THE RUNNER THREAD HEARS WHEN THE JOB IS STOPPED (#44): the loop below requests it
+        # on a cancel that ends the work, and `_do_run_job` hands it to the runner and its box
+        stop = Stop()
+        result = await _heartbeat_while(
+            lambda: _its_plan_is_compared(inp.project, inp.issue, _the_worker_applies(
+                inp.project, inp.issue, applied, _do_run_job(inp, run_id, watch=watch, stop=stop))),
+            f"{inp.project}#{inp.issue} via {inp.sandbox}",
+            tick=watch.tick if watch else None,
+            stop=stop, box=inp,
+        )
+        try:
+            # BOUNDED, BECAUSE NOTHING BEATS FOR IT: the loop above stopped beating when the job
+            # returned, and the engine is still counting (`_A_PREVIEW_STARTS_WITHIN`)
+            await asyncio.wait_for(_a_preview_starts_on_its_own(inp.project, inp.issue, result),
+                                   timeout=_A_PREVIEW_STARTS_WITHIN)
+        except TimeoutError:
+            activity.logger.warning(
+                "BEEVERFORGE_PREVIEW_AUTO_START_CUT %s#%s — starting its preview outlived %ss; the "
+                "job's result is returned without it, and the card's button starts one",
+                inp.project, inp.issue, _A_PREVIEW_STARTS_WITHIN)
+        return result
 
 
 def _the_worker_applies(project_name: str, issue: str, event_id: str, result: RunResult
@@ -1274,10 +1295,6 @@ def _do_run_job(inp: RunJobInput, run_id: str | None = None,
     return result
 
 
-
-
-
-
 def _box_for(inp: RunJobInput, *, references: dict[str, str] | None = None):
     """The job's `BoxConfig`. `references` is what `box_launch_credentials` answered for the
     launch (#903): an axis handed as a reference is read from the variable the launcher fills."""
@@ -1443,6 +1460,16 @@ def _the_finished_env(finished: FinishedChange | None) -> dict[str, str]:
     return {"BEEVERFORGE_FINISHED": whole}
 
 
+def _the_correlation_env(correlation_id: str) -> dict[str, str]:
+    """The action's correlation id, for a remote box whose own `JobEvent` lines are written by
+    another process (#43). Empty when there is none: a box launched by no action is as before."""
+    from beeverforge.observability import audit
+
+    safe = (audit.sanitize_correlation_id(correlation_id)
+            or audit.current_correlation_id())
+    return {"BEEVERFORGE_CORRELATION_ID": safe} if safe else {}
+
+
 def _the_prefix_env(branch_prefix: str) -> dict[str, str]:
     """The prefix of the branch a remote box works on, as the job STARTED under it (#742), for a job
     whose prefix is not the product's own. In a variable of its own and never the deployment's
@@ -1504,7 +1531,8 @@ def _run_remote(inp: RunJobInput, run_id: str | None = None) -> RunResult:
     return _remote_launch(
         project, inp.sandbox, lambda references: _box_for(inp, references=references),
         journal=journal, run_id=run_id,
-        extra_env={**extra_env, **_the_change_env(inp.change, inp.another_pass),
+        extra_env={**extra_env, **_the_correlation_env(inp.correlation_id),
+                   **_the_change_env(inp.change, inp.another_pass),
                    **_the_prefix_env(inp.branch_prefix),
                    **_the_names_env(inp.names_tests), **_the_pass_env(inp.a_pass_is_out),
                    **_the_tries_env(inp.tried_again, inp.tried_once),
@@ -3496,7 +3524,9 @@ def _decide_the_waits(project, tracker, ticket, asked: list[tuple[str, str]],
         if not theirs and left:
             return waits.cause_of(ticket, language=lang)["said"]
         return (waits.said_waits(theirs, decision=ticket.waits_decided, card=ticket.id,
-                                 language=lang, unread=left) if theirs else "")
+                                 language=lang, unread=left,
+                                 queued=not _left_in_the_backlog(project, tracker, ticket.id))
+                if theirs else "")
     if words:
         because = " / ".join(dict.fromkeys([*words.entries, *([because] if because else [])]))[
             :waits.SENTENCE_LIMIT]
@@ -4343,8 +4373,7 @@ def _do_split(inp: SplitInput) -> str:
     return f"split into {links}"
 
 
-@activity.defn
-async def split_ticket(inp: SplitInput) -> str:
+async def _split_ticket(inp: SplitInput) -> str:
     """ADR-0013 D3 — the autonomous splitter: children created with the .a/.b naming, parent
     linked + closed. The children land in Backlog; sequencing stays a human decision."""
     from beeverforge.adapters.rate_limit import RateLimited
@@ -4363,16 +4392,29 @@ async def split_ticket(inp: SplitInput) -> str:
 
 
 @activity.defn
+async def split_ticket(inp: SplitInput) -> str:
+    """The autonomous splitter, with the correlation id of the action or job that caused it
+    (#43)."""
+    from beeverforge.observability import audit
+
+    with audit.correlation_scope(getattr(inp, "correlation_id", "")):
+        return await _split_ticket(inp)
+
+
+@activity.defn
 async def preflight_check(inp: PreflightInput) -> PreflightVerdict:
     """THE JOB'S PRE-FLIGHT, NOW THAT READINESS IS BEFORE THE LANE (ready-before-the-lane): the card
     was checked at its door, before the job existed (`ready_to_start`, the scan, a start by name,
     the ask to queue); here the job only reads the verdict its door recorded, for the card as it
     reads now — no model and no checkout while the lane is held (`ready.in_the_job`). `unverified`
     ends the job without a pass and leaves the card in its queue for the next door."""
+    from beeverforge.observability import audit
     from beeverforge.runtime import ready
 
-    return await _heartbeat_while(
-        lambda: ready.in_the_job(inp.project, inp.issue), f"preflight {inp.project}#{inp.issue}")
+    with audit.correlation_scope(getattr(inp, "correlation_id", "")):
+        return await _heartbeat_while(
+            lambda: ready.in_the_job(inp.project, inp.issue),
+            f"preflight {inp.project}#{inp.issue}")
 
 
 @activity.defn
@@ -4562,7 +4604,8 @@ def _do_gather(inp: GatherInput) -> GatherVerdict:  # noqa: C901 — one activit
             return proceed(f"the bundle covers what the change touches ({len(files)} file(s))")
         commit = _head_of(repo_path)
         now = _now_iso()
-        covered = cover_paths(project, bundle, repo_path, dark, commit=commit, generated_at=now)
+        covered = cover_paths(project, bundle, repo_path, dark, commit=commit, generated_at=now,
+                              repo=repo)
         authored = covered.authored
         if authored:
             from beeverforge.credentials import bot_identity
@@ -4710,7 +4753,11 @@ def _do_gather(inp: GatherInput) -> GatherVerdict:  # noqa: C901 — one activit
 @activity.defn
 async def gather_context(inp: GatherInput) -> GatherVerdict:
     """ADR-0048 §1 — the gather after the sizing, on the WORKER, in its own activity."""
-    return await _heartbeat_while(lambda: _do_gather(inp), f"gather {inp.project}#{inp.issue}")
+    from beeverforge.observability import audit
+
+    with audit.correlation_scope(getattr(inp, "correlation_id", "")):
+        return await _heartbeat_while(lambda: _do_gather(inp),
+                                      f"gather {inp.project}#{inp.issue}")
 
 
 def _answer_into_bundle(project, *, repo: str, paths: list[str], question: str, answer: str,
@@ -5027,7 +5074,8 @@ def _run_promotion(
         project, sandbox, box,
         # A LOOK AGAIN IS A TASK OF ITS OWN: under the first one's name it is answered by the first
         variant=f"-{phase}" + (f"-{again}" if (again := _looked_before(extra_env)) else ""),
-        extra_env={"BEEVERFORGE_PROMOTE_PHASE": phase, **extra_env},
+        extra_env={"BEEVERFORGE_PROMOTE_PHASE": phase, **_the_correlation_env(""),
+                   **extra_env},
         timeout=1800,  # 30min — below the activity's 40min ceiling (R2)
         run_id=run_id,
     )
@@ -6276,6 +6324,7 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
     return _remote_launch(
         project, inp.sandbox, box, variant="-review",
         extra_env={"BEEVERFORGE_PR": inp.pr_url, "BEEVERFORGE_REVIEW_PASS": "1",
+                   **_the_correlation_env(inp.correlation_id),
                    **_the_prefix_env(inp.branch_prefix),
                    **_the_session_env(project),
                    **_the_change_env(inp.change), **_the_decided_env(inp.decided_from),
@@ -6784,6 +6833,7 @@ def _run_conflict_pass(inp: ConflictPassInput, run_id: str | None = None) -> Run
         extra_env={"BEEVERFORGE_PR": inp.pr_url, "BEEVERFORGE_CI_REPAIR": "1",
                    "BEEVERFORGE_CONFLICT": "auto" if inp.auto else "person",
                    **({"BEEVERFORGE_UNREAD": "1"} if inp.unread else {}),
+                   **_the_correlation_env(inp.correlation_id),
                    **_the_start_over_env(may_start_over=inp.may_start_over),
                    **_the_turn_env(inp.in_turn),
                    **_the_decided_env(inp.decided_from), **_the_change_env(inp.change),
@@ -7117,7 +7167,8 @@ def _run_ci_repair(inp: CiRepairInput, run_id: str | None = None, ci_log: str | 
         extra["BEEVERFORGE_MAIN_IN"] = "1"
     passed = _remote_launch(
         project, inp.sandbox, box, variant="-adjust" if human else "-ci-repair",
-        extra_env={**extra, **_the_change_env(inp.change), **_the_prefix_env(inp.branch_prefix)},
+        extra_env={**extra, **_the_correlation_env(inp.correlation_id),
+                   **_the_change_env(inp.change), **_the_prefix_env(inp.branch_prefix)},
         journal=journal, timeout=1800, run_id=run_id,
     )
     # The box hands `code_changed` back on its result line (`boxed_job._emit` dumps the whole
@@ -7375,8 +7426,7 @@ async def the_claim_id() -> ClaimId:
     return ClaimId(deployment=claims.deployment_id(), configured=claims.deployment_id_configured())
 
 
-@activity.defn
-async def record_outcome(inp: HoldSyncInput) -> str:
+async def _record_outcome(inp: HoldSyncInput) -> str:
     """Write a job's TERMINAL state into its journal — the record that outlives the engine.
 
     THE LIE THIS ENDS (pilot, 2026-08-17). The journal is written by the in-box orchestrator, and
@@ -7438,6 +7488,15 @@ async def record_outcome(inp: HoldSyncInput) -> str:
             inp.project, inp.issue, inp.state, str(exc)[:160])
         recorded = "unrecorded"
     return recorded
+
+
+@activity.defn
+async def record_outcome(inp: HoldSyncInput) -> str:
+    """Write a job's terminal state into its journal, carrying the job's correlation id (#43)."""
+    from beeverforge.observability import audit
+
+    with audit.correlation_scope(getattr(inp, "correlation_id", "")):
+        return await _record_outcome(inp)
 
 
 #: How long an activity that tells a requester something waits for it — well inside its two
@@ -7881,7 +7940,7 @@ async def settle_ticket(inp: HoldSyncInput) -> str:
 
         facts[endings.ENDED] = await asyncio.to_thread(
             endings.stamp_for, project, inp.issue, tracker=tracker, outcome=endings.SKIPPED,
-            reason=inp.note or "", by="the workflow")
+            reason=inp.note or "", by="the workflow", stop=inp.stop)
     by = "the workflow"
     if event is CardEvent.MERGED and inp.merged_by:
         by, facts["merged_by"] = inp.merged_by, inp.merged_by
@@ -10323,28 +10382,24 @@ async def product_role_break_down(inp: ProductBreakdownInput) -> list[dict]:
     difference between "filed three" and "filed two, and the third already existed" is the whole
     content of the sentence a client reads afterwards — a boolean here would throw it away."""
     from beeverforge.product.stop import TurnStop, holding
-    from beeverforge.roles import breakdown, prepared, session, who_writes_cards
+    from beeverforge.roles import breakdown, prepared, who_writes_cards
 
     project, inp = await _spoken_where_it_was_asked(ProjectRegistry().get(inp.project), inp)
-    # WHERE THE ROLE IS A SESSION, THE SESSION'S ROLE WRITES THE CARDS (ADR-0061), whichever door
-    # asked: here, so that everything before and after it is the same. Its harness ends with this
-    # activity, and the round run again after a lost worker finds what it had done by its run
-    halt = TurnStop() if session.chosen(project) else None
+    # THE ROLE'S SESSION WRITES THE CARDS (ADR-0061), whichever door asked: here, so that everything
+    # before and after it is the same. Its harness ends with this activity, and the round run again
+    # after a lost worker finds what it had done by its run
+    halt = TurnStop()
     run = activity.info().workflow_run_id if activity.in_activity() else ""
 
     # HEARTBEATING, like a turn (review of #390): the breakdown now judges each card it files —
     # minutes of model calls — and a worker that dies mid-breakdown must be noticed at the
     # heartbeat, not at the activity's ceiling
     def _break(_abandoned=None):
-        if session.chosen(project):
-            with holding(halt):
-                return breakdown.cards_of(
-                    project, inp.number, actor=inp.actor, asked_for=inp.asked_for,
-                    conversation=inp.conversation, requester=inp.requester, run=run,
-                    handed=inp.for_the_tech_lead)
-        return _product_break_down(project, inp.number, inp.actor, inp.asked_for,
-                                   conversation=inp.conversation, requester=inp.requester,
-                                   rounds_left=inp.rounds_left)
+        with holding(halt):
+            return breakdown.cards_of(
+                project, inp.number, actor=inp.actor, asked_for=inp.asked_for,
+                conversation=inp.conversation, requester=inp.requester, run=run,
+                handed=inp.for_the_tech_lead)
 
     # A BREAKDOWN THAT FAILS IS TOLD BY THE WORKFLOW (`product_breakdown_did_not_finish`), for
     # whatever ended it — this line is never reached by a worker that died
@@ -10354,8 +10409,7 @@ async def product_role_break_down(inp: ProductBreakdownInput) -> list[dict]:
     queued = None
     from beeverforge.roles import outbox
 
-    if session.chosen(project) and outbox.stopped(project, outbox.breakdown_id(project,
-                                                                               inp.number)):
+    if outbox.stopped(project, outbox.breakdown_id(project, inp.number)):
         # TAKEN BACK BY THE PERSON: it ends quietly, nothing is queued, nobody is told it failed,
         # and what this turn had written already comes out
         if who_writes_cards.the_tech_lead(project):
@@ -10439,16 +10493,15 @@ async def product_breakdown_did_not_finish(inp: ProductBreakdownInput) -> bool:
     died, or a breakdown past its ceiling or its heartbeat never reaches that line, and on one
     attempt the workflow just failed — the conversation heard "started" and then nothing. The
     workflow runs this whenever the breakdown's activity failed, for whatever reason."""
-    from beeverforge.roles import outbox, prepared, session, who_writes_cards
+    from beeverforge.roles import outbox, prepared, who_writes_cards
 
     project, inp = await _spoken_where_it_was_asked(ProjectRegistry().get(inp.project), inp)
-    if session.chosen(project):
-        # SAID AS FAILED IS FAILED: the row goes, and nothing starts it again but the person; one
-        # they took back ended on their word, and is not a failure
-        row_id = outbox.breakdown_id(project, inp.number)
-        if outbox.stopped(project, row_id):
-            return True
-        await asyncio.to_thread(outbox.let_go, project, row_id, "the work did not finish")
+    # SAID AS FAILED IS FAILED: the row goes, and nothing starts it again but the person; one they
+    # took back ended on their word, and is not a failure
+    row_id = outbox.breakdown_id(project, inp.number)
+    if outbox.stopped(project, row_id):
+        return True
+    await asyncio.to_thread(outbox.let_go, project, row_id, "the work did not finish")
     # WHERE THE TECH LEAD WRITES THE CARDS, WHO HAS IT IS SAID, AND TRUE: the people who run the
     # factory are told, with or without a conversation to tell
     operators = None
@@ -10491,18 +10544,13 @@ async def _tell_the_breakdown(project, inp: ProductBreakdownInput, results, *, q
     from beeverforge.roles import who_writes_cards
 
     try:
-        text = await asyncio.to_thread(breakdown_told, project, inp.number, results,
-                                       asked_for=inp.asked_for, language=inp.language or None)
         if who_writes_cards.the_tech_lead(project):
             # THE PRODUCT ROLE SAYS THE WORK IS READY, in business words, and not a list of cards
             text = await asyncio.to_thread(_the_work_is_told, project, inp, results, queued,
-                                           operators_told, text)
-        # A CARD A PERSON VERIFIES IS ASKED ABOUT HERE (#1085, review), of its requester, in the
-        # conversation that started the breakdown: the first yes asked and this path did not
-        from beeverforge.roles import session
-
-        if not session.chosen(project):
-            text += await _asked_about_what_a_person_verifies(project, inp, results)
+                                           operators_told)
+        else:
+            text = await asyncio.to_thread(breakdown_told, project, inp.number, results,
+                                           asked_for=inp.asked_for, language=inp.language or None)
         if not text.strip():
             return
         # THE HAPPENING'S ID, so a retried telling is one item the conversation drops — and EACH
@@ -10520,12 +10568,12 @@ async def _tell_the_breakdown(project, inp: ProductBreakdownInput, results, *, q
                                   "conversation=%s", inp.project, inp.number, inp.conversation)
 
 
-def _the_work_is_told(project, inp: ProductBreakdownInput, results, queued, operators_told,
-                      classic: str) -> str:
+def _the_work_is_told(project, inp: ProductBreakdownInput, results, queued,
+                      operators_told) -> str:
     """What a person is told when the Tech Lead's work on their requirement ends (`prepared.py`):
     the product role's one message when there is work to say, the platform's own sentence when the
-    role cannot write it in time, and `classic` (what the breakdown answers: a refusal, a wait for
-    the code) when no card came of it. When it did not finish: what stays, and who has it."""
+    role cannot write it in time, and nothing when no card came of it. When it did not finish: what
+    stays, and who has it."""
     from beeverforge.product import breaking, card_changes, existing_cards
     from beeverforge.product.module import ProductModule
     from beeverforge.roles import news, prepared
@@ -10542,9 +10590,7 @@ def _the_work_is_told(project, inp: ProductBreakdownInput, results, queued, oper
             # NOTHING CAME OF IT, AND THE PLATFORM SAYS NOTHING (record 0068): "nothing to build"
             # is what they asked for, and a wait or a refusal is the product role's to tell when
             # it changes something for them
-            from beeverforge.roles import session
-
-            return "" if session.chosen(project) else classic
+            return ""
         told = prepared.tell_the_operators(
             project, what=f"the work of {title} (REQ-{int(inp.number):04d}) was not written: "
                           f"the Tech Lead's turn ended with no card and no reason",
@@ -10576,24 +10622,6 @@ def _the_work_is_told(project, inp: ProductBreakdownInput, results, queued, oper
              + (f"-more{inp.gone_on}" if inp.gone_on else ""))
     # THE PRODUCT ROLE TELLS IT, or nothing is said: never the platform's sentence in its place
     return news.write(project, conversation=inp.conversation, event_id=event, facts=facts)
-
-
-async def _asked_about_what_a_person_verifies(project, inp: ProductBreakdownInput, results) -> str:
-    """The question about each card of this breakdown a person verifies, staged for the requester
-    and returned to be said (`confirm.asked_after_a_breakdown`). NEVER COSTS THE TELLING: what was
-    filed is said whether or not the question could be asked, and one that could not is logged."""
-    from beeverforge.product.confirm import asked_after_a_breakdown
-
-    try:
-        return await asyncio.to_thread(
-            asked_after_a_breakdown, project, inp.number, results,
-            conversation=inp.conversation, room=inp.room, requester=inp.requester,
-            language=inp.language or None)
-    except Exception:  # noqa: BLE001 — the cards stand and are told; only the question was lost
-        activity.logger.exception("BEEVERFORGE_PRODUCT_MANUAL_VERIFY_UNASKED project=%s req=%s "
-                                  "conversation=%s — the question about a card a person verifies "
-                                  "could not be asked", inp.project, inp.number, inp.conversation)
-        return ""
 
 
 @activity.defn
@@ -11341,33 +11369,11 @@ async def _the_failure_behind(client, project: str, card: str) -> str:
 
 @activity.defn
 async def conversation_fast(inp: TurnInput) -> dict:
-    """A message that only asks to be shown something, answered beside the turn (ADR-0051 D6).
-
-    NO CEILING: the fast path spends no model call (`engine.FAST`), and the ceiling bounds model
-    calls. What comes back is shaped like `conversation_turn`'s."""
+    """A message the door marked as a read before there was one way to converse, still in a
+    conversation's history: a session answers it with a model, so it is a turn like any other."""
     project = ProjectRegistry().get(inp.project)
-    replies = await asyncio.to_thread(_conversation_fast, project, inp, again=_again())
+    replies = await asyncio.to_thread(_conversation_turn, project, inp, again=_again())
     return {"replies": [r.model_dump(mode="json") for r in replies if r.kind != "receipt"]}
-
-
-def _conversation_fast(project, inp: TurnInput, *, again: bool = False):
-    from beeverforge.product.engine import Message, fast
-    from beeverforge.product.module import ProductModule
-    from beeverforge.roles import session
-
-    if session.chosen(project):
-        # MARKED AS A READ BEFORE THE PROJECT CHANGED: a session answers it with a model, so it is a
-        # turn, and it takes its slot under the ceiling
-        return _conversation_turn(project, inp, again=again)
-    via = inp.via or "api"
-    name = getattr(project, "name", "") or ""
-    return fast(project, Message(id=inp.id, project=name, conversation=inp.conversation,
-                                 room=inp.room, speaker=inp.speaker, text=inp.text,
-                                 in_reply_to=inp.in_reply_to, source=inp.source, via=via,
-                                 context=dict(inp.context),
-                                 attachments=tuple(dict(a) for a in inp.attachments),
-                                 **_said(inp)),
-                module=ProductModule(project, via=via), again=again)
 
 
 @activity.defn
@@ -11423,21 +11429,6 @@ def _product_queue_proposal(project, limit: int):
         return module.propose_queue(limit=limit)
     finally:
         engine.release(module)     # its view of the product goes with it (#369)
-
-
-def _product_break_down(project, number: int, actor: str, asked_for: bool, *,
-                        conversation: str = "", requester: str = "", rounds_left: int = 0):
-    from beeverforge.product.module import ProductModule
-
-    # WHAT THE DOOR SAID, handed on as it arrived: the workflow is started by an acceptance
-    # (`asked_for=False`) and by the `product_break_down` row (`True`), and only the module may
-    # decide what the difference means (#182). WHERE IT WAS ASKED too, when a conversation started
-    # it: the delivery loop is announced there, whichever door started the breakdown (D18 item 1)
-    # AND HOW MANY ROUNDS FOLLOW THIS ONE, which only the workflow knows (`rounds_left`)
-    return ProductModule(project, via="api").break_down(number, actor=actor, asked_for=asked_for,
-                                                        conversation=conversation,
-                                                        requester=requester,
-                                                        rounds_left=rounds_left)
 
 
 @activity.defn
@@ -11688,7 +11679,7 @@ def _no_concepts_said(word: str, project, repo: str, dest: Path, renewal) -> str
     from beeverforge.onboarding import renew
     from beeverforge.product import readable
 
-    if renewal.mode in ("failed", renew.MANIFEST_UNREADABLE):
+    if renewal.mode in ("failed", renew.MANIFEST_UNREADABLE, renew.CORRECTIONS_UNREADABLE):
         return word
     product = getattr(project, "product", None)
     if product is None or not getattr(product, "enabled", True):
@@ -12318,9 +12309,11 @@ def _do_onboard(inp: OnboardInput, abandoned=None) -> dict:
 
     `abandoned` is set by `_turning` when the engine gave the activity up, as `_do_prove_box`'s is:
     the onboarding then starts no other step, and journals what it did not reach (#586)."""
+    # in here: `policy` reads files as it is imported, which a workflow may not do
     from beeverforge import actions
     from beeverforge.actions.catalog import previews_opened_as
     from beeverforge.onboarding import onboard
+    from beeverforge.policy.vocabulary import ADMIN
 
     try:
         project = ProjectRegistry().get(inp.project)
@@ -12342,7 +12335,7 @@ def _do_onboard(inp: OnboardInput, abandoned=None) -> dict:
                                 inp.project, why)
         return onboard.not_started(project, why)
     by = actions.Actor(id=inp.asked_by or "worker", display=inp.display or inp.asked_by,
-                       via=inp.via, admin=True,
+                       via=inp.via, admin=True, roles=frozenset({ADMIN}),
                        scopes=None if inp.scopes is None else frozenset(inp.scopes))
     document = onboard.onboard_the_product(
         project, repos=onboard.repositories(project, inp.sources), with_preview=inp.with_preview,
@@ -12806,8 +12799,6 @@ async def product_sweep(project_name: str) -> str:
                         backlog=len(report.observations))
         return f"reported:{len(fresh.observations)} {followed}"
 
-
-
     try:
         return await asyncio.to_thread(_do)
     except Exception:  # noqa: BLE001 — a sweep must never fail a schedule into a retry storm
@@ -12895,33 +12886,14 @@ def _product_post(channel, project, cfg, text: str, *, asks: str = "") -> bool:
 
 
 def _product_followup(project, module, report, cfg) -> str:
-    """Close what the board resolved, ask what is new, chase what went quiet — once.
+    """Close what the board resolved, apply again what was not announced, land what was proposed.
 
     Separated from the sweep body because it is a different job with a different failure mode: the
     report going wrong makes a message worse, this going wrong makes her forget, and the second is
     the one that has to be visible."""
-    from beeverforge.adapters.channel import build_channel
     from beeverforge.memory import store as loop_store
-    from beeverforge.memory.ledger import ACCEPTANCE, CHASED, DECISION, QUESTION, chase_due, waiting
-    from beeverforge.product import agenda, events, followup
-
-    name = getattr(cfg, "agent_name", "") or ""
-    # WHAT THE SWEEP SAYS IS SAID IN THE ROOM'S LANGUAGE (2026-12-13), and a reminder of something
-    # asked in a conversation in that conversation's
-    lang = events.language_of(project)
-
-    # A LIVE provider client, or mentions cannot exist. Calling mention() bare used to run one
-    # `gh api` per login (the shared App quota) toward a directory lookup that ALWAYS returned
-    # empty — and poisoned two process caches on the way, so even later callers with a client got
-    # nothing. Every "she names the person" promise was structurally a plain-text name.
-    channel = build_channel(project)
-    web_client = getattr(channel, "client", lambda _p: None)(project)
-
-    def _mention(login: str) -> str:
-        # NO TOKEN. `module.token` is the FORGE credential (`ProductModule.token` resolves through
-        # `forge_token_for`), and handing it to a person lookup is how a GitHub App token reached
-        # an Atlassian site. The tracker axis resolves its own from the project (#162).
-        return channel.mention(login, web_client=web_client, project=project) if login else ""
+    from beeverforge.memory.ledger import ACCEPTANCE, waiting
+    from beeverforge.product import followup
 
     ledger = loop_store.read(project.name)
     open_now = waiting(ledger, owner=followup.OWNER)
@@ -12929,12 +12901,6 @@ def _product_followup(project, module, report, cfg) -> str:
     # 1. CLOSE what the world resolved. A question whose finding is gone was answered by the world,
     #    which is the only kind of answer that counts (see followup.py).
     settled = _the_board_answered(project, ledger, open_now, report)
-    if settled:
-        # The in-memory view must include what was just settled, or the chase pass below reads the
-        # PRE-close ledger and reminds somebody about a question this very round resolved — a
-        # message that tells the reader, precisely, that the agent is not paying attention.
-        ledger = ledger + settled
-
     # 2. WHAT GOT DELIVERED IS THE CARD'S DOOR'S TO SAY, NEVER THIS SWEEP'S (#414). Every way a card
     #    reaches Done — its job's settle at the merge, the box's hand-back at its last stage, a
     #    person's close, a close observed on the vendor's own screen — is a transition whose
@@ -12949,106 +12915,15 @@ def _product_followup(project, module, report, cfg) -> str:
     accepting = [x for x in waiting(ledger, owner=followup.OWNER)
                  if x.kind == ACCEPTANCE and x.key not in asking]
 
-    # 3. ASK what is new, at the person who can answer.
-    ts = _now_iso()
-    fresh = followup.to_open(
-        followup.questions_from(report.observations, module._board_tickets or [],
-                                language=lang),
-        open_now, ts=ts)
-    if fresh:
-        # ONE message for the whole batch (see ask_batch): three separate posts, each repeating
-        # the same closing paragraph, is what actually reached the client channel on 2026-07-28
-        # — it reads as a machine emptying a queue rather than a colleague asking.
-        # A dropped batch persists NO question rows: to_open dedupes against open QUESTION loops,
-        # so a row for a never-delivered ask would suppress the question for ever.
-        if _quiet(project) or not _product_post(channel, project, cfg, followup.ask_batch(
-                [(loop, _mention(loop.context.get("person") or "")) for loop in fresh],
-                agent_name=name, language=lang)):
-            fresh = []
+    # THE PLATFORM WRITES NO QUESTION AND NO REMINDER in a conversation (record 0065): the role is
+    # told at the next message what is still unanswered.
 
-    # 4. CHASE what went quiet — ONCE. Two failure modes sit either side of this: a question that
-    #    evaporates, and an agent that asks the same thing until somebody mutes the channel.
-    ages = {(QUESTION, x.subject, x.about): _hours_since(x.ts)
-            for x in open_now if x.kind == QUESTION}
-    chased = chase_due(ledger, hours_open=ages, after_hours=followup.CHASE_AFTER_HOURS, ts=ts)
-    # The chase pass wears the SAME cap as the ask pass, for the same reason. Thirteen questions
-    # went out in one pre-cap burst (2026-07-28, the first real sweep); left uncapped, the 48h
-    # chase would have replayed all thirteen as one burst of reminders a week later — the flood
-    # arriving twice. The rest stay OPEN (not CHASED), so later passes take the next few.
-    # A CHASED row is only written for a chase that LANDED — the one chase a question ever gets
-    # must not be spent on a post nobody received; a dropped one stays OPEN for the next sweep.
-    chased = [loop for loop in
-              [x for x in chased if x.state == CHASED][:followup.MAX_QUESTIONS_PER_PASS]
-              if not _quiet(project) and _product_post(
-                  channel, project, cfg, followup.chase_text(
-                  loop, mention=_mention(loop.context.get("person") or ""), agent_name=name,
-                  days=max(2, int(_hours_since(loop.ts) // 24)), language=lang))]
-
-    # 5. CHASE an unanswered "did it work?" — once, and never close it by time. Silence is not
-    #    acceptance; an acceptance loop left open is the honest record of a delivery nobody
-    #    confirmed, and it is supposed to stay visible until a person answers.
-    acc_open = [x for x in waiting(ledger, owner=followup.OWNER) if x.kind == ACCEPTANCE]
-    acc_ages = {(ACCEPTANCE, x.subject, x.about): _hours_since(x.ts) for x in acc_open}
-    #    WHERE IT WAS ASKED (#267 slice 3): a "did it work?" asked in somebody's own conversation
-    #    is followed up there — the room never heard the delivery, and must not hear the reminder.
-    room = events.room_of(project)
-
-    def _where_asked(loop, text: str) -> bool:
-        # THE REMINDER ASKS IT AGAIN (K2): a bare yes right after it answers this acceptance
-        from beeverforge.product.last_asked import ACCEPTANCE, mark
-
-        asks = mark(ACCEPTANCE, loop.subject)
-        where = str((loop.context or {}).get("conversation") or "")
-        if not where or where == room:
-            return _product_post(channel, project, cfg, text, asks=asks)
-        return events.say_to(project, where, text, asks=asks)
-
-    acc_chased = [loop for loop in
-                  [x for x in chase_due(ledger, hours_open=acc_ages,
-                                        after_hours=followup.ACCEPTANCE_AFTER_HOURS, ts=ts)
-                   if x.state == CHASED and x.kind == ACCEPTANCE][:followup.MAX_QUESTIONS_PER_PASS]
-                  if not _quiet(project) and _where_asked(loop, followup.acceptance_chase_text(
-                      loop, mention=_mention(loop.context.get("asked_by") or ""),
-                      agent_name=name, language=events.language_of(
-                          project, str((loop.context or {}).get("conversation") or ""))))]
-
-    # 6. CHASE a decision nobody made — once, and never closed by time. A decision she asked for
-    #    and nobody answered is the most expensive thing to lose silently: work either stops or
-    #    proceeds on an assumption nobody agreed to.
-    #    ONLY THE ROOM'S, IN THE ROOM (#267 slice 3). The chase repeats the decision word for word,
-    #    and one asked in somebody's private conversation is theirs: the ledger keeps where it was
-    #    asked as a digest, which cannot be sent to, so it stays on their own agenda — never read
-    #    out to the room (`agenda.audience`).
-    dec_open = [x for x in waiting(ledger, owner=followup.OWNER) if x.kind == DECISION
-                and agenda.audience(x, room=room).room]
-    dec_ages = {(DECISION, x.subject, x.about): _hours_since(x.ts) for x in dec_open}
-    dec_chased = [loop for loop in
-                  [x for x in chase_due(ledger, hours_open=dec_ages,
-                                        after_hours=followup.DECISION_AFTER_HOURS, ts=ts)
-                   if x.state == CHASED and x.kind == DECISION][:followup.MAX_QUESTIONS_PER_PASS]
-                  if not _quiet(project) and _product_post(
-                      channel, project, cfg, followup.decision_chase_text(
-                      loop, mention=_mention(loop.context.get("person") or ""),
-                      agent_name=name, language=lang))]
-
-    # 7. LAND any proposal that is not in the base yet (ADR-0032) — also run on the HOURLY
+    # 3. LAND any proposal that is not in the base yet (ADR-0032) — also run on the HOURLY
     #    tech-lead rounds (see techlead_watch), because this failure is client-visible within one
     #    message while this sweep's cadence is a week.
     _land_product_proposals(project, token=module.token or "")
 
-    # `accepting` is not written again: the door's announcement that opened each wrote it
-    # (`lifecycle.loops.announce`)
-    loop_store.write(project.name, fresh + chased + acc_chased + dec_chased)
-    return (f"asked:{len(fresh)} chased:{len(chased)} closed:{len(settled)} "
-            f"accepting:{len(accepting)}")
-
-
-def _quiet(project) -> bool:
-    """Where the product role is a session the platform writes no question and no reminder in the
-    conversation (record 0068): the role is told at the next message what is still unanswered."""
-    from beeverforge.roles import session
-
-    return session.chosen(project)
+    return f"closed:{len(settled)} accepting:{len(accepting)}"
 
 
 def _the_board_answered(project, ledger, open_now, report) -> list:
@@ -13548,39 +13423,6 @@ def _start_what_a_yes_owed(project) -> int:
         return 0
 
 
-def _the_showings_that_end(project) -> int:
-    """What was put in front of a person and stops waiting for them (a proposal, a card's question),
-    each said once where it was shown, with how to see it again (`showings.py`); how many were
-    said now. NO MORE THAN THE
-    SWEEP ASKS IN ONE PASS (`followup.MAX_QUESTIONS_PER_PASS`): the rest are the next round's.
-    Never raises. HOURLY, and silent when none ends: a person learned from their own late yes that
-    it answered nothing."""
-    from beeverforge.product import events, followup, showings
-    from beeverforge.roles import session
-
-    said = 0
-    if session.chosen(project):
-        return 0        # WHERE THE ROLE IS A SESSION THE PLATFORM WRITES NOTHING (record 0068)
-    try:
-        for one, title in showings.ending(project):
-            if bool(one.number) != session.chosen(project):
-                continue        # put there by the role that answered before this one
-            if said == followup.MAX_QUESTIONS_PER_PASS:
-                break
-            told = events.showing_ends(
-                project, conversation=one.conversation, proposal=one.known_by,
-                shown=one.at.isoformat(), say=lambda language, one=one, title=title:
-                showings.told(project, one, title, language))
-            said += told
-            if told:
-                showings.said_it(project, one)
-    except Exception as exc:  # noqa: BLE001 — the round's other steps are not its price
-        activity.logger.warning("BEEVERFORGE_PRODUCT_SHOWINGS_UNREAD project=%s (%s) — which "
-                                "proposals stop waiting for a yes is not known this round",
-                                getattr(project, "name", "?"), str(exc)[:160])
-    return said
-
-
 def _hold_the_cards_of_an_earlier_text(project) -> str:
     """The cards not started that ask for an earlier text of a requirement in force, kept from
     starting until they are written again (`new_text.hold_the_behind`). Never raises.
@@ -14036,9 +13878,6 @@ async def techlead_watch(project_name: str) -> str:
 
     # A wait in words for a part that one card carries is written as that card
     await asyncio.to_thread(_settle_waits_by_the_platform, project)
-
-    # What was shown to somebody for their yes and stops waiting for it is said to them
-    await asyncio.to_thread(_the_showings_that_end, project)
 
     # THE WORK A YES PROMISED TO PREPARE, whose start a lost worker never made, is started now
     await asyncio.to_thread(_start_what_a_yes_owed, project)
@@ -14876,13 +14715,16 @@ async def _the_rounds_strandings(project) -> None:
     job behind it taken to their delivery (`finish_merged`). The engine is asked for each card
     itself before it is moved, so a job that began a moment ago is never taken from. A needs-action
     column is left to the act's own dry run, as before. Logged; never raises: the round goes on."""
+    # in here: `policy` reads files as it is imported, which a workflow may not do
     from beeverforge import actions
+    from beeverforge.policy.vocabulary import OPERATOR
 
     try:
         out = await actions.perform("settle_stranded", project=project.name, apply=True,
                                     only_work=True, finish_merged=True, by=actions.Actor(
                                         id="techlead", display="the Tech Lead", via="techlead",
-                                        admin=True, scopes=None))
+                                        admin=True, roles=frozenset({OPERATOR}),
+                                        scopes=None))
     except Exception as exc:  # noqa: BLE001 — the round goes on; said by name
         activity.logger.warning("BEEVERFORGE_SETTLE_STRANDED_FAILED %s (%s)", project.name,
                                 str(exc)[:160])
@@ -14901,11 +14743,14 @@ async def _the_rounds_strandings(project) -> None:
 async def _the_rounds_deliveries(project) -> None:
     """The cards its watched deploy left undelivered, read again against the later runs of the
     pipeline (`recheck_held`, T3). Logged; never raises: the round goes on."""
+    # in here: `policy` reads files as it is imported, which a workflow may not do
     from beeverforge import actions
+    from beeverforge.policy.vocabulary import OPERATOR
 
     try:
         out = await actions.perform("recheck_held", project=project.name, by=actions.Actor(
-            id="techlead", display="the Tech Lead", via="techlead", admin=True, scopes=None))
+            id="techlead", display="the Tech Lead", via="techlead", admin=True,
+            roles=frozenset({OPERATOR}), scopes=None))
     except Exception as exc:  # noqa: BLE001 — the round goes on; said by name
         activity.logger.warning("BEEVERFORGE_RECHECK_HELD_FAILED %s (%s)", project.name,
                                 str(exc)[:160])

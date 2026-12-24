@@ -225,8 +225,6 @@ yesterday's.
 | `rehearsal.turns` *, `rehearsal.time` * | the check of a card before its job was stopped at `BEEVERFORGE_REHEARSAL_MAX_TURNS` or `BEEVERFORGE_REHEARSAL_TIMEOUT`, so the card was not judged: raise it, or split the card. |
 | `conversation.turn` * | a turn of the product role reached its fifteen minutes and was ended: the person was told, with what it had already written. |
 | `project.inventory` | the command that lists the project's tests (`test_inventory`) was stopped at its time, so a card that lost tests is not seen by it: give it more with `timeouts.inventory_minutes`. |
-| `breakdown.time` | a requirement's breakdown had no time for all its cards in one round: the next round goes on with them, or the requester was told who opens them. |
-| `card.drafts` | a card was given up after its two drafts: its writer tries again in the breakdown's next round, or a person was asked what is missing. |
 | `card.criteria` * | a card has more than 200 criteria: the ones past them wait for a person at the merge. Split it. |
 | `build.log` | a red build's log was cut for its repair, around its errors: `BEEVERFORGE_CI_LOG_MAX`. |
 | `techlead.job`, `techlead.verdict`, `techlead.notes`, `product.comment` | what a continuing session read of a job, of a review, of its own notes or of a comment was cut: nothing to do, the session was told. |

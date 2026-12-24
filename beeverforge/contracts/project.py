@@ -562,6 +562,10 @@ class Project(BaseModel):
     #: prod-release/merge/deploy (ADR-0016).
     admins: list[str] = Field(default_factory=list)
 
+    #: Per-project role grants (ADR-0057 D3): role name → subject ids or group names. The legacy
+    #: `admins` remains the `operator` alias and `product.admins` the `product-owner` alias.
+    roles: dict[str, list[str]] = Field(default_factory=dict)
+
     # Run the Knowledge Layer A/B on this project: each ticket is assigned an arm so BOTH run under
     # the same platform version, ticket mix and week (beeverforge/knowledge/experiment.py). Without
     # it,
@@ -673,6 +677,13 @@ class Project(BaseModel):
     #: users — and the agent edits the manifest. Off by default, so a project that says nothing
     #: keeps exactly the admins it had.
     release_by_requester: bool = False
+
+    #: WHETHER A PRODUCT ADMIN (`product.admins`) ALSO OPERATES THIS PRODUCT'S FACTORY (#489): sees
+    #: its floor and its jobs, resumes or skips a stopped card, and corrects a card the product
+    #: role opened from the board (`policy/authz.py::operates`). Off, the product and the floor
+    #: stay two trusts. The operator's, in the registry and never the manifest, which the agent
+    #: edits. Never production, settings, credentials or another project.
+    product_admins_operate: bool = False
 
     #: THE LABELS THIS PROJECT PICKS UP FIRST, in order — empty by default, and empty is board
     #: order, exactly as before the setting existed. A card ranks by the first label of the list it

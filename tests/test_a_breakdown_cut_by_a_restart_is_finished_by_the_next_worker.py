@@ -4,8 +4,9 @@ failure and the summary once.
 
 THE WHOLE CHAIN OF THE ISSUE'S FIRST LINE, IN ONE TEST. A real worker on a test server runs the real
 `product_role_break_down` activity (its heartbeat, its telling, its record of what was not filed),
-which runs the real `file_issues` over a tracker and a board that outlive the worker. The only fake
-is the role's answer: the three fronts it decomposes the requirement into. The worker is stopped
+which runs the real `file_issues` over a tracker and a board that outlive the worker. The fakes are
+the role's turn (it calls `file_issues` itself) and the role's answer: the three fronts it
+decomposes the requirement into. The worker is stopped
 while the third card is written and not yet placed; the next worker is handed the same round.
 """
 
@@ -21,6 +22,7 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
+from beeverforge.roles import product_tools
 from beeverforge.runtime.temporal import activities
 from beeverforge.runtime.temporal import workflow as wf
 from beeverforge.runtime.temporal.io import ProductBreakdownInput
@@ -58,12 +60,14 @@ class _CutForge(_Forge):
 @pytest.fixture
 def registry(monkeypatch, tmp_path):
     from beeverforge.contracts.product import ProductConfig
-    from beeverforge.contracts.project import Project
+    from beeverforge.contracts.project import CardsConfig, Project
     from beeverforge.registry import ProjectRegistry
 
     path = tmp_path / "registry.yaml"
     monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(path))
     books = Project(name="books", repo_path="/work/books", language="en",
+                    # the sentence with the cards' numbers is the one this test counts
+                    cards=CardsConfig(author="product"),
                     product=ProductConfig(docs_repo="acme/books-docs", admins=["U0ADMIN"],
                                           agent_name="Nina"))
     ProjectRegistry(path).add(books)
@@ -97,16 +101,20 @@ async def test_a_breakdown_cut_after_some_cards_is_finished_by_the_next_worker_o
     first_run_over = threading.Event()
     mod, requirement = _module(tmp_path, monkeypatch, forge,
                                [_front(ALPHA), _front(BETA), _front(GAMMA)], read_board=forge.read)
-    monkeypatch.setattr(mod, "_vetter", lambda req, tr: (lambda draft: (draft, "")))
     monkeypatch.setattr(mod, "_born_in_the_queue", lambda *a, **k: None)
+    monkeypatch.setattr(mod, "_tracker", lambda: forge)
+    monkeypatch.setattr(mod, "_board", lambda: forge)
 
-    def the_real_filing(project, number, actor, asked_for, *, conversation="", requester="",
-                        rounds_left=0):
-        runs.append(rounds_left)
+    def the_real_filing(project, number, *, actor, asked_for, conversation="", requester="",
+                        run="", handed=""):
+        runs.append(run)
         first = len(runs) == 1
         try:
-            return mod.file_issues(requirement, actor=actor, tracker=forge, board=forge,
-                                   conversation=conversation, rounds_left=rounds_left)
+            drafts = [(f.model_copy(update={"cites": number}), "")
+                      for f in (_front(ALPHA), _front(BETA), _front(GAMMA))]
+            filed = product_tools.file_cards(mod.project, mod, drafts, requirement, by=actor,
+                                             requester=actor, conversation=conversation)
+            return [card.made for card in filed.cards]
         finally:
             if first:
                 first_run_over.set()
@@ -119,7 +127,7 @@ async def test_a_breakdown_cut_after_some_cards_is_finished_by_the_next_worker_o
 
         return _Ack()
 
-    monkeypatch.setattr(activities, "_product_break_down", the_real_filing)
+    monkeypatch.setattr("beeverforge.roles.breakdown.cards_of", the_real_filing)
     monkeypatch.setattr("beeverforge.product.door.announce", said)
     inp = ProductBreakdownInput(project="books", number=66, actor="U0ADMIN", asked_for=True,
                                 conversation="C1", room="R1")

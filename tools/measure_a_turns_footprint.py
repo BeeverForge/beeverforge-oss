@@ -4,9 +4,11 @@ costs in git (#369; ADR-0052 D16: "measured, not assumed").
 `measure_the_mount.py` measures ONE turn against N sources. This measures the SAME product over
 many turns, because what filled a worker's disk was never the size of a product: it was what each
 turn left behind and nothing ever bounded. Every turn is a fresh `ProductModule` — the engine
-makes one per message — with its context loaded through the documentation cache, `answer()` run
-against a harness that only records the prompt, and the bytes under the repository cache counted
-once per inode, in allocated blocks, the way `du` counts them.
+makes one per message — with its context loaded through the documentation cache, what a session
+is given to read laid on disk (`roles/running.py::lay_the_ground`: the sources brought up, the
+view, the map checked against the code, the copy at the session's path; no model is asked), and
+the bytes under the repository cache counted once per inode, in allocated blocks, the way `du`
+counts them.
 
 Six regimes, each a real shape of a deployment:
 
@@ -30,9 +32,10 @@ On the multi-repository fixture (one context repository, four sources) by defaul
 to the cache is compared with what it replaces. `--json` keeps every turn's numbers. `--copies K`
 declares each of the fixture's four sources K times under new names, each with the module map the
 fixture publishes for it, so the slope in N is measured and not argued. Every turn's seconds are
-split into the three parts that grow with N: `sync` (bringing the sources up), `view` (composing
-the workspace and linking the turn's own view of it) and `map` (checking each source's module map
-against its code).
+split into the parts that grow with N: `sync` (bringing the sources up), `view` (composing
+the workspace and linking the turn's own view of it), `map` (checking each source's module map
+against its code), `concepts` (the rest of the reading of the map) and `ground` (everything else:
+chiefly the copy of the view at the session's path).
 """
 
 from __future__ import annotations
@@ -123,26 +126,17 @@ class _Checkouts:
                                 else clone_url, base_branch)
 
 
-class _Recording:
-    """A harness that only records the prompt."""
-
-    name = "recording"
-
-    def ask(self, *, sandbox, workspace, prompt, phase="ask"):
-        from beeverforge.contracts import AgentRunResult
-
-        return AgentRunResult(ok=True, summary="ok")
-
-
 def _count_git(counter: Counter):
     """`subprocess.run`, counting every git subcommand it starts."""
     real = subprocess.run
 
     def counting(args, *a, **kw):
         if isinstance(args, (list, tuple)) and args and Path(str(args[0])).name == "git":
-            rest = [x for x in args[1:] if not str(x).startswith("-")]
-            if len(args) > 1 and args[1] == "-C":
-                rest = rest[1:]
+            words = iter(args[1:])
+            # `-c name=value` and `-C dir` come before the subcommand, each with its own word
+            rest = [x for x in words
+                    if not (str(x) in ("-c", "-C") and next(words, None) is not None)
+                    and not str(x).startswith("-")]
             counter[rest[0] if rest else "?"] += 1
         return real(args, *a, **kw)
 
@@ -151,7 +145,16 @@ def _count_git(counter: Counter):
 
 def _copied(made: Path, context: Path, copies: int) -> dict[str, Path]:
     """Each fixture source declared `copies` times: the extra ones as `<name>-c<k>`, their own
-    repositories, and the module map the fixture publishes for the original copied beside it."""
+    repositories, and the module map the fixture publishes for the original copied beside it.
+
+    THE MAPS ARE STAMPED WITH THE RUNNING VERSION: the fixture's name none, and a map that names
+    none is refused before any file is read, which left the map's check out of the measure."""
+    from beeverforge import __version__
+
+    for published in (context / ".okf" / "repos").glob("*/manifest.yaml"):
+        published.write_text(published.read_text().rstrip("\n")
+                             + f"\ngenerator_version: '{__version__}'\n")
+    _commit(context, "the maps, as this release drew them")
     extra: dict[str, Path] = {}
     for k in range(2, copies + 1):
         for name, rel in FIXTURE_REPOS.items():
@@ -170,7 +173,7 @@ def _copied(made: Path, context: Path, copies: int) -> dict[str, Path]:
 
 #: The seconds of the current turn, by part. One dict for the process, because the wrappers are put
 #: in once: a second regime in the same run would otherwise time every call twice.
-SPENT = {"sync": 0.0, "view": 0.0, "map": 0.0}
+SPENT = {"sync": 0.0, "view": 0.0, "map": 0.0, "concepts": 0.0, "ground": 0.0}
 
 
 def _timed(owner, attr: str, part: str) -> None:
@@ -194,10 +197,12 @@ def measure(regime: str, turns: int, copies: int = 1) -> list[dict]:
     """Each turn's seconds, git processes and bytes, for one regime, in a directory of its own."""
     from beeverforge.contracts.product import ProductConfig
     from beeverforge.contracts.project import Project, ProviderRef
-    from beeverforge.product import engine, workspace
     from beeverforge.product import module as product_module
+    from beeverforge.product import sight as product_sight
     from beeverforge.product import sources as product_sources
+    from beeverforge.product import workspace
     from beeverforge.product.loader import load_product_context
+    from beeverforge.roles import running
     from beeverforge.runtime import repo_cache
 
     work = Path(tempfile.mkdtemp(prefix=f"footprint-{regime}-"))
@@ -205,7 +210,8 @@ def measure(regime: str, turns: int, copies: int = 1) -> list[dict]:
     os.environ.update({"BEEVERFORGE_REPO_CACHE": str(cache), "BEEVERFORGE_METRICS_SINK": "null",
                        "BEEVERFORGE_BOARD_DB": str(work / "board.db"),
                        "BEEVERFORGE_REGISTRY": str(work / "registry.yaml"),
-                       "BEEVERFORGE_LOG_DIR": str(work / "logs")})
+                       "BEEVERFORGE_LOG_DIR": str(work / "logs"),
+                       "BEEVERFORGE_STATE_DIR": str(work / "state")})
     made = work / "repositories"
     repos = {n: _repository(FIXTURE / rel, made / n) for n, rel in FIXTURE_REPOS.items()}
     context = _repository(FIXTURE / "context", made / "context")
@@ -217,12 +223,12 @@ def measure(regime: str, turns: int, copies: int = 1) -> list[dict]:
                       ci=ProviderRef(kind="none", repo="harbourline", options={}),
                       product=ProductConfig(docs_repo="harbourline-context", admins=["ines"]))
     product_module.ProductModule._clone_url = lambda self, repo: urls[repo]
-    product_module._the_read_model = lambda module, root: {}   # the read model is not the mount
     spent = SPENT
     _timed(product_module.ProductModule, "_source_checkouts", "sync")
     _timed(workspace, "compose", "view")
     _timed(workspace, "turn_view", "view")
     _timed(product_sources, "module_map", "map")    # not `mounts()`: it composes first
+    _timed(product_sight, "look", "concepts")       # handed the maps already checked
     clock = [T0]
     real_now = getattr(repo_cache, "_now", None)    # a tree without a window has none
     if regime == "window":
@@ -244,16 +250,17 @@ def measure(regime: str, turns: int, copies: int = 1) -> list[dict]:
                 (context / "requirements" / "moving.md").write_text(f"# moving\n\nturn {turn}\n")
                 _commit(context, f"turn {turn}")
             counter.clear()
-            spent.update(sync=0.0, view=0.0, map=0.0)
+            spent.update(dict.fromkeys(spent, 0.0))
             clock[0] = T0 + (turn - 1 if turn < turns else 3600)
             began = time.monotonic()
             ctx = load_product_context(project, cache=_Checkouts(context))
-            module = product_module.ProductModule(project, context=ctx, agent=_Recording())
-            result = module.answer("where is the freight price computed?")
+            module = product_module.ProductModule(project, context=ctx)
+            _, ground, _ = running.lay_the_ground(module, project, "measured")
             if "leaked" not in regime:
-                engine.release(module)
+                module.release()
             seconds = time.monotonic() - began
-            row = {"turn": turn, "ok": bool(getattr(result, "ok", False)),
+            spent["ground"] = seconds - sum(v for k, v in spent.items() if k != "ground")
+            row = {"turn": turn, "ok": (ground / "src").is_dir(),
                    "seconds": round(seconds, 3), "git": dict(counter),
                    "sources": len(repos), "split": {k: round(v, 3) for k, v in spent.items()},
                    "git_total": sum(counter.values()),
@@ -264,7 +271,8 @@ def measure(regime: str, turns: int, copies: int = 1) -> list[dict]:
                    if (cache / "harbourline-turns").is_dir() else 0}
             rows.append(row)
             print(f"{regime:14s} turn {turn:3d}  {seconds:6.2f}s  (sync {spent['sync']:5.2f}  "
-                  f"view {spent['view']:5.2f}  map {spent['map']:5.2f})  "
+                  f"view {spent['view']:5.2f}  map {spent['map']:5.2f}  "
+                  f"concepts {spent['concepts']:5.2f}  ground {spent['ground']:5.2f})  "
                   f"git {row['git_total']:3d}  "
                   f"network {row['network']:2d}  cache {row['cache']['unique'] / 1e6:8.2f} MB  "
                   f"trash {row['trash']['unique'] / 1e6:7.2f} MB  views {row['views']}",

@@ -32,13 +32,25 @@ from beeverforge.knowledge.contracts import Concept, ConceptSource, OkfManifest
 from beeverforge.knowledge.okf import OKF_INDEX_FILE, read_concepts, render_index, write_okf
 from tests import test_capabilities_and_checks as po_turn
 from tests import the_git_bed
-from tests.test_capabilities_and_checks import FLOW_FILE, _commit, _move_billing, _Recording
+from tests.test_capabilities_and_checks import FLOW_FILE, _git, _Recording
 
 ROOT = Path(__file__).resolve().parents[1]
 #: The fixtures of the product owner's turn over three services, registered here as theirs are.
 git_bed = the_git_bed.git_bed
 bed = po_turn.bed
 _the_prompt_that_pastes = po_turn._the_prompt_that_pastes
+
+
+def _commit(repo: Path, message: str) -> None:
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", message)
+
+
+def _move_billing(bed) -> None:
+    path = bed.repos["quayside-billing"] / "billing" / "invoicing.py"
+    path.write_text(path.read_text().replace("round(self.lines_total + self.freight_amount, 2)",
+                                             "round(self.lines_total, 2)"))
+    _commit(bed.repos["quayside-billing"], "the invoice leaves the freight out")
 
 
 # ── a bundle and the code it describes ──────────────────────────────────────────────────────────
@@ -193,36 +205,18 @@ def test_a_copy_that_is_a_link_is_never_pruned_through(tmp_path):
 
 # ── 2. the product owner's turn ─────────────────────────────────────────────────────────────────
 
-def _view_docs(module) -> Path:
-    return Path(module._combined) / "docs"
+def _handed_to_a_session(module) -> tuple[Path, str]:
+    """The documents a session of the role is given to read, and what it is told of them."""
+    from beeverforge.roles.running import lay_the_ground
 
-
-def test_the_product_owner_reads_only_what_matches_the_code_mounted_for_it(bed):
-    _move_billing(bed)
-    harness = _Recording()
-    module = bed.module(agent=harness)
-    module.answer("is the freight on the invoice?")
-    prompt = harness.prompts[0]
-    docs = _view_docs(module)
-    billing = docs / ".okf" / "repos" / "quayside-billing"
-
-    assert not (billing / "concepts" / "workflow" / "invoicing-a-placed-order.md").exists()
-    assert "invoicing-a-placed-order.md" not in (billing / OKF_INDEX_FILE).read_text()
-    assert ("- 1 of 1 descriptions of quayside-billing do not match its code and were left out: "
-            "read the code for these areas: `billing/`") in prompt
-    assert "'Invoicing a placed order' is STALE" not in prompt
-    # the other sources' descriptions match their code, and are there
-    assert (docs / ".okf" / "repos" / "quayside-orders" / "concepts" / "workflow"
-            / "placing-an-order.md").is_file()
+    _sandbox, ground, said = lay_the_ground(module, module.project, "c-1")
+    return ground / "docs", said
 
 
 def test_a_session_reads_only_what_matches_the_code_copied_for_it(bed):
-    from beeverforge.roles.running import lay_the_ground
-
     _move_billing(bed)
-    module = bed.module(agent=_Recording())
-    _sandbox, ground, said = lay_the_ground(module, module.project, "c-1")
-    repos = ground / "docs" / ".okf" / "repos"
+    docs, said = _handed_to_a_session(bed.module(agent=_Recording()))
+    repos = docs / ".okf" / "repos"
 
     assert not (repos / "quayside-billing" / "concepts" / "workflow"
                 / "invoicing-a-placed-order.md").exists()
@@ -230,6 +224,7 @@ def test_a_session_reads_only_what_matches_the_code_copied_for_it(bed):
         repos / "quayside-billing" / OKF_INDEX_FILE).read_text()
     assert ("1 of 1 descriptions of quayside-billing do not match its code and were left out: "
             "read the code for these areas: `billing/`") in said
+    # the other sources' descriptions match their code, and are there
     assert (repos / "quayside-orders" / "concepts" / "workflow"
             / "placing-an-order.md").is_file()
 
@@ -238,22 +233,18 @@ def test_a_flow_that_no_longer_matches_is_out_of_the_view_its_index_and_flows_ya
     from beeverforge.knowledge.flows import read_flows
 
     _move_billing(bed)
-    harness = _Recording()
-    module = bed.module(agent=harness)
-    module.answer("is the freight on the invoice?")
-    flows = _view_docs(module) / ".okf" / "flows"
+    docs, said = _handed_to_a_session(bed.module(agent=_Recording()))
+    flows = docs / ".okf" / "flows"
 
     assert not (flows / FLOW_FILE).exists()
     assert FLOW_FILE not in (flows / OKF_INDEX_FILE).read_text()
     assert read_flows(flows).flows == []
-    assert "the flow 'An order is invoiced the moment it is placed' is STALE" not in \
-        harness.prompts[0]
-    assert "of the flows across services do not match" in harness.prompts[0]
+    assert "of the flows across services do not match" in said
 
 
 def test_the_published_context_repository_is_never_touched(bed):
     _move_billing(bed)
-    bed.module(agent=_Recording()).answer("is the freight on the invoice?")
+    _handed_to_a_session(bed.module(agent=_Recording()))
 
     published = bed.context / ".okf" / "repos" / "quayside-billing" / "concepts" / "workflow"
     assert (published / "invoicing-a-placed-order.md").is_file()
@@ -269,23 +260,18 @@ def test_a_bundle_the_turn_did_not_check_is_not_in_its_view(bed):
     removed = bed.context / ".okf" / "repos" / "quayside-legacy"
     shutil.copytree(bed.context / ".okf" / "repos" / "quayside-billing", removed)
     _commit(bed.context, "a source since removed left its descriptions")
-    harness = _Recording()
-    module = bed.module(agent=harness)
-    module.answer("is the freight on the invoice?")
-    legacy = _view_docs(module) / ".okf" / "repos" / "quayside-legacy"
+    docs, said = _handed_to_a_session(bed.module(agent=_Recording()))
 
-    assert not list(legacy.rglob("concepts/**/*.md")), "nothing unchecked is given"
-    assert ("- the 1 descriptions of quayside-legacy could not be checked against its code here "
-            "and were left out: read its code") in harness.prompts[0]
+    assert not list((docs / ".okf" / "repos" / "quayside-legacy").rglob("concepts/**/*.md"))
+    assert ("the 1 descriptions of quayside-legacy could not be checked against its code here "
+            "and were left out: read its code") in said
     assert (removed / "concepts" / "workflow" / "invoicing-a-placed-order.md").is_file()
 
 
-def test_a_turn_that_cannot_have_a_view_of_its_own_reads_none_never_the_shared_one(
+def test_a_session_that_cannot_have_a_view_of_its_own_reads_none_never_the_shared_one(
         bed, monkeypatch):
     """The shared directory holds every published description, the stale ones too, and nothing of
-    it may be removed: other turns read it. A turn whose own view could not be made read it all
-    the same, when nothing was withheld from its audience. Now it reads an empty view of its own
-    and answers from its prompt."""
+    it may be removed: other turns read it. One whose own view could not be made reads nothing."""
     from beeverforge.product import workspace
 
     _move_billing(bed)
@@ -294,15 +280,9 @@ def test_a_turn_that_cannot_have_a_view_of_its_own_reads_none_never_the_shared_o
         raise OSError("disk full")
 
     monkeypatch.setattr(workspace, "turn_view", broken)
-    module = bed.module(agent=_Recording())
-    module.answer("is the freight on the invoice?")
-    root = Path(module._combined)
+    docs, _said = _handed_to_a_session(bed.module(agent=_Recording()))
 
-    assert module._turn_view == str(root), "a view of its own"
-    read = [p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()]
-    # what the turn writes for itself (its facts) and nothing of the context repository
-    assert read and all(p.startswith(".beeverforge-facts-") for p in read), read
-    assert not any(".okf" in p or "invoicing" in p for p in read)
+    assert [p for p in docs.parent.rglob("*") if p.is_file()] == []
 
 
 def test_what_was_left_out_is_never_cut_by_the_blind_spots_bound():
@@ -422,6 +402,8 @@ READERS = {
 NOT_READERS = {
     "beeverforge/knowledge/okf.py": "defines the reading",
     "beeverforge/knowledge/check.py": "the check itself",
+    "beeverforge/knowledge/corrections.py": "finds the concept a person names; hands no reader its "
+                                            "text",
     "beeverforge/knowledge/reader_view.py": "the shared function",
     "beeverforge/knowledge/identity.py": "a writer: what a round removes and authors",
     "beeverforge/knowledge/gaps.py": "a writer: retires an answered question",
@@ -443,8 +425,6 @@ NOT_READERS = {
                                       "which `sight.look` pruned",
     "beeverforge/product/capabilities.py": "reads `sight.bundles`, the turn's view `sight.look` "
                                            "pruned",
-    "beeverforge/product/chain.py": "reads `sight.bundles` and `sight.flows`, the turn's view "
-                                    "`sight.look` pruned",
     "beeverforge/product/module.py": "a person's confirmation writes a flow as a capability; the "
                                      "turn's sight is `sight.look`'s",
 }

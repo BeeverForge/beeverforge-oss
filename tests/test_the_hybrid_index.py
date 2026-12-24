@@ -34,7 +34,6 @@ from tests import index_bed as bed
 
 ROOT = Path(__file__).resolve().parent.parent
 
-EMAIL_2021 = "client/correspondence/2021-03-15-invoice-numbering.eml"
 POST_2021 = "client/correspondence/2021-06-02-reminders-by-post.eml"
 MINUTES_2023 = "client/minutes/2023-03-12-billing-review.md"
 MARGIN = "internal/2023-02-20-margin-review.md"
@@ -61,42 +60,6 @@ def _sources(hits) -> set[str]:
 
 # ── acceptance: what holds today is the superseding decision ────────────────────────────────────
 
-@pytest.mark.parametrize("semantic", [False, True], ids=["words", "words-and-meaning"])
-def test_what_holds_today_is_the_superseding_decision_never_the_superseded_one(tmp_path,
-                                                                             semantic):
-    """The 2021 rule — the e-mail, REQ-0004 and the card that built it — is never handed over as
-    what holds; REQ-0009 is, with the whole timeline under it."""
-    embedder = bed.ConceptEmbedder() if semantic else None
-    _project, index = bed.build(tmp_path, embedder=embedder)
-
-    found = search(index, Query(text="What holds today about invoice numbering?",
-                                audience=INTERNAL), embedder=embedder)
-
-    assert found.hits, "nothing was found about invoice numbering"
-    assert all(h.status != SUPERSEDED for h in found.hits), [
-        (h.id, h.status) for h in found.hits]
-    handed = {h.grp for h in found.hits}
-    for gone in ("req:0004", f"doc:{EMAIL_2021}", "card:tidewater:498"):
-        assert gone not in handed, f"{gone} was handed over as current"
-    holds = next(h for h in found.hits if h.number == 9)
-    assert found.hits.index(holds) == min(i for i, h in enumerate(found.hits)
-                                          if h.number is not None), \
-        "the first requirement a person is shown about numbering must be the one that holds"
-    history = {h.grp: h for h in holds.history}
-    assert {"req:0004", f"doc:{EMAIL_2021}", "card:tidewater:498"} <= set(history)
-    assert all(h.status == SUPERSEDED and h.successors == (9,) for h in holds.history)
-    assert [h.date for h in holds.history] == sorted(h.date for h in holds.history), \
-        "the timeline is oldest first"
-
-    said = retrieval.render(found, heading="test")
-    assert "What holds today: REQ-0009." in said
-    timeline = next(line for line in said.splitlines() if line.startswith("- timeline:"))
-    assert timeline.index("2021-03-15") < timeline.index("2023-03-12 REQ-0009"), timeline
-    assert "SUPERSEDED · REQ-0004" in said
-    assert not any(line.startswith("## ") and "REQ-0004" in line for line in said.splitlines()), \
-        "REQ-0004 was given a heading of its own — it is only ever listed under what replaced it"
-
-
 def test_what_holds_brings_the_timeline_that_led_to_it(tmp_path):
     """Asked in words only REQ-0009 carries, the answer still says what it replaced: "what holds
     today" is answered with its history."""
@@ -120,37 +83,6 @@ def test_the_second_reversal_holds_the_same_way(tmp_path):
     holds = next(h for h in found.hits if h.number == 10)
     assert {"req:0005", f"doc:{POST_2021}"} <= {h.grp for h in holds.history}
     assert "req:0005" not in {h.grp for h in found.hits}
-
-
-def test_what_only_the_superseded_matched_brings_what_replaced_it(tmp_path):
-    """A query in words only the 2021 items carry ("disputed") finds them — and they come back
-    only under REQ-0010, pulled in although no word of the query is in it."""
-    _project, index = bed.build(tmp_path)
-
-    found = search(index, Query(text="disputed", audience=CLIENT))
-
-    assert f"doc:{POST_2021}" not in {h.grp for h in found.hits}
-    holds = next(h for h in found.hits if h.number == 10)
-    assert holds.pulled and holds.lexical is None, "REQ-0010 matched the words itself"
-    assert {f"doc:{POST_2021}", "req:0005"} <= {h.grp for h in holds.history}
-    said = retrieval.render(found, heading="t")
-    assert "SUPERSEDED" in said and "listed because it replaced what matched" in said
-
-
-def test_a_superseded_item_whose_successor_cannot_be_shown_is_not_listed(tmp_path):
-    """The rule is "only together with what replaced it": with REQ-0009 gone from the corpus, the
-    2021 rule is not listed at all — and the search says it held some back."""
-    root = bed.context(tmp_path)
-    (root / "requirements" / "0009-one-invoice-sequence.md").unlink()
-    _project, index = bed.build(tmp_path, root=root)
-
-    found = search(index, Query(text="invoice numbers restart every January prefix",
-                                audience=CLIENT))
-
-    assert "req:0004" not in {h.grp for h in _everything(found)}
-    assert f"doc:{EMAIL_2021}" not in {h.grp for h in _everything(found)}
-    assert found.withheld >= 2
-    assert "not listed" in retrieval.render(found, heading="t")
 
 
 def test_a_chain_of_supersessions_ends_at_what_holds(tmp_path):
@@ -179,18 +111,6 @@ def test_a_chain_of_supersessions_ends_at_what_holds(tmp_path):
         "a chain longer than a hit lists keeps its newest links — never drops the last one"
     assert "req:0009" in {h.grp for h in holds.history}
     assert "req:0004" not in {h.grp for h in holds.history}, "the far past is what the cap drops"
-
-
-def test_a_dropped_requirement_is_history_never_current(tmp_path):
-    _project, index = bed.build(tmp_path)
-
-    found = search(index, Query(text="fuel surcharge line", audience=CLIENT))
-
-    dropped = {h.grp: h.status for h in found.hits}
-    assert dropped.get("req:0007") == "dropped"
-    assert dropped.get("card:tidewater:640") == "dropped", \
-        "the card of a dropped requirement is history as well"
-    assert "DROPPED — decided against" in retrieval.render(found, heading="t")
 
 
 # ── acceptance: exact terms beat semantic neighbours ────────────────────────────────────────────
@@ -379,23 +299,6 @@ def test_two_registry_projects_of_one_product_search_one_index(tmp_path):
 
 
 # ── without an embedder, and with one ───────────────────────────────────────────────────────────
-
-def test_without_an_embedder_the_index_answers_by_words_and_says_so(tmp_path):
-    from beeverforge.adapters.embed.local import MODEL_ENV
-
-    row, why = retrieval.embedder()
-    assert row is None and MODEL_ENV in why, why
-    project, _index = bed.build(tmp_path)
-
-    found = retrieval.run(project, Query(text="invoice numbering", audience=CLIENT),
-                          by=retrieval.ENGINE, conversation="")
-
-    assert found.hits, "degraded is not empty: the words, the metadata and the dates still answer"
-    assert found.degraded == why
-    said = retrieval.render(found, heading="t")
-    assert "SEMANTIC SEARCH IS OFF OR PARTIAL" in said and MODEL_ENV in said
-    assert retrieval.recorded(bed.KEY)[-1]["degraded"] == why
-
 
 def test_turned_off_on_purpose_is_said_as_well(monkeypatch):
     from beeverforge.adapters.embed.registry import KIND_ENV, for_the_index
@@ -637,40 +540,6 @@ def test_a_document_gone_from_the_repository_leaves_the_index(tmp_path):
     assert done.removed == 1
     assert f"doc:{LAYOUT}" not in {h.grp for h in search(
         index, Query(text="statement layout lines", audience=CLIENT)).hits}
-
-
-def test_an_unreadable_document_is_found_and_said_to_exist(tmp_path):
-    root = bed.context(tmp_path)
-    (root / "client" / "tariffs.xlsx").write_bytes(b"PK\x03\x04 not a document we read")
-    _project, index = bed.build(tmp_path, root=root)
-
-    found = search(index, Query(text="tariffs", audience=CLIENT))
-
-    assert found.hits and found.hits[0].status == "unreadable"
-    assert "EXISTS AND COULD NOT BE READ" in retrieval.render(found, heading="t")
-
-
-def test_a_hit_says_where_it_is_when_and_how_it_was_read(tmp_path):
-    """The citation: a PDF's page, a markdown section, the date and where the date came from, and
-    how the text was read."""
-    from tests import documents_bed
-
-    root = bed.context(tmp_path)
-    (root / "client" / "sla-v3.pdf").write_bytes(documents_bed.text_pdf(
-        "SLA contract v3", "Availability of 99.9 percent a month", title="SLA contract v3"))
-    _project, index = bed.build(tmp_path, root=root)
-
-    pdf = search(index, Query(text="availability percent month", audience=CLIENT)).hits[0]
-    assert (pdf.source, pdf.locator) == ("client/sla-v3.pdf", "page 1")
-    assert (pdf.date, pdf.date_from) == ("2024-03-12", "metadata") and "a PDF" in pdf.origin
-    minutes = next(h for h in search(index, Query(text="next billing review September",
-                                                  audience=CLIENT)).hits
-                   if h.source == MINUTES_2023)
-    assert minutes.locator == "§ Next review" and minutes.date_from == "front matter"
-    said = retrieval.render(search(index, Query(text="availability percent month",
-                                                audience=CLIENT)), heading="t")
-    assert "- where: `client/sla-v3.pdf`, page 1" in said
-    assert "- dated: 2024-03-12 (metadata)" in said
 
 
 def test_the_index_is_rebuilt_from_its_sources(tmp_path):

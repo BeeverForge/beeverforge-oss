@@ -217,42 +217,6 @@ def test_dropping_refuses_a_requirement_not_in_utf8(git_bed, tmp_path, git_ident
 
 # ── the facts pack's README, which names every file the pack holds ──────────────────────────────
 
-def _add_file(into: Path) -> bool:
-    from beeverforge.product.facts import add_file
-
-    return add_file(into, "found/x.md", "a search the role ran\n")
-
-
-def _add_image(into: Path) -> bool:
-    from beeverforge.product.facts import add_image
-
-    return add_image(into, "found/attached-1.png", b"\x89PNG\r\n\x1a\n")
-
-
-ADDERS = {"add_file": _add_file, "add_image": _add_image}
-
-
-@pytest.mark.parametrize("adder", ADDERS)
-@pytest.mark.parametrize("family", FAMILIES)
-def test_a_facts_readme_not_in_utf8_is_said_and_left(tmp_path, caplog, adder, family):
-    into = tmp_path / "facts"
-    text = "# Product facts\n\ncafé\n"
-    raw = _saved(text, family)
-    readme = _put(into / "README.md", raw)
-
-    with caplog.at_level(logging.WARNING):
-        added = ADDERS[adder](into)
-
-    assert added is False
-    said = [r.getMessage() for r in caplog.records if REMEDY in r.getMessage()]
-    assert len(said) == 1, [r.getMessage() for r in caplog.records]
-    _named(said[0], "facts/README.md", _offset(text, family))
-    assert said[0].endswith("Nothing was written."), said[0]
-    assert readme.read_bytes() == raw
-    # the file is not written either: one the README cannot name is not in the pack
-    assert _files(into) == {"README.md"}
-
-
 # ── the refresh record of a product's knowledge ─────────────────────────────────────────────────
 
 @pytest.fixture

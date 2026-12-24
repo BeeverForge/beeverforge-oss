@@ -136,7 +136,38 @@ The Knowledge Layer is **built from** canonical, version-controlled sources — 
 # 9. Open Knowledge Format (OKF) — concretely
 
 BeeverForge adopts an **OKF Bundle** as its canonical knowledge representation: a set of
-**generated, version-controlled, source-linked** artifacts. It is *generated, never hand-edited.*
+**generated, version-controlled, source-linked** artifacts. It is *generated*, and what is
+false in it is corrected through the door below.
+
+**A concept that says something false is corrected, not edited (#214).** A product admin records
+what is wrong, and the right wording when there is one:
+
+```
+beeverforge knowledge correct <project> <concept file or title> \
+  --statement "A failed message is retried." \
+  --corrected "A failed message is dead-lettered and never delivered again."
+beeverforge knowledge confirm <project> <concept file or title>     # the concept is right
+```
+
+(the same through the front-end API: the `product_correct` action). The record is kept in the
+product's state beside the request inbox, and the next knowledge refresh applies it:
+
+- **With a right wording**, the module is described again by a pass told what was refuted; the new
+  concept carries the wording under "Corrected by a person" and its `status` is `stable`. Until a
+  pass can write it, and where none may (a concept a person wrote), the old concept carries that
+  note and is `draft`.
+- **With none**, the concept is marked `deprecated`, with the refuted statement said under it.
+- **A confirmation** marks the concept `stable`. `stable` is only ever a person's word; the index
+  marks every concept that is not.
+- **It holds while the cited code is the same.** When a file the concept cited changes or goes, the
+  record is no longer applied: the manifest and the index name it to be looked at again, until the
+  statement is recorded again or the concept confirmed.
+
+`beeverforge knowledge check-concepts <bundle> <checkout> --project <project>` lists the
+corrections still open and those to look at again, beside the stale and unverifiable concepts.
+The knowledge refresh renews the project's own repository. A correction of another repository's
+concept (`--repo`) is told to every pass over that repository, and is applied when its concepts are
+next written (`beeverforge onboard`).
 
 **Concrete shape (v1 proposal — pin this before building):** a `knowledge/` bundle per project:
 

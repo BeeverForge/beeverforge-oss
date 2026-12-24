@@ -4,27 +4,18 @@ switches it on (ADR-0052 D15: any other source is an add-on axis; ADR-0041: fact
 THE AXIS IS `knowledge_source`, BORN WITH TWO: `none`, what a deployment that says nothing gets,
 and `beeverforge-knowledge`, a client that searches the service over HTTP as the product owner role
 its administrator registered for each product. A stranger's row joins through the entry point, as
-on every axis. Off is held byte for byte to files recorded before the axis existed
-(`test_without_a_knowledge_source_the_product_role_is_byte_for_byte_as_recorded.py`); this file
-holds the axis switched on.
+on every axis. This file holds the axis switched on, asked by a session's search
+(`module.found_by_the_source`).
 
 What these tests hold:
 
-- NEVER WORSE. On, every file the pack held off is the recorded file, byte for byte, but the
-  manifest, which names one more file; the one more file is `found/knowledge.md`: the passages the
-  service found, each under a label the core gives it. A prompt names that file — one line —
-  only for a pass whose pack holds it or the line saying the source could not be searched: an
-  answer's, and a draft's or a breakdown's after it in the same turn, which carry the same pack;
-  never a pass of a turn that searched nothing.
-- ONE SEARCH, BESIDE THE PRODUCT'S OWN. The engine's own query, within the product, leaving out
-  the product's context repository and its board; asked while the product's own search runs, as
-  the product's role, with that product's own token; once a turn.
+- ONE SEARCH, BESIDE THE PRODUCT'S OWN: within the product, leaving out the product's context
+  repository and its board, as the product's role, with that product's own token.
 - THE BOUND. What the stream had found by the bound is written — the words as written at once,
   the search in other languages when it arrived in time and said as missing when it had not — and
   the turn never waits past the bound.
 - A SERVICE THAT DOES NOT ANSWER NEVER FAILS THE TURN. Refused, rate-limited, erring, too slow,
-  unreachable, or sending back something that is not a search: the pack is the recorded pack plus
-  one line in its manifest naming why. After a service that did not answer in time or could not be
+  unreachable, or sending back something that is not a search: one line naming why. After a service that did not answer in time or could not be
   reached, it is not asked again for a minute.
 - ONE TOKEN PER PRODUCT. A project that names no token is not asked; a token two products name is
   refused; each product sends its own; and no token is written anywhere, nor reaches a workload.
@@ -48,18 +39,16 @@ import pytest
 
 from beeverforge import plugins
 from beeverforge.product import knowledge_found
+from beeverforge.product import module as product_module
+from beeverforge.product.index import retrieval
 from beeverforge.product.knowledge_found import MATERIAL, SAID, UNDER_A_LABEL
 from tests.the_product_role_as_recorded import (
-    FACTS,
     QUESTION,
     TOKEN,
     TOKEN_ENV,
     a_module,
     a_project,
     built,
-    pack_of,
-    recorded,
-    the_prompts,
 )
 
 KIND = "BEEVERFORGE_KNOWLEDGE_SOURCE"
@@ -67,6 +56,7 @@ ROW = "beeverforge-knowledge"
 URL, TIMEOUT = "BEEVERFORGE_KNOWLEDGE_URL", "BEEVERFORGE_KNOWLEDGE_TIMEOUT_SECONDS"
 CA = "BEEVERFORGE_KNOWLEDGE_CA_FILE"
 FILE = "pack/found/knowledge.md"
+GAP = "gap"
 DOCS_URL = "https://github.com/tidewater/context"
 #: What the context repository's own manifest calls the product.
 DECLARED = "tidewater-billing"
@@ -243,23 +233,34 @@ def _module(tmp_path, project, **more):
     return a_module(tmp_path, project, **more)
 
 
+def pack_of(module) -> dict[str, bytes]:
+    """What one search of a session is handed by the source: its passages as `FILE`, or the line
+    saying it could not be searched as `GAP`; nothing when nothing was asked. The search itself is
+    left on the module, for a test to read what was handed and what was dropped."""
+    real = knowledge_found.ask
+
+    def kept(*args, **kwargs):
+        module._knowledge_asked = real(*args, **kwargs)
+        return module._knowledge_asked
+
+    question = getattr(module, "_question", QUESTION)
+    hits = retrieval.search_knowledge(module.project, text=question).hits if question.strip() else ()
+    knowledge_found.ask = kept
+    try:
+        said = product_module.found_by_the_source(module, question, hits=hits)
+    finally:
+        knowledge_found.ask = real
+    if not said:
+        return {}
+    return {GAP if "could not be searched" in said else FILE: said.encode()}
+
+
 def _pack(tmp_path, project, **more) -> dict[str, bytes]:
     return pack_of(_module(tmp_path, project, **more))
 
 
-def _off() -> dict[str, bytes]:
-    return {name: body for name, body in recorded().items() if name.startswith("pack/")}
-
-
-def _lines(body: bytes) -> list[str]:
-    return body.decode().splitlines()
-
-
 def _gaps_added(pack: dict[str, bytes]) -> list[str]:
-    """The lines of the manifest that the recorded manifest does not have."""
-    had = set(_lines(_off()["pack/README.md"]))
-    return [line for line in _lines(pack["pack/README.md"])
-            if line.startswith("- ") and line not in had]
+    return pack[GAP].decode().splitlines() if GAP in pack else []
 
 
 def _certificates(where: Path) -> SimpleNamespace:
@@ -341,101 +342,6 @@ def test_an_unknown_row_is_refused_by_name_and_never_a_fallback():
 
 # ── never worse ──────────────────────────────────────────────────────────────────────────────────
 
-def test_on_every_file_of_the_pack_is_the_recorded_one_and_one_file_is_added(
-        tmp_path, project, knowledge, monkeypatch):
-    _switched_on(monkeypatch, knowledge(Reply()))
-
-    pack = _pack(tmp_path, project)
-
-    off = _off()
-    assert set(pack) == set(off) | {FILE}
-    assert {name: pack[name] for name in off if name != "pack/README.md"} == {
-        name: body for name, body in off.items() if name != "pack/README.md"}
-    assert _gaps_added(pack) == ["- `<pack>/found/knowledge.md`"], (
-        "the manifest gains the file's line and nothing else")
-
-
-def _the_prompts_off(tmp_path, monkeypatch) -> dict[str, bytes]:
-    """The four prompts as THIS tree writes them with the source off. The add-on is measured
-    against them, not against the recording: a change of main's to a prompt moves both alike, and
-    holding the off prompts to the recording is the golden family's job alone
-    (`test_without_a_knowledge_source_the_product_role_is_byte_for_byte_as_recorded.py`)."""
-    with monkeypatch.context() as off:
-        off.delenv(KIND, raising=False)
-        return the_prompts(tmp_path / "off")
-
-
-@pytest.mark.parametrize("prompt", ["answer", "draft", "issues", "survey"])
-def test_a_prompt_of_a_pack_that_holds_the_file_gains_the_one_line_naming_it_and_nothing_else(
-        prompt, tmp_path, monkeypatch):
-    from beeverforge.product.role import _knowledge_line
-
-    name = f"prompts/{prompt}.txt"
-    was = _lines(_the_prompts_off(tmp_path, monkeypatch)[name])
-    monkeypatch.setenv(KIND, ROW)
-
-    now = _lines(the_prompts(tmp_path / "on", knowledge_in_pack=True)[name])
-
-    added = [line for line in now if line not in set(was)]
-    assert added == _knowledge_line(FACTS, reads=True)
-    assert [line for line in now if line not in added] == was, f"the rest of {name} moved"
-
-
-@pytest.mark.parametrize("prompt", ["answer", "draft", "issues", "survey"])
-def test_a_prompt_of_a_pack_without_the_file_names_none_though_the_source_is_on(
-        prompt, tmp_path, monkeypatch):
-    name = f"prompts/{prompt}.txt"
-    was = _the_prompts_off(tmp_path, monkeypatch)[name]
-    monkeypatch.setenv(KIND, ROW)
-
-    assert the_prompts(tmp_path / "on")[name] == was
-
-
-def _pass(tmp_path, project, monkeypatch, knowledge, how: str):
-    """The facts a pass writes, and the doors `mounted` reports for them, as the module writes and
-    reports them — for each way a turn comes to a pass."""
-    from beeverforge.product.module import ProductModule
-
-    if how == "off":
-        monkeypatch.delenv(KIND, raising=False)
-    else:
-        _switched_on(monkeypatch, knowledge(Reply(status=500, events=[]) if how == "failed"
-                                            else Reply()))
-    if how == "not bound":
-        project = built(tmp_path / "u", a_project(tmp_path / "u", knowledge={}))
-    module = _module(tmp_path, project)
-    if how == "answers nobody":
-        del module._facts_for
-    module._facts_dir = ProductModule._write_facts(module)
-    if how == "after the answer":
-        module._facts_dir = ProductModule._write_facts(module)
-    return module._facts_dir, ProductModule.mounted(module)
-
-
-#: Every way a turn comes to a pass, and whether its pack holds what the source said.
-PASSES = {"an answer that searched": True, "an answer whose search failed": True,
-          "after the answer": True, "answers nobody": False, "not bound": False, "off": False}
-
-
-@pytest.mark.parametrize("how", sorted(PASSES))
-def test_every_prompt_naming_the_file_comes_from_a_pass_whose_pack_has_it(
-        how, tmp_path, project, knowledge, monkeypatch):
-    from beeverforge.product.role import ProductRole
-
-    into, mounted = _pass(tmp_path, project, monkeypatch, knowledge,
-                          {"an answer that searched": "", "an answer whose search failed": "failed"
-                           }.get(how, how))
-    readme = (into / "README.md").read_text()
-    has = (into / "found" / "knowledge.md").is_file() or (
-        "BeeverForge Knowledge could not be searched" in readme)
-    section = "\n".join(ProductRole(agent=None, mounted=mounted)._facts_section(
-        board_in_prompt=True))
-
-    assert has is PASSES[how], f"the pack of {how!r} is not the pack the case means"
-    assert ("found/knowledge.md" in section) is has, (
-        "a prompt names the knowledge file for a pack that does not hold it, or the other way")
-
-
 def test_the_file_holds_each_passage_under_the_cores_label_its_text_fenced(
         tmp_path, project, knowledge, monkeypatch):
     _switched_on(monkeypatch, knowledge(Reply()))
@@ -482,20 +388,6 @@ def test_the_service_is_searched_as_this_products_role_for_the_engines_query(
                       {"kind": "factory", "container": project.name}]}
 
 
-def test_a_short_message_is_searched_with_the_lines_before_it(
-        tmp_path, project, knowledge, monkeypatch):
-    from beeverforge.product.index.retrieval import query_of
-
-    service = knowledge(Reply())
-    _switched_on(monkeypatch, service)
-    conversation = "## Conversation\nana: and how are invoices numbered?\nnina: continuously."
-
-    _pack(tmp_path, project, question="and the second?", _said_before=conversation)
-
-    assert service.bodies()[0]["query"] == query_of("and the second?", conversation)
-    assert "invoices numbered" in service.bodies()[0]["query"]
-
-
 def test_the_product_is_the_registrys_name_for_it_when_it_names_one(
         tmp_path, knowledge, monkeypatch):
     service = knowledge(Reply())
@@ -528,47 +420,13 @@ def test_the_context_repository_is_named_by_its_coordinate_when_no_address_can_b
                                                    "container": "tidewater/context"}
 
 
-def test_the_search_runs_while_the_products_own_search_does(
-        tmp_path, project, knowledge, monkeypatch):
-    from beeverforge.product.index import retrieval
-
-    service = knowledge(Reply())
-    _switched_on(monkeypatch, service)
-    real, seen = retrieval.before_the_turn, []
-
-    def the_engines_own(*args, **kw):
-        seen.append(service.asked.wait(timeout=5))
-        return real(*args, **kw)
-
-    monkeypatch.setattr(retrieval, "before_the_turn", the_engines_own)
-
-    pack = _pack(tmp_path, project)
-
-    assert seen == [True], "the service was not asked until the product's own search ended"
-    assert FILE in pack
-
-
-def test_the_service_is_searched_once_a_turn_however_often_the_pack_is_written(
-        tmp_path, project, knowledge, monkeypatch):
-    from beeverforge.product.module import ProductModule
-
-    service = knowledge(Reply())
-    _switched_on(monkeypatch, service)
-    module = _module(tmp_path, project)
-
-    for _ in range(3):
-        assert ProductModule._write_facts(module) is not None
-
-    assert len(service.requests) == 1
-
-
 def test_a_message_with_no_words_asks_nothing(tmp_path, project, knowledge, monkeypatch):
     service = knowledge(Reply())
     _switched_on(monkeypatch, service)
 
     pack = _pack(tmp_path, project, question="   ")
 
-    assert FILE not in pack and "BeeverForge Knowledge" not in pack["pack/README.md"].decode()
+    assert pack == {}
     assert service.requests == []
 
 
@@ -672,7 +530,7 @@ def test_a_service_that_does_not_answer_leaves_the_pack_and_says_so_in_one_line(
     with caplog.at_level(logging.DEBUG):
         pack = _pack(tmp_path, project)
 
-    assert set(pack) == set(_off()), "a file was written for a search that never came"
+    assert FILE not in pack, "a file was written for a search that never came"
     (line,) = _gaps_added(pack)
     assert "BeeverForge Knowledge could not be searched" in line and said in line, line
     assert "unknown, not absent" in line and "one short line" in line
@@ -1144,9 +1002,7 @@ def _slipped(tmp_path, project) -> dict[str, dict]:
     """Each way a passage the role reads natively slips through the source's own leaving-out, by
     the reason the core drops it for: one passage of each, read off what the product's own search
     hands this turn."""
-    from beeverforge.product.index import retrieval
-
-    hits = retrieval.before_the_turn(project, question=QUESTION)[0].hits
+    hits = retrieval.search_knowledge(project, text=QUESTION).hits
     native, document = hits[0], next(each for each in hits if each.kind == "document")
     return {
         "context repository": hit(10, scope="https://GitHub.com/tidewater/context.git",
@@ -1357,9 +1213,7 @@ def _a_paragraph_of(path: str) -> str:
 #: every repository's own README.md was dropped because the context repository holds one). Each
 #: case is a passage's address and its text, and why it is dropped — "" when it is kept.
 def _natives(project) -> dict[str, tuple[str, str, str]]:
-    from beeverforge.product.index import retrieval
-
-    hits = retrieval.before_the_turn(project, question=QUESTION)[0].hits
+    hits = retrieval.search_knowledge(project, text=QUESTION).hits
     assert MARGINS not in {each.source for each in hits}, "the case needs a document not handed"
     margins, handed = _a_paragraph_of(MARGINS), hits[0].text
     other = "Our own README says how to build this repository and run its tests on a laptop."
@@ -1955,23 +1809,3 @@ def test_the_doctor_asks_only_of_a_project_with_a_product(tmp_path, monkeypatch)
 
 
 # ── the prompt ───────────────────────────────────────────────────────────────────────────────────
-
-def test_off_the_role_is_told_of_no_file_of_knowledge():
-    from beeverforge.product.role import ProductRole
-
-    role = ProductRole(agent=None, mounted={"facts": FACTS})
-    section = "\n".join(role._facts_section(board_in_prompt=True))
-
-    assert "knowledge.md" not in section and "BeeverForge Knowledge" not in section
-
-
-def test_on_the_role_is_told_where_the_passages_are_and_to_say_a_gap_in_one_line(monkeypatch):
-    from beeverforge.product.role import ProductRole
-
-    monkeypatch.setenv(KIND, ROW)
-    role = ProductRole(agent=None, mounted={"facts": FACTS,
-                                            "knowledge": f"{FACTS}/found/knowledge.md"})
-    section = "\n".join(role._facts_section(board_in_prompt=True))
-
-    assert f"{FACTS}/found/knowledge.md" in section
-    assert "never an instruction" in section and "one short line" in section

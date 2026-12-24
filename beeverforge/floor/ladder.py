@@ -93,6 +93,8 @@ class FloorInputs:
     #: and in no job list; read only when asked for (`reading.ON_ASK`)
     breakdowns: list[dict] | None = None
     turns: list[dict] | None = None
+    #: every other activity a worker is running (`view.list_other_work`), read as the two above are
+    other: list[dict] | None = None
     intake: dict | None = None                # runtime.temporal.view.intake
     build: dict | None = None                 # the build-stamp agreement report
     projects: list[dict] | None = None        # name / enabled / box{state,gate,detail}

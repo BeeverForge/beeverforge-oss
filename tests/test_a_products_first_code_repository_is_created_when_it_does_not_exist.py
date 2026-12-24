@@ -611,9 +611,9 @@ def test_every_door_into_the_breakdown_says_the_wait_while_the_box_is_unproven(
     from beeverforge.product import breaking, confirm, door
     from beeverforge.product import module as product_module
     from beeverforge.product.before_code import onboarding_missing_step
-    from beeverforge.product.module import ProductModule
     from beeverforge.product.voice import breakdown_waits_for_onboarding
     from beeverforge.registry import ProjectRegistry
+    from beeverforge.roles import breakdown
 
     where = local_started / "new-code"
     assert _act("product_first_source", project="myapp", repo_path=str(where), create=True, yes=True,
@@ -635,8 +635,7 @@ def test_every_door_into_the_breakdown_says_the_wait_while_the_box_is_unproven(
     _write_requirement(1, accepted=True)
     monkeypatch.setattr(product_module.ProductModule, "_role", lambda self: (_ for _ in ()).throw(
         AssertionError("a model was asked while the box was not proven")))
-    results = ProductModule(ProjectRegistry().get("myapp"),
-                            via="cli").break_down(1, actor="ana", asked_for=True)
+    results = breakdown.cards_of(ProjectRegistry().get("myapp"), 1, actor="ana", asked_for=True)
     assert [(r.ok, r.waits_for_code) for r in results] == [(False, True)]
     assert breakdown_waits_for_onboarding(number=1, step=step,
                                           language=None) in results[0].detail
@@ -796,3 +795,20 @@ def test_the_breakdowns_door_looks_for_the_manifest_off_the_event_loop(monkeypat
 
     loop, how = asyncio.run(ask())
     assert how == breaking.WAITS and looked and loop not in looked
+
+
+@pytest.mark.parametrize("yes", [True, False])
+def test_a_refusal_the_first_source_would_make_is_made_before_anything_is_created(
+        local_started, monkeypatch, onboarding, yes):
+    """A context that lists other sources refuses the first source: nothing is made first."""
+    forge = _hosted(local_started, monkeypatch, onboarding)
+    declared = yaml.safe_load(_git("--git-dir", str(_context_bare()), "show",
+                                   "main:.beeverforge/product.yaml").stdout)
+    _write_context_document(".beeverforge/product.yaml",
+                            yaml.safe_dump({**declared, "sources": ["acme/other-web"]}))
+
+    out = _act("product_first_source", project="myapp", repo_path="myapp", create=True, yes=yes,
+               language="Python", framework="FastAPI", build="pip install -e .")
+
+    assert out.code == base.CONFLICT and "already lists 'acme/other-web'" in out.message, out
+    assert forge.calls == []

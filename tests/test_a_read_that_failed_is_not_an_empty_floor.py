@@ -620,6 +620,7 @@ def _poller(monkeypatch, *, jobs):
                                  watches=None if jobs is None else [],
                                  breakdowns=None if jobs is None else [],
                                  turns=None if jobs is None else [],
+                                 other=None if jobs is None else [],
                                  connected=jobs is not None)
 
     async def _hold(*, on, note):
@@ -643,7 +644,7 @@ def test_the_poller_does_not_say_nothing_is_in_flight_over_a_list_it_could_not_r
     _poller(monkeypatch, jobs=None)
     out = CliRunner().invoke(cli, command).output
     assert "in flight: nothing" not in out, out
-    assert "in flight: UNKNOWN" in out and "could not be read" in out, out
+    assert "in flight: UNKNOWN" in out and "the job list could not be read" in out, out
     if command[1] == "pause":
         assert "Do not roll" in out, f"a pause over an unknown floor does not warn: {out}"
 

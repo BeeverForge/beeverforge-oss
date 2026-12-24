@@ -103,6 +103,9 @@ async def withdraw_the_merge(inp: MergeCheckInput) -> None:
 MERGE_TURN_ACTIVITIES = [ask_for_the_merge_turn, the_job_still_runs, withdraw_the_merge]
 
 
+_THREE = RetryPolicy(maximum_attempts=3)
+
+
 @workflow.defn
 class MergeTurnWorkflow:
     """One repository's line of jobs that are ready to merge; the first one has the turn."""
@@ -176,7 +179,7 @@ class MergeTurnWorkflow:
         try:
             return await workflow.execute_activity(
                 the_job_still_runs, turn, start_to_close_timeout=timedelta(minutes=1),
-                retry_policy=RetryPolicy(maximum_attempts=3))
+                retry_policy=_THREE)
         except ActivityError:
             workflow.logger.warning("whether the job of #%s still runs could not be read — it "
                                     "keeps the turn to merge until the next look", turn.card)

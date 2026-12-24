@@ -6,8 +6,7 @@ query. The tests that drive the row are about what reaches the engine and what c
 transport a message carries into every gate, the token of what the turn staged, the triage a typed
 sentence runs — and they pass a module double the real engine's worker could never see. So this
 client answers the door's two calls itself: `start_workflow` runs the message through the worker's
-OWN turn function (`activities._conversation_turn`, or `_conversation_fast` for what the door read
-as read-only) in this process, and `query` hands back what that turn replied, as the conversation's
+OWN turn function (`activities._conversation_turn`) in this process, and `query` hands back what that turn replied, as the conversation's
 `where` would.
 
 WHAT IT IS NOT: a conversation. There is no queue, no debounce, no bound here — one message, one
@@ -37,7 +36,7 @@ class DoorInProcess:
 
     async def start_workflow(self, workflow, arg, *, id, task_queue, start_signal=None,
                              start_signal_args=(), **_kw):
-        from beeverforge.runtime.temporal.activities import _conversation_fast, _conversation_turn
+        from beeverforge.runtime.temporal.activities import _conversation_turn
         from beeverforge.runtime.temporal.io import TurnInput
 
         self.started.append(workflow)
@@ -52,8 +51,7 @@ class DoorInProcess:
                          ids=[arrival.id], in_reply_to=arrival.in_reply_to,
                          source=arrival.source, fingerprint=arrival.fingerprint,
                          via=arrival.via, language=arrival.language)
-        run = _conversation_fast if arrival.fast else _conversation_turn
-        replies = await asyncio.to_thread(run, self.project, work)
+        replies = await asyncio.to_thread(_conversation_turn, self.project, work)
         self._replies[arrival.id] = [r.model_dump(mode="json") for r in replies
                                      if r.kind != "receipt"]
         return None

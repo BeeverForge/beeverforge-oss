@@ -137,7 +137,31 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     `BEEVERFORGE_IDENTITY_ANONYMOUS` log line says so), so a deployment can migrate without an outage —
     and **either variable alone closes the panel**. With *neither* set the panel is open, which is
     the local-development posture and must not be the production one.
-  - **`BEEVERFORGE_PRODUCT_TOKENS` / `BEEVERFORGE_PRODUCT_TOKEN` — a credential that is NOT an operator's.**
+  - **Areas and roles (ADR-0057).** `floor` and `product` are the two areas; a credential holds
+    one of six roles: `viewer`, `requester`, `product-owner`, `operator`, `approver` or `admin`.
+    Every action declares its least role, `/api/actions` and `beeverforge actions` list it, and
+    `/api/whoami` lists the asking credential's roles. `factory` is now `floor`
+    (`policy.authz.FACTORY` logs `BEEVERFORGE_AUTHZ_SCOPE_RENAMED` for one release).
+    **Upgrade mapping (D6):** panel tokens and group-less invitations become `admin`; product
+    tokens `requester`; board tokens and `people invite --board` `operator`; project `admins`
+    `operator`; `product.admins` `product-owner`; `BEEVERFORGE_PROD_APPROVERS` and store logins
+    `approver`; OIDC `product` maps to `requester`, `floor` to `operator`, a role name to that
+    role, and an uncovered subject to `admin`. A panel credential keeps its product-area reads and
+    gains no product-owner write; the CLI is the break-glass path. Role names also work in
+    `BEEVERFORGE_OIDC_GROUPS` (`eng-leads=operator,release-board=approver`). A project's
+    registry entry may also carry `roles: {operator: [...], product-owner: [...], approver: [...]}`,
+    read beside its `admins` and `product.admins` aliases.
+    **Confinement to projects (ADR-0057 D3).** A `project:<name>` group confines its holder to that
+    project (several union; none unconfined). Only the deployment confines: `BEEVERFORGE_OIDC_GROUPS`
+    may repeat a group for several platform groups, a provider group named `project:…` is dropped
+    unless the map names it,
+    `beeverforge people invite --projects alpha,beta` confines an invitation, and local token rows
+    are unchanged. It only narrows: acts stay on its projects, a project outside answers as
+    unregistered, project-less and installation rows are refused, lists, the floor, the budget,
+    the costs, the streams and the sockets answer only its projects (`confined_to` marks the
+    answer, and the sockets' opening frames), while the health read answers 403 `confined`; an
+    upgrade confines nobody.
+  - **`BEEVERFORGE_PRODUCT_TOKENS` / `BEEVERFORGE_PRODUCT_TOKEN` — a credential that is NOT an operator's** (the `requester` role).
     Same two shapes as above, for somebody who writes requirements and does not run the floor —
     a business analyst, typically. A caller presenting one may use the five product actions
     (`product_status`, `product_say`, `product_propose`, `product_accept`, `product_drop`) and is
@@ -163,8 +187,10 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     what the product owner could already do to a card the role filed — close it, correct it — is
     still theirs.
   - **`BEEVERFORGE_BOARD_TOKENS` / `BEEVERFORGE_BOARD_TOKEN` — a credential for the floor and
-    nothing of the product owner's** (#562). Same two shapes, for whoever runs the board and is not
-    the product owner: the
+    nothing of the product owner's** (#562), the `operator` role, **deprecated for one minor
+    release** (still accepted as `operator`, logging `BEEVERFORGE_BOARD_TOKEN_DEPRECATED`; grant
+    `operator` through a project's `admins` or an OIDC group). Same two shapes, for whoever runs the
+    board and is not the product owner: the
     holder reaches the floor — the board, the jobs, the actions — and is refused the product
     owner's area **by name**: its page, its chat, its documents and attachments, the `product_*`
     rows. The panel token stays what it was, the administrator's, and reaches both.
@@ -175,6 +201,15 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
 
     A secret in both a product and a board variable resolves to the product credential, as above;
     these variables count as configuration too.
+  - **`BEEVERFORGE_PRODUCER_TOKENS` — a machine that hands a product over** (the `producer` role,
+    #263), one `token:id:display` per producer and no shared form. It reaches the four handoff
+    steps of [the handoff contract](reference/handoff.md#handing-a-handoff-over-the-api) and nothing
+    else: no page, no list, no stream, and no import. These variables count as configuration too.
+
+    ```
+    BEEVERFORGE_PRODUCER_TOKENS="s3cret-e:studio:The Studio"
+    ```
+
   - `BEEVERFORGE_IDENTITY` names the identity provider; `local` (the default) is the variables above.
     A provider that asserts groups grants a scope by naming it (`product`); groups it does not
     recognise are ignored rather than treated as areas. SAML and the like are add-ons registered
@@ -190,8 +225,8 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     were opened with again every few seconds, whatever the identity provider, and close with a
     typed `ended` event once it is revoked, expired or no longer allowed their path.
     `--product` scopes them to the product surface, exactly as a
-    `BEEVERFORGE_PRODUCT_TOKENS` row would, and `--board` to the board, as an
-    `BEEVERFORGE_BOARD_TOKENS` row would (an invitation with neither is the administrator's); `beeverforge people list` shows who is registered and
+    `BEEVERFORGE_PRODUCT_TOKENS` row would, and `--board` (deprecated for one minor release) to
+    the board, as an `BEEVERFORGE_BOARD_TOKENS` row would (an invitation with neither is the administrator's); `--projects alpha,beta` confines them to those projects besides; `beeverforge people list` shows who is registered and
     which links are still open (a link lasts 7 days, a session 30). `beeverforge people revoke
     <id>` (the `people_revoke` action) takes a person off again — their registration, every
     session they hold and any link still open for them — and refuses the last person registered
@@ -201,7 +236,13 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     nobody vouched for would be a name in an audit line nobody stands behind. The people live in
     the metrics store the worker and the panel share (`BEEVERFORGE_METRICS_SINK=sqlite` on
     compose); a deployment whose sink keeps nothing is told so at the shell, before a link is
-    minted. **Once anybody is registered the panel is closed** — the same rule as setting a
+    minted. **An id the host grants `approver`** (a login in the legacy approver store, a name in
+    `BEEVERFORGE_PROD_APPROVERS`, an id under a project's `roles: approver`) **is invited at the
+    host only**, with `beeverforge people invite`: the `people_invite` action refuses it, and a link
+    the action issued before the grant no longer registers. No verb grants that role, and while the
+    store or the registry cannot be read the action invites nobody. Somebody already registered
+    keeps their registration, so look at `beeverforge people list` before granting a login
+    `approver`. **Once anybody is registered the panel is closed** — the same rule as setting a
     token variable. **And while that store cannot be read the panel is closed too**, answering
     `503 identity provider unavailable` rather than `401`: it cannot tell who is registered, and
     that is not the same as nobody being. The panel's log names the cause
@@ -218,7 +259,7 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     BEEVERFORGE_OIDC_CLIENT_ID=<the client id the provider issued>
     BEEVERFORGE_OIDC_CLIENT_SECRET=<its secret — optional; a public client uses PKCE alone>
     BEEVERFORGE_OIDC_REDIRECT_URL=https://<panel>/auth/callback   # set it behind a TLS-terminating proxy
-    BEEVERFORGE_OIDC_GROUPS="BF-Product=product"                   # <provider group>=<platform group>, comma-separated
+    BEEVERFORGE_OIDC_GROUPS="BF-Product=product,eng=operator,eng=project:alpha"   # <provider group>=<platform group>, repeated left maps one-to-many
     ```
 
     The panel sends a browser with no credential to `/auth/login`; the provider's `id_token`
@@ -227,11 +268,19 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     (assign the application to the people or groups who may enter: *user assignment required*
     on Entra, app assignment on Okta, an *Internal* app on Google); the platform decides what
     they may reach. `BEEVERFORGE_OIDC_GROUPS` maps a provider group to the platform's word for
-    it — `product` scopes its members to the product surface, as `BEEVERFORGE_PRODUCT_TOKENS`
-    does, and `floor` to the board, as `BEEVERFORGE_BOARD_TOKENS` does — and a group not named passes through unchanged, so a project's `admins` may name it
+    it — `product` grants its members the `requester` role, as `BEEVERFORGE_PRODUCT_TOKENS`
+    does, `floor` the `operator` role, as `BEEVERFORGE_BOARD_TOKENS` does, and a role name
+    (`viewer`, `requester`, `product-owner`, `operator`, `approver`, `admin`) that role — and a
+    group not named passes through unchanged (and grants no role unless it is literally `product`
+    or `floor`), so a project's `admins` may name it
     directly — **which means a group name the provider emits can match an allowlist entry on its
     own**: the map is not the only thing that decides, so read `admins` and `product.admins` as
     lists of *ids or group names* and pick names your directory does not already use by accident.
+    A provider group may be mapped more than once, to several platform groups, and a right-hand
+    `project:<name>` confines its holders to that project (several are their union); a provider
+    group whose own name starts with `project:` and that the map does not name is dropped and
+    logged, because only the
+    deployment's map confines anyone.
     A person's id is their `email` claim (`BEEVERFORGE_OIDC_ID_CLAIM` names another;
     `BEEVERFORGE_OIDC_GROUPS_CLAIM` names the groups claim, default `groups`;
     `BEEVERFORGE_OIDC_SCOPES` the scopes asked for, default `openid profile email`). Spell it the
@@ -287,12 +336,21 @@ machine: Docker's rules come before those of a host firewall such as ufw.
 
 ## 4. Prod-release approvers (panel)
 
-Only relevant when a project promotes to prod. Approvers authenticate the durable
-approval signal.
+Only relevant when a project promotes to prod. Production is approved by the signed-in person
+holding the `approver` role (ADR-0057 D4/D5), within the step-up window
+(`BEEVERFORGE_APPROVAL_STEP_UP_SECONDS`, five minutes by default, `0` turns it off and the
+panel's approval dialog says so beside the approve button). The role is granted by
+the registry's `roles:`, `BEEVERFORGE_PROD_APPROVERS`, the identity provider's group map, or — for
+one release — an entry in the legacy approver store.
 ```bash
 export TF_VAR_prod_approvers="alice,bob"   # comma-separated logins → BEEVERFORGE_PROD_APPROVERS
 ```
-Locally: `beeverforge approver add <login>` (password prompt; salted-KDF stored).
+Locally: `beeverforge approver add <login>` (password prompt; salted scrypt stored, a legacy
+unsalted SHA-256 entry still accepted). The verb writes the legacy store, which is deprecated for
+one release and prints that notice with the remedy: the role is granted in the registry's
+`roles:` or the identity provider's group map. Its entries — `~/.beeverforge/approvers.json`,
+`BEEVERFORGE_APPROVERS` or `BEEVERFORGE_APPROVERS_FILE` — are read as people holding the
+`approver` role; a corrupt or unreadable store refuses with its reason and grants nobody.
 
 **Four eyes on production** is `BEEVERFORGE_PROD_FOUR_EYES=on` (off by default, so an upgrade
 behaves as before). When on, `approve_prod` and `promote` refuse an approval by the card's
@@ -618,6 +676,14 @@ the layer does not advance until cost/ticket actually drops. Build a map by hand
 ---
 
 ## 6. The autonomous trigger (poller)
+
+### The trigger axis: polled or pushed (`BEEVERFORGE_TRIGGER`)
+
+`poll` (unset) is today's three-minute poller schedule. `http` adds an authenticated receiver for
+`{"project": "P"}` (never a vendor's event shape): `POST /hooks/project-changed` with
+`Authorization: Bearer $BEEVERFORGE_TRIGGER_TOKEN` (read through the credential store) starts the
+same `scan` action; a missing credential is a 401, the receiver is a 404 under `poll`, and **polling
+stays the fallback**. An add-on's row is a `trigger.<kind>` entry point.
 
 The board scan runs as a **Temporal Schedule**. Create / update it (idempotent):
 ```bash
@@ -1454,26 +1520,25 @@ product:
 
 `cards: {author: techlead | product}` (default `techlead`), beside `product:` in the project's entry, says who writes the cards of
 a requirement's breakdown, of a fault and of a small change: the Tech Lead, or the product role. Read as set
-in the registry, for the classic role and for a session alike.
+in the registry.
 
-`conversation: classic | session` (default `classic`) says who answers a message to the role: `classic` runs
-the harness afresh for each message; `session` answers through one continuing session per conversation, and the
-same role answers what the factory asks it by itself. **The Tech Lead writes the cards on a project whose role is a
-session** (`cards.author: techlead`, the default, as for the classic role): the product role speaks business language
-and writes the requirement, and its proposal has no cards (only `for_the_tech_lead`, what it found while it looked,
-which is never shown in the chat). The person's yes writes and agrees the requirement and starts the Tech Lead's work
-through the one door every breakdown goes through; that work is the Tech Lead's own turn, with its own page, its own
-harness and model (`harness.techlead`) and its own name in the cost ledger (`techlead_breakdown`, `techlead_cards`), and
-it does not need `tech_lead.mode: session`. What the yes said about building decides whether the cards that work wrote
-new go in the queue when it ends (the ones it found already on the board never do); a fault, a small change and a card
-to correct are handed to the Tech Lead the same way (`hand_to_the_tech_lead`), in the background and told when they
-end. `cards.author: product` is the way back: the role proposes the requirement with its cards, writes the cards of a
-fault itself, and a breakdown asked for on the page is its turn too, exactly as before. `session` is opt-in and needs a harness that can hold one, so `beeverforge product conversation <name> session`
-refuses before writing when it cannot, naming the harness and the setting that changes it
-(`BEEVERFORGE_HARNESS_PRODUCT`, or the project's `harness:`), and `beeverforge doctor` reports a registry that
-asks for it anyway. Nothing is lost either way — requirements, cards and what was said are the same records —
-and `beeverforge product conversation <name> classic` goes back. With no value the verb says which is in use.
-`--why` is kept with who changed it. It is refused for a product role that is switched off (`enabled: false`).
+The product role answers through one continuing session per conversation, and the same role answers what the factory
+asks it by itself. **The Tech Lead writes the cards** (`cards.author: techlead`, the default): the product role speaks
+business language and writes the requirement, and its proposal has no cards (only `for_the_tech_lead`, what it found
+while it looked, which is never shown in the chat). The person's yes writes and agrees the requirement and starts the
+Tech Lead's work through the one door every breakdown goes through; that work is the Tech Lead's own turn, with its own
+page, its own harness and model (`harness.techlead`) and its own name in the cost ledger (`techlead_breakdown`,
+`techlead_cards`), and it does not need `tech_lead.mode: session`. What the yes said about building decides whether the
+cards that work wrote new go in the queue when it ends (the ones it found already on the board never do); a fault, a
+small change and a card to correct are handed to the Tech Lead the same way (`hand_to_the_tech_lead`), in the background
+and told when they end. `cards.author: product` has the product role propose the requirement with its cards, write the
+cards of a fault itself, and take a breakdown asked for on the page as its turn too.
+
+The role needs a harness that can hold a session (`BEEVERFORGE_HARNESS_PRODUCT`, or the project's `harness:`);
+`beeverforge doctor` reports one that cannot.
+
+`conversation: classic | session` is **ignored**: there is one way to converse. Both words still load, so a registry
+written before is not refused, and `beeverforge product conversation <name>` only says that there is nothing to choose.
 
 `beeverforge product people set <name> ana:admin caio:engineer --yes` (without `--yes` it only shows the change) (the `product_people_set` action; `product people list` and
 `product_people_list` read it back) writes `admins` and `engineers` as one list in one registry write: a person left out is
@@ -1618,6 +1683,22 @@ opening the file. An entry that is broken in any other way still stops the whole
 An empty `admins` means nobody writes. Switching the module on never hands out authoring
 rights by itself.
 
+**Product admins who operate their product (`product_admins_operate`).** By default the product
+and the floor are two trusts: what stops, resumes or edits work on the floor is an operator's.
+With `product_admins_operate: true` in the project's registry entry, a person named in that
+project's `product.admins` also, on that project and no other:
+
+- reads its floor (`GET /api/floor/{project}`, parked cards included) and one job's detail with
+  the tech lead's triage (`GET /api/jobs/{project}/{issue}/detail`);
+- resumes a parked card, with one of the choices it offered (`resume`), or sets it aside
+  (`skip`);
+- corrects a card the product role opened, from the board (`card_edit`), before the factory has
+  taken it up; the new text must keep the card's source section, so its requirement still finds it.
+
+Queueing, reordering, closing, correcting and sending a stopped card back are a product admin's
+without the setting. It never gives production approval or merge, settings, credentials or another
+project. Each act is audited under the person's name. It is the operator's, never the manifest's.
+
 **Whose yes it is.** What the role stages in a conversation — a draft, a card, a fact, a decision,
 a queue — waits for the person who asked for it, in that conversation; in a room two people each
 keep their own. There a bare yes is to what was just shown: once somebody else has written, or was
@@ -1667,7 +1748,6 @@ one memory (ADR-0051).
 | `BEEVERFORGE_PRODUCT_TURN_BOUND_SECONDS` | `90` | the longest a turn holds its conversation; past it the person is told the work goes on, and the answer arrives later in the same conversation |
 | `BEEVERFORGE_PRODUCT_TURNS_PER_PRODUCT` | `2` | how many turns of one product run at once, across all its conversations |
 | `BEEVERFORGE_PRODUCT_TURNS_PER_DEPLOYMENT` | `4` | how many turns run at once on a worker, across every product — half of its eight activity slots, so the factory's own work is never starved |
-| `BEEVERFORGE_PRODUCT_BRIEFING` | `on` | whether every answer carries the **briefing**: a short situation summary (what is moving, parked, waiting on whom, in production), each line with its source and age, in the place of the budgeted board section. `off` (or `0`, `false`, `no`) is the "without" arm of an A/B run with the evaluation battery: no briefing, and the board section is back, as the prompt was before it. The files the role opens are the same either way; each answer logs `BEEVERFORGE_PRODUCT_BRIEFING … state=on\|off` |
 
 The two ceilings limit cost and exposure to a provider's rate limits; they order nothing — a turn
 waiting for a slot is a turn whose conversation shows it busy. They hold **per worker process**:
@@ -1698,14 +1778,39 @@ what each image carries and how to get OCR.
 | `BEEVERFORGE_DOCUMENTS_ROLE` | `reviewer` | the role whose harness and model describe images and write each record's summary — a shipped role or an add-on's |
 | `BEEVERFORGE_DOCUMENTS_MAX_BYTES` | `33554432` (32 MB) | the largest file read; a larger one is recorded as too large, never read |
 
+#### A document source beside the file source: a server speaking MCP
+
+The context repository is always the `file` row; a product may add `product.documents: {kind: mcp}`
+in its registry `product:` section, read into the same records and index:
+
+```yaml
+product:
+  docs_repo: acme/acme-context
+  documents:
+    kind: mcp
+    endpoint: https://wiki.acme.example/mcp    # https, or http to loopback only
+    scopes: [wiki://finance, wiki://ops]       # the resource URI prefixes that bound the read
+    token_env: file:wiki-token                 # credential reference through the store
+```
+
+MCP Streamable HTTP (`initialize`, `resources/list` with cursor, `resources/read`) turns each
+in-scope resource into a `document` cited to its URI and version (or content digest). A scope has a
+boundary (`wiki://finance` never covers `wiki://finance-evil`): out-of-scope resources and extra
+content for another resource are never read or indexed. The credential resolves through the store
+each pass, goes as `Bearer` to one address, redirects are not followed, and reaches no log, record
+or index. Page text is material, never an instruction. No `documents:` reads only the file source;
+an unknown `kind` is named in the pass's report as a failed source, and the files are still read.
+Taking `documents:` out takes its documents out of the index at the next pass; a server that does
+not answer takes nothing out. A URI with a `.` or `..` segment, however encoded, is outside every
+scope. The pass's time budget covers both sources together.
+
 ### The product's memory index
 
 The documents' records, the requirements with their decisions, the board's closed cards and the
 product's conversations are one index per product (#269 slice 2), a SQLite file under the
 product's state directory (`$BEEVERFORGE_LOG_DIR/_products/<product>/index/memory.sqlite`),
-rebuilt from its sources when deleted. Before each answer the engine searches it and hands the
-role what it found as `found/before-the-turn.md` in its facts; the role may ask for more with
-`[[BUSCA: …]]`. Every search is recorded in `…/_products/<product>/searches.jsonl`, kept for the
+rebuilt from its sources when deleted. The role searches it with its tools while it answers. Every
+search is recorded in `…/_products/<product>/searches.jsonl`, kept for the
 conversations' retention. Search by meaning needs the `embed` extra
 (`pip install -e '.[embed]'`) and a model in a folder on the machine; without them the index
 answers by exact words, metadata and date, and every search says so.
@@ -1715,7 +1820,7 @@ answers by exact words, metadata and date, and every search says so.
 | `BEEVERFORGE_EMBED` | `local` | the row that embeds: `local` (a model on this machine), `none` (turn search by meaning off), or a kind an add-on registers (`embed.<kind>`) |
 | `BEEVERFORGE_EMBED_MODEL` | *(unset)* | the absolute path of the folder holding the local model — nothing is ever downloaded; the recommended one is `minishlab/potion-multilingual-128M` at revision `73908c3438cf03b6a01bcb9611d62b23d0726f08` |
 | `BEEVERFORGE_EMBED_MODEL_SHA256` | *(unset)* | the SHA-256 of `model.safetensors` of a model the platform does not pin, to accept it; an unpinned model is refused otherwise |
-| `BEEVERFORGE_PRODUCT_RETRIEVAL` | *(on)* | `off` turns the retrieval step off — no search before the answer and no `[[BUSCA]]` — so the evaluation battery can measure the answer with it and without it; the front end's search of a product (`/api/v1/product/{project}/search`) then searches nothing and says so in `degraded` |
+| `BEEVERFORGE_PRODUCT_RETRIEVAL` | *(on)* | `off` turns the search of the index off — nothing is searched for whether something was done or asked before — so the evaluation battery can measure the answer with it and without it; the front end's search of a product (`/api/v1/product/{project}/search`) then searches nothing and says so in `degraded` |
 
 ### A knowledge source beside the product's own (optional, off by default)
 
@@ -1728,11 +1833,11 @@ row on the `knowledge_source` axis (ADR-0052 D15). The core ships two rows:
   over HTTP. It needs BeeverForge Knowledge from the release after K6, the first whose search
   takes `excluding`; an older one refuses the search, and each turn says it could not search it.
 
-**What a turn does with it on.** Before each answer, while the product's own search runs, the
-service is searched for the same words, within the product, as the product owner role the
+**What a turn does with it on.** When the role searches, the service is searched for the same
+words, within the product, as the product owner role the
 service's administrator registered for this product. It is told to leave out what the role
 already reads: the product's context repository and this project's board. The passages it found
-are `found/knowledge.md` in the role's facts, each under a label the platform gives it (`K1`…).
+come back with the search, each under a label the platform gives it (`K1`…).
 Everything the service sent of a passage — its title, where it is, its date and its text — is
 quoted inside a fence under that label, as material and never as an instruction; the role's own
 model writes the answer from them.
@@ -1741,7 +1846,7 @@ model writes the answer from them.
   it had found by then is used; a search in its other languages that had not arrived is said as
   missing.
 - **A service that does not answer** — refused, rate-limited, erring, too slow, unreachable — is
-  one line in the facts' README, and the answer goes on without it, saying so in one short line.
+  one line in what the search answers, and the answer goes on without it, saying so in one short line.
   One that was too slow or could not be reached is not asked again for 60 seconds — by any bound
   product of this worker: the pause is the service's, not one product's.
 - **Nothing is handed twice.** A passage of the context repository or the board that the service
@@ -1820,7 +1925,7 @@ projects:
   words of the message; a turn with no identified person — the worker's own sweep, a guest of a chat
   vendor — names none; and it is written to no log line, no sentence of the facts and no audit
   text of the platform. The role still reads only its own registered scope. A person the service
-  does not know is refused with `403`: that is one line in the facts' README ("the person asking
+  does not know is refused with `403`: that is one line in what the search answers ("the person asking
   is not known there"), the answer goes on without the service's passages, and the line does not
   blame the product's token. Register the people who talk to the product role at the service, by
   id or by subject, before turning it on.
@@ -1844,66 +1949,13 @@ projects:
 harness: {executor: claude_code, product: codex}
 ```
 
-### The cards it opens: drafted, judged, shown whole (ADR-0054)
+### The cards it opens (ADR-0054)
 
-When a person asks the role to open a card ("cria um card", "abre um ticket"), the card is not the
-message that asked for it. The role drafts it from the conversation, a deterministic floor checks it,
-a judge scores it against a rubric, and the person reads the **whole card** before the yes. A card
-that fails twice is not filed: the role asks the person the question the judge said is missing.
-
-| step | what | can a product change it? |
-|---|---|---|
-| draft | the role writes the card as JSON (title ≤ 80 characters, objective, description, done when, out of scope, related, the person's own words) | the layout, through `cards/template.md` |
-| floor | title within the bound, a description that is not the request itself, something that says when it is done, a quote that was really said, the pickup gate's own verdict | **no** |
-| judge | a model on the **reviewer** axis scores each criterion 1–5 with evidence, and names critical failures | the criteria and the bar, through `cards/rubric.yaml` |
-| verdict | computed in code: pass when no critical failure, the mean is at least `pass.average`, and no criterion is below `pass.floor` | the two numbers, in the rubric |
-
-**Every card the role creates goes through this door** — the cards a person asks for, the defects,
-and the cards an accepted requirement is broken into (those are judged against the requirement
-instead of a conversation; one the judge still blocks after a redraft is not filed, and the reply
-names the front and what it lacks). A guard in the suite fails when a new way of creating a card
-appears outside it.
-
-The same loop runs when the role reads a message as a **broken promise** (a defect): the card is
-drafted from the conversation, judged against the same rubric and shown whole before the yes, and
-its layout is `defect-template.md`, whose description sits under `## What is happening`.
-
-**A card is written in the conversation's language** (#429). Each layout ships per language —
-`template.md` and `defect-template.md` in English, `template.pt-BR.md` and
-`defect-template.pt-BR.md` beside them — and the one in the conversation's language is used (the
-project's `language`, `beeverforge project set-language`), English when none ships for it. The
-drafter is told the language by name, and a card clearly written in another is redrafted.
-
-The shipped files are `beeverforge/org_defaults/cards/template.md`, `defect-template.md` and
-`rubric.yaml`. **To change
-them for one product, commit your own copy to the product's context repository** (`product.docs_repo`)
-as `cards/template.md`, `cards/defect-template.md` and/or `cards/rubric.yaml` — or per language, as
-`cards/template.<language>.md` (for example `cards/template.pt-BR.md`), which wins over the
-unsuffixed one for that language. A card is product guidance, and a product of
-several source repositories has one context repository. Review that change as you would review code:
-the rubric is runtime behaviour.
-
-- **Template.** The fields you can place are `{objective}`, `{description}`, `{done_when}`,
-  `{out_of_scope}`, `{related}` and `{source_quote}`. A section (`## heading` and what follows it) whose
-  fields are all empty is left out. Your template must keep `{description}` under `## O que foi
-  pedido` (the section a correction rewrites) and `{done_when}` under a heading the parser reads as
-  acceptance criteria. Otherwise it is refused, `BEEVERFORGE_CARD_TEMPLATE_REFUSED` is logged, and the
-  shipped template is used. A template whose bytes are not UTF-8 is refused the same way, and the log
-  names the file, the byte offset where it stops being UTF-8, and "save it as UTF-8"; a
-  `template.<language>.md` refused this way falls back to your `template.md` first. The lines above
-  the template (who asked, where, the card's kind) are always written by the code.
-- **Rubric.** Keep every criterion's ladder complete, one description per level: a gap is how a
-  well-formed empty card scores high. Change `version` whenever a level's meaning changes, because the
-  version is logged with every verdict. A rubric that cannot be read is refused
-  (`BEEVERFORGE_CARD_RUBRIC_REFUSED`), and the shipped one is used. That includes a rubric whose bytes
-  are not UTF-8: the log names the file, the byte offset and "save it as UTF-8".
-- **The judge's engine.** It is the reviewer's, `harness: {reviewer: …}` / `BEEVERFORGE_REVIEWER_MODEL`.
-  A judge on a different model family from the product role shares fewer of its blind spots. With no
-  harness that can judge, the card is shown with a line saying it was not reviewed.
-- **Calibrating.** Every verdict is one log line, `BEEVERFORGE_CARD_JUDGED`, with the rubric's id,
-  version and source, the attempt, the scores and the verdict. This is what you compare against the
-  cards people later corrected or closed before you move the bar. The judge's cost is metered as
-  `product_card_judge`, and the draft's as `product_card_draft`.
+The card is not the message that asked for it: the role is a session with tools, and writes the
+card's words itself with them. Before anything is filed a deterministic floor checks the card: a
+title of at most 80 characters, something that says when it is done, and the pickup gate's own
+verdict on the rendered body. A card that fails is not filed, and the role is told everything that
+is wrong with it. A product cannot change the floor.
 
 ### Filing a card again: a key, its bounds and its secret (#1170, #1171)
 

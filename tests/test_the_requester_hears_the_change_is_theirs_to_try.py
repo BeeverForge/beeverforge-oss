@@ -47,6 +47,7 @@ from beeverforge.memory import store as loop_store
 from beeverforge.memory.ledger import DELIVERY, QUESTION, open_loop
 from beeverforge.product import agenda, events, followup, voice
 from beeverforge.review.verdict import headline
+from beeverforge.roles import news
 from beeverforge.runtime.temporal import activities as acts
 from beeverforge.runtime.temporal.io import (
     JobParams,
@@ -109,6 +110,7 @@ def told(registry, ledger, monkeypatch) -> list[dict]:
     """What reached the door — the real `_once` and its record in between."""
     said: list[dict] = []
     monkeypatch.setattr(events, "_tell", lambda project, **kw: said.append(kw) or True)
+    monkeypatch.setattr(news, "write", lambda project, *, facts, **_kw: facts.asked)
     monkeypatch.setattr(events, "_title_of", lambda project, card: "Relatório mensal")
     monkeypatch.setattr(events, "_card_url", lambda project, card: CARD_URL)
     monkeypatch.setattr(events, "_preview_offered", lambda project, card: True)
@@ -384,7 +386,6 @@ async def test_the_activity_is_registered_and_reaches_the_event(registry, monkey
     # met #401 — none is up here
     assert heard == [(ROOM, {"card": "500", "pr_url": PR, "review": "flagged",
                              "preview_url": ""})]
-    assert events.PRODUCERS[events.READY_FOR_YOU].endswith("::tell_the_requester")
 
 
 _TOLD: list[ReadyForYouInput] = []

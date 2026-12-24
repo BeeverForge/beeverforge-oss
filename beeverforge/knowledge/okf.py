@@ -71,6 +71,7 @@ SCOPE_LIMIT = (
     "authoritative — it is a reading of what the system DOES, never a specification of what it "
     "SHOULD do, and it authorises no change on its own.")
 OKF_INDEX_FILE = "index.md"
+CORRECTED_HEADING = "Corrected by a person"
 
 _FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n(.*)\Z", re.DOTALL)
 
@@ -174,6 +175,8 @@ def render_concept(concept: Concept) -> str:
         head["description"] = concept.description
     if concept.module:
         head["module"] = concept.module
+    if concept.corrections:
+        head["corrections"] = concept.corrections
     generated = {k: v for k, v in (("by", concept.generated_by), ("at", concept.generated_at)) if v}
     if generated:
         head["generated"] = generated
@@ -195,7 +198,8 @@ def render_concept(concept: Concept) -> str:
         lines.append("")
     for heading, items in (("Depends on", concept.depends_on),
                            ("Consumed by", concept.consumed_by),
-                           ("Gaps and caveats", concept.caveats)):
+                           ("Gaps and caveats", concept.caveats),
+                           (CORRECTED_HEADING, concept.corrected)):
         if items:
             lines += [f"## {heading}", "", *[f"- {i}" for i in items], ""]
     return "\n".join(lines).rstrip() + "\n"
@@ -228,6 +232,7 @@ def parse_concept(text: str) -> Concept | None:
         generated_by=str(generated.get("by") or "") if isinstance(generated, dict) else "",
         generated_at=str(generated.get("at") or "") if isinstance(generated, dict) else "",
         module=str(head.get("module") or ""),
+        corrections=[str(i) for i in (head.get("corrections") or [])],
         sources=[ConceptSource(**s) for s in (head.get("sources") or [])
                  if isinstance(s, dict) and s.get("path")],
     )
@@ -249,6 +254,35 @@ def with_sources(text: str, sources: Iterable[ConceptSource]) -> str | None:
         return None
     head["sources"] = [{k: v for k, v in s.model_dump().items() if v} for s in sources]
     return "---\n" + _dump(head).rstrip() + "\n---\n" + match.group(2)
+
+
+def amended(text: str, *, status: str, corrections: list[str], notes: list[str]) -> str | None:
+    """`text`, a concept file, with its `status` and `corrections` set and `notes` it does not
+    hold yet added under "Corrected by a person" — the rest as it was. None when it carries no
+    front matter a reader could parse."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    match = _FRONTMATTER.match(text)
+    if match is None:
+        return None
+    try:
+        head = yaml_io.load(match.group(1)) or {}
+    except yaml.YAMLError:
+        return None
+    if not isinstance(head, dict):
+        return None
+    head["status"] = status
+    head.pop("corrections", None)
+    if corrections:
+        head["corrections"] = corrections
+    body = match.group(2).rstrip()
+    new = [n for n in notes if n not in body]
+    if new:
+        title = f"## {CORRECTED_HEADING}"
+        before, found, after = body.partition(title)
+        lines = "\n".join(f"- {n}" for n in new)
+        body = (f"{before}{title}\n\n{lines}\n{after.lstrip(chr(10))}" if found
+                else f"{body}\n\n{title}\n\n{lines}")
+    return "---\n" + _dump(head).rstrip() + "\n---\n" + body.rstrip() + "\n"
 
 
 def render_manifest(manifest: OkfManifest) -> str:
@@ -500,7 +534,8 @@ def render_index(manifest: OkfManifest, concepts: list[Concept]) -> str:
             lines += [f"### {kind}", ""]
             for concept, where in [(c, p) for c, p in where_each if c.type == kind]:
                 summary = f" — {concept.description}" if concept.description else ""
-                lines.append(f"- [{concept.title}]({where.as_posix()}){summary}")
+                mark = "" if concept.status == "stable" else f" **({concept.status})**"
+                lines.append(f"- [{concept.title}]({where.as_posix()}){mark}{summary}")
             lines.append("")
 
     if manifest.coverage:

@@ -656,6 +656,18 @@ NARRATION: dict[str, dict[str, str]] = {
                  "min e depois em intervalos maiores, por até {hours} horas. Ninguém precisa "
                  "fazer nada."},
     # a try that pays for a run again keeps its own, shorter bound (`classify.remedy_for`)
+    "park.passed": {
+        "en": "▶️ What stopped this has passed: the factory tried again by itself and it went "
+              "through. It had stopped on: {why}. Nothing is asked of anybody.",
+        "pt-BR": "▶️ O que parou isto já passou: a fábrica tentou de novo sozinha e funcionou. "
+                 "Tinha parado em: {why}. Nada é pedido a ninguém."},
+    "park.passed.pr": {
+        "en": "▶️ What stopped this has passed: the factory tried again by itself and it went "
+              "through. It had stopped on: {why}. Left: its pull request has to pass its checks "
+              "and be merged.",
+        "pt-BR": "▶️ O que parou isto já passou: a fábrica tentou de novo sozinha e funcionou. "
+                 "Tinha parado em: {why}. Falta o pull request passar nas verificações e receber "
+                 "o merge."},
     "service.paid": {
         "en": "⏳ This stopped on {detail}. The factory runs it again by itself in {minutes} min, "
               "and only a few times, because each run starts the work over. Nobody needs to do "
@@ -1282,6 +1294,39 @@ NARRATION: dict[str, dict[str, str]] = {
         "en": "{n} of its {total} criteria were checked by nothing that ran",
         "pt-BR": "{n} dos seus {total} critérios não foram verificados por nada que tenha "
                  "corrido"},
+    "merge.held.not-verified.which": {
+        "en": "{n} of its {total} criteria were checked by nothing that ran ({what})",
+        "pt-BR": "{n} dos seus {total} critérios não foram verificados por nada que tenha "
+                     "corrido ({what})"},
+    "merge.released": {
+        "en": "{held}; to release it: {how}",
+        "pt-BR": "{held}; para liberar: {how}"},
+    "merge.released.read": {
+        "en": "a person reads the change and merges it",
+        "pt-BR": "uma pessoa lê a mudança e faz o merge"},
+    "merge.released.checks": {
+        "en": "the project's checks run and pass, or a person merges it",
+        "pt-BR": "as verificações do projeto correm e passam, ou uma pessoa faz o merge"},
+    "merge.released.change": {
+        "en": "the change is corrected until the review finds it met, or a person merges it",
+        "pt-BR": "a mudança é corrigida até a revisão a dar como atendida, ou uma pessoa faz "
+                     "o merge"},
+    "merge.released.by-hand": {
+        "en": "a person verifies it and merges",
+        "pt-BR": "uma pessoa verifica e faz o merge"},
+    "merge.released.proof": {
+        "en": "a check the project runs executes what is unproven, or a person merges it",
+        "pt-BR": "uma verificação que o projeto corre executa o que falta provar, ou uma "
+                     "pessoa faz o merge"},
+    "merge.released.review": {
+        "en": "a review of it finishes, or a person merges it",
+        "pt-BR": "uma revisão dela termina, ou uma pessoa faz o merge"},
+    "merge.released.give-back": {
+        "en": "the change gives that back, or a person merges it",
+        "pt-BR": "a mudança devolve o que tirou, ou uma pessoa faz o merge"},
+    "merge.released.look": {
+        "en": "a person looks at it running and merges",
+        "pt-BR": "uma pessoa a vê a funcionar e faz o merge"},
     "merge.held.review-unread": {
         "en": "the independent review did not finish, so nobody has judged the change",
         "pt-BR": "a revisão independente não terminou, então ninguém julgou a mudança"},
@@ -2479,6 +2524,16 @@ AUTONOMY: dict[str, dict[str, str]] = {
     "label.ended": {"en": "ended by", "pt-BR": "encerrado por"},
     # ── the Cost panel's product section (#605): the product role's calls, apart from the board's ─
     "label.board": {"en": "board", "pt-BR": "board"},
+    # what a message to each role's session cost (#1293)
+    "label.per_message": {"en": "cost per message of a conversation",
+                          "pt-BR": "custo por mensagem de uma conversa"},
+    "label.per_role": {"en": "conversations of", "pt-BR": "conversas com"},
+    "label.per_product": {"en": "the product owner", "pt-BR": "o product owner"},
+    "label.per_techlead": {"en": "the tech lead", "pt-BR": "o tech lead"},
+    "label.per_messages": {"en": "messages", "pt-BR": "mensagens"},
+    "label.per_median": {"en": "median", "pt-BR": "mediana"},
+    "label.per_max": {"en": "maximum", "pt-BR": "máximo"},
+    "label.per_unreported": {"en": "cost not reported", "pt-BR": "custo não informado"},
     "label.product": {"en": "product owner — calls, not tasks",
                       "pt-BR": "product owner — chamadas, não tarefas"},
     "label.product_calls": {"en": "calls", "pt-BR": "chamadas"},

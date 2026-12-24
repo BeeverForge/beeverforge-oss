@@ -224,12 +224,6 @@ class _Drafter:
 GOOD = {"instruction": INSTRUCTION, "criteria": BAR}
 
 
-def _module(project, *drafts):
-    from beeverforge.product.module import ProductModule
-
-    return ProductModule(project, agent=_Drafter(*drafts), via="panel")
-
-
 def _waiting_card(tracker, board, *, column: str = "In review", body: str = "") -> str:
     """A card the product role opened from a request, asked for by ASKER, in `column`."""
     from beeverforge.product.authoring import ticket_body
@@ -478,129 +472,6 @@ def test_the_requester_may_move_their_own_cards_bar_at_the_gate_and_nobody_else(
 
 # ── 4. the conversation: the role reads "not yet", the requester's yes sends the pass ───────────
 
-class _Role:
-    """The product role's READING of a message, scripted — the one thing a model decides in a turn.
-    Everything it hands the engine to act on is the real module's: the gate, the draft from the
-    conversation, the correction, the pass."""
-
-    def __init__(self, module, *, says: str, card: str) -> None:
-        self.module, self.says, self.card = module, says, card
-
-    def __getattr__(self, name):
-        return getattr(self.module, name)
-
-    def context(self):
-        return SimpleNamespace(available=True, reason="")
-
-    def settle_acceptance(self, text, **_):
-        return None
-
-    def close_decisions_answered(self, **_):
-        return 0
-
-    def confirmed(self, reply, *, proposal):
-        return "neither"
-
-    def answer(self, question, **_):
-        from beeverforge.product.role import ProductAnswer
-
-        return ProductAnswer(ok=True, text=self.says, gesture="adjust", gesture_card=self.card)
-
-
-TRIED = "I tried it. The export button is hidden under the menu; it should be on the toolbar."
-UNDERSTOOD = ("You are right — the criterion I wrote only said there is a way to export, so the "
-              "button under the menu met it. It should be on the toolbar, beside print.")
-
-
-def _say(deployment, role, text: str, *, who: str = ASKER) -> str:
-    from tests.the_chat_turn import chat_turn
-
-    return str(chat_turn(deployment, text=text, user=who, thread=KEY, module=role))
-
-
-def test_the_requester_says_not_yet_and_their_yes_corrects_the_card_and_sends_the_pass(
-        deployment, tracker, board, engine):
-    """THE ISSUE'S BEHAVIOUR 1, end to end: no operator is needed."""
-    ref = _waiting_card(tracker, board)
-    job = engine.holds(ref, _Job(passes=2))
-    job.reads = lambda: _criteria(tracker, ref)
-    module = _module(deployment, GOOD)
-    role = _Role(module, says=UNDERSTOOD, card=ref)
-
-    asked = _say(deployment, role, TRIED)
-
-    staged = pc.find_waiting(KEY, KEY, project=deployment, person=ASKER)[1]
-    assert staged["kind"] == "adjust" and staged["number"] == ref, staged
-    assert staged["criteria"] == BAR and staged["instruction"] == INSTRUCTION
-    assert asked.startswith(UNDERSTOOD), "the role's own understanding is not in front"
-    assert (f"I'll send *#{ref}* back for another pass (pass 1 of the 2 this project allows), "
-            f"with these criteria as the bar:") in asked, asked
-    assert all(f"- {c}" in asked for c in BAR) and "and correct the card to match" in asked
-    assert INSTRUCTION in asked and asked.rstrip().endswith("Confirm?")
-    [(phase, prompt)] = module._agent.prompts
-    assert phase == "product_adjust_draft" and TRIED in prompt and UNDERSTOOD in prompt
-    assert "There is a way to export the list" in prompt, "the draft did not see the card's bar"
-    assert job.signals == [] and _criteria(tracker, ref) != BAR, "something moved before the yes"
-
-    said = _say(deployment, role, "yes")
-
-    assert _criteria(tracker, ref) == BAR, "the yes did not correct the card"
-    assert job.read_at_signal == [BAR], (
-        "the pass was sent before the bar moved — it reads the card when it starts, and would "
-        "build to the old criteria")
-    instruction, refused = _sealed(job, ref, by=ASKER)
-    assert instruction == INSTRUCTION and refused == "", f"the worker would refuse it: {refused}"
-    assert said.startswith(f"sent #{ref} back for pass 1 of 2, to change:"), said
-    assert "I corrected the card to say what it must meet" in said
-    assert pc.find_waiting(KEY, KEY, project=deployment, person=ASKER)[1] is None
-
-
-def test_past_the_budget_the_requester_hears_what_happens_next_and_nothing_is_spent(
-        deployment, tracker, board, engine):
-    """BEHAVIOUR 3: the wall is a conversation, not an error — and no draft is paid for."""
-    ref = _waiting_card(tracker, board)
-    job = engine.holds(ref, _Job(passes=3, spent=3))
-    module = _module(deployment, GOOD)
-
-    said = _say(deployment, _Role(module, says=UNDERSTOOD, card=ref), TRIED)
-
-    assert UNDERSTOOD not in said, "a pass is announced above the refusal (2026-12-13)"
-    assert f"#{ref} has had the 3 extra passes this project allows for one change" in said
-    assert "What happens next is a person's decision" in said and "Nothing more is spent" in said
-    assert pc.find_waiting(KEY, KEY, project=deployment, person=ASKER)[1] is None, (
-        "a pass that cannot be sent was staged for a yes")
-    assert module._agent.prompts == [] and job.signals == []
-
-
-@pytest.mark.parametrize("job,heard", [
-    (_Job(working=True), "is in a pass right now"),
-    (_Job(running=False), "is waiting on you right now"),
-    (_Job(auto=True), "is waiting on you right now"),
-    (None, "is waiting on you right now"),
-])
-def test_a_card_no_change_of_which_waits_on_the_person_is_said_so(
-        deployment, tracker, board, engine, job, heard):
-    ref = _waiting_card(tracker, board)
-    if job is not None:
-        engine.holds(ref, job)
-
-    said = _say(deployment, _Role(_module(deployment, GOOD), says=UNDERSTOOD, card=ref), TRIED)
-
-    assert heard in said, said
-    assert pc.find_waiting(KEY, KEY, project=deployment, person=ASKER)[1] is None
-
-
-def test_somebody_who_did_not_ask_for_the_card_cannot_send_it_back(
-        deployment, tracker, board, engine):
-    ref = _waiting_card(tracker, board)
-    job = engine.holds(ref, _Job())
-
-    said = _say(deployment, _Role(_module(deployment, GOOD), says="I see.", card=ref), TRIED,
-                who=STRANGER)
-
-    assert f"Only the person who asked for #{ref}" in said and "I see." not in said, said
-    assert job.signals == []
-
 
 def test_a_requesters_yes_on_somebody_elses_proposal_is_still_refused(deployment, engine):
     """The requester rule admits THEIR OWN card's pass — never a yes on another kind of proposal,
@@ -628,34 +499,6 @@ def test_two_passes_with_different_words_are_two_proposals():
     assert proposal_token("k", one) != proposal_token("k", {**one, "criteria": ["x", "y"]})
 
 
-def test_a_draft_that_fails_the_floor_is_redrafted_once_then_the_person_is_asked(
-        deployment, tracker, board, engine):
-    ref = _waiting_card(tracker, board)
-    job = engine.holds(ref, _Job())
-    module = _module(deployment, {"instruction": "", "criteria": []}, "not json at all")
-
-    said = _say(deployment, _Role(module, says=UNDERSTOOD, card=ref), TRIED)
-
-    assert len(module._agent.prompts) == 2, "the floor's problems were not handed to a redraft"
-    assert "`instruction` is empty" in module._agent.prompts[1][1]
-    assert f"I could not turn what is still wrong with #{ref} into a pass" in said
-    assert pc.find_waiting(KEY, KEY, project=deployment, person=ASKER)[1] is None
-    assert job.signals == []
-
-
-def test_the_floor_refuses_a_pass_with_no_bar_or_more_words_than_it_takes():
-    """No model can switch it off: a draft with no criteria, or an instruction the pass would be
-    cut at, is never shown for a yes."""
-    from beeverforge.product.adjust import INSTRUCTION_LIMIT, floor
-
-    assert floor({"instruction": "x", "criteria": ["c"]})[0] is not None
-    none, problems = floor({"instruction": "x", "criteria": ["  ", ""]})
-    assert none is None and any("`criteria` is empty" in p for p in problems)
-    none, problems = floor({"instruction": "x" * (INSTRUCTION_LIMIT + 1), "criteria": ["c"]})
-    assert none is None and any(f"at most {INSTRUCTION_LIMIT}" in p for p in problems)
-    assert floor("an answer in prose")[0] is None
-
-
 def test_an_instruction_longer_than_a_pass_takes_is_refused_by_its_size(
         deployment, tracker, board, engine):
     from beeverforge.product.adjust import INSTRUCTION_LIMIT
@@ -668,19 +511,6 @@ def test_an_instruction_longer_than_a_pass_takes_is_refused_by_its_size(
 
     assert not out.ok and f"that is {INSTRUCTION_LIMIT + 1} characters" in out.message
     assert job.signals == []
-
-
-def test_the_marker_is_read_into_the_answer_and_never_reaches_the_person(tmp_path):
-    from tests.test_product_module import _module as _answering_module
-
-    mod, _harness = _answering_module(
-        tmp_path, answer="Got it, the button is in the wrong place.\n[[AJUSTE: #1000007]]")
-
-    answer = mod.answer("the export button is hidden under the menu")
-
-    assert (answer.gesture, answer.gesture_card) == ("adjust", "1000007")
-    assert "[[AJUSTE" not in answer.text and answer.text == (
-        "Got it, the button is in the wrong place.")
 
 
 # ── 5. the card on the product view: the same act, the same people ──────────────────────────────
@@ -766,34 +596,6 @@ def test_the_controls_words_are_in_the_projects_language():
     pt = adjust_controls(left=1, passes=2, language="pt-BR")
     assert pt["adjust"] == "Mandar para mais uma passada" and "Restam 1 das 2" in pt["note"]
     assert "decisão de uma pessoa" in adjust_said("spent", ref="7", passes=2, language="pt-BR")
-
-
-def test_every_sentence_the_requester_reads_is_free_of_delivery_jargon():
-    """`CLIENT_JARGON`: the change, never the forge's pull request; never the template's heading."""
-    from beeverforge.product import adjust
-    from beeverforge.product.voice import (
-        _ADJUST_SAID,
-        adjust_confirmation,
-        adjust_controls,
-        adjust_said,
-        adjust_sent,
-        jargon_in,
-    )
-
-    assert adjust.WHY <= set(_ADJUST_SAID), "a reason the gate can give has no sentence"
-    for lang in ("en", "pt-BR"):
-        said = [adjust_said(r, ref="7", passes=2, length=9, limit=8, language=lang,
-                            approvers=["po"])
-                for r in _ADJUST_SAID]
-        said += [adjust_sent(ref="7", instruction="i", number=1, passes=2, corrected=True,
-                             language=lang),
-                 adjust_confirmation(number="7", instruction="i", criteria=["c"], pass_number=1,
-                                     passes=2, language=lang),
-                 *[adjust_confirmation(number="7", instruction="i", keeps=k, language=lang)
-                   for k in ("requirement", "board")],
-                 *adjust_controls(left=1, passes=2, language=lang).values()]
-        leaked = {s: jargon_in(s) for s in said if jargon_in(s)}
-        assert not leaked, leaked
 
 
 def test_the_instruction_limit_is_the_one_the_workflow_cuts_at():

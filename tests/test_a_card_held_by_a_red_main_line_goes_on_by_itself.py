@@ -586,3 +586,26 @@ def test_the_hold_is_written_by_the_gate_that_was_measured(tmp_path):
     assert base_red_hold.measured("p", at="c2", gate="g", red=[], root=tmp_path) == (None, True)
     assert base_red_hold.load("p", root=tmp_path) is None
 
+
+
+def test_every_writer_of_the_hold_takes_one_lock_identity(tmp_path, monkeypatch):
+    """Under `BEEVERFORGE_LOCK=shared` the key is the lock: two keys are two locks."""
+    from types import SimpleNamespace
+
+    from beeverforge import locks
+    from beeverforge.orchestrator import base_red_hold
+
+    real, taken = locks.lock_for, []
+
+    def recorded(path, *, key="", kind=None):
+        taken.append(key or str(path))
+        return real(path, key=key, kind=kind)
+
+    monkeypatch.setattr(locks, "lock_for", recorded)
+    base_red_hold.raise_hold("p", base="a" * 40, seen=[("test", "t::one")], card="#1",
+                             root=tmp_path)
+    base_red_hold.measured("p", at="b" * 40, gate="test", red=["t::one"], root=tmp_path)
+    base_red_hold.reconcile("p", SimpleNamespace(red_gates={"test": ["t::one"]},
+                                                 red_commit="c" * 40), root=tmp_path)
+
+    assert len(taken) == 3 and len(set(taken)) == 1, taken

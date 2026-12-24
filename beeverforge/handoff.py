@@ -325,6 +325,10 @@ def _read_zip(source: Path) -> tuple[list[_Entry], list[Finding]]:
             for info in archive.infolist():
                 raw = info.filename
                 if info.is_dir():
+                    if stat.S_ISLNK(info.external_attr >> 16):
+                        findings.append(_finding(
+                            _shown(raw.rstrip("/")), "is a link; a handoff holds no links"))
+                        continue
                     text = raw.replace("\\", "/")
                     if not text.startswith("/") and all(part in ("", ".")
                                                        for part in text.split("/")):

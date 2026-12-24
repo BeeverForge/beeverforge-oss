@@ -3091,6 +3091,29 @@ def _harness_binary(project) -> str:
     return harness_binary(harness_kind(project, "executor"))
 
 
+def image_in_effect(project, *, sandbox: str, proof: Proof | None, held: bool) -> dict:
+    """The image this project's next job runs, for a read (#665): the reference, its digest when
+    one is known, and the sentence that says which. A digest is known when the reference names one,
+    or when the proof that lets the project be picked up read one for this very reference — never
+    from a proof that no longer holds, whose tag may point elsewhere by now."""
+    from beeverforge.adapters.sandbox.registry import box_traits
+    from beeverforge.factory import resolve_box_image
+
+    if not box_traits(sandbox).honours_image:
+        return {"image_in_effect": "", "digest_in_effect": "", "image_said": ""}
+    image = resolve_box_image(project, sandbox=sandbox)
+    _name, _at, digest = image.partition("@")
+    if digest:
+        said = f"the box image in effect is {image}, named by digest"
+    elif (not held and proof is not None and proof.image == image
+          and proof.digest.startswith("sha256:")):
+        digest = proof.digest
+        said = f"the box image in effect is {image} at {digest}, the digest its box proof read"
+    else:
+        said = f"the box image in effect is {image}, named only by a tag: its digest is not known"
+    return {"image_in_effect": image, "digest_in_effect": digest, "image_said": said}
+
+
 # ── the gate (ADR-0037 D5) ──────────────────────────────────────────────────────────────────────
 
 def _current_digest(image: str) -> str:
@@ -3835,7 +3858,13 @@ def health(project) -> dict:
         return {"state": "unknown", "detail": "the proof could not be read from here",
                 "gate": "", "image": "", "at": ""}
 
+    try:
+        in_effect = image_in_effect(project, sandbox=sandbox, proof=proof, held=bool(held))
+    except Exception as exc:  # noqa: BLE001 — the gate's own sentence says what is wrong
+        log.info("could not name the box image of %s (%s)", project.name, type(exc).__name__)
+        in_effect = {"image_in_effect": "", "digest_in_effect": "", "image_said": ""}
     return {
+        **in_effect,
         # `held` is what the POLLER acts on, so it is what decides the badge — not the proof's own
         # `ok`. A proof that succeeded against an image that has since moved is `ok` and expired,
         # and showing green there would be the panel disagreeing with the factory.

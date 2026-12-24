@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, RootModel
+from pydantic import BaseModel, ConfigDict, Field, RootModel, model_serializer, model_validator
 
 #: A count or an amount, sent as the route computed it — see the module's last paragraph.
 Number = int | float
@@ -37,6 +37,49 @@ class ReadModel(BaseModel):
     """A body one read route answers: its named fields, and whatever else it carries."""
 
     model_config = ConfigDict(extra="allow")
+
+
+class ListRead(ReadModel):
+    """A bare list when unconfined; `{items, confined_to}` when confined."""
+
+    confined_to: list[str] | None = None
+
+    @property
+    def root(self) -> list[Any]:
+        """The rows, under the name the old `RootModel` list answered them."""
+        return self.items  # type: ignore[attr-defined]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _list_or_confined(cls, data):
+        if isinstance(data, list):
+            return {"items": data}
+        return data
+
+    @model_serializer(mode="wrap")
+    def _answer(self, handler, info):
+        data = handler(self)
+        if info.mode == "json":
+            if data.get("confined_to") is None:
+                return data.get("items", [])
+            return {"items": data.get("items", []), "confined_to": data["confined_to"]}
+        return data
+
+    @classmethod
+    def __get_pydantic_json_schema__(cls, core_schema, handler):
+        """BOTH SHAPES ARE DESCRIBED: a client generated from the description of an object alone
+        could not read the bare list an unconfined caller is answered."""
+        written = handler(core_schema)
+        confined = handler.resolve_ref_schema(written)
+        rows = dict(confined["properties"]["items"])
+        rows.pop("title", None)
+        described = {k: confined.pop(k) for k in ("title", "description") if k in confined}
+        names = {"type": "array", "items": {"type": "string"}, "title": "Confined To"}
+        whole = {**confined, "required": ["items", "confined_to"],
+                 "properties": {**confined["properties"], "confined_to": names}}
+        confined.clear()
+        confined.update({**described, "anyOf": [rows, whole]})
+        return written
 
 
 class Refusal(ReadModel):
@@ -111,6 +154,8 @@ class FloorRead(ReadModel):
     census_line: str | None = None
     per_project: dict[str, Any] | None = None
     ok: bool | None = None
+    #: the projects a confined caller's answer is cut to, sorted; absent for an unconfined caller
+    confined_to: list[str] | None = None
 
 
 # ── the projects ────────────────────────────────────────────────────────────────────────────────
@@ -118,8 +163,9 @@ class FloorRead(ReadModel):
 class ProjectRow(ReadModel):
     """One project this deployment runs: the kind of each axis, its board, whether pickup is on,
     the labels it picks up first (`pickup_priority`, empty for board order) and its box's verdict
-    (`box_prove.health`). `board` is the tracker's board option as the registry holds it, a number
-    or a name."""
+    (`box_prove.health`), whose `image_in_effect`, `digest_in_effect` (empty when only a tag is
+    known) and `image_said` name the image the next job runs. `board` is the tracker's board option
+    as the registry holds it, a number or a name."""
 
     name: str | None = None
     repo_path: str | None = None
@@ -137,8 +183,10 @@ class ProjectRow(ReadModel):
     pickup_requires_any: list[str] | None = None
 
 
-class ProjectsRead(RootModel[list[ProjectRow]]):
-    """`/api/projects` — the projects this deployment runs."""
+class ProjectsRead(ListRead):
+    """`/api/projects` — the projects this deployment runs; `confined_to` when confined."""
+
+    items: list[ProjectRow] = Field(default_factory=list)
 
 
 class AddressRead(ReadModel):
@@ -175,18 +223,23 @@ class CoordinatorMessage(ReadModel):
     kind: str | None = None
 
 
-class CoordinatorMessagesRead(RootModel[list[CoordinatorMessage]]):
+class CoordinatorMessagesRead(ListRead):
     """`/api/coordinator/messages` — the coordinators' recent narrated updates."""
+
+    items: list[CoordinatorMessage] = Field(default_factory=list)
 
 
 class PromoteRead(ReadModel):
     """`/api/promote/{project}/{issue}` — what the production approval asks: the latest tag, the
-    suggested bumps of it, who may approve, and the prefix a release tag carries."""
+    suggested bumps of it, who may approve, the prefix a release tag carries, and the step-up
+    window the dialog shows."""
 
     latest_tag: str | None = None
     suggestions: dict[str, str | None] | None = None
     approvers: list[Any] | None = None
     tag_prefix: str | None = None
+    step_up_seconds: int | None = None
+    step_up_problem: str | None = None
 
 
 # ── the jobs ────────────────────────────────────────────────────────────────────────────────────
@@ -205,8 +258,10 @@ class JournalJob(ReadModel):
     note: str | None = None
 
 
-class JournalJobs(RootModel[list[JournalJob]]):
+class JournalJobs(ListRead):
     """The local jobs, the most recently updated first."""
+
+    items: list[JournalJob] = Field(default_factory=list)
 
 
 class Option(ReadModel):
@@ -256,6 +311,8 @@ class EngineJobsRead(ReadModel):
     ui_hint: str | None = None
     error: str | None = None
     intake: dict[str, Any] | None = None
+    #: the projects a confined caller's jobs are cut to, sorted; absent for an unconfined caller
+    confined_to: list[str] | None = None
 
 
 class JobDetailRead(ReadModel):
@@ -446,8 +503,10 @@ class InboxItem(ReadModel):
     accepted: dict[str, Any] | None = None
 
 
-class InboxRead(RootModel[list[InboxItem]]):
+class InboxRead(ListRead):
     """`/api/inbox` — what needs a person right now, in one shape for every channel."""
+
+    items: list[InboxItem] = Field(default_factory=list)
 
 
 class ParkedDecision(ReadModel):
@@ -458,8 +517,10 @@ class ParkedDecision(ReadModel):
     decision: dict[str, Any] | None = None
 
 
-class DecisionsRead(RootModel[list[ParkedDecision]]):
+class DecisionsRead(ListRead):
     """`/api/decisions` — every job parked on a person's decision, with its question and options."""
+
+    items: list[ParkedDecision] = Field(default_factory=list)
 
 
 # ── the budget ──────────────────────────────────────────────────────────────────────────────────
@@ -482,10 +543,12 @@ class BudgetRow(ReadModel):
 
 
 class BudgetRead(ReadModel):
-    """`/api/budget` — one row per credential, and the one row a single sentence renders."""
+    """`/api/budget` — one row per credential, and the one row a single sentence renders;
+    `confined_to` when the caller is confined."""
 
     summary: BudgetRow | None = None
     rows: list[BudgetRow] | None = None
+    confined_to: list[str] | None = None
 
 
 # ── the loops and the messages ──────────────────────────────────────────────────────────────────
@@ -556,8 +619,10 @@ class ProductProject(ReadModel):
     name: str | None = None
 
 
-class ProductProjectsRead(RootModel[list[ProductProject]]):
+class ProductProjectsRead(ListRead):
     """`/api/product/projects` — the projects that have a product role, by name and nothing else."""
+
+    items: list[ProductProject] = Field(default_factory=list)
 
 
 class SentFile(ReadModel):
@@ -672,6 +737,8 @@ class MetricsRead(ReadModel):
     #: the door before the lane, measured: ESCAPED and FALSE HOLDS and their rows
     #: (`metrics_view.readiness_block`)
     readiness: dict[str, Any] | None = None
+    #: the projects a confined caller's costs are cut to, sorted; absent for an unconfined caller
+    confined_to: list[str] | None = None
 
 
 # ── the product's system layer ──────────────────────────────────────────────────────────────────
@@ -890,12 +957,15 @@ class SystemRead(ReadModel):
 # ── who is asking, and what may be asked ────────────────────────────────────────────────────────
 
 class WhoamiRead(ReadModel):
-    """`/api/whoami`. `scopes: None` is unscoped — not `[]`, which is no area at all."""
+    """`/api/whoami`. `scopes: None` is unscoped — not `[]`, which is no area at all.
+    `projects: None` is unconfined — not `[]`, which reaches no project."""
 
     id: str | None = None
     display: str | None = None
     known: bool | None = None
     scopes: list[str] | None = None
+    roles: list[str] | None = None
+    projects: list[str] | None = None
     logout: str | None = None
 
 
@@ -910,6 +980,7 @@ class ActionRow(ReadModel):
     required: list[str] | None = None
     optional: list[str] | None = None
     needs_admin: bool | None = None
+    role: str | None = None
     installation: bool | None = None
     params: dict[str, str] | None = None
     choose_when: str | None = None
@@ -920,6 +991,36 @@ class ActionRow(ReadModel):
 
 class ActionsRead(RootModel[list[ActionRow]]):
     """`/api/actions` — the catalogue of what this deployment can be asked to do."""
+
+
+class AuditRecordRow(ReadModel):
+    """One durable audit record of a call to an action (`observability/audit.py`): who asked,
+    through which identity provider and transport, the action and its redacted parameters, the
+    outcome (`ok`, `code`, `reason`), the correlation id, the deployment, the project and its
+    product when there is one, and the time."""
+
+    ts: str | None = None
+    actor_id: str | None = None
+    actor_display: str | None = None
+    actor_label: str | None = None
+    identity_provider: str | None = None
+    via: str | None = None
+    action: str | None = None
+    params: dict[str, Any] | None = None
+    ok: bool | None = None
+    code: str | None = None
+    reason: str | None = None
+    correlation_id: str | None = None
+    deployment: str | None = None
+    project: str | None = None
+    product: str | None = None
+
+
+class AuditRead(ListRead):
+    """`/api/v1/audit` — audit records by actor, action, project, outcome and period, the same
+    filters and bound as `beeverforge audit`; `confined_to` when confined."""
+
+    items: list[AuditRecordRow] = Field(default_factory=list)
 
 
 # ── the deployment ──────────────────────────────────────────────────────────────────────────────
@@ -950,12 +1051,45 @@ class AddonRow(ReadModel):
 
 class VersionRead(ReadModel):
     """`/api/v1/version` — which version this deployment runs, and what is installed into it.
-    `image` is null outside an image; `address_kind` is null on an install with no engine client."""
+    `image` is null outside an image; `address_kind` is null on an install with no engine client.
+    `reads` lists the typed reads this core serves — an older client ignores it, and a client
+    against a core without it keeps its own behaviour."""
 
     version: str | None = None
     image: ImageRead | None = None
     engine: EngineAddressRead | None = None
     addons: list[AddonRow] | None = None
+    reads: list[str] | None = None
+
+
+class MayAction(ReadModel):
+    """One catalogued row's decision for this caller on this project or card."""
+
+    allowed: bool | None = None
+    reason: str | None = None
+    why: str | None = None
+    reads: bool | None = None
+    per_card: bool | None = None
+    per_param: str | None = None
+    step_up: bool | None = None
+
+
+class MayRead(ReadModel):
+    """`/api/v1/may` — what this caller may do on a project, or on one card of it. `card` is null
+    for the project's answer; `roles` is every role the caller holds there, from every grant
+    source; `actions` maps every catalogued row its decision."""
+
+    project: str | None = None
+    card: str | None = None
+    roles: list[str] | None = None
+    actions: dict[str, MayAction] | None = None
+
+
+class NoSuchProjectRead(ReadModel):
+    """The 404 of `GET /api/v1/may` for a project this caller may not see."""
+
+    detail: str | None = None
+    code: str | None = None
 
 
 # ── the factory's health, for a monitor (`observability/factory_health.py`) ────────────────────

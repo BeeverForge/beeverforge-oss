@@ -33,11 +33,9 @@ from beeverforge.product.authoring import (
 from beeverforge.product.board import forget_board
 from beeverforge.product.corpus import load_corpus
 from beeverforge.product.module import ProductModule
-from beeverforge.product.restated import restates
-from beeverforge.product.role import ProductAnswer, RequirementDraft, read_answer
+from beeverforge.product.role import ProductAnswer, RequirementDraft
 from tests import the_git_bed
 from tests.a_product_session import ADMIN, OUTSIDER, ROOM, Session, git_bed, session  # noqa: F401
-from tests.the_chat_turn import chat_turn
 
 KEY = staging.key_for(ROOM, ADMIN)
 
@@ -388,12 +386,6 @@ def test_a_button_of_one_never_marks_it_replaced_by_another():
     """The token of what was shown is made of both numbers."""
     tokens = {staging.proposal_token("k", {**ENTRY, "in_favour_of": by}) for by in (24, 25)}
     assert len(tokens) == 2
-    for language, act, yes in (("pt-BR", "marcar REQ-0023 como substituído", "sim, REQ-0023"),
-                               ("en", "marking REQ-0023 as replaced", "yes, REQ-0023")):
-        # the yes it offers is one the reader takes to this act, and to no other requirement
-        assert restates(yes, ENTRY) and not restates(yes.replace("23", "24"), ENTRY)
-        said = voice.still_waits(ENTRY, language=language, takes=lambda one: restates(one, ENTRY))
-        assert act in said and yes in said, said
 
 
 # ── 4. the yes ──────────────────────────────────────────────────────────────────────────────────
@@ -438,7 +430,6 @@ def test_a_yes_the_record_refuses_says_why():
 # ── 5. the session ──────────────────────────────────────────────────────────────────────────────
 
 
-
 def test_a_sessions_refusal_is_given_before_anything_is_shown(session):
     session.wrote("REQ-0001 was replaced by REQ-0009")
     desk = session.desk(turn="t1")
@@ -447,89 +438,6 @@ def test_a_sessions_refusal_is_given_before_anything_is_shown(session):
 
     assert refused and "nothing was written: I did not find requirement 9" in text, text
 
-
-
-
-
-
-# ── 6. the classic role ─────────────────────────────────────────────────────────────────────────
-
-@pytest.mark.parametrize("marker, captured", [
-    ("[[DESCARTE: REQ-0001; em favor de REQ-0002]]", {"number": "0001", "in_favour_of": "0002"}),
-    ("[[DESCARTE: 1; em favor do 2]]", {"number": "1", "in_favour_of": "2"}),
-    ("[[DESCARTE: REQ-1; in favor of REQ-2]]", {"number": "1", "in_favour_of": "2"}),
-    ("[[DESCARTE: REQ-1; in favour of REQ-2; it says it better]]",
-     {"number": "1", "in_favour_of": "2"}),
-    ("[[DESCARTE: REQ-1; em favor de algo mais simples]]",
-     {"number": "1", "reason": "em favor de algo mais simples"}),
-    ("[[DESCARTE: REQ-1]]", {"number": "1"}),
-])
-def test_the_marker_that_names_another_never_gives_the_first_up(marker, captured):
-    answer = read_answer(f"Certo.\n{marker}")
-
-    assert answer.gesture == "drop" and answer.gesture_args == captured, answer.gesture_args
-    assert answer.text == "Certo."
-
-
-class _Classic(ProductModule):
-    """The real module; the role's words are the test's."""
-
-    def __init__(self, project, says: str):
-        super().__init__(project, token="t")
-        self.says = says
-
-    def answer(self, question, **_):
-        return read_answer(self.says)
-
-
-def _asked(session: Session, says: str, *, person: str = ADMIN, project=None) -> str:
-    project = project or session.project
-    return str(chat_turn(project, text="the newer one took its place", user=person, thread=ROOM,
-                         channel=ROOM, module=_Classic(project, says)))
-
-
-def test_the_classic_role_puts_it_in_front_of_the_person_and_their_yes_does_it(session):
-    newer = _newer(session)
-
-    said = _asked(session, f"It is the newer one.\n[[DESCARTE: REQ-0001; em favor de REQ-{newer}]]")
-
-    entry = staging.pending_for(KEY, project=session.project)
-    assert said.startswith("It is the newer one.\n\n") and "is marked as **replaced** by" in said
-    assert "[[" not in said
-    assert (entry["kind"], entry["number"], entry["in_favour_of"]) == ("supersede", 1, newer)
-    assert entry["asked_by"] == ADMIN and entry["channel"] == ROOM
-    assert _corpus(session).by_number(1).is_live, "nobody had said yes"
-    done = str(chat_turn(session.project, text="yes", user=ADMIN, thread=ROOM, channel=ROOM,
-                         module=_Classic(session.project, "nothing")))
-    assert "is marked as replaced by" in done, done
-    assert _corpus(session).by_number(1).superseded_by == newer
-
-
-def test_the_classic_role_says_what_is_refused_and_stages_nothing(session):
-    said = _asked(session, "Marked, as you asked.\n[[DESCARTE: REQ-0001; em favor de REQ-0009]]")
-
-    assert "I did not find requirement 9" in said, said
-    assert staging.pending_for(KEY, project=session.project) is None
-
-
-@pytest.mark.parametrize("person, told", [(OUTSIDER, True), (ADMIN, False)])
-def test_somebody_whose_yes_does_not_count_reads_whose_does(session, person, told):
-    newer = _newer(session)
-    project = session.project.model_copy(deep=True)
-    project.product.accept_on_behalf = True
-
-    said = _asked(session, f"Ok.\n[[DESCARTE: REQ-0001; em favor de REQ-{newer}]]",
-                  person=person, project=project)
-
-    assert "is marked as **replaced**" in said, said
-    assert (voice.admins_must_confirm(ADMIN, "decision", language="en") in said) is told, said
-
-
-def test_the_classic_role_is_told_when_the_marker_names_another():
-    from beeverforge.product import acts
-
-    assert "[[DESCARTE: REQ-NNNN; em favor de REQ-MMMM]]" in acts.procedure("drop")
-    assert "`; em favor de REQ-M`" in acts.grammar("facts")
 
 
 # ── 7. the platform's own record of it ──────────────────────────────────────────────────────────
@@ -550,17 +458,3 @@ def test_the_line_beside_a_sessions_reply(language, says):
     from beeverforge.roles.tool import Act
 
     assert did(Act("supersede", "REQ-0023", True, "x"), language) == says
-
-
-def test_a_yes_that_goes_on_is_to_the_one_it_names():
-    from beeverforge.product.restated import restates
-
-    assert restates("yes, REQ-0023", ENTRY) and not restates("yes, start REQ-0023", ENTRY)
-
-
-def test_a_yes_to_what_takes_something_away_is_plain_or_names_it_whole():
-    """A bare number could be a card, so it never confirms marking a requirement replaced."""
-    from beeverforge.product.restated import restates
-
-    assert not restates("yes, 23", ENTRY) and not restates("yes, the 23", ENTRY)
-    assert restates("yes", ENTRY)

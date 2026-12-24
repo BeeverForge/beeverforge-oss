@@ -144,6 +144,20 @@ the agent's tool uses (e.g. `Edit: app/health.py`, `Bash: pytest`) are journaled
 answer from structured data instead of scraping logs. Sinks are pluggable —
 file/in-memory now, Postgres later — behind one `EventSink` Protocol.
 
+### Exporting telemetry to OpenTelemetry
+
+`BEEVERFORGE_EVENT_SINK=otel` and/or `BEEVERFORGE_METRICS_SINK=otel` select the `otel` rows; nothing
+set keeps the journal and metrics store as before. `BEEVERFORGE_OTEL_ENDPOINT` is the collector's
+base URL and `BEEVERFORGE_OTEL_HEADERS` comma-separated `Header=credential-reference` pairs resolved
+through the credential store (never logged). Over OTLP/HTTP JSON, `event.otel` POSTs each
+`JobEvent` to `/v1/logs` (message body; `ts`/`job_id`/`ticket_id`/`kind`/`data` attributes;
+`error`/`warning` as ERROR/WARN) and `metrics.otel` POSTs each `MetricRecord` to `/v1/metrics`
+(`beeverforge.records` gauge of 1 with `project`, `ticket`, `kind`, `role`, `model`, `harness`,
+`state`, `title`, `pr_url`, `knowledge`, JSON `extra` attributes, plus one `beeverforge.<field>`
+gauge per numeric measurement field). The endpoint must be `https` or loopback `http`; redirects
+are not followed. A failed export is a warning naming the collector and status, never a failed
+job.
+
 Speed note: the first run is slow (cold caches — `pip install` / `npm ci` + the
 full suite). A **persistent dependency cache** is available and off unless you ask for it: set
 `box.cache_volume` in the project's registry entry and the container box mounts that Docker
@@ -610,9 +624,9 @@ criteria of their own:
 
 ```markdown
 
-### A session project: the Tech Lead writes the cards (ADR-0061)
+### The Tech Lead writes the cards (ADR-0061)
 
-Where `product.conversation` is `session` and `cards.author` is `techlead` (the default), a person's yes to a
+Where `cards.author` is `techlead` (the default), a person's yes to a
 proposal writes and agrees the requirement and answers at once; the work of turning it into cards is started after it
 as `ProductBreakdownWorkflow` (the same workflow and id as a page's "Break down" and the command line) and runs as the
 Tech Lead's turn on the worker. A fault, a small change or a card to correct is `TechLeadCardsWorkflow` (one id per

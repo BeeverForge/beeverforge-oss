@@ -21,7 +21,8 @@ import hashlib
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
-# The bundle is generated, never hand-edited — but unlike the project manifest we do NOT
+# The bundle is generated, never hand-edited (a person's correction is an input of the pipeline,
+# `corrections.py`) — but unlike the project manifest we do NOT
 # forbid extra keys: a NEWER generator may add fields (Phase 2 adds api/schema/adr bundles),
 # and an older reader must degrade gracefully rather than crash on an unknown key (§12
 # fail-safe posture). Forward-compatible by design.
@@ -228,6 +229,11 @@ class Concept(BaseModel):
     #: from its sources.
     module: str = ""
     sources: list[ConceptSource] = Field(default_factory=list)
+
+    #: the ids of the people's records this concept carries (`knowledge/corrections.py`, #214)
+    corrections: list[str] = Field(default_factory=list)
+    #: the lines a pass writes under "Corrected by a person" — written, never read back
+    corrected: list[str] = Field(default_factory=list)
 
     what_it_does: str = ""
     behaviour: list[str] = Field(default_factory=list)

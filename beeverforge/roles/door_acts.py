@@ -80,10 +80,24 @@ def _may_agree(project, entry, user, *, via, module) -> str:
 
 # ── a proposal: its terms, its cards, the queue ─────────────────────────────────────────────────
 
+def _only_asks(project, entry, user, *, via) -> bool:
+    """Whether this is the request of one who may not agree, given in their own name, with nothing
+    to build in it: it is recorded as proposed and waits for one who may (record 0061)."""
+    from beeverforge.product.module import may_act
+    from beeverforge.product.speaker import is_guest
+
+    return (bool(user) and not is_guest(user) and not may_act(project, user, via=via)
+            and str(entry.get("by") or "") == user and not entry.get("cards")
+            and not entry.get("queue"))
+
 def _proposal_refused(project, entry, user, *, via, module) -> str:
     """May they agree at all, and is the agreement THEIRS (`module._not_the_requester`): asked of
-    the proposal before it is written, where the module asks it of the requirement after."""
+    the proposal before it is written, where the module asks it of the requirement after. One who
+    may not agree may still have their own request recorded (`_only_asks`): it builds nothing."""
     from beeverforge.product.module import _not_the_requester
+
+    if _only_asks(project, entry, user, via=via):
+        return ""
 
     asked = entry.get("by")
     if entry.get("revises"):
@@ -111,11 +125,13 @@ def _do_the_proposal(project, entry, *, module, user, lang) -> tuple[str, list[d
         on = _req(written)
         said = say("agreed", lang, n=written, title=title)
         return said, [_row("accept", on, said, unchanged=True)]
+    asks = _only_asks(project, entry, user, via=getattr(module, "_via", "api"))
     if not written:
         made = module.propose(_drafted(entry), actor=user, asked_by=str(entry.get("by") or user),
                               date=datetime.now(UTC).strftime("%Y-%m-%d"),
                               source="a conversation with the product owner", compare=False,
-                              agreed=True,
+                              agreed=not asks,
+                              **confirm._on_own_behalf(module.propose, asks),
                               **confirm.as_read(module.propose, entry),
                               **confirm._checked(module.propose, entry))
         if not made.ok:
@@ -124,6 +140,12 @@ def _do_the_proposal(project, entry, *, module, user, lang) -> tuple[str, list[d
         written = int(made.number)
         shelf.settle(number, requirement=written, as_written=made.text)
         rows.append(_row("draft", _req(written), _req(written)))
+        if asks:
+            from beeverforge.product.module import approvers_of
+
+            _the_intake_is_filed(project, entry, said=f"{_req(written)} written, not agreed")
+            return say("requested", lang, n=written, title=title,
+                       who=", ".join(approvers_of(project)) or "-"), rows
     else:
         # A SECOND YES AFTER A WRITE THAT DID NOT LAND ITS AGREEMENT: the requirement is there, and
         # agreeing to it is the one verb that reads it
@@ -187,10 +209,6 @@ def _the_work_is_prepared(project, entry, number: int, *, user: str,
             _row("breakdown", "", say("prepared.waits", lang, n=number), written=False)]
     how = breaking.RUNNING if (outbox.get(project, row["id"]) or {}).get("running") else (
         breaking.STARTED)
-    from beeverforge.product import confirm
-    from beeverforge.product.plans import BROKEN_DOWN
-
-    confirm._requirement_moved(project, number, BROKEN_DOWN)
     said = (say("prepared.running", lang, n=number) if how == breaking.RUNNING else
             say("prepared.build" if queue else "prepared", lang))
     # ONE LINE, AND ONLY WHEN THE WORK WAS HANDED OVER: said as not to be built, nothing is told
@@ -376,15 +394,13 @@ def _half_done(project, doing: str, exc: Exception) -> None:
 
 
 def _agreed_bookkeeping(project, module, number: int, title: str, user: str) -> None:
-    """What the classic agreement closes behind it: the decisions it answers, the plan it moves.
+    """What the classic agreement closes behind it: the decisions it answers.
     NEVER RAISES: the agreement stands, and both are read again by their own clocks."""
     from beeverforge.product import confirm
-    from beeverforge.product.plans import AGREED
 
     try:
         confirm._answer_written(project, module, user=user, channel="", where=lambda: (
             f"the accepted requirement {_req(number)}", title))
-        confirm._requirement_moved(project, number, AGREED)
     except Exception as exc:  # noqa: BLE001
         _half_done(project, f"what follows the agreement of {_req(number)}", exc)
 
@@ -459,15 +475,9 @@ def files_its_fault(desk, entry) -> bool:
 
 def _do_acceptance(project, entry, *, module, user, lang) -> tuple[str, list[dict]]:
     """A delivery closed with what the person said of it, and a "no" filed as the fault it reports
-    in the same act (`engine._a_defect_for_what_did_not_work`)."""
-    from beeverforge.product import last_asked
-
+    in the same act (`_its_fault`)."""
     loop, on, worked = the_loop(project, entry), str(entry["on"]), bool(entry["worked"])
-    settled = None if loop is None else module.settle_acceptance(
-        str(entry["text"]), conversation=str(entry["asked_in"]),
-        read="worked" if worked else "did-not-work",
-        asked=last_asked.Asked(kind=last_asked.ACCEPTANCE, ref=str(loop.subject)))
-    if settled is None or str(settled[1].subject) != str(loop.subject):
+    if loop is None or not module.settle_acceptance(loop, "worked" if worked else "did-not-work"):
         gone = say("gone", lang)
         return gone, [_row("acceptance", on, gone, written=False)]
     said = say("works" if worked else "does_not_work", lang, on=on)
@@ -571,7 +581,7 @@ def _do_release(project, entry, *, module, user, lang) -> tuple[str, list[dict]]
         return gone, [_row(act, on, gone, written=False)]
     said = str(engine._maybe_release(
         project, module, loop, "worked" if act == "release" else "did-not-work", user, "", lang,
-        ambiguous=False, via=getattr(module, "_via", "api"), said=str(entry["text"])) or "")
+        via=getattr(module, "_via", "api"), said=str(entry["text"])) or "")
     try:
         closed = the_loop(project, entry) is None
     except Exception as exc:  # noqa: BLE001 — it was answered: raised, they read "try again"
@@ -659,9 +669,11 @@ def _catalogue(project, row: str, user: str, conversation: str, **given):
     """A row of the catalogue, as this person: the page's own answer to the same question."""
     from beeverforge import actions
     from beeverforge.actions.base import PRODUCT, Actor
+    from beeverforge.policy.vocabulary import REQUESTER
     from beeverforge.product.door import _run
 
     return _run(actions.perform(row, by=Actor(id=user, via="product", conversation=conversation,
+                                              roles=frozenset({REQUESTER}),
                                               scopes=frozenset({PRODUCT})),
                                 project=project.name, **given))
 

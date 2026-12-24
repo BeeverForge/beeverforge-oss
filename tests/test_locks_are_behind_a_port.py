@@ -169,18 +169,20 @@ def test_a_renewal_that_fails_once_is_tried_again_and_a_lost_lease_is_said(
         monkeypatch, tmp_path, caplog):
     holder, _ = _two_contenders(monkeypatch, tmp_path)
     monkeypatch.setattr(store, "LEASE_SECONDS", 1.5)
-    real, calls = holder._write_owner, []
+    real, calls, written = holder._write_owner, [], []
 
     def writes(*given):
         calls.append(given[0])
         if len(calls) == 2:
             raise OSError("the share did not answer")
         real(*given)
+        written.append(given[0])
 
     monkeypatch.setattr(holder, "_write_owner", writes)
     holder.acquire(timeout=5)
     try:
-        _until(lambda: len(calls) >= 3)
+        # WRITTEN, not begun: a write still going would land over the other host's below
+        _until(lambda: len(calls) >= 3 and len(written) >= 2)
         assert "BEEVERFORGE_LOCK_LEASE_LOST" not in caplog.text
         (holder._dir / "owner.json").write_text(
             json.dumps({"token": "another host", "expires": time.time() + 60}), encoding="utf-8")
@@ -483,3 +485,24 @@ def test_a_lock_nobody_holds_or_waits_for_keeps_nothing_in_the_process(
     assert set(base._GUARDS) == before
     with pytest.raises(RuntimeError):
         lock.release()
+
+
+def test_a_queue_reload_that_raises_leaves_the_queue_unlocked(tmp_path, monkeypatch):
+    queue = DeferringTracker(SimpleNamespace(), path=tmp_path / "deferred.json")
+    made = []
+
+    def recorded(path, *, key="", kind=None):
+        made.append(locks.build_lock(path, key=key, kind=kind))
+        return made[-1]
+
+    def broken():
+        raise RuntimeError("the queue file says nothing readable")
+
+    monkeypatch.setattr(locks, "lock_for", recorded)
+    monkeypatch.setattr(deferred, "lock_for", recorded, raising=False)
+    monkeypatch.setattr(queue, "_reload", broken)
+
+    with pytest.raises(RuntimeError), queue._held():
+        pass
+
+    assert len(made) == 1 and not made[0].held_here()

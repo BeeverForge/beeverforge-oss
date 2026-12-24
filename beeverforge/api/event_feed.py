@@ -16,6 +16,8 @@ this module is the journal that makes one stream of them:
     every id of this one;
   · the history is bounded (`HISTORY` events): a process that never restarts must not grow with
     everything it ever pushed;
+  · while the event stream's own follower reads the floor or the jobs, the frames the other
+    streams relay of them are not kept (`reading`);
   · a journal line published by the log stream and read again by a card filter is one event,
     not two (`_log_seen`), and a row an older worker left without the fields `LogData` requires
     is filled rather than dropped.
@@ -52,6 +54,10 @@ LOG_POSITIONS = 1024
 #: card filter reading the same journal line publish it once.
 LOG_SEEN = 8192
 
+#: How many sections of the floor this process remembers the last telling of: the project list,
+#: and each project's messages.
+FLOOR_SECTIONS = 1024
+
 #: The `product` an unfiltered stream-wide `resync` names. `resync` belongs to a product in the
 #: schema, so a stream not narrowed to one names every product with this key.
 ALL_PRODUCTS = "*"
@@ -76,8 +82,13 @@ class EventFeed:
         self._lock = threading.Lock()
         self._seq = self._origin = time.time_ns() // 1000
         self._history: deque[dict] = deque(maxlen=max(1, int(history)))
-        self._last_temporal = ""
-        self._last_floor: BoundedDict[str, str] = BoundedDict(256)
+        #: what was last told of the jobs, and of each section of the floor: `(json, number)`
+        self._last_temporal: tuple[str, int] = ("", 0)
+        self._last_floor: BoundedDict[tuple[str, str], tuple[str, int]] = BoundedDict(
+            FLOOR_SECTIONS)
+        self._sources: dict[str, int] = {}
+        self._chat_cursors: BoundedDict[tuple[str, str], int] = BoundedDict(LOG_POSITIONS)
+        self._states: BoundedDict[tuple, str] = BoundedDict(LOG_POSITIONS)
         self._log_positions: BoundedDict[tuple[str, str], int] = BoundedDict(LOG_POSITIONS)
         self._log_seen: BoundedDict[tuple, bool] = BoundedDict(LOG_SEEN)
         self._told: BoundedDict[str, bool] = BoundedDict(LOG_SEEN)
@@ -88,8 +99,11 @@ class EventFeed:
         with self._lock:
             self._seq = self._origin = int(origin)
             self._history.clear()
-            self._last_temporal = ""
+            self._last_temporal = ("", 0)
             self._last_floor.clear()
+            self._sources.clear()
+            self._chat_cursors.clear()
+            self._states.clear()
             self._log_positions.clear()
             self._log_seen.clear()
             self._told.clear()
@@ -97,12 +111,34 @@ class EventFeed:
     def said_once(self, frame: dict, *, conversation: str, product: str) -> bool:
         """Whether this is the first time the journal is handed `frame` of `conversation`."""
         said = {k: frame.get(k) for k in ("kind", "seq", "id", "turn", "n", "text")}
-        key = json.dumps([product, conversation, said], sort_keys=True, default=str)
+        # WHICH CHANGE IT IS, when the words alone cannot say: a status line may come back
+        key = json.dumps([product, conversation, said, getattr(frame, "change", None)],
+                         sort_keys=True, default=str)
         with self._lock:
             if key in self._told:
                 return False
             self._told[key] = True
             return True
+
+    def said_already(self, frame: dict, *, about: tuple) -> bool:
+        """Whether `frame`, a state rather than a thing said, is what was last told `about`."""
+        told = json.dumps(frame, sort_keys=True, default=str)
+        with self._lock:
+            if self._states.get(about) == told:
+                return True
+            self._states[about] = told
+            return False
+
+    def reading(self, source: str, change: int) -> None:
+        """A follower began (`1`) or ended (`-1`) being the source of `source`."""
+        with self._lock:
+            self._sources[source] = max(0, self._sources.get(source, 0) + change)
+
+    def chat_cursor(self, product: str, conversation: str, read: int | None = None) -> int | None:
+        """Where a conversation was read up to by a follower; `read` records it."""
+        if read is not None:
+            self._chat_cursors[(product, conversation)] = read
+        return self._chat_cursors.get((product, conversation))
 
     def latest(self) -> int:
         with self._lock:
@@ -114,7 +150,8 @@ class EventFeed:
 
     def publish(self, stream: str, frame: dict, *, event: str | None = None,
                 project: str | None = None, product: str | None = None,
-                only_person: str = "", only_reader: object = None) -> dict | None:
+                only_person: str = "", only_reader: object = None,
+                before: dict | None = None) -> dict | None:
         """Map one frame of `stream` onto the envelope, validate it, number it and keep it."""
         if not isinstance(frame, dict):
             return None
@@ -137,35 +174,71 @@ class EventFeed:
             self._seq = seq
             record = {"seq": seq, "id": str(seq), "at": at, "envelope": envelope,
                       "source": stream, "only_person": only_person, "only_reader": only_reader,
-                      "project": envelope.get("project") or project or ""}
+                      "project": envelope.get("project") or project or "",
+                      # what the same thing said before, which a narrowed stream compares with
+                      "before": before}
             self._history.append(record)
             return record
 
-    def publish_floor(self, frame: dict) -> dict | None:
-        """One floor snapshot change, once: two subscribers told the same change are one event."""
+    def publish_floor(self, frame: dict, *, shared: bool = False, opening_for: object = None,
+                      since: int = 0) -> dict | None:
+        """The sections of an `update` that were not told yet, once: two sources telling the same
+        change are one event. A stream that has just opened (`opening_for`) is also told, alone,
+        the sections last told no later than `since`, which it would not otherwise receive.
+        `shared` is the follower's own reading (`reading`)."""
         if not isinstance(frame, dict):
             return None
         kind = str(frame.get("kind") or "")
         project = str(frame.get("project") or "")
-        if kind == "update":
-            payload = json.dumps(frame, sort_keys=True, default=str)
-            if self._last_floor.get(project) == payload:
-                return None
-            self._last_floor[project] = payload
-        return self.publish("/api/stream", frame, project=project or None)
+        if kind != "update":
+            return self.publish("/api/stream", frame, project=project or None)
+        if self._sources.get("floor") and not shared:
+            return None
+        fresh, told, before, standing = {}, {}, {}, {}
+        for name in ("projects", "chat"):
+            if name not in frame:
+                continue
+            key = (name, "" if name == "projects" else project)
+            said = json.dumps(frame[name], sort_keys=True, default=str)
+            last = self._last_floor.get(key)
+            if last is not None and last[0] == said:
+                if last[1] <= since:
+                    standing[name] = frame[name]
+                continue
+            fresh[name], told[key] = frame[name], said
+            if last is not None:
+                before[name] = json.loads(last[0])
+        head = {k: v for k, v in frame.items() if k not in ("projects", "chat")}
+        made = None
+        if fresh:
+            made = self.publish("/api/stream", {**head, **fresh}, project=project or None,
+                                before=before if len(before) == len(fresh) else None)
+            if made is not None:
+                for key, said in told.items():
+                    self._last_floor[key] = (said, made["seq"])
+        if standing and opening_for is not None:
+            made = self.publish("/api/stream", {**head, **standing}, project=project or None,
+                                only_reader=opening_for)
+        return made
 
-    def publish_temporal(self, frame: dict, *, opening_for: object = None) -> dict | None:
+    def publish_temporal(self, frame: dict, *, shared: bool = False, opening_for: object = None,
+                         since: int | None = None) -> dict | None:
         """One durable-engine snapshot, when it changed. A stream that has just opened is told the
-        snapshot as it stands (`opening_for`), and nobody else is told it again."""
-        if not isinstance(frame, dict):
+        snapshot as it stands (`opening_for`), unless it was told after `since` and so reaches it
+        anyway, and nobody else is told it again. `shared` as in `publish_floor`."""
+        if not isinstance(frame, dict) or (self._sources.get("jobs") and not shared):
             return None
         payload = json.dumps(frame, sort_keys=True, default=str)
-        if payload == self._last_temporal:
-            if opening_for is None:
+        last, seq = self._last_temporal
+        if payload == last:
+            if opening_for is None or (since is not None and seq > since):
                 return None
             return self.publish("/api/temporal/stream", frame, only_reader=opening_for)
-        self._last_temporal = payload
-        return self.publish("/api/temporal/stream", frame)
+        made = self.publish("/api/temporal/stream", frame,
+                            before=json.loads(last) if last else None)
+        if made is not None:
+            self._last_temporal = (payload, made["seq"])
+        return made
 
     def publish_log(self, project: str, ref: str, line: object) -> dict | None:
         """One run's journal line as a `log` event, with the fields the schema requires filled
@@ -213,10 +286,11 @@ class EventFeed:
         self._log_seen[identity] = True
         return self.publish("/api/jobs/{project}/{issue}/stream", data, project=project)
 
-    def publish_log_lines(self, project: str, ref: str, lines: list[object]) -> list[dict]:
+    def publish_log_lines(self, project: str, ref: str, lines: list[object], *,
+                          backfill: int = BACKFILL) -> list[dict]:
         """The lines of a run's journal this process has not published yet, in order."""
         key = (project, ref)
-        start = int(self._log_positions.get(key, max(0, len(lines) - BACKFILL)))
+        start = int(self._log_positions.get(key, max(0, len(lines) - backfill)))
         if len(lines) <= start:
             if len(lines) < start:  # the journal was rotated or replaced: read it from its start
                 self._log_positions[key] = 0

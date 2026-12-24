@@ -184,6 +184,16 @@ def served_places(root: Path, key: str) -> tuple[Path, Path]:
     return Path(root) / key, Path(root) / _BESIDE_DIRNAME / key
 
 
+def _sync_lock(root: Path, key: str) -> Lock:
+    """The key's lock for a sync, its file made first: that file is how a box knows a checkout of
+    the cache (`worktree._cache_key_held`), and only the `file` kind of lock makes it by itself."""
+    lock = _key_lock(root, key)
+    path = Path(root) / _LOCKS_DIRNAME / f"{key}.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.touch()
+    return lock
+
+
 def served_lock(served: Path) -> Lock:
     """The key's lock for a checkout at either of its places."""
     root = served.parent
@@ -266,8 +276,9 @@ def _is_object_name(text: str) -> bool:
     return len(text) in (40, 64) and all(c in "0123456789abcdef" for c in text)
 
 
-def _worktree_dirty(path: Path) -> bool:
-    """Whether anything in `path` differs from its commit.
+def _worktree_dirty(path: Path, *, ignored: bool = False) -> bool:
+    """Whether anything in `path` differs from its commit. `ignored` counts a file git ignores
+    too, which only a `clean -fdx` removes.
 
     IN THE ENVIRONMENT A JOB HAS, NOT THE WORKER'S (#400). On the worktree box the jobs of a project
     write in the served tree's git directory, and `status` runs the filters its configuration
@@ -275,8 +286,8 @@ def _worktree_dirty(path: Path) -> bool:
     the program named there also answers what changed."""
     from beeverforge.adapters.sandbox.worktree import _scrubbed_env
 
-    rc, out = _git(["-c", "core.fsmonitor=", "status", "--porcelain"], cwd=path,
-                   base=_scrubbed_env())
+    rc, out = _git(["-c", "core.fsmonitor=", "status", "--porcelain",
+                    *(["--ignored"] if ignored else [])], cwd=path, base=_scrubbed_env())
     return rc != 0 or bool(out.strip())
 
 
@@ -341,7 +352,7 @@ def _the_forges_door(clone_url: str, otherwise: Mapping[str, str] | None = None
         yield otherwise
 
 
-def _the_remotes_head(clone_url: str) -> tuple[int, str]:
+def _the_remotes_head(clone_url: str, branch: str = "") -> tuple[int, str]:
     """`ls-remote`'s answer. A refusal is one more trouble here: the clone that follows says it.
 
     A URL carrying the platform's credential reads no user or system git configuration (#400)."""
@@ -349,10 +360,34 @@ def _the_remotes_head(clone_url: str) -> tuple[int, str]:
         with gitowner.upload_pack(clone_url) as served:
             with _the_forges_door(clone_url) as base:
                 rc, out = _from_the_forge(gitpin.pinned(["ls-remote", "--symref", *served, "--",
-                                                         clone_url, "HEAD"]), base=base)
+                                                         clone_url, "HEAD",
+                                                         *([f"refs/heads/{branch}"]
+                                                           if branch else [])]), base=base)
     except gitowner.Refused as exc:
         return 128, str(exc)
     return rc, out
+
+
+def _tip_in(out: str, base_branch: str) -> tuple[str, str]:
+    """`(branch, tip)` as a `ls-remote --symref … HEAD [refs/heads/<base>]` answer says them: the
+    declared branch, else the one HEAD points at, and the commit it is on — `""` where the answer
+    does not say."""
+    symref = _symref_branch(out)
+    branch = base_branch or symref
+    tips: dict[str, str] = {}
+    for line in (out or "").splitlines():
+        parts = line.split()
+        if len(parts) == 2 and not line.startswith("ref:"):
+            tips[parts[1]] = parts[0]
+    tip = tips.get(f"refs/heads/{branch}") or (tips.get("HEAD", "") if branch and branch == symref
+                                               else "")
+    return branch, tip if _is_object_name(tip) else ""
+
+
+def _the_remotes_tip(clone_url: str, base_branch: str) -> tuple[str, str]:
+    """`_tip_in` asked of the remote, through the door `remote_default_branch` asks through."""
+    rc, out = _the_remotes_head(clone_url, base_branch)
+    return _tip_in(out, base_branch) if rc == 0 else (base_branch, "")
 
 
 def _symref_branch(out: str) -> str:
@@ -512,7 +547,7 @@ class RepoCache:
 
     def _synced(self, project: str, clone_url: str, base_branch: str) -> Path | None:
         try:
-            with _key_lock(self.root, project).held(timeout=_LOCK_WAIT_SECONDS):
+            with _sync_lock(self.root, project).held(timeout=_LOCK_WAIT_SECONDS):
                 try:
                     return self._sync(project, clone_url, base_branch)
                 finally:
@@ -533,10 +568,21 @@ class RepoCache:
         # was served the abandoned one for ever. The remote is the only thing that knows; the tree
         # is the fallback for when it cannot be reached, because an unreachable remote must not
         # throw away a working checkout.
-        wanted = base_branch or remote_default_branch(clone_url) or current_branch(master)
-        if not (wanted and (master / ".git").exists()
-                and not _a_snapshot_holds_its_configuration(master)
-                and self._reset(master, wanted, clone_url)):
+        # A DECLARED BRANCH WITH NOTHING CHECKED OUT YET HAS NOTHING TO ASK: the clone names it
+        named, tip = (_the_remotes_tip(clone_url, base_branch)
+                      if not base_branch or (master / ".git").exists() else (base_branch, ""))
+        wanted = named or current_branch(master)
+        usable = bool(wanted and (master / ".git").exists()
+                      and not _a_snapshot_holds_its_configuration(master))
+        # UNMOVED AND WHOLE COSTS THE ONE QUESTION (#948), as a source of the sparse cache does
+        # (#369): the panel's reads bring the same checkouts up on every page, and each of them
+        # fetched a commit the master already stood on. A torn or written-into master is reset.
+        unmoved = bool(usable and tip and current_branch(master) == wanted
+                       and _head(master) == tip
+                       and not _worktree_dirty(master, ignored=True))
+        if unmoved:
+            _scrub_remote(master, clone_url)    # as `_reset` does on every sync
+        if not (unmoved or (usable and self._reset(master, wanted, clone_url))):
             # missing or corrupt → drop and reclone (the degrade ladder's middle rung).
             # Only the hidden master is dropped; the served tree stays whole throughout. A source
             # that cannot be read as its owner is refused first, with the master still there.
@@ -927,16 +973,7 @@ def _remote_tip(public: str, base_branch: str, env: dict[str, str],
                      None, env)
     if asked.returncode != 0:
         return base_branch, ""
-    symref = _symref_branch(asked.stdout)
-    branch = base_branch or symref
-    tips: dict[str, str] = {}
-    for line in asked.stdout.splitlines():
-        parts = line.split()
-        if len(parts) == 2 and not line.startswith("ref:"):
-            tips[parts[1]] = parts[0]
-    tip = tips.get(f"refs/heads/{branch}") or (tips.get("HEAD", "") if branch and branch == symref
-                                               else "")
-    return branch, tip
+    return _tip_in(asked.stdout, base_branch)
 
 
 @contextlib.contextmanager
@@ -1009,7 +1046,7 @@ class SparseRepoCache(RepoCache):
         self.failure, self.left_out, self.partial = "", [], False
         public, env = _credential_env(clone_url)
         try:
-            with _key_lock(self.root, project).held(timeout=_LOCK_WAIT_SECONDS):
+            with _sync_lock(self.root, project).held(timeout=_LOCK_WAIT_SECONDS):
                 try:
                     served = self.root / project
                     if self._fresh(project, base_branch, served):
