@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
 import time
 from collections.abc import Iterator
@@ -88,6 +89,11 @@ CREATE TABLE IF NOT EXISTS publications (
 _SCHEMA_ENSURED: set[str] = set()
 
 
+def _where(path: Path) -> str:
+    """The file `path` names from here: a relative one is another file from another directory."""
+    return os.path.abspath(path)
+
+
 _STORE_REMEDY = "remove the link, or point BEEVERFORGE_METRICS_DB at a regular file"
 
 
@@ -138,7 +144,7 @@ class SqliteMetricsSink:
         made again by `sqlite3.connect` under the umask, and a path swapped for a link after the
         first read was followed. So the private creation and the link refusal run before every
         open, cached or not — one `open` that fails `EEXIST` when the store is already there."""
-        key = str(self.path)
+        key = _where(self.path)
         ensure = write or key not in _SCHEMA_ENSURED
         if write:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -484,7 +490,7 @@ class SqliteMetricsSink:
         except Exception as exc:
             # a file replaced or deleted while this process ran loses its table: make sure again
             # on the next read rather than failing on every one for the life of the process
-            _SCHEMA_ENSURED.discard(str(self.path))
+            _SCHEMA_ENSURED.discard(_where(self.path))
             log.warning("metrics read failed on %s: %s", self.path, exc)
             raise StoreUnreadable(f"could not read the metrics store at {self.path}: {exc}") \
                 from exc
