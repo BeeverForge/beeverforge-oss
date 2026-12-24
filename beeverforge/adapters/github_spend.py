@@ -122,6 +122,7 @@ class Spend:
     def note(self, token: str | None, args: list[str], p=None) -> None:
         """One `gh` call that was run, and its answer when there is one."""
         kind, cost = kind_of(args), _stated_cost(args, p)
+        spends = _spends_graphql(kind)  # of the call itself: "other" would say it spends nothing
         with self._lock:
             tally = self._of(token).tally
             if kind not in tally and len(tally) >= MAX_KINDS:
@@ -130,7 +131,7 @@ class Spend:
             entry.calls += 1
             if cost is not None:
                 entry.points += cost
-            elif _spends_graphql(kind):
+            elif spends:
                 entry.points += 1
                 entry.unstated += 1
 

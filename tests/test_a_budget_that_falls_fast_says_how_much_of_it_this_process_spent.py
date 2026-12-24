@@ -3,14 +3,19 @@ by kind beside it. `gh` is a stand-in and the clock is moved: nothing waits."""
 
 from __future__ import annotations
 
+import ast
 import json
 import logging
 import subprocess
+from pathlib import Path
 
 import pytest
 
-from beeverforge.adapters import github_spend
+from beeverforge.adapters import github_app, github_spend
+from beeverforge.adapters.board_setup.base import BoardSetupError
+from beeverforge.adapters.environment.github_actions import GitHubActionsObserver
 from beeverforge.adapters.forge.github import GitHubForge
+from beeverforge.adapters.tracker import github_board_setup
 from beeverforge.adapters.tracker import github_project as gp
 from beeverforge.adapters.tracker.github import GitHubIssuesTracker
 
@@ -162,6 +167,67 @@ def test_the_tokens_of_one_app_installation_are_one_budget(gh, clock, said):
     assert "pr list x1" in line
 
 
+def test_a_real_mint_puts_its_token_in_the_installations_budget(gh, clock, monkeypatch):
+    class Minted:
+        def __init__(self, token):
+            self.token = token
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"token": self.token, "expires_at": "2026-01-01T00:00:00Z"}
+
+    monkeypatch.setattr(github_app, "_app_jwt", lambda *a: "jwt")
+    for token in ("first", "second"):
+        monkeypatch.setattr(github_app.httpx, "post", lambda *a, _t=token, **k: Minted(_t))
+        github_app.mint_installation_token(app_id="1", private_key="k", installation_id="42")
+    _tracker("first")._gh(["pr", "list", "--repo", "acme/shop"])
+    assert list(github_spend.SPEND._of("second").tally) == ["pr list"]
+
+
+def test_the_calls_outside_the_tracker_and_the_forge_are_counted_too(gh, clock, monkeypatch):
+    monkeypatch.setattr(gp, "_OWNER_KIND", {})
+    GitHubActionsObserver("acme/shop", token="t")._api("repos/acme/shop/actions/runs")
+    with pytest.raises(BoardSetupError):  # the stand-in answers nothing it can read
+        github_board_setup._gh_graphql("query { viewer { login } }", "t")
+    gp._owner_kind("acme", lambda: "t")
+    _tracker().update_body("7", "text")
+    GitHubForge("acme/shop", token="t")._gh_bytes(["api", "repos/acme/shop/zip"], 5)
+    tally = github_spend.SPEND._of("t").tally
+    assert {kind: k.calls for kind, k in tally.items()} == {
+        "api rest": 3, "api graphql": 1, "issue edit": 1}
+
+
+def test_every_place_the_adapters_run_gh_counts_the_call():
+    """A run that is not counted would be said to be somebody else's spend."""
+    import beeverforge.adapters as adapters
+
+    def is_gh(node) -> bool:
+        return (isinstance(node, ast.List) and bool(node.elts)
+                and isinstance(node.elts[0], ast.Constant) and node.elts[0].value == "gh")
+
+    uncounted, seen = [], 0
+    root = Path(adapters.__file__).parent
+    for path in sorted(root.rglob("*.py")):
+        for function in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(function, ast.FunctionDef):
+                continue
+            calls = [n for n in ast.walk(function) if isinstance(n, ast.Call)]
+            named = {t.id for n in ast.walk(function) if isinstance(n, ast.Assign) and is_gh(n.value)
+                     for t in n.targets if isinstance(t, ast.Name)}
+            runs = [c for c in calls if ast.unparse(c.func) == "subprocess.run" and c.args
+                    and (is_gh(c.args[0])
+                         or (isinstance(c.args[0], ast.Name) and c.args[0].id in named))
+                    and "'auth', 'token'" not in ast.unparse(c.args[0])]  # asks GitHub nothing
+            counted = [c for c in calls if ast.unparse(c.func) == "github_spend.SPEND.note"]
+            seen += len(runs)
+            if len(counted) < len(runs):
+                uncounted.append(f"{path.relative_to(root)}::{function.name}")
+    assert uncounted == []
+    assert seen >= 10
+
+
 def test_no_argument_value_reaches_the_log(gh, clock, said, caplog):
     secret, repo = "ghp_SECRETSECRET1234567890", "private-owner/private-repo"
     _read(gh, 4_600, secret)
@@ -189,3 +255,11 @@ def test_what_is_remembered_is_bounded(clock):
     assert len(spend._budgets) <= github_spend.MAX_CREDENTIALS
     assert len(spend._installations) <= 8 * github_spend.MAX_CREDENTIALS
     assert list(spend._of("t").tally) == ["other"]
+
+
+def test_a_call_past_the_kinds_a_tally_names_still_counts_its_points(clock, monkeypatch):
+    monkeypatch.setattr(github_spend, "MAX_KINDS", 2)
+    for args in (["pr", "list"], ["pr", "view"], ["issue", "view"], ["run", "list"]):
+        github_spend.SPEND.note("t", args)
+    other = github_spend.SPEND._of("t").tally["other"]
+    assert (other.calls, other.points, other.unstated) == (2, 1, 1)
