@@ -116,6 +116,12 @@ EXCLUDED: tuple[Exclusion, ...] = (
         paths=("/api/metrics:*",),
         keys=SPEND_KEYS),
     Exclusion(
+        what="the audit trail — who called which action, with what parameters, and how it ended",
+        why="#203: the floor's record of its callers. A product credential is refused this read "
+            "by name, and the role reads what the factory did from the jobs, the board and the "
+            "loops, not from who pressed what.",
+        paths=("/api/audit:*",)),
+    Exclusion(
         what="a run's raw log — every tool the agent called, every validation's output, which "
              "credential of the pool it ran on",
         why="the tech-lead's evidence, not the product's facts: the tech-lead diagnoses the "
@@ -148,7 +154,8 @@ EXCLUDED: tuple[Exclusion, ...] = (
             "newest release tag — IS in the model.",
         paths=("/api/promote/{project}/{issue}:approvers*",
                "/api/promote/{project}/{issue}:suggestions*",
-               "/api/promote/{project}/{issue}:tag_prefix")),
+               "/api/promote/{project}/{issue}:tag_prefix",
+               "/api/promote/{project}/{issue}:step_up_*")),
     Exclusion(
         what="an operator's controls — a command to type on the host, the buttons a screen "
              "draws, whether a page may merge by itself, how often a page may re-read the board, "

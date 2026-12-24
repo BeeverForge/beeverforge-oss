@@ -220,6 +220,14 @@ class Actor:
     #: step-up reads the id_token's own `auth_time` from it. NEVER PRINTED: not in `repr`, not in
     #: `str`, not in an audit line.
     credential: str = field(default="", compare=False, repr=False)
+    #: WHICH IDENTITY PROVIDER named the caller (`local`, `oidc`, `anonymous`), apart from the
+    #: transport `via` above. The panel fills it from the Subject; a transport that resolves no
+    #: provider leaves it empty. Carried for the durable audit record (#43), never compared.
+    identity_provider: str = field(default="", compare=False)
+    #: THE CORRELATION ID THIS TRANSPORT PASSED: the panel takes it from `X-Correlation-Id`, the
+    #: CLI generates one, and `perform` puts it in the audit record and in the events of a job the
+    #: action starts (#43). Empty means the layer generates one; never compared.
+    correlation_id: str = field(default="", compare=False)
     #: The roles the policy granted this actor (ADR-0057 D3), resolved by `perform` from the
     #: credential's own row and the project's grants. Empty on a legacy actor: `has_role` falls
     #: back to its `admin` and `scopes` fields for those callers only.
@@ -260,6 +268,7 @@ class Actor:
 #: named constant rather than `Actor("")` at each site so a grep for it finds every place the
 #: platform acts on nobody's behalf, which is exactly the list C-26 will want.
 SYSTEM = Actor(id="system", display="the factory", via="internal", admin=True,
+               identity_provider="internal",
                roles=frozenset(ROLES))
 
 

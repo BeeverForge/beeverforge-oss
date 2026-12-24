@@ -463,10 +463,11 @@ async def _back_to_the_queue(project: str, issue: str, *, by: Actor,
     return done(text, **data) if answer.get("ok") else refused(CONFLICT, text, **data)
 
 
-async def _what_a_skip_leaves(project: str, issue: str) -> dict[str, str]:
+async def _what_a_skip_leaves(project: str, issue: str) -> dict:
     """What the parked job on `issue` says a skip of it leaves (`JobWorkflow.awaiting_action`,
     `if_skipped`): the pull request it leaves open, and the id the job settles its own skip
-    under. `{}` for a job that could not be asked, which the signal asks again and refuses."""
+    under, with the stop the job is in. `{}` for a job that could not be asked, which the signal
+    asks again and refuses."""
     from beeverforge.runtime.temporal import view as tv
 
     client, bad = await _connected()
@@ -474,7 +475,10 @@ async def _what_a_skip_leaves(project: str, issue: str) -> dict[str, str]:
         return {}
     try:
         parked = await tv.job_handle(client, project, issue).query("awaiting_action")
-        return dict((parked or {}).get("if_skipped") or {})
+        leaves = dict((parked or {}).get("if_skipped") or {})
+        if stop := (parked or {}).get("stop"):
+            leaves["stop"] = stop
+        return leaves
     except Exception as exc:  # noqa: BLE001 — the card is then settled as one with no pull request
         log.info("BEEVERFORGE_SKIP_PR_UNREAD %s#%s — the job did not say what its skip leaves (%s)",
                  project, issue, str(exc)[:160])
@@ -553,9 +557,10 @@ async def _skip(*, project: str, issue: str, by: Actor, quiet: bool = False) -> 
 
     # AN ENDING WITHOUT DELIVERY, ON THE CARD'S RECORD (`runtime/endings.py`): a start door does
     # not start it again as it is
-    ended = await asyncio.to_thread(_ended, proj, issue, tracker, "skipped", by=by,
-                                    why=await asyncio.to_thread(_what_it_stood_at, proj, issue))
     left = await _what_a_skip_leaves(proj.name, issue)
+    ended = await asyncio.to_thread(_ended, proj, issue, tracker, "skipped", by=by,
+                                    why=await asyncio.to_thread(_what_it_stood_at, proj, issue),
+                                    stop=left.get("stop"))
     if left.get("pr_url"):
         from beeverforge.product.voice import card_note
 
@@ -769,14 +774,15 @@ async def _finish_a_merged_card(proj, ref: str, *, by: Actor) -> dict:
     return {"delivered": delivered, "started": not delivered, "said": done_.message}
 
 
-def _ended(proj, issue: str, tracker, outcome: str, *, by: Actor, why: str) -> dict:
+def _ended(proj, issue: str, tracker, outcome: str, *, by: Actor, why: str,
+           stop: object = None) -> dict:
     """The facts of a person's ending that delivered nothing — a skip or a stop — as the card's
     door records them (`runtime/endings.py`). Never raises: a card that cannot be read is stamped
     with no digest, which a start door judges as it always did."""
     from beeverforge.runtime import endings
 
     return {endings.ENDED: endings.stamp_for(proj, issue, tracker=tracker, outcome=outcome,
-                                             reason=why, by=str(by))}
+                                             reason=why, by=str(by), stop=stop)}
 
 
 def _what_it_stood_at(project, issue: str) -> str:
@@ -1422,6 +1428,7 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
                               impediment_deadline_days=stopped_days(proj),
                               branch_id=await asyncio.to_thread(branch_id_of_a_job, proj,
                                                                 issue),
+                              correlation_id=getattr(by, "correlation_id", ""),
                               **kept_work.for_the_next_job(proj.name, issue)),
                     id=wf_id, task_queue=TASK_QUEUE, execution_timeout=job_ends_by(),
                 )
@@ -1595,7 +1602,8 @@ async def _start(*, project: str, issue: str, by: Actor, sandbox: str = "",
     log_dir.mkdir(parents=True, exist_ok=True)
     out = (log_dir / f"{issue}-run.log").open("w")
     subprocess.Popen(  # noqa: S603 — fixed argv, no shell, every element is ours or validated
-        [sys.executable, "-m", "beeverforge.cli", "run", found.name, issue, "--sandbox", sandbox],
+        [sys.executable, "-m", "beeverforge.cli", "run", found.name, issue, "--sandbox", sandbox,
+         "--correlation-id", getattr(by, "correlation_id", "")],
         stdout=out, stderr=out,
     )
     return done(f"#{issue}: started ({sandbox}) — {by} asked. Follow it at {log_dir}.{unchecked}"
@@ -1821,6 +1829,7 @@ async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote:
                            stops_have_codes=True,
                            impediment_deadline_days=stopped_days(found),
                            branch_id=branch,
+                           correlation_id=getattr(by, "correlation_id", ""),
                            **kept.for_the_next_job(found.name, str(issue)))
     except ValueError as exc:
         return refused(INVALID, str(exc))
@@ -3284,7 +3293,8 @@ async def _recheck(*, project: str, issue: str, by: Actor) -> Outcome:
                              timeout_minutes=watch.timeout_minutes,
                              url=getattr(watch, "url", "") or "",
                              delivers=not getattr(manifest, "environments", None),
-                             expects=expects, lead_first=is_a_session(proj)),
+                             expects=expects, lead_first=is_a_session(proj),
+                             correlation_id=getattr(by, "correlation_id", "")),
             # ONE ID PER MERGE: two looks at once (two rounds, a round and a person) cannot both
             # start a watch on it, whatever each read of the engine said a moment before
             id=f"beeverforge-deploy-{proj.name}-{issue}-recheck-{_one_per(str(pr))}",
@@ -4953,6 +4963,7 @@ async def _product_ingest(*, project: str, by: Actor, path: str = "") -> Outcome
     import asyncio
 
     from beeverforge.product.documents.ingest import ingest
+    from beeverforge.product.documents.sources import ingest_sources
 
     module, proj, bad = _product_module(project, by=by)
     if bad:
@@ -4966,8 +4977,9 @@ async def _product_ingest(*, project: str, by: Actor, path: str = "") -> Outcome
     # BROUGHT BY THIS PERSON: "a document was ingested" is said in their own conversation, the
     # panel's for a panel actor; one with none (the CLI) is heard in the room — for a client's
     # document only (`ingest._told_where`)
+    read = ingest if wanted else ingest_sources
     report = await asyncio.to_thread(
-        ingest, proj, root=Path(ctx.docs_path), commit=ctx.docs_commit,
+        read, proj, root=Path(ctx.docs_path), commit=ctx.docs_commit,
         paths=wanted or None, terms=[fact.term for fact in ctx.domain.live()],
         conversation=str(getattr(by, "conversation", "") or ""),
         budget_seconds=PRODUCT_INGEST_SECONDS)
@@ -13232,7 +13244,10 @@ async def _people_invite(*, person: str, by: Actor, display: str = "",
     scoped actor, of either area, is refused; the administrator's credential is unscoped. That
     refusal was this body's first line and is the row's declaration now (`installation=True`,
     #741): `perform` asks it for every row that changes the installation, so the rows that came
-    after this one cannot forget it."""
+    after this one cannot forget it.
+
+    AN ID THE HOST GRANTS `approver` IS INVITED AT THE HOST ONLY (ADR-0057 D3): from anywhere else,
+    whoever holds the link would choose that approver's password."""
     from beeverforge.identity import people as _people
     from beeverforge.identity.base import PROJECT_GROUP_PREFIX
     from beeverforge.identity.local import BOARD_GROUP, PRODUCT_GROUP
@@ -13254,10 +13269,16 @@ async def _people_invite(*, person: str, by: Actor, display: str = "",
         return refused(UNAVAILABLE, why)
     from beeverforge.observability.query import StoreUnreadable
 
+    at_the_host = by.via == "cli"
     try:
-        got = _people.PeopleStore().invite(str(person or ""), display=str(display or ""),
-                                           groups=groups,
-                                           by=(by.id or "").strip())
+        store = _people.PeopleStore()
+        # somebody already registered is answered as before: nothing is created for them
+        if not at_the_host and str(person or "").strip() not in store.snapshot().people:
+            word, why = _people.host_approver_refusal(str(person or ""), groups)
+            if word:
+                return refused(UNAVAILABLE if word == "unavailable" else DENIED, why)
+        got = store.invite(str(person or ""), display=str(display or ""), groups=groups,
+                           by=(by.id or "").strip(), from_host=at_the_host)
     except StoreUnreadable as exc:
         # AN INVITATION IS CHECKED AGAINST WHO IS ALREADY REGISTERED, and a store that cannot be
         # read cannot say: the old empty answer minted a second link for somebody who already

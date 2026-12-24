@@ -120,6 +120,8 @@ class Invitation:
     by: str = ""
     issued_at: str = ""
     expires_at: int = 0
+    #: Issued at a shell on the host, whose owner is who grants `approver`.
+    from_host: bool = False
 
 
 @dataclass(frozen=True)
@@ -198,6 +200,67 @@ def sink_is_durable() -> str:
                 f"registered by invitation live in that store. Set BEEVERFORGE_METRICS_SINK=sqlite "
                 f"(the compose default) where the worker and the panel run")
     return ""
+
+
+# ── who the host already grants ─────────────────────────────────────────────────────────────────
+
+def _same_id(value: object) -> str:
+    """An id as the grant check compares it: the store's own `strip`, and case folded, so no
+    spelling of a granted id gets round it."""
+    return str(value or "").strip().casefold()
+
+
+def _granted_approver(env) -> tuple[set[str], set[str]]:
+    """`(logins, names)` the host grants `approver`, from its three sources: the legacy store's
+    logins, which are matched against an id only, and the names in `BEEVERFORGE_PROD_APPROVERS`
+    and under a project's `roles: approver`, which a group matches too. RAISES when a source
+    cannot be read."""
+    from beeverforge import approvals
+    from beeverforge.policy import authz
+    from beeverforge.registry import ProjectRegistry
+
+    stored = approvals.source(env)
+    if stored.problem:
+        raise ValueError(stored.unreadable)
+    logins = {_same_id(login) for login in (*stored.logins, *stored.malformed)}
+    names = {_same_id(n) for n in str(env.get(authz.PROD_APPROVERS_ENV, "") or "").split(",")}
+    registry = ProjectRegistry(env.get("BEEVERFORGE_REGISTRY") or None)
+    try:
+        registry.path.stat()
+    except FileNotFoundError:
+        entries = {}
+    else:
+        entries = registry.entries_as_written()
+    for project, raw in entries.items():
+        roles = raw.get("roles") or {}
+        holders = roles.get(authz.APPROVER) if isinstance(roles, dict) else roles
+        if holders and not isinstance(holders, list):
+            raise ValueError(f"the `roles` of project {project} are not lists of people")
+        names.update(_same_id(holder) for holder in holders or ())
+    return logins - {""}, names - {""}
+
+
+def host_approver_refusal(ident: str, groups: tuple[str, ...] = (), *, env=None) \
+        -> tuple[str, str]:
+    """`("", "")` when registering `ident` gives nobody the approver role, else `(word, why)`:
+    `denied` for an id the host grants it, `unavailable` when a grant source cannot be read.
+
+    NO VERB GRANTS `approver` (ADR-0057 D3), and registering an identity the host already names
+    would be one: whoever holds the link chooses its password."""
+    try:
+        logins, names = _granted_approver(os.environ if env is None else env)
+    except Exception as exc:  # noqa: BLE001 — a source that cannot be read lets nobody through
+        log.warning("BEEVERFORGE_PEOPLE_GRANTS_UNREAD a grant source could not be read (%s)",
+                    type(exc).__name__)
+        return "unavailable", ("who holds the approver role on this deployment could not be read "
+                               f"({type(exc).__name__}), so nobody was invited or registered — "
+                               "try again when the approver store and the registry can be read")
+    wanted = _same_id(ident)
+    if wanted in logins or names & {wanted, *(_same_id(g) for g in groups)}:
+        return "denied", (f"{str(ident).strip()} would hold the approver role, which only the "
+                          "host's configuration grants — whoever runs the host invites them "
+                          f"there, with `beeverforge people invite {str(ident).strip()}`")
+    return "", ""
 
 
 # ── the store ───────────────────────────────────────────────────────────────────────────────────
@@ -279,6 +342,7 @@ class PeopleStore:
     def _fold(snap: Snapshot, event: str, x: dict, now: int) -> None:
         if event == "invited":
             inv = Invitation(id=str(x["id"]), token_hash=str(x["token_hash"]),
+                             from_host=x.get("from_host") is True,
                              display=str(x.get("display") or ""),
                              groups=tuple(str(g) for g in (x.get("groups") or ())),
                              by=str(x.get("by") or ""), issued_at=str(x.get("issued_at") or ""),
@@ -385,7 +449,7 @@ class PeopleStore:
     # ── writes ──
 
     def invite(self, ident: str, *, display: str = "", groups: tuple[str, ...] = (),
-               by: str = "") -> tuple[str, Invitation] | str:
+               by: str = "", from_host: bool = False) -> tuple[str, Invitation] | str:
         """Mint a one-time link's token. `(token, invitation)` — the token is shown to the
         operator ONCE and stored only as its hash — or a sentence saying why not."""
         ident = str(ident or "").strip()
@@ -402,11 +466,11 @@ class PeopleStore:
         inv = Invitation(id=ident, token_hash=digest(token), display=str(display or "").strip(),
                          groups=tuple(groups), by=str(by).strip(),
                          issued_at=datetime.fromtimestamp(now, UTC).isoformat(),
-                         expires_at=now + INVITE_TTL_SECONDS)
+                         expires_at=now + INVITE_TTL_SECONDS, from_host=from_host)
         landed = self._record("invited", {
             "id": inv.id, "token_hash": inv.token_hash, "display": inv.display,
             "groups": list(inv.groups), "by": inv.by, "issued_at": inv.issued_at,
-            "expires_at": inv.expires_at,
+            "expires_at": inv.expires_at, "from_host": inv.from_host,
         }, expires_at=inv.expires_at)
         if not landed:
             return "the invitation was not recorded — the metrics sink kept nothing, so a link " \
@@ -422,6 +486,11 @@ class PeopleStore:
                    "has expired — ask the operator for a new link"
         if len(str(password or "")) < PASSWORD_MIN_CHARS:
             return f"the password must be at least {PASSWORD_MIN_CHARS} characters"
+        # ASKED AGAIN WHEN THE LINK IS REDEEMED: the host may have granted the id since
+        if not inv.from_host:
+            word, why = host_approver_refusal(inv.id, inv.groups)
+            if word:
+                return why
         person = Person(id=inv.id, display=str(display or "").strip() or inv.display or inv.id,
                         password_hash=hash_password(password), groups=inv.groups,
                         invited_by=inv.by,

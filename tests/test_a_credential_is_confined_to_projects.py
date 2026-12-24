@@ -495,3 +495,53 @@ def test_the_intake_of_a_confined_caller_names_only_its_projects_rounds():
 
     assert list(got["watchers"]) == [f"{WATCH_SCHEDULE_PREFIX}-alpha"] and got["note"] == ""
     assert app_module._confined_intake(intake, Actor(id="open")) is intake
+
+
+def _audit_rows(action: str):
+    from beeverforge.observability import audit
+
+    return [row.as_dict() for row in audit.records(action=action, limit=1000)]
+
+
+def test_a_refused_act_and_a_refused_write_leave_an_audit_row_that_names_no_outside_project(
+        deployment, monkeypatch, tmp_path):
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
+    monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
+    client = deployment.client
+    headers = _headers(deployment.confined)
+    for name in ("beta", "ghost"):
+        client.post("/api/act/onboard_status", headers=headers,
+                    json={"params": {"project": name}})
+        client.post(f"/api/projects/{name}/scan", headers=headers)
+
+    acts = _audit_rows("onboard_status")
+    writes = _audit_rows("post /api/projects/{project}/scan")
+    for rows in (acts, writes):
+        assert len(rows) == 2, rows
+        assert all(not row["ok"] and row["reason"] == "no_such_project" for row in rows), rows
+        assert all(not row["project"] and not row["product"] for row in rows), rows
+        assert "beta" not in str(rows) and "ghost" not in str(rows), rows
+
+
+def test_the_audit_read_answers_a_confined_caller_their_projects_rows_only(
+        deployment, monkeypatch, tmp_path):
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
+    monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
+    client = deployment.client
+    for name in ("alpha", "beta"):
+        client.post("/api/act/onboard_status", headers=_headers(deployment.unconfined),
+                    json={"params": {"project": name}})
+
+    answer = client.get("/api/v1/audit", headers=_headers(deployment.confined))
+
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert body["confined_to"] == ["alpha"]
+    assert {row["project"] for row in body["items"]} == {"alpha"}, body
+    asked = client.get("/api/v1/audit?project=beta", headers=_headers(deployment.confined)).json()
+    assert asked == {"items": [], "confined_to": ["alpha"]}
+    newest = client.get("/api/v1/audit?limit=1", headers=_headers(deployment.confined)).json()
+    assert [row["project"] for row in newest["items"]] == ["alpha"], \
+        "the bound must be applied after the confinement"
+    everyone = client.get("/api/v1/audit", headers=_headers(deployment.unconfined)).json()
+    assert {"alpha", "beta"} <= {row["project"] for row in everyone}

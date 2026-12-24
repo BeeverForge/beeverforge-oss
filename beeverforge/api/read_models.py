@@ -212,12 +212,15 @@ class CoordinatorMessagesRead(ListRead):
 
 class PromoteRead(ReadModel):
     """`/api/promote/{project}/{issue}` — what the production approval asks: the latest tag, the
-    suggested bumps of it, who may approve, and the prefix a release tag carries."""
+    suggested bumps of it, who may approve, the prefix a release tag carries, and the step-up
+    window the dialog shows."""
 
     latest_tag: str | None = None
     suggestions: dict[str, str | None] | None = None
     approvers: list[Any] | None = None
     tag_prefix: str | None = None
+    step_up_seconds: int | None = None
+    step_up_problem: str | None = None
 
 
 # ── the jobs ────────────────────────────────────────────────────────────────────────────────────
@@ -965,6 +968,36 @@ class ActionRow(ReadModel):
 
 class ActionsRead(RootModel[list[ActionRow]]):
     """`/api/actions` — the catalogue of what this deployment can be asked to do."""
+
+
+class AuditRecordRow(ReadModel):
+    """One durable audit record of a call to an action (`observability/audit.py`): who asked,
+    through which identity provider and transport, the action and its redacted parameters, the
+    outcome (`ok`, `code`, `reason`), the correlation id, the deployment, the project and its
+    product when there is one, and the time."""
+
+    ts: str | None = None
+    actor_id: str | None = None
+    actor_display: str | None = None
+    actor_label: str | None = None
+    identity_provider: str | None = None
+    via: str | None = None
+    action: str | None = None
+    params: dict[str, Any] | None = None
+    ok: bool | None = None
+    code: str | None = None
+    reason: str | None = None
+    correlation_id: str | None = None
+    deployment: str | None = None
+    project: str | None = None
+    product: str | None = None
+
+
+class AuditRead(ListRead):
+    """`/api/v1/audit` — audit records by actor, action, project, outcome and period, the same
+    filters and bound as `beeverforge audit`; `confined_to` when confined."""
+
+    items: list[AuditRecordRow] = Field(default_factory=list)
 
 
 # ── the deployment ──────────────────────────────────────────────────────────────────────────────

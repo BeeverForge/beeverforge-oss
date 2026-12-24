@@ -34,6 +34,8 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -43,7 +45,7 @@ from fastapi.responses import (
     Response,
     StreamingResponse,
 )
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.routing import Match, WebSocketRoute, compile_path
 
 from beeverforge import __version__, actions, doors, former_names
@@ -124,6 +126,21 @@ async def _the_panel_publishes(_app: FastAPI):
 
 app = FastAPI(title=os.environ.get("BEEVERFORGE_PLATFORM_NAME", "BeeverForge"),
               version=__version__, lifespan=_the_panel_publishes)
+
+
+@app.exception_handler(RequestValidationError)
+async def _a_malformed_audit_filter(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """A malformed audit filter is a 400 in one sentence, as its contract says (#203) — including
+    a `limit` that is not a whole number, which FastAPI would otherwise answer with its 422 list."""
+    if request.url.path in ("/api/audit", "/api/v1/audit"):
+        names = sorted({str(error["loc"][-1]) for error in exc.errors() if error.get("loc")})
+        name = names[0] if names else "filter"
+        from beeverforge.observability import audit
+
+        detail = (f"limit must be a whole number between 1 and {audit.MAX_LIMIT}."
+                  if name == "limit" else f"{name} is not a valid value.")
+        return JSONResponse({"detail": detail}, status_code=400)
+    return await request_validation_exception_handler(request, exc)
 
 
 @app.exception_handler(EngineUnreachable)
@@ -797,7 +814,7 @@ def _route_classes() -> dict[tuple[str, str], str]:
              ("GET", _v1("/api/may")))
     for path in ("/api/projects", "/api/product/projects", "/api/jobs", "/api/attention",
                  "/api/inbox", "/api/decisions", "/api/coordinator/messages",
-                 "/api/temporal/jobs"):
+                 "/api/temporal/jobs", "/api/audit"):
         _classes(ROUTE_FILTERED_LIST, ("GET", path), ("GET", _v1(path)))
     _classes(ROUTE_WHOLE_DEPLOYMENT_FIGURE, ("GET", "/api/floor"), ("GET", _v1("/api/floor")),
              ("GET", "/api/budget"), ("GET", _v1("/api/budget")), ("GET", factory_health.PATH))
@@ -840,8 +857,18 @@ def _actor_named(subject) -> str:
     return f"{who} (via {via})" if via else who
 
 
-def _confined_refusal(template: str, subject, status: int, body: str | dict) -> _Refusal:
+def _confined_refusal(template: str, subject, status: int, body: str | dict,
+                      method: str = "GET") -> _Refusal:
     api_log.warning("confined route=%s by=%s status=%d", template, _actor_named(subject), status)
+    if method not in ("GET", "HEAD", "WS"):
+        # a refused write leaves its audit row too (#43). It names the route and never the project,
+        # so the row is the same whether the project is registered or not. The gate is asked off
+        # the event loop, so the store is written here
+        by = actions.Actor(id=str(getattr(subject, "id", "") or ""),
+                           display=str(getattr(subject, "display", "") or ""), via="panel",
+                           subject=subject, projects=_projects_of(subject))
+        actions.audit(f"{method} {template}", by=by, project="", outcome=actions.refused(
+            actions.NOT_FOUND, "outside the confinement", reason=actions.NO_SUCH_PROJECT))
     if isinstance(body, str):
         body = {"detail": body, **({"code": "confined"} if status == 403 else {})}
     return _Refusal(status, body)
@@ -878,11 +905,12 @@ def _confined_answer(template: str, params: dict, query: str, key_method: str,
     project = outside[0] if outside else read
     if not project:
         # `may` without a project answers, with every row refused by `admit`
-        return None if may else _confined_refusal(template, subject, 403, _WHOLE_DEPLOYMENT)
+        return None if may else _confined_refusal(template, subject, 403, _WHOLE_DEPLOYMENT,
+                                                  key_method)
     unknown = (_no_such_project_body(project) if may
                else {"detail": actions.no_project_sentence(project)})
     if project not in projects:
-        return _confined_refusal(template, subject, 404, unknown)
+        return _confined_refusal(template, subject, 404, unknown, key_method)
     try:
         registered = {p.name for p in ProjectRegistry().list()}
     except Exception as exc:  # noqa: BLE001 - an unreadable registry refuses, never unconfines
@@ -890,7 +918,7 @@ def _confined_answer(template: str, params: dict, query: str, key_method: str,
                     type(exc).__name__)
         return _Refusal(503, {"detail": _UNREADABLE})
     if project not in registered:
-        return _confined_refusal(template, subject, 404, unknown)
+        return _confined_refusal(template, subject, 404, unknown, key_method)
     return None
 
 
@@ -1452,6 +1480,20 @@ def _subject(request: Request):
 _LABEL_MAX = 80
 
 
+def _correlation_of(connection) -> str:
+    """The correlation id a request may pass in `X-Correlation-Id`, or `""`.
+
+    A HEADER IS UNTRUSTED INPUT: only the documented shape (at most `CORRELATION_MAX` safe
+    characters) is taken; anything else is ignored and `perform` generates a fresh id. It is a
+    label for the audit record and the job's events, never an authority or a credential."""
+    from beeverforge.observability.audit import CORRELATION_HEADER, sanitize_correlation_id
+
+    try:
+        return sanitize_correlation_id(connection.headers.get(CORRELATION_HEADER) or "")
+    except (AttributeError, TypeError):  # a connection without headers names no correlation id
+        return ""
+
+
 def _label_of(request) -> str:
     """What an anonymous caller SAYS it is — `X-BeeverForge-Actor` — and nothing more.
 
@@ -1542,7 +1584,9 @@ def _actor_of(connection, subject, *, label: str = "", credential: str = "") -> 
                          conversation=_conversation_of(connection, subject),
                          label="" if known else label,
                          subject=subject,
-                         credential=str(credential or "") if known else "")
+                         credential=str(credential or "") if known else "",
+                         identity_provider=str(getattr(subject, "via", "") or ""),
+                         correlation_id=_correlation_of(connection))
 
 
 def _with_the_open_deployments_role(subject):
@@ -3644,6 +3688,10 @@ class _Broadcast:
 _broadcast = _Broadcast()
 
 
+#: what the one event stream says of a floor stream that ended on an error
+_STREAM_BROKE = "the stream ended on an error"
+
+
 @app.websocket("/api/stream")
 async def stream(ws: WebSocket) -> None:
     """Push what changed, as it changes. `?token=` + optional `?project=`.
@@ -3759,7 +3807,10 @@ async def stream(ws: WebSocket) -> None:
         try:
             goodbye = {"kind": "bye", "reason": str(exc)[:200]}
             await ws.send_text(json.dumps(goodbye))
-            event_feed.feed().publish("/api/stream", goodbye, project=project)
+            # EVERY READER OF THE ONE STREAM GETS THIS COPY, so it names no exception: that is in
+            # the log above, and the socket whose stream broke is told it
+            event_feed.feed().publish("/api/stream", {**goodbye, "reason": _STREAM_BROKE},
+                                      project=project)
         except Exception as bye_failed:  # noqa: BLE001 — the socket is likely already gone
             # SAID, NOT SWALLOWED — `test_no_silent_failures` caught this as a bare `pass` and it
             # was right to. "The socket is already gone" is the LIKELY cause and not a measured
@@ -3926,7 +3977,11 @@ def promote_info(project: str, issue: str) -> dict:
     imported from the action layer's catalog rather than duplicated here — they are the same
     lookups `approve_prod` and `promote` use to decide who may release, and a second copy is
     exactly the drift moving those two actions was meant to end."""
-    from beeverforge.actions.catalog import _env_prod_approvers, _its_forge_and_manifest
+    from beeverforge.actions.catalog import (
+        _env_prod_approvers,
+        _its_forge_and_manifest,
+        _step_up_window,
+    )
     from beeverforge.semver import suggest
 
     # ASKED FIRST, AND BY THE ONE HELPER (#204): this `try` catches the deployed panel's missing
@@ -3955,11 +4010,14 @@ def promote_info(project: str, issue: str) -> dict:
                             token=forge_token_for(p) or deployment_forge_token(p))
         approvers, tag_prefix = _env_prod_approvers() or list_approvers(), "v"
     latest = forge.latest_tag()
+    window = _step_up_window()
     return {
         "latest_tag": latest,
         "suggestions": suggest(latest),
         "approvers": approvers,
         "tag_prefix": tag_prefix,
+        "step_up_seconds": window if isinstance(window, int) else None,
+        "step_up_problem": window if isinstance(window, str) else "",
     }
 
 
@@ -4366,12 +4424,10 @@ async def events_stream(request: Request, product: str = "", card: str = "",
         await _event_temporal_once(feed, opening_for=opened)
         if card_ref:
             await _event_card_once(feed, card_project, card_ref)
-        resynced = False
         while True:
             records, expired = feed.after(seen)
             sent = False
-            if expired and not resynced:
-                resynced = True
+            if expired:
                 resync = feed.resync_frame(product)
                 seen = int(resync["id"])
                 yield (f"id: {resync['id']}\ndata: {json.dumps(resync, sort_keys=True)}\n\n")
@@ -4442,6 +4498,52 @@ async def scan_now(project: str, request: Request) -> dict:
     return {"started": outcome.data.get("started", []), "skipped": outcome.data.get("skipped", []),
             "todo": outcome.data.get("todo", []), "running": outcome.data.get("running", []),
             "message": outcome.message}
+
+
+class ProjectChanged(BaseModel):
+    """The HTTP receiver's body: the platform's own "project P changed", never a vendor's event
+    shape."""
+
+    project: str
+
+
+@app.post("/hooks/project-changed", include_in_schema=False)
+async def project_changed_receiver(request: Request) -> dict:
+    """The `http` trigger row's authenticated receiver: `{"project": "P"}` with the deployment's
+    trigger credential as `Authorization: Bearer <secret>` starts the same `scan` action the
+    poller starts work through. A caller without the credential is refused before its body is
+    read, and the polling schedule stays in place as the fallback."""
+    from beeverforge.adapters.trigger.registry import build_trigger
+
+    trigger = build_trigger()
+    if not getattr(trigger, "receiver", False):
+        raise HTTPException(status_code=404,
+                            detail="no HTTP trigger receiver is configured — set "
+                                   "BEEVERFORGE_TRIGGER=http and BEEVERFORGE_TRIGGER_TOKEN")
+    authorization = request.headers.get("authorization", "")
+    given = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+    if not trigger.authorised(given):
+        log.warning("BEEVERFORGE_TRIGGER_REFUSED a caller without the receiver's credential was "
+                    "refused on POST /hooks/project-changed")
+        raise HTTPException(status_code=401, detail="unauthorized")
+    raw = await request.body()
+    try:
+        loaded = json.loads(raw) if raw else None
+    except ValueError:
+        raise RequestValidationError([{"type": "json_invalid", "loc": ("body",),
+                                       "msg": "JSON decode error", "input": {}}]) from None
+    try:
+        body = ProjectChanged.model_validate(loaded)
+    except ValidationError as exc:
+        raise RequestValidationError(exc.errors()) from None
+    project = str(body.project or "").strip()
+    if not project:
+        raise HTTPException(status_code=400, detail="project is empty — name the project that "
+                                                    "changed")
+    outcome = await trigger.project_changed(project)
+    _raise_unless_ok(outcome)
+    return {"ok": True, "trigger": trigger.kind, "project": project, "message": outcome.message,
+            **dict(outcome.data)}
 
 
 @app.post("/api/temporal/approve/{project}/{issue}", dependencies=_AUTH,
@@ -4770,7 +4872,15 @@ async def product_attachment_upload(project: str, request: Request) -> JSONRespo
 
     proj = _project_or_404(project)
     actor = _actor(request)
-    key, why = _attachment_conversation(request, proj)
+    try:
+        key, why = _attachment_conversation(request, proj)
+    except HTTPException as exc:
+        code = next((c for c, status in _STATUS.items() if status == exc.status_code),
+                    actions.FAILED)
+        await asyncio.to_thread(
+            actions.audit, "product_say", by=actor, project=proj.name,
+            outcome=actions.refused(code, str(exc.detail)))
+        raise
     # ADMITTED AS `product_say` ON THE CONVERSATION IT RESOLVES TO (#1173), BEFORE THE BODY IS
     # READ: a refused upload stores no file. One audit line leaves for either outcome, and it
     # never carries the file's name.
@@ -4779,11 +4889,13 @@ async def product_attachment_upload(project: str, request: Request) -> JSONRespo
     if not got.allowed:
         out = actions.refused(got.code, got.why, reason=got.reason,
                               **({"role": got.role} if got.reason == actions.NOT_ROLE else {}))
-        actions.audit("product_say", by=actor, project=proj.name, outcome=out)
+        await asyncio.to_thread(
+            actions.audit, "product_say", by=actor, project=proj.name, outcome=out)
         return _catalog_refusal(out)
     if not key:
         out = actions.refused(actions.DENIED, why)
-        actions.audit("product_say", by=actor, project=proj.name, outcome=out)
+        await asyncio.to_thread(
+            actions.audit, "product_say", by=actor, project=proj.name, outcome=out)
         return JSONResponse({"ok": False, "message": why}, status_code=403)
     name = unquote(request.headers.get("x-attachment-name", "") or "")[:1024]
     limit = files.max_bytes()
@@ -4793,17 +4905,20 @@ async def product_attachment_upload(project: str, request: Request) -> JSONRespo
         if len(body) > limit:
             said = (f"{files.clean_name(name)} is larger than the "
                     f"{limit // (1024 * 1024) or 1} MB a file may be here")
-            actions.audit("product_say", by=actor, project=proj.name,
+            await asyncio.to_thread(
+            actions.audit, "product_say", by=actor, project=proj.name,
                           outcome=actions.refused(actions.INVALID, said))
             return JSONResponse({"ok": False, "message": said}, status_code=413)
     try:
         kept = await asyncio.to_thread(files.store, product_key(proj), conversation=key,
                                        name=name, data=bytes(body))
     except files.Refused as refused:
-        actions.audit("product_say", by=actor, project=proj.name,
+        await asyncio.to_thread(
+            actions.audit, "product_say", by=actor, project=proj.name,
                       outcome=actions.refused(actions.INVALID, str(refused)))
         return JSONResponse({"ok": False, "message": str(refused)}, status_code=400)
-    actions.audit("product_say", by=actor, project=proj.name, outcome=actions.done(""))
+    await asyncio.to_thread(
+            actions.audit, "product_say", by=actor, project=proj.name, outcome=actions.done(""))
     return JSONResponse({"ok": True, **kept.as_dict()})
 
 
@@ -5170,6 +5285,12 @@ async def what_a_caller_may_do(request: Request, project: str = "", card: str = 
         scopes = _scopes_of(subject)
     roles, problem = authz.roles_and_problem(subject, proj if proj is not None else None,
                                              env=os.environ)
+    # THE APPROVER STORE IS A GRANT SOURCE OF THIS READ (#1172): unreadable, the whole read is
+    # refused, while `perform` refuses only the rows that need `approver`. Asked of nobody, so one
+    # entry that is not a hash costs only its own login
+    if not problem:
+        unread = authz.approver_store_problem(None, os.environ)
+        problem = f"the approver store could not be read — {unread}" if unread else ""
     if problem:
         return JSONResponse({"detail": problem, "code": "unavailable"}, status_code=503)
     on: dict[str, object] | None = None
@@ -5257,6 +5378,38 @@ def _has_form_login() -> bool:
         return _form_login() is not None
     except StoreUnreadable:
         return False
+
+
+@_read("/api/audit", read_models.AuditRead, refusals={
+    400: "a filter was not a valid value — `since` or `until` not ISO-8601, an unknown `outcome`, "
+         "or `limit` outside 1 to 1000",
+    503: "the deployment's metrics store could not be read"})
+def audit_read(actor: str | None = None, action: str | None = None,
+               project: str | None = None, outcome: str | None = None,
+               since: str | None = None, until: str | None = None, limit: int = 100,
+               request: Request = None) -> object:
+    """The durable audit records: who asked the factory to do what, allowed or refused.
+
+    The same filters and bound as `beeverforge audit` (`observability/audit.py::records`): `actor`
+    matches an actor id or display, `action` one action, `project` one project, `outcome` is `ok`,
+    `refused` or a refusal code or reason, `since` and `until` are inclusive ISO-8601 bounds, and
+    `limit` is 1 to 1000 (default 100), the newest matching records in chronological order. A
+    malformed filter is a 400 in one sentence; a store that was named and cannot be read is a 503.
+    The route is a read of the floor: a credential scoped to another area is refused by the gate.
+    A confined credential reads the records of its projects only."""
+    from beeverforge.observability import audit
+    from beeverforge.observability.query import StoreUnreadable
+
+    caller = _request_actor(request)
+    try:
+        found = audit.records(actor=actor, action=action, project=project, outcome=outcome,
+                              since=since, until=until, limit=limit,
+                              within=caller.projects if caller is not None else None)
+    except audit.FilterError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except StoreUnreadable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+    return _list_answer(caller, [record.as_dict() for record in found])
 
 
 @_read("/api/actions", read_models.ActionsRead)

@@ -29,7 +29,6 @@ up acting on the word of whoever found the URL.
 
 from __future__ import annotations
 
-import json
 import logging
 from dataclasses import dataclass
 
@@ -130,14 +129,42 @@ def _host_approver_roles(subject: Subject, env=None) -> set[str]:
     raw = str(source.get(PROD_APPROVERS_ENV, "") or "")
     if any(name.strip() in names for name in raw.split(",") if name.strip()):
         roles.add(APPROVER)
-    stored = str(source.get(APPROVERS_ENV, "") or "").strip()
-    if stored:
-        parsed = json.loads(stored)
-        if not isinstance(parsed, dict):
-            raise ValueError(f"{APPROVERS_ENV} is not a JSON object")
-        if any(str(key) in names for key in parsed):
-            roles.add(APPROVER)
+    if env is None:
+        return roles  # the transports hand the environment in; without it the host grants nothing
+    from beeverforge import approvals
+
+    try:
+        stored = approvals.source(env)
+    except Exception as exc:  # noqa: BLE001 — the policy never raises
+        log.error("BEEVERFORGE_APPROVER_STORE_UNREADABLE the legacy approver store could not be "
+                  "read (%s); granting no approver role from it", type(exc).__name__)
+        return roles
+    if stored.problem:
+        log.error("BEEVERFORGE_APPROVER_STORE_UNREADABLE %s", stored.unreadable)
+    if stored.malformed:
+        log.warning("BEEVERFORGE_APPROVER_ENTRY_UNUSABLE %s", stored.unusable)
+    # AN ENTRY IS A PERSON'S LOGIN, never a group: a directory chooses its own group names
+    if str(getattr(subject, "id", "") or "") in stored.logins:
+        roles.add(APPROVER)
     return roles
+
+
+def approver_store_problem(subject: Subject | None, env=None) -> str:
+    """Why the legacy approver store cannot say whether `subject` holds the role; empty when it
+    can. The entries of that store are the people holding the approver role for this release."""
+    if env is None:
+        return ""
+    from beeverforge import approvals
+
+    try:
+        stored = approvals.source(env)
+    except Exception as exc:  # noqa: BLE001 — the policy never raises
+        return f"the legacy approver store could not be read ({type(exc).__name__})"
+    if stored.problem:
+        return stored.unreadable
+    if _names(subject) and str(getattr(subject, "id", "") or "") in stored.malformed:
+        return stored.unusable
+    return ""
 
 
 def roles_and_problem(subject: Subject | None, project=None,
@@ -306,6 +333,13 @@ def may(subject: Subject, *, action=None, project=None, scope: str | None = None
                         f"needs the {PRODUCT_OWNER} role")
         if any(satisfies(h, role) and wanted in ROLE_AREAS.get(h, ()) for h in held):
             return Decision(True)
+        if role == APPROVER:
+            problem = approver_store_problem(subject, env)
+            if problem:
+                log.error("BEEVERFORGE_APPROVER_STORE_UNREADABLE the approver role could not be "
+                          "decided — %s", problem)
+                return Decision(False, f"the approver role could not be read from the legacy "
+                                       f"approver store — {problem}", unavailable=True)
         if name in ("product_promote", "product_reorder") and project is not None:
             try:
                 from beeverforge.product.module import unauthorized_message

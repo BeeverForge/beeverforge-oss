@@ -190,7 +190,14 @@ def test_an_allowed_upload_is_kept_and_a_refused_one_stores_no_file_and_is_audit
 def test_an_unreadable_grant_source_is_503_unavailable_and_says_so_in_the_line_then_retries(
         deployment, caplog, monkeypatch):
     client, project, tokens = deployment
-    monkeypatch.setenv("BEEVERFORGE_APPROVERS", "{not json")
+    from beeverforge.policy import authz
+
+    readable = authz._project_roles
+
+    def unreadable(*_a, **_k):
+        raise OSError("the grant source did not answer")
+
+    monkeypatch.setattr(authz, "_project_roles", unreadable)
     with caplog.at_level(logging.INFO):
         upload = _upload(client, tokens["requester"], "a.txt", b"hello")
     assert upload.status_code == 503, upload.text
@@ -208,7 +215,7 @@ def test_an_unreadable_grant_source_is_503_unavailable_and_says_so_in_the_line_t
     assert len(lines) == 1 and "unavailable" in lines[0]
 
     # a retry after the source is readable asks again and succeeds
-    monkeypatch.delenv("BEEVERFORGE_APPROVERS")
+    monkeypatch.setattr(authz, "_project_roles", readable)
     retried = _upload(client, tokens["requester"], "a.txt", b"hello")
     assert retried.status_code == 200, retried.text
 
@@ -251,3 +258,40 @@ def test_every_write_route_is_named_with_the_row_whose_decision_it_takes():
         for found in re.findall(r"`([a-z_]+)`", row):
             if found in ("resume", "skip", "ask", "start", "product_say"):
                 assert found in actions.CATALOG, (method, path, found)
+
+
+def test_an_unreadable_approver_store_refuses_no_row_that_does_not_need_approver(
+        deployment, monkeypatch):
+    client, project, tokens = deployment
+    monkeypatch.setenv("BEEVERFORGE_APPROVERS", "{not json")
+
+    upload = _upload(client, tokens["requester"], "a.txt", b"hello")
+    may = client.get("/api/v1/may?project=demo", headers=_as(tokens["requester"]))
+
+    assert upload.status_code == 200, upload.text
+    assert may.status_code == 503 and may.json()["code"] == "unavailable"
+
+
+def _audit_rows() -> list[dict]:
+    from beeverforge.observability.registry import deployment_metrics_sink
+
+    return [row["extra"] for row in deployment_metrics_sink().rows if row["kind"] == "audit"]
+
+
+def test_both_routes_leave_a_durable_record_for_what_they_allow_and_refuse(
+        deployment, monkeypatch):
+    client, project, tokens = deployment
+    monkeypatch.setattr("beeverforge.product.confirm.answer_staged",
+                        lambda project, **kw: ("done", "recorded"))
+
+    client.post("/api/messages/demo/answer", headers=_as(tokens["viewer"]),
+                json={"token": _stage(project), "answer": "approve"})
+    client.post("/api/messages/demo/answer", headers=_as(tokens["requester"]),
+                json={"token": _stage(project), "answer": "approve"})
+    _upload(client, tokens["viewer"], "no.txt", b"a")
+    _upload(client, tokens["requester"], "yes.txt", b"a")
+
+    assert [(row["action"], row["ok"]) for row in _audit_rows()] == [
+        ("product_note_fact", False), ("product_note_fact", True),
+        ("product_say", False), ("product_say", True)]
+    assert all(row["actor_id"] for row in _audit_rows())

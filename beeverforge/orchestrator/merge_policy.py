@@ -376,7 +376,9 @@ def hold_of(manifest: Manifest, result: RunResult, *,
         tally = criteria(result.review.model_dump())
         if kind == "rejected" and tally["failed"]:
             return MergeHold(kind="not-met", n=tally["failed"], total=tally["total"])
-        return MergeHold(kind=kind, n=tally["unverified"], total=tally["total"])
+        return MergeHold(kind=kind, n=tally["unverified"], total=tally["total"],
+                         what=[str(at) for at in tally["unverified_at"]]
+                         if kind == "not-verified" else [])
     from beeverforge.orchestrator.risk import of_attempt
 
     risk = of_attempt(manifest, result)
