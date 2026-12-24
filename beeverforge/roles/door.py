@@ -60,6 +60,8 @@ KINDS: dict[str, Kind] = {
     "align": Kind(AT_ONCE, "it writes a card's criteria again from its requirement"),
     "release": Kind(AT_ONCE, "it puts a delivery in front of everyone"),
     "resume": Kind(AT_ONCE, "it sends a card back to work"),
+    "choose": Kind(AT_ONCE, "it gives a stopped card the option they chose"),
+    "set_aside": Kind(AT_ONCE, "it ends the work on a stopped card"),
     "outside": Kind(AT_ONCE, "it closes what somebody outside had to do"),
     "tl_answer": Kind(AT_ONCE, "it gives the Tech Lead's question its answer"),
     "decision": Kind(AT_ONCE, "it writes what was decided into a requirement"),
@@ -185,7 +187,8 @@ def _now(desk: Desk, entry: dict, on: str) -> Done:
 
 #: The acts after which a card goes on towards its delivery: with each, the role is told whether the
 #: platform will tell this person when it is delivered.
-_GOES_ON = frozenset({"queue", "instruct", "adjust", "resume", "accept_change", "reorder"})
+_GOES_ON = frozenset({"queue", "instruct", "adjust", "resume", "choose", "accept_change",
+                      "reorder"})
 
 
 def _cards_of(entry: dict) -> list[str]:
