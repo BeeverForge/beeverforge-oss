@@ -24,6 +24,7 @@ import os
 import shutil
 import tarfile
 import tempfile
+import threading
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -65,24 +66,44 @@ def _digest(home: Path) -> str:
     return hashlib.sha256(str(home.resolve()).encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 
+#: THE HOMES THIS PROCESS HAS OPEN, and how many turns deep each is. A home's turn lock is taken
+#: again by its holder: the factory tells its news in a conversation while a tool of the person's
+#: turn is still running there. That turn inside a turn answers in the folder that is open, and
+#: the outermost one packs it; taking the open folder for one a dead worker left would pack it
+#: away under the turn that is using it.
+_OPEN_HERE: dict[str, list] = {}
+_OPEN_GUARD = threading.RLock()
+
+
 @contextlib.contextmanager
 def answering(desk) -> Iterator[None]:
     """`desk`'s home, open for one turn. Called inside `one_turn_at_a_time`: `desk.home` is the
     open folder until this ends, and `desk.beside` the home itself throughout."""
     home = desk.home
     project, conversation = desk.project, key_of(desk.conversation)
-    _recover(home)
     if not sealed.sealing_on():
+        _recover(home)
         _unpack_in_place(project, conversation, home)
         yield
         return
-    box, taken = _open(project, conversation, home)
+    name = _digest(home)
+    with _OPEN_GUARD:
+        held = _OPEN_HERE.get(name)
+        if held is None:
+            _recover(home)
+            held = _OPEN_HERE[name] = [*_open(project, conversation, home), 0]
+        held[2] += 1
+    box = held[0]
     desk.home, desk.scratch, desk.shown = box / home.name, box / "tmp", box / "found"
     try:
         yield
     finally:
         desk.home, desk.scratch, desk.shown = home, None, None
-        _close(box, home, project, conversation, taken)
+        with _OPEN_GUARD:
+            held[2] -= 1
+            if not held[2]:
+                del _OPEN_HERE[name]
+                _close(box, home, project, conversation, held[1])
 
 
 def _open(project, conversation: str, home: Path) -> tuple[Path, str]:

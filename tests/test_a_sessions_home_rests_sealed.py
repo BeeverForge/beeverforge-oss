@@ -105,6 +105,36 @@ def test_a_home_a_dead_worker_left_open_is_packed_before_the_next_turn(world, mo
     assert "--resume" in world.runs()[2]["argv"]
 
 
+def test_a_turn_inside_a_turn_answers_in_the_folder_that_is_open(world):
+    """A home's lock is taken again by its holder: the factory tells its news while a tool of the
+    person's turn runs. The inner turn uses the folder that is open and only the outer one packs."""
+    from types import SimpleNamespace
+
+    from beeverforge.roles import at_rest
+    from beeverforge.roles.running import one_turn_at_a_time
+
+    world.plans({"say": "One."})
+    world.asks("The first thing.", ident="m1")
+    home = world.home
+
+    def desk():
+        return SimpleNamespace(home=home, project=world.project, conversation=ANA, scratch=None,
+                               shown=None)
+
+    outer, inner = desk(), desk()
+    with one_turn_at_a_time(home), at_rest.answering(outer):
+        opened = outer.home
+        with one_turn_at_a_time(home), at_rest.answering(inner):
+            assert inner.home == opened
+            (inner.home / "news.txt").write_text(PHRASE, encoding="utf-8")
+        assert opened.is_dir() and inner.home == home
+        (opened / "after.txt").write_text("after the news", encoding="utf-8")
+
+    assert _holding(world) == []
+    packed = _packed(world)
+    assert packed["news.txt"].decode() == PHRASE and "after.txt" in packed
+
+
 def test_a_home_left_open_is_packed_at_start_up(world, monkeypatch):
     from beeverforge.roles import at_rest
 
