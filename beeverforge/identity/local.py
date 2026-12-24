@@ -66,7 +66,15 @@ from collections.abc import Collection, Mapping
 
 from beeverforge import former_names
 from beeverforge.approvals import _password_matches, hash_password
-from beeverforge.identity.base import LOGIN_PATH, SATISFIED, UNKNOWN, StepUp, Subject, refused
+from beeverforge.identity.base import (
+    LOGIN_PATH,
+    PROJECT_GROUP_PREFIX,
+    SATISFIED,
+    UNKNOWN,
+    StepUp,
+    Subject,
+    refused,
+)
 from beeverforge.login_names import (
     BOARD_PEOPLE_ENV,
     BOARD_SHARED_ENV,
@@ -309,7 +317,9 @@ class LocalIdentity:
                 roles: tuple[str, ...] = ()
                 for group in groups:
                     roles += roles_from_group(group)
-                if not roles:
+                # a confinement says where and not what: with no other group the person holds
+                # what an invitation with none gives. A group nobody knows gives nothing
+                if all(group.startswith(PROJECT_GROUP_PREFIX) for group in groups):
                     roles = (ADMIN,)
                 return Subject(id=registered.id, display=registered.display or registered.id,
                                via="local", groups=groups, roles=tuple(dict.fromkeys(roles)))
