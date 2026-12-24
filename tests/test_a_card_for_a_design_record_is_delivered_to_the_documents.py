@@ -38,7 +38,7 @@ def test_a_card_that_mentions_a_record_stays_code(title):
 
 @pytest.mark.parametrize("title", [
     "Design record for the price cache: how long", "Registro de design para o cache: quanto tempo",
-    "ADR-0006: how we cache",
+    "ADR-0006: how we cache", "REQ-0025: ADR-0006: how we cache",
 ])
 def test_a_draft_so_titled_is_still_the_records_own(title):
     assert delivery.asks_for_a_record(title)
