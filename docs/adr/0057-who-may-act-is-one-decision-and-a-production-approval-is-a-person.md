@@ -146,7 +146,7 @@ kept one release as an alias of `floor` that logs `BEEVERFORGE_AUTHZ_SCOPE_RENAM
 production release happens in both areas (`approve_prod` on the floor, the client's yes in the
 product) and is a level of authority within them, which is what a role is.
 
-### D3 — The role vocabulary: six roles, a closed set, granted per project or per deployment
+### D3 — The role vocabulary: seven roles, a closed set, granted per project or per deployment
 
 **A role is a named bundle of (area, authority). The set is closed and lives in the core.** A
 deployment grants roles; it cannot invent one, for the same reason it cannot invent a scope.
@@ -250,7 +250,7 @@ deployment grants roles; it cannot invent one, for the same reason it cannot inv
   is a narrowing D6 names. It does not hold `approver` (D4); its old-way approval lasts through D5
   release 1, like the panel's.
 
-**The producer** *(accepted 2026-12-24, #263)*. None of the six roles fits a producer on another machine: the
+**The producer** *(accepted 2026-12-24, #263)*. None of the other six roles fits a producer on another machine: the
 narrowest that may write in `product`, `requester`, talks to the product role, files tickets and
 reads every page a viewer does. So the set gains one role:
 

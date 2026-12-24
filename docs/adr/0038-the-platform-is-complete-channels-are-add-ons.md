@@ -53,14 +53,15 @@ function.**
 
 Three consequences, in the order they bind:
 
-### D1 — The panel is the reference surface
+### D1 — The action catalogue and the typed read models are the reference surface
 
-*Amended: it is the action catalogue and the typed read models, with the front end as their
-reference client, [ADR-0069](./0069-the-reference-surface-is-the-actions-and-the-reads.md).*
+*Amended 2026-12-24 by [ADR-0069](./0069-the-reference-surface-is-the-actions-and-the-reads.md). Until
+then this decision named the panel as the reference surface.*
 
-Whatever a human can do, they can do in the panel. Not "eventually" and not "the important ones":
-the panel is where the platform is whole, and a capability that exists only in a channel is a
-capability the platform does not have.
+Whatever a human can do is a catalogued action, and whatever they need to see to do it is a typed
+read. Not "eventually" and not "the important ones": that is where the platform is whole, and a
+capability that exists only in a channel, or in one front end, is a capability the platform does not
+have. The front end the project ships is the reference client, and the distribution still ships one.
 
 This is a testability claim before it is a product claim. The product owner again: *"I cannot test
 as a client without looking at the panel and working there as an end client — otherwise we are not
@@ -91,8 +92,8 @@ and this ADR is the reason it is not optional.
 ## What this does NOT mean
 
 - **Not that ADR-0016 is relaxed.** Production is still never released from chat. A channel may
-  carry the *question*; the prod gate stays the panel with a password (*proposed to become the
-  signed-in person with the `approver` role and a step-up, [ADR-0057](./0057-who-may-act-is-one-decision-and-a-production-approval-is-a-person.md) D4*). D3 says a channel adds no
+  carry the *question*; the prod gate is the signed-in person with the
+  `approver` role and a step-up (*amended by [ADR-0057](./0057-who-may-act-is-one-decision-and-a-production-approval-is-a-person.md) D4*). D3 says a channel adds no
   function — it does not say every function reaches every channel.
 - **Not that Slack loses features.** The tech-lead channel keeps its voice, its brevity and its
   presence (ADR-0026). What changes is where the capability lives, not how it reads.
