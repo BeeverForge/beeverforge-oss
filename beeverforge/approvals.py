@@ -3,7 +3,7 @@
 An approver must be in the project's `prod_approvers` allowlist AND authenticate
 with a password. Passwords are stored as salted scrypt hashes; a legacy unsalted SHA-256 hash is
 still accepted. They live in a file-backed store (`~/.beeverforge/approvers.json`, gitignored) —
-manage it with `beeverforge approver add <login>`. For one release the store's entries are the
+manage it with `beeverforge approver add <login>`. Until BeeverForge 1.1 the store's entries are the
 people holding the `approver` role (ADR-0057 D5). An env override (`BEEVERFORGE_APPROVERS` as JSON)
 wins, for CI and for a deployed panel with no home directory to mount — and while it is set the
 file is neither read nor written: `source()` is the one place that says which of the two is in

@@ -446,8 +446,8 @@ beeverforge approver add ana      # legacy store: salted scrypt in ~/.beeverforg
 # or BEEVERFORGE_APPROVERS_FILE=/path/to/approvers.json
 ```
 
-The signed-in person holding the `approver` role approves within the step-up window; for one
-release the legacy store's entries are also people holding that role, and `approver add/remove`
+The signed-in person holding the `approver` role approves within the step-up window; until BeeverForge
+1.1 the legacy store's entries are also people holding that role, and `approver add/remove`
 print a deprecation notice naming the registry's `roles:` and the identity provider's group map
 where the role is granted next. The approval is recorded on the ticket with the approver's name
 and the version tag. With a declared promotion chain (`promote: [dev, qa, prod]` — see

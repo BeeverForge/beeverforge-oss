@@ -29,6 +29,7 @@ from dotenv import load_dotenv
 from beeverforge import doors, former_names, namespace
 from beeverforge.cli_refusals import speaks_plainly
 from beeverforge.contracts import JobState
+from beeverforge.deprecations import removed_in
 from beeverforge.factory import build_runner, resolve_box_image
 from beeverforge.listeners import PANEL as _PANEL
 from beeverforge.loader import load_manifest
@@ -4047,7 +4048,7 @@ def preview_read_cmd(
 _APPROVER_STORE_NOTICE = (
     "the approver store is deprecated: the approver role is granted in the registry's `roles:` by "
     "whoever owns the host, or through the identity provider's group map; the legacy store is "
-    "still read for one release"
+    f"still read until BeeverForge {removed_in('approver-store')}"
 )
 
 approver_app = typer.Typer(help="Manage prod-release approvers (deprecated: the approver role is "
