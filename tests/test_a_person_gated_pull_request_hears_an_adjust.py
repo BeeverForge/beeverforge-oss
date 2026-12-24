@@ -217,3 +217,31 @@ async def test_a_decision_park_recorded_before_the_marker_replays(env, monkeypat
 
     await Replayer(workflows=[JobWorkflow],
                    data_converter=pydantic_data_converter).replay_workflow(history)
+
+
+async def test_a_stop_after_the_repairs_were_spent_takes_words_for_the_builder(env):
+    """#1279: not only the watch's questions. A stop with its pull request open offered `resume`
+    alone, which ran again what had failed with nothing changed."""
+    gate._CI[0] = gate.RED
+    async with Worker(env.client, task_queue=gate.TQ, workflows=[JobWorkflow], activities=MOCKS):
+        h = await gate._start(env.client)
+
+        async def stopped() -> dict:
+            for _ in range(400):
+                parked = await h.query(JobWorkflow.awaiting_action)
+                if parked and parked.get("kind") == "impediment":
+                    return parked
+                await env.sleep(timedelta(minutes=1))
+            raise AssertionError("the job never stopped")
+
+        parked = await stopped()
+        assert parked.get("hears_adjust") is True and parked.get("pr_url") == PR, parked
+
+        gate._CI[0] = QUIET
+        await answer_merge_gate(h, "adjust", "the export needs one more commit", "ana")
+        await _at_the_gate(h, env)
+
+        assert [a.instruction for a in _ADJUSTS] == ["the export needs one more commit"]
+        assert len(_RUNS) == 1, "the words went to a new first run, not to a pass on the branch"
+        await answer_merge_gate(h, "discard", "", "ana")
+        await h.result()

@@ -52,6 +52,7 @@ import time
 import weakref
 from dataclasses import dataclass, field
 
+from beeverforge.api import event_feed
 from beeverforge.product.addressing import HANDLES
 
 log = logging.getLogger("beeverforge.api.product_chat")
@@ -150,6 +151,9 @@ class Subscriber:
     echoes: list[tuple[str, str]] = field(default_factory=list)
     echo_until: float = 0.0
     presence: dict | None = None
+    #: A conversation only some of the product's readers may open (a needs-action one): what is
+    #: said in it is journaled for this socket's own person alone
+    restricted: bool = False
     #: The proposal this subscriber was last told is waiting (`staged_for`), so a `staged` frame
     #: is said when it changes and never on every read. `_UNTOLD` until its history is read.
     staged: object = field(default_factory=lambda: _UNTOLD)
@@ -661,6 +665,23 @@ def _reads_the_action(project, actor, item) -> bool:
                       via=getattr(actor, "via", "") or "api")
 
 
+def _is_restricted(project, key: str) -> bool:
+    """Whether `key` is a needs-action conversation, which not every reader of the product may
+    open (`_reads_the_action`). One that cannot be looked up counts as one."""
+    from beeverforge.product import shared
+    from beeverforge.product.key import product_key
+
+    if not key.startswith(shared.PREFIX):
+        return False
+    try:
+        known = shared.get(product_key(project), key) if shared.is_shared_key(key) else None
+    except Exception:  # noqa: BLE001 — an unread register narrows the audience, never widens it
+        log.warning("BEEVERFORGE_SHARED_CONVERSATIONS_UNREADABLE product=%s",
+                    product_key(project), exc_info=True)
+        return True
+    return known is not None and known.kind == shared.KIND_ACTION
+
+
 def _echo_key(role: str, ident, text) -> tuple[str, str]:
     """What a turn of the history is recognised by when it comes back as a live frame (#402): the
     identity that names it — a person's line by its own id, an answer by the message it answers —
@@ -729,6 +750,39 @@ def _marked(file: dict, held: set[str]) -> dict:
     return {**file, "gone": True} if str(file.get("id") or "") not in held else dict(file)
 
 
+#: The audience of a frame that is one socket's own and whose socket names no person: nobody
+#: reading the journal.
+_NOBODY = "(one socket)"
+
+
+def publish(sub: Subscriber | None, frame: dict) -> None:
+    """Publish one frame this socket sends to the process journal, once, for who may read it: a
+    room's words for whoever reads the product area; a private conversation's for its owner; and a
+    frame that answers this socket, or belongs to a conversation not everybody may open, for this
+    socket's person alone. `mine` is each reader's own, so the journal keeps none."""
+    from beeverforge.product.conversation import is_private, owner_of
+
+    kind = str(frame.get("kind") or "")
+    feed = event_feed.feed()
+    product = (sub.product if sub is not None
+               and kind in event_feed.events.PRODUCT_KINDS else "")
+    shared_words = kind in event_feed.CONVERSATION_KINDS
+    if sub is not None and is_private(sub.conversation):
+        only = owner_of(sub.conversation)
+    elif sub is not None and shared_words and not sub.restricted:
+        only = ""
+    else:
+        only = (owner_of(sub.own) if sub is not None and sub.own else "") or _NOBODY
+    if (sub is not None and shared_words and not sub.restricted
+            and not feed.said_once(frame, conversation=sub.conversation, product=sub.product)):
+        return
+    if kind == "said":
+        frame = {**frame, "mine": False}
+    feed.publish("/api/product/stream", frame,
+                 project=sub.project if sub is not None else None,
+                 product=product or None, only_person=only)
+
+
 async def serve(ws, *, actor, watch, close_code) -> None:
     """One accepted socket, for as long as it lasts and its credential holds.
 
@@ -782,7 +836,8 @@ async def serve(ws, *, actor, watch, close_code) -> None:
         sub = Subscriber(person=actor.id, own=getattr(actor, "conversation", "") or "",
                          product=product_key(project), project=project.name, conversation=key,
                          may_read_room=actor.may_enter(PRODUCT), frames=frames,
-                         generation=generation)
+                         generation=generation,
+                         restricted=await asyncio.to_thread(_is_restricted, project, key))
         state["sub"] = sub
         state["project"] = project
         from beeverforge.product import shared
@@ -926,8 +981,13 @@ async def serve(ws, *, actor, watch, close_code) -> None:
 
     reader = asyncio.create_task(_read())
     watcher = asyncio.create_task(_until_the_credential_ends())
+    def _published(frame: dict) -> None:
+        publish(state.get("sub"), frame)
+
     try:
-        await ws.send_json({"kind": "hello"})
+        hello = {"kind": "hello"}
+        await ws.send_json(hello)
+        _published(hello)
         while True:
             getting = asyncio.create_task(frames.get())
             done, _ = await asyncio.wait({getting, reader}, return_when=asyncio.FIRST_COMPLETED)
@@ -938,15 +998,19 @@ async def serve(ws, *, actor, watch, close_code) -> None:
             generation, frame = getting.result()
             if frame.get("kind") == "bye":
                 await ws.send_json(frame)
+                _published(frame)
                 why = frame["ended"]["why"]
                 await ws.close(code=close_code(why), reason=why)
                 return
             if generation is None:
                 await ws.send_json(frame)
+                _published(frame)
             elif generation == state["generation"]:
                 # OF THE SUBSCRIBED CONVERSATION, SAID ON THE FRAME (#239): a client that follows
                 # several routes by it
-                await ws.send_json({**frame, "conversation": state["sub"].conversation})
+                frame = {**frame, "conversation": state["sub"].conversation}
+                await ws.send_json(frame)
+                _published(frame)
     except Exception as exc:  # noqa: BLE001 — a page that left ends the loop; anything else is said
         if type(exc).__name__ != "WebSocketDisconnect":
             log.warning("the product chat socket ended (%s)", str(exc)[:200])

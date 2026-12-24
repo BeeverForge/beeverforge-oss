@@ -383,6 +383,39 @@ class BoardRead(ReadModel):
     why: str | None = None
 
 
+class CardRead(ReadModel):
+    """`/api/v1/cards/{project}/{ref}` — one card's detail, as the board's drawer reads it, and no
+    part of the board around it: no columns, no other card. `readable: false` when the tracker did
+    not answer the card; `comments_count` is how many comments it has, `null` when the thread could
+    not be read, and the comments themselves are paged by `CardCommentsRead`."""
+
+    ref: str | None = None
+    readable: bool | None = None
+    state: str | None = None
+    title: str | None = None
+    body: str | None = None
+    opened_by_product: str | None = None
+    started: bool | None = None
+    finished: bool | None = None
+    removes: bool | None = None
+    open: bool | None = None
+    words: dict[str, Any] | None = None
+    comments_count: int | None = None
+
+
+class CardCommentsRead(ReadModel):
+    """`/api/v1/cards/{project}/{ref}/comments` — one page of a card's thread. `comments` is `null`
+    when the thread could not be read and `[]` when nobody has commented; `total` counts the whole
+    thread (also `null` when unreadable); `next_cursor` is the `cursor` of the page after this one,
+    `""` at the end."""
+
+    ref: str | None = None
+    readable: bool | None = None
+    comments: list[CardComment] | None = None
+    total: int | None = None
+    next_cursor: str | None = None
+
+
 # ── what needs a person ─────────────────────────────────────────────────────────────────────────
 
 class HowToAnswer(ReadModel):

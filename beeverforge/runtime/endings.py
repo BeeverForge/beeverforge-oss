@@ -1559,12 +1559,14 @@ _SAID = {
         "unchanged": "On {date} it {outcome}: “{reason}”.",
         "then": " Then it {outcome} on {date}.",
         "lets_it_run": "It starts again once the card changes (its title, objective, criteria, "
-                       "deliverable or what it waits for), once it is resumed with an "
-                       "instruction, or once a person says on it what the next run should do; a "
-                       "product admin can start it as it is with force=yes.",
+                       "deliverable or what it waits for), once its branch has a commit "
+                       "made after that run, once it is resumed with an instruction, or once "
+                       "a person says on it what the next run should do; a product admin can "
+                       "start it as it is with force=yes.",
         "refinement_lets_it_run": "The product owner takes it up with its requester. It starts "
-                                  "again once the card is corrected or a person says on it what "
-                                  "the next run should do; a product admin can start it as it is "
+                                  "again once the card is corrected, its branch has a commit made "
+                                  "after that run, or a person says on it what the next run "
+                                  "should do; a product admin can start it as it is "
                                   "with force=yes.",
         "refinement-ended": "needed refinement",
         "skipped": "was skipped",
@@ -1616,11 +1618,14 @@ _SAID = {
         "unchanged": "Em {date} ele {outcome}: “{reason}”.",
         "then": " Depois ele {outcome} em {date}.",
         "lets_it_run": "Ele começa de novo quando o cartão mudar (o título, o objetivo, os "
-                       "critérios, a entrega ou o que ele espera), quando for retomado com uma "
+                       "critérios, a entrega ou o que ele espera), quando a branch dele tiver um "
+                       "commit feito depois dessa execução, quando for retomado com uma "
                        "instrução, ou quando uma pessoa disser nele o que a próxima execução deve "
                        "fazer; um administrador do produto pode iniciá-lo como está com force=yes.",
         "refinement_lets_it_run": "O PO leva isso ao solicitante. Ele começa de novo quando o "
-                                  "cartão for corrigido ou quando uma pessoa disser nele o que a "
+                                  "cartão for corrigido, quando a branch dele tiver um commit "
+                                  "feito depois dessa execução, ou quando uma pessoa disser "
+                                  "nele o que a "
                                   "próxima execução deve fazer; um administrador do produto pode "
                                   "iniciá-lo como está com force=yes.",
         "refinement-ended": "precisou de refinamento",
