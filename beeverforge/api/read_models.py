@@ -980,12 +980,45 @@ class AddonRow(ReadModel):
 
 class VersionRead(ReadModel):
     """`/api/v1/version` — which version this deployment runs, and what is installed into it.
-    `image` is null outside an image; `address_kind` is null on an install with no engine client."""
+    `image` is null outside an image; `address_kind` is null on an install with no engine client.
+    `reads` lists the typed reads this core serves — an older client ignores it, and a client
+    against a core without it keeps its own behaviour."""
 
     version: str | None = None
     image: ImageRead | None = None
     engine: EngineAddressRead | None = None
     addons: list[AddonRow] | None = None
+    reads: list[str] | None = None
+
+
+class MayAction(ReadModel):
+    """One catalogued row's decision for this caller on this project or card."""
+
+    allowed: bool | None = None
+    reason: str | None = None
+    why: str | None = None
+    reads: bool | None = None
+    per_card: bool | None = None
+    per_param: str | None = None
+    step_up: bool | None = None
+
+
+class MayRead(ReadModel):
+    """`/api/v1/may` — what this caller may do on a project, or on one card of it. `card` is null
+    for the project's answer; `roles` is every role the caller holds there, from every grant
+    source; `actions` maps every catalogued row its decision."""
+
+    project: str | None = None
+    card: str | None = None
+    roles: list[str] | None = None
+    actions: dict[str, MayAction] | None = None
+
+
+class NoSuchProjectRead(ReadModel):
+    """The 404 of `GET /api/v1/may` for a project this caller may not see."""
+
+    detail: str | None = None
+    code: str | None = None
 
 
 # ── the factory's health, for a monitor (`observability/factory_health.py`) ────────────────────

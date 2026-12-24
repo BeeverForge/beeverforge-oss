@@ -61,6 +61,11 @@ class Decision:
 
     allowed: bool
     why: str = ""
+    #: A grant source could not be read, so the answer is `unavailable` (a 503 on the panel) and
+    #: never "you are nobody" (ADR-0057 D1).
+    unavailable: bool = False
+    #: The product module's own refusal word, when the row would have refused with one.
+    refusal: str = ""
 
     def __bool__(self) -> bool:
         return self.allowed
@@ -92,14 +97,25 @@ def _project_roles(project, subject: Subject) -> set[str]:
     names = _names(subject)
     if not names:
         return roles
-    if any(str(a) in names for a in (getattr(project, "admins", None) or ())):
+    admins = getattr(project, "admins", None)
+    if admins is not None and not isinstance(admins, (list, tuple, set, frozenset)):
+        raise TypeError("project.admins is not a list")
+    if any(str(a) in names for a in (admins or ())):
         roles.add(OPERATOR)
     cfg = getattr(project, "product", None)
-    if any(str(a) in names for a in (getattr(cfg, "admins", None) or ())):
+    product_admins = getattr(cfg, "admins", None) if cfg is not None else None
+    if product_admins is not None and not isinstance(product_admins,
+                                                    (list, tuple, set, frozenset)):
+        raise TypeError("product.admins is not a list")
+    if any(str(a) in names for a in (product_admins or ())):
         roles.add(PRODUCT_OWNER)
     by_role = getattr(project, "roles", None)
+    if by_role is not None and not isinstance(by_role, dict):
+        raise TypeError("project.roles is not a mapping")
     if isinstance(by_role, dict):
         for role, holders in by_role.items():
+            if holders is not None and not isinstance(holders, (list, tuple, set, frozenset)):
+                raise TypeError("project.roles holders are not a list")
             if role in ROLES and any(str(h) in names for h in (holders or ())):
                 roles.add(role)
     return roles
@@ -116,19 +132,21 @@ def _host_approver_roles(subject: Subject, env=None) -> set[str]:
         roles.add(APPROVER)
     stored = str(source.get(APPROVERS_ENV, "") or "").strip()
     if stored:
-        try:
-            parsed = json.loads(stored)
-        except ValueError:
-            parsed = None
-        if isinstance(parsed, dict) and any(str(key) in names for key in parsed):
+        parsed = json.loads(stored)
+        if not isinstance(parsed, dict):
+            raise ValueError(f"{APPROVERS_ENV} is not a JSON object")
+        if any(str(key) in names for key in parsed):
             roles.add(APPROVER)
     return roles
 
 
-def roles_of(subject: Subject | None, project=None, *, env=None) -> frozenset[str]:
-    """Every role `subject` holds here; never raises, an empty set means nobody."""
+def roles_and_problem(subject: Subject | None, project=None,
+                      *, env=None) -> tuple[frozenset[str], str]:
+    """`(roles, why_unread)` — every role this subject holds here, and the sentence when a grant
+    source could not be read. A read that answers "who may" refuses the whole answer on a non-empty
+    `why_unread`, never a partial set (ADR-0057 D1)."""
     if subject is None:
-        return frozenset()
+        return frozenset(), ""
     roles: set[str] = set(getattr(subject, "roles", ()) or ())
     # A GROUP'S NAME GRANTS ONLY THE TWO AREA WORDS. A directory chooses its own group names, so one
     # called `approver` or `admin` is nobody's grant: a role arrives in `subject.roles`, set by the
@@ -142,8 +160,16 @@ def roles_of(subject: Subject | None, project=None, *, env=None) -> frozenset[st
         roles.update(_host_approver_roles(subject, env))
     except Exception as exc:  # noqa: BLE001
         log.warning("BEEVERFORGE_AUTHZ_GRANTS_UNREAD a grant source could not be read (%s); "
-                    "granting nothing from it", type(exc).__name__)
-    return frozenset(roles & set(ROLES))
+                    "refusing with unavailable", type(exc).__name__)
+        return frozenset(roles & set(ROLES)), (
+            "the policy could not read the grant source "
+            f"({type(exc).__name__}) — try again when the store answers")
+    return frozenset(roles & set(ROLES)), ""
+
+
+def roles_of(subject: Subject | None, project=None, *, env=None) -> frozenset[str]:
+    """Every role `subject` holds here; never raises, an empty set means nobody."""
+    return roles_and_problem(subject, project, env=env)[0]
 
 
 def _product_off(project) -> bool:
@@ -167,10 +193,63 @@ def _denied_role(subject, role: str, name: str) -> Decision:
             f"role; the approver name and password that were sent were not used; ask whoever owns "
             f"the host to grant the approver role")
     who = _who(subject)
+    if role == PRODUCT_OWNER:
+        return Decision(False, f"{who} is not a product admin of this project — {name} requires "
+                               f"the product-owner role; ask somebody who holds it")
     held = f"{who} does not hold the {role} role that {name} requires"
     if subject is None or not getattr(subject, "known", False):
         held = f"{who} holds no role here — {name} needs the {role} role"
     return Decision(False, f"{held} — ask somebody who holds the {role} role")
+
+
+#: The card rows that a card's own requester may do on their own card (#1174, ADR-0057 D3). A
+#: product owner may do them on any card, and a vouched operator may too; any other requester only
+#: on the card they asked for.
+_REQUESTER_CARD_ROWS = frozenset({"product_adjust", "product_accept_change",
+                                  "product_withdraw_card"})
+_VOUCHED_ROWS = frozenset({"product_resume_parked"})
+
+
+def _vouched(held: set[str] | frozenset[str]) -> bool:
+    """A subject that holds operator and may enter product (ADR-0057 D3): an admin, or an operator
+    who is also a requester."""
+    return (any(satisfies(role, OPERATOR) for role in held)
+            and PRODUCT in ROLE_AREAS_of(held))
+
+
+def ROLE_AREAS_of(held) -> frozenset[str]:
+    areas: set[str] = set()
+    for role in held:
+        areas.update(ROLE_AREAS.get(role, ()))
+    return frozenset(areas)
+
+
+def _is_requester(subject, requester: str) -> bool:
+    return bool(requester) and bool(getattr(subject, "id", "")) and \
+        str(getattr(subject, "id", "")) == str(requester)
+
+
+def _card_not_yours(project, name: str, ref: str) -> tuple[str, str]:
+    """The product module's own "not yours" sentence for a card row, so the refusal a person
+    reads from the admission is the one the row would have said (#1174)."""
+    try:
+        from beeverforge.product import voice
+        from beeverforge.product.module import approvers_of
+
+        language = getattr(project, "language", None)
+        approvers = approvers_of(project) if project is not None else []
+        if name == "product_adjust":
+            return voice.adjust_said("not_yours", ref=ref, language=language,
+                                     approvers=approvers), "not_yours"
+        if name == "product_accept_change":
+            return voice.accept_change_said("not_yours", ref=ref, language=language,
+                                            approvers=approvers), "not_yours"
+        if name == "product_withdraw_card":
+            return voice.card_withdrawn_result(ref=ref, how="not_yours", language=language,
+                                               approvers=approvers), "not_yours"
+    except Exception as exc:  # noqa: BLE001 — a refusal sentence is never allowed to raise
+        log.info("could not compose the product refusal for %s (%s)", name, type(exc).__name__)
+    return f"this card is not yours to act on with {name}", "not_yours"
 
 
 def may(subject: Subject, *, action=None, project=None, scope: str | None = None,
@@ -178,20 +257,64 @@ def may(subject: Subject, *, action=None, project=None, scope: str | None = None
     if action is not None:
         role = str(getattr(action, "role", "") or "")
         wanted = str(getattr(action, "scope", "") or FLOOR)
+        name = str(getattr(action, "name", "this action") or "this action")
         if wanted not in SCOPES:
             log.error("BEEVERFORGE_AUTHZ_UNKNOWN_SCOPE %r — refusing; known scopes are "
                       "%s", wanted, sorted(SCOPES))
             return Decision(False, f"unknown authorization scope {wanted!r}")
         if role not in ROLES:
             log.error("BEEVERFORGE_AUTHZ_UNKNOWN_ROLE %r on %s — refusing; known roles are %s",
-                      role, getattr(action, "name", "?"), ROLES)
+                      role, name, ROLES)
             return Decision(False, f"unknown authorization role {role!r}")
         if wanted == PRODUCT and _product_off(project):
             return Decision(False, "the product role is not enabled on this project")
-        held = roles_of(subject, project, env=env)
+        held, problem = roles_and_problem(subject, project, env=env)
+        if problem:
+            return Decision(False, problem, unavailable=True)
+        vouched = _vouched(held)
+        owner = any(satisfies(h, PRODUCT_OWNER) for h in held)
+        carded = isinstance(on, dict) and "requester" in on
+        if name in _VOUCHED_ROWS and vouched:
+            return Decision(True)
+        if getattr(action, "per_card", False) and carded:
+            requester = str(on.get("requester") or "")
+            mine = _is_requester(subject, requester)
+            if name in _REQUESTER_CARD_ROWS:
+                if owner or vouched or mine:
+                    return Decision(True)
+                why, word = _card_not_yours(project, name, str(on.get("ref") or ""))
+                return Decision(False, why, refusal=word)
+            if name == "product_correct_card":
+                if owner or vouched or mine:
+                    return Decision(True)
+                return _denied_role(subject, PRODUCT_OWNER, name)
+            if name == "product_release":
+                if owner or (mine and getattr(project, "release_by_requester", False) is True):
+                    return Decision(True)
+                return _denied_role(subject, PRODUCT_OWNER, name)
+        if getattr(action, "per_param", "") and isinstance(on, dict) and "conversation" in on:
+            conversation = str(on.get("conversation") or "")
+            if conversation:
+                from beeverforge.product.conversation import is_room
+
+                if is_room(conversation):
+                    if owner:
+                        return Decision(True)
+                    return Decision(
+                        False,
+                        f"{_who(subject)} is not a product owner — {name} in the project's room "
+                        f"needs the {PRODUCT_OWNER} role")
         if any(satisfies(h, role) and wanted in ROLE_AREAS.get(h, ()) for h in held):
             return Decision(True)
-        return _denied_role(subject, role, str(getattr(action, "name", "this action")))
+        if name in ("product_promote", "product_reorder") and project is not None:
+            try:
+                from beeverforge.product.module import unauthorized_message
+
+                return Decision(False, unauthorized_message(project), refusal="not_yours")
+            except Exception as exc:  # noqa: BLE001 — the generic role refusal stands
+                log.info("could not compose the product refusal for %s (%s)", name,
+                         type(exc).__name__)
+        return _denied_role(subject, role, name)
     wanted = FLOOR if scope is None else scope
     if wanted not in SCOPES:
         log.error("BEEVERFORGE_AUTHZ_UNKNOWN_SCOPE %r — refusing; known scopes are "
@@ -199,7 +322,9 @@ def may(subject: Subject, *, action=None, project=None, scope: str | None = None
         return Decision(False, f"unknown authorization scope {wanted!r}")
     if wanted == PRODUCT and _product_off(project):
         return Decision(False, "the product role is not enabled on this project")
-    held = roles_of(subject, project, env=env)
+    held, problem = roles_and_problem(subject, project, env=env)
+    if problem:
+        return Decision(False, problem, unavailable=True)
     needed = PRODUCT_OWNER if wanted == PRODUCT else OPERATOR
     if any(satisfies(role, needed) and wanted in ROLE_AREAS.get(role, ()) for role in held):
         return Decision(True)

@@ -249,6 +249,13 @@ EXCLUDED: tuple[Exclusion, ...] = (
             "compared, not read out.",
         paths=("/api/v1/card/{project}/{issue}/requester:*",)),
     Exclusion(
+        what="what the person asking may do: their roles and, row by row, the policy's decision "
+             "and sentence (`GET /api/v1/may`)",
+        why="#1172: it is about the caller's credential, not a fact about the product — two "
+            "people reading it are told two different things — and a front end draws its controls "
+            "from it. The role asks the policy when it acts, for the person it is answering.",
+        paths=("/api/v1/may:*",)),
+    Exclusion(
         what="the areas of the repository a card is expected to touch, where they came from, and "
              "the sentence that says so (`areas`, `areas_source`, `areas_said`)",
         why="#1162: read from the card's own body (the person's `areas:` and the `areas_found` "

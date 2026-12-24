@@ -229,6 +229,7 @@ means any credential the deployment issued.
 | GET | `/api/v1/jobs/{project}/{issue}/detail` | floor | one job's briefing: runtime, cost, pull request, why it is where it is |
 | GET | `/api/v1/loops/{project}` | floor | everything the agents are still waiting on |
 | GET | `/api/v1/messages/{project}` | floor | what the factory has said to a project, and what it waits to hear |
+| GET | `/api/v1/may` | every credential | what this caller may do on a project, or on one card of it, from the one admission function `perform` asks |
 | GET | `/api/v1/metrics` | floor | spend by period, model, harness and role |
 | GET | `/api/v1/product/projects` | product | the projects that have a product role |
 | GET | `/api/v1/product/{project}/attachments` | product | what a message may carry, before a file is sent; for a conversation the query names (`room`, `session`), also the `files` sent in it, each `{id, name, type, size, filed}`, where `filed` is the path a person filed it to in the context repository and `""` when nobody did |
@@ -324,6 +325,77 @@ still answers. It is read from the card's own text by the same reader the produc
 (`_cited_requirement`), with no request per card: anybody who can write the card can change it, so
 hold it no higher than the card's body.
 
+**What the caller may do.** `GET /api/v1/may?project=<p>` answers what this credential may do on
+one project:
+
+```json
+{"project": "acme", "card": null, "roles": ["requester"],
+ "actions": {"merge": {"allowed": false, "reason": "not_role", "why": "…"},
+             "product_triage": {"allowed": true, "reads": true},
+             "product_adjust": {"allowed": true, "per_card": true},
+             "product_discard_attachment": {"allowed": false, "reason": "not_role", "why": "…",
+                                            "per_param": "room"},
+             "approve_prod": {"allowed": false, "reason": "not_role", "why": "…"}}}
+```
+
+`roles` is every role this credential holds on that project, from every grant source. `actions`
+maps every row of the catalogue to `{allowed, reason?, why?, reads?, per_card?, per_param?,
+step_up?}`. `reason` is one of the row's declared refusal words; `why` is the sentence `perform`
+would say. `reads: true` marks a row whose declared role is `viewer`, which acts on nothing.
+`per_card: true` marks a row whose answer depends on a card: without `card` its `allowed` answers
+for the role alone, and `GET /api/v1/may?project=<p>&card=<ref>` answers for that card — its
+recorded requester, a vouched operator, the project's `release_by_requester` setting. On a project
+with a product role `card` is digits only, as `product_board`'s `card` is; on a floor project it
+has `_clean_ref`'s shape (a number or a qualified reference). A malformed or over-long card is
+400 `{"detail": …, "code": "bad_ref"}`; a card the board does not hold is 404 `{"detail": …,
+"code": "no_such_card"}`; a board that cannot be read is 503 naming the board, never an answer
+without the card. `per_param` names a parameter whose value changes the answer: the row answers
+for what it resolves to with no parameter. `step_up: true` marks a row allowed only after the
+identity provider steps the person up.
+
+Without `project`, the read answers only the rows of the catalogue that name no project, from the
+deployment-wide grants; every other row is absent. An unknown project is 404 `{"detail": …,
+"code": "no_such_project"}`, in the routes' own sentence and naming nothing else; a project the
+caller may not see answers exactly the same way. A grant source the policy cannot read refuses
+the whole read with 503 `unavailable` — never a partial answer or "allowed".
+
+`GET /api/v1/version` lists `reads` — the typed reads this core serves for the caller, including
+`"may"` and `"may_card"`. A front end reads `reads` once: it asks `GET /api/v1/may` only when
+`"may"` is listed, and asks it with `card` only when `"may_card"` is listed. After that it takes
+every answer but a 200 (including any 404) as "could not be read", never as permission; no status
+of the read means "old core". Ask with `card` only for an open card's drawer, never for every card
+of a list: each card read costs one read of that card from the board, as `product_board` with
+`card=` costs today. An older client that ignores `reads` behaves as it did; a client against a
+core whose version read has no `reads` keeps its own behaviour. `/api/whoami` and `/api/actions`
+keep their shape.
+
+**Which row decides each write.** Every write route under `/api/` is either the catalogue route
+`POST /api/act/{name}` — whose row is `{name}` — or answers with the decision of the row this table
+names, so a front end knows which entry of `GET /api/v1/may` governs each control.
+
+<!-- writes:start -->
+| method | path | row whose decision it takes |
+|---|---|---|
+| POST | `/api/act/{name}` | `{name}` — the catalogued action |
+| POST | `/api/jobs` | `start` |
+| POST | `/api/messages/{project}/answer` | the staged proposal's row (`row_for_staged`), or `ask` when the question stages nothing |
+| POST | `/api/messages/{project}/suggestion` | the staged suggestion's row (`action` of `GET /api/v1/messages/{project}`) |
+| POST | `/api/preview/{project}/{unit}/own_shape` | `preview_own_shape` |
+| POST | `/api/preview/{project}/{unit}/rebuild` | `preview_rebuild` |
+| POST | `/api/preview/{project}/{unit}/start` | `preview_start` |
+| POST | `/api/preview/{project}/{unit}/stop` | `preview_stop` |
+| POST | `/api/product/{project}/attachments` | `product_say` |
+| POST | `/api/projects` | `project_add` |
+| POST | `/api/projects/{name}/enabled` | `enable` |
+| POST | `/api/projects/{name}/memory` | `project_memory_import` |
+| POST | `/api/projects/{name}/rounds` | `project_set_rounds` |
+| POST | `/api/projects/{project}/scan` | `scan` |
+| POST | `/api/promote/{project}/{issue}` | `promote` |
+| POST | `/api/temporal/act/{project}/{issue}` | `resume` or `skip` (the body's `action`) |
+| POST | `/api/temporal/approve/{project}/{issue}` | `approve_prod` |
+| POST | `/api/temporal/jobs` | `start` |
+<!-- writes:end -->
+
 **The words the server owns.** Read `GET /api/v1/vocabulary` instead of keeping a list of your
 own: `brand`; the `stations` of the line in order, `two_stage_only` for the one a single-agent
 project does not have; every one of the `states` a job is reported in, with its `station` (`null`
@@ -385,10 +457,13 @@ like any read of the floor — which add-ons a deployment carries is a fact abou
 ```json
 {"version": "0.7.0", "image": {"digest": "sha256:…", "code": "3f9a1c0e2b7d", "built_at": "2026-10-19T08:00:00Z"},
  "engine": {"address_kind": "remote"},
- "addons": [{"distribution": "beeverforge-acme", "version": "1.2.0", "axis": "forge", "kind": "acme"}]}
+ "addons": [{"distribution": "beeverforge-acme", "version": "1.2.0", "axis": "forge", "kind": "acme"}],
+ "reads": ["may", "may_card"]}
 ```
 
-`image` is `null` outside an image. Its `digest` is the one the deployment names in
+`reads` lists the typed reads this core serves for the caller. A front end asks a read such as
+`GET /api/v1/may` only when it is listed; a core whose version read has no `reads` is an older core,
+and the client keeps its own behaviour. `image` is `null` outside an image. Its `digest` is the one the deployment names in
 `BEEVERFORGE_IMAGE_DIGEST`, since an image cannot carry its own; `code` and `built_at` are the stamp
 the image wrote when it was built. `address_kind` is the kind of address the engine is reached at,
 never the address: `cloud`, `local` (this machine), `remote` (another host), `undeclared` or

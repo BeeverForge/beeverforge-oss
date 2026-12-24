@@ -3530,6 +3530,87 @@
         }
       }
     },
+    "/api/v1/may": {
+      "get": {
+        "summary": "What A Caller May Do",
+        "description": "`GET /api/v1/may?project=<p>[&card=<ref>]` — what this caller may do, from the one admission\nfunction `perform` asks (#1172, #1174).\n\n`roles` names every role the caller holds on that project, from every grant source; `actions`\nmaps every catalogued row to its decision, the reason and the policy's own sentence. Without\n`project`, only the rows that name no project answer, from the deployment-wide grants. A grant\nsource the policy cannot read refuses the whole read with 503, never a partial answer.",
+        "operationId": "what_a_caller_may_do_api_v1_may_get",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Project"
+            }
+          },
+          {
+            "name": "card",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Card"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MayRead"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The card reference is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoSuchProjectRead"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project or card.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoSuchProjectRead"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A grant source or the board could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoSuchProjectRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/whoami": {
       "get": {
         "summary": "Whoami",
@@ -5291,7 +5372,7 @@
     "/api/v1/version": {
       "get": {
         "summary": "Deployment Version",
-        "description": "Which version this deployment runs: the package, the image, the kind of address the engine\nis reached at, and every add-on installed, with its distribution, version, axis and kind.",
+        "description": "Which version this deployment runs: the package, the image, the kind of address the engine\nis reached at, and every add-on installed, with its distribution, version, axis and kind.\n`reads` lists the typed reads this core serves, so a front end asks a new read only when it is\nlisted.",
         "operationId": "deployment_version_api_v1_version_get",
         "responses": {
           "200": {
@@ -8530,6 +8611,149 @@
         "title": "LoopsRead",
         "description": "`/api/loops/{project}` — everything the agents are still waiting on."
       },
+      "MayAction": {
+        "properties": {
+          "allowed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "why": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Why"
+          },
+          "reads": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reads"
+          },
+          "per_card": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Card"
+          },
+          "per_param": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Param"
+          },
+          "step_up": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step Up"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "MayAction",
+        "description": "One catalogued row's decision for this caller on this project or card."
+      },
+      "MayRead": {
+        "properties": {
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
+          },
+          "card": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card"
+          },
+          "roles": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Roles"
+          },
+          "actions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/MayAction"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actions"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "MayRead",
+        "description": "`/api/v1/may` — what this caller may do on a project, or on one card of it. `card` is null\nfor the project's answer; `roles` is every role the caller holds there, from every grant\nsource; `actions` maps every catalogued row its decision."
+      },
       "MergeWaitWords": {
         "properties": {
           "auto": {
@@ -9017,6 +9241,36 @@
           "repo_path"
         ],
         "title": "NewProject"
+      },
+      "NoSuchProjectRead": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "NoSuchProjectRead",
+        "description": "The 404 of `GET /api/v1/may` for a project this caller may not see."
       },
       "Option": {
         "properties": {
@@ -12534,12 +12788,26 @@
               }
             ],
             "title": "Addons"
+          },
+          "reads": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reads"
           }
         },
         "additionalProperties": true,
         "type": "object",
         "title": "VersionRead",
-        "description": "`/api/v1/version` — which version this deployment runs, and what is installed into it.\n`image` is null outside an image; `address_kind` is null on an install with no engine client."
+        "description": "`/api/v1/version` — which version this deployment runs, and what is installed into it.\n`image` is null outside an image; `address_kind` is null on an install with no engine client.\n`reads` lists the typed reads this core serves — an older client ignores it, and a client\nagainst a core without it keeps its own behaviour."
       },
       "VocabularyRead": {
         "properties": {

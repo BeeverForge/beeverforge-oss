@@ -527,6 +527,16 @@ class ActionSpec:
     #: runner remembers. Default False: work on the floor or the product is the ordinary case, and
     #: the rows that change the installation say so.
     installation: bool = False
+    #: WHETHER THIS ROW'S ANSWER DEPENDS ON ONE CARD (#1172, #1174). A card the caller asked
+    #: for, a vouched operator, or the project's release setting can change the answer; the
+    #: read answers for the role alone until asked with `card`.
+    per_card: bool = False
+    #: THE PARAMETER A ROW'S NEED DEPENDS ON, when it is not a card (#1174): the conversation a
+    #: file is in decides whether its need is the requester's or the product owner's.
+    per_param: str = ""
+    #: WHETHER THIS ROW IS ALLOWED ONLY AFTER THE IDENTITY PROVIDER STEPS THE PERSON UP (#42,
+    #: #1174): a production approval is the one act that needs a fresh proof of who asked.
+    step_up: bool = False
     #: WHEN A PROPOSER SHOULD PICK THIS ROW over its neighbours — the judgment, not the definition
     #: (#172). `summary` says what the row does; this says when it is the right answer, which is a
     #: different question and the one that actually decides. It lived in a private map inside
