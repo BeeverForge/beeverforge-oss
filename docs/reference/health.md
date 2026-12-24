@@ -217,7 +217,6 @@ yesterday's.
 | `board` * | the project's tracker was read in part: see `project.board`. |
 | `review.criterion` * | a criterion was not judged, and waits for a person, because the document it needs was shown to the review in part or not at all: raise `BEEVERFORGE_REVIEW_DOCUMENTS_MAX`, or cite the part that matters in a shorter document. |
 | `review.document`, `review.documents` | a document a card cites was shown to its review in part, or not at all. The review was told, and nothing is held while no criterion needs the rest. |
-| `product.documents` * | a document a person gave was not used whole when a requirement was drafted or broken into cards: more than eight parts of it, or a part no call could read. The person was told which and by how much. Raise `BEEVERFORGE_PRODUCT_DOCUMENTS_MAX` where the model takes more. |
 | `review.records`, `review.guidelines` | a decision record or a guideline of the code repository reached a review cut, for want of room in `BEEVERFORGE_PROMPT_BUDGET`. |
 | `review.time` * | a review was stopped at `BEEVERFORGE_REVIEW_TIMEOUT`. |
 | `size.rule` | the project's size rule (`docs.size_rule`) is longer than 20,000 characters, and whoever sizes a card was told it was cut: name the rule, not the handbook. |
