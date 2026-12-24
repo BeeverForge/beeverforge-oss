@@ -6,6 +6,7 @@ The store is a real sqlite file, the index the real one, the model that embeds s
 from __future__ import annotations
 
 import logging
+import sqlite3
 from types import SimpleNamespace
 
 import pytest
@@ -84,6 +85,40 @@ def test_an_index_built_before_loses_its_lines_at_its_next_sync(books, tmp_path,
     assert [n for n in _on_disk(tmp_path / "logs", WORD) if n.startswith("memory")] == []
     found = retrieval.run(books, Query(text="rhubarb"), by=retrieval.ENGINE, conversation=ANA)
     assert [hit.kind for hit in found.hits] == [DISTILLATE]
+
+
+def test_a_reader_in_the_way_leaves_the_scrub_to_the_next_sync(books, monkeypatch, caplog):  # noqa: F811
+    """The lines leave the index at once. Their bytes leave its file and its log when no other
+    connection is reading: the index remembers that it owes that, and a later sync does it."""
+    key = product_key(books)
+    _said(books, ANA, PHRASE)
+    index = Index(key)
+    monkeypatch.setenv(sealed.SWITCH_ENV, "off")
+    recall.refresh(books.name, project_memory_dir(books), partition=transcript.partition(books))
+    sync(index, said=retrieval.said_of(books), embedder=ConceptEmbedder())
+    assert _lines_held(books) == 1
+    monkeypatch.delenv(sealed.SWITCH_ENV)
+
+    reading = sqlite3.connect(index.path)       # somebody in the middle of a read
+    reading.execute("BEGIN")
+    reading.execute("SELECT count(*) FROM items").fetchone()
+    try:
+        with caplog.at_level(logging.WARNING):
+            first = sync(index)
+    finally:
+        reading.close()
+
+    assert first.lines_removed == 1 and _lines_held(books) == 0
+    assert "BEEVERFORGE_INDEX_SCRUB_PENDING" in caplog.text
+    with index.open() as con:
+        assert Index.meta(con, "scrub_due")
+
+    again = sync(index)
+
+    assert again.lines_removed == 0
+    with index.open() as con:
+        assert not Index.meta(con, "scrub_due")
+    assert _on_disk(index.path.parent, WORD) == []
 
 
 def test_what_an_earlier_version_left_in_its_files_is_removed(books, tmp_path, monkeypatch,  # noqa: F811
