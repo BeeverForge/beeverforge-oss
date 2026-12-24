@@ -75,6 +75,12 @@ async def as_the_box_decides(inp: ReviewPassInput) -> RunResult:
                      code_changed=False, review=MET, auto_merge=merges, read_at="H1")
 
 
+#: OFF THE WATCH'S OWN BEAT, which is 120 seconds: an answer sent at the very instant that timer fires
+#: is one the time-skipping engine does not always get over (`after._HALF_A_MINUTE` says it too), and
+#: a step of two minutes landed every answer there.
+_OFF_THE_BEAT = timedelta(seconds=137)
+
+
 async def _run(env, until, n=40, step=timedelta(minutes=2)):  # noqa: F811
     for _ in range(n):
         if until():
@@ -97,7 +103,7 @@ async def _at_the_gate(env, h):  # noqa: F811
         g = await after._gate(h)
         if g.get("gate_live") and not g.get("working") and not g.get("waits_for_main"):
             return g
-        await after._skips(env, timedelta(minutes=2))
+        await after._skips(env, _OFF_THE_BEAT)
     raise AssertionError("the gate never opened")
 
 
@@ -126,7 +132,7 @@ async def test_2_review_again_after_a_wait_merges_nothing(env):  # noqa: F811
         g = await _at_the_gate(env, h)
         assert g["can_review"] and after._ASKED == []
         await answer_merge_gate(h, "review", "", "ana")
-        assert await _run(env, lambda: len(head._READS) > 1)
+        assert await _run(env, lambda: len(head._READS) > 1, step=_OFF_THE_BEAT)
         await _run(env, lambda: bool(after._ASKED), n=6)
         print("AFTER REVIEW AGAIN: MERGE ASKED", [(m.pr_url, m.head) for m in after._ASKED],
               "SAID", [(s.merges, s.after_a_pass) for s in head._SAID])

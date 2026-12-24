@@ -69,7 +69,10 @@ installation), `not_admin`, `no_code_yet` (a row that needs the project's code, 
 started before its code), `engine_unreachable`, `raised`, `reported_nothing`, `memory_present`,
 `archive_mismatch` and `archive_newer` (a project's memory moved between deployments, below), and
 `unknown_action` for a name no action has.
-`GET /api/v1/actions` lists, as `refusals`, every reason each action can answer.
+`GET /api/v1/actions` lists, as `refusals`, every reason each action can answer. When the
+deployment sets `BEEVERFORGE_PROD_FOUR_EYES` on, `approve_prod` and `promote` refuse the card's own
+requester with `data.reason: four_eyes` and a card with no recorded requester the platform can
+compare with `data.reason: requester_unknown`.
 
 **A product row's refusal is a refusal, not a 500.** When the product role declines a write on
 purpose, a `product_*` row (and `card_close`, `card_remove`) answers with the role's own sentence as
@@ -181,6 +184,7 @@ means any credential the deployment issued.
 | GET | `/api/v1/attention` | floor | the jobs that need a person |
 | GET | `/api/v1/board/{project}` | floor; product, for a project with a product role and without `?pr=` | a project's board, as its tracker holds it |
 | GET | `/api/v1/budget` | floor | the API budget of the trackers this deployment reads |
+| GET | `/api/v1/card/{project}/{issue}/requester` | floor | who asked for one card, from the record the core kept when it opened it |
 | GET | `/api/v1/cards/{project}/{ref}` | floor; product, for a project with a product role | one card as the board's drawer reads it — no board, no other card, and its comments counted rather than inlined |
 | GET | `/api/v1/cards/{project}/{ref}/comments` | floor; product, for a project with a product role | one page of a card's comments, by `cursor` and `limit` |
 | GET | `/api/v1/coordinator/messages` | floor | the tech-lead's recent narrated updates |
@@ -260,6 +264,17 @@ cards of a project with a product role. Comments are not inlined: the answer car
 answers `ref`, `readable`, `comments` (`null` unreadable, `[]` empty), `total` and `next_cursor`.
 A cursor that page did not give, or a limit outside 1..200, is a 400. An unknown card is
 `readable: false`, never a 500.
+
+**Who asked for a card, from the core's record.** `GET /api/v1/card/{project}/{issue}/requester`
+— and the `card_requester` action — answers the record the core kept when it opened the card:
+`project`, `issue` and `card` (the card's reference), `recorded`, `requester` (the identity as
+the core knows it), `conversation` (the conversation the request came from) and `at` (when the
+record was made, ISO-8601 UTC). Editing the card's front matter or body in the tracker never
+changes this record. A card with no record — one opened by hand, or before this record existed —
+answers `recorded: false` with `requester`, `conversation` and `at` null; the action's message
+says the core did not open it, or opened it before the record existed. That is not the same as
+nobody having asked. The read is the floor's, needs no admin, and a record that cannot be read
+answers 503 instead of looking like an empty one.
 
 **The requirement each card carries out.** Each card of `GET /api/v1/board/{project}`, the cards
 in Done that were closed as delivered included, and of the board published through the sink

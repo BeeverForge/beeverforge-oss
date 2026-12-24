@@ -1750,6 +1750,24 @@ class NewProject(BaseModel):
 # the form's reading silently blank. The mutation that removed `_AUTH` survived every test here —
 # the middleware answers first — which is how the extra dependency turned out to be decoration
 # that only cost something.
+@app.get("/api/v1/card/{project}/{issue}/requester",
+         **_reads(read_models.RequesterRecordRead),
+         responses={404: {"model": read_models.Refusal,
+                          "description": "No project of that name is registered."},
+                    503: {"model": read_models.Refusal,
+                          "description": "The requester record could not be read."}})
+async def card_requester_read(project: str, issue: str, request: Request) -> dict:
+    """Who asked for one card, from the record the core kept when it opened it — never from the
+    card's text, which anybody who can edit the card can change. A card with no record answers
+    `recorded: false` with the three fields null: it was opened by hand, or before the record
+    existed."""
+    _project_or_404(project)
+    outcome = await actions.perform("card_requester", by=_actor(request), project=project,
+                                    issue=issue)
+    _raise_unless_ok(outcome)
+    return dict(outcome.data)
+
+
 @_read("/api/address", read_models.AddressRead)
 def read_address(repo_path: str = "", repo: str = "", provider: str = "") -> dict:
     """What the door below would write for this address — the READING the panel's form asks for.

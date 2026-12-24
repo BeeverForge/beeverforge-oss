@@ -3144,8 +3144,15 @@ def _route_not_ready(project, tracker, ticket, missing: list, said: str, lang: s
             waited = [m for m in missing if m.cause == refinement.WAIT and m.card]
             cards = list(dict.fromkeys(m.card for m in waited))
             because = waited[0].needed if waited else said
-            _decide_the_waits(project, tracker, ticket, [(c, because) for c in cards], cards,
-                              because, lang=lang)
+            # WHERE NO DECISION WILL BE WRITTEN (no card named, or the card's own is already
+            # there), nothing else tells the person why it is held. Said once per reason
+            from beeverforge.runtime import waits
+
+            if not cards or waits.decided(ticket):
+                _say_on_the_card(project, tracker, ticket.id, said)
+            if cards:
+                _decide_the_waits(project, tracker, ticket, [(c, because) for c in cards], cards,
+                                  because, lang=lang)
             return "waits"
         telling = (endings.Telling(
             operators=lambda sentence: ready.tell_the_operators(project, str(ticket.id),
@@ -3434,6 +3441,22 @@ def _say_what_it_delivers(project, tracker, ticket, *, lang: str) -> str:
     return decided.kind
 
 
+def _left_in_the_backlog(project, tracker, ref) -> bool:
+    """Whether the board shows the card `ref` in the backlog, where no pickup looks. A board that
+    cannot say is not a card in the backlog."""
+    from beeverforge.adapters.board.base import stage_key
+    from beeverforge.contracts.refs import board_key
+
+    try:
+        board = _board_beside(project, tracker)
+        where = board.columns() or {}
+        return stage_key(board, where.get(board_key(where, ref), "")) == "backlog"
+    except Exception as exc:  # noqa: BLE001 — the sentence is then the queued card's
+        activity.logger.info("where %s is on the board could not be read (%s)", ref,
+                             str(exc)[:160])
+        return False
+
+
 def _decide_the_waits(project, tracker, ticket, asked: list[tuple[str, str]],
                       waits_for: list[str], because: str, *, lang: str, words=None,
                       settled: list[str] | tuple[str, ...] = ()) -> str:
@@ -3482,7 +3505,8 @@ def _decide_the_waits(project, tracker, ticket, asked: list[tuple[str, str]],
     delivered = {c.ref for c in words.cards if not c.open} if words else set()
     open_now = list(dict.fromkeys([*waits_for, *(c for c in settled if c not in delivered)]))
     certain = waits.waits_of(ticket)
-    said = partial(waits.said_waits, decision=decision, card=ticket.id, language=lang)
+    said = partial(waits.said_waits, decision=decision, card=ticket.id, language=lang,
+                   queued=not _left_in_the_backlog(project, tracker, ticket.id))
     comment = (said(open_now) if open_now else
                waits.said_delivered(list(settled), decision=decision, card=ticket.id,
                                     language=lang) if settled else
@@ -3692,6 +3716,22 @@ def _unmarked(line: str) -> str:
     markdown editor may escape it (`\\_Split generation: 1\\_`) or use `*`."""
     text = line.strip().replace("\\_", "_").replace("\\*", "*")
     return text.strip("_*").strip()
+
+
+def _keep_the_requester(project, parent_ref: str, child_ref: str) -> None:
+    """A split's child is opened for whoever asked for its parent: the parent's requester record
+    is its own too. A parent with none leaves the child with none."""
+    from beeverforge import requester_record
+
+    try:
+        asked = requester_record.read(project, parent_ref)
+    except requester_record.Unreadable as exc:
+        activity.logger.error("BEEVERFORGE_REQUESTER_RECORD_UNREADABLE %s — %s is left with no "
+                              "recorded requester: %s", parent_ref, child_ref, str(exc)[:160])
+        return
+    if asked is not None:
+        requester_record.record_opened(project, child_ref, requester=asked.requester,
+                                       conversation=asked.conversation, via=asked.via)
 
 
 def _split_generation(title: str, raw: str) -> int:
@@ -4199,6 +4239,7 @@ def _do_split(inp: SplitInput) -> str:
                                               limit=limit, parent_url=parent_url, title=title,
                                               generation=generation,
                                               front=front, after=list(refs)))
+            _keep_the_requester(project, parent_ref, ref)
             # A WRITE OF THE RUNNING TURN'S, when the door before the lane splits the card inside
             # one (#1016): a card created. One found by its title was written by an earlier pass
             from beeverforge.product import stop

@@ -336,6 +336,9 @@ def lay_the_ground(module, project, conversation: str, *, keep: Iterable[str] = 
     from beeverforge.product.workspace import _link_or_copy
 
     sandbox, view = module._workspace()
+    # WHAT THE MAP OF THE CODE (`docs/.okf/`) SAYS AND THE CODE NO LONGER DOES IS TAKEN OUT OF THIS
+    # VIEW BEFORE IT IS COPIED (ADR-0052 D20): the classic turn asked for it and the session did not
+    left_out = list(getattr(module.sight(), "withheld", None) or [])
     path = places.ground(module.context().docs_path, project, conversation)
     path.parent.mkdir(parents=True, exist_ok=True)
     mark = uuid.uuid4().hex[:8]
@@ -360,6 +363,7 @@ def lay_the_ground(module, project, conversation: str, *, keep: Iterable[str] = 
     if missing:
         said += (" NOT here, so conclude nothing about them: "
                  + "; ".join(f"{repo} ({why})" for repo, why in sorted(missing.items())) + ".")
+    said += "".join(f" {line}" for line in left_out)
     return sandbox, path, said
 
 
