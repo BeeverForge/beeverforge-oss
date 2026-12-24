@@ -19,7 +19,8 @@ WHAT A CONCEPT IS AFTER IT:
 
     corrected, with wording   the module is described again by a pass told what was refuted; the
                               new concept carries the wording and is `stable`. Until a pass writes
-                              it, the old one carries a note and stays `draft`
+                              it, or where none can, the old one carries a note and is `draft`:
+                              its text still says what was refuted
     a statement with none     `deprecated`, with the refuted statement said under it
     confirmed                 `stable`
 
@@ -46,6 +47,10 @@ WAIT_SECONDS = 10.0
 LOOK_AGAIN = "correction-to-look-at"
 
 
+class CorrectionsUnreadable(ValueError):
+    """The file of records is there and cannot be read. Its text names the file."""
+
+
 def inbox_for(project) -> Path:
     """The corrections of `project`'s PRODUCT — beside its request inbox."""
     from beeverforge.knowledge import requests
@@ -58,8 +63,14 @@ def _read(store: Path) -> list[dict]:
     and a write over it would lose that."""
     if not store.is_file():
         return []
-    raw = json.loads(store.read_text(encoding="utf-8"))
-    return [r for r in raw.get("corrections", []) if isinstance(r, dict)]
+    try:
+        raw = json.loads(store.read_text(encoding="utf-8"))
+        return [r for r in raw.get("corrections", []) if isinstance(r, dict)]
+    except (OSError, ValueError, AttributeError, TypeError) as exc:
+        raise CorrectionsUnreadable(f"the corrections people recorded, at {store}, cannot be read "
+                                    f"({str(exc)[:160]}). Mend or restore that file; until then "
+                                    f"nothing is refreshed, so no concept loses what a person "
+                                    f"corrected") from exc
 
 
 def _write(store: Path, rows: list[dict]) -> None:
@@ -110,25 +121,32 @@ def record(store: Path, *, repo: str, concept: Concept, statement: str, correcte
     return row
 
 
+def _docs_of(project) -> str:
+    """The context repository of `project`, or ""."""
+    return (getattr(getattr(project, "product", None), "docs_repo", "") or "").strip()
+
+
 def say(project, concept: str, *, statement: str, corrected: str, who: str, at: str,
         repo: str = "") -> tuple[dict | None, str]:
     """Keep what `who` said of `concept` (its file in the bundle, or its title) of the published
     bundle of `repo`, the project's own repository when none is named. `(the record, "")`, or
-    `(None, why)` when there is no such concept: a record about nothing would never be applied."""
+    `(None, why)` when there is no such concept: a record about nothing would never be applied.
+    A context repository that cannot be read RAISES `OSError`: that is not "no such concept"."""
     from beeverforge.adapters.forge.registry import clone_url_for, repo_of
     from beeverforge.credentials import deployment_forge_token, forge_token_for
     from beeverforge.knowledge.okf import read_concepts
     from beeverforge.knowledge.pipeline import discard_fetched_bundle, fetch_bundle, okf_subpath
 
     repo = repo.strip() or repo_of(project)
-    docs = (getattr(getattr(project, "product", None), "docs_repo", "") or "").strip()
+    docs = _docs_of(project)
     if not docs:
         return None, "this project has no context repository, so it has no concepts."
     token = forge_token_for(project) or deployment_forge_token(project) or ""
     fetched = fetch_bundle(clone_url_for(project, docs, token=token), subpath=okf_subpath(repo))
+    if fetched.unreadable:
+        raise OSError(f"the context repository could not be read ({fetched.unreadable[:160]})")
     if fetched.path is None:
-        return None, ("the context repository could not be read just now." if fetched.unreadable
-                      else f"{repo} has no published knowledge bundle.")
+        return None, f"{repo} has no published knowledge bundle."
     try:
         concepts = read_concepts(fetched.path)
     finally:
@@ -291,6 +309,8 @@ def apply(project, bundle_dir: Path, source: Path, concepts: Sequence[Concept],
         if status != "draft" and ids and (lost or verdicts.get(concept._file)
                                           in ("stale", "missing")):
             status = "draft"                          # no person stands behind it any more
+        ids = [i for i in ids if i in by_id]          # nor does it claim a record that is not held
+        confirmed = max((str(r.get("at")) for r in mine if not r.get("statement")), default="")
         for row in mine:
             if row["id"] in concept.corrections:
                 continue
@@ -301,10 +321,11 @@ def apply(project, bundle_dir: Path, source: Path, concepts: Sequence[Concept],
             rewritable = (concept.generated_by or "").startswith(identity.MACHINE)
             if not row.get("corrected"):
                 status, ids = "deprecated", [*ids, row["id"]]
-            elif rewritable and (module := identity.placed(concept, modules)[0]):
+                continue
+            if rewritable and (module := identity.placed(concept, modules)[0]):
                 owed.append(module)                   # a pass writes it, and the new one carries it
-            else:
-                status, ids = "stable", [*ids, row["id"]]
+            if str(row.get("at")) > confirmed:
+                status = "draft"                      # its text still says what was refuted
         text = path.read_text(encoding="utf-8-sig")
         new = amended(text, status=status, corrections=ids, notes=notes)
         if new is not None and (status != concept.status or ids != concept.corrections

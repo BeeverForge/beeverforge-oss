@@ -94,6 +94,8 @@ log = logging.getLogger("beeverforge.onboarding.renew")
 STALE_GAP = "stale"
 #: The mode of a round that found a manifest it cannot read, and so wrote nothing.
 MANIFEST_UNREADABLE = "manifest-unreadable"
+#: …and that what people corrected could not be read, so the round wrote nothing either (#214).
+CORRECTIONS_UNREADABLE = "corrections-unreadable"
 
 
 class Renewal(NamedTuple):
@@ -145,6 +147,8 @@ class Renewal(NamedTuple):
     def summary(self) -> str:
         if self.mode == MANIFEST_UNREADABLE:
             return f"manifest cannot be read — {self.reason}"
+        if self.mode == CORRECTIONS_UNREADABLE:
+            return f"nothing renewed — {self.reason}"
         return self._counts()
 
     def _counts(self) -> str:
@@ -192,6 +196,13 @@ def _renew(project, bundle_dir: Path, source: Path, *, commit: str, generated_at
     except ManifestUnreadable as exc:
         log.warning("BEEVERFORGE_OKF_MANIFEST_UNREADABLE %s", exc)
         return Renewal(len(existing), 0, 0, 0, MANIFEST_UNREADABLE, reason=str(exc))
+    # NOR IS ANYTHING WRITTEN WITHOUT WHAT PEOPLE CORRECTED: a pass not told of it would say the
+    # refuted statement again, and a concept that carries a record would lose it
+    try:
+        corrections.standing(project, source, at=generated_at)
+    except corrections.CorrectionsUnreadable as exc:
+        log.warning("BEEVERFORGE_OKF_CORRECTIONS_UNREADABLE %s", exc)
+        return Renewal(len(existing), 0, 0, 0, CORRECTIONS_UNREADABLE, reason=str(exc))
     # THE INVENTORY FIRST, EVERY ROUND (#48 joins the renewal path). The backfill took it once; a
     # bundle whose concepts were all fresh kept an inventory of a tree that no longer existed —
     # the coverage table divided by yesterday's files, a credential risk that was fixed still a

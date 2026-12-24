@@ -200,7 +200,7 @@ def test_cover_appends_no_duplicate_key_and_tells_the_author(tmp_path, monkeypat
     bundle = _bundle(tmp_path, repo, gaps=[_answered(), _question("billing/tax.py", "Rate?")])
     told: list[list[Gap]] = []
 
-    def fake_author(project, source, paths, *, commit, generated_at, answered=None):
+    def fake_author(project, source, paths, *, commit, generated_at, answered=None, **_repo):
         told.append(list(answered or []))
         fp = take_inventory(repo, commit="c2").files
         rules = next(r.fingerprint for r in fp if r.path == "billing/tax.py")
