@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # whether a cancelled run had started
 
 jobs:
   alert:

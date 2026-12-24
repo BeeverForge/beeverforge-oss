@@ -71,6 +71,26 @@ def test_only_one_explicitly_recoverable_night(count, marker, tag, attempt, reco
     assert len(night.went_past(start, 42, repo="o/r", run=run)) == count
 
 
+def test_a_second_plan_consumes_the_night_even_if_it_cannot_be_recovered():
+    start = datetime(2027, 1, 1, 2, tzinfo=UTC)
+    runs = [dict(id=i, event="schedule", head_branch="main", conclusion="failure", run_attempt=1,
+                 created_at=start.replace(minute=i).isoformat()) for i in range(2)]
+
+    def run(command):
+        if "/workflows/" in command[2]:
+            return json.dumps({"workflow_runs": runs})
+        marker = "success" if "/runs/0/" in command[2] else "skipped"
+        jobs = [dict(name=night.PLAN_JOB, steps=[dict(name=night.PLAN_STEP, status="completed",
+                                                      conclusion="success")]),
+                dict(name="the version pull request", conclusion="failure",
+                     steps=[dict(name=night.RECOVERY_STEP, conclusion=marker)]),
+                dict(name=night.TAG_JOB, conclusion="skipped")]
+        return json.dumps({"jobs": jobs, "total_count": len(jobs)})
+
+    assert len(night.went_past(start, 42, repo="o/r", run=run,
+                               recover_at=start.replace(hour=5))) == 2
+
+
 def test_workflow_records_the_recovery_marker_only_before_merge():
     workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
     jobs = yaml.safe_load((workflows / "nightly-release.yml").read_text())["jobs"]
@@ -79,11 +99,15 @@ def test_workflow_records_the_recovery_marker_only_before_merge():
     assert "failure()" in step["if"] and "outputs.retryable" in step["if"]
     assert "--retry" in next(s["run"] for s in jobs["plan"]["steps"] if s.get("id") == "ci")
     alert = yaml.safe_load((workflows / "nightly-alert.yml").read_text())
-    assert alert["permissions"] == {"contents": "read"}
+    assert alert["permissions"] == {"contents": "read", "actions": "read"}
+    released = yaml.safe_load((workflows / "nightly-release.yml").read_text())
+    assert alert[True]["workflow_run"] == {
+        "workflows": [released["name"]], "types": ["completed"], "branches": [night.MAIN]}
     # the lines the script tells summer from winter by (YAML reads the key `on` as true)
     assert [one["cron"] for one in alert[True]["schedule"]] == ["7 5 * * *", "7 6 * * *"]
     steps = alert["jobs"]["alert"]["steps"]
     assert "NIGHTLY_TEAMS_WEBHOOK" not in str(steps[:-1])
+    assert steps[-1]["run"] == "python3 -m scripts.nightly_teams"
     assert steps[-1]["if"] == "steps.check.outputs.alert == 'true'"
 
 
@@ -112,6 +136,29 @@ def test_failure_alert_only_for_automatic_runs():
     assert "/runs/45" in alerts.alert({"workflow_run": run}, now, "")
     run["conclusion"] = "success"
     assert alerts.alert({"workflow_run": run}, now, "") is None
+
+
+@pytest.mark.parametrize("jobs,told", [
+    ([], False),
+    ([{"name": "the plan", "steps": []}], False),
+    ([{"name": "the plan", "steps": [{"name": "Set up job"}]}], True),
+])
+def test_a_run_cancelled_in_the_queue_is_no_failure(monkeypatch, jobs, told):
+    run = dict(event="schedule", actor={"login": "bot"}, run_attempt=1, conclusion="cancelled", id=45)
+    monkeypatch.setattr(alerts.subprocess, "check_output", lambda *a, **k: json.dumps({"jobs": jobs}))
+    said = alerts.alert({"workflow_run": run}, datetime(2027, 1, 1, 3, tzinfo=UTC), "")
+    assert bool(said) is told
+
+
+def test_an_alert_writes_the_card_and_asks_for_it_to_be_sent(tmp_path, monkeypatch):
+    run = dict(event="schedule", actor={"login": "bot"}, run_attempt=1, conclusion="failure", id=45)
+    (tmp_path / "event").write_text(json.dumps({"workflow_run": run}))
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(tmp_path / "event"))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    alerts.main()
+    assert (tmp_path / "output").read_text() == "alert=true\n"
+    assert "/runs/45" in (tmp_path / "card.json").read_text()
 
 
 @pytest.mark.parametrize("error,allowed", [

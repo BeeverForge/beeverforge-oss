@@ -23,6 +23,14 @@ def published(start: datetime, end: datetime) -> bool:
                for r in releases)
 
 
+def never_started(run_id: int) -> bool:
+    """Whether the run was cancelled while it waited. GitHub keeps one waiting run of a group and
+    cancels the older ones, so behind a long release an hourly run ends this way with no fault."""
+    jobs = json.loads(subprocess.check_output(
+        ["gh", "api", f"repos/{REPO}/actions/runs/{run_id}/jobs?per_page=100"], timeout=60))["jobs"]
+    return not any(job.get("steps") for job in jobs)
+
+
 def alert(event: dict, now: datetime, trigger: str) -> str | None:
     if "workflow_run" in event:
         run = event["workflow_run"]
@@ -31,6 +39,8 @@ def alert(event: dict, now: datetime, trigger: str) -> str | None:
             return None
         if run["event"] != "schedule" and not triggered(
                 run["event"], 1, run["actor"]["login"], trigger):
+            return None
+        if run["conclusion"] == "cancelled" and never_started(int(run["id"])):
             return None
         return (f"A execução automática terminou com estado `{run['conclusion']}`. "
                 f"[Ver a execução]({ACTIONS}/runs/{int(run['id'])})")

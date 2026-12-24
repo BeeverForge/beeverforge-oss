@@ -1585,7 +1585,7 @@ def test_a_review_that_is_never_answered_again_merges_nothing(forge):
     """The pass given on the red attempt does not stand in for the answer that was asked for."""
     forge.on_label = lambda f: _fails_once(f, "success")
     forge.second_answer = "pending"
-    with pytest.raises(NIGHT.Stop, match="still waited for: opus/semantic-review"):
+    with pytest.raises(NIGHT.ChecksTimedOut, match="still waited for: opus/semantic-review"):
         forge.open(timeout=600, poll=30)
     assert forge.merged is None and forge.asked == ASKED_AGAIN
 
