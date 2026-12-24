@@ -70,7 +70,7 @@ from datetime import UTC, datetime
 
 from beeverforge.adapters.credential.registry import SHIPPED_ENV
 from beeverforge.adapters.tracker.scope_options import scope_labels as _scope_labels
-from beeverforge.contracts import JobState, Ticket
+from beeverforge.contracts import JobState, Ticket, platform_mark
 from beeverforge.contracts.in_part import WHOLE_BOARD_MAX, list_of, stopped_at
 
 log = logging.getLogger("beeverforge.tracker.jira")
@@ -902,7 +902,7 @@ class JiraTracker:
     signs_with_a_display_name = True
 
     def comment(self, ref: str, body: str) -> None:
-        self._call("POST", f"issue/{ref}/comment", {"body": self._adf(body)})
+        self._call("POST", f"issue/{ref}/comment", {"body": self._adf(platform_mark.signed(body))})
 
     def comments(self, ref: str, *, limit: int = 0) -> list[TicketComment] | None:
         """`GET issue/{key}/comment`, which answers OLDEST FIRST and — unlike `search/jql` — still
@@ -925,16 +925,18 @@ class JiraTracker:
             log.warning("could not read the comments of %s (%s) — the caller is being told "
                         "UNREADABLE, not empty", ref, str(exc)[:200])
             return None
+        texts = [(c, self._text(c.get("body"))) for c in rows]
         return [
             TicketComment(
                 # `displayName`, deliberately — see `TicketComment.author`. Jira's writable
                 # identity is an opaque accountId, and this field is read by a model deciding
                 # whether a human already told it something.
                 author=str((c.get("author") or {}).get("displayName") or ""),
-                body=self._text(c.get("body")),
+                body=platform_mark.unsigned(text),
                 created_at=str(c.get("created") or ""),
+                marked=platform_mark.carries(text),
             )
-            for c in rows
+            for c, text in texts
         ]
 
     def _all_comments(self, ref: str) -> list[dict]:

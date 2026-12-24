@@ -108,7 +108,7 @@ from beeverforge.adapters.tracker.base import (
     list_state,
 )
 from beeverforge.adapters.tracker.base import column_keys as _column_keys
-from beeverforge.contracts import JobState, Ticket
+from beeverforge.contracts import JobState, Ticket, platform_mark
 from beeverforge.contracts.in_part import WHOLE_BOARD_MAX, ListInPart, stopped_at
 from beeverforge.contracts.refs import qualify_ref, ref_number, split_repo_ref
 
@@ -455,7 +455,8 @@ class AzureBoardsTracker:
         cards closed as duplicates reading downstream as delivered work is the incident behind that
         sentence; here the vendor was quietly reproducing it."""
         self.ado.call("POST", f"wit/workItems/{self.work_item_id(ref)}/comments",
-                      body={"text": for_storage(body)}, params={"format": "markdown"},
+                      body={"text": for_storage(platform_mark.signed(body))},
+                      params={"format": "markdown"},
                       api_version=COMMENTS_API_VERSION)
 
     def comments(self, ref: str, *, limit: int = 0) -> list[TicketComment] | None:
@@ -498,16 +499,18 @@ class AzureBoardsTracker:
             return None
         if rows is None:
             return None
+        texts = [(c, description_text((c or {}).get("text"),
+                                      str((c or {}).get("format") or "html"))) for c in rows]
         return [
             TicketComment(
                 # `uniqueName` — the sign-in address. Same half `_identity` takes everywhere else
                 # here, and unlike Jira's accountId it is legible to the person or model reading it.
                 author=_identity((c or {}).get("createdBy")) or "",
-                body=description_text((c or {}).get("text"),
-                                      str((c or {}).get("format") or "html")),
+                body=platform_mark.unsigned(text),
                 created_at=str((c or {}).get("createdDate") or ""),
+                marked=platform_mark.carries(text),
             )
-            for c in rows
+            for c, text in texts
         ]
 
     def _comment_page(self, ref: str, path: str,

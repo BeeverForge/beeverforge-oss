@@ -252,7 +252,7 @@ def _beyond_the_record(project, ref: str, *, tracker=None,
     started" — `CLOSED`, `MERGED`, or `UNKNOWN` with what could not be read — and None when every
     fact was read and none says the card was started (see the module, 3)."""
     from beeverforge import after_merge
-    from beeverforge.product.board import by_the_platform
+    from beeverforge.product.board import comment_by_the_platform
 
     unread: list[str] = []
     if tracker is None:
@@ -280,7 +280,7 @@ def _beyond_the_record(project, ref: str, *, tracker=None,
         else:
             for c in reversed(list(thread)):
                 body = str(getattr(c, "body", "") or "")
-                if by_the_platform(str(getattr(c, "author", "") or ""), body) \
+                if comment_by_the_platform(c) \
                         and after_merge.says_merged(body):
                     return MERGED, " ".join(body.split())[:300]
     pull = pull_request_of(project, ref)

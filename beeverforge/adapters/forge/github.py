@@ -61,6 +61,7 @@ from beeverforge.adapters.github_cli import (
     refused,
 )
 from beeverforge.adapters.rate_limit import rate_limited, redact
+from beeverforge.contracts import platform_mark
 from beeverforge.observability.limits import ci_log_max
 from beeverforge.util.bounded import BoundedDict
 
@@ -350,6 +351,17 @@ def _same_login(got: str, declared: str) -> bool:
         login = login.strip().lower()
         return login[:-len("[bot]")] if login.endswith("[bot]") else login
     return bool(got.strip()) and bare(got) == bare(declared)
+
+
+def _the_platforms(said: dict, when: str) -> bool:
+    """Whether the platform wrote a review comment or a review: this credential did, and it is an
+    app's (no person signs in as one), signed, or older than the mark
+    (`contracts/platform_mark.py`). A person's own token writes the person's words too (#1471)."""
+    if not said.get("viewerDidAuthor"):
+        return False
+    return ((said.get("author") or {}).get("__typename") == "Bot"
+            or platform_mark.carries(str(said.get("body") or ""))
+            or platform_mark.older_than_the_mark(str(said.get(when) or "")))
 
 
 class GitHubForge(ForgeAdapter):
@@ -808,8 +820,16 @@ class GitHubForge(ForgeAdapter):
             raise self._failure(p, f"gh pr list failed: {_redact(p.stderr)}")
         return p.stdout.strip() or None
 
+    def user_account(self) -> str:
+        """The login of the user account this credential is — `""` for an app's installation,
+        which the route refuses, and when GitHub did not say (`doctor`, #1471)."""
+        got = self._gh_read(["api", "user", "--jq", 'select(.type == "User") | .login'],
+                            "read whose credential this is")
+        return (got.stdout or "").strip() if got is not None and got.returncode == 0 else ""
+
     def review_pr(self, *, pr: str, event: ReviewEvent, body: str) -> None:
-        self._write(["pr", "review", pr, "--repo", self.repo, _EVENT_FLAG[event]], body=body)
+        self._write(["pr", "review", pr, "--repo", self.repo, _EVENT_FLAG[event]],
+                    body=platform_mark.signed(body))
 
     def request_reviewers(self, *, pr: str, reviewers: list[str]) -> None:
         if not reviewers:
@@ -891,7 +911,7 @@ class GitHubForge(ForgeAdapter):
         `--delete-branch`: the work must survive a discard, so the answer is reversible."""
         argv = ["pr", "close", pr, "--repo", self.repo]
         if reason.strip():
-            argv += ["--comment", reason.strip()[:500]]
+            argv += ["--comment", platform_mark.signed(reason.strip()[:500])]
         p = self._gh(argv)
         if p.returncode != 0:
             raise self._failure(p, f"gh pr close failed: {_redact(p.stderr)}")
@@ -1717,8 +1737,9 @@ class GitHubForge(ForgeAdapter):
         " repository(owner: $owner, name: $name) { pullRequest(number: $number) {"
         " reviewThreads(first: 100) { nodes { id isResolved path line"
         " comments(first: 50) { totalCount nodes { author { __typename login } body url"
-        " viewerDidAuthor } } } }"
-        " reviews(last: 100) { nodes { author { login } body state url viewerDidAuthor } }"
+        " viewerDidAuthor createdAt } } } }"
+        " reviews(last: 100) { nodes { author { __typename login } body state url"
+        " viewerDidAuthor submittedAt } }"
         " } } }")
 
     def review_comments(self, *, pr: str) -> list[ReviewComment]:
@@ -1729,8 +1750,8 @@ class GitHubForge(ForgeAdapter):
           · the body of a person's latest review, while that review requests changes. A later
             approval or a dismissal withdraws it, as it does on the pull request's own page.
         A review that only commented has no state that says whether it was answered, so its body
-        is not carried. NEVER WHAT THIS CREDENTIAL WROTE (`viewerDidAuthor`): the platform's own
-        review is fed back by the blocking review loop, and its notes are not a person's."""
+        is not carried. NEVER WHAT THE PLATFORM WROTE (`_the_platforms`): its own review is fed
+        back by the blocking review loop, and its notes are not a person's."""
         repo = self._repo_of_pr(pr)
         owner, _, name = repo.partition("/")
         number = pr.rstrip("/").rsplit("/", 1)[-1]
@@ -1761,7 +1782,8 @@ class GitHubForge(ForgeAdapter):
             # a thread longer than what was read may hold a person's words further on (#1273)
             whole = int((thread.get("comments") or {}).get("totalCount") or 0) <= len(said)
             for c in said:
-                if c.get("viewerDidAuthor") or not str(c.get("body") or "").strip():
+                if (_the_platforms(c, "createdAt")
+                        or not str(c.get("body") or "").strip()):
                     continue
                 out.append(ReviewComment(
                     author=str((c.get("author") or {}).get("login") or "someone"),
@@ -1772,7 +1794,8 @@ class GitHubForge(ForgeAdapter):
         standing: dict[str, dict] = {}
         for r in reviews:  # oldest first: a person's later review replaces their earlier one
             who = str((r.get("author") or {}).get("login") or "")
-            if r.get("viewerDidAuthor") or not who or r.get("state") == "COMMENTED":
+            if (_the_platforms(r, "submittedAt") or not who
+                    or r.get("state") == "COMMENTED"):
                 continue
             standing[who] = r
         for who, r in standing.items():
@@ -1799,9 +1822,12 @@ class GitHubForge(ForgeAdapter):
         body = marked(body).strip()
         if not body:
             raise ThreadActFailed("an empty reply was asked for")
+        said_before = body
+        body = platform_mark.signed(body)
         found = self._thread(pr, thread)
         if any(c.get("viewerDidAuthor") is True
-               and str(c.get("body") or "").replace("\r\n", "\n").strip() == body
+               and platform_mark.unsigned(
+                   str(c.get("body") or "").replace("\r\n", "\n").strip()) == said_before
                for c in (found.get("comments") or {}).get("nodes") or [] if isinstance(c, dict)):
             return True
         said = self._thread_call(self._REPLY, "reply on", thread=thread, body=body)

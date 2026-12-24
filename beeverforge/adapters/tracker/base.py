@@ -240,9 +240,9 @@ class TicketComment(BaseModel):
     literally *"VERIFY these — a prior fix may be wrong"*, which is a sentence that cannot be acted
     on without knowing who wrote what and when.
 
-    Three fields because three fields is what the callers use. A comment id, a URL and an edit
-    history are all things these providers return and nothing here reads; the port stays derived
-    from what the Core CALLS (ADR-0022 §3).
+    Who, what and when are what the callers read; the rest says whose word it is. A comment id, a
+    URL and an edit history are all things these providers return and nothing here reads; the port
+    stays derived from what the Core CALLS (ADR-0022 §3).
     """
 
     #: WHO wrote it, in the provider's most LEGIBLE stable spelling — GitHub's `login`, Jira's
@@ -262,6 +262,11 @@ class TicketComment(BaseModel):
     #: three ways and the only consumer renders it, so parsing would be a lossy step taken for
     #: nobody.
     created_at: str = ""
+    #: IT CARRIED THE PLATFORM'S MARK (`contracts/platform_mark.py`), which the row took off the
+    #: body. Never proof by itself: anybody can paste it.
+    marked: bool = False
+    #: the vendor says the tracker's own credential wrote it; False also where it cannot say
+    mine: bool = False
     #: THE PLATFORM'S OWN DOOR ADMITTED WHO WROTE IT AS AN OPERATOR, when it wrote the comment
     #: (`card_comment`, `LocalTracker.say`): what a person's order on a card may do is decided by
     #: the credential they wrote it with. A hosted tracker cannot say it, and False is never
