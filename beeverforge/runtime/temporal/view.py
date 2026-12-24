@@ -1852,10 +1852,13 @@ def forget_jobs() -> None:
 
 
 async def list_jobs(
-    client: Client, namespace: str, *, limit: int = 50, query: str | None = None
+    client: Client, namespace: str, *, limit: int = 50, query: str | None = None,
+    projects: frozenset[str] | None = None,
 ) -> list[dict]:
     """Recent jobs, newest first, each enriched with its domain `state`. `query` is an
-    optional Temporal list filter (e.g. a StartTime range) for searchable history.
+    optional Temporal list filter (e.g. a StartTime range) for searchable history. `projects`,
+    when given, is a confined reader's: THE ENGINE IS ASKED FOR THOSE PROJECTS' JOBS ONLY
+    (`_of_these_projects`), so other projects' newer jobs never push this reader's out of `limit`.
 
     ONE SCAN FOR READERS TOGETHER, ONE ANSWER FOR READERS RIGHT AFTER (#754). The stream asks on
     every tick of every browser, the floor, inbox and decisions on each request, and the panel
@@ -1902,36 +1905,55 @@ async def list_jobs(
     if left := unreachable_for():
         raise _still_silent("the job list", left)
     loop = asyncio.get_running_loop()
-    question = (namespace, limit, query)
+    question = (namespace, limit, query, projects)
     stamp = time.monotonic()
     memo = _jobs_memo
     if (memo is not None and memo[0] is loop and memo[1] is client and memo[2] == question
             and stamp - memo[3] < LIST_TTL_S):
         return copy.deepcopy(memo[4])
     return copy.deepcopy(await _jobs_read.shared(
-        lambda flight: _scan(flight, client, namespace, limit, query, stamp),
+        lambda flight: _scan(flight, client, namespace, limit, query, projects, stamp),
         key=(id(client), *question)))
 
 
 async def _scan(flight: _Flight, client: Client, namespace: str, limit: int, query: str | None,
-                stamp: float) -> list[dict]:
+                projects: frozenset[str] | None, stamp: float) -> list[dict]:
     """The scan every waiter shares, BOUNDED ON ITS OWN by `_within`, so a deadline cancels its
     questions when nobody is waiting any more, and says so in the same sentence as every read. It
     is remembered only when it answered and only while the slot is still its own: `forget_jobs`
     and a reader asking from another loop or another question take the slot from under it."""
     global _jobs_memo
 
-    rows = await _within("the job list", _listed(client, namespace, limit, query))
+    rows = await _within("the job list",
+                         _listed(client, namespace, limit, query, projects))
     if _jobs_read.holds(flight):
-        _jobs_memo = (flight.loop, client, (namespace, limit, query), stamp, rows)
+        _jobs_memo = (flight.loop, client, (namespace, limit, query, projects), stamp, rows)
     return rows
 
 
-async def _listed(client: Client, namespace: str, limit: int, query: str | None) -> list[dict]:
+def _of_these_projects(projects: frozenset[str]) -> str:
+    """The engine's filter for the jobs of `projects`, by how their ids start, 0.7's until 1.0.
+
+    ASKED OF THE ENGINE AND NOT ONLY SIFTED HERE. A reader whose projects have fewer jobs than the
+    list's limit never fills it, so sifting alone read every job the engine still holds, on every
+    scan; past `read_deadline()` that marks the engine silent for every reader of the process."""
+    from beeverforge.runtime.temporal import FORMER_WORKFLOW_ID_PREFIX
+
+    names = (name.replace("\\", "\\\\").replace('"', '\\"') for name in sorted(projects))
+    return " OR ".join(f'WorkflowId STARTS_WITH "{prefix}{name}-"' for name in names
+                       for prefix in (_WF_ID_PREFIX, FORMER_WORKFLOW_ID_PREFIX))
+
+
+async def _listed(client: Client, namespace: str, limit: int, query: str | None,
+                  projects: frozenset[str] | None) -> list[dict]:
     """The job list as the engine answers it now, read side by side (see `list_jobs`)."""
     client = _AskingJobs(client)
+    if projects is not None and not projects:
+        return []
     base = 'WorkflowType = "JobWorkflow"'
     full = f"{base} AND ({query})" if query else base
+    if projects is not None:
+        full += f" AND ({_of_these_projects(projects)})"
     k = list_concurrency()
     # Made per call, never at module level: a semaphore belongs to the loop it was first awaited on.
     room = asyncio.Semaphore(k)
@@ -1946,6 +1968,9 @@ async def _listed(client: Client, namespace: str, limit: int, query: str | None)
                 rows.append(row)
 
     async for wf in client.list_workflows(full):
+        # `demo` starts `demo-api`'s ids too: the registered names tell the two apart
+        if projects is not None and parse_job_id(wf.id, known_projects=known)[0] not in projects:
+            continue
         batch.append(wf)
         if len(batch) < k:
             continue

@@ -27,6 +27,7 @@ import shutil
 import subprocess
 import threading
 import time
+import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from functools import partial
@@ -7913,6 +7914,8 @@ async def settle_ticket(inp: HoldSyncInput) -> str:
     # stage and nowhere else (`record_outcome`, after it, only writes the journal).
     from beeverforge.contracts.tech_lead import a_session_looks
     from beeverforge.lifecycle import CardEvent, transition
+    from beeverforge.lifecycle.card import record_refused
+    from beeverforge.lifecycle.table import State, after
 
     event = {JobState.SKIPPED: CardEvent.SKIPPED, JobState.DONE: CardEvent.DELIVERED,
              JobState.MERGED: CardEvent.MERGED, JobState.ON_HOLD: CardEvent.PARKED}.get(state)
@@ -7979,9 +7982,23 @@ async def settle_ticket(inp: HoldSyncInput) -> str:
             activity.logger.warning("BEEVERFORGE_BOX_LEFT_BEHIND %s#%s was skipped and its box did "
                                     "not go within %ss", inp.project, inp.issue, _A_BOX_GOES_WITHIN)
     if moved.refused:
-        activity.logger.info("settle_ticket: #%s not settled as %s (%s)", inp.issue, event.value,
-                             moved.refused[:160])
-        return "already-settled"
+        # SETTLED ONLY WHEN THE CARD IS WHERE THIS ENDING LEAVES IT, or — a skip's — ended
+        # altogether. Anything else is a move that did not happen, and the card says why (#1468)
+        done = moved.before is not None and (
+            moved.before is after(event, facts)
+            or (event is CardEvent.SKIPPED
+                and moved.before in (State.CLOSED, State.REMOVED, State.DELIVERED)))
+        if done:
+            activity.logger.info("settle_ticket: #%s already settled as %s", inp.issue,
+                                 event.value)
+            return "already-settled"
+        activity.logger.warning("settle_ticket: #%s not settled as %s (%s)", inp.issue,
+                                event.value, moved.refused)
+        await asyncio.to_thread(
+            record_refused, project, inp.issue, event, moved.refused, by="the workflow",
+            event_id="move_refused-" + (inp.event_id or _this_activitys_event(event.value)
+                                        or uuid.uuid4().hex))
+        return "refused"
     if moved.outcome("column").startswith("failed"):
         activity.logger.warning(
             "settle_ticket: could not set %s#%s → %s", inp.project, inp.issue, state.value)

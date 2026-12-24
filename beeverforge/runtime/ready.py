@@ -1335,7 +1335,7 @@ def file_what_was_pasted(project, tracker, ticket) -> list[str]:
     from beeverforge.contracts.ticket import tracker_requester_of
     from beeverforge.lifecycle import CardEvent, transition
     from beeverforge.product import contract
-    from beeverforge.product.board import by_the_platform
+    from beeverforge.product.board import comment_by_the_platform
     from beeverforge.product.voice import _pick
 
     name = str(getattr(project, "name", "") or "")
@@ -1350,8 +1350,7 @@ def file_what_was_pasted(project, tracker, ticket) -> list[str]:
         tracker_requester_of(ticket), *(getattr(getattr(project, "product", None), "admins",
                                                  None) or ())) if str(w or "").strip()}
     found = [p for p in contract.pasted(
-        thread, by_the_platform=lambda c: by_the_platform(str(getattr(c, "author", "") or ""),
-                                                          str(getattr(c, "body", "") or "")))
+        thread, by_the_platform=comment_by_the_platform)
              if p.author.strip().lower() in whose]
     if not found:
         return []

@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 
 from beeverforge.adapters.forge.base import CommentsNotListed, ReviewComment, ThreadActFailed
 from beeverforge.adapters.forge.github import GitHubForge
+from beeverforge.contracts import platform_mark
 
 PR = "https://github.com/acme/shop/pull/7"
 #: Who the platform's credential is, on either forge.
@@ -96,7 +97,9 @@ class GitHubThreads(GitHubForge):
                           for t in self.threads.values()
                           if t.pr == PR]}}}}
         elif act == "reply":
-            found.comments.append((ME, sent["body"]))
+            # signed, and kept as the page shows it: the mark is a comment in markdown (#1471)
+            assert platform_mark.carries(sent["body"])
+            found.comments.append((ME, platform_mark.unsigned(sent["body"])))
             data = {"addPullRequestReviewThreadReply": {"comment": {"id": "C1"}}}
         elif act == "resolve":
             found.resolved = True

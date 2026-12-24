@@ -317,6 +317,8 @@ def read_card(desk: Desk, number: str, tests: bool = False) -> str:
     if card is None:
         raise Refused(f"There is no card {_ref(ref)} on this board. `look` lists them.")
     existing_cards.has_read(desk, card)
+    from beeverforge.techlead.conversation import author_as_read
+
     tracker = desk.module()._tracker()
     read = _readable(desk, tracker.comments(ref, limit=COMMENTS_READ) or [])
     happened = []
@@ -329,7 +331,7 @@ def read_card(desk: Desk, number: str, tests: bool = False) -> str:
         # WHAT A PERSON WROTE ON A CARD IS READ WHOLE by the Tech Lead, as the builder is given it:
         # a table or a path past the cut was the very thing it needed
         shown = _WHOLE if getattr(desk, "via", "") == "techlead" else 1500
-        happened.append(f"[{when}] {getattr(one, 'author', '')}: "
+        happened.append(f"[{when}] {author_as_read(one)}: "
                         + cut(str(getattr(one, "body", "") or ""), shown, limit="product.comment",
                               project=str(getattr(desk.project, "name", "") or "")))
     return (f"{_ref(ref)} [{card.column or 'no column'} / {card.state}] {card.title}\n\n"

@@ -1276,6 +1276,17 @@ def comments_for(project, jobs, *, tracker=None) -> dict[str, list[TicketComment
     return threads
 
 
+def author_as_read(comment) -> str:
+    """A comment's author as the tech-lead is shown it: the platform's own is said to be, since its
+    login may be a person's too (#1471)."""
+    from beeverforge.product.board import comment_by_the_platform
+
+    who = str(getattr(comment, "author", "") or "").strip() or "(author not given)"
+    if getattr(comment, "marked", False) is True and comment_by_the_platform(comment):
+        return f"{who} (written by this platform)"
+    return who
+
+
 def render_comments(comments, *, body_chars: int = _COMMENT_BODY_CHARS) -> str:
     """One thread as a CONVERSATION — who said what, when, in the order it was said.
 
@@ -1295,7 +1306,7 @@ def render_comments(comments, *, body_chars: int = _COMMENT_BODY_CHARS) -> str:
     the guard that catches agent trouble, and `answer()` never raises."""
     blocks: list[str] = []
     for c in comments:
-        who = str(getattr(c, "author", "") or "").strip() or "(author not given)"
+        who = author_as_read(c)
         when = str(getattr(c, "created_at", "") or "").strip() or "(undated)"
         body = str(getattr(c, "body", "") or "").strip()
         if len(body) > body_chars:

@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -19,8 +20,14 @@ from beeverforge.observability.metrics import MetricRecord
 from beeverforge.observability.sqlite_metrics import SqliteMetricsSink
 from beeverforge.paths import events_file
 from beeverforge.registry import ProjectRegistry
-from tests.test_a_confined_person_sees_their_projects_in_every_list import _job
+from beeverforge.runtime.temporal.schedule import (
+    PRODUCT_SCHEDULE_PREFIX,
+    SCHEDULE_ID,
+    WATCH_SCHEDULE_PREFIX,
+)
+from tests.test_a_confined_person_sees_their_projects_in_every_list import _parked
 from tests.test_a_credential_is_confined_to_projects import GOOD, _write_registry
+from tests.the_engine_double import Engine
 from tests.the_stream_driver import Stream
 
 PROJECTS = ("alpha", "beta", "gamma")
@@ -105,28 +112,16 @@ def deployment(tmp_path, monkeypatch):
         for n, name in enumerate(PROJECTS)
     ])
 
-    jobs = [_job(name, str(issue)) for issue, name in enumerate(PROJECTS, start=7)]
-    jobs[0]["action"] = {"decision": jobs[0]["action"]["decision"], "note": "needs alpha",
-                         "parked_at": "2026-12-10T08:00:00Z", "wakes_at": None}
-    jobs[1]["attention"] = False
-    jobs[1]["state"] = "running"
-    jobs[1]["action"] = {}
-    jobs[2]["attention"] = False
-    jobs[2]["state"] = "merged"
-    jobs[2]["status"] = "completed"
-    jobs[2]["action"] = {}
-    watchers = {}
+    engine = Engine()
+    _parked(engine, "alpha", "7")
+    engine.job("beeverforge-beta-8", title="Job 8")
+    engine.job("beeverforge-gamma-9", title="Job 9", result={"state": "merged"})
+    engine.schedule(SCHEDULE_ID, fired_ago=timedelta(seconds=5))
     for name in PROJECTS:
-        watchers[f"beeverforge-techlead-watch-{name}"] = {
-            "known": True, "on": True, "note": "", "state": "ok"}
-        watchers[f"beeverforge-product-sweep-{name}"] = {
-            "known": True, "on": True, "note": "", "state": "ok"}
+        engine.schedule(f"{WATCH_SCHEDULE_PREFIX}-{name}", every=timedelta(hours=1))
+        engine.schedule(f"{PRODUCT_SCHEDULE_PREFIX}-{name}", every=timedelta(hours=1))
     state = SimpleNamespace(
-        jobs=jobs,
-        intake={"known": True, "on": True, "note": "", "every_s": 180.0,
-                "fired_ago_s": 5.0, "next_in_s": 175.0, "num_actions": 2,
-                "created_ago_s": 1000.0, "fired_at": "2026-12-10T08:00:00+00:00",
-                "next_at": "2026-12-10T08:03:00+00:00", "watchers": watchers},
+        engine=engine,
         budgets=[
             {"kind": "local", "projects": [CONFINED_PROJECT, "gamma"], "state": "ok",
              "vendor": "local", "resource": "API", "remaining": 100, "limit": 200,
@@ -139,20 +134,12 @@ def deployment(tmp_path, monkeypatch):
     )
 
     async def connect(*_a, **_kw):
-        return object()
-
-    async def list_jobs(*_a, **_kw):
-        return [dict(row) for row in state.jobs]
-
-    async def intake_cached(_client=None, **_kw):
-        return json.loads(json.dumps(state.intake))
+        return engine
 
     monkeypatch.setattr("beeverforge.runtime.temporal.view.connect", connect)
-    monkeypatch.setattr("beeverforge.runtime.temporal.view.list_jobs", list_jobs)
     monkeypatch.setattr("beeverforge.runtime.temporal.view.temporal_config",
                         lambda: ("localhost:7233", "default"))
     monkeypatch.setattr("beeverforge.runtime.temporal.view.ui_base", lambda: "")
-    monkeypatch.setattr(reading_module, "intake_cached", intake_cached)
     monkeypatch.setattr(reading_module, "budgets", lambda projects=None: [
         {**row, "projects": list(row["projects"])} for row in state.budgets])
     reading_module.forget_intake()
@@ -201,7 +188,8 @@ def test_the_floor_judges_and_counts_only_the_confined_projects(deployment):
 
 
 def test_causes_that_hold_everywhere_stay_for_a_confined_caller(deployment, monkeypatch):
-    deployment.state.intake = {**deployment.state.intake, "on": False, "note": "paused for all"}
+    deployment.state.engine.schedule(SCHEDULE_ID, paused=True, note="paused for all",
+                                     fired_ago=timedelta(seconds=5))
     reading_module.forget_intake()
     off = deployment.client.get("/api/v1/floor", headers=deployment.confined).json()
     # the cause holds for everybody; the pause note is free text that may name any project
@@ -357,6 +345,25 @@ def test_a_confinement_narrowed_while_open_answers_its_remaining_projects_only(d
     assert _projects_in(first) == []
 
 @pytest.mark.asyncio
+async def test_a_confined_stream_keeps_its_jobs_behind_other_projects_newer_ones(deployment):
+    for n in range(60):
+        _parked(deployment.state.engine, "alpha", str(100 + n))
+    async with Stream(app_module.app, "/api/temporal/stream",
+                      cookie=deployment.confined_session) as stream:
+        chunks = await stream.read(1)
+    frame = json.loads(chunks[0][len("data: "):])
+    assert [job["issue"] for job in frame["jobs"]] == ["8"]
+
+
+def test_the_openapi_description_declares_confined_to_on_each_of_these_reads():
+    described = json.loads(
+        (Path(__file__).resolve().parents[1] / "docs/reference/openapi.json").read_text()
+    )["components"]["schemas"]
+    for name in ("FloorRead", "BudgetRead", "MetricsRead", "EngineJobsRead"):
+        assert "confined_to" in described[name]["properties"], name
+
+
+@pytest.mark.asyncio
 async def test_an_open_temporal_stream_drops_a_removed_project_at_the_next_recheck(
         deployment, monkeypatch):
     clock = {"now": 1000.0}
@@ -423,7 +430,7 @@ async def test_a_change_in_an_outside_project_sends_a_confined_stream_only_heart
     async with Stream(app_module.app, "/api/temporal/stream",
                       cookie=deployment.confined_session) as stream:
         await stream.read(1)
-        deployment.state.jobs[2] = {**deployment.state.jobs[2], "title": "changed outside"}
+        deployment.state.engine.runs[2].title = "changed outside"
         from beeverforge.runtime.temporal import view as tv
 
         tv.forget_jobs()
@@ -440,7 +447,10 @@ async def test_a_confined_stream_ends_when_its_session_is_revoked(deployment, mo
         await stream.read(1)
         assert deployment.store.revoke(deployment.confined_session)
         clock["now"] += app_module._STREAM_RECHECK_S + 1
-        deployment.state.jobs[0] = {**deployment.state.jobs[0], "title": "after the revocation"}
+        deployment.state.engine.runs[0].title = "after the revocation"
+        from beeverforge.runtime.temporal import view as tv
+
+        tv.forget_jobs()
         seen = []
         for _ in range(40):
             chunk = await stream.chunk()

@@ -336,9 +336,10 @@ def _comment_history(issue: str, ref: str, *, tracker=None) -> str:
                 "so no prior fix has been recorded here.)\n\n")
     return (f"The conversation on {ref} so far — the last {_COMMENTS_READ} comments, oldest first, "
             "with who wrote each one. VERIFY these rather than trusting them: a prior fix may be "
-            "wrong, and one of these notes may be this platform's own (a bot or app login). A "
-            "human's comment is an instruction and a constraint; do not propose again something "
-            "the thread shows was already tried and failed.\n"
+            "wrong, and some of these notes may be this platform's own (a bot or app login, or "
+            "an author said to be this platform). A human's comment is an instruction and a "
+            "constraint; do not propose again something the thread shows was already tried and "
+            "failed.\n"
             f"{render_comments(found)}\n\n")
 
 
