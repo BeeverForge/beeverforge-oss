@@ -76,13 +76,9 @@ def test_the_pickup_takes_it_and_holds_it_while_it_is_not_ready(deployment, forg
     assert _admitted(deployment, [ref]) == [ref]
 
 
-@pytest.mark.parametrize("stop", [
-    stops.GATES_RED, stops.SECRET_ON_THE_FORGE, stops.SECRET_IN_THE_COMMITS,
-    stops.SUPPRESSION_ADDED, stops.CHECKS_WEAKENED, stops.SCOPE_TOO_WIDE,
-    stops.DOCUMENTS_UNPROVEN])
-def test_what_only_the_factory_saw_is_not_gone_because_the_forge_is_green(
-        deployment, forge, stop):  # noqa: F811
-    assert _admitted(deployment, [_left_open(deployment, stop)]) == []
+def test_red_gates_of_the_factorys_own_are_not_gone_because_the_forge_is_green(
+        deployment, forge):  # noqa: F811
+    assert _admitted(deployment, [_left_open(deployment, stops.GATES_RED)]) == []
 
 
 def _merge_answers(deployment, monkeypatch, status: str, stop: str) -> str:  # noqa: F811
@@ -114,7 +110,7 @@ def test_merge_on_a_card_with_no_job_says_that_starting_it_takes_the_change_to_i
 
 
 @pytest.mark.parametrize("stop,mergeable", [(stops.AGENT_STOPPED, "dirty"),
-                                            (stops.SECRET_ON_THE_FORGE, "clean")])
+                                            (stops.GATES_RED, "clean")])
 def test_merge_does_not_send_a_person_to_a_start_that_would_turn_the_card_away(
         deployment, engine, forge, monkeypatch, stop, mergeable):  # noqa: F811
     forge.mergeable = mergeable

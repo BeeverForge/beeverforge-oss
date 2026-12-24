@@ -82,13 +82,9 @@ _A_CONFLICT = frozenset({stops.CONFLICT, stops.CONFLICT_WHILE_IT_WAITED,
                          stops.FORGE_WILL_NOT_MERGE})
 _A_RED_CHECK = frozenset({stops.CHECKS_RED, stops.CHECK_NO_PASS_SETTLES,
                           stops.MERGE_HELD_BY_A_CHECK})
-#: The stops only the factory's own reading of the change found — its gates, a secret, a check
-#: silenced or loosened, a change too wide, documents nothing proved. The forge may be green over
-#: every one of them, so it cannot say that is gone.
-_THE_FORGE_CANNOT_SEE = frozenset({
-    stops.GATES_RED, stops.PASS_BROKE_A_GATE, stops.CORRECTION_RED, stops.RED_ON_THE_NEW_BASE,
-    stops.SECRET_ON_THE_FORGE, stops.SECRET_IN_THE_COMMITS, stops.SUPPRESSION_ADDED,
-    stops.CHECKS_WEAKENED, stops.SCOPE_TOO_WIDE, stops.DOCUMENTS_UNPROVEN})
+#: The stops where the factory's own gates were red: the forge cannot say that is gone.
+_ITS_OWN_GATES_RED = frozenset({stops.GATES_RED, stops.PASS_BROKE_A_GATE, stops.CORRECTION_RED,
+                                stops.RED_ON_THE_NEW_BASE})
 #: The forge's words for a pull request that conflicts with nothing (`behind` is not one: a forge
 #: may say it before it looked for a conflict).
 _NO_CONFLICT = frozenset({"clean", "unstable", "has_hooks", "blocked"})
@@ -417,8 +413,8 @@ def judge(card: str, history, ticket, thread, *, requirement: str = "",
     only for a card set aside at such a stop.
 
     AND SO DOES A CHANGE LEFT OPEN AND READY, whatever stopped it (#1281): a start takes it to its
-    merge gate and builds nothing, so there is no loop to guard against. Not where only the factory
-    could see what was wrong (`_THE_FORGE_CANNOT_SEE`)."""
+    merge gate and builds nothing, so there is no loop to guard against. Not where the factory's
+    own gates were red (`_ITS_OWN_GATES_RED`)."""
     endings = streak(history)
     if not endings:
         return None
@@ -445,7 +441,7 @@ def judge(card: str, history, ticket, thread, *, requirement: str = "",
     if cause_gone is not None and not held.refinement:
         code = _stopped_at(history, endings[0])
         of_the_forge = code in _A_CONFLICT | _A_RED_CHECK
-        if code not in _THE_FORGE_CANNOT_SEE and (of_the_forge or opened_a_change(history)) \
+        if code not in _ITS_OWN_GATES_RED and (of_the_forge or opened_a_change(history)) \
                 and cause_gone(code):
             return None
     return held

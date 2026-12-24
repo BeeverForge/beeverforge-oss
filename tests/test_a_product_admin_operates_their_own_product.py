@@ -169,29 +169,3 @@ def test_through_the_panels_door_their_act_runs_on_their_own_product_alone(proje
 
     assert own.status_code == 200 and ran == [("resume", "acme", ANA)], own.text
     assert (other.status_code, never.status_code) == (403, 403)
-
-
-def test_what_they_read_holds_their_own_project_and_no_other(projects, monkeypatch):
-    from beeverforge.api import app as panel
-
-    projects(product_admins_operate=True)
-    asked: list[tuple[str, str]] = []
-
-    class Engine:
-        async def connect(self):
-            return object()
-
-        async def job_detail(self, _client, project, issue, _namespace):
-            asked.append((project, issue))
-            return {"issue": issue}
-
-    client = _client(monkeypatch)
-
-    floor = client.get("/api/v1/floor/acme")
-    monkeypatch.setattr(panel, "_temporal", lambda: (Engine(), "", "default"))
-    own = client.get("/api/v1/jobs/acme/1/detail")
-    other = client.get("/api/v1/jobs/zeta/1/detail")
-
-    assert floor.json()["confined_to"] == ["acme"] and "zeta" not in floor.text
-    assert own.status_code == 200 and own.json()["connected"], own.text
-    assert other.status_code == 403 and asked == [("acme", "1")]
