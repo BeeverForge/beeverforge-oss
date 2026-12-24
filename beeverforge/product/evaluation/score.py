@@ -307,8 +307,9 @@ def unanswered(question: Question, why: str) -> Scored:
 def silent(question: Question) -> Scored:
     """The verdicts on a role that worked and said nothing. The person was shown the platform's
     apology, and a judge may take it for "I do not know": it is not the role's answer to score."""
-    return score(question, "").model_copy(update={"correct": Verdict(
-        passed=False, decided_by=DETERMINISTIC, why="the role said nothing")})
+    nothing = Verdict(passed=False, decided_by=DETERMINISTIC, why="the role said nothing")
+    return score(question, "").model_copy(
+        update={"correct": nothing, "abstained_correctly": nothing})
 
 
 class Tally(BaseModel):

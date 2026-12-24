@@ -42,6 +42,7 @@ from beeverforge.product.evaluation.run import (
     FIXTURES,
     SPEAKERS,
     LiveRunRefused,
+    files_sha256,
     isolated,
     load_fixture,
     run,
@@ -741,7 +742,8 @@ def test_cost_is_recorded_where_the_harness_says_it_and_is_unknown_elsewhere(tmp
     assert (said.cost_usd, said.answers[0].cost_usd) == (0.25, 0.25)
     assert (silent.cost_usd, silent.answers[0].cost_usd) == (None, None)
     assert said.judge_cost_usd == 0, "no judge was asked: nothing was spent on one"
-    assert said.fixture_sha256 and said.judging_sha256
+    assert said.fixture_sha256 == files_sha256(LARKLEDGER, ("context", "source"))
+    assert said.judging_sha256
 
 
 def test_a_role_that_could_not_answer_is_undecided_and_never_a_wrong_answer(tmp_path):
@@ -754,6 +756,13 @@ def test_a_role_that_could_not_answer_is_undecided_and_never_a_wrong_answer(tmp_
     assert (answer.correct.passed, answer.abstained_correctly.passed) == (None, None)
     assert record.totals["abstained_correctly"].undecided == 1
     assert record.totals["cited"].not_applicable == 1, "it cites nothing, answered or not"
+
+
+def test_a_question_with_an_answer_that_got_none_has_no_verdict_decided(tmp_path):
+    record = _one(tmp_path, lambda turn, call: AgentRunResult(ok=False, summary="not signed in"))
+
+    assert {name: t.undecided for name, t in record.totals.items()} == dict.fromkeys(
+        ("correct", "cited", "abstained_correctly"), 1)
 
 
 def test_the_command_ends_with_2_when_a_question_got_no_answer(tmp_path, monkeypatch):
@@ -769,6 +778,7 @@ def test_a_role_that_worked_and_said_nothing_is_scored_and_compares_as_worse(tmp
     after = _one(tmp_path / "b", "")
 
     assert after.answers[0].failed == "" and after.answers[0].correct.passed is False
+    assert not any(t.passed for t in after.totals.values()), "saying nothing passes nothing"
     assert [c.change for c in comparison.compare(before, after).cases] == ["worse"]
 
 
@@ -822,8 +832,6 @@ def test_a_judge_that_raised_cost_an_unknown_sum_and_never_nothing(tmp_path):
 
 
 def test_a_file_s_digest_changes_with_its_text_and_its_name(tmp_path):
-    from beeverforge.product.evaluation.run import files_sha256
-
     (tmp_path / "context").mkdir()
     page, seen = tmp_path / "context" / "a.md", []
     for text in ("one", "two"):
@@ -831,6 +839,22 @@ def test_a_file_s_digest_changes_with_its_text_and_its_name(tmp_path):
         seen.append(files_sha256(tmp_path, ("context",)))
     page.rename(page.with_name("b.md"))
     seen.append(files_sha256(tmp_path, ("context",)))
+    assert len(set(seen)) == 3
+
+
+def test_the_judging_rules_are_known_by_the_text_of_the_format_and_of_the_scorer(
+        tmp_path, monkeypatch):
+    from beeverforge.product.evaluation import run as running
+
+    seen = [running.judging_sha256()]
+    for module in (running.battery_module, running.score_module):
+        copy = tmp_path / Path(module.__file__).name
+        copy.write_bytes(Path(module.__file__).read_bytes())
+        monkeypatch.setattr(module, "__file__", str(copy))
+    assert running.judging_sha256() == seen[0]
+    for copy in sorted(tmp_path.glob("*.py")):
+        copy.write_text(copy.read_text() + "# changed")
+        seen.append(running.judging_sha256())
     assert len(set(seen)) == 3
 
 
@@ -870,15 +894,29 @@ def test_the_comparison_says_per_case_what_moved_and_counts_it(_baseline):
     after = _with(_baseline, **{"first-reminder": "14 days.", "again": "7 days (REQ-0002)."})
     after.answers[2].cited = after.answers[2].cited.model_copy(
         update={"passed": None, "decided_by": UNDECIDED})
+    timed = _baseline.model_copy(deep=True)
+    for record, seconds in ((timed, 1.5), (after, 2.5)):
+        for answer in record.answers:
+            answer.seconds = seconds
 
-    c = comparison.compare(_baseline, after)
+    c = comparison.compare(timed, after)
 
     assert c.comparable and [x.change for x in c.cases] == ["worse", "better", "inconclusive"]
     assert c.counts == {"better": 1, "worse": 1, "same": 0, "inconclusive": 1}
     assert c.totals["before"]["correct"].model_dump() == {"passed": 2, "of": 3, "undecided": 0}
     assert c.cost_usd == {"before": None, "after": None}
+    assert c.seconds == {"before": 4.5, "after": 7.5}
     text = comparison.markdown(c)
     assert "worse: 1 of 3" in text and "| role cost | unknown | unknown |" in text
+
+
+def test_a_verdict_that_does_not_apply_is_in_no_ratio(tmp_path):
+    record = _one(tmp_path, "7 days (REQ-0002).", "7 days (REQ-0002).",
+                  battery=Battery(questions=[_q(), _unknown()]))
+
+    before = comparison.compare(record, record).totals["before"]
+
+    assert (before["cited"].of, before["correct"].of) == (1, 2)
 
 
 @pytest.mark.parametrize("field, value, says", [
@@ -912,6 +950,8 @@ def test_the_compare_command_writes_markdown_and_json_and_needs_no_model(_baseli
     assert cli.main(["compare", str(before), str(after), "--out", str(tmp_path / "out")]) == 0
     (written,) = (tmp_path / "out").glob("*.json")
     assert json.loads(written.read_text())["counts"]["same"] == 3
+    (page,) = (tmp_path / "out").glob("*.md")
+    assert "same: 3 of 3" in page.read_text()
     assert "no difference in instructions" in capsys.readouterr().out
     assert cli.main(["compare", str(before), str(bad)]) == 1
     other, _ = write_record(_baseline.model_copy(update={"fixture_sha256": "other"}),
