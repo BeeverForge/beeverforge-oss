@@ -992,8 +992,11 @@ def _gate_verdict(path: str, credential: str, query: str = "",
     if scopes is not None and wanted is not None and wanted not in scopes:
         # the product owner's board is let through the AREA check only: a confinement still
         # applies to it, below
-        if not (_the_product_owners_board(path, scopes, query)
-                or _a_product_operators_door(path, method, subject)):
+        opened = (_the_product_owners_board(path, scopes, query)
+                  or _a_product_operators_door(path, method, subject))
+        if opened is None:
+            return _Refusal(503, {"detail": _UNREADABLE})
+        if not opened:
             log.warning("DENIED_SCOPE_READ %s (%s) for a credential scoped to %s",
                         path, wanted, ", ".join(sorted(scopes)) or "nothing")
             return _Refusal(403, {
@@ -1230,8 +1233,9 @@ _PRODUCT_OPERATOR_READS = re.compile(
     r"^/api/(?:floor/([^/]+)|jobs/([^/]+)/[^/]+/detail)$")
 
 
-def _operated_by(subject, name: str | None = None) -> bool:
-    """Whether `subject` operates the project `name` — or, with none, any — as its product admin."""
+def _operated_by(subject, name: str | None = None) -> bool | None:
+    """Whether `subject` operates the project `name` — or, with none, any — as its product admin.
+    None when the registry or a grant source could not be read, so nobody can tell."""
     from beeverforge.policy import authz
 
     try:
@@ -1240,8 +1244,11 @@ def _operated_by(subject, name: str | None = None) -> bool:
         return False
     except Exception:  # noqa: BLE001 — a registry that cannot be read refuses, and says why
         log.warning("the projects could not be read for a product admin; refused", exc_info=True)
-        return False
-    return any(authz.operates(subject, project) for project in found)
+        return None
+    if any(authz.operates(subject, project) for project in found):
+        return True
+    unread = any(authz.operator_grants_unread(subject, p, env=os.environ) for p in found)
+    return None if unread else False
 
 
 def _operated_read(path: str, method: str) -> str:
@@ -1251,17 +1258,19 @@ def _operated_read(path: str, method: str) -> str:
     return (found.group(1) or found.group(2)) if found else ""
 
 
-def _a_product_operators_door(path: str, method: str, subject) -> bool:
+def _a_product_operators_door(path: str, method: str, subject) -> bool | None:
     """Whether a credential of the product area passes the AREA check here because its person
     operates their own product (#489). For an act, the area only: which project, and whether this
-    row, is the admission's to say (`actions.admit`)."""
+    row, is the admission's to say (`actions.admit`). None when that could not be read."""
     from beeverforge.policy import authz
 
     name = _operated_read(path, method)
     if name:
         return _operated_by(subject, name)
     act = _unversioned(path).removeprefix("/api/act/")
-    return method == "POST" and act in authz.PRODUCT_OPERATOR_ROWS and _operated_by(subject)
+    if method != "POST" or act not in authz.PRODUCT_OPERATOR_ROWS:
+        return False
+    return _operated_by(subject)
 
 
 def _scope_of_path(path: str) -> str | None:
@@ -1676,7 +1685,7 @@ def _actor(request: Request) -> actions.Actor:
     # answers holds no other project's work
     if actor.scopes is not None and actions.FLOOR not in actor.scopes:
         name = _operated_read(request.url.path, request.method)
-        if name and actor.may_touch(name) and _operated_by(actor.subject, name):
+        if name and actor.may_touch(name):
             return replace(actor, projects=frozenset({name}))
     return actor
 
