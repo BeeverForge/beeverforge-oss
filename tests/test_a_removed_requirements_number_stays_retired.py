@@ -8,7 +8,7 @@ cited the old REQ-0001 then pointed at a new, unrelated REQ-0001.
 NOW A NUMBER IS RETIRED once anything used it: a card's `## Source`, a ledger loop, or a file ever
 added under the requirements directory in the context repository's history. Each source is proven
 alone, and the headline together, through the module's one gathering
-(`ProductModule.next_requirement_number`) and the chat's own reading of it (`engine._next_number`).
+(`ProductModule.next_requirement_number`).
 
 The context repository is the bed's served tree (`tests/the_git_bed.py`) with REQ-0001 committed and
 then removed in the copy; the board is the module's one board read, stood in for; the ledger is the
@@ -50,14 +50,12 @@ def test_the_next_number_counts_the_retired_numbers_with_the_corpus():
 def test_removing_req_0001_with_a_card_citing_it_makes_the_next_number_two(
         git_bed, tmp_path, monkeypatch):
     """THE HEADLINE: REQ-0001 removed from the context repository, a card on the board still
-    citing it — the number the chat would mint next is 2, never 1 again."""
-    from beeverforge.product import engine
-
+    citing it — the number minted next is 2, never 1 again."""
     memory(monkeypatch, tmp_path)
     repo = removed_in_history(git_bed, tmp_path)
     module = a_module(tmp_path, monkeypatch, docs_path=str(repo), cards=[a_card("5")])
 
-    assert engine._next_number(module) == 2
+    assert module.next_requirement_number() == 2
 
 
 def test_a_card_citing_a_removed_requirement_alone_retires_its_number(tmp_path, monkeypatch):
