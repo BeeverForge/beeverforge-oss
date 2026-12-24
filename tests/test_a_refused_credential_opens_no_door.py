@@ -1267,6 +1267,7 @@ def _filing_key_names() -> tuple[str, ...]:
 def _sealing_key(b: Bench, name: str) -> None:
     from beeverforge.memory import sealed
 
+    b.monkeypatch.setenv("BEEVERFORGE_KEYS_DIR", str(b.directory.parent / "keys"))
     with pytest.raises(sealed.NoInstallationKey):
         sealed.seal("p", "person:ana", "words", place="message")
     assert not (sealed.keys_dir() / "installation.key").exists(), "a key was made in its place"

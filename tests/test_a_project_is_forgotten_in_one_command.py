@@ -572,7 +572,7 @@ def test_the_backup_is_taken_first_and_holds_what_was_forgotten(remembered, tmp_
     old_board = LocalTracker("books", db_path=folder / "board.db")
     assert [t.title for t in old_board.list_tickets(state="closed")] == ["books: done long ago"]
     assert json.loads((folder / "memory" / "books" / "cases.json").read_text())["cases"]
-    assert list((folder / "attachments").glob("*.json")), "the files sent are not in the backup"
+    assert list((folder / "attachments").rglob("*.json")), "the files sent are not in the backup"
 
 
 def test_a_store_with_no_backup_refuses_before_anything_is_deleted(remembered, monkeypatch):
