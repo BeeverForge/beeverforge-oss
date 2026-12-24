@@ -91,6 +91,9 @@ async def test_two_deployments_on_two_namespaces_share_no_floor(two_namespaces, 
             "JobWorkflow", JobParams(project="p", issue="1"), id="floor-is-one",
             task_queue="floor-probe")
         try:
+            # THE ENGINE LISTS A JOB A MOMENT AFTER IT STARTS IT: measured, up to a second later
+            while not [job async for job in alpha.list_workflows("WorkflowId = 'floor-is-one'")]:
+                await asyncio.sleep(0.05)
             assert await act._free_slots(alpha) == 0, "the job in alpha did not fill alpha's floor"
             assert await act._free_slots(beta) == 1, "alpha's job took a slot on beta's floor"
         finally:
