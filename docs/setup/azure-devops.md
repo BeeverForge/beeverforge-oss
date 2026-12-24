@@ -125,6 +125,11 @@ It is written with `beeverforge project set-box-options <name> 'feeds={"identity
   machine a second, user-assigned identity, add it to the organisation as a user, make it a
   **Feed Reader** of the feeds (the feed's settings → Permissions) and nothing else, and write its
   client id here. Without `identity_client_id` it is the machine's own, which can usually push.
+- **A feed inside a project is seen only by who sees the project.** A Feed Reader that cannot see
+  the feed's project is answered 404 at every address of the feed, as if the feed did not exist.
+  Give the identity a group of that project whose one right is to view the project (**View
+  project-level information**), and nothing inside it: no repository, no board. An
+  organisation-scoped feed needs none of this.
 - **It cannot be the identity a forge pushes and merges with.** The gates run the tests the agent
   wrote, and what the gates hold, those tests can read. With the forge's own identity there, a change
   could open the repository and merge itself, whatever the review said. So a second identity, one
