@@ -324,8 +324,9 @@ class Index:
         finally:
             lock.release()
 
-    def _scrub(self, con: sqlite3.Connection) -> None:
-        """What a delete freed, made unreadable in the file and in its log."""
+    def _scrub(self, con: sqlite3.Connection) -> bool:
+        """What a delete freed, made unreadable in the file and in its log. False when a reader
+        held the log's checkpoint off."""
         con.execute("INSERT INTO fts(fts) VALUES ('optimize')")
         con.commit()
         con.execute("VACUUM")
@@ -335,6 +336,8 @@ class Index:
                         "be checkpointed because another connection was reading, so what was "
                         "deleted may still be in the file's bytes until the next write finishes "
                         "it", self.path)
+            return False
+        return True
 
     @staticmethod
     def drop_groups(con: sqlite3.Connection, grps: Iterable[str]) -> None:

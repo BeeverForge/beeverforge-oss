@@ -67,7 +67,8 @@ def test_the_record_forgets_what_the_transcript_forgets(tmp_path, monkeypatch):
     retrieval.record(bed.KEY, by=retrieval.ENGINE, found=Found(query=Query(text="new words"),
                                                                 hits=[]))
 
-    assert [r["query"] for r in retrieval.recorded(bed.KEY)] == ["new words"]
+    kept = retrieval.recorded(bed.KEY)
+    assert len(kept) == 1 and kept[0]["ts"] > old.isoformat()
 
 
 def test_a_deletion_request_forgets_what_was_derived_from_the_conversations(tmp_path,
@@ -84,6 +85,7 @@ def test_a_deletion_request_forgets_what_was_derived_from_the_conversations(tmp_
     from beeverforge.product.index.search import Query
     from beeverforge.registry import ProjectRegistry
 
+    monkeypatch.setenv("BEEVERFORGE_SEAL", "off")  # there is a file to forget only then (ADR-0070)
     project, _index = bed.build(tmp_path, said=[
         bed.said("tidewater", "the zeppelin tariff is agreed", ts=_ts(1))])
     ProjectRegistry().add(project)

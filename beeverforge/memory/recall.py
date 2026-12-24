@@ -13,6 +13,10 @@ of the question a turn carries and how recent it is. The index is DERIVED: delet
 refresh rebuilds it from the stores; it forgets what the stores forget (the operator's bound,
 `transcript.retention_days`; none by default).
 
+ONLY WITH SEALING OFF IS IT A FILE (ADR-0070). Its rows and its words are what people said, of
+every conversation at once, so with sealing on nothing of it is written: `refresh` reads the
+record now, searches it in memory and removes the file an earlier version left.
+
 A PRIVATE CONVERSATION STAYS PRIVATE. #46 made the per-person key the one control over who reads
 a conversation; a project-wide read that surfaced Ana's private turns to Bruno's question would
 undo it from the other side. A hit from a private conversation (`product/conversation.is_private`)
@@ -38,7 +42,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from beeverforge.memory import messages, transcript
+from beeverforge.memory import messages, sealed, transcript
 from beeverforge.product.conversation import is_private, owner_of
 
 log = logging.getLogger("beeverforge.memory.recall")
@@ -285,6 +289,9 @@ def refresh(project: str, index_dir: Path, *, transcript_rows=None, messages_sca
     from beeverforge.util.filelock import Waited, lock_beside
 
     path = Path(index_dir) / INDEX_FILE
+    if sealed.sealing_on():
+        return _read_now(project, path, transcript_rows=transcript_rows,
+                         messages_scan=messages_scan, now=now, partition=partition)
     lock = lock_beside(path)
     try:
         lock.acquire(timeout=REFRESH_WAIT_SECONDS)
@@ -306,6 +313,42 @@ def refresh(project: str, index_dir: Path, *, transcript_rows=None, messages_sca
                           messages_scan=messages_scan, now=now, partition=partition)
     finally:
         lock.release()
+
+
+def _read_now(project: str, path: Path, *, transcript_rows, messages_scan,
+              now: datetime | None, partition) -> MemoryIndex:
+    """The index made from the stores now and kept in memory alone (ADR-0070). Kept nowhere
+    between two calls, so what another process deleted is not found here either."""
+    _remove_the_file(project, path)
+    index = MemoryIndex(project=project)
+    try:
+        if transcript_rows is None:
+            _scanned_in(project, index, messages_scan=messages_scan, partition=partition)
+        else:
+            _asked_in(project, index, transcript_rows=transcript_rows,
+                      messages_scan=messages_scan)
+    except Exception as exc:  # noqa: BLE001 — said on the index; a caller that must not guess asks
+        log.warning("[%s] could not read the project memory (%s)", project, str(exc)[:160])
+        index.stale = "the stores could not be read just now"
+    cutoff = transcript.retention_cutoff(now or datetime.now(UTC))
+    if cutoff is not None:
+        index.forget_before(cutoff.isoformat())
+    return index
+
+
+def _remove_the_file(project: str, path: Path) -> None:
+    """The index an earlier version, or a process with sealing off, left on disk."""
+    if not path.is_file():
+        return
+    lines = len(MemoryIndex.load(path, project).rows)
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:
+        log.error("BEEVERFORGE_RECALL_INDEX_NOT_REMOVED project=%s (%s) - it holds what people "
+                  "said, readable", project, exc)
+        return
+    log.warning("BEEVERFORGE_RECALL_INDEX_REMOVED project=%s lines=%d - what was said is searched "
+                "in memory and no longer kept in a file of its own", project, lines)
 
 
 def _refreshed(project: str, path: Path, *, transcript_rows, messages_scan,

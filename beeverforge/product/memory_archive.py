@@ -472,7 +472,11 @@ _INTAKE_LABELS = {"cases": "intake cases", "events": "events told", "plans": "pl
 
 
 def _read_intake(t: forget.Target):
-    stores = {name: _scrubbed(_read_json(path)) for name, path in _intake_files(t.project).items()}
+    from beeverforge.product import case
+
+    held = {name: _read_json(path) for name, path in _intake_files(t.project).items()}
+    held["cases"] = case.carried(t.project, held["cases"])  # opened before it is scrubbed
+    stores = {name: _scrubbed(raw) for name, raw in held.items()}
     return (stores, {}, {_INTAKE_LABELS[name]: _intake_counts(name, raw)
                          for name, raw in stores.items()})
 
@@ -501,7 +505,8 @@ def _write_intake(t: forget.Target, doc: dict, _files) -> dict[str, int]:
                 # file holds them
                 stamp = max(_read_json(path).get(case.FORGOTTEN) or 0.0,
                             raw.get(case.FORGOTTEN) or 0.0)
-                raw = {**raw, **({case.FORGOTTEN: stamp} if stamp else {})}
+                raw = case.arriving(t.project,
+                                    {**raw, **({case.FORGOTTEN: stamp} if stamp else {})})
             replace_atomically(path, json.dumps(raw, ensure_ascii=False))
     # THIS PROCESS'S COPY OF THE CASES, DROPPED: the next read loads the file just written. The
     # worker's and the panel's are said (`RESTART_SENTENCE`), as forget says them

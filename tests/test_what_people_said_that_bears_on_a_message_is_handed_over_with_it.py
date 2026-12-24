@@ -172,6 +172,7 @@ def test_a_message_with_nothing_to_search_on_brings_no_block_and_no_claim(world)
 
 
 def test_what_was_said_in_other_words_is_found_by_its_meaning(world, monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_SEAL", "off")  # a line has a meaning only then (ADR-0070)
     monkeypatch.setattr(retrieval, "embedder", lambda: (index_bed.ConceptEmbedder(), ""))
     says(world, ELSEWHERE, "Customers get a registered letter when overdue.")
     asks(world, "How does dunning work here?")

@@ -11,12 +11,17 @@ before (#1302).
 
 from __future__ import annotations
 
+import pytest
+
 from beeverforge.product.index import sync as sync_module
 from beeverforge.product.index.items import digest_of, from_turn
 from beeverforge.product.index.search import Query, search
 from beeverforge.product.index.sync import sync
 from tests import index_bed as bed
 from tests import pieces_bed as pb
+from tests.index_bed import lines_in_the_index  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("lines_in_the_index")
 
 FACT = "The reimbursement is paid within thirty days of the return."
 
@@ -69,6 +74,7 @@ def test_a_search_meanwhile_finds_the_line_by_its_old_row_until_it_is_cut_again(
     short, long = _lines()
     emb = pb.Diluting()
     index = _old_index(tmp_path, [short, long], emb)
+    bound = sync_module.RECUT_SECONDS
     monkeypatch.setattr(sync_module, "RECUT_SECONDS", -1.0)
     done = sync(index, said=[short, long], embedder=emb)
     assert done.deferred == 1 and "left to be cut into pieces" in done.sentence()
@@ -77,7 +83,7 @@ def test_a_search_meanwhile_finds_the_line_by_its_old_row_until_it_is_cut_again(
     found = search(index, Query(text="reimbursement", own="room-b", overheard=True),
                    embedder=emb)
     assert len(found.hits) == 1 and found.hits[0].locator == ""   # the old row, by its words
-    monkeypatch.undo()
+    monkeypatch.setattr(sync_module, "RECUT_SECONDS", bound)
     done = sync(index, said=[short, long], embedder=emb)
     assert done.deferred == 0
     found = search(index, Query(text="refund", own="room-b", overheard=True), embedder=emb)

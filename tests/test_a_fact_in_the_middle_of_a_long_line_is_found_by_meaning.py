@@ -12,11 +12,16 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 from beeverforge.product.index.items import CHUNK_CHARS, RULE_CHARS, chunks
 from beeverforge.product.index.search import Query, search
 from beeverforge.product.triage import Ticket
 from tests import index_bed as bed
 from tests import pieces_bed as pb
+from tests.index_bed import lines_in_the_index  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("lines_in_the_index")
 
 FACT = "Customers get their reimbursement within thirty days of the return."
 ASK = "how long until the money comes back?"

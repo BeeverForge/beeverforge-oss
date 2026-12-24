@@ -644,7 +644,16 @@ What a person writes to the product role, and what it answers, is sealed where i
 ([ADR-0070](../adr/0070-what-a-person-says-rests-sealed.md)). Sealed today: each line of the record
 of a conversation (with the names of the files, documents and acts a line carries), its running
 summary, and the files people send with their names. Who said a line, when and in which conversation
-stay readable. The engine, the search index and the harness's session files are not sealed yet.
+stay readable. The engine and the harness's session files are not sealed yet.
+
+**The words are kept in no other file of the search.** The lines of a conversation are not items of
+the product's search index and have no vectors; `searches.jsonl` keeps what a search found, not
+what was searched for; there is no `recall-index.json`. What was said in an intake case
+(`product_cases`) rests in `cases.json` sealed with its conversation's key. Looking inside a conversation opens its record and searches it in memory, by
+words. **What this gives up:** a line is no longer found by its meaning, only by words it holds
+(distillates and what the role remembers are still found by meaning); and the search record no
+longer says what was searched for. Each look reads the whole record, so it takes longer as the record
+grows. Files an earlier version wrote are cleaned at their next use.
 
 Each conversation has a key of its own, kept wrapped by the installation's key in the keys folder.
 **Deleting a conversation deletes its key**, so no copy of what it sealed opens again.
