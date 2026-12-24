@@ -68,7 +68,9 @@ def _read(store: Path) -> list[dict]:
         return [r for r in raw.get("corrections", []) if isinstance(r, dict)]
     except (OSError, ValueError, AttributeError, TypeError) as exc:
         raise CorrectionsUnreadable(f"the corrections people recorded, at {store}, cannot be read "
-                                    f"({str(exc)[:160]})") from exc
+                                    f"({str(exc)[:160]}). Mend or restore that file; until then "
+                                    f"nothing is refreshed, so no concept loses what a person "
+                                    f"corrected") from exc
 
 
 def _write(store: Path, rows: list[dict]) -> None:
