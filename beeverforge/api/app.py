@@ -19,7 +19,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from html import escape as _h
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Literal, NamedTuple
@@ -992,7 +992,8 @@ def _gate_verdict(path: str, credential: str, query: str = "",
     if scopes is not None and wanted is not None and wanted not in scopes:
         # the product owner's board is let through the AREA check only: a confinement still
         # applies to it, below
-        if not _the_product_owners_board(path, scopes, query):
+        if not (_the_product_owners_board(path, scopes, query)
+                or _a_product_operators_door(path, method, subject)):
             log.warning("DENIED_SCOPE_READ %s (%s) for a credential scoped to %s",
                         path, wanted, ", ".join(sorted(scopes)) or "nothing")
             return _Refusal(403, {
@@ -1221,6 +1222,46 @@ def _the_product_owners_board(path: str, scopes, query: str = "") -> bool:
                     found.group(1), exc_info=True)
         return False
     return _has_product_role(project)
+
+
+#: The floor's reads a product admin operating their own product may make (#489). Not the cockpit
+#: (`/api/factory/`), which says what the deployment's credentials are.
+_PRODUCT_OPERATOR_READS = re.compile(
+    r"^/api/(?:floor/([^/]+)|jobs/([^/]+)/[^/]+/detail)$")
+
+
+def _operated_by(subject, name: str | None = None) -> bool:
+    """Whether `subject` operates the project `name` — or, with none, any — as its product admin."""
+    from beeverforge.policy import authz
+
+    try:
+        found = ProjectRegistry().list() if name is None else [ProjectRegistry().get(name)]
+    except KeyError:
+        return False
+    except Exception:  # noqa: BLE001 — a registry that cannot be read refuses, and says why
+        log.warning("the projects could not be read for a product admin; refused", exc_info=True)
+        return False
+    return any(authz.operates(subject, project) for project in found)
+
+
+def _operated_read(path: str, method: str) -> str:
+    """The project an operator read names, or `""` for any other request."""
+    found = (_PRODUCT_OPERATOR_READS.match(_unversioned(path))
+             if method in ("GET", "HEAD") else None)
+    return (found.group(1) or found.group(2)) if found else ""
+
+
+def _a_product_operators_door(path: str, method: str, subject) -> bool:
+    """Whether a credential of the product area passes the AREA check here because its person
+    operates their own product (#489). For an act, the area only: which project, and whether this
+    row, is the admission's to say (`actions.admit`)."""
+    from beeverforge.policy import authz
+
+    name = _operated_read(path, method)
+    if name:
+        return _operated_by(subject, name)
+    act = _unversioned(path).removeprefix("/api/act/")
+    return method == "POST" and act in authz.PRODUCT_OPERATOR_ROWS and _operated_by(subject)
 
 
 def _scope_of_path(path: str) -> str | None:
@@ -1629,8 +1670,15 @@ def _actor(request: Request) -> actions.Actor:
     A CALLER NOBODY NAMED MAY LABEL ITSELF, and the label is carried as `Actor.label` — beside the
     actor, never in its id or its display (`_label_of`). A person the provider named carries none:
     they must not be able to rename themselves in the audit trail."""
-    return _actor_of(request, _subject(request), label=_label_of(request),
-                     credential=_credential_of(request))
+    actor = _actor_of(request, _subject(request), label=_label_of(request),
+                      credential=_credential_of(request))
+    # A PRODUCT ADMIN READING THEIR OWN PRODUCT'S FLOOR IS CONFINED TO IT (#489): what the read
+    # answers holds no other project's work
+    if actor.scopes is not None and actions.FLOOR not in actor.scopes:
+        name = _operated_read(request.url.path, request.method)
+        if name and actor.may_touch(name) and _operated_by(actor.subject, name):
+            return replace(actor, projects=frozenset({name}))
+    return actor
 
 
 def _actor_of(connection, subject, *, label: str = "", credential: str = "") -> actions.Actor:

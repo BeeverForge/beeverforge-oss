@@ -124,6 +124,28 @@ def _project_roles(project, subject: Subject) -> set[str]:
     return roles
 
 
+#: The floor rows a product admin may also run on their own product where the project says so
+#: (#489). The rest of what operating a product takes is already the product area's: queueing,
+#: reordering, closing, correcting and sending a stopped card back are `product_*` rows.
+PRODUCT_OPERATOR_ROWS = frozenset({"resume", "skip", "card_edit"})
+
+
+def operates(subject: Subject | None, project) -> bool:
+    """Whether `subject` operates this project's factory by being its product admin (#489): the
+    project says so (`product_admins_operate`), its product role is on, and the subject is named
+    there. By the project's own lists only — a deployment-wide role is nobody's "own product".
+    A grant that cannot be read is no."""
+    if (subject is None or project is None or _product_off(project)
+            or getattr(project, "product_admins_operate", False) is not True):
+        return False
+    try:
+        return PRODUCT_OWNER in _project_roles(project, subject)
+    except Exception as exc:  # noqa: BLE001 — the policy never raises
+        log.warning("BEEVERFORGE_AUTHZ_GRANTS_UNREAD a grant source could not be read (%s); "
+                    "the product's admins do not operate it", type(exc).__name__)
+        return False
+
+
 def _host_approver_roles(subject: Subject, env=None) -> set[str]:
     names = _names(subject)
     if not names:
@@ -309,6 +331,8 @@ def may(subject: Subject, *, action=None, project=None, scope: str | None = None
         held, problem = roles_and_problem(subject, project, env=env)
         if problem:
             return Decision(False, problem, unavailable=True)
+        if name in PRODUCT_OPERATOR_ROWS and operates(subject, project):
+            return Decision(True)
         vouched = _vouched(held)
         owner = any(satisfies(h, PRODUCT_OWNER) for h in held)
         carded = isinstance(on, dict) and "requester" in on

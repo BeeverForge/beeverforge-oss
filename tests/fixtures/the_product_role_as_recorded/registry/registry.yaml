@@ -44,6 +44,7 @@ projects:
       engineers: []
       staging_url: ''
       timezone: ''
+    product_admins_operate: false
     release_by_requester: false
     repo_path: /srv/products/tidewater
     rounds: 'on'
