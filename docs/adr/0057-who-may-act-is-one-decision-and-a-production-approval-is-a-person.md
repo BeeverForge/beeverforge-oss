@@ -246,13 +246,15 @@ confines: an OIDC map row may map one provider group to several platform groups,
 unchanged. Confinement only narrows, never granting a role, area or project; a confined holder's
 actions, roles and reads of a project stay within its projects. A project outside the confinement
 has exactly the status, body and sentence of one nobody registered; a row outside it, naming no
-project, or installation row is refused before any role decides; a list, whole-deployment figure,
-stream or socket fails closed with 403 `confined` until a later release opens it filtered. A
-whole-deployment answer given to a confined caller carries `confined_to`, its projects sorted; one
-without it means a server too old to confine. A confinement naming an unregistered project reaches
-nothing and reaches it once registered, as for `roles:`; an unreadable registry refuses a confined
-caller's project paths and lists with a 503, never the unconfined answer. Nothing is migrated:
-existing subjects carry no `project:` group.
+project, or installation row is refused before any role decides; lists, the floor, the budget,
+the costs, the live streams and the sockets answer only its projects, and the health read fails
+closed with 403 `confined`. A socket or frame naming a project outside the confinement is refused
+as for a project nobody registered, and a socket whose project leaves the confinement at a
+re-check closes `not_allowed`. A whole-deployment or stream answer given to a confined caller
+carries `confined_to`, its projects sorted; one without it means a server too old to confine. A
+confinement naming an unregistered project reaches nothing and reaches it once registered, as for
+`roles:`; an unreadable registry refuses a confined caller's project paths and lists with a 503,
+never the unconfined answer. Nothing is migrated: existing subjects carry no `project:` group.
 
 ### D4 — Production approval is identity-backed, with a step-up hook
 

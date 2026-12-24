@@ -1,0 +1,394 @@
+"""A confined caller sees the floor, budget, costs and streams for their projects only."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from beeverforge.api import app as app_module
+from beeverforge.floor import reading as reading_module
+from beeverforge.identity.people import KIND, PeopleStore
+from beeverforge.identity.people import PROJECT as PEOPLE_PROJECT
+from beeverforge.observability.metrics import MetricRecord
+from beeverforge.observability.sqlite_metrics import SqliteMetricsSink
+from beeverforge.paths import events_file
+from beeverforge.registry import ProjectRegistry
+from tests.test_a_confined_person_sees_their_projects_in_every_list import _job
+from tests.test_a_credential_is_confined_to_projects import GOOD, _write_registry
+from tests.the_stream_driver import Stream
+
+PROJECTS = ("alpha", "beta", "gamma")
+CONFINED_PROJECT = "beta"
+CONFINED = "confined@acme.example"
+OPEN = "open@acme.example"
+
+
+def _write_rows(db, rows):
+    sink = SqliteMetricsSink(db)
+    for row in rows:
+        assert sink.record(row)
+
+
+def _replace_groups(db, ident, groups):
+    """Write a new registration row for `ident` with `groups` — the store folds the last one."""
+    store = PeopleStore()
+    person = store.snapshot().people[ident]
+    stamp = datetime.now(UTC).isoformat()
+    assert SqliteMetricsSink(db).record(MetricRecord(
+        project=PEOPLE_PROJECT, kind=KIND, role="registered",
+        ticket=f"registered.{time.time_ns()}", ts=stamp,
+        extra={"event": "registered", "id": person.id, "display": person.display,
+               "password_hash": person.password_hash, "groups": list(groups),
+               "by": person.invited_by, "registered_at": stamp, "token_hash": ""}))
+
+
+@pytest.fixture
+def deployment(tmp_path, monkeypatch):
+    registry = tmp_path / "registry.yaml"
+    _write_registry(registry, PROJECTS, tmp_path)
+    monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(registry))
+    db = tmp_path / "metrics.db"
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
+    monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(db))
+    monkeypatch.setenv("BEEVERFORGE_BOARD_DB", str(tmp_path / "board.db"))
+    monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path / "logs"))
+    for name in (
+        "BEEVERFORGE_IDENTITY", "BEEVERFORGE_PANEL_TOKEN", "BEEVERFORGE_PANEL_TOKENS",
+        "BEEVERFORGE_PRODUCT_TOKEN", "BEEVERFORGE_PRODUCT_TOKENS", "BEEVERFORGE_BOARD_TOKEN",
+        "BEEVERFORGE_BOARD_TOKENS", "BEEVERFORGE_PREVIEW_DOMAIN",
+        "BEEVERFORGE_PROD_APPROVERS", "BEEVERFORGE_APPROVERS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(app_module, "_box_health",
+                        lambda project: {"state": "proven", "gate": "", "detail": ""})
+    monkeypatch.setattr("beeverforge.box_prove.health",
+                        lambda project: {"state": "proven", "gate": "", "detail": ""})
+
+    store = PeopleStore()
+    confined_token, _ = store.invite(CONFINED, display="Confined Person",
+                                     groups=(f"project:{CONFINED_PROJECT}",), by="root")
+    assert not isinstance(store.register(token=confined_token, display="Confined Person",
+                                         password=GOOD), str)
+    confined_session = store.login(CONFINED, GOOD)
+    open_token, _ = store.invite(OPEN, display="Open Person", by="root")
+    assert not isinstance(store.register(token=open_token, display="Open Person",
+                                         password=GOOD), str)
+    open_session = store.login(OPEN, GOOD)
+
+    for n, name in enumerate(PROJECTS, start=7):
+        path = events_file(ProjectRegistry().get(name), str(n))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{"ts": "2026-12-10T08:00:00Z", "kind": "state", '
+                        '"message": "on_hold"}\n', encoding="utf-8")
+
+    from beeverforge.adapters.board import build_board
+    from beeverforge.adapters.board_setup.local import LocalBoardSetup
+    from beeverforge.adapters.tracker.registry import build_tracker
+
+    for name in PROJECTS:
+        project = ProjectRegistry().get(name)
+        LocalBoardSetup().create(project=project, owner="", title=name, token=None)
+        ref = build_tracker(project).create_ticket(title=f"Card for {name}",
+                                                   body="## Objective\nX\n")
+        build_board(project).set_column(issue=ref, issue_url="", name="TO-DO")
+
+    _write_rows(db, [
+        MetricRecord(project=name, kind="agent_run", role="executor", ticket="7",
+                     ts=f"2026-12-10T08:0{n}:00+00:00", model="opus", harness="claude",
+                     cost_usd=float(n), num_turns=2, input_tokens=100, output_tokens=10)
+        for n, name in enumerate(PROJECTS)
+    ])
+
+    jobs = [_job(name, str(issue)) for issue, name in enumerate(PROJECTS, start=7)]
+    jobs[0]["action"] = {"decision": jobs[0]["action"]["decision"], "note": "needs alpha",
+                         "parked_at": "2026-12-10T08:00:00Z", "wakes_at": None}
+    jobs[1]["attention"] = False
+    jobs[1]["state"] = "running"
+    jobs[1]["action"] = {}
+    jobs[2]["attention"] = False
+    jobs[2]["state"] = "merged"
+    jobs[2]["status"] = "completed"
+    jobs[2]["action"] = {}
+    watchers = {}
+    for name in PROJECTS:
+        watchers[f"beeverforge-techlead-watch-{name}"] = {
+            "known": True, "on": True, "note": "", "state": "ok"}
+        watchers[f"beeverforge-product-sweep-{name}"] = {
+            "known": True, "on": True, "note": "", "state": "ok"}
+    state = SimpleNamespace(
+        jobs=jobs,
+        intake={"known": True, "on": True, "note": "", "every_s": 180.0,
+                "fired_ago_s": 5.0, "next_in_s": 175.0, "num_actions": 2,
+                "created_ago_s": 1000.0, "fired_at": "2026-12-10T08:00:00+00:00",
+                "next_at": "2026-12-10T08:03:00+00:00", "watchers": watchers},
+        budgets=[
+            {"kind": "local", "projects": [CONFINED_PROJECT, "gamma"], "state": "ok",
+             "vendor": "local", "resource": "API", "remaining": 100, "limit": 200,
+             "reset_epoch": 0, "floor": 10, "reset_at": ""},
+            {"kind": "local", "projects": ["alpha"], "state": "ok", "vendor": "local",
+             "resource": "API", "remaining": 50, "limit": 200, "reset_epoch": 0,
+             "floor": 10, "reset_at": ""},
+        ],
+        db=db,
+    )
+
+    async def connect(*_a, **_kw):
+        return object()
+
+    async def list_jobs(*_a, **_kw):
+        return [dict(row) for row in state.jobs]
+
+    async def intake_cached(_client=None, **_kw):
+        return json.loads(json.dumps(state.intake))
+
+    monkeypatch.setattr("beeverforge.runtime.temporal.view.connect", connect)
+    monkeypatch.setattr("beeverforge.runtime.temporal.view.list_jobs", list_jobs)
+    monkeypatch.setattr("beeverforge.runtime.temporal.view.temporal_config",
+                        lambda: ("localhost:7233", "default"))
+    monkeypatch.setattr("beeverforge.runtime.temporal.view.ui_base", lambda: "")
+    monkeypatch.setattr(reading_module, "intake_cached", intake_cached)
+    monkeypatch.setattr(reading_module, "budgets", lambda projects=None: [
+        {**row, "projects": list(row["projects"])} for row in state.budgets])
+    reading_module.forget_intake()
+    from beeverforge.runtime.temporal import view as tv
+
+    tv.forget_jobs()
+
+    from beeverforge.api.app import app
+
+    client = TestClient(app)
+    return SimpleNamespace(
+        client=client, state=state, db=db, store=store,
+        confined={"authorization": f"Bearer {confined_session}"},
+        unconfined={"authorization": f"Bearer {open_session}"},
+        confined_session=confined_session, open_session=open_session)
+
+
+def _projects_in(frame: dict) -> list[str]:
+    rows = frame.get("projects") or []
+    return sorted(row.get("name") for row in rows if isinstance(row, dict))
+
+
+def _names_in_body(body: object) -> str:
+    return json.dumps(body, sort_keys=True)
+
+
+# ── HTTP: floor, budget, costs ──────────────────────────────────────────────────────────────────
+
+def test_the_floor_judges_and_counts_only_the_confined_projects(deployment):
+    confined = deployment.client.get("/api/v1/floor", headers=deployment.confined)
+    open_ = deployment.client.get("/api/v1/floor", headers=deployment.unconfined)
+
+    assert confined.status_code == 200, confined.text
+    body = confined.json()
+    assert body["confined_to"] == [CONFINED_PROJECT]
+    assert body["scope"] == ""
+    assert body["census"]["total"] == 1 and list(body["per_project"]) == [CONFINED_PROJECT]
+    assert body["cause"] == "running" and CONFINED_PROJECT in body["clause"]
+    assert "alpha" not in _names_in_body(body) and "gamma" not in _names_in_body(body), body
+
+    assert open_.status_code == 200 and "confined_to" not in open_.text
+    whole = open_.json()
+    assert whole["census"]["total"] == 3
+    assert set(whole["per_project"]) == set(PROJECTS)
+    assert whole["cause"] == "needs_you" and "alpha" in whole["clause"]
+
+
+def test_causes_that_hold_everywhere_stay_for_a_confined_caller(deployment, monkeypatch):
+    deployment.state.intake = {**deployment.state.intake, "on": False, "note": "paused for all"}
+    reading_module.forget_intake()
+    off = deployment.client.get("/api/v1/floor", headers=deployment.confined).json()
+    assert off["cause"] == "poller_paused" and "paused for all" in off["clause"]
+    assert off["confined_to"] == [CONFINED_PROJECT]
+
+    async def down(*_a, **_kw):
+        raise RuntimeError("the engine did not answer")
+
+    monkeypatch.setattr("beeverforge.runtime.temporal.view.connect", down)
+    engine = deployment.client.get("/api/v1/floor", headers=deployment.confined).json()
+    assert engine["cause"] == "engine_down"
+    assert engine["confined_to"] == [CONFINED_PROJECT]
+
+    monkeypatch.setattr("beeverforge.namespace.build_agreement",
+                        lambda: {"agree": False, "stamp": "a", "others": {"worker": "b"}})
+    reading_module.forget_intake()
+    split = deployment.client.get("/api/v1/floor", headers=deployment.confined).json()
+    assert split["cause"] == "builds_disagree"
+    assert split["confined_to"] == [CONFINED_PROJECT]
+
+
+def test_the_budget_lists_only_credentials_serving_a_confined_project_with_cut_projects(
+        deployment):
+    confined = deployment.client.get("/api/v1/budget", headers=deployment.confined)
+    open_ = deployment.client.get("/api/v1/budget", headers=deployment.unconfined)
+
+    assert confined.status_code == 200, confined.text
+    body = confined.json()
+    assert body["confined_to"] == [CONFINED_PROJECT]
+    assert [row["projects"] for row in body["rows"]] == [[CONFINED_PROJECT]]
+    whole = open_.json()
+    shared = next(row for row in whole["rows"] if CONFINED_PROJECT in row["projects"])
+    for key in ("state", "kind", "vendor", "resource", "remaining", "limit", "reset_epoch",
+                "floor", "reset_at"):
+        assert body["rows"][0].get(key) == shared.get(key), key
+    assert "confined_to" not in open_.text
+    assert {row["kind"] for row in body["rows"]} == {"local"}
+
+
+def test_the_costs_fall_back_to_the_first_confined_project(deployment):
+    confined = deployment.client.get("/api/v1/metrics", headers=deployment.confined)
+    open_ = deployment.client.get("/api/v1/metrics", headers=deployment.unconfined)
+
+    assert confined.status_code == 200, confined.text
+    body = confined.json()
+    assert body["confined_to"] == [CONFINED_PROJECT]
+    assert body["project"] == CONFINED_PROJECT
+    assert body["projects"] == [CONFINED_PROJECT]
+    assert body["totals"]["cost_usd"] == 1.0
+
+    assert open_.status_code == 200 and "confined_to" not in open_.text
+    whole = open_.json()
+    assert whole["project"] == "alpha"
+    assert whole["projects"] == sorted(PROJECTS)
+    assert whole["totals"]["cost_usd"] == 0.0
+
+
+def test_an_unreadable_engine_and_tracker_keep_their_markers_under_confinement(
+        deployment, monkeypatch):
+    async def down(*_a, **_kw):
+        raise RuntimeError("the engine did not answer")
+
+    monkeypatch.setattr("beeverforge.runtime.temporal.view.connect", down)
+    engine = deployment.client.get("/api/v1/floor", headers=deployment.confined).json()
+    assert engine["cause"] == "engine_down" and engine["confined_to"] == [CONFINED_PROJECT]
+
+    deployment.state.budgets = [
+        {"kind": "local", "projects": [CONFINED_PROJECT, "gamma"], "state": "unread",
+         "error": "tracker refused", "reset_at": ""},
+    ]
+    budget = deployment.client.get("/api/v1/budget", headers=deployment.confined).json()
+    assert budget["confined_to"] == [CONFINED_PROJECT]
+    assert [row["state"] for row in budget["rows"]] == ["unread"]
+    assert budget["rows"][0]["projects"] == [CONFINED_PROJECT]
+    assert budget["summary"]["state"] == "unread"
+
+
+# ── the streams ─────────────────────────────────────────────────────────────────────────────────
+
+def test_the_live_socket_opens_for_the_confined_projects_and_marks_the_answer(deployment):
+    with deployment.client.websocket_connect(f"/api/stream?token={deployment.confined_session}") as ws:
+        hello = ws.receive_json()
+        first = ws.receive_json()
+    assert hello["kind"] == "hello" and hello["confined_to"] == [CONFINED_PROJECT]
+    assert first["kind"] == "update"
+    assert _projects_in(first) == [CONFINED_PROJECT]
+
+    with deployment.client.websocket_connect(f"/api/stream?token={deployment.open_session}") as ws:
+        open_hello = ws.receive_json()
+        open_first = ws.receive_json()
+    assert open_hello == {"kind": "hello", "tick": hello["tick"]}
+    assert "confined_to" not in open_first
+    assert _projects_in(open_first) == sorted(PROJECTS)
+
+
+@pytest.mark.asyncio
+async def test_the_temporal_stream_sends_only_confined_jobs_and_schedules_and_marks_it(deployment):
+    async with Stream(app_module.app, "/api/temporal/stream",
+                      cookie=deployment.confined_session) as stream:
+        chunks = await stream.read(2)
+    frame = json.loads(chunks[0][len("data: "):])
+    assert frame["confined_to"] == [CONFINED_PROJECT]
+    assert {job["project"] for job in frame["jobs"]} == {CONFINED_PROJECT}
+    assert {sid.rsplit("-", 1)[-1] for sid in frame["intake"]["watchers"]} == {CONFINED_PROJECT}
+
+    async with Stream(app_module.app, "/api/temporal/stream",
+                      cookie=deployment.open_session) as stream:
+        chunks = await stream.read(2)
+    whole = json.loads(chunks[0][len("data: "):])
+    assert "confined_to" not in whole
+    assert {job["project"] for job in whole["jobs"]} == set(PROJECTS)
+    assert {sid.rsplit("-", 1)[-1] for sid in whole["intake"]["watchers"]} == set(PROJECTS)
+
+
+def test_the_unconfined_http_answers_are_the_ones_the_routes_compute_without_confinement(
+        deployment, monkeypatch):
+    from fastapi.routing import request_response
+
+    for at in ("/api/v1/floor", "/api/v1/budget", "/api/v1/metrics"):
+        route = next(r for r in app_module.app.routes if getattr(r, "path", "") == at)
+        with monkeypatch.context() as m:
+            m.setattr(route, "response_model", None)
+            m.setattr(route, "response_field", None)
+            m.setattr(route, "app", request_response(route.get_route_handler()))
+            undeclared = deployment.client.get(at, headers=deployment.unconfined)
+        declared = deployment.client.get(at, headers=deployment.unconfined)
+        assert declared.status_code == undeclared.status_code == 200, at
+        as_sent = lambda text: json.loads(text, parse_float=lambda value: ("float", value))  # noqa: E731
+        assert as_sent(declared.text) == as_sent(undeclared.text), at
+        assert "confined_to" not in declared.text, at
+
+
+def test_a_confinement_narrowed_while_open_answers_its_remaining_projects_only(deployment):
+    _replace_groups(deployment.db, CONFINED, ("project:",))
+    floor = deployment.client.get("/api/v1/floor", headers=deployment.confined)
+    assert floor.status_code == 200, floor.text
+    assert floor.json()["confined_to"] == []
+    assert floor.json()["census"]["total"] == 0
+
+    budget = deployment.client.get("/api/v1/budget", headers=deployment.confined).json()
+    assert budget["confined_to"] == [] and budget["rows"] == []
+
+    with deployment.client.websocket_connect(f"/api/stream?token={deployment.confined_session}") as ws:
+        hello = ws.receive_json()
+        first = ws.receive_json()
+    assert hello["confined_to"] == []
+    assert _projects_in(first) == []
+
+@pytest.mark.asyncio
+async def test_an_open_temporal_stream_drops_a_removed_project_at_the_next_recheck(
+        deployment, monkeypatch):
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(app_module, "_stream_clock", lambda: clock["now"])
+    real_sleep = asyncio.sleep
+
+    async def _tick(_seconds):
+        await real_sleep(0.002)
+
+    monkeypatch.setattr(app_module.asyncio, "sleep", _tick)
+    async with Stream(app_module.app, "/api/temporal/stream",
+                      cookie=deployment.confined_session) as stream:
+        chunks = await stream.read(2)
+        first = json.loads(chunks[0][len("data: "):])
+        assert first["confined_to"] == [CONFINED_PROJECT]
+        _replace_groups(deployment.db, CONFINED, ("project:",))
+        clock["now"] += app_module._STREAM_RECHECK_S + 1
+        for _ in range(40):
+            chunk = await stream.chunk()
+            if isinstance(chunk, str) and chunk.startswith("data: "):
+                narrowed = json.loads(chunk[len("data: "):])
+                if narrowed.get("confined_to") == []:
+                    break
+        else:
+            raise AssertionError("the stream never sent a frame after the confinement narrowed")
+    assert narrowed["confined_to"] == []
+    assert narrowed["jobs"] == []
+    assert narrowed["intake"]["watchers"] == {}
+
+def test_the_costs_pick_the_first_confined_project_even_when_it_has_no_rows(
+        deployment):
+    import sqlite3
+
+    _replace_groups(deployment.db, CONFINED, (f"project:{CONFINED_PROJECT}", "project:gamma"))
+    with sqlite3.connect(deployment.db) as conn:
+        conn.execute("DELETE FROM metrics WHERE pk = ?", (CONFINED_PROJECT,))
+    answer = deployment.client.get("/api/v1/metrics", headers=deployment.confined).json()
+    assert answer["confined_to"] == [CONFINED_PROJECT, "gamma"]
+    assert answer["project"] == CONFINED_PROJECT
+    assert answer["projects"] == ["gamma"]
+

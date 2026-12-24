@@ -49,9 +49,13 @@ makes too: `GET /api/board/{project}` for a project with a product role, never w
 projects; a project outside answers as unregistered; a project-less or installation row is refused.
 The lists (`/api/v1/projects`, `/api/v1/product/projects`, `/api/v1/jobs`,
 `/api/v1/temporal/jobs`, `/api/v1/attention`, `/api/v1/inbox`, `/api/v1/decisions`,
-`/api/v1/coordinator/messages`) and `/api/v1/audit` answer only its projects, and the poller's `intake` on the jobs
-list carries only their rounds, with no pause note; floor, budget, health, streams and sockets
-answer 403 `confined`. `GET /api/v1/may` without a project answers every row refused.
+`/api/v1/coordinator/messages`) and `/api/v1/audit` answer only its projects. The floor, the budget,
+the costs, the streams and the sockets answer for its projects only and carry `confined_to` on the
+answer or opening frame; the poller's `intake` and watchers carry only their rounds, with no pause
+note. The health read and `/api/v1/events` answer 403 `confined`, and `GET /api/v1/may` without a
+project answers every row refused. A socket or frame naming a project outside the confinement is
+refused as one naming a project that does not exist, and a socket whose project leaves it at a
+re-check closes `not_allowed`.
 
 **A dashboard on another origin** is admitted by `BEEVERFORGE_PANEL_ORIGINS`, which names the
 origins explicitly; a CORS preflight is answered without a credential, and the request after it is
@@ -66,7 +70,7 @@ the list of what it could not read:
 |---|---|---|
 | 401 | no credential, or one nobody issued | `{"detail": "unauthorized"}`, plus `"login": "<path>"` when the deployment's identity provider has a login page |
 | 403 | a credential scoped away from the path's area | `{"detail": "this credential is scoped to <areas> and that is part of the <area>."}` |
-| 403 | a confined credential on a whole-deployment read, stream or socket | `{"detail": "<one sentence saying it is confined>", "code": "confined"}` |
+| 403 | a confined credential on a whole-deployment read (the health read) or `/api/v1/events` | `{"detail": "<one sentence saying it is confined>", "code": "confined"}` |
 | 503 | the identity provider cannot check anybody right now | `{"detail": "identity provider unavailable…"}` |
 | 4xx from an action | a catalogued action refused what was asked | `{"detail": "<the action's own sentence>"}` |
 | 4xx from a read | a read refused what was asked — a project it does not hold, a parameter past its declared bound; `openapi.json` names each status a read refuses with | `{"detail": "<the read's own sentence>"}` |
@@ -256,9 +260,10 @@ means any credential the deployment issued.
 <!-- routes:end -->
 
 **Confined lists.** A list answers its bare JSON array when unconfined; a confined caller receives
-`{"items": [...], "confined_to": ["<project>", …]}`. A whole-deployment read carries `confined_to`
-the same way; without it the server is too old to confine. A project outside is the unregistered
-404; an unreadable registry refuses a confined caller's lists and paths with a 503.
+`{"items": [...], "confined_to": ["<project>", …]}`. The floor, the budget, the costs and each
+stream's first frame carry `confined_to` the same way; without it the server is too old to confine.
+A project outside is the unregistered 404; an unreadable registry refuses a confined caller's lists
+and paths with a 503.
 
 **The audit read.** `GET /api/v1/audit` (and its unversioned alias) lists the durable records
 `POST /api/act/{name}` writes on every call — including refusals — from the deployment's metrics
@@ -720,7 +725,7 @@ while it stays open: a credential that stops opening its path ends the stream.
 
 | stream | transport | frames | how it ends |
 |---|---|---|---|
-| `/api/stream` | WebSocket; `?project=<name>` to follow one project, or send `{"project": "<name>"}` to follow another without dropping it | JSON with a `kind`: `hello` (the tick), `update` (what changed for the project), `bye` (why it stopped) | closed with 1008 when the credential is refused, 1011 when nobody could be judged |
+| `/api/stream` | WebSocket; `?project=<name>` to follow one project, or send `{"project": "<name>"}` to follow another without dropping it | JSON with a `kind`: `hello` (the tick, and `confined_to` for a confined caller), `update` (what changed for the project), `refused` (a re-subscription naming a project outside the confinement), `bye` (why it stopped) | closed with 1008 when the credential is refused, 1011 when nobody could be judged |
 | `/api/product/stream` | WebSocket; the default front end opens it on the cookie alone, with no credential in its address | JSON with a `kind`: `hello`, `subscribed`, `history`, `earlier` (the page before the one shown, answering `{"kind": "earlier", "before": <cursor>}`), `said`, `reply`, `reply_partial` (the answer so far, whole, at most every 150 ms), `status` (what the turn is doing), `staged`, `presence`, `ack`, `refused`, `resync`, `bye`; a page may send `{"kind": "stop", "id": <an id of its own>}` to end the answer in progress, and is answered by an `ack` under that `id`: `ok: true` with `state: "stopping"` when the stop was taken, `ok: false` with the reason in `text` when the answer is not this person's to stop, nothing is running, or the conversation could not be asked just then | the same codes |
 | `/api/temporal/stream` | Server-sent events | a JSON frame of the jobs' state — the jobs, whether the poller runs, the build — on connect and whenever it changes; `"jobs": null` when the engine cannot be read | a named event, `ended`, with why: `signed_out`, `not_allowed` or `unavailable` |
 | `/api/jobs/{project}/{issue}/stream` | Server-sent events | the run's log events as they are written; a reconnect resumes from its `Last-Event-ID` (`v2-<n>`) | the same `ended` event |

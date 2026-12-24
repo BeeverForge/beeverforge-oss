@@ -83,7 +83,7 @@ PRODUCT_KINDS = ("subscribed", "history", "earlier", "said", "reply", "reply_par
 #: Which kinds each of today's streams emits. A socket's frame names its kind; an event stream's
 #: does not, so its unnamed frame is the first kind here and its named `ended` event the second.
 STREAMS: dict[str, tuple[str, ...]] = {
-    "/api/stream": ("hello", "update", "bye"),
+    "/api/stream": ("hello", "update", "bye", "refused"),
     "/api/product/stream": ("hello", "subscribed", "history", "earlier", "said", "reply",
                             "reply_partial", "status", "staged", "presence", "ack", "refused",
                             "resync", "bye"),
@@ -119,9 +119,10 @@ class AnswerData(EventData):
 
 class HelloData(EventData):
     """A socket opened. The floor's says how often it re-reads (`tick`, seconds); the chat's says
-    nothing more."""
+    nothing more. A confined caller's hello carries `confined_to`, its projects sorted."""
 
     tick: Number | None = None
+    confined_to: list[str] | None = None
 
 
 # The gate's answer since #208; `login` since #33. Ids stay in comments: a docstring here is a
@@ -171,6 +172,9 @@ class JobsData(EventData):
     error: str | None = None
     intake: dict[str, Any] | None = None
     build: dict[str, Any] | None = None
+    #: the projects a confined caller's jobs and schedules are cut to, sorted; absent for an
+    #: unconfined caller
+    confined_to: list[str] | None = None
 
 
 class LogData(EventData):

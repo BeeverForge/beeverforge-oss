@@ -39,6 +39,11 @@ ATTENTION_STATES = {
     "needs_workflow_change",  # a person applies the dropped workflow patch, then Resumes (#1122)
 }
 
+#: The per-project standing schedules' id prefixes. Here because the panel reads them off the
+#: schedules answer and must serve without the engine's client.
+PRODUCT_SCHEDULE_PREFIX = "beeverforge-product-sweep"
+WATCH_SCHEDULE_PREFIX = "beeverforge-techlead-watch"
+
 #: The `action.kind` a job carries while its pull request waits for a person.
 #:
 #: THREE SURFACES READ THIS ONE STRING and they must never disagree about it: the panel paints the
