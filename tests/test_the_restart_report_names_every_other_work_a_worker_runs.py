@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import asyncio
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
+from temporalio.service import RPCError, RPCStatusCode
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
@@ -67,10 +69,28 @@ async def test_each_running_activity_is_listed_with_what_a_restart_does_to_it():
     assert all(r["workflow_id"] == "other-1" for r in rows), rows
 
 
+@pytest.mark.parametrize("read", [view._working, view._answering])
+@pytest.mark.parametrize("status", [RPCStatusCode.NOT_FOUND, RPCStatusCode.UNAVAILABLE])
+async def test_a_workflow_gone_since_it_was_listed_runs_nothing_and_an_unread_one_is_said(
+        read, status):
+    async def describe():
+        raise RPCError("no", status, b"")
+
+    client = SimpleNamespace(get_workflow_handle=lambda _id: SimpleNamespace(describe=describe))
+    if status == RPCStatusCode.NOT_FOUND:
+        assert await read(client, ["w"]) == []
+    else:
+        with pytest.raises(RPCError):
+            await read(client, ["w"])
+
+
 def test_a_round_on_its_only_try_is_safe_because_the_next_one_does_it():
     assert attempts.after_a_restart("product_sweep", 1, 1)[0]
     assert attempts.after_a_restart("techlead_writes_cards", 1, 1)[0]    # its workflow does
+    assert attempts.after_a_restart("look_at_authorised_merge", 1, 1)[0]
     assert not attempts.after_a_restart("onboard_product", 1, 1)[0]
+    safe, why = attempts.after_a_restart("work_out_card_comment", 1, 1)
+    assert not safe and "runs it again" in why and "only try" not in why, why
     assert not attempts.after_a_restart("techlead_session_turn", 2, 2)[0]
 
 

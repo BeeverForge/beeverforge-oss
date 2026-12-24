@@ -595,7 +595,7 @@ def _read_board(project) -> dict:
     and when it was last updated. `{"board": False}` for a project with no board; `columns: None`
     for a board that could not be read; `part` says why when it was read and not to its end."""
     from beeverforge.adapters.board import build_board
-    from beeverforge.adapters.board.base import _polled_column, stage_key
+    from beeverforge.adapters.board.base import _polled_column, shown_columns, stage_key
     from beeverforge.adapters.tracker.registry import build_tracker
     from beeverforge.credentials import deployment_tracker_token, tracker_token_for
 
@@ -603,7 +603,7 @@ def _read_board(project) -> dict:
     board = build_board(project, token=token)
     if board is None:
         return {"board": False}
-    placed = board.columns()
+    placed = shown_columns(board)
     names = board.column_names()
     summaries = build_tracker(project, token=token).list_tickets(state="open")
     if names == []:

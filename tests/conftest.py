@@ -357,6 +357,8 @@ def _the_boards_process_state_starts_empty() -> None:
     parse._UNREAD.clear()               # …nor a fence the log has already named
     github_project._META_CACHE.clear()
     github_project._HOLD.clear()
+    github_project._SHARED_BOARD.drop()
+    github_project._SHARED_RATE.drop()
 
 
 @pytest.fixture(autouse=True)

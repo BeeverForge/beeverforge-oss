@@ -13,6 +13,8 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from beeverforge.product import cards
 from beeverforge.product.authoring import filed_by_the_product_role, ticket_body
 from beeverforge.product.cards import TITLE_LIMIT, CardDraft, floor
@@ -169,3 +171,21 @@ def test_a_call_that_gave_no_answer_says_why_in_the_log_and_never_a_credential(
     assert rooms and isinstance(rooms[0], Path), "the box divides its root: a str one breaks it"
     assert "BEEVERFORGE_MODEL_CALL_FAILED" in caplog.text and "project=p" in caplog.text
     assert "phase=a_summary — not logged in" in caplog.text and token not in caplog.text
+
+
+@pytest.mark.parametrize(("left", "said"), [
+    ({"summary": "", "pause_reason": "auth"}, "— auth"),
+    ({"summary": "back at 9", "pause_reason": "rate_limit"}, "— rate_limit: back at 9"),
+    ({"summary": "", "pause_reason": None}, "— no cause declared"),
+])
+def test_a_refused_harness_that_left_no_words_is_named_by_its_refusal(
+        monkeypatch, caplog, left, said):
+    from beeverforge.adapters.sandbox import registry as sandbox_registry
+
+    monkeypatch.setattr(sandbox_registry, "judging_worktree",
+                        lambda project, root: SimpleNamespace())
+    harness = SimpleNamespace(name="h", ask=lambda **kw: SimpleNamespace(ok=False, **left))
+
+    assert cards.in_a_room(SimpleNamespace(name="p"), harness, "a_summary")("prompt") is None
+
+    assert caplog.text.rstrip().endswith(said), caplog.text
