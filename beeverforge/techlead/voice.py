@@ -87,6 +87,22 @@ def say(table: dict[str, dict[str, str]], key: str, language: str | None, **para
 
 
 
+def why_it_stopped(note: str, language: str | None) -> str:
+    """`note` as a card says it. The note of a job whose own code raised opens with the exception's
+    class (`workflow._the_park_of_a_failed_run_job`), which tells a person nothing: the cause is
+    said in words, from the class the platform gives it, and the note stays in the log (#1575).
+    Any other note is already a sentence."""
+    if not note.startswith("job errored after retries"):
+        return note
+    from beeverforge.techlead.classify import classify
+
+    if "activity task timed out" in note.lower():
+        return say(NARRATION, "park.passed.out-of-time", language)
+    detail = classify(note).detail
+    return say(DETAIL if detail in DETAIL else NARRATION,
+               detail if detail in DETAIL else "park.passed.a-step", language)
+
+
 def hold_verbs() -> frozenset[str]:
     """Every verb the job's hold comment opens its frame with (`job.hold`, `job.on-hold`), in every
     language (#482) — read by whoever tells the platform's comments from people's."""
@@ -661,6 +677,16 @@ NARRATION: dict[str, dict[str, str]] = {
               "through. It had stopped on: {why}. Nothing is asked of anybody.",
         "pt-BR": "▶️ O que parou isto já passou: a fábrica tentou de novo sozinha e funcionou. "
                  "Tinha parado em: {why}. Nada é pedido a ninguém."},
+    "park.passed.a-step": {
+        "en": "a step of the job that failed each time it was tried (the worker's log has the "
+              "cause)",
+        "pt-BR": "um passo do trabalho que falhou em todas as tentativas (a causa está no log do "
+                 "worker)"},
+    "park.passed.out-of-time": {
+        "en": "a step of the job that ran out of time (the machine under it was interrupted, or "
+              "did not answer)",
+        "pt-BR": "um passo do trabalho que passou do tempo (a máquina embaixo dele foi "
+                 "interrompida ou não respondeu)"},
     "park.passed.pr": {
         "en": "▶️ What stopped this has passed: the factory tried again by itself and it went "
               "through. It had stopped on: {why}. Left: its pull request has to pass its checks "

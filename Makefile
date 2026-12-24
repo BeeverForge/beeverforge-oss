@@ -152,10 +152,14 @@ check: test lint ## test + lint (what deploy runs first)
 # be skipped within a week. The suite drives the same runner with the model scripted, and holds
 # both halves of this rule — the recipe below is not reached from `test`, and the runner refuses a
 # live run inside pytest (tests/test_the_evaluation_battery.py). The questions are the product
-# owner's to write (ADR-0051 decision 9); with none, this refuses and says so.
+# owner's (ADR-0051 decision 9); over a file with none, this refuses and says so.
 .PHONY: eval-product
 eval-product: ## ask the product role the evaluation battery — LIVE model, spends tokens
 	python -m beeverforge.product.evaluation
+
+.PHONY: eval-compare
+eval-compare: ## compare two records of the battery: make eval-compare A=a.json B=b.json (no model)
+	python -m beeverforge.product.evaluation compare "$(A)" "$(B)"
 
 # ── run the code in THIS checkout instead of the published images ────────────
 # `docker compose up -d` PULLS `ghcr.io/beeverforge/beeverforge-*` — that is the

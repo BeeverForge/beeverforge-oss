@@ -6641,13 +6641,18 @@ async def say_who_acts(inp: WhoActsInput) -> bool:
     Lead's pass settled nothing. Returns whether the card was told; NEVER RAISES — what is said to
     be happening happens whatever this manages, and a card that was not told is said in the log."""
     def _say() -> bool:
-        from beeverforge.techlead.voice import DETAIL, NARRATION, REMEDY, say
+        from beeverforge.techlead.voice import DETAIL, NARRATION, REMEDY, say, why_it_stopped
 
         project = ProjectRegistry().get(inp.project)
         language = getattr(project, "language", None)
         text = say(NARRATION if inp.said in NARRATION else REMEDY, inp.said, language,
                    detail=say(DETAIL, inp.detail or "network", language), minutes=inp.minutes,
-                   hours=inp.hours, tries=inp.tries, why=inp.why)
+                   hours=inp.hours, tries=inp.tries,
+                   why=why_it_stopped(inp.why, language))
+        if inp.why:
+            # the platform's own logger: the worker keeps its INFO, and not the engine library's
+            _log.info("BEEVERFORGE_STOP_PASSED %s#%s had stopped on: %s", inp.project, inp.issue,
+                      " ".join(inp.why.split())[:400])
         _queued(project, _tracker_for(project)).comment(inp.issue, text)
         return True
     try:
