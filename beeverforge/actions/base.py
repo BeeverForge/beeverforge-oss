@@ -89,6 +89,9 @@ NOT_THE_INSTALLATIONS = "not_the_installations"
 NOT_ROLE = "not_role"
 #: the old word for a missing admin, kept in the vocabulary for callers that still read it
 NOT_ADMIN = "not_admin"
+#: the project a row names is not one a confined credential may reach (or the row names none while
+#: the credential is confined); its code is NOT_FOUND and its sentence is the unregistered one
+NO_SUCH_PROJECT = "no_such_project"
 #: the row needs the project's code and the project started before it (#992): its product has a
 #: context repository and no code repository yet
 NO_CODE_YET = "no_code_yet"
@@ -125,8 +128,8 @@ KEY_AMBIGUOUS = "key_ambiguous"
 #: checks them. `actions.reasons` narrows it per row: `bad_ref` only for a row that takes an
 #: `issue`, `not_the_installations` only for one that changes the `installation`, `not_admin` only
 #: for one that `needs_admin`, `no_code_yet` only for one that `needs_code` and takes a `project`.
-AROUND_EVERY_ROW = (BAD_PARAMETERS, BAD_REF, OUT_OF_SCOPE, NOT_THE_INSTALLATIONS, NOT_ROLE,
-                    NO_CODE_YET, ENGINE_UNREACHABLE, RAISED, REPORTED_NOTHING)
+AROUND_EVERY_ROW = (BAD_PARAMETERS, BAD_REF, OUT_OF_SCOPE, NOT_THE_INSTALLATIONS, NO_SUCH_PROJECT,
+                    NOT_ROLE, NO_CODE_YET, ENGINE_UNREACHABLE, RAISED, REPORTED_NOTHING)
 
 #: A production release requires four eyes and the person approving it is the card's requester.
 FOUR_EYES = "four_eyes"
@@ -229,10 +232,19 @@ class Actor:
     #: credential's own row and the project's grants. Empty on a legacy actor: `has_role` falls
     #: back to its `admin` and `scopes` fields for those callers only.
     roles: frozenset[str] = field(default_factory=frozenset, compare=False)
+    #: WHICH PROJECTS THIS CREDENTIAL IS CONFINED TO, or `None` for one that names none. A
+    #: deployment confines a subject with `project:<name>` groups; several such groups are their
+    #: union, and a set (even empty) is a confinement. None and the empty set differ exactly as
+    #: `scopes` does.
+    projects: frozenset[str] | None = None
 
     def may_enter(self, scope: str) -> bool:
         """Whether this actor may act in `scope`. Unscoped actors may enter anywhere."""
         return self.scopes is None or scope in self.scopes
+
+    def may_touch(self, project: str) -> bool:
+        """Whether this actor's confinement reaches `project`. Unconfined actors reach every one."""
+        return self.projects is None or str(project or "") in self.projects
 
     def has_role(self, role: str) -> bool:
         """Whether this actor holds `role`, directly or by implication (ADR-0057 D3)."""
@@ -285,6 +297,13 @@ class Outcome:
 def done(message: str, **data: object) -> Outcome:
     """It worked. `data` carries whatever the caller may want to render."""
     return Outcome(ok=True, message=message, data=data, code=OK)
+
+
+def no_project_sentence(project: str) -> str:
+    """The one sentence an unregistered project is answered with — and every project outside a
+    confinement, with nothing of the registry in it: the same status, body and sentence whether
+    the name is registered elsewhere or exists nowhere."""
+    return f"no project named {project!r} in this deployment"
 
 
 def refused(code: str, message: str, *, reason: str = "", **data: object) -> Outcome:

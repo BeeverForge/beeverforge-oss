@@ -76,6 +76,7 @@ from beeverforge.identity.base import (
     EXPIRED,
     LOGIN_PATH,
     LOGOUT_PATH,
+    PROJECT_GROUP_PREFIX,
     SATISFIED,
     TOKEN_COOKIE,
     StepUp,
@@ -174,7 +175,7 @@ class Settings:
     scopes: str = DEFAULT_SCOPES
     id_claim: str = DEFAULT_ID_CLAIM
     groups_claim: str = DEFAULT_GROUPS_CLAIM
-    group_map: dict[str, str] = field(default_factory=dict)
+    group_map: dict[str, tuple[str, ...]] = field(default_factory=dict)
     trust_unverified_email: bool = False
 
     @classmethod
@@ -217,10 +218,11 @@ class Settings:
         return ""
 
 
-def _group_map(raw: str) -> dict[str, str]:
-    """`a=b,c=d` → mapping. A malformed row is SKIPPED AND LOGGED, never guessed at: a row that
-    half-parsed into the wrong platform group would scope somebody to an area by accident."""
-    out: dict[str, str] = {}
+def _group_map(raw: str) -> dict[str, tuple[str, ...]]:
+    """`a=b,c=d` → one-to-many mapping. A malformed row is SKIPPED AND LOGGED, never guessed at:
+    a row that half-parsed into the wrong platform group would scope somebody to an area by
+    accident. One provider group may be named more than once, and maps to all its rows."""
+    out: dict[str, list[str]] = {}
     for row in str(raw or "").split(","):
         row = row.strip()
         if not row:
@@ -231,8 +233,8 @@ def _group_map(raw: str) -> dict[str, str]:
                         "'<provider group>=<platform group>' — that group maps to nothing",
                         GROUPS_ENV)
             continue
-        out[left.strip()] = right.strip()
-    return out
+        out.setdefault(left.strip(), []).append(right.strip())
+    return {left: tuple(dict.fromkeys(values)) for left, values in out.items()}
 
 
 def _is_loopback(url: str) -> bool:
@@ -243,7 +245,8 @@ def product_group_is_mapped(env: dict[str, str]) -> bool:
     """Whether this deployment's map hands anybody the product surface — the SSO answer to "is a
     product credential issued", which `onboarding/readiness.py` asks of the local token rows."""
     return any(PRODUCT in ROLE_AREAS.get(role, ())
-               for value in Settings.from_env(env).group_map.values()
+               for values in Settings.from_env(env).group_map.values()
+               for value in values
                for role in roles_from_group(value))
 
 
@@ -628,10 +631,8 @@ class OidcIdentity:
         for name in self._names(claims):
             # only a value of the map, or an area word, is a role: a directory group that happens
             # to be called `approver` grants nothing (ADR-0057 D3)
-            mapped = self.settings.group_map.get(name)
-            if mapped is None and name not in SCOPES:
-                continue
-            roles += roles_from_group(mapped or name)
+            for value in self.settings.group_map.get(name, (name,) if name in SCOPES else ()):
+                roles += roles_from_group(value)
         if not roles:
             roles = (ADMIN,)
         return Subject(id=ident, display=display or ident, via=KIND, groups=groups,
@@ -645,9 +646,14 @@ class OidcIdentity:
     def _groups(self, claims: dict) -> tuple[str, ...]:
         out: list[str] = []
         for name in self._names(claims):
-            mapped = self.settings.group_map.get(name, name)
-            if mapped and mapped not in out:
-                out.append(mapped)
+            if name.startswith(PROJECT_GROUP_PREFIX):
+                log.warning("BEEVERFORGE_OIDC_PROJECT_GROUP_DROPPED provider group %r starts "
+                            "with %r and is dropped — only this deployment's map may confine "
+                            "a person to projects", name, PROJECT_GROUP_PREFIX)
+                continue
+            for mapped in self.settings.group_map.get(name, (name,)):
+                if mapped and mapped not in out:
+                    out.append(mapped)
         return tuple(out)
 
     # ── the flight cookie ─────────────────────────────────────────────────────────────────────

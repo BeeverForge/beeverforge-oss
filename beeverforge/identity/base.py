@@ -90,6 +90,24 @@ SECURE_TOKEN_COOKIE = "__Host-beeverforge_token"
 #: rather than None, so the audit line says "anonymous" instead of having no field.
 UNKNOWN = Subject(id="", display="somebody with the panel token", via=ANONYMOUS)
 
+#: The prefix a platform group carries when it confines its holder to one project. Only the
+#: deployment's own configuration may assert one: an identity provider's group that names itself
+#: `project:…` is dropped, and an invitation's `projects` and the OIDC map are the two sources.
+PROJECT_GROUP_PREFIX = "project:"
+
+
+def confinement_of(groups) -> frozenset[str] | None:
+    """The projects `groups` confine their holder to, or None when no group names any.
+
+    None and an empty set are different answers, as for scopes: None means nothing confined this
+    subject, and a set (even empty, from a malformed `project:` group) means somebody did.
+    """
+    prefixed = [str(name) for name in (groups or ()) if str(name).startswith(PROJECT_GROUP_PREFIX)]
+    if not prefixed:
+        return None
+    return frozenset(name[len(PROJECT_GROUP_PREFIX):].strip() for name in prefixed
+                     if name[len(PROJECT_GROUP_PREFIX):].strip())
+
 
 #: What a step-up answered. `satisfied` is the only one that lets anything proceed.
 SATISFIED = "satisfied"

@@ -383,7 +383,8 @@ def _every_row(sink) -> Iterator[dict]:
 def records(*, actor: str | None = None, action: str | None = None,
             project: str | None = None, outcome: str | None = None,
             since: str | None = None, until: str | None = None,
-            limit: int = DEFAULT_LIMIT, sink=None) -> list[AuditRecord]:
+            limit: int = DEFAULT_LIMIT, sink=None,
+            within: frozenset[str] | None = None) -> list[AuditRecord]:
     """Audit records matching every given filter, oldest first, at most `limit` (the newest ones).
 
     Validates what it is given before reading (`FilterError`) and raises `StoreUnreadable` when the
@@ -407,6 +408,9 @@ def records(*, actor: str | None = None, action: str | None = None,
         if action and record.action.lower() != action:
             continue
         if project and record.project != project:
+            continue
+        # a confined reader's projects (#1175), before the bound: a row naming none is not theirs
+        if within is not None and record.project not in within:
             continue
         if outcome == "ok":
             if not record.ok:

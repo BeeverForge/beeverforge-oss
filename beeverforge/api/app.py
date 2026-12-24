@@ -46,7 +46,7 @@ from fastapi.responses import (
     StreamingResponse,
 )
 from pydantic import BaseModel, ConfigDict, ValidationError
-from starlette.routing import compile_path
+from starlette.routing import Match, WebSocketRoute, compile_path
 
 from beeverforge import __version__, actions, doors, former_names
 from beeverforge.adapters.abilities import FORGE
@@ -57,6 +57,7 @@ from beeverforge.floor import reading as _floor_reading
 from beeverforge.floor.reading import INTAKE_TTL_S as _INTAKE_TTL_S
 from beeverforge.identity import oidc as _sso
 from beeverforge.identity.base import REGISTER_PATH as _REGISTER_PATH
+from beeverforge.identity.base import confinement_of
 from beeverforge.observability import factory_health, health
 from beeverforge.observability.panel_models import PanelPublisher
 from beeverforge.paths import events_file, project_log_dir
@@ -64,6 +65,8 @@ from beeverforge.registry import ProjectRegistry
 from beeverforge.runtime.temporal.vocabulary import EngineUnreachable
 
 log = logging.getLogger("beeverforge.panel")
+#: The gate's confinement refusals are logged on the API logger, as the module's audit lines.
+api_log = logging.getLogger("beeverforge.api")
 
 def _load_environment() -> None:
     """Pick up `.env` WHEN THE PANEL SERVES, never when it is imported.
@@ -225,7 +228,8 @@ async def _panel_gate(request: Request, call_next):
     # that follows is gated exactly as before.
     if request.method == "OPTIONS" and request.headers.get("access-control-request-method"):
         return await call_next(request)
-    refused = await _ask_the_gate(request.url.path, _credential_of(request), request.url.query)
+    refused = await _ask_the_gate(request.url.path, _credential_of(request), request.url.query,
+                                  request.method)
     if refused is not None:
         return JSONResponse(refused.body, status_code=refused.status)
     return await call_next(request)
@@ -353,6 +357,16 @@ async def _serve_preview(request: Request, host):
                              "It may have ended when its pull request merged or closed, or when "
                              "its time was up. Open the card on the panel to see its state.")
     record, port = found
+    presented = _credential_of(request)
+    if presented:
+        door = await asyncio.to_thread(_admission, presented)
+        if door.subject is not None:
+            projects = _projects_of(door.subject)
+            if projects is not None and record.project not in projects:
+                return _preview_page(404, "This preview is not running",
+                                     "It may have ended when its pull request merged or closed, "
+                                     "or when its time was up. Open the card on the panel to see "
+                                     "its state.")
     secure = _is_secure(request)
     cookie = preview.cookie_name(record.project, host.unit)
     if request.url.path == preview.ENTER_PATH:
@@ -742,7 +756,174 @@ def _clear_credential_cookies(response) -> None:
     response.delete_cookie(SECURE_TOKEN_COOKIE, path="/", secure=True)
 
 
-def _gate_verdict(path: str, credential: str, query: str = "") -> _Refusal | None:
+# ── WHAT A CONFINED CREDENTIAL MAY REACH, CLASSED ROUTE BY ROUTE ─────────────────────────────────
+# One table classes every gated route; the guard fails for a route without a class.
+ROUTE_NAMES_PROJECT = "names_project"
+ROUTE_FILTERED_LIST = "filtered_list"
+ROUTE_WHOLE_DEPLOYMENT_FIGURE = "whole_deployment_figure"
+ROUTE_STREAM_OR_SOCKET = "stream_or_socket"
+ROUTE_NO_PROJECT_DATA = "no_project_data"
+_WHOLE_DEPLOYMENT = ("this credential is confined to some projects, and this read covers the whole "
+                     "deployment - nothing was shown. Ask somebody with an unconfined credential.")
+_UNREADABLE = ("the registry could not be read, so this request was refused and nothing was "
+               "shown - try again once the registry answers.")
+
+
+def _v1(path: str) -> str:
+    return "/api/v1" + path.removeprefix("/api")
+
+
+def _route_classes() -> dict[tuple[str, str], str]:
+    table: dict[tuple[str, str], str] = {}
+
+    def _classes(cls: str, *routes: tuple[str, str]) -> None:
+        for key in routes:
+            assert key not in table, key
+            table[key] = cls
+
+    for method, path in (
+        ("GET", "/api/floor/{project}"), ("GET", "/api/board/{project}"),
+        ("GET", "/api/loops/{project}"), ("GET", "/api/messages/{project}"),
+        ("GET", "/api/promote/{project}/{issue}"), ("GET", "/api/jobs/{project}/{issue}/detail"),
+        ("GET", "/api/product/{project}/attachments"), ("GET", "/api/product/{project}/system"),
+        ("GET", "/api/product/{project}/documents"), ("GET", "/api/product/{project}/search"),
+        ("GET", "/api/preview/{project}/{unit}"), ("GET", "/api/metrics"),
+    ):
+        _classes(ROUTE_NAMES_PROJECT, (method, path), ("GET", _v1(path)))
+    _classes(ROUTE_NAMES_PROJECT,
+             ("POST", "/api/projects/{name}/enabled"), ("POST", "/api/projects/{name}/rounds"),
+             ("GET", "/api/projects/{name}/memory"), ("POST", "/api/projects/{name}/memory"),
+             ("POST", "/api/messages/{project}/answer"),
+             ("POST", "/api/messages/{project}/suggestion"),
+             ("GET", "/api/jobs/{project}/{issue}/events"),
+             ("GET", "/api/jobs/{project}/{issue}/stream"),
+             ("POST", "/api/promote/{project}/{issue}"), ("POST", "/api/projects/{project}/scan"),
+             ("POST", "/api/temporal/approve/{project}/{issue}"),
+             ("POST", "/api/temporal/act/{project}/{issue}"),
+             ("POST", "/api/product/{project}/attachments"),
+             ("GET", "/api/product/{project}/attachments/{ident}"),
+             ("GET", "/api/product/{project}/documents/file/{path:path}"),
+             ("POST", "/api/preview/{project}/{unit}/start"),
+             ("POST", "/api/preview/{project}/{unit}/stop"),
+             ("POST", "/api/preview/{project}/{unit}/rebuild"),
+             ("POST", "/api/preview/{project}/{unit}/own_shape"),
+             ("GET", "/api/factory/{project}"),
+             ("GET", "/api/v1/card/{project}/{issue}/requester"),
+             ("GET", "/api/v1/cards/{project}/{ref}"),
+             ("GET", "/api/v1/cards/{project}/{ref}/comments"),
+             ("GET", _v1("/api/may")))
+    for path in ("/api/projects", "/api/product/projects", "/api/jobs", "/api/attention",
+                 "/api/inbox", "/api/decisions", "/api/coordinator/messages",
+                 "/api/temporal/jobs", "/api/audit"):
+        _classes(ROUTE_FILTERED_LIST, ("GET", path), ("GET", _v1(path)))
+    _classes(ROUTE_WHOLE_DEPLOYMENT_FIGURE, ("GET", "/api/floor"), ("GET", _v1("/api/floor")),
+             ("GET", "/api/budget"), ("GET", _v1("/api/budget")), ("GET", factory_health.PATH))
+    _classes(ROUTE_STREAM_OR_SOCKET, ("WS", "/api/stream"), ("WS", "/api/product/stream"),
+             ("GET", "/api/temporal/stream"), ("GET", "/api/v1/events"))
+    _classes(ROUTE_NO_PROJECT_DATA, ("GET", "/api/whoami"), ("GET", _v1("/api/whoami")),
+             ("GET", "/api/actions"), ("GET", _v1("/api/actions")),
+             ("GET", "/api/address"), ("GET", _v1("/api/address")),
+             ("GET", "/api/v1/vocabulary"), ("GET", health.VERSION_PATH),
+             ("POST", "/api/act/{name}"), ("POST", "/api/projects"),
+             ("POST", "/api/jobs"), ("POST", "/api/temporal/jobs"))
+    return table
+
+
+_ROUTE_CLASSES: dict[tuple[str, str], str] = _route_classes()
+
+
+def _matched_route(path: str, method: str = "GET"):
+    partial = (None, {})
+    for route in app.routes:
+        matches = getattr(route, "matches", None)
+        if matches is None:
+            continue
+        if isinstance(route, WebSocketRoute):
+            match, child = matches({"type": "websocket", "path": path, "root_path": ""})
+        else:
+            match, child = matches({"type": "http", "path": path, "method": method,
+                                    "root_path": ""})
+        # as the router chooses: the first full match, else the first partial one
+        if match == Match.FULL:
+            return route, dict(child.get("path_params") or {})
+        if match != Match.NONE and partial[0] is None:
+            partial = route, dict(child.get("path_params") or {})
+    return partial
+
+
+def _actor_named(subject) -> str:
+    who = getattr(subject, "display", "") or getattr(subject, "id", "") or "anonymous"
+    via = getattr(subject, "via", "") or ""
+    return f"{who} (via {via})" if via else who
+
+
+def _confined_refusal(template: str, subject, status: int, body: str | dict,
+                      method: str = "GET") -> _Refusal:
+    api_log.warning("confined route=%s by=%s status=%d", template, _actor_named(subject), status)
+    if method not in ("GET", "HEAD", "WS"):
+        # a refused write leaves its audit row too (#43). It names the route and never the project,
+        # so the row is the same whether the project is registered or not. The gate is asked off
+        # the event loop, so the store is written here
+        by = actions.Actor(id=str(getattr(subject, "id", "") or ""),
+                           display=str(getattr(subject, "display", "") or ""), via="panel",
+                           subject=subject, projects=_projects_of(subject))
+        actions.audit(f"{method} {template}", by=by, project="", outcome=actions.refused(
+            actions.NOT_FOUND, "outside the confinement", reason=actions.NO_SUCH_PROJECT))
+    if isinstance(body, str):
+        body = {"detail": body, **({"code": "confined"} if status == 403 else {})}
+    return _Refusal(status, body)
+
+
+def _confined_answer(template: str, params: dict, query: str, key_method: str,
+                     subject, projects: frozenset[str]) -> _Refusal | None:
+    cls = _ROUTE_CLASSES.get((key_method, template))
+    if cls == ROUTE_NO_PROJECT_DATA:
+        return None
+    # a route the table does not class is closed, as a figure is
+    if cls in (None, ROUTE_WHOLE_DEPLOYMENT_FIGURE, ROUTE_STREAM_OR_SOCKET):
+        return _confined_refusal(template, subject, 403, _WHOLE_DEPLOYMENT)
+    if cls == ROUTE_FILTERED_LIST:
+        try:
+            ProjectRegistry().list()
+        except Exception as exc:  # noqa: BLE001 - an unreadable registry refuses, never unfilters
+            log.warning("the registry could not be read for a confined list (%s); refused",
+                        type(exc).__name__)
+            return _Refusal(503, {"detail": _UNREADABLE.replace("request", "list")})
+        return None
+    # ROUTE_NAMES_PROJECT
+    may = template == API_V1 + "/may"
+    queried = [str(value or "").strip()
+               for key, value in parse_qsl(query, keep_blank_values=True) if key == "project"]
+    if "project" in params:
+        read = str(params.get("project") or "").strip()
+    elif template.startswith("/api/projects/") and "name" in params:
+        read = str(params.get("name") or "").strip()
+    else:
+        read = queried[-1] if queried else ""  # the route reads the last value, an empty one too
+    # any project named beside the one the route reads must be inside the confinement too
+    outside = [value for value in (read, *queried) if value and value not in projects]
+    project = outside[0] if outside else read
+    if not project:
+        # `may` without a project answers, with every row refused by `admit`
+        return None if may else _confined_refusal(template, subject, 403, _WHOLE_DEPLOYMENT,
+                                                  key_method)
+    unknown = (_no_such_project_body(project) if may
+               else {"detail": actions.no_project_sentence(project)})
+    if project not in projects:
+        return _confined_refusal(template, subject, 404, unknown, key_method)
+    try:
+        registered = {p.name for p in ProjectRegistry().list()}
+    except Exception as exc:  # noqa: BLE001 - an unreadable registry refuses, never unconfines
+        log.warning("the registry could not be read for a confined project path (%s); refused",
+                    type(exc).__name__)
+        return _Refusal(503, {"detail": _UNREADABLE})
+    if project not in registered:
+        return _confined_refusal(template, subject, 404, unknown, key_method)
+    return None
+
+
+def _gate_verdict(path: str, credential: str, query: str = "",
+                  method: str = "GET") -> _Refusal | None:
     """WHO IS THIS, AND MAY THEY READ THAT — the HTTP gate's whole decision, in one function.
 
     None when `credential` opens `path`; otherwise the refusal a request is answered with. This
@@ -777,14 +958,23 @@ def _gate_verdict(path: str, credential: str, query: str = "") -> _Refusal | Non
     scopes = _scopes_of(subject)
     wanted = _scope_of_path(path)
     if scopes is not None and wanted is not None and wanted not in scopes:
-        if _the_product_owners_board(path, scopes, query):
-            return None
-        log.warning("DENIED_SCOPE_READ %s (%s) for a credential scoped to %s",
-                    path, wanted, ", ".join(sorted(scopes)) or "nothing")
-        return _Refusal(403, {
-            "detail": f"this credential is scoped to "
-                      f"{', '.join(sorted(scopes)) or 'nothing'} and that is part of the "
-                      f"{wanted}."})
+        # the product owner's board is let through the AREA check only: a confinement still
+        # applies to it, below
+        if not _the_product_owners_board(path, scopes, query):
+            log.warning("DENIED_SCOPE_READ %s (%s) for a credential scoped to %s",
+                        path, wanted, ", ".join(sorted(scopes)) or "nothing")
+            return _Refusal(403, {
+                "detail": f"this credential is scoped to "
+                          f"{', '.join(sorted(scopes)) or 'nothing'} and that is part of the "
+                          f"{wanted}."})
+    projects = _projects_of(subject)
+    if projects is not None:
+        route, matched = _matched_route(path, method)
+        template = str(getattr(route, "path", "") or path)
+        key_method = "WS" if isinstance(route, WebSocketRoute) else method
+        refused = _confined_answer(template, matched, query, key_method, subject, projects)
+        if refused is not None:
+            return refused
     return None
 
 
@@ -866,7 +1056,8 @@ def _gated(path: str) -> bool:
     return path.startswith("/api/")
 
 
-async def _ask_the_gate(path: str, credential: str, query: str = "") -> _Refusal | None:
+async def _ask_the_gate(path: str, credential: str, query: str = "",
+                        method: str = "GET") -> _Refusal | None:
     """`_gate_verdict`, for whoever is ON THE EVENT LOOP — which is everyone who asks it.
 
     THE ASK LEAVES THE LOOP, ALWAYS, AND THAT WAS DECIDED WITH NUMBERS (2026-09-19, this
@@ -908,7 +1099,7 @@ async def _ask_the_gate(path: str, credential: str, query: str = "") -> _Refusal
     and the health check, which present nothing, must not queue with it."""
     if not _gated(path):
         return None
-    return await asyncio.to_thread(_gate_verdict, path, credential, query)
+    return await asyncio.to_thread(_gate_verdict, path, credential, query, method)
 
 
 def _unauthorized(provider) -> dict:
@@ -1171,6 +1362,11 @@ def _reads(model: type[BaseModel]) -> dict:
 API_V1 = "/api/v1"
 
 
+#: how the description names the refusal of a whole-deployment read (#1175)
+_CONFINED_403 = {403: "`confined`: the credential is confined to some projects, and this read "
+                      "covers the whole deployment"}
+
+
 def _read(path: str, model: type[BaseModel], *, refusals: dict[int, str] | None = None):
     """Serve a typed read at `/api/v1/…` and at `path`, its unversioned alias, marked deprecated in
     the API's description. ONE HANDLER, ONE MODEL, both addresses: the default front end calls the
@@ -1379,10 +1575,12 @@ def _actor_of(connection, subject, *, label: str = "", credential: str = "") -> 
     known = getattr(subject, "known", False)
     roles = authz.roles_of(subject, env=os.environ)
     scopes = _scopes_of(subject)
+    projects = _projects_of(subject)
     admin = any(authz.satisfies(role, ADMIN) for role in roles)
     return actions.Actor(id=(subject.id or "") if known else "",
                          display=subject.display or subject.id or "panel",
                          via="panel", admin=admin, scopes=scopes, roles=frozenset(roles),
+                         projects=projects,
                          conversation=_conversation_of(connection, subject),
                          label="" if known else label,
                          subject=subject,
@@ -1448,6 +1646,49 @@ def _scopes_of(subject) -> frozenset[str] | None:
         return None if set(actions.SCOPES) <= set(areas) else (frozenset(areas) or None)
     known = frozenset(getattr(subject, "groups", ()) or ()) & actions.SCOPES
     return known or None
+
+
+def _projects_of(subject) -> frozenset[str] | None:
+    """The projects a subject's `project:<name>` groups confine it to, or None when unconfined.
+
+    Several groups confine to their union; no project group leaves the credential as it was. None
+    and an empty set differ as scopes do: None is nobody restricted it, the empty set is somebody
+    confined it to nothing (a `project:` group with no name)."""
+    return confinement_of(getattr(subject, "groups", ()) or ())
+
+
+def _request_actor(request: Request | None) -> actions.Actor | None:
+    """`_actor` for a route that is also called directly (no request): None means unconfined."""
+    return _actor(request) if request is not None else None
+
+
+def _visible(actor: actions.Actor | None, project: object) -> bool:
+    """Whether `project` is in `actor`'s confinement - True for an unconfined caller, and False for
+    an item that names no project when the caller is confined."""
+    if actor is None or actor.projects is None:
+        return True
+    name = str(project or "").strip()
+    return bool(name) and actor.may_touch(name)
+
+
+def _kept(rows, actor: actions.Actor | None) -> list:
+    return [row for row in rows if _visible(actor, row.get("project"))]
+
+
+def _kept_none(rows, actor: actions.Actor | None):
+    return None if rows is None else _kept(rows, actor)
+
+
+def _list_answer(actor: actions.Actor | None, items: list):
+    """A list for an unconfined caller, and `{items, confined_to}` for a confined one."""
+    if actor is not None and actor.projects is not None:
+        return {"items": items, "confined_to": sorted(actor.projects)}
+    return items
+
+
+def _confined_field(actor: actions.Actor | None) -> dict:
+    return ({"confined_to": sorted(actor.projects)}
+            if actor is not None and actor.projects is not None else {})
 
 
 def _raise_unless_ok(outcome: actions.Outcome) -> None:
@@ -1622,7 +1863,7 @@ def _forget_removed_boxes(present: set[str]) -> None:
             del _box_memo[name]
 
 
-@_read("/api/floor", read_models.FloorRead)
+@_read("/api/floor", read_models.FloorRead, refusals=_CONFINED_403)
 @_read("/api/floor/{project}", read_models.FloorRead)
 async def floor_state(project: str = "") -> dict:
     """Is the factory working? — the platform's answer, for anybody who asks (#144).
@@ -1647,12 +1888,14 @@ async def floor_state(project: str = "") -> dict:
 
 
 @_read("/api/projects", read_models.ProjectsRead)
-def list_projects() -> list[dict]:
+def list_projects(request: Request = None) -> object:
+    actor = _request_actor(request)
     box_of = _stream_box_health if _box_remembered.get() else _box_health
-    projects = ProjectRegistry().list()
+    registered = ProjectRegistry().list()
     if _box_remembered.get():
-        _forget_removed_boxes({p.name for p in projects})
-    return [
+        _forget_removed_boxes({p.name for p in registered})
+    projects = [p for p in registered if _visible(actor, p.name)]
+    rows = [
         {
             "name": p.name, "repo_path": p.repo_path,
             "tracker": p.tracker.kind,
@@ -1673,6 +1916,7 @@ def list_projects() -> list[dict]:
         }
         for p in projects
     ]
+    return _list_answer(actor, rows)
 
 
 class Toggle(BaseModel):
@@ -1972,10 +2216,11 @@ async def add_project(body: NewProject, request: Request) -> dict:
             "message": _what_the_add_came_to(body.name, outcome.message, steps)}
 
 
-@_read("/api/jobs", read_models.JournalJobs)
-def list_jobs() -> list[dict]:
+def _journal_jobs(actor: actions.Actor | None) -> list[dict]:
     jobs: list[dict] = []
     for p in ProjectRegistry().list():
+        if not _visible(actor, p.name):
+            continue
         d = project_log_dir(p)
         if not d.exists():
             continue
@@ -2011,6 +2256,12 @@ def list_jobs() -> list[dict]:
             })
     jobs.sort(key=lambda j: j["updated"], reverse=True)
     return jobs
+
+
+@_read("/api/jobs", read_models.JournalJobs)
+def list_jobs(request: Request = None) -> object:
+    actor = _request_actor(request)
+    return _list_answer(actor, _journal_jobs(actor))
 
 
 def _boxes_are_remote() -> bool:
@@ -2145,7 +2396,7 @@ class JournalUnreadable(RuntimeError):
 
 
 @_read("/api/attention", read_models.JournalJobs)
-async def attention() -> list[dict]:
+async def attention(request: Request = None) -> object:
     """Jobs that need a human — the operator's inbox (A5). One place to see every
     on-hold / needs-refinement / paused / awaiting-approval job across projects.
 
@@ -2163,7 +2414,8 @@ async def attention() -> list[dict]:
     from beeverforge.floor.ladder import waits_on_a_person
     from beeverforge.runtime.temporal.vocabulary import ATTENTION_STATES
 
-    journal = list_jobs()
+    actor = _request_actor(request)
+    journal = _journal_jobs(actor)
     held = [j for j in journal if j.get("state") in ATTENTION_STATES]
     # THE JOURNAL IS NOT THE WHOLE LIST (#960). It holds the last state a pass WROTE, and a job
     # whose activity crashed past its retries wrote none: the workflow parks it as `on_hold` (a
@@ -2177,21 +2429,22 @@ async def attention() -> list[dict]:
     # must not cost the engine's client (`test_the_pages_words_cost_no_engine_import`). A remote
     # box writes its journal elsewhere, so there the engine is always asked.
     rows, complete = await _running_rows() if journal or _boxes_are_remote() else (None, True)
-    waiting = [r for r in rows or [] if waits_on_a_person(r)]
+    waiting = [r for r in rows or []
+               if waits_on_a_person(r) and _visible(actor, r.get("project"))]
     if not held and not waiting:
-        return held
+        return _list_answer(actor, held)
     kept = await asyncio.to_thread(
         settling.settle, held, running=_running_set(rows, complete),
         closed_refs=_closed_refs_of, timeout=settling.TRACKER_TIMEOUT_S,
         ending=lambda job, within: settling.end_closed(
             job, project=_project_or_404(str(job.get("project"))), pr_status=_pr_status_of,
             timeout=min(within, settling.PR_STATUS_TIMEOUT_S))) if held else []
-    out = _with_the_engines_answers(kept, waiting)
+    out = _kept(_with_the_engines_answers(kept, waiting), actor)
     if not complete:
         # A FULL PAGE MAY HAVE LEFT A PARKED JOB OUT, and the list says so on every entry: what
         # was read is listed, never dropped, and no entry reads as the whole answer.
         out = [{**j, "note": j.get("note") or _INCOMPLETE} for j in out]
-    return out
+    return _list_answer(actor, out)
 
 
 def _with_the_engines_answers(kept: list[dict], waiting: list[dict]) -> list[dict]:
@@ -2316,7 +2569,7 @@ async def _stamp_the_acceptances(jobs: list[dict]) -> None:
 
 
 @_read("/api/inbox", read_models.InboxRead)
-async def inbox() -> list[dict]:
+async def inbox(request: Request = None) -> object:
     """THE single 'what needs a human right now' feed — one shape for every channel (panel,
     Slack, Telegram, curl). Each item is self-describing: `kind` says what to present, `options`
     (when present) are the executable choices, and `answer` tells the client exactly how to POST
@@ -2332,7 +2585,8 @@ async def inbox() -> list[dict]:
 
     out: list[dict] = []
     waiting: list[tuple[dict, dict]] = []  # (the job, its item's `review`), filled after the loop
-    jobs = await tv.list_jobs(client, ns)
+    actor = _request_actor(request)
+    jobs = _kept(await tv.list_jobs(client, ns), actor)
     await _stamp_the_acceptances(jobs)
     for j in jobs:
         # WHETHER IT ASKS AT ALL IS THE ENGINE'S ANSWER, read once (#339); the branches below
@@ -2451,10 +2705,10 @@ async def inbox() -> list[dict]:
     read = await tv.review_verdicts(client, [j for j, _review in waiting])
     for j, review in waiting:
         review.update(_verdict_of(read, j))
-    return out
+    return _list_answer(actor, out)
 
 
-@_read("/api/budget", read_models.BudgetRead)
+@_read("/api/budget", read_models.BudgetRead, refusals=_CONFINED_403)
 def api_budget() -> dict:
     """The API budget of the trackers this deployment reads — one row per credential, plus the
     ONE row a single sentence renders (`summary`), so the panel can SHOW when the engine is
@@ -3287,7 +3541,7 @@ async def approve_suggestion(project: str, body: dict, request: Request) -> JSON
 
 @_read("/api/coordinator/messages", read_models.CoordinatorMessagesRead, refusals={
     503: "the durable engine is not declared, or it did not answer"})
-async def coordinator_messages() -> list[dict]:
+async def coordinator_messages(request: Request = None) -> object:
     """The tech-lead coordinators' recent narrated updates (pickup / merge / deploy) — the panel
     polls this and toasts what's new; the SAME feed a future Slack/PO bot reads (API-first)."""
     tv, addr, ns = _temporal_or_503()
@@ -3296,7 +3550,8 @@ async def coordinator_messages() -> list[dict]:
     except Exception as exc:
         raise HTTPException(
             status_code=503, detail=f"durable engine unreachable: {str(exc)[:150]}") from exc
-    return await tv.coordinator_messages(client)
+    actor = _request_actor(request)
+    return _list_answer(actor, _kept(await tv.coordinator_messages(client), actor))
 
 
 # ── the live stream ──────────────────────────────────────────────────────────────────────────────
@@ -3840,8 +4095,22 @@ def _temporal_or_503():
         raise HTTPException(status_code=503, detail=str(exc)[:300]) from exc
 
 
+def _confined_intake(intake: dict, actor: actions.Actor | None) -> dict:
+    """The poller's switch, for a confined caller: the rounds of their own projects only, and no
+    pause note, which is free text that may name any project."""
+    if actor is None or actor.projects is None:
+        return intake
+    from beeverforge.runtime.temporal.schedule import PRODUCT_SCHEDULE_PREFIX, WATCH_SCHEDULE_PREFIX
+
+    theirs = {f"{prefix}-{name}" for name in actor.projects
+              for prefix in (PRODUCT_SCHEDULE_PREFIX, WATCH_SCHEDULE_PREFIX)}
+    return {**intake, "note": "",
+            "watchers": {key: value for key, value in (intake.get("watchers") or {}).items()
+                         if key in theirs}}
+
+
 @_read("/api/temporal/jobs", read_models.EngineJobsRead)
-async def temporal_jobs() -> dict:
+async def temporal_jobs(request: Request = None) -> dict:
     """Live job state from the durable engine. Degrades gracefully: if the runtime
     extra is missing or the engine is down, the panel still renders (connected=False).
 
@@ -3866,18 +4135,20 @@ async def temporal_jobs() -> dict:
     # engine is if anything MORE likely to be the stale half, and that is the reading where the
     # operator most needs to be told which code is answering him.
     build = _build_report()
+    actor = _request_actor(request)
     try:
         tv, addr, ns = _temporal()
     except RuntimeError as exc:
-        return {"connected": False, "error": str(exc), "jobs": None, "build": build}
+        return {"connected": False, "error": str(exc), "jobs": None, "build": build,
+                **_confined_field(actor)}
     jobs: list[dict] | None = None
     try:
         client = await tv.connect()
-        jobs = await tv.list_jobs(client, ns)
+        jobs = _kept(await tv.list_jobs(client, ns), actor)
         await _stamp_the_acceptances(jobs)
         return {
             "connected": True, "address": addr, **_engine_ui(tv), "build": build,
-            "jobs": jobs,
+            "jobs": jobs, **_confined_field(actor),
             # WHETHER WORK IS PICKED UP AT ALL — a different fact from `connected`, which only
             # says the engine answers. See `tv.intake`: a paused poller under a live engine
             # rendered as a healthy factory, beneath a line promising that TO-DO cards start on
@@ -3892,12 +4163,12 @@ async def temporal_jobs() -> dict:
             # (measured 2026-09-17). `intake_cached` RAISES like `tv.intake` did, so a failed read
             # still reaches the `except` below as a `connected: False` frame rather than arriving
             # as `"intake": None` beside `connected: True`.
-            "intake": await _floor_reading.intake_cached(client),
+            "intake": _confined_intake(await _floor_reading.intake_cached(client), actor),
         }
     except Exception as exc:  # engine unreachable — never break the panel, but don't hide it
         logging.getLogger("beeverforge.panel").warning("temporal_jobs failed: %r", exc)
-        return {"connected": False, "address": addr, "error": str(exc)[:200], "jobs": jobs,
-                "build": build}
+        return {"connected": False, "address": addr, "error": str(exc)[:200],
+                "jobs": _kept_none(jobs, actor), "build": build, **_confined_field(actor)}
 
 
 @_read("/api/jobs/{project}/{issue}/detail", read_models.JobDetailRead)
@@ -4294,7 +4565,7 @@ class ActBody(BaseModel):
 
 
 @_read("/api/decisions", read_models.DecisionsRead)
-async def decisions() -> list[dict]:
+async def decisions(request: Request = None) -> object:
     """Every job currently PARKED on a human decision, with its question + options — the
     headless feed a panel, a Slack bot, a Telegram bot, or `curl` all read to present the choice
     (API-first: the panel is just one client). POST the picked key back to /api/temporal/act."""
@@ -4306,7 +4577,8 @@ async def decisions() -> list[dict]:
             status_code=503, detail=f"durable engine unreachable: {str(exc)[:150]}"
         ) from exc
     out: list[dict] = []
-    jobs = await tv.list_jobs(client, ns)
+    actor = _request_actor(request)
+    jobs = _kept(await tv.list_jobs(client, ns), actor)
     for j in jobs:
         act = j.get("action") or {}
         if act.get("decision"):
@@ -4317,7 +4589,7 @@ async def decisions() -> list[dict]:
         # none that answered, and one that did not (#145): it may be the one that asks
         raise HTTPException(status_code=503, detail="a running job did not answer, so whether it "
                                                     "waits for a decision is not known")
-    return out
+    return _list_answer(actor, out)
 
 
 # ── the panel's reports, published through the sink (#641) ──────────────────────────────────────
@@ -4525,7 +4797,7 @@ class ActRequest(BaseModel):
 
 
 @_read("/api/product/projects", read_models.ProductProjectsRead)
-def product_projects() -> list[dict]:
+def product_projects(request: Request = None) -> object:
     """The projects that have a product role, for a credential that may not list the rest.
 
     THE SURFACE NEEDS A WAY IN. A product credential is refused `/api/projects` — that is the
@@ -4539,7 +4811,9 @@ def product_projects() -> list[dict]:
     `enabled` as TRUE — a project that declares `product:` at all has the role on — and a list
     that defaulted the other way would hide projects the actions then happily served, which is
     the "fix one, forget the neighbour" shape this codebase keeps paying for."""
-    return [{"name": p.name} for p in ProjectRegistry().list() if _has_product_role(p)]
+    actor = _request_actor(request)
+    return _list_answer(actor, [{"name": p.name} for p in ProjectRegistry().list()
+                                 if _visible(actor, p.name) and _has_product_role(p)])
 
 
 def _has_product_role(project) -> bool:
@@ -4908,7 +5182,8 @@ def _no_such_project_body(project: str) -> dict:
 
 def _may_see_project(project, scopes, has_product: bool) -> bool:
     """Whether this credential may see `project` at all (#1172): a product-only credential does
-    not see a project with no product role. A confinement (#1175) narrows this further."""
+    not see a project with no product role. A confinement (#1175) is answered before this, by the
+    gate."""
     if scopes is not None and actions.PRODUCT in scopes and actions.FLOOR not in scopes:
         return has_product
     return True
@@ -5080,10 +5355,12 @@ def whoami(request: Request) -> dict:
 
     subject = _with_the_open_deployments_role(_subject(request))
     scopes = _scopes_of(subject)
+    projects = _projects_of(subject)
     return {"id": subject.id, "display": subject.display or subject.id or "",
             "known": subject.known,
             "scopes": sorted(scopes) if scopes is not None else None,
             "roles": sorted(authz.roles_of(subject, env=os.environ)),
+            "projects": sorted(projects) if projects is not None else None,
             # WHERE TO END THIS SESSION, when the deployment has a login to end (#33). Null on a
             # token deployment: there is nothing to sign out of, and a page must not draw a door.
             "logout": _sso.LOGOUT_PATH
@@ -5109,7 +5386,8 @@ def _has_form_login() -> bool:
     503: "the deployment's metrics store could not be read"})
 def audit_read(actor: str | None = None, action: str | None = None,
                project: str | None = None, outcome: str | None = None,
-               since: str | None = None, until: str | None = None, limit: int = 100) -> list[dict]:
+               since: str | None = None, until: str | None = None, limit: int = 100,
+               request: Request = None) -> object:
     """The durable audit records: who asked the factory to do what, allowed or refused.
 
     The same filters and bound as `beeverforge audit` (`observability/audit.py::records`): `actor`
@@ -5117,18 +5395,21 @@ def audit_read(actor: str | None = None, action: str | None = None,
     `refused` or a refusal code or reason, `since` and `until` are inclusive ISO-8601 bounds, and
     `limit` is 1 to 1000 (default 100), the newest matching records in chronological order. A
     malformed filter is a 400 in one sentence; a store that was named and cannot be read is a 503.
-    The route is a read of the floor: a credential scoped to another area is refused by the gate."""
+    The route is a read of the floor: a credential scoped to another area is refused by the gate.
+    A confined credential reads the records of its projects only."""
     from beeverforge.observability import audit
     from beeverforge.observability.query import StoreUnreadable
 
+    caller = _request_actor(request)
     try:
         found = audit.records(actor=actor, action=action, project=project, outcome=outcome,
-                              since=since, until=until, limit=limit)
+                              since=since, until=until, limit=limit,
+                              within=caller.projects if caller is not None else None)
     except audit.FilterError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     except StoreUnreadable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from None
-    return [record.as_dict() for record in found]
+    return _list_answer(caller, [record.as_dict() for record in found])
 
 
 @_read("/api/actions", read_models.ActionsRead)

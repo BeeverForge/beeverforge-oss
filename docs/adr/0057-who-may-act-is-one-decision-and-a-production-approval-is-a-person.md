@@ -238,6 +238,22 @@ deployment grants roles; it cannot invent one, for the same reason it cannot inv
   is a narrowing D6 names. It does not hold `approver` (D4); its old-way approval lasts through D5
   release 1, like the panel's.
 
+**Confinement to projects.** A deployment may confine a credential to named projects with
+`project:<name>` groups: several confine to their union and none is unconfined. Only the deployment
+confines: an OIDC map row may map one provider group to several platform groups, including
+`project:<name>`, and a provider group whose own name starts with `project:` is dropped and logged;
+`people_invite` gains `projects`; an identity add-on asserts the groups itself; local token rows are
+unchanged. Confinement only narrows, never granting a role, area or project; a confined holder's
+actions, roles and reads of a project stay within its projects. A project outside the confinement
+has exactly the status, body and sentence of one nobody registered; a row outside it, naming no
+project, or installation row is refused before any role decides; a list, whole-deployment figure,
+stream or socket fails closed with 403 `confined` until a later release opens it filtered. A
+whole-deployment answer given to a confined caller carries `confined_to`, its projects sorted; one
+without it means a server too old to confine. A confinement naming an unregistered project reaches
+nothing and reaches it once registered, as for `roles:`; an unreadable registry refuses a confined
+caller's project paths and lists with a 503, never the unconfined answer. Nothing is migrated:
+existing subjects carry no `project:` group.
+
 ### D4 — Production approval is identity-backed, with a step-up hook
 
 **The person who approves a production release is the person the identity axis says is asking,

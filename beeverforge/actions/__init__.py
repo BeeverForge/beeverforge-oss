@@ -64,6 +64,7 @@ from beeverforge.actions.base import (
     FLOOR,
     INVALID,
     NO_CODE_YET,
+    NO_SUCH_PROJECT,
     NOT_FOUND,
     NOT_ROLE,
     NOT_THE_INSTALLATIONS,
@@ -88,6 +89,7 @@ from beeverforge.actions.base import (
     Outcome,
     done,
     failure_reference,
+    no_project_sentence,
     not_moved_yet,
     refused,
     step,
@@ -405,6 +407,13 @@ def admit(found: ActionSpec, *, by: Actor, project: str = "", project_grants=Non
             f"this credential is scoped to {', '.join(sorted(by.scopes or ())) or 'nothing'} "
             f"and {found.name} belongs to the {found.scope}. Nothing was done — {remedy}."),
             DENIED, found.role)
+    # A CONFINED CREDENTIAL IS REFUSED BEFORE ANY ROLE DECIDES (#1175): a row outside its projects
+    # is answered as an unregistered project is; a row that names no project commits the whole
+    # deployment, and every installation row is closed to it
+    if by.projects is not None:
+        refusal = _outside_the_confinement(found, by, project)
+        if refusal:
+            return Admission(False, NO_SUCH_PROJECT, refusal, NOT_FOUND, found.role)
     if found.installation and by.scopes is not None:
         return Admission(False, NOT_THE_INSTALLATIONS, (
             f"{found.name} changes this installation, which is the administrator's; this "
@@ -426,6 +435,21 @@ def admit(found: ActionSpec, *, by: Actor, project: str = "", project_grants=Non
             return Admission(False, NO_CODE_YET, waiting, CONFLICT, found.role)
     return Admission(True, role=found.role, per_card=bool(found.per_card),
                      per_param=str(found.per_param or ""), step_up=bool(found.step_up))
+
+
+def _outside_the_confinement(found: ActionSpec, by: Actor, project: str) -> str:
+    """Why a confined caller may not run this row, or "" when the row names one of its projects."""
+    named = str(project or "").strip() if "project" in found.parameters else ""
+    if named and not by.may_touch(named):
+        return no_project_sentence(named)
+    if found.installation:
+        return (f"{found.name} changes this installation, which a confined credential may not do "
+                f"— nothing was done. Ask somebody with an unconfined credential.")
+    if not named:
+        return (f"{found.name} names no project, and this credential is confined to "
+                f"{', '.join(sorted(by.projects or ())) or 'no projects'} — nothing was done. Ask "
+                f"somebody with an unconfined credential.")
+    return ""
 
 
 def audit(row: str, *, by: Actor, project: str, outcome: Outcome) -> None:
@@ -517,7 +541,13 @@ def _with_audit_record(call):
         with _audit.correlation_scope(correlation_id):
             outcome = await call(name, by=actor, **params)
         # OFF THE LOOP: it reads the registry and writes the store, and a locked store waits
-        await asyncio.to_thread(_record, key, by=actor, params=params, outcome=outcome)
+        recorded = params
+        named = str(params.get("project") or "").strip()
+        if named and actor.projects is not None and not actor.may_touch(named):
+            # a project outside the confinement is not written down, so the row is the same whether
+            # it is registered or not: the registry is not asked, and no product is read from it
+            recorded = {k: v for k, v in params.items() if k != "project"}
+        await asyncio.to_thread(_record, key, by=actor, params=recorded, outcome=outcome)
         return outcome
 
     return audited
@@ -586,15 +616,24 @@ async def perform(name: str, /, *, by: Actor, **params: object) -> Outcome:
         # THE SAME ADMISSION THE READ (`GET /api/v1/may`) ASKS (#1172): area, installation, the
         # policy, and the code a row waits for, in one function. The card context, where a row
         # depends on one (#1174), is read once here and given to that same function.
-        on = await _call_context(found, params, by)
-        project_grants = _policy_project(params.get("project"))
+        # …and no card of a project outside a confinement is read on the way to refusing it
+        outside = by.projects is not None and bool(
+            _outside_the_confinement(found, by, str(params.get("project") or "")))
+        on = None if outside else await _call_context(found, params, by)
+        project_grants = None if outside else _policy_project(params.get("project"))
         got = admit(found, by=by, project=str(params.get("project") or ""),
                     project_grants=project_grants, on=on)
         # ADR-0057 D5 release 1: a name and password from the approver store are authenticated by
         # the row itself, so the role the credential lacks does not refuse them here
         if not got.allowed and not (got.reason in (NOT_ROLE, UNAVAILABLE)
                                     and _old_way_approval(found, by, params)):
-            if got.reason == OUT_OF_SCOPE:
+            if got.reason == NO_SUCH_PROJECT:
+                # the act's own line, without the project's name: the log is no oracle either
+                label = str(getattr(by, "label", "") or "")
+                shown = {k: v for k, v in params.items() if k != "project"}
+                log.info("action=%s by=%s%s ok=False code=%s params=%s", key, by,
+                         f" label={label!r}" if label else "", NOT_FOUND, _loggable(key, shown))
+            elif got.reason == OUT_OF_SCOPE:
                 log.warning("DENIED_SCOPE %s (%s) by %s (%s)", key, found.scope, by,
                             _loggable(key, params))
             elif got.reason == NOT_THE_INSTALLATIONS:
@@ -687,7 +726,8 @@ _SAFE = frozenset({
     "board_number", "board_owner", "card", "choice", "ci", "column", "cpus",
     "docs_repo", "durable", "enabled", "force", "head", "hours", "image", "in_favour_of", "issue",
     "labels", "language", "limit", "memory", "message_id", "model", "network", "number", "numbers",
-    "organization", "override", "path", "people", "pickup", "pr", "product", "project", "promote",
+    "organization", "override", "path", "people", "pickup", "pr", "product", "project", "projects",
+    "promote",
     "provider", "ref", "replace", "repo", "repo_path", "repository", "required", "role", "room",
     "sandbox", "session", "severity", "source", "target", "thread", "token_env", "unit", "version",
     "wait", "work_item_type", "write", "yes",
