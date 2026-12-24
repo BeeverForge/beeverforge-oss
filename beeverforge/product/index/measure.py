@@ -39,7 +39,12 @@ BY_SOURCE, AT_THE_PLACE = "by source", "at the place"
 #: questions. Each is two questions under what was measured when the set was written
 #: (28 questions), so that one or two moving with a new release of a library are not an alarm and
 #: three are. A model that is not here has no floor: its counts are said, not judged.
-FLOORS: dict[str, dict[str, tuple[int, int]]] = {}
+FLOORS: dict[str, dict[str, tuple[int, int]]] = {
+    # potion-multilingual-128M: measured 20 and 25 by source, 13 and 15 at the place
+    "local:14b5eb39cb4ce566": {BY_SOURCE: (18, 23), AT_THE_PLACE: (11, 13)},
+    # potion-base-8M, English only: measured 16 and 19 by source, 10 and 12 at the place
+    "local:f65d0f325faadc1e": {BY_SOURCE: (14, 17), AT_THE_PLACE: (8, 10)},
+}
 
 
 @dataclass(frozen=True)

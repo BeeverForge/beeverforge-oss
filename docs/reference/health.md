@@ -391,8 +391,7 @@ memory while it does.
 
 **The floors** are in `product/index/measure.py`, per pinned model and for each of the two counts,
 each two questions under what was measured when the set was written. They are not a promise about your product: the
-questions are deliberately worded unlike the text that answers them, so the counts are far below
-what people's own questions get. What a floor catches is a change: the same questions, over the
+questions are deliberately worded unlike the headings over the text that answers them. What a floor catches is a change: the same questions, over the
 same text, finding fewer sources than before. A run in which search did not run by meaning fails
 whatever it counted.
 
