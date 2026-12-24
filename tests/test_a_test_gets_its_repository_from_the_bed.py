@@ -255,6 +255,30 @@ def test_every_builder_is_handed_an_env_that_pins_dates_and_identity(tmp_path, m
     assert {key: os.environ.get(key) for key in AMBIENT["A"]} == AMBIENT["A"]
 
 
+def test_a_shape_is_built_with_no_maintenance_whatever_configuration_the_test_set(
+        tmp_path, monkeypatch):
+    """A test's own configuration left maintenance on, and the lock of the one its commit started
+    was taken for part of the shape: every test after it was refused the template."""
+    config, trace = tmp_path / "a-tests.gitconfig", tmp_path / "trace"
+    config.write_text("[init]\n\tdefaultBranch = theirs\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    monkeypatch.setenv("GIT_TRACE", str(trace))
+
+    def build(where: Path, _env) -> None:
+        subprocess.run(["git", "init", "-q", "--bare", str(where / "origin.git")], check=True)
+        subprocess.run(["git", "clone", "-q", str(where / "origin.git"), str(where / "repo")],
+                       check=True, capture_output=True)
+        for words in (("commit", "--allow-empty", "-qm", "x"), ("push", "-q", "origin", "HEAD")):
+            subprocess.run(["git", "-C", str(where / "repo"), *words], check=True)
+
+    made = Bed(tmp_path / "bed").copy("shape", tmp_path / "copy", build)
+
+    ran = [line for line in trace.read_text().splitlines() if "run_command:" in line]
+    assert ran and not [line for line in ran if "maintenance" in line or " gc " in line]
+    assert (made / "origin.git" / "refs" / "heads" / "theirs").exists()
+    assert os.environ["GIT_CONFIG_GLOBAL"] == str(config)
+
+
 def test_two_builds_of_one_shape_are_one_commit_whatever_the_ambient_date(tmp_path, monkeypatch):
     """Two builds under two ambient dates and identities, on two roots so the second really
     builds: one `HEAD`. No sleep and no clock: the dates differ because the test set them."""

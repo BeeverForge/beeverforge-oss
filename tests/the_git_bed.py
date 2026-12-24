@@ -185,6 +185,7 @@ class Bed:
                 with pytest.MonkeyPatch.context() as env:
                     for key, value in PINNED.items():
                         env.setenv(key, value)
+                    env.setenv("GIT_CONFIG_GLOBAL", str(self._with_no_maintenance(home)))
                     build(where, env)
             finally:
                 os.environ.clear()
@@ -195,6 +196,21 @@ class Bed:
             shutil.rmtree(home, ignore_errors=True)
             raise
         return _Template(root=where, print_=_fingerprint(where), texts=texts)
+
+    @staticmethod
+    def _with_no_maintenance(home: Path) -> Path:
+        """The git configuration a build runs under: the one in force, and no maintenance.
+
+        The suite's own turns maintenance off (`conftest`), but the test that asks for a shape
+        first may have put another in its place. A commit then ends with `git maintenance run
+        --auto`, detached, and the fingerprint took its `maintenance.lock` for part of the shape:
+        every later test was refused it as "changed in place"."""
+        config = home / "gitconfig"
+        config.write_text(
+            f"[include]\n\tpath = {os.environ.get('GIT_CONFIG_GLOBAL') or '~/.gitconfig'}\n"
+            "[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n[receive]\n\tautogc = false\n",
+            encoding="utf-8")
+        return config
 
     @staticmethod
     def _texts_naming(name: str, where: Path) -> list[str]:
