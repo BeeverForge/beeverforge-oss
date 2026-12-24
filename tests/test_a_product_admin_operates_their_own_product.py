@@ -216,9 +216,9 @@ def test_the_floor_they_read_holds_no_other_projects_work(projects, monkeypatch,
     projects(product_admins_operate=True)
     client = _client(monkeypatch)
     if lost:
-        said = iter((True,))
+        said = iter(((True, ""),))
         monkeypatch.setattr(import_module("beeverforge.api.app"), "_operated_by",
-                            lambda *_a: next(said, None))
+                            lambda *_a: next(said, (False, "the store is away")))
 
     answer = client.get("/api/v1/floor/acme")
 
@@ -227,9 +227,10 @@ def test_the_floor_they_read_holds_no_other_projects_work(projects, monkeypatch,
     assert "zeta" not in answer.text
 
 
-@pytest.mark.parametrize("source", ("grants", "registry"))
+@pytest.mark.parametrize("source, named, never", (
+    ("grants", "grant source", "registry"), ("registry", "registry", "grant source")))
 def test_what_cannot_be_read_is_unavailable_and_never_out_of_scope(projects, monkeypatch,
-                                                                   source):
+                                                                   source, named, never):
     from beeverforge.policy import authz
 
     projects(product_admins_operate=True)
@@ -250,6 +251,8 @@ def test_what_cannot_be_read_is_unavailable_and_never_out_of_scope(projects, mon
     acted = client.post("/api/act/resume", json={"params": {"project": "acme", "issue": "1"}})
 
     assert (read.status_code, acted.status_code) == (503, 503), (read.text, acted.text)
+    for said in (read.json()["detail"], acted.json()["detail"]):
+        assert named in said and never not in said and "was refused" in said, said
 
 
 def test_a_project_nobody_registered_is_refused_and_not_called_unreadable(projects, monkeypatch):
