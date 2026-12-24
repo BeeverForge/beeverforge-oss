@@ -623,6 +623,8 @@ def _now() -> str:
 #: missing tool is only named in the output.
 _NOT_FOUND_MARKERS = ("command not found", "not found", "no such file or directory",
                       "is not recognized as an internal or external command")
+#: What `cmd.exe` says of one, which puts no colon before it and says it of nothing else.
+_NOT_RECOGNISED = "is not recognized as an internal or external command"
 
 
 def _cannot_run(rc: int, out: str) -> bool:
@@ -633,8 +635,15 @@ def _cannot_run(rc: int, out: str) -> bool:
     hold up pickup."""
     if rc == 127:
         return True
-    text = (out or "").lower()
-    return rc != 0 and any(m in text for m in _NOT_FOUND_MARKERS)
+    if rc == 0:
+        return False
+    # THE SHELL'S OWN SENTENCE ABOUT A COMMAND, NOT ITS WORDS ANYWHERE (#1581). The words were read
+    # wherever they stood, and a tool that ran says them too: a test runner printed "environment
+    # variable was not found, falling back to…" beside one failed test of 46, and the proof said
+    # the runner was not in the box, kept no red test by name and sent the person to install what
+    # had just run. What a shell says of a command it has not got has a form (the name, a colon,
+    # the complaint), and `_missing_binary` reads it.
+    return bool(_missing_binary(out)) or _NOT_RECOGNISED in (out or "").lower()
 
 
 def _missing_binary(out: str) -> str:
