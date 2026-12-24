@@ -1049,6 +1049,57 @@ def backup_command() -> None:
     typer.echo(report.said())
 
 
+@app.command("seal")
+def seal_command(
+    name: Annotated[str | None, typer.Argument(
+        help="a project: only its product is looked at. Unset, every product")] = None,
+    apply: bool = typer.Option(False, "--apply", help="seal what rests readable and remove the "
+                                                      "readable copies; take a backup first"),
+) -> None:
+    """Seal what was written before what a person says rested sealed.
+
+    Without --apply it changes nothing: for each product it counts, place by place, what rests
+    readable and what rests sealed. With --apply it seals each readable thing with its
+    conversation's key, removes the readable copy and prints the counts before and after. What
+    cannot be sealed stays as it is, is named, and the command exits 1. It can be run again.
+    Stop the worker and the panel first; they and this command need the same key and keys
+    folder."""
+    from beeverforge.product import seal_written
+
+    try:
+        if apply:
+            seal_written.refuse_unless_sealing()
+        before = seal_written.walk(name)
+        done = seal_written.walk(name, act=True) if apply else None
+        after = seal_written.walk(name) if apply else before
+    except seal_written.Refused as exc:
+        typer.echo(f"✗ {exc}. Nothing was changed.")
+        raise typer.Exit(1) from None
+    for product, tallies in before.counts.items():
+        typer.echo(product)
+        for place, was in tallies.items():
+            now = after.counts[product][place]
+            said = f"readable {was.readable}, sealed {was.sealed}"
+            if done is not None:
+                said += f"  →  readable {now.readable}, sealed {now.sealed}"
+            if was.unread or now.unread:
+                said += "  (could not be read whole)"
+            typer.echo(f"  {place}: {said}")
+    failed = list(dict.fromkeys([*(done.failed if done else []), *after.failed]))
+    for line in failed:
+        typer.echo(f"✗ {line}")
+    for line in done.notes if done else []:
+        typer.echo(f"! {line}")
+    if done is None:
+        typer.echo(f"{before.readable()} readable. Nothing was changed; --apply seals them.")
+    elif not before.readable() and not failed:
+        typer.echo("Nothing was readable: nothing was changed.")
+    else:
+        typer.echo(f"readable before {before.readable()}, after {after.readable()}")
+    if failed:
+        raise typer.Exit(1)
+
+
 @app.command("init")
 def init_deployment(
     runtime: str = typer.Option(None, help="Where the FACTORY runs — `local` (three processes on "

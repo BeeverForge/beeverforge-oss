@@ -263,6 +263,47 @@ def seal_kept(key: str) -> int:
     return made
 
 
+def readable_claims(key: str) -> list[tuple[str, str]]:
+    """What rests readable, as `(file, digest of the conversation it was sent in)`; the digest is
+    "" for bytes, or a description that does not read, which no conversation claims."""
+    root = _root(key)
+    out: list[tuple[str, str]] = []
+    claimed: set[str] = set()
+    for meta in sorted(root.glob("*.json")) if root.is_dir() else ():
+        try:
+            names = dict(json.loads(meta.read_text(encoding="utf-8")).get("names") or {})
+        except (OSError, ValueError, AttributeError):
+            names = {"": ""}
+        claimed.add(meta.stem)
+        out += [(meta.stem, mine) for mine in sorted(names)]
+    blobs = root / "blobs"
+    out += [(blob.name, "") for blob in sorted(blobs.glob("*") if blobs.is_dir() else ())
+            if blob.name not in claimed]
+    return out
+
+
+def sealed_claims(key: str) -> int:
+    return len(_sealed_metas(key))
+
+
+def seal_claim(key: str, *, conversation: str, ident: str) -> None:
+    """One conversation's claim on a file of the shared layout, made its sealed copy. The claim
+    is dropped, and the bytes with the last one, only after the copy read back as the file is;
+    RAISES otherwise."""
+    root = _root(key)
+    known = json.loads((root / f"{ident}.json").read_text(encoding="utf-8"))
+    name = str((known.get("names") or {})[_digest(conversation)])
+    data = (root / "blobs" / ident).read_bytes()
+    _keep_sealed(key, conversation=conversation, ident=ident, name=name,
+                 kind=str(known.get("type") or ""), data=data, filed=_filed_of(key, ident))
+    copy = _sealed_dir(key, conversation) / ident
+    about = _about(key, copy.with_name(f"{ident}.json"))
+    if (about is None or about["name"] != name or sealed.unseal_bytes(
+            key, conversation, copy.read_bytes(), place=f"file/{ident}") != data):
+        raise sealed.SealError("the sealed copy did not read back")
+    _drop_shared(key, conversation=conversation, ident=ident)
+
+
 def store(key: str, *, conversation: str, name: str, data: bytes) -> Attachment:
     """Keep one file sent in `conversation` — the attachment as a message will carry it, or
     `Refused` with the sentence the person is shown."""

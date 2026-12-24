@@ -252,11 +252,7 @@ def _close(box: Path, home: Path, project, conversation: str, taken: str, keyed:
                 (home / PACK).unlink()
         shutil.rmtree(box, ignore_errors=True)
         return
-    for one in _readable(home):
-        if one.is_dir():
-            shutil.rmtree(one, ignore_errors=True)
-        else:
-            one.unlink(missing_ok=True)
+    _remove(_readable(home))
     # AFTER THE READABLE FILES: a worker that dies before this line is found by the next start,
     # which packs the same folder again and removes what it left
     (box / _MARKER).unlink(missing_ok=True)
@@ -265,10 +261,52 @@ def _close(box: Path, home: Path, project, conversation: str, taken: str, keyed:
     shutil.rmtree(box, ignore_errors=True)
 
 
-def _write_pack(opened: Path, home: Path, project, conversation: str, *, make: bool) -> bytes:
+def readable_in(home: Path) -> bool:
+    """Whether files of a session rest readable: in the home, or left open by a dead worker."""
+    return bool(_readable(home)) or any((root / _digest(home) / _MARKER).is_file()
+                                        for root in in_memory.roots())
+
+
+def seal_home(project, conversation: str, home: Path) -> None:
+    """A home that rests unpacked, packed and sealed. Only under the home's turn lock. The
+    readable files go only when the pack, read back, holds every one of them as it is; RAISES
+    otherwise, and leaves them."""
+    _recover(home)
+    held = _readable(home)
+    if not held:
+        return
+    if not (home / PACK).exists():
+        # a home from before anything was sealed has no key yet: it is made here
+        _write_pack(home, home, project, conversation, held, make=True)
+    kept = _plain(project, conversation, home / PACK)
+    if kept is None:
+        raise sealed.SealError("the pack does not open")
+    for top in held:
+        for one in [top] if top.is_file() else sorted(top.rglob("*")):
+            if one.is_symlink() or not one.is_file():
+                continue
+            member = one.relative_to(home).as_posix()
+            if (member not in kept.getnames()
+                    or kept.extractfile(member).read() != one.read_bytes()):
+                raise sealed.SealError(f"the pack does not hold `{member}` as it is")
+    _remove(held)
+    for one in home.glob(f"{_TAKEN}*"):
+        one.unlink(missing_ok=True)
+
+
+def _remove(held: list[Path]) -> None:
+    for one in held:
+        if one.is_dir():
+            shutil.rmtree(one, ignore_errors=True)
+        else:
+            one.unlink(missing_ok=True)
+
+
+def _write_pack(opened: Path, home: Path, project, conversation: str,
+                only: list[Path] | None = None, *, make: bool) -> bytes:
     held = io.BytesIO()
     with tarfile.open(fileobj=held, mode="w:gz", compresslevel=1) as tar:
-        for one in sorted(opened.iterdir()):
+        for one in sorted(opened.iterdir() if only is None else only):
             # files and folders only: a link or a socket of the harness's says nothing to keep
             tar.add(one, arcname=one.name,
                     filter=lambda m: m if m.isreg() or m.isdir() else None)

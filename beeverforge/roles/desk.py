@@ -586,6 +586,31 @@ def _append(path: Path, row: dict, *, sealing: tuple | None = None, make: bool =
         os.fsync(out.fileno())
 
 
+def bare_lines(path: Path) -> int:
+    """The lines of a record of calls that rest readable."""
+    if not path.is_file():
+        return 0
+    return sum(1 for line in path.read_text(encoding="utf-8", errors="replace").split("\n")
+               if line.strip() and not sealed.is_sealed(line))
+
+
+def seal_lines(path: Path, *, sealing: tuple) -> None:
+    """A record written with its lines readable, written again sealed line by line, whole or not
+    at all. Only under the home's turn lock. RAISES when a line does not read back."""
+    from beeverforge.util.filelock import replace_atomically
+
+    opener = sealed.Opener(*sealing)
+    out = []
+    for line in path.read_text(encoding="utf-8").split("\n"):
+        if line.strip() and not sealed.is_sealed(line):
+            plain = line.removeprefix(sealed.ESCAPE)
+            line = sealed.seal(*sealing, plain, place="turn-record")
+            if opener.text(line, place="turn-record") != plain:
+                raise sealed.SealError("a sealed line did not read back")
+        out.append(line)
+    replace_atomically(path, "\n".join(out))
+
+
 def _rows(path: Path, *, sealing: tuple | None = None) -> list[dict]:
     """Every row that reads, in order. One that does not (a line a crash cut) is said and left."""
     if not path.exists():

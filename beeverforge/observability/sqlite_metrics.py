@@ -350,6 +350,29 @@ class SqliteMetricsSink:
                             "purge checkpoints it", self.path)
             return gone
 
+    def rewrite_extra(self, project: str, sk: str, *, was: dict, now: dict) -> bool:
+        """The `extra` of one row, written again where it is: its key, moment and expiry stay.
+        False when the row is no longer there or no longer says `was`, so a row deleted or
+        changed since it was read is never brought back. RAISES, like `forget`."""
+        with self._connect(write=True) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            found = conn.execute("SELECT data FROM metrics WHERE pk = ? AND sk = ?",
+                                 (project, sk)).fetchone()
+            record = json.loads(found[0]) if found else None
+            if record is None or record.get("extra") != was:
+                return False
+            conn.execute("UPDATE metrics SET data = ? WHERE pk = ? AND sk = ?",
+                         (json.dumps({**record, "extra": now}, default=str), project, sk))
+            return True
+
+    def scrub(self) -> bool:
+        """What earlier writes freed, made unreadable: the file is rewritten without its free
+        pages and the log truncated. False when a reader held the checkpoint off. RAISES."""
+        with self._connect(write=True) as conn:
+            conn.execute("VACUUM")
+            checkpoint = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            return not (checkpoint and checkpoint[0])
+
     def purge_expired(self, *, now: int | None = None) -> int:
         """Delete rows past their TTL, returning how many went. Filtering on read keeps the answer
         correct; only this keeps the promise — "we delete it" has to mean the bytes are gone.

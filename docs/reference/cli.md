@@ -102,6 +102,11 @@ verdict is `take`, `refuse` or `unreadable`; the command exits 0, 1 or 2 by verd
 command is used wrongly and 4 when the check itself fails. Every finding names its file in one
 sentence. `--json` prints the verdict, its findings and any notes as one JSON document.
 
+### `beeverforge seal [<project>] [--apply]`
+
+Seals what was written before [what a person says rests sealed](configuration.md#what-a-person-says-rests-sealed).
+Without `--apply` it only counts. Exit 1 when something could not be sealed, or when it refused.
+
 ### `beeverforge conformance <project>`
 
 Whether the **manifest** is complete: the floor requires `validate.test` and `validate.security`.

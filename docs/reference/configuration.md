@@ -718,6 +718,38 @@ reading until the old value is back. The one change that moves by itself is from
 file to a vault or a secret you name: name it for **both** the worker and the panel, and at their
 next start the conversation keys are wrapped again and `installation.key` is removed.
 
+**What was written before is sealed by one command.** An upgrade seals what is written from then on;
+what was already there stays readable until this is run:
+
+```sh
+beeverforge backup          # first: the run removes readable copies
+beeverforge seal            # counts, changes nothing
+beeverforge seal --apply    # seals, removes the readable copies, counts before and after
+```
+
+`beeverforge seal <project>` looks at that project's product alone; with no name, at every
+registered project. Stop the worker and the panel for the run, and give the command the same key and
+keys folder they have. For each product it says, place by place, how many things rest **readable**
+and how many **sealed**: lines of the record, running summaries, proposals waiting for a yes, files
+sent (one for each conversation that was sent a file), session homes, copies of sent files an earlier
+version left beside a session, conversation lines in the search index, searches recorded with their
+words, `recall-index.json` files and intake cases. The last three of search only remove: nothing is
+sealed there, except in the cases.
+
+A thing is removed only after its sealed copy was read back. What cannot be sealed stays as it is, is
+named, and the command exits 1; run it again once the cause is gone. A file or a session whose
+conversation the installation no longer knows cannot be sealed, because there is no key to seal it
+with: it stays readable until you delete it. With `BEEVERFORGE_SEAL=off`, or with the key not
+available, `--apply` refuses and changes nothing.
+
+**What the run cannot scrub.** The metrics database is rewritten without its free pages, unless
+something else is reading it (the command says so; run it again). Removed and replaced files are not
+overwritten on the disk. Backups and disk snapshots taken before, the `backups/` a
+`project forget` left, exports, and what the engine already held keep the words until they are
+deleted or their time ends. Rows of a project that is no longer registered are not looked at, and a
+metrics store other than the built-in one is not scrubbed. Delete the backup taken above once the
+run is confirmed.
+
 **What is not protected:**
 
 - Whoever holds the running machine **and** the installation's key reads everything. Only keeping
