@@ -86,8 +86,10 @@ class _Table:
         return sorted(rows, key=lambda r: str(r["ts"]))[-limit:]
 
     def said(self, text: str) -> list[dict]:
-        return [r for r in self.rows if r["kind"] == TRANSCRIPT_KIND
-                and r["extra"].get("text") == text]
+        # the table holds them sealed; the row handed back is the stored one, opened
+        rows = [r for r in self.rows if r["kind"] == TRANSCRIPT_KIND]
+        return [r for row in rows for r in transcript.opened([row], row["project"])
+                if r["extra"].get("text") == text]
 
 
 @pytest.fixture

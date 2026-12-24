@@ -314,6 +314,11 @@ day replaces it) holding:
 - `memory/<project>/...` - each project's memory directory without its derived files (the plans
   the role laid out stay).
 
+**The keys that open sealed conversations are not in it** (`keys/` beside the registry, or
+`BEEVERFORGE_KEYS_DIR`; [what rests sealed](reference/configuration.md#what-a-person-says-rests-sealed)).
+Back that folder up apart, with a short life, and keep a copy of a vault or store key elsewhere:
+without them the conversations and files of an archive do not open.
+
 **Not in it, because they are rebuilt from it in minutes:** the product index (`index/`), the search
 record (`searches.jsonl`) and the recall index (`recall-index.json`). A deployment whose store is not
 sqlite is told in the run's line that the store's own point-in-time backup is the operator's.
@@ -331,6 +336,8 @@ another region); the run does not.
 4. Copy `products/<slug>/` over the product's state directory and `memory/<project>/` over the
    project's memory directory (under `BEEVERFORGE_LOG_DIR`); the slug is the one in the existing
    `_products/` directory.
+   Put the keys folder back from its own backup, and keep the installation's key configured as it
+   was.
 5. Delete the product index, `searches.jsonl` and `recall-index.json` if they are there: the next
    sync and the next turn rebuild them from the restored rows.
 6. **Delete again what was deleted since the archive was taken.** A restore brings back a

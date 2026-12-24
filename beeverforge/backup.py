@@ -130,11 +130,23 @@ def run(*, now: datetime | None = None, projects=None) -> Report:
                 tar.add(staged / "metrics.sqlite", arcname="metrics.sqlite")
             _product_state(tar, projects, report)
         os.replace(archive, final)
+    _say_the_keys(report)
     report.size = final.stat().st_size
     report.pruned = _prune(target, moment.date(), days)
     log.warning("BEEVERFORGE_BACKUP_WRITTEN path=%s bytes=%d files=%d pruned=%d keep_days=%d",
                 final, report.size, len(report.members), len(report.pruned), days)
     return report
+
+
+def _say_the_keys(report: Report) -> None:
+    """The keys are kept apart from what they seal (ADR-0070), and the run says so."""
+    from beeverforge.memory import sealed
+
+    folder = sealed.keys_dir()
+    if (folder / "installation.id").is_file():
+        report.skipped.append(f"the keys that seal conversations ({folder}): back them up apart, "
+                              f"with a short life; without them the restored conversations do "
+                              f"not open")
 
 
 def _metrics(staged: Path, report: Report) -> None:

@@ -141,7 +141,7 @@ def delete(project, *, conversation: str) -> Deleted:
     RAISES `filelock.Waited` when a store stayed locked past the wait, and what the role's memory
     store raised (after every other erasure ran): a deletion that did not run everywhere is never
     reported as done."""
-    from beeverforge.memory import thread, transcript
+    from beeverforge.memory import sealed, thread, transcript
     from beeverforge.memory.recall import forget_conversation as forget_remembered
     from beeverforge.paths import project_memory_dir
     from beeverforge.product import shared
@@ -199,6 +199,9 @@ def delete(project, *, conversation: str) -> Deleted:
                 "complete=%s",
                 key, lines, summaries, remembered, indexed, searches, files, planned, dropped,
                 memories, complete)
+    # ITS KEY, LAST (ADR-0070): the stores were asked to forget, and what any copy of them still
+    # holds opens nowhere once the key is gone
+    sealed.forget(key, conversation)
     if memory_failed is not None:
         raise memory_failed
     if session_failed is not None:
@@ -244,7 +247,7 @@ def share(project, *, conversation: str, name: str, by: str) -> Shared:
     conversation is untouched (its plan and its files go back to it too). If only the erasure of
     the private lines fails afterwards, the share stands and `private_erased` says so — the lines
     are then in both places and an operator is told by the log."""
-    from beeverforge.memory import thread, transcript
+    from beeverforge.memory import sealed, thread, transcript
     from beeverforge.memory.recall import forget_conversation as forget_remembered
     from beeverforge.paths import project_memory_dir
     from beeverforge.product import attachments, plans, shared
@@ -270,7 +273,8 @@ def share(project, *, conversation: str, name: str, by: str) -> Shared:
                 ("plan", lambda: plans.move_conversation(project, item.key, conversation)),
                 ("files", lambda: attachments.move_conversation(key, item.key, conversation)),
                 ("lines", lambda: transcript.erase(project, thread=item.key)),
-                ("entry", lambda: shared.forget(key, item.key))):
+                ("entry", lambda: shared.forget(key, item.key)),
+                ("key", lambda: sealed.forget(key, item.key))):
             try:
                 undo()
             except Exception:  # noqa: BLE001 — said, and the rest of the rollback goes on
@@ -294,6 +298,7 @@ def share(project, *, conversation: str, name: str, by: str) -> Shared:
         names = titles(key, owner)
         if names.pop(session_of(conversation), None) is not None:
             _write(key, owner, names)
+        sealed.forget(key, conversation)    # last: everything of it lives under the new one now
     except Exception:  # noqa: BLE001 — the share stands; the log says what stayed behind
         erased = False
         log.warning("BEEVERFORGE_PRODUCT_PRIVATE_LINES_NOT_ERASED product=%s shared=%s", key,

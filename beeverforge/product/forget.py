@@ -224,7 +224,7 @@ def conversations(where, members=()) -> dict[str, int]:
     RAISES `Unforgettable`, nothing deleted, for a partition somebody else also writes under and
     for a store that does not delete — `transcript.forget`'s two refusals, each in its own words.
     Anything else a store raises is raised as itself: a failure, never a refusal."""
-    from beeverforge.memory import thread, transcript
+    from beeverforge.memory import sealed, thread, transcript
 
     # THE STORE'S CAPABILITY IS CHECKED BEFORE ANYTHING GOES: the summaries and the memory events
     # are deleted by kind through the same store as the rows, and a refusal after the transcript
@@ -260,6 +260,7 @@ def conversations(where, members=()) -> dict[str, int]:
             counts["memory events"] = people.forget_product(where.key)
         except NotImplementedError as exc:
             raise Unforgettable(str(exc)) from exc
+    sealed.forget_all(where.key)    # last: nothing sealed for them opens again (ADR-0070)
     return counts
 
 
@@ -732,6 +733,7 @@ def backup(t: Target, *, root: Path | None = None, now: datetime | None = None) 
     repository's history is its own backup."""
     from beeverforge.adapters import board_db
     from beeverforge.adapters.tracker.registry import tracker_kind
+    from beeverforge.memory import sealed
     from beeverforge.observability.metrics import NullMetricsSink
     from beeverforge.observability.registry import deployment_metrics_sink
     from beeverforge.paths import product_state_dir, project_memory_dir
@@ -757,6 +759,10 @@ def backup(t: Target, *, root: Path | None = None, now: datetime | None = None) 
             memory = Path(project_memory_dir(member))
             if memory.is_dir():
                 shutil.copytree(memory, folder / "memory" / str(member.name))
+        # the keys of what is copied, or the copy could not be restored (ADR-0070)
+        keys = sealed.key_folder(t.where.key)
+        if keys.is_dir():
+            shutil.copytree(keys, folder / "keys" / keys.name)
         if t.where.marked:
             state = product_state_dir(t.where.key)
             for part in ("attachments", "sessions"):

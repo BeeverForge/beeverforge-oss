@@ -254,11 +254,12 @@ def test_deleting_a_conversation_erases_a_file_only_it_was_sent():
     shared = files.store(KEY, conversation=ANA_SESSION, name="a.png", data=PNG)
     files.store(KEY, conversation=BRUNO, name="b.png", data=PNG)
 
-    assert files.forget_conversation(KEY, ANA_SESSION) == 1
+    # each conversation holds a copy of its own, so both of hers go and his stays
+    assert files.forget_conversation(KEY, ANA_SESSION) == 2
     assert files.find(KEY, conversation=ANA_SESSION, ident=only.id) is None
     assert files.data_of(KEY, only) is None, "the bytes of a file nobody holds were kept"
-    assert files.find(KEY, conversation=BRUNO, ident=shared.id) is not None
-    assert files.data_of(KEY, shared) == PNG
+    his = files.find(KEY, conversation=BRUNO, ident=shared.id)
+    assert files.data_of(KEY, his) == PNG
 
 
 def test_the_transcript_keeps_which_files_a_line_carried(monkeypatch, tmp_path):
