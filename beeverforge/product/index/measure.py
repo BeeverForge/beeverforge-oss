@@ -29,11 +29,14 @@ import yaml
 
 SET_DIR = Path(__file__).with_name("measure_set")
 
-#: The floors, `(first 3, first 8)` questions, per pinned model, keyed by `Embedder.id`. Each is set
-#: a little under what was measured when the set was written, so that one question moving with a
-#: new release of a library is not an alarm and three are. A model that is not here has no floor:
-#: its counts are said and judged by nobody.
-FLOORS: dict[str, tuple[int, int]] = {}
+#: The floors, `(first 3, first 8)` questions, per pinned model, keyed by `Embedder.id`. Each is two
+#: questions under what was measured when the set was written (28 questions), so that one or two
+#: moving with a new release of a library are not an alarm and three are. By words alone the same
+#: set answers 5 and 7. A model that is not here has no floor: its counts are said, not judged.
+FLOORS: dict[str, tuple[int, int]] = {
+    "local:14b5eb39cb4ce566": (11, 13),  # potion-multilingual-128M: measured 13 and 15
+    "local:f65d0f325faadc1e": (8, 10),   # potion-base-8M, English only: measured 10 and 12
+}
 
 
 @dataclass(frozen=True)

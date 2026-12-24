@@ -131,8 +131,40 @@ jobs:
           name: test-ids-integration-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/beeverforge-test-ids/
 
+  # DOES THE PRODUCT'S SEARCH STILL FIND THE RIGHT SOURCE (#1302): the set of questions that ships
+  # with it, with the embedding library as pinned and the model the worker image carries. A library
+  # that moved and a search that fell back to exact words fail here; so does a model that is not
+  # there — nothing in this job skips.
+  search-measure:
+    runs-on: ubuntu-latest
+    env:
+      BEEVERFORGE_EMBED_MODEL: ${{ github.workspace }}/.embed-model
+      # the image's own default model, at the revision `adapters/embed/local.py` pins it at; the
+      # row hashes every file before it loads them, so another file is refused, not measured
+      EMBED_REVISION: 73908c3438cf03b6a01bcb9611d62b23d0726f08
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -c constraints.txt -e '.[embed]'
+      - uses: actions/cache@v4
+        id: model
+        with:
+          path: .embed-model
+          key: potion-multilingual-128M-${{ env.EMBED_REVISION }}
+      - if: steps.model.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .embed-model
+          for f in config.json tokenizer.json model.safetensors; do
+            curl -fsSL --retry 3 -o ".embed-model/$f" \
+              "https://huggingface.co/minishlab/potion-multilingual-128M/resolve/$EMBED_REVISION/$f"
+          done
+      - run: python -m beeverforge.product.index.measure
+
   test:
-    needs: [lint, unit, integration]
+    needs: [lint, unit, integration, search-measure]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -143,7 +175,7 @@ jobs:
       - name: every job passed
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
         run: |
-          echo "lint: ${{ needs.lint.result }}, unit: ${{ needs.unit.result }}, integration: ${{ needs.integration.result }}"
+          echo "lint: ${{ needs.lint.result }}, unit: ${{ needs.unit.result }}, integration: ${{ needs.integration.result }}, search measure: ${{ needs.search-measure.result }}"
           exit 1
       # each artifact apart, then each job's newest attempt alone (#417): a re-run job leaves its
       # earlier attempt's artifact in the run, and merged together an earlier file could win
