@@ -19,6 +19,7 @@ def _kind(card):
 
 @pytest.mark.parametrize("title", [
     "ADR for the cache", "[API] ADR for the cache", "ADR - the cache",
+    "REQ-0025: ADR for the cache", "REQ-0025 — Design record: the cache",
     "ADR para o cache", "Design record ADR-0006: how we cache",
 ])
 def test_a_title_that_is_the_records_own_is_documents(title):
@@ -27,6 +28,7 @@ def test_a_title_that_is_the_records_own_is_documents(title):
 
 @pytest.mark.parametrize("title", [
     "Implement the ADR for the cache", "ADR-0006 is not applied to the cache",
+    "REQ-0025: Show the ADR list", "REQ-0025: ADR-0006 is not applied to the cache",
     "ADRs for the team are missing from the search", "ADR page: add a filter",
     "ADR on the board renders broken", "Design record page: add a filter",
 ])

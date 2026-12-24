@@ -88,6 +88,15 @@ _TITLE_OPENS_WITH_THE_RECORD = re.compile(
     re.IGNORECASE)
 
 
+#: The requirement a card's title opens with, as a breakdown titles its cards ("REQ-0025: ADR for
+#: …"). It says whose card it is, not what the card delivers, so the title is read after it.
+_THE_REQUIREMENT_FIRST = re.compile(r"^\W*REQ-\d+\s*(?::|—|–|-)\s*", re.IGNORECASE)
+
+
+def _own_title(title: str) -> str:
+    return _THE_REQUIREMENT_FIRST.sub("", title)
+
+
 def _record_asked(text: str) -> bool:
     return bool(_RECORD_ASKED.search(text))
 
@@ -95,7 +104,7 @@ def _record_asked(text: str) -> bool:
 def _delivers_a_record(card) -> bool:
     """Whether a card's title or objective asks for a design record as its DELIVERY: stricter than
     `asks_for_a_record`, because a card taken for one is not built as code."""
-    title = str(getattr(card, "title", "") or "")
+    title = _own_title(str(getattr(card, "title", "") or ""))
     return bool(_record_asked(title) or _TITLE_OPENS_WITH_THE_RECORD.search(title)
                 or _TITLE_NAMES_THE_RECORD.search(title)
                 or _record_asked(str(getattr(card, "objective", "") or "")))
@@ -184,6 +193,7 @@ def paths_named(card) -> list[str]:
 
 def asks_for_a_record(title: str, *texts: str) -> bool:
     """Whether a card so titled, saying `texts`, asks for a design record as what it delivers."""
+    title = _own_title(title)
     return bool(_record_asked(title) or _TITLE_OPENS_WITH_THE_RECORD.search(title)
                 or _TITLE_IS_THE_RECORD.search(title) or any(_record_asked(t) for t in texts))
 
