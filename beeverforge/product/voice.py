@@ -4053,6 +4053,8 @@ _IMPORT_SAID = {
     "a_retired_fact": {"pt-BR": "é um fato aposentado", "en": "it is a retired fact"},
     "unreadable_manifest": {"pt-BR": "não consegui ler como YAML",
                             "en": "it could not be read as YAML"},
+    "unreadable_answers": {"pt-BR": "não consegui ler as respostas como o contrato pede",
+                           "en": "the answers could not be read under the handoff contract"},
     "no_register": {"pt-BR": ("o requisito não tem registro de decisões, então {rows} decisão(ões) "
                               "da pasta não foram escritas"),
                     "en": ("the requirement has no decision register, so {rows} decision(s) "
