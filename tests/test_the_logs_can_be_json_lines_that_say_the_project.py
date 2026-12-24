@@ -218,6 +218,9 @@ OUTSIDE_THE_LOG = {
         "main": "`python -m beeverforge.api.contract`, which writes or checks the integration "
                 "contract from a checkout",
         "_answer": "`--has-action`, answered to a terminal by the same command"},
+    "beeverforge/conformance/front_end.py": {
+        "main": "`python -m beeverforge.conformance.front_end`, which prints the default front "
+                "end's manifest to a terminal"},
     "beeverforge/adapters/extract/pdf.py": {
         "main": "the extraction's child process, whose stdout is the pipe its parent reads"},
     "beeverforge/product/evaluation/__main__.py": {
