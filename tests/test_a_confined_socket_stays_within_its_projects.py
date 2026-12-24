@@ -186,6 +186,23 @@ def test_a_floor_resubscription_outside_is_refused_as_unregistered_and_stays_put
         assert [row["name"] for row in inside["projects"]] == [CONFINED_PROJECT]
 
 
+def test_a_project_somebody_already_watches_is_shown_whole_to_who_turns_to_it(deployment):
+    """Nothing changes in it, so the shared reader publishes nothing: the socket is told anyway."""
+    client, token = deployment.client, deployment.confined_session
+    with client.websocket_connect(f"/api/stream?token={token}&project={CONFINED_PROJECT}") as one:
+        _until(one, lambda f: f["kind"] == "update")
+        deadline = time.monotonic() + 8
+        while not app_module._broadcast._seen.get(CONFINED_PROJECT):
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        with client.websocket_connect(f"/api/stream?token={token}") as other:
+            _until(other, lambda f: f["kind"] == "update")
+            other.send_json({"project": CONFINED_PROJECT})
+            told = _until(other, lambda f: f["kind"] == "update"
+                          and f.get("project") == CONFINED_PROJECT)[-1]
+    assert [row["name"] for row in told["projects"]] == [CONFINED_PROJECT] and "chat" in told
+
+
 def test_a_narrowed_confinement_closes_a_floor_socket_on_the_removed_project(deployment):
     client = deployment.client
     with client.websocket_connect(f"/api/stream?token={deployment.confined_session}&project="
