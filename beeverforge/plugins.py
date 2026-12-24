@@ -97,6 +97,13 @@ AXES: tuple[str, ...] = (
     # repository is an add-on — `none` ships, and so does the client of BeeverForge Knowledge, an
     # optional separate service (`adapters/knowledge_source/registry.py`). Off unless named.
     "knowledge_source",
+    # #273: how a deployment is told "project P changed" — `poll` (the default schedule) and the
+    # authenticated `http` receiver (`adapters/trigger/registry.py`). Polling stays the fallback.
+    "trigger",
+    # #274: where a product's documents are read from — `file` (the context-repository pass, the
+    # default) and `mcp` (a resource server speaking MCP, beside the file source), each row in
+    # `adapters/document_source/registry.py`.
+    "document_source",
     # ADR-0022: every lock the deployed processes take behind one kind → builder seam — `file`
     # (flock, default) and `shared` (a lease in a directory every host sees), by BEEVERFORGE_LOCK.
     "lock",
