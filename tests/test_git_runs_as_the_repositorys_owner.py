@@ -951,6 +951,9 @@ def _remote_calls(s: Scene, call) -> list[list[str]]:
                             [*cached, "clone", "--no-local", "--", repo, master]],
         _the_caches_refresh: [[*cached, "clone", "--no-local", "--branch", "main", "--", repo,
                                master],
+                              # whether it moved is asked first (#948), and it had
+                              [*cached, "ls-remote", "--symref", "--", repo, "HEAD",
+                               "refs/heads/main"],
                               [*cached, "fetch", "--", repo, spec]],
         _the_merge_with_the_base_not_out: [["git", "-C", repo, *pin, "fetch", "--", ".",
                                             f"{CARD}:main"]],

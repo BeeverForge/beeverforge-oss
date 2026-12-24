@@ -4753,14 +4753,15 @@ async def _product_status(*, project: str, by: Actor) -> Outcome:
                 detail=str(health or ""), measured_on=_measured_on(by))
 
 
-async def _filed_by_requirement(proj) -> tuple[dict[int, dict], dict]:
+async def _filed_by_requirement(proj, read: tuple[list, str] | None = None
+                                ) -> tuple[dict[int, dict], dict]:
     """What was filed for each requirement (#488) — the shared read in `product/filed.py`, run
     off the event loop. The live list and the published row read the same function."""
     import asyncio
 
     from beeverforge.product.filed import filed_by_requirement
 
-    return await asyncio.to_thread(filed_by_requirement, proj)
+    return await asyncio.to_thread(filed_by_requirement, proj, read=read)
 
 
 async def _product_requirements(*, project: str, by: Actor) -> Outcome:
@@ -4795,12 +4796,16 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
     module, proj, bad = _product_module(project, by=by)
     if bad:
         return bad
-    ctx = await asyncio.to_thread(module.context)
+    # THE DOCUMENTS AND THE BOARD ARE ASKED AT ONCE (#948): neither waits on the other's forge.
+    # ONE BOARD READ FOR THE LIST: what was filed and the corpus's findings each read it, which
+    # was twice the requests for one page
+    ctx, read = await asyncio.gather(asyncio.to_thread(module.context),
+                                     asyncio.to_thread(_read_for_the_list, module))
     if not ctx.available:
         return refused(UNAVAILABLE, ctx.reason or "the product corpus could not be read.",
                        project=proj.name)
     corpus = ctx.corpus
-    filed, nothing_filed = await _filed_by_requirement(proj)
+    filed, nothing_filed = await _filed_by_requirement(proj, read)
     # `came_from_the_code` IS THE SERVER'S VERDICT, sent so no surface derives its own (#182). It is
     # the predicate `ProductModule.accept` decides on — an entry a baseline pass read off the code
     # is accepted with NO work filed — and the page's confirm dialog says which of the two things
@@ -4830,6 +4835,21 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
                 findings=[{"level": f.level, "message": f.message, "path": getattr(f, "path", "")}
                           for f in findings],
                 measured_on=_measured_on(by))
+
+
+def _read_for_the_list(module) -> tuple[list, str] | None:
+    """The whole board through `module`, which then holds the window of it that its findings judge
+    — or None, and the reader reads for itself and says why it could not."""
+    from beeverforge.product.board import newest
+
+    try:
+        tickets, error = module._read_board(whole=True)
+    except Exception:  # noqa: BLE001 — the list stands without the board; the readers say so
+        log.warning("the board could not be read for the requirements list", exc_info=True)
+        return None
+    if not error:
+        module._board_tickets, module._board_read_empty = newest(tickets), not tickets
+    return tickets, error
 
 
 async def _the_whole_board(proj) -> tuple[list | None, dict]:

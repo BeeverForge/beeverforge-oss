@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import copy
 import json
 import logging
@@ -16,6 +17,7 @@ import os
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import dataclass
 from html import escape as _h
@@ -2961,6 +2963,14 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
     # cards, so asking for the names afterwards costs nothing (#591).
     placed = board.columns()
     names = board.column_names()
+    # THE OPEN CARD IS READ BESIDE THE LISTS, not after them (#948): its body and its thread are
+    # two more requests to a hosted tracker, and nothing in either list depends on them
+    reading = None
+    if (wanted := (card or "").strip()):
+        beside, context = ThreadPoolExecutor(max_workers=1), contextvars.copy_context()
+        reading = beside.submit(context.run, lambda: _card_detail(
+            tracker, wanted, project=proj, board=board, placed=placed))
+        beside.shutdown(wait=False)  # what was submitted still runs
     summaries = tracker.list_tickets(state="open")
 
     # A BOARD READ THAT FOUND NO COLUMNS IS NOT AN EMPTY BOARD (#689): nothing can be placed on it,
@@ -3008,9 +3018,7 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
         cards += delivered
         windows = {} if window is None else {"done": window}
 
-    detail = None
-    if (wanted := (card or "").strip()):
-        detail = _card_detail(tracker, wanted, project=proj, board=board, placed=placed)
+    detail = None if reading is None else reading.result()
 
     proposal = None
     if (asked := (pr or "").strip()):
