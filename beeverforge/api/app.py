@@ -2035,7 +2035,7 @@ async def floor_state(project: str = "", request: Request = None) -> dict:
 
     actor = _request_actor(request)
     inputs = await floor.gather(want=floor.EVERYTHING)
-    if actor is not None and actor.projects is not None and not project:
+    if actor is not None and actor.projects is not None:
         inputs = _confined_floor(inputs, actor.projects)
         inputs = await _with_the_confined_budget(inputs, actor.projects)
     answer = floor.state(inputs, project).as_dict()

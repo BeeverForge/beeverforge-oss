@@ -207,6 +207,11 @@ def test_causes_that_hold_everywhere_stay_for_a_confined_caller(deployment, monk
     # the cause holds for everybody; the pause note is free text that may name any project
     assert off["cause"] == "poller_paused" and "paused for all" not in str(off)
     assert off["confined_to"] == [CONFINED_PROJECT]
+    one = deployment.client.get(f"/api/v1/floor/{CONFINED_PROJECT}", headers=deployment.confined)
+    assert one.json()["cause"] == "poller_paused" and "paused for all" not in one.text
+    whole = deployment.client.get(f"/api/v1/floor/{CONFINED_PROJECT}",
+                                  headers=deployment.unconfined)
+    assert "paused for all" in whole.text
 
     async def down(*_a, **_kw):
         raise RuntimeError("the engine did not answer")
