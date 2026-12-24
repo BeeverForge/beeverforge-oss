@@ -7673,7 +7673,7 @@ async def _product_start(*, project: str, docs_repo: str, by: Actor, provider: o
 
     from beeverforge.product import before_code
 
-    if why := await asyncio.to_thread(_a_box_is_handed, token_env):
+    if why := await asyncio.to_thread(_a_box_is_handed, token_env, project=project):
         return refused(INVALID, f"{project} was not started: {why}. Nothing was changed.")
     try:
         got = await asyncio.to_thread(
@@ -7750,7 +7750,7 @@ async def _product_first_source(*, project: str, repo_path: str, by: Actor,
     making = _said_yes(create)
     planning = _said_yes(dry_run)
     consented = _said_yes(yes)
-    if why := await asyncio.to_thread(_a_box_is_handed, token_env):
+    if why := await asyncio.to_thread(_a_box_is_handed, token_env, project=found.name):
         return refused(INVALID, f"{found.name} was given no code repository: {why}. Nothing was "
                                 f"changed.", project=found.name)
     if planning and not making:
@@ -15314,7 +15314,7 @@ def _axis_options_write(kind: str, axis: str, asked: dict[str, object],
             continue
         write[key] = _option_value(key, accepted[key], value, held)
         if key == "token_env" and write[key] != held.get(key):
-            if why := _a_box_is_handed(write[key]):
+            if why := _a_box_is_handed(write[key], held.get(key)):
                 raise ValueError(why)
     return write, cleared
 
@@ -15367,21 +15367,30 @@ def _registry_token_names() -> set[str]:
     """Every variable name any registered project says holds one of its credentials."""
     from beeverforge.registry import ProjectRegistry, token_envs
 
-    return set().union(set(), *(token_envs(p) for p in ProjectRegistry().list()))
+    return {_bare(one) for p in ProjectRegistry().list() for one in token_envs(p)}
 
 
-def _a_box_is_handed(name: object) -> str:
+def _bare(name: object) -> str:
+    """The variable or stored name in `NAME`, `env:NAME` or `file:NAME`."""
+    return str(name or "").strip().split(":", 1)[-1].strip()
+
+
+def _a_box_is_handed(name: object, *already: object, project: str = "") -> str:
     """Why `name` may not become a factory, forge or tracker credential: a project's box or its
     image pull already names it (`_box_options_write` refuses the same pair asked the other way
-    round). `""` when none does."""
-    from beeverforge.registry import ProjectRegistry
+    round). `""` when none does, or when it is one of `already` or a credential `project` holds
+    now: asking again for what stands changes nothing."""
+    from beeverforge.registry import ProjectRegistry, token_envs
 
-    said = str(name or "").strip()
-    for project in ProjectRegistry().list() if said else ():
-        box = getattr(project, "box", None)
-        pull = str(getattr(box, "pull_credential", None) or "").split(":", 1)[-1]
-        if said in (getattr(box, "env", None) or ()) or said == pull:
-            return (f"`token_env` names {said}, which the box of {project.name} is handed (`env` "
+    said = _bare(name)
+    projects = ProjectRegistry().list() if said else []
+    held = {_bare(one) for one in already} | {
+        _bare(one) for p in projects if p.name == project for one in token_envs(p)}
+    for owner in projects if said not in held else ():
+        box = getattr(owner, "box", None)
+        if said in (getattr(box, "env", None) or ()) or said == _bare(
+                getattr(box, "pull_credential", None)):
+            return (f"`token_env` names {said}, which the box of {owner.name} is handed (`env` "
                     f"or `pull_credential`): code an agent wrote would read the credential. Name "
                     f"another variable, or take it off that box first")
     return ""
@@ -16126,7 +16135,7 @@ async def _project_add(*, project: str, repo_path: str, by: Actor, provider: obj
                     return refused(INVALID, f"{name} was not registered — "
                                            f"{' '.join(why.split())[:_REFUSAL_WHY_CHARS]}. "
                                            f"Nothing was changed.", project=name)
-            named = {str((getattr(fields.get(axis), "options", None) or {}).get("token_env") or "")
+            named = {_bare((getattr(fields.get(axis), "options", None) or {}).get("token_env"))
                      for axis in ("tracker", "forge")} - {""}
             values, _cleared = _box_options_write(None, box_asked, allow_image=True,
                                                   tokens=named)
@@ -16141,7 +16150,7 @@ async def _project_add(*, project: str, repo_path: str, by: Actor, provider: obj
                 fields["box"] = box_config
         for axis in ("tracker", "forge"):
             options_of = getattr(fields.get(axis), "options", None) or {}
-            if why := _a_box_is_handed(options_of.get("token_env")):
+            if why := _a_box_is_handed(options_of.get("token_env"), project=name):
                 raise ValueError(why)
     except ValueError as exc:
         return refused(INVALID, f"{name} was not registered — "
