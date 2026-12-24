@@ -134,15 +134,15 @@ class JobParams(BaseModel):
     #: a default deserialises fine on a history that predates it: an old job renders English,
     #: which is the same answer it would have given if nobody had configured anything.
     #:
-    #: Filled by `start_jobs`, which is an activity and may read the registry.
+    #: Stamped by every door that starts a job (`stamp.stamped_at_the_start`).
     language: str = ""
-    #: The box's TRAITS, stamped by the activity that starts the job — the same replay argument as
+    #: The box's TRAITS, stamped by every door that starts a job — the same replay argument as
     #: `language`, one field up, applied to the box axis being open to add-ons. The workflow asks
     #: `remote` (must a stop be sent when the job ends abnormally?) and `idempotent` (may a failed
     #: attempt be retried?), and `box_traits` answers from the BUILT-IN table alone because it
     #: runs in the workflow body: an add-on's traits come from `importlib.metadata`, which is
     #: I/O, and from a package that may not be installed on the worker doing the replay. So the
-    #: activity that starts the job looks the box up with the add-ons in view and writes the
+    #: door that starts the job looks the box up with the add-ons in view and writes the
     #: answer here, as data.
     #:
     #: `None` MEANS "NOT STAMPED" AND NOTHING ELSE: a history that predates this field, or a caller

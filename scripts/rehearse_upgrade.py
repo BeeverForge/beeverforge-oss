@@ -35,6 +35,7 @@ PIN = "BEEVERFORGE_VERSION"
 #: default back would publish the stack somewhere the operator did not choose.
 MOVED_PORTS: dict[str, str] = {
     "PANEL_PORT": "18787",
+    "BEEVERFORGE_CORE_PORT": "18786",
     "TEMPORAL_UI_PORT": "18080",
     "TEMPORAL_PORT": "17233",
 }

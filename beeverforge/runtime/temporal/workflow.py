@@ -2409,6 +2409,11 @@ class JobWorkflow:
     _place_since: str = ""
     _places_asked: int = 0
     _place_turn: dict | None = None
+    #: WHEN THE JOB LAST WENT BACK TO WORK after a wait ("" while it never waited), and whether an
+    #: approved release is running (`working`). State, never a command, as the place above: a job
+    #: in flight when this was installed says both on its replay.
+    _working_since: str = ""
+    _releasing: bool = False
     #: A STOP NOBODY ANSWERED: how many waits ran out (the key of each one's marker), whether the
     #: job ends on one now, whether it reads its own time at the merge, and whether it was told
     _waits_over: int = 0
@@ -2852,6 +2857,18 @@ class JobWorkflow:
         (`runtime/lane_places.py`). Asked by name."""
         return {"place": self._place, "since": self._place_since}
 
+    @workflow.query
+    def working(self) -> dict:
+        """`{since, releasing}`: when the job last went back to work after a wait - for a person, a
+        pause or its merge - and whether an approved release is running. `since` is "" while it
+        never waited. WHAT THE STUCK HOURS ARE COUNTED FROM: counted from the run's start, a job
+        answered the next morning was called stuck the moment it went on. Asked by name."""
+        return {"since": self._working_since, "releasing": self._releasing}
+
+    def _goes_back_to_work(self) -> None:
+        """A WAIT IS OVER, so the stuck hours start again. A field, not a command."""
+        self._working_since = workflow.now().isoformat()
+
     # ── the Tech Lead's session hears of a stop before any person ────────────────────────────────
 
     def _the_lead_is_first(self) -> bool:
@@ -3033,6 +3050,7 @@ class JobWorkflow:
         self._places_asked += 1
         if not workflow.patched(f"{_A_PLACE_IS_ASKED_FOR}-{self._places_asked}"):
             self._place, self._place_since = HELD, ""
+            self._goes_back_to_work()
             return ""
         now = workflow.now()
         self._place, self._place_since = ASKED, now.isoformat()
@@ -3059,6 +3077,7 @@ class JobWorkflow:
             self._place_turn = None
         if ask.done():
             self._place, self._place_since = HELD, ""
+            self._goes_back_to_work()
             try:
                 ask.result()
             except ActivityError as exc:      # it could not be asked: the job is not left standing
@@ -4105,8 +4124,9 @@ class JobWorkflow:
             act = default
         choice = self._choice
         self._paused = None
+        self._goes_back_to_work()
         # NO PERSON RELEASED IT: the clock did, and the card hears once it went through
-        self._passed_by_itself = (ci_park.short(result.note or "—")
+        self._passed_by_itself = (ci_park.short(result.note or "-")
                                   if not answered and kind != "impediment" else "")
         return act, choice, answered
 
@@ -8168,6 +8188,7 @@ class JobWorkflow:
         finally:
             self._merge_wait = None
             self._watched = None
+            self._goes_back_to_work()   # the watch is over: its wait is not in the stuck hours
 
     async def _only_the_factory_touched_it(self, params: JobParams, pr_url: str) -> bool:
         """ADR-0003, "One exception, 2026-12-20": whether every commit of `pr_url` after the one
@@ -9334,18 +9355,22 @@ class JobWorkflow:
         if another is not None:
             await self._another_change(params, another)    # continues as new; never returns
         assert self._approval is not None
-        released = await self._until_its_deploys_end(
-            release_prod,
-            ReleaseInput(project=params.project, issue=params.issue, **self._approval,
-                         correlation_id=params.correlation_id,
-                         **self._promotion_box(
-                             params, live=workflow.patched("promotion-box-kind"))),
-            start_to_close_timeout=timedelta(minutes=40),  # > the launcher's 30min (R2)
-            heartbeat_timeout=timedelta(seconds=120),
-            # single-attempt: it posts a non-idempotent "prod release approved by @x"
-            # comment before the idempotent tag, so a retry would duplicate it (M7).
-            retry_policy=once(release_prod),
-        )
+        self._releasing = True      # `stop` does not end it in the middle (`working`)
+        try:
+            released = await self._until_its_deploys_end(
+                release_prod,
+                ReleaseInput(project=params.project, issue=params.issue, **self._approval,
+                             correlation_id=params.correlation_id,
+                             **self._promotion_box(
+                                 params, live=workflow.patched("promotion-box-kind"))),
+                start_to_close_timeout=timedelta(minutes=40),  # > the launcher's 30min (R2)
+                heartbeat_timeout=timedelta(seconds=120),
+                # single-attempt: it posts a non-idempotent "prod release approved by @x"
+                # comment before the idempotent tag, so a retry would duplicate it (M7).
+                retry_policy=once(release_prod),
+            )
+        finally:
+            self._releasing = False
         # THE OUTCOME, EITHER WAY. A production release that succeeded and a production release
         # that failed were equally silent — and the second is the one somebody needs to hear.
         if workflow.patched("promotion-tail-speaks"):

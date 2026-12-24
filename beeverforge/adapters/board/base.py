@@ -634,6 +634,15 @@ def option_line(option: str, mapping: dict[str, str]) -> str:
     return f"{option}: '{value.replace(chr(39), chr(39) * 2)}'"
 
 
+def shown_columns(board) -> dict[str, str] | None:
+    """`board.columns()` for a reader that only SHOWS the board (#1472): a row that keeps a short
+    shared copy (`shared_columns`) answers from it, any other is read. NEVER for a read that
+    decides a write: that one calls `columns()`."""
+    if callable(getattr(type(board), "shared_columns", None)):
+        return board.shared_columns()
+    return board.columns()
+
+
 def items_with_labels(board, status: str) -> list[tuple[str, list[str]]]:
     """The pickup column `status` of `board` as `(ref, labels)`, in board order — the ONE place
     generic code asks for a queue with its labels (`Labelled`).

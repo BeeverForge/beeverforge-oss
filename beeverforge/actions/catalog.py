@@ -1211,6 +1211,7 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
     from beeverforge.runtime.claims import shared_board
     from beeverforge.runtime.temporal import TASK_QUEUE, max_concurrent_jobs
     from beeverforge.runtime.temporal.io import JobParams, default_sandbox
+    from beeverforge.runtime.temporal.stamp import image_the_registry_names, stamped_at_the_start
 
     proj, bad = _project(project)
     if bad:
@@ -1339,11 +1340,12 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
     if why := durable_refusal(scan_sandbox):
         return refused(INVALID, why, started=[], skipped=todo, todo=todo, running=running)
     try:
-        scan_image = resolve_box_image(proj, sandbox=scan_sandbox)
+        resolve_box_image(proj, sandbox=scan_sandbox)     # a `box.image` it cannot honour
         # …and the prefix this deployment asks for its job branches is one (#742), before any card
         namespace.job_branch_prefix()
     except ValueError as exc:
         return refused(INVALID, str(exc), started=[], skipped=todo, todo=todo, running=running)
+    stamps = stamped_at_the_start(proj, scan_sandbox)
 
     # Start only as many as the floor can take (in board order); the rest wait in TO-DO. `claimed`
     # counts BOTH fresh starts AND AlreadyStarted skips against the floor.
@@ -1417,7 +1419,8 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
                 await client.start_workflow(
                     "JobWorkflow",
                     JobParams(project=proj.name, issue=issue, sandbox=scan_sandbox,
-                              image=scan_image, adjust_passes=proj.adjust_passes,
+                              image=image_the_registry_names(proj), **stamps,  # #1435
+                              adjust_passes=proj.adjust_passes,
                               branch_prefix=prefix,  # #742
                               shared_board=shared_board(proj),  # #749
                               queue_position=position,  # #507
@@ -1795,6 +1798,7 @@ async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote:
     from beeverforge.runtime.card_repo import branch_id_of_a_job
     from beeverforge.runtime.claims import shared_board
     from beeverforge.runtime.temporal.io import JobParams
+    from beeverforge.runtime.temporal.stamp import image_the_registry_names, stamped_at_the_start
 
     # A DURABLE JOB RUNS ON THE WORKER, so its box must bound more than the code state — the
     # agent's arbitrary code would otherwise execute in the worker's own filesystem, beside the
@@ -1817,8 +1821,10 @@ async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote:
 
     try:
         branch = await asyncio.to_thread(branch_id_of_a_job, found, issue)
+        resolve_box_image(found, sandbox=sandbox)     # a `box.image` it cannot honour
         params = JobParams(project=found.name, issue=issue, sandbox=sandbox, promote=promote,
-                           image=resolve_box_image(found, sandbox=sandbox),
+                           image=image_the_registry_names(found),
+                           **stamped_at_the_start(found, sandbox),  # #1435
                            branch_prefix=await asyncio.to_thread(  # #742
                                job_branch.for_a_new_job, found, issue),
                            adjust_passes=found.adjust_passes,
@@ -3606,6 +3612,7 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
     from beeverforge.lifecycle import CardEvent
     from beeverforge.lifecycle.ports import Ports
     from beeverforge.runtime.temporal import view as tv
+    from beeverforge.techlead.watch import long_running_hours
     from beeverforge.util.causes import first_message
 
     found, tracker, board, bad = _board_pair(project)
@@ -3639,6 +3646,22 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
             f"#{issue} is not stuck — it is waiting on {what}, which is the platform working. "
             f"Answer it with `{how}` instead. Stopping a job somebody is about to advance loses "
             f"the run, and `stop` is for a job nothing else can reach.")
+
+    # AN APPROVED RELEASE IS NOT ENDED IN THE MIDDLE. It waits on nobody, so the check above does
+    # not refuse it, and a terminate was taken while the release ran. Refused for as long as it is
+    # not the stuck job, by the rule that draws the button (`view.is_wedged`); past it, this is the
+    # way out of a release that hangs.
+    at_work = await tv.what_it_says_of_its_work(handle)
+    # FROM THE START WHEN IT NAMES NO MOMENT, as the button counts (`view.hours_at_work`)
+    if at_work.get("releasing") and not tv.is_wedged(
+            {"action": None,
+             "start_time": at_work.get("since") or getattr(described, "start_time", None)},
+            live=True):
+        return refused(
+            CONFLICT,
+            f"#{issue} is not stuck — its approved release is running, which is the platform "
+            f"working, and stopping it now would end it in the middle. `stop` takes it once the "
+            f"release has run for more than {long_running_hours():g} hours.")
 
     why = str(reason or "").strip()[:280]
     claim = {"said": ""}
@@ -8224,10 +8247,10 @@ def _breakdown_said(proj, number: int, filed: list[dict]) -> str:
 
     backlog = ""
     try:
-        from beeverforge.adapters.board import build_board
+        from beeverforge.adapters.board import build_polled_board
         from beeverforge.adapters.board.base import stage_column
 
-        board = build_board(proj)
+        board = build_polled_board(proj)
         backlog = stage_column(board, "backlog") if board is not None else ""
     except Exception as exc:  # noqa: BLE001 — a column's name is a courtesy; the outcome is not
         log.info("could not ask %s's board what it calls its backlog (%s) — the platform's word "
@@ -17749,7 +17772,8 @@ CATALOG: dict[str, ActionSpec] = {
                         "from the beginning once the card changes or a person says on it what the "
                         "next run should do (a product admin may start it as it is with "
                         "force=yes). Never for a job that is WAITING on somebody; that is the "
-                        "platform working and it has its own verb",
+                        "platform working and it has its own verb. An approved release is not "
+                        "ended until it has run longer than the stuck hours",
         ),
         ActionSpec(
             name="claim_release",

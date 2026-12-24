@@ -1,19 +1,19 @@
 # The front end's API — what a screen built on BeeverForge may rely on
 
-BeeverForge's core serves an API, and the panel is its **default front end**: a page that uses this
-API and nothing else (#561). A deployment may turn the page off (`BEEVERFORGE_DEFAULT_FRONT_END`,
-see `docs/configuration.md`) and build screens of its own on the same API. This document is that
-API's contract: the credentials, the refusals, every route, and the streams. To build a screen of
-your own, start with [building-a-front-end.md](building-a-front-end.md).
+BeeverForge's core serves an API, and the panel is a **front end** on it: a page that uses this API
+and nothing else (#561). A deployment may turn the panel off (`docs/configuration.md`, "The default
+front end, on or off") and build screens of its own on the same API. This document is that API's
+contract: the credentials, the refusals, every route, and the streams. To build a screen of your
+own, start with [building-a-front-end.md](building-a-front-end.md).
 
 It is pinned: `tests/test_the_front_end_api_is_a_contract.py` fails when a route exists that this
 document does not list, when a row here names a route that does not exist or sits in another area,
 and when the default front end calls anything not listed here.
 
 **A worked example.** [BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel)
-is a whole front end built on this contract and nothing else: the panel rebuilt in React, which is to
-replace the default front end ([ADR-0059](../adr/0059-the-react-panel-replaces-panel-html.md)), in a
-repository of its own and served by an image of its own in front of the core. It copies
+is a whole front end built on this contract and nothing else: the panel the compose stack opens,
+rebuilt in React ([ADR-0059](../adr/0059-the-react-panel-replaces-panel-html.md)) in a repository of
+its own and served by an image of its own in front of the core. It copies
 [`openapi.json`](openapi.json), [`events.schema.json`](events.schema.json) and
 [`vocabulary.json`](vocabulary.json) at one commit of this repository, the one its
 `contract/core-ref` names, and generates its types from them. It reads the server's words from
@@ -821,13 +821,13 @@ alone, and so does what is said in a conversation not every reader of the produc
 
 ## 5. What is not here yet
 
-The default front end is a module of its own, `beeverforge/frontend.py`; it still ships with the API,
-in the same process and image, and is turned off by its setting. The guide to one of your own, with a
-minimal example, is [building-a-front-end.md](building-a-front-end.md). A whole one is
-[BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel) (above):
-the panel built outside this tree on this contract alone, which the compose file runs as the
-service `panel` when `.env.compose` turns it on, and which replaces the default front end at
-BeeverForge/beeverforge-panel#20. Only the reads that declare
+The page the core used to be opened on is a module of its own, `beeverforge/frontend.py`; it still
+ships with the API, in the same process and image, turned off on the compose stack, and is deleted at
+BeeverForge/beeverforge-panel#21. The guide to a front end of your own, with a minimal example, is
+[building-a-front-end.md](building-a-front-end.md). A whole one is
+[BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel) (above): the panel
+built outside this tree on this contract alone, which the compose file runs as the service `panel`.
+Only the reads that declare
 their model are under `/api/v1/` (#678, #940); the actions and the deliberately unversioned reads
 (section 3) are not versioned yet. One stream sends the envelope
 [`events.schema.json`](events.schema.json) describes (section 4): `/api/v1/events`, with an `id` a
