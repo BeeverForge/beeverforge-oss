@@ -1364,6 +1364,11 @@
           "title": "Ticket Id",
           "type": "string"
         },
+        "correlation_id": {
+          "default": "",
+          "title": "Correlation Id",
+          "type": "string"
+        },
         "kind": {
           "enum": [
             "state",

@@ -42,6 +42,8 @@ implemented by none of them.**
 from __future__ import annotations
 
 import asyncio
+import dataclasses
+import functools
 import hashlib
 import inspect
 import logging
@@ -369,6 +371,40 @@ def _old_way_approval(found, by: Actor, params: dict[str, object]) -> bool:
     return subject is not None and bool(getattr(subject, "known", False))
 
 
+def _with_audit_record(call):
+    """Wrap `perform` so every return path leaves one durable audit record (#43).
+
+    The record is built after the row's own Outcome comes back — allowed or refused, early or
+    after the runner — with the transport's correlation id (taken from the request header, the
+    CLI's generated id, or one generated here), inside a context the job's events read. A sink
+    that cannot write is logged and never fails the action."""
+    @functools.wraps(call)
+    async def audited(name: str, /, *, by: Actor, **params: object) -> Outcome:
+        from beeverforge.observability import audit as _audit
+
+        key = (name or "").strip().lower()
+        correlation_id = (_audit.sanitize_correlation_id(getattr(by, "correlation_id", ""))
+                          or _audit.new_correlation_id())
+        actor = dataclasses.replace(by, correlation_id=correlation_id)
+        with _audit.correlation_scope(correlation_id):
+            outcome = await call(name, by=actor, **params)
+        def write() -> None:
+            _audit.emit(_audit.make_record(
+                action=key, by=actor, params=_loggable(key, params, outcome),
+                ok=outcome.ok, code=outcome.code,
+                reason="" if outcome.ok else str(outcome.data.get("reason") or "")))
+
+        try:
+            # OFF THE LOOP: it reads the registry and writes the store, and a locked store waits
+            await asyncio.to_thread(write)
+        except Exception as exc:  # noqa: BLE001 — the action's answer stands whatever it did
+            log.warning("could not build the audit record for %s (%s)", key, str(exc)[:160])
+        return outcome
+
+    return audited
+
+
+@_with_audit_record
 async def perform(name: str, /, *, by: Actor, **params: object) -> Outcome:
     """Run one action. Always returns an `Outcome`; only what is not an `Exception` passes through.
 

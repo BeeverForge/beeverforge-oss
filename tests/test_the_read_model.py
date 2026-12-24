@@ -91,6 +91,10 @@ def _fill(name: str, member: str) -> list[str]:
         return ["", "all"]
     if name == "done_offset":
         return ["0"]
+    if name in ("actor", "action", "outcome", "since", "until"):
+        # THE AUDIT READ'S FILTERS (#203): each is optional, and the empty value asks for every
+        # record — the bed plants no audit row, so the route answers its empty list and is walked.
+        return [""]
     if name == "cursor":
         # THE CARD'S THREAD: the first page; its next page has the same shape
         return [""]

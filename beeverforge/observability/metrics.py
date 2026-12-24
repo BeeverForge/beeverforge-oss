@@ -89,6 +89,9 @@ MetricKind = Literal["agent_run", "job", "product_sweep", "techlead_watch", "age
                      # One ESCAPED or FALSE HOLD, counted once (ready-before-the-lane §4): read by
                      # the costs read and the operators' view, and what feeds the labelled set.
                      "readiness_count",
+                     # One call to `actions.perform`, allowed or refused (#43): the durable audit
+                     # record, append-only, under its own kind (`observability/audit.py`).
+                     "audit",
                      # What the Tech Lead's loop diagnosed, tried and with what result on a card,
                      # one append-only row each (`techlead/tried.py`): its budget, the record a
                      # person reads when it escalates, and in shadow what it WOULD have done.
