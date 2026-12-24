@@ -23,6 +23,7 @@ COORDINATOR_QUERIES = {"recent": []}
 
 _TYPE = re.compile(r"""WorkflowType = (["'])(\w+)\1""")
 _RUNNING = re.compile(r"""\(?ExecutionStatus = (["'])Running\1\)?""")
+_STARTS = re.compile(r'''WorkflowId STARTS_WITH "([^"\\]+)"''')
 
 
 def _not_found(what: str) -> RPCError:
@@ -105,15 +106,18 @@ class Engine:
 
     # ── the client ──────────────────────────────────────────────────────────────────────────────
     def list_workflows(self, query: str):
-        kind, running = None, False
+        kind, running, starts = None, False, ("",)
         for clause in query.split(" AND "):
             if found := _TYPE.fullmatch(clause):
                 kind = found[2]
             elif _RUNNING.fullmatch(clause):
                 running = True
+            elif all(ids := [_STARTS.fullmatch(one)
+                             for one in clause.removeprefix("(").removesuffix(")").split(" OR ")]):
+                starts = tuple(one[1] for one in ids)
             else:
                 raise NotImplementedError(f"this double does not filter by {clause!r}")
-        listed = [run for run in reversed(self.runs) if run.kind == kind
+        listed = [run for run in reversed(self.runs) if run.kind == kind and run.id.startswith(starts)
                   and (not running or run.status == WorkflowExecutionStatus.RUNNING)]
 
         async def _iterate():

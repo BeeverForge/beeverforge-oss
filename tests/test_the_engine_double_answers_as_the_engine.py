@@ -185,6 +185,32 @@ async def test_the_job_list_and_the_running_one(client):
     assert set(_told(running)) == set(WHOLE) - {"beeverforge-beta-5"}
 
 
+async def test_a_confined_job_list_is_asked_of_the_engine_and_not_sifted_from_all_of_it(
+        client, monkeypatch):
+    """A reader whose projects never fill the limit would otherwise read the whole history."""
+    handed, listing = [], client.list_workflows
+
+    def _counted(query):
+        async def _iterate():
+            async for wf in listing(query):
+                handed.append(wf.id)
+                yield wf
+        return _iterate()
+
+    monkeypatch.setattr(client, "list_workflows", _counted)
+    alpha = {"beeverforge-alpha-1", "beeverforge-alpha-2"}
+
+    rows = await view.list_jobs(client, "default", projects=frozenset({"alpha"}))
+    assert _told(rows) == {wf_id: WHOLE[wf_id] for wf_id in alpha}
+    assert set(handed) == alpha
+
+    running = await view.list_jobs(client, "default", query='ExecutionStatus = "Running"',
+                                   projects=frozenset({"alpha", "beta"}))
+    assert set(_told(running)) == alpha | {"beeverforge-beta-3", "beeverforge-beta-4"}
+    handed.clear()
+    assert await view.list_jobs(client, "default", projects=frozenset()) == [] and not handed
+
+
 async def test_the_verdicts_and_the_coordinators_messages(client):
     jobs = [{"workflow_id": "beeverforge-alpha-1"}, {"workflow_id": "beeverforge-beta-4"},
             {"workflow_id": "beeverforge-beta-404"}]
