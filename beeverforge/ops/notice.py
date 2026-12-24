@@ -688,8 +688,8 @@ def _left_of_the_factorys_own(project, one: dict, report: str, language) -> None
     if one.get("card"):
         from beeverforge.runtime.endings import ask_about_a_card_left_by_the_tech_lead
 
-        ask_about_a_card_left_by_the_tech_lead(project, str(one["card"]), "\n".join(
-            x for x in (str(one.get("seen") or ""), report) if x))
+        ask_about_a_card_left_by_the_tech_lead(project, str(one["card"]),
+                                               str(one.get("seen") or ""), report)
         return
     log.error("BEEVERFORGE_ROLE_WORK_NOT_SETTLED project=%s id=%s: %s — the Tech Lead's session "
               "left it: %s", getattr(project, "name", "?"), one["id"],
@@ -698,17 +698,29 @@ def _left_of_the_factorys_own(project, one: dict, report: str, language) -> None
         notice_left_by_the_tech_lead(tried=_account(report), language=spoken)), language)
 
 
+def is_the_factorys_own(project, notice_id: str) -> bool:
+    """Whether the session holds this notice and THE FACTORY raised it of its own work: one that no
+    operator is told of. RAISES when the messages could not be read."""
+    one = _of_the_session(project, notice_id)
+    return one is not None and one["first"] and str(one.get("by")) == FACTORY
+
+
 def back_to_people(project) -> int:
     """EVERY NOTICE THE SESSION STILL HAS, GIVEN TO THE PEOPLE: for a project whose Tech Lead is a
     session no more, where nobody would read them again. How many. NEVER RAISES."""
     given = 0
     try:
-        for one in for_the_tech_lead(project):
-            if one["first"] and to_people(project, one["id"], tried="") is not None:
-                given += 1
+        kept = [one for one in for_the_tech_lead(project) if one["first"]]
     except Exception as exc:  # noqa: BLE001 — asked again at the next round
         log.warning("BEEVERFORGE_OPERATOR_NOTICE_NOT_GIVEN_BACK project=%s (%s)",
                     getattr(project, "name", "?"), str(exc)[:160])
+        return 0
+    for one in kept:
+        try:
+            given += to_people(project, one["id"], tried="") is not None
+        except Exception as exc:  # noqa: BLE001 — this one again at the next round; not the others
+            log.warning("BEEVERFORGE_OPERATOR_NOTICE_NOT_GIVEN_BACK project=%s id=%s (%s)",
+                        getattr(project, "name", "?"), one["id"], str(exc)[:160])
     return given
 
 

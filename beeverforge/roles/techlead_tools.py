@@ -1265,6 +1265,9 @@ def report_outside(desk: Desk, what: str, evidence: str, what_must_be_done: str,
     stop = session_stops.stop_key_wake(ref, gate, told, what)
     if stop is not None:
         where = handed_over.to_people(desk.project, stop, words)
+        if not where:
+            raise Refused("Nobody could be told just now, and nothing was changed. Try again in a "
+                          "moment.")
     else:
         sent = notice.notify(desk.project, seen=words, card=ref, by=notice.SESSION_LEAD,
                              kind=notice.OUTSIDE, matter=what, whole=True)

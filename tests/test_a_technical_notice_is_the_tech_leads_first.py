@@ -212,6 +212,62 @@ def test_what_it_leaves_of_such_a_card_is_asked_of_who_asked_and_never_of_the_op
     assert len(asked.of_people) == 2, "one it had and closed today goes to the people at once"
 
 
+@pytest.fixture()
+def readable(monkeypatch):
+    """A tracker whose cards can be read, or not."""
+    from beeverforge.product.module import ProductModule
+
+    cards = SimpleNamespace(down=False)
+
+    def get_ticket(card):
+        if cards.down:
+            raise RuntimeError("the tracker did not answer")
+        return SimpleNamespace(id=card)
+
+    monkeypatch.setattr(ProductModule, "_tracker", lambda self: SimpleNamespace(
+        get_ticket=get_ticket, comment=lambda *a: None))
+    return cards
+
+
+def test_the_product_owner_is_not_told_what_the_tech_lead_was_told_to_do(
+        floor, said, asked, readable):
+    project = _is_a_session(floor)
+    _is_refused(project)
+    [wake] = what_stopped.open_notices(project)
+    handed_over.to_people(project, wake, "Which table is meant is not written anywhere.")
+    assert asked.of_people == [f"{WHY} Which table is meant is not written anywhere."]
+
+
+@pytest.mark.parametrize("answer", ["not asked: x", "did-not-ask: ledger: x", "the tracker"])
+def test_one_nobody_could_be_asked_about_stays_with_the_session_and_reaches_no_operator(
+        floor, said, asked, readable, monkeypatch, tmp_path, answer):
+    from beeverforge.roles import techlead_session
+    from beeverforge.runtime import endings
+
+    project = _is_a_session(floor)
+    _is_refused(project)
+    [wake] = what_stopped.open_notices(project)
+    readable.down = answer == "the tracker"
+    with monkeypatch.context() as patch:
+        if not readable.down:
+            patch.setattr(endings, "ask_the_product_owner", lambda *a, **k: answer)
+        assert not techlead_session._hand_over(project, tmp_path, wake, {})
+    assert _inbox(project) == [] and len(notice.for_the_tech_lead(project)) == 1
+    readable.down = False
+    assert techlead_session._hand_over(project, tmp_path, wake, {})
+    assert len(asked.of_people) == 1 and notice.for_the_tech_lead(project) == []
+
+
+def test_one_that_cannot_be_given_back_does_not_hold_the_others(floor, said, asked, readable):
+    project = _is_a_session(floor)
+    _is_refused(project)
+    assert _did_not_finish(project)
+    readable.down = True
+    assert notice.back_to_people(project) == 1
+    [left] = notice.for_the_tech_lead(project)
+    assert left["card"] == "4" and _inbox(project) == []
+
+
 def test_work_that_did_not_finish_is_kept_for_the_session_and_not_said_to_be_when_it_is_not(
         floor, said, monkeypatch):
     from beeverforge.memory import messages

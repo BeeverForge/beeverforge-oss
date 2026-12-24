@@ -1654,17 +1654,34 @@ def the_tech_lead_corrects_it(project, card: str, reason: str, finding: object =
         return False
 
 
-def ask_about_a_card_left_by_the_tech_lead(project, card: str, reason: str) -> None:
-    """What the Tech Lead's session left of such a card, put to the product owner and to whoever
-    asked for it (`ask_the_product_owner`). RAISES when nobody could be asked: the caller keeps the
-    notice."""
+def _why_not_as_written(seen: str) -> str:
+    """What was found, out of what the Tech Lead was told (`not_as_written`): what it was told to do
+    about it is not said to a person."""
+    for words in _SAID.values():
+        before, after = words["not_as_written"].split("{why}")
+        if seen.startswith(before) and seen.endswith(after.rstrip()):
+            return seen.removeprefix(before).removesuffix(after.rstrip()).strip()
+    return seen
+
+
+def ask_about_a_card_left_by_the_tech_lead(project, card: str, seen: str, report: str) -> None:
+    """What the Tech Lead's session left of such a card (`seen`, as it was told, and its own
+    `report`), put to the product owner and to whoever asked for it (`ask_the_product_owner`).
+    RAISES when the question could not be put: the caller keeps the notice."""
     from beeverforge.product.module import ProductModule
+    from beeverforge.runtime.temporal.asks import DID_NOT_ASK
 
     tracker = ProductModule(project, via="api")._tracker()
-    put = ask_the_product_owner(project, tracker, tracker.get_ticket(card), reason, twice=False,
-                                comment=tracker.comment, event_id=lambda name: "",
-                                now=lambda: datetime.now(UTC).isoformat())
-    if put.startswith("not asked"):
+    ticket = tracker.get_ticket(card)
+    if ticket is None:
+        raise RuntimeError(f"card {card} could not be read")
+    history = history_of(project, card)
+    ended = next((e for e in streak(history) if e.outcome == REFINEMENT), None) if history else None
+    put = ask_the_product_owner(
+        project, tracker, ticket, " ".join(x for x in (_why_not_as_written(seen), report) if x),
+        twice=False, found_by=ended.found_by if ended else "", comment=tracker.comment,
+        event_id=lambda name: "", now=lambda: datetime.now(UTC).isoformat())
+    if put.startswith(("not asked", f"{DID_NOT_ASK}:")):
         raise RuntimeError(put)
 
 

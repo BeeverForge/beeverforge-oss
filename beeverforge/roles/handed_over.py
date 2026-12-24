@@ -70,10 +70,17 @@ def what_it_tried(project, stop: Wake, row: Mapping, at_home: Path) -> str:
 
 def to_people(project, stop: Wake, tried: str) -> str:
     """Tell the people of `stop`, by its own road. `tried` is what the session says, or
-    `what_it_tried`; "" when it never answered. Answers where it went, for the log."""
+    `what_it_tried`; "" when it never answered. Answers where it went, for the log; "" when it is
+    of the factory's own work and could not be told just now: no operator is told of that (#1275),
+    so the session keeps it and it is handed over again."""
     where = (_by_its_job(project, stop, tried) if about_of(stop.key) else
              _its_deploy(project, stop, tried) if stop.key.startswith(DEPLOY) else
              _as_its_notice(project, stop, tried) if stop.key.startswith(NOTICE) else "")
+    if not where and _is_the_factorys_own(project, stop):
+        log.error("BEEVERFORGE_TECHLEAD_NOT_HANDED_OVER project=%s stop=%s: nobody could be told "
+                  "just now; it is tried again at the next look",
+                  getattr(project, "name", "?"), stop.key)
+        return ""
     if not where:
         _in_the_inbox(project, stop, tried)
         where = "the operators' inbox"
@@ -151,6 +158,19 @@ def _as_its_notice(project, stop: Wake, tried: str) -> str:
                     getattr(project, "name", "?"), stop.key, str(exc)[:200])
         return ""
     return "its own notice" if there is not None else "nobody: it is answered"
+
+
+def _is_the_factorys_own(project, stop: Wake) -> bool:
+    from beeverforge.ops import notice
+
+    if not stop.key.startswith(NOTICE):
+        return False
+    try:
+        return notice.is_the_factorys_own(project, stop.key.removeprefix(NOTICE))
+    except Exception as exc:  # noqa: BLE001 — whose it is cannot be read: tried again, not guessed
+        log.warning("BEEVERFORGE_TECHLEAD_NOTICE_UNREAD project=%s %s (%s)",
+                    getattr(project, "name", "?"), stop.key, str(exc)[:200])
+        return True
 
 
 #: What stopped, for a person, by what its key begins with; the address it names is added.
