@@ -612,6 +612,7 @@ _A_SERVICE_IS_TRIED_AGAIN = "a-service-that-did-not-answer-is-tried-again-soon"
 #: THE MARKER OF A STOP RUN ONCE MORE BEFORE ANYBODY IS ASKED (`_one_more_run`), suffixed with the
 #: stop it is, and asked only where one is due: a job parked on such a stop before this replays it.
 _A_STOP_IS_RUN_ONCE_MORE = "a-stop-is-run-once-more-before-a-person"
+_A_STOP_THAT_PASSED_IS_SAID = "a-stop-that-passed-by-itself-is-said-on-the-card"
 #: …BUT NOT ONE OF A JOB SOMEBODY CANCELLED. Asked only of such a job, after the marker above, so a
 #: history that ran it again replays as it did.
 _A_CANCELLED_JOB_IS_NOT_RUN_AGAIN = "a-cancelled-job-is-not-run-once-more"
@@ -2515,6 +2516,8 @@ class JobWorkflow:
         #: THE TRIES OF A SERVICE THAT DID NOT ANSWER (`_the_next_try`): since when, how many, the
         #: seconds waited between them and when the last one began; and whether they are over
         self._tries: dict | None = None
+        #: why the job stopped, while the last wait was ended by the clock and no person
+        self._passed_by_itself = ""
         self._given_up = False
         self._service_stops = 0
         #: since when a run that costs a pass is run again by itself, on its own shorter bound
@@ -4084,6 +4087,9 @@ class JobWorkflow:
             act = default
         choice = self._choice
         self._paused = None
+        # NO PERSON RELEASED IT: the clock did, and the card hears once it went through
+        self._passed_by_itself = (ci_park.short(result.note or "—")
+                                  if not answered and kind != "impediment" else "")
         return act, choice, answered
 
     def _as_told(self, result: RunResult, kind: str = "impediment") -> dict | None:
@@ -4367,6 +4373,15 @@ class JobWorkflow:
         except ActivityError:
             workflow.logger.warning("#%s: who acts now (%s) was not said on the card",
                                     self._params.issue, said)
+
+    async def _say_it_passed(self, result: RunResult) -> None:
+        """One line on the card when a job the factory released got past what stopped it."""
+        if not self._passed_by_itself or result.state in (*_A_PARK, JobState.SKIPPED):
+            return
+        why, self._passed_by_itself = self._passed_by_itself, ""
+        if workflow.patched(_A_STOP_THAT_PASSED_IS_SAID):
+            await self._say_who_acts(
+                "park.passed.pr" if result.state == JobState.PR_OPEN else "park.passed", why=why)
 
     @staticmethod
     def _pause_backoff(resumes: int, retry_at: str | None = None) -> timedelta:
@@ -7595,7 +7610,7 @@ class JobWorkflow:
             f"Skipped from the operator's surface — the factory has stopped working on this and "
             f"the queue is free. {left} What it was skipped from: {why[:400]}"
             + (f"\n\n{kept_said}" if kept_said else ""),
-            open_pr=pr, event_id=self._skip_event())
+            open_pr=pr, event_id=self._skip_event(), stop=result.stop)
         return RunResult(ticket_id=result.ticket_id, state=JobState.SKIPPED,
                          pr_url=result.pr_url, note=why,
                          total_cost_usd=result.total_cost_usd,
@@ -7623,7 +7638,8 @@ class JobWorkflow:
             return ""
 
     async def _settle(self, params: JobParams, state: JobState, note: str, *,
-                      open_pr: str = "", event_id: str = "") -> None:
+                      open_pr: str = "", event_id: str = "",
+                      stop: stops.Stop | None = None) -> None:
         """Record a job's terminal outcome on the tracker — the column and one comment.
 
         ONE HELPER, TWO ENDINGS. `_finish_at_the_merge` and the skip above both need exactly this,
@@ -7644,7 +7660,8 @@ class JobWorkflow:
                               pr_url=open_pr, pr_left_open=bool(open_pr),
                               event_id=event_id,
                               merged_by=self._merged_by if state == JobState.MERGED else "",
-                              **({"sandbox": params.sandbox, "change": params.change}
+                              **({"sandbox": params.sandbox, "change": params.change,
+                                  "stop": stops.told(stop)}
                                  if state == JobState.SKIPPED else {})),
                 start_to_close_timeout=timedelta(minutes=2), retry_policy=_ONCE)
         except Exception:  # noqa: BLE001 — the outcome stands whatever the tracker says
@@ -8463,6 +8480,7 @@ class JobWorkflow:
                         self._documents, self._delivers = list(result.documents), result.delivers
                     # Hold the floor until the PR actually MERGES — auto-merge (ADR-0004) and
                     # the human-review path (ADR-0007) both wait here, repairing red CI.
+                    await self._say_it_passed(result)
                     if result.state == JobState.PR_OPEN and result.pr_url:
                         watched = result
                         result = await self._watch_to_merge(params, result)
@@ -8517,6 +8535,8 @@ class JobWorkflow:
                 if lost_in_a_row > 1:
                     result = _the_park_of_a_job_that_keeps_losing_its_worker(exc, params)
                 lost_in_a_row = 0
+            if not result.documents_unfiled:
+                await self._say_it_passed(result)   # a wait that ended in the watch or the filing
             if result.pr_url:
                 self._job_pr = result.pr_url
             if result.state == JobState.MERGED or result.documents_unfiled:

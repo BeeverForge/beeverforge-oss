@@ -169,18 +169,20 @@ def test_a_renewal_that_fails_once_is_tried_again_and_a_lost_lease_is_said(
         monkeypatch, tmp_path, caplog):
     holder, _ = _two_contenders(monkeypatch, tmp_path)
     monkeypatch.setattr(store, "LEASE_SECONDS", 1.5)
-    real, calls = holder._write_owner, []
+    real, calls, written = holder._write_owner, [], []
 
     def writes(*given):
         calls.append(given[0])
         if len(calls) == 2:
             raise OSError("the share did not answer")
         real(*given)
+        written.append(given[0])
 
     monkeypatch.setattr(holder, "_write_owner", writes)
     holder.acquire(timeout=5)
     try:
-        _until(lambda: len(calls) >= 3)
+        # WRITTEN, not begun: a write still going would land over the other host's below
+        _until(lambda: len(calls) >= 3 and len(written) >= 2)
         assert "BEEVERFORGE_LOCK_LEASE_LOST" not in caplog.text
         (holder._dir / "owner.json").write_text(
             json.dumps({"token": "another host", "expires": time.time() + 60}), encoding="utf-8")

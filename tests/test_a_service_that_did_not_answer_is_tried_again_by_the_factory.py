@@ -417,6 +417,30 @@ async def test_the_run_is_told_the_job_tries_again_by_itself(env):
     assert [i.tried_again for i in S.inputs][:3] == [0, 1, 2]
 
 
+async def test_a_stop_that_passed_by_itself_is_said_once_with_why_and_what_is_left(env):
+    S.answers_at = (await env.get_current_time()) + timedelta(minutes=30)
+    async with _worker(env):
+        h = await _start(env)
+        await _hours(env, 1)
+        await _gate_open(h)
+        await h.terminate()
+    assert [w.said for w in S.said] == ["service.trying", "park.passed.pr"]
+    assert "could not be reached" in S.said[-1].why
+
+
+async def test_a_job_a_person_released_says_no_such_line(env):
+    S.fails = lambda inp: RunResult(ticket_id=inp.issue, state=JobState.ON_HOLD,
+                                    note="validations failed after 2 repairs")
+    async with _worker(env):
+        h = await _start(env)
+        await _parked(h, "impediment")
+        S.answers_at = await env.get_current_time()
+        await h.signal(JobWorkflow.act_on_impediment, args=["resume"])
+        await _gate_open(h)
+        await h.terminate()
+    assert not [w for w in S.said if w.said.startswith("park.passed")]
+
+
 # ── jobs already running ────────────────────────────────────────────────────────────────────────
 
 async def test_a_job_parked_before_this_replays_and_takes_the_new_way_at_its_next_stop(
@@ -475,7 +499,7 @@ def test_the_box_says_a_usage_limit_once(one_job):
 
 
 @pytest.mark.parametrize("said", ["service.trying", "service.paid", "service.over",
-                                  "review.unsettled"])
+                                  "review.unsettled", "park.passed", "park.passed.pr"])
 @pytest.mark.parametrize("language", ["en", "pt-BR", "pt-PT"])
 async def test_what_is_said_on_the_card_is_in_its_language_and_whole(monkeypatch, said, language):
     told: list[tuple[str, str]] = []
