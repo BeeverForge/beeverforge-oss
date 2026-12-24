@@ -8,8 +8,8 @@
   for a machine that hands a product to a deployment and does nothing else (see "The producer"
   under D3), and a confined holder may run a row that answers about no project's data. The six
   roles keep every power they had and gain none.
-- **Note (2026-12-24, #203): proposed, awaiting a maintainer's acceptance.** D3 named no role for
-  reading the audit; the proposed rule is D3's *The audit read takes `operator`*.
+- **Note (2026-12-24, #203): accepted.** D3 named no role for reading the audit; the rule is D3's
+  *The audit read takes `operator`*.
 - **Date:** 2026-10-13
 - **Implements:** #690. Finishes C-26 (#55), which moved *who is asking* into the core and left
   *may they* half-moved.
@@ -200,7 +200,7 @@ deployment grants roles; it cannot invent one, for the same reason it cannot inv
 - **`approver` is never implied.** Not by `admin`, not by `operator`. Releasing production is the
   one act whose blast radius the floor cannot bound (ADR-0016), and separation of duties is the
   first question an enterprise security review asks.
-- **The audit read takes `operator`** *(proposed, #203)*. `GET /api/v1/audit` answers a credential
+- **The audit read takes `operator`** *(accepted 2026-12-24, #203)*. `GET /api/v1/audit` answers a credential
   that holds `operator`, or `admin` which implies it, deployment-wide: the trail says who was
   allowed and refused what across the deployment, so it is not one of the pages a `viewer` reads,
   and `approver` is for releasing production and nothing else. A grant on single projects does not
