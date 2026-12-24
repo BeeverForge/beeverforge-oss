@@ -3284,6 +3284,10 @@ class _Broadcast:
 _broadcast = _Broadcast()
 
 
+#: what the one event stream says of a floor stream that ended on an error
+_STREAM_BROKE = "the stream ended on an error"
+
+
 @app.websocket("/api/stream")
 async def stream(ws: WebSocket) -> None:
     """Push what changed, as it changes. `?token=` + optional `?project=`.
@@ -3399,7 +3403,10 @@ async def stream(ws: WebSocket) -> None:
         try:
             goodbye = {"kind": "bye", "reason": str(exc)[:200]}
             await ws.send_text(json.dumps(goodbye))
-            event_feed.feed().publish("/api/stream", goodbye, project=project)
+            # EVERY READER OF THE ONE STREAM GETS THIS COPY, so it names no exception: that is in
+            # the log above, and the socket whose stream broke is told it
+            event_feed.feed().publish("/api/stream", {**goodbye, "reason": _STREAM_BROKE},
+                                      project=project)
         except Exception as bye_failed:  # noqa: BLE001 — the socket is likely already gone
             # SAID, NOT SWALLOWED — `test_no_silent_failures` caught this as a bare `pass` and it
             # was right to. "The socket is already gone" is the LIKELY cause and not a measured
@@ -3990,12 +3997,10 @@ async def events_stream(request: Request, product: str = "", card: str = "",
         await _event_temporal_once(feed, opening_for=opened)
         if card_ref:
             await _event_card_once(feed, card_project, card_ref)
-        resynced = False
         while True:
             records, expired = feed.after(seen)
             sent = False
-            if expired and not resynced:
-                resynced = True
+            if expired:
                 resync = feed.resync_frame(product)
                 seen = int(resync["id"])
                 yield (f"id: {resync['id']}\ndata: {json.dumps(resync, sort_keys=True)}\n\n")

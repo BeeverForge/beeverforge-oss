@@ -97,7 +97,9 @@ class EventFeed:
     def said_once(self, frame: dict, *, conversation: str, product: str) -> bool:
         """Whether this is the first time the journal is handed `frame` of `conversation`."""
         said = {k: frame.get(k) for k in ("kind", "seq", "id", "turn", "n", "text")}
-        key = json.dumps([product, conversation, said], sort_keys=True, default=str)
+        # WHICH CHANGE IT IS, when the words alone cannot say: a status line may come back
+        key = json.dumps([product, conversation, said, getattr(frame, "change", None)],
+                         sort_keys=True, default=str)
         with self._lock:
             if key in self._told:
                 return False
@@ -247,7 +249,9 @@ class EventFeed:
         `product` is the stream's product filter, or `ALL_PRODUCTS` for an unfiltered stream."""
         return {"kind": "resync", "id": str(self.latest()),
                 "at": datetime.now(UTC).isoformat(), "project": None,
-                "product": product or ALL_PRODUCTS, "data": {}}
+                "product": product or ALL_PRODUCTS,
+                # it is of no one conversation, so it names them all, as `product` may
+                "data": {"conversation": ALL_PRODUCTS}}
 
 
 _FEED = EventFeed()
