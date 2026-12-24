@@ -139,7 +139,7 @@ class _Module:
         self.queue = list(queue)
         self._board_tickets: list = []
         # an unreadable base carries an EMPTY corpus, exactly as `ProductContext` does in
-        # production — which is what `_named_requirement` exists to tell from "no such number"
+        # production: its link, and not the corpus, says it was not read
         reqs = list(requirements if requirements is not None else [PRO_LABORE])
         self._ctx = ProductContext(
             link=ProductLink(active=available, docs_repo="a/b",

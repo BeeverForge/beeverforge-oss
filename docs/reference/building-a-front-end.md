@@ -69,6 +69,9 @@ the browser reports it as a failed request and your page cannot read its sentenc
 BEEVERFORGE_DEFAULT_FRONT_END=off
 ```
 
+On the compose stack the panel is a container of its own, and four rows of `.env.compose` turn it off
+instead: the column "no page" of [configuration](../configuration.md#the-default-front-end-on-or-off).
+
 The API, its streams, the sign-in, the previews and the health probes are served as before. `/`,
 `/p/…`, `/product/…` and `/logs/…` answer 404 and say why
 ([configuration](../configuration.md#the-default-front-end-on-or-off)).

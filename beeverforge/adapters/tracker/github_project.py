@@ -7,6 +7,7 @@ just as issue labels. This moves the item's single-select **Status** field via t
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -192,8 +193,77 @@ class _MetaCache:
             self._entries.clear()
 
 
+#: How long one board read made only to SHOW the board serves this process's other such readers
+#: (#1472), in seconds. A read that decides a write never takes it: `columns()` and
+#: `items_in_status` always ask GitHub.
+BOARD_SHARED_FOR_S = 30.0
+
+#: How long this process keeps what GraphQL said is left of its own budget (#1472), in seconds:
+#: asking costs a point, and the panel's two readers asked about twice a minute.
+RATE_SHARED_FOR_S = 300.0
+
+
+class _Shared:
+    """Answers of this process, each kept for `ttl` seconds under its key.
+
+    `drop` forgets them all, and also discards the answer of a fetch that was in flight when it
+    was called: that one may predate the write. Two readers that miss at once fetch once."""
+
+    def __init__(self, ttl: float, clock: Callable[[], float] = time.monotonic) -> None:
+        self._ttl = ttl
+        self._clock = clock
+        self._entries: dict = {}
+        self._locks: dict = {}
+        self._generation = 0
+        self._lock = threading.Lock()
+
+    def get(self, key, fetch: Callable, keep: Callable) -> object:
+        """The kept answer for `key`, else `fetch()`, kept when `keep` says it is one to keep."""
+        with self._lock:
+            fetching = self._locks.setdefault(key, threading.Lock())
+        with fetching:
+            with self._lock:
+                entry = self._entries.get(key)
+                if entry and self._clock() - entry[0] < self._ttl:
+                    return copy.copy(entry[1])
+                generation = self._generation
+            value = fetch()
+            with self._lock:
+                if generation == self._generation and keep(value):
+                    self._entries[key] = (self._clock(), value)
+            return copy.copy(value)
+
+    def drop(self) -> None:
+        with self._lock:
+            self._generation += 1
+            self._entries.clear()
+
+
 _HOLD = _GraphqlHold()
 _META_CACHE = _MetaCache()
+_SHARED_BOARD = _Shared(BOARD_SHARED_FOR_S)
+_SHARED_RATE = _Shared(RATE_SHARED_FOR_S)
+
+
+def _writes(args: list[str]) -> bool:
+    """Can this `gh` call change what a board read answers? Unsure counts as a write: that costs
+    one more read, the other mistake shows a card where it no longer is."""
+    if args[:2] == ["api", "graphql"]:
+        return any(a.startswith("query=") and a[6:].lstrip().startswith("mutation") for a in args)
+    if args[:1] == ["api"]:
+        for flag in ("-X", "--method"):
+            if flag in args[:-1]:
+                return args[args.index(flag) + 1].upper() != "GET"
+        return any(a in ("-f", "-F", "--field", "--raw-field", "--input") for a in args)
+    return args[1:2] not in (["view"], ["list"], ["item-list"], ["field-list"], ["checks"],
+                             ["diff"], ["status"])
+
+
+def drop_shared_board_after(args: list[str]) -> None:
+    """Called after every `gh` call of this process's GitHub adapters: a write, whether or not it
+    answered well, drops the shared board reads."""
+    if _writes(args):
+        _SHARED_BOARD.drop()
 
 
 def _is_graphql(args: list[str]) -> bool:
@@ -258,6 +328,8 @@ def _run_gh(args: list[str], token: str | None):
         raise RuntimeError(
             "the `gh` CLI is not installed — the GitHub board speaks through it. Install it "
             "(https://cli.github.com) and run `gh auth login`.") from None
+    finally:
+        drop_shared_board_after(args)  # a write that timed out may still have landed
     note_refusal(args, p, token)
     if p.returncode != 0 and _UNKNOWN_OWNER in (p.stderr or "").lower():
         retry = _as_me(args)
@@ -269,6 +341,8 @@ def _run_gh(args: list[str], token: str | None):
                                         timeout=60, env=github_host.gh_env(token))
             except FileNotFoundError:  # pragma: no cover — the first call would have raised
                 return p
+            finally:
+                drop_shared_board_after(retry)
             if second.returncode == 0:
                 return second
     return p
@@ -341,6 +415,15 @@ def _graphql_budget(token: str | None) -> Budget | None:
                   floor=BUDGET_FLOOR, vendor="GitHub")
 
 
+def _witnessed_budget(token: str | None) -> Budget | None:
+    """`_graphql_budget`, shared for `RATE_SHARED_FOR_S` while there is plenty left. A held
+    credential, a budget near the floor and an unread one are asked every time."""
+    if _HOLD.until(token):
+        return _graphql_budget(token)  # answers zero from the hold, with no call
+    return _SHARED_RATE.get(credential_key(token), lambda: _graphql_budget(token),
+                            keep=lambda b: b is not None and b.remaining > 4 * BUDGET_FLOOR)
+
+
 def github_rate(token: str | None = None) -> Budget:
     """The GitHub API budget for the MOST-constrained of graphql/core (the board scan spends
     graphql, issue ops spend core), as the port's `Budget`. Reached through
@@ -370,7 +453,7 @@ def github_rate(token: str | None = None) -> Budget:
     # REST CANNOT SEE THE INSTALLATION'S GRAPHQL COUNTER (#728): it showed 1,947 of 5,000 while
     # GraphQL answered `graphql_rate_limit`. The GraphQL `rateLimit` is asked too, and the worse
     # of the two answers wins; a GraphQL that is spent (or held) is answered as zero, not failed.
-    seen = _graphql_budget(token)
+    seen = _witnessed_budget(token)
     if seen is not None and (worst is None or seen.remaining < worst.remaining):
         worst = seen
     if worst is None:
@@ -526,8 +609,10 @@ class GitHubProjectBoard:
         raise RuntimeError(
             f"the board {self.owner}/{self.number} could not be read — " + "; ".join(why))
 
-    def add_item(self, *, issue_url: str) -> None:
+    def add_item(self, *, issue_url: str) -> str | None:
         """Add an issue to the board (idempotent — re-adding is a no-op on GitHub's side).
+        Answers the card's item id, the one already there when it was, or None when the answer
+        named none.
         It lands with no Status, i.e. the intake column (Backlog on our boards). Raises when it
         could not be done: a card that silently never appears is invisible to everyone who works
         from the board, and the callers' warning paths exist for exactly this failure.
@@ -552,11 +637,15 @@ class GitHubProjectBoard:
                     self.token)
         if p.returncode != 0:
             # `gh api graphql` exits non-zero whenever the response carries GraphQL errors, so
-            # the code is a reliable verdict — no payload to parse for a mutation whose result
-            # this caller does not use.
+            # the code is a reliable verdict.
             message = (f"adding {issue_url} to the board {self.owner}/{self.number} failed: "
                        f"{(p.stderr or '').strip()[:300]}")
             raise rate_limited(p, message) or RuntimeError(message)
+        try:
+            item = json.loads(p.stdout)["data"]["addProjectV2ItemById"]["item"]["id"]
+        except (ValueError, KeyError, TypeError):
+            return None
+        return str(item) if item else None
 
     def _content_id(self, issue_url: str) -> str:
         """The issue's own node id — what `addProjectV2ItemById` takes, since a URL is not an id.
@@ -762,8 +851,11 @@ class GitHubProjectBoard:
         if key in self._item_ids:
             return self._item_ids[key]
         try:
-            # idempotent: adds the issue to the project if not already there
-            self.add_item(issue_url=issue_url)
+            # idempotent: adds the issue to the project if not already there, and answers its
+            # card either way, so the board is not read to find it (#1472)
+            if item := self.add_item(issue_url=issue_url):
+                self._item_ids[key] = item
+                return item
         except Exception as exc:  # noqa: BLE001 — the scan below is the authority on presence
             log.warning("BEEVERFORGE_BOARD_ADD_FAILED %s/%s issue=%s (%s) — looking for "
                         "an existing "
@@ -801,6 +893,17 @@ class GitHubProjectBoard:
             log.warning("could not read the columns of %s/%s (%s) — the caller must treat this "
                         "as UNREADABLE, never as an empty board", self.owner, self.number, exc)
             return None
+
+    def shared_columns(self) -> dict[str, str] | None:
+        """`columns()` for a reader that only SHOWS the board: one read serves them for
+        `BOARD_SHARED_FOR_S`, and any write by this process drops it. Never for a read that
+        decides a write (`board/base.py::shown_columns`). An unreadable board is not kept."""
+        try:
+            token = self.token
+        except LoginRefused:
+            return self.columns()
+        key = (credential_key(token), *self._meta_key(), self._default_repo)
+        return _SHARED_BOARD.get(key, self.columns, keep=lambda found: found is not None)
 
     def column_names(self) -> list[str] | None:
         """The Status field's options, in board order — which columns EXIST.

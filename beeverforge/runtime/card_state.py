@@ -413,12 +413,13 @@ def _where(project, ref: str, board) -> tuple[str, str]:
     """`(column, stage key)` of the card on its board — `("", "")` when it cannot be said."""
     from beeverforge.adapters.board.base import stage_key
     from beeverforge.contracts.refs import board_key, canonical_ref
+    from beeverforge.util.causes import describe_whole
 
     try:
         if board is None:
-            from beeverforge.adapters.board import build_board
+            from beeverforge.adapters.board import build_polled_board
 
-            board = build_board(project)
+            board = build_polled_board(project)
         if board is None:
             return "", ""
         placed = board.columns() or {}
@@ -426,7 +427,8 @@ def _where(project, ref: str, board) -> tuple[str, str]:
         column = str(placed.get(key) or "")
         return column, (stage_key(board, column) if column else "")
     except Exception as exc:  # noqa: BLE001 — where it sits is one fact of several
-        log.info("%s the column of %s could not be read (%s)", UNREAD, ref, str(exc)[:120])
+        log.info("%s the column of %s could not be read (%s)", UNREAD, ref,
+                 " ".join(describe_whole(exc, limit=200).split()))
         return "", ""
 
 
