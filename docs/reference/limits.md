@@ -384,7 +384,7 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `product/role.py::TESTS_PER_REPLY` | `3` | cards a reply gives test evidence of | the rest are not read | `silent` | — |
 | `product/role.py::NOTICES_PER_REPLY` | `2` | notices one reply carries | the rest are left to the log | `logged` | — |
 | `product/from_chat.py::INGEST_SECONDS` | `90` | the reading of a file just filed | it is read by a later pass | `said` | — |
-| `product/engine.py::DICTATED_LIMIT` | `4000` | what a person dictates to be recorded | it is refused, with the bound | `refused` | — |
+| `product/engine.py::DICTATED_LIMIT` | `4000` | the reason given with a card's correction | it is refused, with the bound | `refused` | — |
 | `product/page.py::COMMENTS` | `4` | comments of a card the role is handed | older ones are not | `silent` | — |
 | `product/page.py::COMMENT_CHARS` | `600` | one such comment | its end is cut | `silent` | — |
 | `product/board.py::PEOPLE_SAID` | `5` | comments of people on a card's view | older ones are not | `silent` | — |

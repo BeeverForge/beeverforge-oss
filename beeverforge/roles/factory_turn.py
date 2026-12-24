@@ -10,8 +10,7 @@ same tools, and never in a person's conversation:
                    it, and two of them run beside each other
   nobody's eyes    its conversation is one anybody could read (`factory:…`, a name no person's
                    thread may carry): so no tool hands it a line of a private conversation, and
-                   what it answers is held against what was told in confidence before it is used
-                   (`recollection.checked`)
+                   nothing told in confidence is put before it
   nothing kept     its home and the copy of the code it read are erased when it ends. A turn cut by
                    the worker going away keeps them, and the same turn run again goes on from there
 

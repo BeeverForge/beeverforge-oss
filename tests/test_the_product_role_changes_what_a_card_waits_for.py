@@ -56,6 +56,14 @@ def _made_to_wait(session: Session, card: str, waits: list[str], turn: str) -> N
     assert _waits(session, card) == [w.lstrip("#") for w in waits]
 
 
+def test_a_wait_is_taken_off(session):
+    first, card = _card(session, "Card A"), _card(session, "Card B")
+    _made_to_wait(session, card, [first], "m2")
+    _made_to_wait(session, card, [], "m3")
+    assert "Nothing." in session.call(session.desk(turn="m4"), "read_card", number=card)[0].split(
+        "## What it waits for, as the board is now", 1)[1].split("## What happened")[0]
+
+
 def test_a_wait_that_closes_a_circle_or_names_no_card_is_refused_and_nothing_changes(session):
     first, card = _card(session, "Card A"), _card(session, "Card B")
     _made_to_wait(session, card, [first], "m2")
