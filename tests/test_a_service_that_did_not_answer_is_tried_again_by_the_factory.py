@@ -52,6 +52,7 @@ from beeverforge.runtime.temporal.io import (
     WhoActsInput,
 )
 from beeverforge.runtime.temporal.workflow import JobWorkflow
+from beeverforge.techlead import voice
 from beeverforge.techlead.classify import GATE, classify, next_try, unanswered
 
 pytestmark = pytest.mark.owns_its_engine
@@ -515,6 +516,20 @@ async def test_what_is_said_on_the_card_is_in_its_language_and_whole(monkeypatch
     assert (" the " in body.lower()) is (language == "en"), body
     if said in ("service.trying", "service.over"):
         assert "6" in body and ("2 min" in body or "15" in body), body
+
+
+@pytest.mark.parametrize(("note", "en", "pt"), [
+    ("job errored after retries: ActivityError: Activity task timed out",
+     "a worker restart", "restart do worker"),
+    ("job errored after retries: HTTPError: HTTP 502: Bad Gateway", "a network", "falha de rede"),
+    ("job errored after retries: KeyError: 'x'", "a step of the job", "um passo do trabalho"),
+    ("the gate `test` did not start", "the gate `test`", "the gate `test`"),
+])
+def test_a_stop_that_passed_is_said_without_an_exceptions_name(note, en, pt):
+    """#1575"""
+    for language, words in (("en", en), ("pt-BR", pt)):
+        said = voice.why_it_stopped(note, language)
+        assert words in said and "Error" not in said and "errored" not in said
 
 
 # ── which stops are a service's, and when the next try is: pure ─────────────────────────────────
