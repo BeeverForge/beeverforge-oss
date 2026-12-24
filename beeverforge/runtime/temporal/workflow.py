@@ -7587,7 +7587,7 @@ class JobWorkflow:
             f"Skipped from the operator's surface — the factory has stopped working on this and "
             f"the queue is free. {left} What it was skipped from: {why[:400]}"
             + (f"\n\n{kept_said}" if kept_said else ""),
-            open_pr=pr, event_id=self._skip_event())
+            open_pr=pr, event_id=self._skip_event(), stop=result.stop)
         return RunResult(ticket_id=result.ticket_id, state=JobState.SKIPPED,
                          pr_url=result.pr_url, note=why,
                          total_cost_usd=result.total_cost_usd,
@@ -7615,7 +7615,8 @@ class JobWorkflow:
             return ""
 
     async def _settle(self, params: JobParams, state: JobState, note: str, *,
-                      open_pr: str = "", event_id: str = "") -> None:
+                      open_pr: str = "", event_id: str = "",
+                      stop: stops.Stop | None = None) -> None:
         """Record a job's terminal outcome on the tracker — the column and one comment.
 
         ONE HELPER, TWO ENDINGS. `_finish_at_the_merge` and the skip above both need exactly this,
@@ -7636,7 +7637,8 @@ class JobWorkflow:
                               pr_url=open_pr, pr_left_open=bool(open_pr),
                               event_id=event_id,
                               merged_by=self._merged_by if state == JobState.MERGED else "",
-                              **({"sandbox": params.sandbox, "change": params.change}
+                              **({"sandbox": params.sandbox, "change": params.change,
+                                  "stop": stops.told(stop)}
                                  if state == JobState.SKIPPED else {})),
                 start_to_close_timeout=timedelta(minutes=2), retry_policy=_ONCE)
         except Exception:  # noqa: BLE001 — the outcome stands whatever the tracker says
