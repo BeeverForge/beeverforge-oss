@@ -62,6 +62,7 @@ the queue that waits out the forge's rate limit (`factory.deferring_tracker`).
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import hashlib
 import logging
@@ -1558,6 +1559,22 @@ def _post(project, tracker, card: str, text: str) -> None:
     deferring_tracker(project, tracker).comment(card, text)
 
 
+def _queued_marks(project, tracker) -> set[tuple[str, str]]:
+    """The (mark, comment) pairs of the Tech Lead's replies still QUEUED for this project: a post
+    the forge refused for its rate limit is not on the card until it is applied, so the card's
+    thread cannot tell a caller that it was posted."""
+    from beeverforge.factory import deferring_tracker
+
+    pairs: set[tuple[str, str]] = set()
+    for entry in deferring_tracker(project, tracker).pending:
+        if entry.get("kind") != "comment":
+            continue
+        body = str((entry.get("payload") or {}).get("body", "") or "")
+        if is_a_reply(body):
+            pairs.update(_MARKED.findall(body))
+    return pairs
+
+
 def delayed(ahead: int) -> bool:
     """Whether a comment with `ahead` answers before it is DELAYED, and so told how many: its
     answer will not start in the next round, the `PER_MINUTE` turns of one minute. Below that it
@@ -1586,9 +1603,36 @@ def acknowledge(project, tracker, card: str, ident: str) -> bool:
     if not _claim_to_tell(f"{name}/{ident}"):
         return False
     try:
-        return _acknowledge_claimed(project, tracker, card, ident, name)
+        with _one_process_tells(project, name):
+            return _acknowledge_claimed(project, tracker, card, ident, name)
     finally:
         _let_go_of_telling(f"{name}/{ident}")
+
+
+#: How long one process waits for another to finish telling a comment of the same project: one read
+#: of a thread and one post, each with its own deadline.
+_TELLING_WAIT_SECONDS = 30.0
+
+
+@contextlib.contextmanager
+def _one_process_tells(project, name: str):
+    """The claim across processes (#1469: the panel's process and a worker told one comment twice in
+    the same second). Whoever comes second reads the queue and the thread after the first posted.
+    A lock that cannot be had costs only that: told twice is better than never told."""
+    from beeverforge.locks import lock_beside
+    from beeverforge.paths import project_log_dir
+
+    held = lock_beside(project_log_dir(project) / "comments-told", key=f"comments-told:{name}")
+    try:
+        held.acquire(timeout=_TELLING_WAIT_SECONDS)
+    except OSError as exc:      # `Waited` is one
+        log.warning("BEEVERFORGE_COMMENT_TOLD_UNLOCKED project=%s (%s)", name, str(exc)[:160])
+        yield
+        return
+    try:
+        yield
+    finally:
+        held.release()
 
 
 #: The comments one of this process's threads is telling right now (`acknowledge`), by project and
@@ -1613,8 +1657,12 @@ def _let_go_of_telling(key: str) -> None:
 
 
 def _acknowledge_claimed(project, tracker, card: str, ident: str, name: str) -> bool:
-    """`acknowledge`, with the claim held: the thread is read now, so a mark another process
-    posted a moment ago is seen."""
+    """`acknowledge`, with the claim held: the queue is read first, then the thread, so a mark
+    another process posted a moment ago is seen. A post leaves the queue only once it is on the
+    card, so a post that is no longer queued is in the thread by the time the thread is read."""
+    queued = _queued_marks(project, tracker)
+    if any((kind, ident) in queued for kind in (_READ, _ANSWERED)):
+        return False
     pending, thread = _find(tracker, card, ident)
     if pending is None or ident in _marked(thread, _READ) | _marked(thread, _ANSWERED):
         return False
