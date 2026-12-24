@@ -24,6 +24,7 @@ serve without — the import graph is a feature here, not an accident.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import uuid
@@ -37,14 +38,25 @@ from beeverforge import gitcredential, gitowner, gitpin, namespace
 from beeverforge.actions.base import (
     ARCHIVE_MISMATCH,
     ARCHIVE_NEWER,
+    BAD_PARAMETERS,
     CONFLICT,
     DENIED,
     FAILED,
     FLOOR,
+    FORECAST_CARD_MISSING,
+    FORECAST_FIELD_MISSING,
+    FORECAST_FIELD_NOT_DATE,
+    FORECAST_UNSUPPORTED,
+    FOUR_EYES,
     INVALID,
+    KEY_AMBIGUOUS,
+    KEY_IN_FLIGHT,
+    KEY_REUSED,
+    KEY_STORE_FULL,
     MEMORY_PRESENT,
     NOT_FOUND,
     PRODUCT,
+    REQUESTER_UNKNOWN,
     STEP_ALREADY,
     STEP_DONE,
     STEP_FAILED,
@@ -55,9 +67,13 @@ from beeverforge.actions.base import (
     Outcome,
     done,
     failure_reference,
+    no_project_sentence,
     refused,
 )
 from beeverforge.actions.base import step as _step
+from beeverforge.adapters.abilities import BOARD, TRACKER
+from beeverforge.product import card_text
+from beeverforge.util.joined import Joined
 
 if TYPE_CHECKING:
     from beeverforge.adapters.board.base import BoardAdapter
@@ -65,6 +81,10 @@ if TYPE_CHECKING:
     from beeverforge.identity.base import StepUp, Subject
 
 log = logging.getLogger("beeverforge.actions")
+
+#: How much of a refusal reason a sentence quoting it keeps before its end is cut; the cut is not
+#: marked. Bounds the image refusal quoted by `project_set_box_image` and `project_add`.
+_REFUSAL_WHY_CHARS = 400
 
 
 # ── shared plumbing ─────────────────────────────────────────────────────────────────────────────
@@ -137,6 +157,7 @@ async def _signal_parked(*, project: str, issue: str, by: Actor, action: str,
     a signal is never delivered to a running or finished job. Without it a stray `skip` on a job
     that had already moved on would be accepted, do nothing, and be reported as done — the platform
     telling somebody it acted when it did not, which is worse than refusing."""
+    from beeverforge.contracts.tech_lead import answers_for_itself
     from beeverforge.runtime.temporal import view as tv
     from beeverforge.util.causes import first_message
 
@@ -147,7 +168,14 @@ async def _signal_parked(*, project: str, issue: str, by: Actor, action: str,
     if bad:
         return bad
     try:
-        await tv.act_job(client, found.name, issue, action=action, choice=choice)
+        try:
+            await tv.act_job(client, found.name, issue, action=action, choice=choice)
+        except tv.NotParked:
+            # AT A PERSON'S MERGE GATE THE TECH LEAD MAY SET THE CARD ASIDE. It answers nothing: the
+            # pull request stays open. A person there has `discard`, and reads so below
+            if action != "skip" or not answers_for_itself(str(by)) or not (
+                    await tv.set_aside_at_the_gate(client, found.name, issue, by=str(by))):
+                raise
     except RuntimeError as exc:  # the engine answered: not parked, or not an answer it takes
         # Only for the engine's "not parked" — a park that asks a question is parked
         at_a_gate, instead = (await _what_moves_it_instead(client, found.name, issue)
@@ -276,11 +304,27 @@ async def _resume(*, project: str, issue: str, by: Actor, choice: str = "") -> O
     goes back to the queue through the start doors (`_back_to_the_queue`), and the answer says
     what the card really is and what the Tech Lead answered. Never "not parked" about a card
     whose way out is the queue."""
-    if not choice:
+    if not choice or await _its_job_ended_on_the_question(project, issue, choice):
         sent = await _back_to_the_queue(project, issue, by=by, floor=True)
         if sent is not None:
             return sent
     return await _signal_parked(project=project, issue=issue, by=by, action="resume", choice=choice)
+
+
+async def _its_job_ended_on_the_question(project: str, issue: str, choice: str) -> bool:
+    """Whether `choice` answers the question a job of the card ended on with no answer (ADR-0065).
+    It is then written with the work kept for the card's next job, which is told it. A choice the
+    question does not offer, and a card a live job holds, are the engine's to answer."""
+    import asyncio
+
+    from beeverforge.runtime import kept
+
+    work = await asyncio.to_thread(kept.of, project, str(issue))
+    if work is None or work.decision is None:
+        return False
+    if (await _live_on_the_card(project, str(issue).lstrip("#"))).get("running"):
+        return False
+    return bool(await asyncio.to_thread(kept.answered, project, str(issue), choice))
 
 
 async def _real_state(proj, ref: str, board, *, thread: list | None = None):
@@ -337,18 +381,20 @@ async def _back_to_the_queue(project: str, issue: str, *, by: Actor,
     HOLDS (T1, `runtime/card_state.py`) — or None for a card a live job holds, whose park answers
     as it always did, and for one whose state could not be read, a merged change whose delivery is
     to come, or a question that waits: those keep their own doors. ONLY A CARD THE BOARD PLACES
-    before the factory or in a needs-action column: a card on no column, or in a column a job
-    works in, keeps the doors it always had.
+    before the factory, in a needs-action column, or in a column a job works in WITH NO JOB BEHIND
+    IT (the job was stopped from outside or lost, and the card is stranded in In progress or In
+    review): a card on no column keeps the doors it always had.
 
     `write` writes the instruction (the module's `write_the_instruction`, for a send-back); its
     refusal is handed back as the module's `WriteResult` for the caller to render. `precheck`
     answers the refusals that need no write (who may, what was given): it runs BEFORE the card is
     moved, so a send-back a person is refused has moved nothing and written nothing.
 
-    IN THIS ORDER: the card's real state, said first; a card a needs-action column holds with
-    nothing behind it is moved to the backlog through its door, with one comment (`settle`); the
-    instruction and the narrower bar are written on the card as the person's (`edited`, the
-    module's `write_the_instruction`); then the start doors, through the Tech Lead's ask to queue
+    IN THIS ORDER: the card's real state, said first; a card a needs-action or a work column
+    holds with nothing behind it is moved to the backlog through its door, with one comment
+    (`settle`); the instruction and the narrower bar are written on the card as the person's
+    (`edited`, the module's `write_the_instruction`); then the start doors, through the Tech Lead's
+    ask to queue
     (`techlead_asks.ask_queue`) — the unchanged hold, the start check, the move — whose answer is
     said whole, a refusal included.
 
@@ -372,13 +418,15 @@ async def _back_to_the_queue(project: str, issue: str, *, by: Actor,
     ref = str(issue or "").strip().lstrip("#")
     state = (await _real_state(proj, ref, board) if floor else
              await asyncio.to_thread(card_state.of, proj, ref, board=board))
-    from beeverforge.adapters.board.columns import WAITING_ON_A_PERSON_KEYS
+    from beeverforge.adapters.board.columns import WAITING_ON_A_PERSON_KEYS, WORK_KEYS
 
     if state.live or state.kind in (card_state.UNREADABLE, card_state.MERGED, card_state.ASKED,
                                     card_state.UNKNOWN, card_state.CLOSED,
                                     card_state.AWAITING_ACCEPTANCE):
         return None
-    if state.stage not in ("backlog", "todo", *WAITING_ON_A_PERSON_KEYS):
+    # A WORK COLUMN IS INCLUDED ONLY FOR A CARD NO JOB HOLDS (`state.stranded`, from the engine's
+    # word, never the column's): one a job builds was returned above, as live
+    if state.stage not in ("backlog", "todo", *WAITING_ON_A_PERSON_KEYS, *WORK_KEYS):
         return None
     lang = getattr(proj, "language", None)
     if precheck is not None:
@@ -416,10 +464,11 @@ async def _back_to_the_queue(project: str, issue: str, *, by: Actor,
     return done(text, **data) if answer.get("ok") else refused(CONFLICT, text, **data)
 
 
-async def _what_a_skip_leaves(project: str, issue: str) -> dict[str, str]:
+async def _what_a_skip_leaves(project: str, issue: str) -> dict:
     """What the parked job on `issue` says a skip of it leaves (`JobWorkflow.awaiting_action`,
     `if_skipped`): the pull request it leaves open, and the id the job settles its own skip
-    under. `{}` for a job that could not be asked, which the signal asks again and refuses."""
+    under, with the stop the job is in. `{}` for a job that could not be asked, which the signal
+    asks again and refuses."""
     from beeverforge.runtime.temporal import view as tv
 
     client, bad = await _connected()
@@ -427,14 +476,17 @@ async def _what_a_skip_leaves(project: str, issue: str) -> dict[str, str]:
         return {}
     try:
         parked = await tv.job_handle(client, project, issue).query("awaiting_action")
-        return dict((parked or {}).get("if_skipped") or {})
+        leaves = dict((parked or {}).get("if_skipped") or {})
+        if stop := (parked or {}).get("stop"):
+            leaves["stop"] = stop
+        return leaves
     except Exception as exc:  # noqa: BLE001 — the card is then settled as one with no pull request
         log.info("BEEVERFORGE_SKIP_PR_UNREAD %s#%s — the job did not say what its skip leaves (%s)",
                  project, issue, str(exc)[:160])
         return {}
 
 
-async def _skip(*, project: str, issue: str, by: Actor) -> Outcome:
+async def _skip(*, project: str, issue: str, by: Actor, quiet: bool = False) -> Outcome:
     """Answer a park with "stop working on this" — THROUGH THE CARD'S DOOR (ADR-0055), so the card
     goes back to the backlog with one comment saying who decided, its requester is told where it
     is, its preview comes down and the role's snapshot is forgotten. The engine's half — the
@@ -446,7 +498,7 @@ async def _skip(*, project: str, issue: str, by: Actor) -> Outcome:
     job's own ending settles the same skip under the same id, so whichever lands second does
     nothing again.
 
-    A CARD THAT HAS LEFT THE BOARD HAS NO DOOR TO GO THROUGH, AND ITS JOB STILL HOLDS THE SLOT. A
+    A CARD THAT HAS LEFT THE BOARD HAS NO DOOR TO GO THROUGH, AND ITS JOB STILL WAITS. A
     park whose card was closed or removed by hand (or whose tracker changed) is the orphan this row
     exists for: the door refuses to move a card that is not there, so the engine is signalled
     without it and the answer says nothing was moved. Closed for any reason counts, "completed"
@@ -454,9 +506,12 @@ async def _skip(*, project: str, issue: str, by: Actor) -> Outcome:
     refuses it.
 
     NOR DOES A CARD THE DOOR WOULD NOT MOVE (#766): one still open in Done because its pull
-    request was merged outside the job, or dragged back to the backlog. The job is still parked and
-    still holds the lane, so it is ended the same way, and the answer says where the card was
-    left."""
+    request was merged outside the job, or dragged back to the backlog. The job is still parked,
+    so it is ended the same way, and the answer says where the card was left.
+
+    `quiet` (J, #1294): this skip is a tool's own tidy-up, not news of its own — `ask_person`
+    sets the card aside first and then asks its own question, so the requester reads the question,
+    never "stopped, nothing of it was delivered" a breath before it."""
     import asyncio
 
     from beeverforge.lifecycle import CardEvent
@@ -466,6 +521,24 @@ async def _skip(*, project: str, issue: str, by: Actor) -> Outcome:
     if bad:
         return bad
     seen = await asyncio.to_thread(Ports(proj, tracker=tracker, board=board).seen, issue)
+    # A CARD A WORK COLUMN HOLDS WITH NO JOB BEHIND IT has nothing to signal: "stop working on this"
+    # is true of it already, so the skip is the card's own part — recorded as an ending, so a start
+    # door does not run it again unchanged, and the card goes back to the backlog (`_skip_stranded`)
+    if getattr(seen.state, "value", "") == "running":
+        state = await _real_state(proj, str(issue).lstrip("#"), board)
+        if state.stranded:
+            return await _skip_stranded(proj, issue, state, by=by, tracker=tracker, board=board)
+    elif await asyncio.to_thread(_left_unanswered, proj, issue):
+        # …AND A CARD WHOSE JOB ENDED WITH NO ANSWER (ADR-0065): setting it aside is a person's to
+        # do, and there is no job left to tell
+        state = await _real_state(proj, str(issue).lstrip("#"), board)
+        if not state.live:
+            from beeverforge.runtime import kept
+
+            done_ = await _skip_stranded(proj, issue, state, by=by, tracker=tracker, board=board)
+            if done_.ok:
+                await asyncio.to_thread(kept.taken_up, proj.name, str(issue))
+            return done_
     # GONE OR WHERE A SKIP DOES NOT MOVE IT: absent from the tracker, closed there for any reason
     # ("completed", GitHub's default close, reads as DELIVERED, and a person closing a card by hand
     # closes it that way), in Done, or back in the backlog — the table refuses `skipped` in every
@@ -485,9 +558,10 @@ async def _skip(*, project: str, issue: str, by: Actor) -> Outcome:
 
     # AN ENDING WITHOUT DELIVERY, ON THE CARD'S RECORD (`runtime/endings.py`): a start door does
     # not start it again as it is
-    ended = await asyncio.to_thread(_ended, proj, issue, tracker, "skipped", by=by,
-                                    why=await asyncio.to_thread(_what_it_stood_at, proj, issue))
     left = await _what_a_skip_leaves(proj.name, issue)
+    ended = await asyncio.to_thread(_ended, proj, issue, tracker, "skipped", by=by,
+                                    why=await asyncio.to_thread(_what_it_stood_at, proj, issue),
+                                    stop=left.get("stop"))
     if left.get("pr_url"):
         from beeverforge.product.voice import card_note
 
@@ -495,39 +569,80 @@ async def _skip(*, project: str, issue: str, by: Actor) -> Outcome:
             "skipped_pr_open", who=str(by), pr=left["pr_url"],
             language=getattr(proj, "language", None)))
     moved = await _through_the_door(proj, issue, CardEvent.SKIPPED, by=by, act=signal,
-                                    tracker=tracker, board=board, facts=ended,
+                                    tracker=tracker, board=board,
+                                    facts={**ended, "quiet": quiet} if quiet else ended,
                                     event_id=left.get("event_id", ""))
     return _refusal_of(moved) or _after_the_door(moved, said.get("it") or done(
         f"#{issue}: this skip was already taken, and nothing was done again.",
         project=project, issue=issue, action="skip"))
 
 
+def _left_unanswered(proj, issue: str) -> bool:
+    """Whether the card's record says its last job ended with no answer, and nothing since."""
+    from beeverforge.runtime import endings, unanswered
+
+    history = endings.history_of(proj, str(issue).lstrip("#"))
+    return history is not None and bool(unanswered.left(history))
+
+
+async def _skip_stranded(proj, issue: str, state, *, by: Actor, tracker, board) -> Outcome:
+    """A skip of a card a work column holds with no job behind it: nothing to signal, so the door
+    alone — `skipped`, with the ending recorded as for any skip, one comment, the card in the
+    backlog. The job is asked again INSIDE the door, right before it writes, so a job that began on
+    the card since is answered, never skipped from under itself."""
+    import asyncio
+
+    from beeverforge.lifecycle import CardEvent
+    from beeverforge.runtime import card_state
+
+    async def no_job_behind() -> Outcome | None:
+        job = await _job_on_the_card(proj.name, issue)
+        if job.cannot_tell:
+            return refused(CONFLICT, job.cannot_tell)
+        if job.running:
+            return refused(CONFLICT, f"#{issue} has a job on it again — stop or skip it while it "
+                                     f"is parked, never as a card with none.")
+        return Outcome(ok=True, message="")
+
+    ended = await asyncio.to_thread(_ended, proj, issue, tracker, "skipped", by=by,
+                                    why=await asyncio.to_thread(_what_it_stood_at, proj, issue))
+    moved = await _through_the_door(proj, issue, CardEvent.SKIPPED, by=by, act=no_job_behind,
+                                    tracker=tracker, board=board, facts=ended,
+                                    why="no job was behind it")
+    bad = _refusal_of(moved)
+    if bad:
+        return bad
+    lang = getattr(proj, "language", None)
+    return _after_the_door(moved, done(
+        f"#{issue}: {card_state.said(state, language=lang)} — nothing to stop, so it was put "
+        f"aside: it is back in the backlog.", project=proj.name, issue=str(issue),
+        state=state.facts()))
+
+
 async def _settle_stranded(*, project: str, by: Actor, apply: object = False,
                            only_work: object = False, finish_merged: object = False) -> Outcome:
-    """Every card a needs-action column holds with NOTHING BEHIND IT — no job, no question
-    waiting, no delivery to come — moved to its real state, the backlog, through its door with one
-    comment saying why (T1, `card_state.settle`); every other card there listed with what holds
-    it. `only_work` looks at the work columns alone — what the Tech Lead's hourly round asks for,
-    which finishes merged cards there and moves nothing out of a needs-action column. ONE READ OF
-    THE ENGINE for them all. IDEMPOTENT: a settled card is in the backlog, and a
-    second run moves nothing and says so. An engine that could not be read moves nothing.
+    """Every card a needs-action column, or a column a job works in (In progress, In review),
+    holds with NOTHING BEHIND IT — no job, no question waiting, no delivery to come — moved to its
+    real state, the backlog, through its door with one comment saying why (T1,
+    `card_state.settle`); every other card there listed with what holds it. `only_work` looks at
+    the work columns alone — what the Tech Lead's hourly round applies by itself, since a card
+    there with no job holds a place the lane counts and nothing but a drag ever freed it. ONE
+    READ OF THE ENGINE for them all. IDEMPOTENT: a settled card is in the backlog, and a second
+    run moves nothing and says so. An engine that could not be read moves nothing.
 
     A DRY RUN UNLESS `apply` (seen on a deployment: two merged cards older than the record were
     moved as "not started" before anybody saw the list): it says what it would move and why, and
     writes only when asked. A card whose state the facts do not settle (`card_state.UNKNOWN`) is
     never moved — it is listed with what could not be read.
 
-    `finish_merged` (with `apply`) also looks at the work columns (In progress, In review), for
-    one thing: a card whose change MERGED with no job behind it (a job ended from outside, its
-    pull request merged later) is taken to its delivery by `recheck`, once
-    (`_finish_a_merged_card`) — nothing else ever did, and the card stood In review for good."""
+    `finish_merged` (with `apply`) is the round's other half: a card a work column holds whose
+    change MERGED with no job behind it (a job ended from outside, its pull request merged
+    later) is taken to its delivery by `recheck`, once (`_finish_a_merged_card`) — nothing else
+    ever did, and the card stood In review for good."""
     import asyncio
 
     from beeverforge.adapters.board.base import stage_key
-    from beeverforge.adapters.board.columns import (
-        WAITING_ON_A_PERSON_KEYS,
-        WORK_KEYS,
-    )
+    from beeverforge.adapters.board.columns import WAITING_ON_A_PERSON_KEYS, WORK_KEYS
     from beeverforge.runtime import card_state
 
     proj, tracker, board, bad = _board_pair(project)
@@ -535,6 +650,7 @@ async def _settle_stranded(*, project: str, by: Actor, apply: object = False,
         return bad
     if board is None:
         return refused(INVALID, f"{proj.name} has no board, so no column holds a card.")
+    looked_at = WORK_KEYS if _said_yes(only_work) else (*WAITING_ON_A_PERSON_KEYS, *WORK_KEYS)
     placed = await asyncio.to_thread(board.columns)
     if placed is None:
         return refused(UNAVAILABLE, f"{proj.name}'s board could not be read just now; nothing "
@@ -548,33 +664,35 @@ async def _settle_stranded(*, project: str, by: Actor, apply: object = False,
     moved, stays, failed, finished = [], [], [], []
     for ref, column in placed.items():
         key = stage_key(board, column)
-        # A WORK COLUMN IS LOOKED AT FOR ONE THING ONLY: a card whose change merged with no job
-        # behind it. Any other card there is a job's to settle, and is not listed.
-        in_work = applying and _said_yes(finish_merged) and key in WORK_KEYS
-        if (key not in WAITING_ON_A_PERSON_KEYS or _said_yes(only_work)) and not in_work:
+        if key not in looked_at:
             continue
         state = await asyncio.to_thread(card_state.of, proj, ref, board=board, rows=rows,
                                         column=(column, key), tracker=tracker)
+        if state.stranded and applying and key in WORK_KEYS:
+            # THE LIST OF JOBS LAGS A JOB JUST STARTED by the engine's own visibility delay, and a
+            # card a job moved into In progress a moment ago must not be taken from under it: a
+            # work column is moved only on the answer for THIS card, asked of the job itself
+            state = await _real_state(proj, ref, board)
         row = {"ref": str(ref), "kind": state.kind, "why": state.why,
                "said": card_state.said(state, language=lang)}
-        if in_work:
-            if state.kind == card_state.MERGED and not state.job_state:
-                row["finish"] = await _finish_a_merged_card(proj, str(ref), by=by)
-                if row["finish"]["delivered"]:
-                    # DONE, NOT A CARD THAT STAYS: it is listed as what was done to it
-                    finished.append(row)
-                    continue
-                if row["finish"]["started"]:
-                    finished.append(row)
-                stays.append({**row, "column": column})
-            elif state.kind in (card_state.UNKNOWN, card_state.UNREADABLE):
-                # WHAT COULD NOT BE TOLD IS SAID, never skipped in silence: the forge or the engine
-                # did not answer, so this card may be a merged one
-                why = state.why or "its state could not be read"
-                log.info("BEEVERFORGE_MERGED_CARD_LEFT %s#%s: %s", proj.name, ref, why)
-                row["finish"] = {"delivered": False, "started": False,
-                                 "said": f"left alone, its state could not be told: {why}"}
-                stays.append({**row, "column": column})
+        finishing = applying and _said_yes(finish_merged) and key in WORK_KEYS
+        if finishing and state.kind == card_state.MERGED and not state.job_state:
+            row["finish"] = await _finish_a_merged_card(proj, str(ref), by=by)
+            if row["finish"]["delivered"]:
+                # DONE, NOT A CARD THAT STAYS: it is listed as what was done to it
+                finished.append(row)
+                continue
+            if row["finish"]["started"]:
+                finished.append(row)
+            stays.append({**row, "column": column})
+        elif finishing and state.kind in (card_state.UNKNOWN, card_state.UNREADABLE):
+            # WHAT COULD NOT BE TOLD IS SAID, never skipped in silence: the forge or the engine
+            # did not answer, so this card may be a merged one
+            why = state.why or "its state could not be read"
+            log.info("BEEVERFORGE_MERGED_CARD_LEFT %s#%s: %s", proj.name, ref, why)
+            row["finish"] = {"delivered": False, "started": False,
+                             "said": f"left alone, its state could not be told: {why}"}
+            stays.append({**row, "column": column})
         elif state.stranded and not applying:
             moved.append({**row, "column": card_state.backlog_name(board)})
         elif state.stranded:
@@ -596,7 +714,8 @@ async def _settle_stranded(*, project: str, by: Actor, apply: object = False,
              for c in [*moved, *failed, *stays, *delivered]]
     head = (f"{len(moved)} card(s) {verb} to the backlog, {len(stays)} stay where something "
             f"holds them" if moved else
-            "nothing to do: no card in a needs-action column is stranded" if not failed else "")
+            "nothing to do: no card in a needs-action or a work column is stranded"
+            if not failed else "")
     if failed:
         head = (head + "; " if head else "") + (
             f"{len(failed)} card(s) could not be moved ("
@@ -656,20 +775,20 @@ async def _finish_a_merged_card(proj, ref: str, *, by: Actor) -> dict:
     return {"delivered": delivered, "started": not delivered, "said": done_.message}
 
 
-def _ended(proj, issue: str, tracker, outcome: str, *, by: Actor, why: str) -> dict:
+def _ended(proj, issue: str, tracker, outcome: str, *, by: Actor, why: str,
+           stop: object = None) -> dict:
     """The facts of a person's ending that delivered nothing — a skip or a stop — as the card's
     door records them (`runtime/endings.py`). Never raises: a card that cannot be read is stamped
     with no digest, which a start door judges as it always did."""
     from beeverforge.runtime import endings
 
     return {endings.ENDED: endings.stamp_for(proj, issue, tracker=tracker, outcome=outcome,
-                                             reason=why, by=str(by))}
+                                             reason=why, by=str(by), stop=stop)}
 
 
 def _what_it_stood_at(project, issue: str) -> str:
     """The reason the job's journal last gave for where it stands — what a skip was skipped from —
     or `""` when the journal holds none or cannot be read."""
-    import json
 
     from beeverforge.paths import events_file
 
@@ -863,7 +982,6 @@ async def _running(client, project: str, issue: str) -> bool:
 
 def _last_state(project, issue: str) -> str:
     """The message of the journal's last `state` line ("" when none, or unreadable)."""
-    import json
 
     from beeverforge.paths import events_file
 
@@ -1085,8 +1203,11 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
 
     from beeverforge.adapters.board import build_board
     from beeverforge.adapters.sandbox.registry import durable_refusal
+    from beeverforge.contracts.project import stopped_days
+    from beeverforge.contracts.tech_lead import deadline_skips, is_a_session
     from beeverforge.credentials import deployment_tracker_token, tracker_token_for
     from beeverforge.factory import resolve_box_image
+    from beeverforge.runtime import kept as kept_work
     from beeverforge.runtime.claims import shared_board
     from beeverforge.runtime.temporal import TASK_QUEUE, max_concurrent_jobs
     from beeverforge.runtime.temporal.io import JobParams, default_sandbox
@@ -1119,34 +1240,31 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
     client, bad = await _connected()
     if bad:
         return bad
+    # THE JOBS THAT WORK ARE COUNTED (ADR-0065), every project's for the floor and this one's for
+    # its lane, as the poller counts them (`runtime/lane_places.py`): a job that waits for a person
+    # holds no place, and one that was answered takes the next before any new card.
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime import lane_places, lanes
     from beeverforge.runtime.temporal import view as tv
 
-    # The floor is a single agent token (v1) — count ALL running JobWorkflows, not just this
-    # project's, so a manual scan honours the same one-at-a-time floor as the poller.
-    running_all, running, ids = 0, [], []
-    async for wf in client.list_workflows(
-            'WorkflowType="JobWorkflow" AND ExecutionStatus="Running"'):
-        running_all += 1
-        ids.append(wf.id)
-        p, iss = tv.parse_job_id(wf.id)
-        if p == proj.name:
-            running.append(iss)
-    floor_free = max(0, max_concurrent_jobs() - running_all)
-    slots = floor_free
-    # THE PROJECT'S LANE HOLDS HERE TOO (#480). The poller cuts TO-DO to the lane
-    # (`activities._within_the_projects_lane`, #473); without the same cut here, pressing this
-    # button on an idle floor started a project's whole TO-DO at once. This project's jobs are
-    # counted as the poller counts them — the longest registered name first, so a job of
-    # `web-admin` is never `web`'s.
-    from beeverforge.registry import ProjectRegistry
-    from beeverforge.runtime import lanes
-
     lane = lanes.lane_of(proj)
-    names = [p.name for p in ProjectRegistry().list()]
-    theirs = [ref for name, ref in (tv.parse_job_id(wf_id, known_projects=names)
-                                    for wf_id in ids) if name == proj.name]
-    mine, already = len(theirs), set(theirs)  # the refs of this project's running jobs
-    slots = min(slots, max(0, lane - mine))
+    everyone = ProjectRegistry().list()
+    sized = {**{p.name: lanes.lane_of(p) for p in everyone}, proj.name: lane}
+
+    async def counted() -> lane_places.Floor:
+        return await lane_places.floor(
+            client, 'WorkflowType="JobWorkflow" AND ExecutionStatus="Running"',
+            names=[p.name for p in everyone])
+
+    at_work, given = await counted(), lane_places.given()
+    running_all = lane_places.used(at_work, sized, max_concurrent_jobs(), given)
+    floor_free = max(0, max_concurrent_jobs() - running_all)
+    # THE PROJECT'S LANE HOLDS HERE TOO (#480): without this cut, pressing the button on an idle
+    # floor started a project's whole TO-DO at once
+    theirs = lane_places.ahead(at_work, proj.name, given)
+    running = [j.ref for j in at_work.of(proj.name)]
+    mine, already = len(theirs), {*theirs, *running}
+    slots = min(floor_free, max(0, lane - mine))
 
     if not todo:
         msg = "Nothing in TO-DO to run."
@@ -1240,8 +1358,12 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
     unread_pull_requests: list[str] = []
     from beeverforge.runtime import authorised, job_branch
     from beeverforge.runtime import ready as _ready
+    from beeverforge.runtime.card_repo import branch_id_of_a_job
+    from beeverforge.runtime.temporal.job_life import job_ends_by
     try:
-        for issue in todo:
+        # ITS PLACE AMONG EVERY CARD WAITING IN THE COLUMN, not among the cards this scan started:
+        # an already running or unread card still holds its place (#507)
+        for position, issue in enumerate(todo, start=1):
             if issue in already:
                 # ITS JOB RUNS AND IS COUNTED ABOVE, in the lane and in the floor. Asked, the
                 # engine answers "already started" and the card took a second place below: with
@@ -1276,6 +1398,14 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
                 skipped.append(issue)
                 taken_out.append(issue)
                 continue
+            wf_id = f"beeverforge-{proj.name}-{issue}"
+            # COUNTED AGAIN, because the door before the lane may take many minutes
+            if await asyncio.to_thread(
+                    lane_places.take, wf_id, proj.name, issue,
+                    allowed=lane_places.for_a_new_card(await counted(), proj.name, lanes=sized,
+                                                       slots=max_concurrent_jobs())):
+                skipped.append(issue)  # taken meanwhile: by the poller, or by an answered card
+                continue
             try:
                 prefix = await asyncio.to_thread(job_branch.for_a_new_job, proj, issue)
             except job_branch.PullRequestUnread as exc:
@@ -1289,12 +1419,24 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
                     JobParams(project=proj.name, issue=issue, sandbox=scan_sandbox,
                               image=scan_image, adjust_passes=proj.adjust_passes,
                               branch_prefix=prefix,  # #742
-                              shared_board=shared_board(proj)),  # #749
-                    id=f"beeverforge-{proj.name}-{issue}", task_queue=TASK_QUEUE,
+                              shared_board=shared_board(proj),  # #749
+                              queue_position=position,  # #507
+                              deadline_skips=deadline_skips(proj),
+                              lead_is_a_session=is_a_session(proj),
+                              stops_have_codes=True,
+                              impediment_deadline_days=stopped_days(proj),
+                              branch_id=await asyncio.to_thread(branch_id_of_a_job, proj,
+                                                                issue),
+                              correlation_id=getattr(by, "correlation_id", ""),
+                              **kept_work.for_the_next_job(proj.name, issue)),
+                    id=wf_id, task_queue=TASK_QUEUE, execution_timeout=job_ends_by(),
                 )
+                kept_work.taken_up(proj.name, issue)
                 started.append(issue)
                 claimed += 1
             except Exception as exc:
+                # nothing began: a job that runs already is counted by its own word
+                await asyncio.to_thread(lane_places.give_back, wf_id)
                 if "AlreadyStarted" in type(exc).__name__:
                     skipped.append(issue)
                     claimed += 1  # this ticket already holds a slot — don't hand it to another
@@ -1385,6 +1527,11 @@ async def _start(*, project: str, issue: str, by: Actor, sandbox: str = "",
 
     if why := await asyncio.to_thread(start_scope_refusal, found, issue):
         return refused(CONFLICT, why)
+    # A CARD A WORK COLUMN HOLDS WITH NO JOB BEHIND IT is not "already started": it goes back to
+    # the backlog first, with one comment, and is then judged like any card — held by what its last
+    # run left on its record, or started. Without this, the unchanged hold turned it away to a
+    # backlog its column kept it out of, and said "nothing changed" about a card still In progress
+    await _free_a_stranded_card(found, issue, by=by)
     # A CARD UNCHANGED SINCE ITS LAST RUN ENDED WITHOUT DELIVERING IS NOT STARTED BY NAME EITHER
     # (`runtime/endings.py`): it is turned away to the backlog with one comment, and only a product
     # admin's `force=yes` starts it as it is — recorded in the log and said in the answer
@@ -1454,13 +1601,42 @@ async def _start(*, project: str, issue: str, by: Actor, sandbox: str = "",
     log_dir.mkdir(parents=True, exist_ok=True)
     out = (log_dir / f"{issue}-run.log").open("w")
     subprocess.Popen(  # noqa: S603 — fixed argv, no shell, every element is ours or validated
-        [sys.executable, "-m", "beeverforge.cli", "run", found.name, issue, "--sandbox", sandbox],
+        [sys.executable, "-m", "beeverforge.cli", "run", found.name, issue, "--sandbox", sandbox,
+         "--correlation-id", getattr(by, "correlation_id", "")],
         stdout=out, stderr=out,
     )
     return done(f"#{issue}: started ({sandbox}) — {by} asked. Follow it at {log_dir}.{unchecked}"
                 + (f" {as_it_is}" if as_it_is else "") + (f" {unverified}" if unverified else ""),
                 project=found.name, issue=issue, sandbox=sandbox, durable=False,
                 forced_unchanged=bool(as_it_is), forced_not_ready=bool(unverified))
+
+
+async def _free_a_stranded_card(found, issue: str, *, by: Actor) -> None:
+    """Move a card a work column holds with no job behind it to the backlog (`card_state.settle`),
+    before a start judges it. Only a card the board places in In progress or In review is asked
+    about, and only the engine's word strands it. NEVER REFUSES: what could not be read or moved is
+    said in the log, and the start goes on as it always did."""
+    import asyncio
+
+    from beeverforge.adapters.board.columns import WORK_KEYS
+    from beeverforge.runtime import card_state
+
+    try:
+        proj, tracker, board, bad = _board_pair(found.name)
+        if bad or board is None:
+            return
+        # THE COLUMN ALONE, AND FIRST: this start reads the card itself, once, further down, and a
+        # card outside a work column owes nothing here
+        stage = await asyncio.to_thread(_stage, proj, board, issue)
+        if stage.cannot_tell or stage.key not in WORK_KEYS:
+            return
+        state = await _real_state(proj, str(issue).lstrip("#"), board)
+        if state.stranded:
+            await asyncio.to_thread(card_state.settle, proj, state, by=str(by.id or by),
+                                    tracker=tracker, board=board)
+    except Exception as exc:  # noqa: BLE001 — the start goes on as it always did; said by name
+        log.warning("BEEVERFORGE_STRANDED_START_UNREAD %s #%s could not be checked for a missing "
+                    "job (%s)", found.name, issue, str(exc)[:160])
 
 
 async def _unchanged_since_it_ended(found, issue: str, *, by: Actor,
@@ -1545,8 +1721,8 @@ async def _not_verified_before_the_lane(found, issue: str, *, by: Actor,
                   f"because {by} forced it.")
 
 
-async def _the_lane_of_a_start(client, found, issue: str, *, by: Actor,
-                               force: bool) -> tuple[Outcome | None, str]:
+async def _the_lane_of_a_start(client, found, issue: str, *, by: Actor, force: bool,
+                               job: str = "") -> tuple[Outcome | None, str]:
     """`(refusal, note)` for a start by name: the lane and the floor, asked as the poller and the
     scan ask them (ADR-0007, amended 2026-12-09).
 
@@ -1556,19 +1732,38 @@ async def _the_lane_of_a_start(client, found, issue: str, *, by: Actor,
     leaves `BEEVERFORGE_LANE_FORCED` in the log. THE FLOOR IS NOT LIFTED BY IT: the floor is the
     deployment's one budget of agent slots, and a lane is the project's own business. A floor of 0
     pauses pickup, and a start by name is not pickup, so it reads no floor. A job that already runs
-    is the engine's to refuse as a duplicate."""
+    is the engine's to refuse as a duplicate.
+
+    `job` is the id it starts under: its place is written down as it is given (ADR-0065), so another
+    door asking at the same moment does not take it too. "" for a start the engine never lists."""
+    import asyncio
+
     from beeverforge.registry import ProjectRegistry
-    from beeverforge.runtime import lanes
+    from beeverforge.runtime import lane_places, lanes
     from beeverforge.runtime.temporal import max_concurrent_jobs
 
-    names = [p.name for p in ProjectRegistry().list()]
-    ids = [wf.id async for wf in client.list_workflows(
-        'WorkflowType="JobWorkflow" AND ExecutionStatus="Running"')]
+    everyone = ProjectRegistry().list()
     language = getattr(found, "language", None)
     slots, lane = max_concurrent_jobs(), lanes.lane_of(found)
-    held, mine = lanes.holds_a_start(ids, found.name, issue, names, lane=lane, slots=slots)
+    sized = {**{p.name: lanes.lane_of(p) for p in everyone}, found.name: lane}
+    floor = await lane_places.floor(
+        client, 'WorkflowType="JobWorkflow" AND ExecutionStatus="Running"',
+        names=[p.name for p in everyone])
+    held, mine, taken = "", [], 0
+
+    def may_it(given: dict) -> str:
+        nonlocal held, mine, taken
+        held, mine = lanes.holds_a_start(floor, found.name, issue, sized=sized, slots=slots,
+                                         given=given)
+        taken = lane_places.used(floor, sized, slots, given)
+        return "" if held == lanes.LANE_FULL and force and _a_product_admin(found, by) else held
+
+    if job and str(issue) not in {j.ref for j in floor.of(found.name)}:
+        await asyncio.to_thread(lane_places.take, job, found.name, str(issue), allowed=may_it)
+    else:
+        may_it(lane_places.given())
     if held == lanes.FLOOR_FULL:
-        return refused(CONFLICT, lanes.said_the_floor_is_full(issue, len(ids), slots,
+        return refused(CONFLICT, lanes.said_the_floor_is_full(issue, taken, slots,
                                                               language=language)), ""
     if held != lanes.LANE_FULL:
         return None, ""
@@ -1593,8 +1788,11 @@ async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote:
     import asyncio
 
     from beeverforge.adapters.sandbox.registry import durable_refusal
+    from beeverforge.contracts.project import stopped_days
+    from beeverforge.contracts.tech_lead import deadline_skips, is_a_session
     from beeverforge.factory import resolve_box_image
-    from beeverforge.runtime import job_branch
+    from beeverforge.runtime import job_branch, kept, lane_places
+    from beeverforge.runtime.card_repo import branch_id_of_a_job
     from beeverforge.runtime.claims import shared_board
     from beeverforge.runtime.temporal.io import JobParams
 
@@ -1618,25 +1816,37 @@ async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote:
     from beeverforge.runtime.temporal import view as tv
 
     try:
+        branch = await asyncio.to_thread(branch_id_of_a_job, found, issue)
         params = JobParams(project=found.name, issue=issue, sandbox=sandbox, promote=promote,
                            image=resolve_box_image(found, sandbox=sandbox),
                            branch_prefix=await asyncio.to_thread(  # #742
                                job_branch.for_a_new_job, found, issue),
                            adjust_passes=found.adjust_passes,
-                           shared_board=shared_board(found))  # #749
+                           shared_board=shared_board(found),  # #749
+                           deadline_skips=deadline_skips(found),
+                           lead_is_a_session=is_a_session(found),
+                           stops_have_codes=True,
+                           impediment_deadline_days=stopped_days(found),
+                           branch_id=branch,
+                           correlation_id=getattr(by, "correlation_id", ""),
+                           **kept.for_the_next_job(found.name, str(issue)))
     except ValueError as exc:
         return refused(INVALID, str(exc))
     except job_branch.PullRequestUnread as exc:
         return refused(UNAVAILABLE, str(exc))
-    bad, forced_note = await _the_lane_of_a_start(client, found, issue, by=by, force=force)
+    job = tv.job_id(found.name, issue)
+    bad, forced_note = await _the_lane_of_a_start(client, found, issue, by=by, force=force,
+                                                  job=job)
     if bad is not None:
         return bad
     try:
         wf_id = await tv.start_job(client, params)
     except Exception as exc:
+        await asyncio.to_thread(lane_places.give_back, job)     # nothing began
         if "AlreadyStarted" in type(exc).__name__:
             return refused(CONFLICT, f"a job for #{issue} is already running.")
         raise
+    kept.taken_up(found.name, str(issue))
     return done(f"#{issue}: durable job started ({wf_id}) — {by} asked."
                 + (f" {forced_note}" if forced_note else "")
                 + (f" {as_it_is}" if as_it_is else "") + (f" {unverified}" if unverified else ""),
@@ -1773,12 +1983,23 @@ def _a_product_admin(project, by: Actor) -> bool:
     NARROWER THAN `needs_admin` ON PURPOSE. On the panel every credential that got in is `admin`,
     a product-scoped one included, which is right for starting a preview of somebody's change and
     wrong for letting a preview run what that change declares (#348)."""
-    from beeverforge.product.module import may_act
-
     if getattr(by, "via", "") == "cli":
         return True
-    return may_act(project, str(getattr(by, "id", "") or ""), via=str(getattr(by, "via", "") or
-                                                                     "api"))
+    if by.has_role("product-owner"):
+        return True
+    product = getattr(project, "product", None)
+    names = {str(getattr(by, "id", "") or "")}
+    names.update(str(g) for g in (getattr(by, "groups", ()) or ()))
+    names.discard("")
+    return bool(names & {str(a) for a in (getattr(product, "admins", None) or ())})
+
+
+def _needs_product_owner(by: Actor, project, *, doing: str) -> Outcome | None:
+    """`None` for a product-owner (or the CLI), else the refusal naming the role."""
+    if _a_product_admin(project, by):
+        return None
+    return refused(DENIED, f"{doing} is a product admin's to do — it needs the product-owner "
+                           f"role; ask somebody who holds it.")
 
 
 async def _preview_own_shape(*, project: str, unit: str, by: Actor) -> Outcome:
@@ -1848,12 +2069,21 @@ async def _enable(*, project: str, by: Actor, enabled: bool = True) -> Outcome:
     Said explicitly because they look interchangeable from a channel and are not: disabling every
     project still leaves auto-split refilling TO-DO, and only pausing the schedule holds the queue
     (`emptying-todo-does-not-hold-the-queue`)."""
+    import asyncio
+
+    from beeverforge.lifecycle import project as project_record
     from beeverforge.registry import ProjectRegistry
 
     found, bad = _project(project)
     if bad:
         return bad
+    was = bool(getattr(found, "enabled", True))
     ProjectRegistry().set_enabled(found.name, bool(enabled))
+    if was != bool(enabled):
+        # THE RECORD SAYS WHEN PICKUP WAS OFF OR ON (#510): a repeated call that changes nothing
+        # records nothing. Best effort, as the card's own record is — the switch stands.
+        await asyncio.to_thread(project_record.pickup, found.name, enabled=bool(enabled),
+                                by=str(by.id or by))
     state = "enabled" if enabled else "disabled"
     tail = ("new tickets in TO-DO will be picked up." if enabled
             else "nothing new will be picked up; jobs already running are unaffected.")
@@ -1958,6 +2188,31 @@ def _forge_and_manifest(project_name: str):
     return p, manifest, forge
 
 
+def _its_forge_and_manifest(project_name: str, card: str):
+    """`_forge_and_manifest` for the repository `card`'s change is in (C-18, #1288): its pipeline,
+    its releases and its manifest are that repository's, and the project's own have nothing to say
+    of them. The project's own for every card of it."""
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime.card_repo import _is_default_repo, _ref_repo, repository_view
+
+    try:
+        p = ProjectRegistry().get(project_name)
+        repo, _bare = _ref_repo(p, card)
+        own = _is_default_repo(p, repo)
+    except KeyError:
+        own = True
+    if own:
+        return _forge_and_manifest(project_name)
+    from beeverforge.adapters.forge.registry import build_forge
+    from beeverforge.credentials import deployment_forge_token, forge_token_for
+    from beeverforge.factory import resolve_repo_path
+    from beeverforge.loader import load_manifest
+
+    view, key = repository_view(p, repo)
+    manifest = load_manifest(view, repo_root=resolve_repo_path(view, cache_key=key))
+    return p, manifest, build_forge(view, token=forge_token_for(p) or deployment_forge_token(p))
+
+
 def _env_prod_approvers() -> list[str]:
     """BEEVERFORGE_PROD_APPROVERS (comma-separated) — the deployed panel's allowlist, where no
     repo/manifest exists on disk."""
@@ -1967,8 +2222,8 @@ def _env_prod_approvers() -> list[str]:
     return [a.strip() for a in raw.split(",") if a.strip()]
 
 
-def _prod_allowlist(project) -> list[str]:
-    """Who may approve a production release for THIS project, from the first source that answers:
+def _prod_allowlist(project, card: str) -> list[str]:
+    """Who may approve the production release of `card`, from the first source that answers:
     the deployment-wide env allowlist, else the project's own manifest, else — on a deployed panel
     whose registry `repo_path` is a placeholder with no checkout — the password store's own
     logins. ONE injected secret (BEEVERFORGE_APPROVERS) then arms the whole gate."""
@@ -1976,7 +2231,8 @@ def _prod_allowlist(project) -> list[str]:
     if allowed:
         return allowed
     try:
-        _, manifest, _ = _forge_and_manifest(project.name)
+        # THE MANIFEST OF THE REPOSITORY THE CARD RELEASES, which is what names who may release it
+        _, manifest, _ = _its_forge_and_manifest(project.name, card)
         return manifest.prod_approvers
     except FileNotFoundError:
         from beeverforge.approvals import list_approvers
@@ -2052,6 +2308,90 @@ def _approval_denied(approver: str = "") -> Outcome:
 #: value that is not a whole number of seconds refuses every approval by name until it is
 #: corrected (`_step_up_window`).
 STEP_UP_WINDOW_ENV = "BEEVERFORGE_APPROVAL_STEP_UP_SECONDS"
+
+#: Whether a deployment requires FOUR EYES on production: the person whose request a card carries
+#: may not approve that card's production release. Off by default so an upgrade behaves as before.
+FOUR_EYES_ENV = "BEEVERFORGE_PROD_FOUR_EYES"
+
+
+def _four_eyes_required() -> bool | str:
+    """Whether this deployment requires four eyes on production — False when unset or set off,
+    True when set on — or the sentence refusing a value that is neither.
+
+    A value that cannot be read refuses the approval by name rather than guessing `off`: a typo in
+    a guard that exists to stop one person releasing their own request must not quietly turn it off.
+    """
+    import os
+
+    raw = (os.environ.get(FOUR_EYES_ENV) or "").strip().lower()
+    if not raw or raw in ("0", "false", "no", "off"):
+        return False
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    why = (f"{FOUR_EYES_ENV} is {raw!r}, which is neither `on` nor `off`, so it is not known "
+           f"whether a production release needs four eyes — set it to `on` or `off` (or `1` or "
+           f"`0`), where this deployment sets its environment (tell the operator)")
+    log.error("%s_UNREADABLE production approval refused — %s", FOUR_EYES_ENV, why)
+    return why
+
+
+def _four_eyes_refused(project, issue: str, by: Actor) -> Outcome | None:
+    """The refusal when this deployment requires four eyes and the person approving is the card's
+    requester — or when the card has no recorded requester the platform can compare. None when the
+    approval may go on.
+
+    THE COMPARISON IS BETWEEN IDENTITIES: the signed-in person (`by.subject.id`) and the requester
+    the core recorded when it opened the card, by exact equality. Never the card's text, never a
+    display name or an e-mail spelling. A card with no record, or a record naming nobody, is refused
+    with `requester_unknown` saying so instead of guessing; a record that cannot be read refuses as
+    unavailable rather than looking like an empty one.
+    """
+    required = _four_eyes_required()
+    if isinstance(required, str):
+        return refused(UNAVAILABLE, required)
+    if not required:
+        return None
+    subject = getattr(by, "subject", None)
+    if subject is None or not getattr(subject, "known", False):
+        return refused(
+            DENIED,
+            "four eyes are required on production: an approval by nobody signed in cannot be "
+            "compared with the card's requester — sign in with your own credential and approve as "
+            "yourself. Nothing was released.",
+            reason=FOUR_EYES)
+    from beeverforge import requester_record
+    from beeverforge.contracts.refs import canonical_ref
+
+    ref = canonical_ref(issue)
+    try:
+        record = requester_record.read(project, ref)
+    except requester_record.Unreadable as exc:
+        log.warning("BEEVERFORGE_REQUESTER_RECORD_UNREADABLE project=%s card=%s (%s)",
+                    getattr(project, "name", "?"), ref, str(exc)[:160])
+        return refused(
+            UNAVAILABLE,
+            f"four eyes are required on production, and the requester record of #{ref} could not "
+            f"be read just now, so this approval cannot be checked — nothing was released.",
+            reason=REQUESTER_UNKNOWN)
+    if record is None or not record.comparable:
+        return refused(
+            DENIED,
+            f"four eyes are required on production, and #{ref} has no recorded requester the "
+            f"platform can compare (it was opened by hand, before the record existed, or by "
+            f"somebody who was not signed in) — nothing was released. Another approver would be "
+            f"refused too: only whoever operates this "
+            f"deployment can release it, by setting {FOUR_EYES_ENV} off (tell the operator).",
+            reason=REQUESTER_UNKNOWN)
+    # BOTH SIDES READ BY THE SAME RULE: the record keeps the id with a mention's marks taken off
+    if record.requester in (subject.id, requester_record.identity(subject.id)):
+        log.warning("BEEVERFORGE_FOUR_EYES_REFUSED project=%s card=%s requester=%s approver=%s",
+                    getattr(project, "name", "?"), ref, record.requester, subject.id)
+        return refused(
+            DENIED,
+            f"four eyes are required on production: {subject.id} asked for #{ref}, so they may not "
+            f"approve its release — another approver must approve it. Nothing was released.",
+            reason=FOUR_EYES)
+    return None
 
 #: Five minutes: the window a deployment gets when it says nothing (ADR-0057 D4).
 DEFAULT_STEP_UP_WINDOW = 300
@@ -2436,10 +2776,13 @@ async def _approve_prod(*, project: str, issue: str, version: str, by: Actor,
     found, bad = _project(project)
     if bad:
         return bad
-    who = _who_approves(by, _prod_allowlist(found), approver=approver, password=password,
+    who = _who_approves(by, _prod_allowlist(found, issue), approver=approver, password=password,
                         proof=proof)
     if isinstance(who, Outcome):
         return who
+    refused_four_eyes = _four_eyes_refused(found, issue, by)
+    if refused_four_eyes is not None:
+        return refused_four_eyes
     approver, notice = who.recorded, who.notice
     client, bad = await _connected()
     if bad:
@@ -2502,11 +2845,14 @@ async def _promote(*, project: str, issue: str, version: str, by: Actor, approve
     _, bad = _project(project)
     if bad:
         return bad
-    p, manifest, forge = _forge_and_manifest(project)
+    p, manifest, forge = _its_forge_and_manifest(project, issue)
     who = _who_approves(by, manifest.prod_approvers, approver=approver, password=password,
                         proof=proof)
     if isinstance(who, Outcome):
         return who
+    refused_four_eyes = _four_eyes_refused(p, issue, by)
+    if refused_four_eyes is not None:
+        return refused_four_eyes
     approver, notice = who.recorded, who.notice
     # EACH AXIS ASKS ITS OWN (#162). `token_from_env()` was `BEEVERFORGE_BOT_TOKEN`, else a minted
     # GitHub App installation token — one vendor's credential, handed to a tracker and to an
@@ -2519,11 +2865,13 @@ async def _promote(*, project: str, issue: str, version: str, by: Actor, approve
         forge_token_for,
         tracker_token_for,
     )
+    from beeverforge.runtime.card_repo import _runner_view
 
     tracker_tok = tracker_token_for(p) or deployment_tracker_token(p)
+    view, _key = _runner_view(p, issue)     # the observer watches the card's own repository
     runner = PromotionRunner(
         tracker=build_tracker(p, token=tracker_tok), forge=forge,
-        observer=build_observer(p, token=forge_token_for(p) or deployment_forge_token(p)),
+        observer=build_observer(view, token=forge_token_for(p) or deployment_forge_token(p)),
         manifest=manifest,
         events=journal_for(events_file(p, issue)),
         language=str(getattr(p, "language", "") or ""),  # #160: the release speaks the project's
@@ -2624,7 +2972,7 @@ async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
         # standing note says the same sentence (`vocabulary.adjusts_spent_note`).
         from beeverforge.runtime.temporal.vocabulary import adjusts_spent_note
 
-        return None, refused(CONFLICT, f"#{issue}: {adjusts_spent_note(exc.passes)}.")
+        return None, refused(CONFLICT, f"#{issue}: {adjusts_spent_note(exc.passes, exc.factory)}.")
     except tv.GatesAreRed as exc:
         # BOTH WAYS OUT, AND WHAT EACH DOES (#574): the failure may have been a passing one
         return None, refused(
@@ -2633,6 +2981,8 @@ async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
             f"`resume` runs them again and goes on if they pass. To merge it as it is, send "
             f"`merge` with `override=yes`: it is recorded, with who asked.", red_gates=exc.gates)
     except RuntimeError as exc:  # the engine answered: this job is not at the merge gate
+        if answer == "merge" and (why := await _open_with_no_job(client, found, issue)):
+            return None, refused(CONFLICT, why)
         # WAITING ON SOMETHING ELSE IS SAID, WITH ITS VERBS (#660). In journey 0 a job parked for a
         # person held the deployment's only slot; the operator tried `discard` and read that it
         # "may have merged already, been closed, or never opened a PR" — three guesses, none true,
@@ -2655,6 +3005,8 @@ async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
             f"never opened a PR. ({first_message(exc, limit=120)})")
     except Exception as exc:  # noqa: BLE001
         if _looks_missing(exc):
+            if answer == "merge" and (why := await _open_with_no_job(client, found, issue)):
+                return None, refused(CONFLICT, why)
             return None, refused(
                 NOT_FOUND, f"no job has ever run for #{issue} on {found.name}.")
         raise
@@ -2663,6 +3015,46 @@ async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
 
 def _named(gates: Sequence[str]) -> str:
     return ", ".join(f"`{g}`" for g in gates)
+
+
+def _a_start_would_turn_away(found, issue: str) -> bool:
+    """Whether the start door holds the card as it is (`endings.held_for`). A card that cannot be
+    read is not said to be held: the door judges it when it is started."""
+    from beeverforge.adapters.tracker.registry import build_tracker
+    from beeverforge.runtime import endings
+
+    try:
+        tracker = build_tracker(found)
+        return endings.held_for(found, tracker.get_ticket(issue), tracker=tracker) is not None
+    except Exception as exc:  # noqa: BLE001 — the door says it when the card is started
+        log.info("whether a start would take %s could not be read (%s)", issue, str(exc)[:160])
+        return False
+
+
+async def _open_with_no_job(client, found, issue: str) -> str:
+    """What `merge` says of a card whose pull request is open with no job running (#1281), else
+    "". A job that cannot be asked about is not said to be over."""
+    import asyncio
+
+    from beeverforge.runtime import job_branch
+    from beeverforge.runtime.temporal import view as tv
+
+    try:
+        described = await tv.job_handle(client, found.name, issue).describe()
+        if getattr(described.status, "name", "RUNNING") == "RUNNING":
+            return ""
+    except Exception as exc:  # noqa: BLE001 — no such job is the other way there is none
+        if not _looks_missing(exc):
+            return ""
+    if not await asyncio.to_thread(job_branch.open_change_of, found, issue):
+        return ""
+    if await asyncio.to_thread(_a_start_would_turn_away, found, issue):
+        return (f"#{issue} has no job running, and its pull request is still open but not ready to "
+                f"merge, or what stopped the card still holds: `start` would turn it away as it "
+                f"is. Correct what stopped it, then start the card again.")
+    return (f"#{issue} has no job running and its pull request is still open: start the card "
+            f"again (`start`). Once the pull request conflicts with nothing and no check of it is "
+            f"failing or running, that takes the change to its merge.")
 
 
 async def _merge(*, project: str, issue: str, by: Actor, comment: str = "",
@@ -2864,7 +3256,7 @@ async def _recheck(*, project: str, issue: str, by: Actor) -> Outcome:
     from beeverforge.util.causes import first_message
 
     try:
-        proj, manifest, forge = await asyncio.to_thread(_forge_and_manifest, project)
+        proj, manifest, forge = await asyncio.to_thread(_its_forge_and_manifest, project, issue)
     except KeyError:
         return refused(NOT_FOUND, f"there is no project called {project!r} on this deployment.")
     except FileNotFoundError as exc:
@@ -2932,6 +3324,7 @@ async def _recheck(*, project: str, issue: str, by: Actor) -> Outcome:
                                  f"is said on the card — nothing was started.")
     from temporalio.exceptions import WorkflowAlreadyStartedError
 
+    from beeverforge.contracts.tech_lead import is_a_session
     from beeverforge.runtime.temporal.io import DeployWatchInput
     from beeverforge.runtime.temporal.workflow import DeployWatchWorkflow
 
@@ -2943,7 +3336,8 @@ async def _recheck(*, project: str, issue: str, by: Actor) -> Outcome:
                              timeout_minutes=watch.timeout_minutes,
                              url=getattr(watch, "url", "") or "",
                              delivers=not getattr(manifest, "environments", None),
-                             expects=expects),
+                             expects=expects, lead_first=is_a_session(proj),
+                             correlation_id=getattr(by, "correlation_id", "")),
             # ONE ID PER MERGE: two looks at once (two rounds, a round and a person) cannot both
             # start a watch on it, whatever each read of the engine said a moment before
             id=f"beeverforge-deploy-{proj.name}-{issue}-recheck-{_one_per(str(pr))}",
@@ -3044,7 +3438,7 @@ async def _the_merge_is_the_delivery(proj, issue: str, pr: str, *, by: Actor) ->
 
 
 async def _discard(*, project: str, issue: str, by: Actor, reason: str = "") -> Outcome:
-    """Close the PR without merging and free the floor.
+    """Close the PR without merging and set the card aside.
 
     NOTHING IS DELETED — `gh pr close` leaves the branch and its commits, so this is reversible
     and needs no password gate. The message says so, because the word promises more destruction
@@ -3459,8 +3853,13 @@ async def _ask(*, project: str, question: str, by: Actor) -> Outcome:
     # `run_staged` says which of superseded/answered/expired when it is not, so a yes arriving a
     # minute late is told what happened instead of quietly becoming a new question.
     from beeverforge.actions.floor_intents import is_affirmation
+    from beeverforge.roles import techlead_session
 
-    if is_affirmation(text):
+    # WHERE THE TECH LEAD IS A SESSION, NO CODE READS WHAT THE PERSON WROTE (ADR-0066): it
+    # understands a yes and an order, and its tools take the act
+    reads = not techlead_session.chosen(found)
+
+    if reads and is_affirmation(text):
         from beeverforge.memory import messages as channel
 
         try:
@@ -3474,7 +3873,7 @@ async def _ask(*, project: str, question: str, by: Actor) -> Outcome:
             _remember(found.name, accepted.message, factory=True)
             return accepted
 
-    routed = await _floor_say_as_an_intent(text, project=found.name, by=by)
+    routed = await _floor_say_as_an_intent(text, project=found.name, by=by) if reads else None
     if routed is not None:
         # A ROUTED INSTRUCTION IS PART OF THE CONVERSATION TOO. It never reaches the worker, so
         # nothing else would ever write it down — and "I told it to merge and it said X" is
@@ -3586,7 +3985,6 @@ def _remember(project: str, text: str, *, by: Actor | None = None, factory: bool
 
     NEVER RAISES AND NEVER BLOCKS AN ANSWER. Losing the record of a question is a bad day; refusing
     to answer it because the record failed is a worse one."""
-    import json
 
     from beeverforge.memory import messages
 
@@ -3720,7 +4118,7 @@ async def _diagnose(*, project: str, issue: str, by: Actor) -> Outcome:
     import asyncio
 
     from beeverforge.contracts import handoff_to_plain
-    from beeverforge.namespace import job_branch
+    from beeverforge.runtime.card_repo import branch_id
     from beeverforge.runtime.temporal import view as tv
 
     # ALIASED. Unaliased, this line SHADOWS the module-level `from beeverforge import namespace`,
@@ -3769,8 +4167,10 @@ async def _diagnose(*, project: str, issue: str, by: Actor) -> Outcome:
                                      str(act.get("note") or ""),
                                      await _the_whole_failure_of(client, found.name, ref)),
                                  **({"asks": asks} if asks else {}),
-                                 branch=job_branch(ref, change=change,
-                                                   prefix=str(act.get("branch_prefix") or "")))
+                                 branch=namespace.job_branch(
+                                     branch_id(found, ref), change=change,
+                                     prefix=str(act.get("branch_prefix") or "")),
+                                 **({"stop": act["stop"]} if act.get("stop") else {}))
     if ho is None:
         return refused(
             FAILED,
@@ -4125,7 +4525,7 @@ def repo_for(target: str) -> tuple[object | None, Path | None, Outcome | None]:
 # TALK TO IT: no way to propose a requirement, accept it, drop it or ask it anything.
 #
 # THE LOGIC WAS NEVER THE PROBLEM, which is why these rows are thin. `beeverforge/product/module.py`
-# already holds every verb — `draft`, `propose`, `accept`, `drop`, `file_issues` — with its own
+# already holds every verb — `draft`, `propose`, `accept`, `drop` — with its own
 # authorization, its own refusals and its own voice. The 2,165 lines in the Slack package are
 # THREADS, MENTIONS AND MESSAGE FORMATTING wrapped around them. What was missing was a second
 # transport, and ADR-0039 says exactly what that costs: one action, one implementation, N
@@ -4161,6 +4561,34 @@ def _product_module(name: str, *, by: Actor | None = None):
     # panel or CLI write recorded as another transport's is a lie in the only record that says
     # who authorised a change to a client's requirements.
     return ProductModule(project, via=getattr(by, "via", "") or "api"), project, None
+
+
+def _schedule_requirements(project: str) -> None:
+    """Schedule one publication of `project`'s requirements after a write, off the action's path.
+    NEVER RAISES into the action."""
+    if not project:
+        return
+    try:
+        from beeverforge.observability import requirements_publication
+
+        requirements_publication.schedule_for(project)
+    except Exception as exc:  # noqa: BLE001 — telemetry never fails the write it describes
+        log.warning("BEEVERFORGE_REQUIREMENTS_PUBLICATION project=%s — %s: %s", project,
+                    type(exc).__name__, str(exc)[:160])
+
+
+def _publishes_requirements(action):
+    """Run `action`, then schedule the requirements publication once when it succeeded (#1180)."""
+    import functools
+
+    @functools.wraps(action)
+    async def wrapped(*args, **kwargs):
+        outcome = await action(*args, **kwargs)
+        if getattr(outcome, "ok", False):
+            _schedule_requirements(str(kwargs.get("project") or ""))
+        return outcome
+
+    return wrapped
 
 
 #: THE CODE EACH REFUSAL OF THE PRODUCT MODULE ANSWERS (#908). The keys are the module's closed
@@ -4220,7 +4648,11 @@ def _write_outcome(result, *, did: str, **data) -> Outcome:
     # already travel in `payload`, which is what a surface with an operator for a reader renders.
     # The `did` line survives only when the module said nothing, because a silent success still
     # has to say something happened.
-    return done(detail or f"{did}{f' — {ref}' if ref else ''}", **payload)
+    # …and what a correction left on the card is said after it, never in its place
+    also = str(getattr(result, "also", "") or "")
+    said = detail or f"{did}{f' — {ref}' if ref else ''}"
+    return done(f"{said}. {also}" if also and not detail else " ".join(filter(None, [said, also])),
+                **payload)
 
 
 def _refusal_word(result) -> str:
@@ -4263,7 +4695,8 @@ def _not_done(said: str, why: str, *, did: str, **payload) -> Outcome:
 
 
 def _failed(said: str, *, did: str, **payload) -> Outcome:
-    """A product write that was tried and did not happen, as `/api/act` answers it: 500 `failed`,
+    """A product write that was tried and did not happen — or a read or a message that could not be
+    served (#186) — as `/api/act` answers it: 500 `failed`,
     the sentence unchanged, and a reference that is in `data["reference"]` AND in the one line
     logged here — `_not_done`'s failure arm, and a worker's answer that is not ok where no word can
     travel (`product_baseline`), or that names no outcome (`product_answer`). FAILED only, so a
@@ -4364,49 +4797,15 @@ async def _product_status(*, project: str, by: Actor) -> Outcome:
                 detail=str(health or ""), measured_on=_measured_on(by))
 
 
-async def _filed_by_requirement(proj) -> tuple[dict[int, dict], dict]:
-    """What was filed for each requirement (#488) — the cards citing it, from the board, and the
-    fronts its last breakdown left out (#564), from the ledger — and the row of a requirement
-    with neither. COUNTS, NEVER THE BREAKDOWN'S SENTENCES: those were told to the conversation
-    that asked for the breakdown, and pasted onto the row they were hundreds of words nobody could
-    act on. Each front left out travels as its whole title and its short cause
-    (`unfiled.left_out`), so the reason stays one click away on the row.
-
-    A board or a ledger that cannot be read costs its own column, never the list: the cards come
-    back as `None` (the page says they could not be read), the fronts left out as none."""
+async def _filed_by_requirement(proj, read: tuple[list, str] | None = None
+                                ) -> tuple[dict[int, dict], dict]:
+    """What was filed for each requirement (#488) — the shared read in `product/filed.py`, run
+    off the event loop. The live list and the published row read the same function."""
     import asyncio
 
-    from beeverforge.product import board, unfiled
-    from beeverforge.product.filed import filed_for, nothing_filed
+    from beeverforge.product.filed import filed_by_requirement
 
-    try:
-        left_out = await asyncio.to_thread(unfiled.left_out, proj)
-    except Exception:  # the list stands without the not-filed counts, and the log says why
-        log.warning("the fronts not filed for %s could not be read", proj.name, exc_info=True)
-        left_out = {}
-    try:
-        outcomes = await asyncio.to_thread(unfiled.outcomes, proj)
-    except Exception:  # the list stands without what became of the parts, and the log says why
-        log.warning("what became of the missing parts of %s could not be read", proj.name,
-                    exc_info=True)
-        outcomes = {}
-    tickets, stages = None, {}
-    try:
-        read, error = await asyncio.to_thread(board.read_board, proj, limit=0)
-        if error and not read:
-            # THE BOARD'S OWN SENTENCE IS THE LOG LINE: a project that names no tracker answers
-            # this on every load, and raising it to log it wrote a traceback each time
-            log.warning("the board of %s could not be read, so each requirement's cards are "
-                        "left out of the list: %s", proj.name, error)
-        else:
-            stages = await asyncio.to_thread(board.stages_for, proj, read) if read else {}
-            tickets = read
-    except Exception:  # the list stands without the cards, and the log says why
-        log.warning("the board of %s could not be read, so each requirement's cards are left "
-                    "out of the list", proj.name, exc_info=True)
-        tickets, stages = None, {}
-    return (filed_for(tickets, stages, left_out, outcomes),
-            nothing_filed(None if tickets is None else []))
+    return await asyncio.to_thread(filed_by_requirement, proj, read=read)
 
 
 async def _product_requirements(*, project: str, by: Actor) -> Outcome:
@@ -4441,25 +4840,34 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
     module, proj, bad = _product_module(project, by=by)
     if bad:
         return bad
-    ctx = await asyncio.to_thread(module.context)
+    # THE DOCUMENTS AND THE BOARD ARE ASKED AT ONCE (#948): neither waits on the other's forge.
+    # ONE BOARD READ FOR THE LIST: what was filed and the corpus's findings each read it, which
+    # was twice the requests for one page
+    ctx, read = await asyncio.gather(asyncio.to_thread(module.context),
+                                     asyncio.to_thread(_read_for_the_list, module))
     if not ctx.available:
         return refused(UNAVAILABLE, ctx.reason or "the product corpus could not be read.",
                        project=proj.name)
     corpus = ctx.corpus
-    filed, nothing_filed = await _filed_by_requirement(proj)
+    filed, nothing_filed = await _filed_by_requirement(proj, read)
     # `came_from_the_code` IS THE SERVER'S VERDICT, sent so no surface derives its own (#182). It is
     # the predicate `ProductModule.accept` decides on — an entry a baseline pass read off the code
     # is accepted with NO work filed — and the page's confirm dialog says which of the two things
     # a click will do from this field alone. A page that guessed from `status == "observed"` would
     # agree today and drift the day the rule learns something the status does not say.
     findings = await asyncio.to_thread(_corpus_findings, module, corpus, proj.name)
-    rows = [{"number": r.number, "title": r.title, "status": r.status, "slug": r.slug,
+    from beeverforge.product.requirement_view import promise
+
+    rows = [{"why": promise(str(r.body or "")), "number": r.number,
+             "title": r.title, "status": r.status, "slug": r.slug,
              "asked_by": r.asked_by, "date": r.date, "path": r.path,
              "has_decisions": bool(r.has_decisions), "affects": list(r.affects or ()),
              "came_from_the_code": r.came_from_the_code,
              "evidence": r.evidence, "observed_at": r.observed_at,
              "live": r.is_live,
              "superseded_by": r.superseded_by,
+             # what dropping it has to say something about (#1306)
+             "replaced_numbers": [o.number for o in corpus.left_behind(r.number)],
              # a stale `Dropped by:` line on a requirement that is no longer dropped says nothing
              "dropped_reason": r.dropped_reason if r.status == "dropped" else "",
              "filed": filed.get(r.number, nothing_filed)}
@@ -4471,6 +4879,21 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
                 findings=[{"level": f.level, "message": f.message, "path": getattr(f, "path", "")}
                           for f in findings],
                 measured_on=_measured_on(by))
+
+
+def _read_for_the_list(module) -> tuple[list, str] | None:
+    """The whole board through `module`, which then holds the window of it that its findings judge
+    — or None, and the reader reads for itself and says why it could not."""
+    from beeverforge.product.board import newest
+
+    try:
+        tickets, error = module._read_board(whole=True)
+    except Exception:  # noqa: BLE001 — the list stands without the board; the readers say so
+        log.warning("the board could not be read for the requirements list", exc_info=True)
+        return None
+    if not error:
+        module._board_tickets, module._board_read_empty = newest(tickets), not tickets
+    return tickets, error
 
 
 async def _the_whole_board(proj) -> tuple[list | None, dict]:
@@ -4602,6 +5025,7 @@ async def _product_ingest(*, project: str, by: Actor, path: str = "") -> Outcome
     import asyncio
 
     from beeverforge.product.documents.ingest import ingest
+    from beeverforge.product.documents.sources import ingest_sources
 
     module, proj, bad = _product_module(project, by=by)
     if bad:
@@ -4615,8 +5039,9 @@ async def _product_ingest(*, project: str, by: Actor, path: str = "") -> Outcome
     # BROUGHT BY THIS PERSON: "a document was ingested" is said in their own conversation, the
     # panel's for a panel actor; one with none (the CLI) is heard in the room — for a client's
     # document only (`ingest._told_where`)
+    read = ingest if wanted else ingest_sources
     report = await asyncio.to_thread(
-        ingest, proj, root=Path(ctx.docs_path), commit=ctx.docs_commit,
+        read, proj, root=Path(ctx.docs_path), commit=ctx.docs_commit,
         paths=wanted or None, terms=[fact.term for fact in ctx.domain.live()],
         conversation=str(getattr(by, "conversation", "") or ""),
         budget_seconds=PRODUCT_INGEST_SECONDS)
@@ -4628,7 +5053,6 @@ async def _product_ingest(*, project: str, by: Actor, path: str = "") -> Outcome
                 unchanged=report.unchanged, removed=report.removed,
                 refused=[{"path": p, "reason": why} for p, why in report.refused],
                 left=report.left)
-
 
 
 async def _product_refresh(*, project: str, by: Actor) -> Outcome:
@@ -4684,6 +5108,53 @@ async def _product_refresh(*, project: str, by: Actor) -> Outcome:
     return done(knowledge.sentence_for(proj.name, flight), project=proj.name, refresh=flight,
                 knowledge=await asyncio.to_thread(knowledge.state, proj))
 
+async def _product_correct(*, project: str, by: Actor, concept: str, statement: str = "",
+                           corrected: str = "", confirm: object = False,
+                           repo: str = "") -> Outcome:
+    """Record that a statement of a concept is wrong, with the right wording when there is one, or
+    confirm a concept (#214, `knowledge/corrections.py`). It writes the record only: the knowledge
+    pipeline applies it on its next pass, and no bundle is edited here."""
+    import asyncio
+    from datetime import UTC, datetime
+
+    module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    del module
+    denied = _needs_product_owner(by, proj, doing="correcting what the product knows")
+    if denied is not None:
+        return denied
+    wrong = str(statement or "").strip()
+    if bool(wrong) == _said_yes(confirm):
+        return refused(INVALID, "say what is wrong (`statement`, with `corrected` when you know "
+                                "the right wording), or say yes to `confirm` the concept — one "
+                                "of the two. Nothing was recorded.")
+    from beeverforge.knowledge import corrections
+
+    try:
+        row, why = await asyncio.to_thread(
+            lambda: corrections.say(proj, str(concept or ""), statement=wrong,
+                                    corrected=str(corrected or ""), who=by.id,
+                                    at=datetime.now(UTC).isoformat(), repo=str(repo or "")))
+    except (OSError, TimeoutError, ValueError) as exc:
+        log.warning("[%s] could not record a correction (%s)", proj.name, exc)
+        return refused(UNAVAILABLE, "I could not record that just now, so nothing was recorded.",
+                       project=proj.name)
+    if row is None:
+        return refused(NOT_FOUND, why + " Nothing was recorded.", project=proj.name)
+    what = "Recorded as wrong" if wrong else "Recorded as confirmed"
+    # THE REFRESH RENEWS THE PROJECT'S OWN REPOSITORY; another one's concepts are written by its
+    # onboarding, and by a card of it for code nothing describes
+    from beeverforge.adapters.forge.registry import repo_of
+    from beeverforge.product.config import repo_match
+
+    when = ("The next knowledge refresh applies it." if repo_match(row["repo"], repo_of(proj))
+            else f"The knowledge refresh renews {repo_of(proj)} only: this is applied when the "
+                 f"concepts of {row['repo']} are next written (`beeverforge onboard`).")
+    return done(f"{what}: {row['title']}. {when}",
+                project=proj.name, id=row["id"], concept=row["concept"], repo=row["repo"])
+
+
 async def _product_pending(*, project: str, by: Actor) -> Outcome:
     """What the product role has STAGED and is waiting on a person for.
 
@@ -4720,7 +5191,8 @@ async def _product_pending(*, project: str, by: Actor) -> Outcome:
         waiting = await asyncio.to_thread(messages.pending, proj.name)
     except Exception:  # noqa: BLE001 — an unreadable store is an answer, not a crash
         log.exception("could not read what is staged for %s", proj.name)
-        return refused(FAILED, "I could not read what is waiting just now.", project=proj.name)
+        return _failed("I could not read what is waiting just now.", did="product_pending",
+                       project=proj.name)
 
     rows = []
     for q in waiting:
@@ -4737,6 +5209,20 @@ async def _product_pending(*, project: str, by: Actor) -> Outcome:
             "thread": q.token.partition("|")[0],
         })
 
+    # AND WHAT A SESSION OF THE ROLE KEPT FOR THIS PERSON'S YES (`roles/waiting.py`, #950): the
+    # role says it waits, so it is listed, to them alone. No token: the yes is said in the
+    # conversation
+    from datetime import UTC, datetime
+
+    from beeverforge.roles import waiting as kept
+
+    mine, all_read = (await asyncio.to_thread(kept.of_person, proj, by.id)
+                      if getattr(proj, "product", None) is not None else ([], True))
+    rows += [{"token": "", "text": str(row["draft"].get("title") or ""),
+              "since": datetime.fromtimestamp(row["at"], UTC).isoformat(),
+              "kind": "requirement", "number": None, "approve": "", "reject": "",
+              "thread": row["conversation"]} for row in mine]
+
     # AND THE CARDS WHOSE WORK STOPPED AND WAIT ON THIS PERSON (#482): a product admin's alone —
     # answered on the card, so they carry no token, and counted in their own words; `None` when
     # they could not be read, which is said (ADR-0041)
@@ -4745,7 +5231,8 @@ async def _product_pending(*, project: str, by: Actor) -> Outcome:
     # person (accept, draft)" — English, in a thread whose every other line is the product's
     # Portuguese voice, listing routing keys nobody outside this codebase has a meaning for. The
     # kinds still travel in `pending` for a surface that wants to group by them.
-    said, unread, stopped = _waiting_said(proj, staged=len(rows), stopped=stopped)
+    said, unread, stopped = _waiting_said(proj, staged=len(rows), stopped=stopped,
+                                          all_read=all_read)
     return done(said, project=proj.name, pending=rows + stopped,
                 count=len(rows) + len(stopped), unread=unread, measured_on=_measured_on(by))
 
@@ -4949,16 +5436,18 @@ async def _notice_answer(*, project: str, id: str, answer: str, by: Actor) -> Ou
                 project=proj.name, id=one["id"], answer=answer)
 
 
-def _waiting_said(proj, *, staged: int,
-                  stopped: list[dict] | None) -> tuple[str, str, list[dict]]:
-    """`product_pending`'s sentence, the one saying the parked cards could not be read (`""` when
-    they were) — which it carries too, never "nothing is parked" (#482, ADR-0041) — and the parked
-    rows it counted."""
-    from beeverforge.product.voice import parked_unread, waiting_with_the_parked
+def _waiting_said(proj, *, staged: int, stopped: list[dict] | None,
+                  all_read: bool = True) -> tuple[str, str, list[dict]]:
+    """`product_pending`'s sentence, the one saying the parked cards or a kept proposal
+    (`all_read`) could not be read (`""` when they were) — which it carries too, never "nothing is
+    parked" (#482, ADR-0041) — and the parked rows it counted."""
+    from beeverforge.product.voice import agenda_unread, parked_unread, waiting_with_the_parked
 
     language = getattr(proj, "language", None)
-    unread = parked_unread(language) if stopped is None else ""
-    if unread and not staged:
+    unread = "\n".join(filter(None, (
+        parked_unread(language) if stopped is None else "",
+        "" if all_read else agenda_unread("proposal", language))))
+    if unread and not staged and not stopped:
         # NOTHING IS KNOWN TO BE WAITING, SO NOTHING IS SAID TO BE (ADR-0041, the review of #837):
         # "nothing waiting on you right now" before "could not be read" is the empty answer the
         # rule forbids. The Pending tab already says the unread sentence alone.
@@ -4968,8 +5457,8 @@ def _waiting_said(proj, *, staged: int,
 
 
 def _vouched(by: Actor) -> bool:
-    """Whether this row vouches for `by` as an operator: an admin who may enter the floor."""
-    return bool(by.admin) and by.may_enter(FLOOR)
+    """Whether this row vouches for `by` as an operator: an actor holding operator in the floor."""
+    return by.has_role("operator") and by.may_enter(FLOOR)
 
 
 def _answers_parks(proj, by: Actor) -> bool:
@@ -5213,6 +5702,7 @@ async def _product_triage(*, project: str, by: Actor) -> Outcome:
                 measured_on=_measured_on(by))
 
 
+@_publishes_requirements
 async def _product_baseline(*, project: str, by: Actor, yes: object = False) -> Outcome:
     """The brownfield first pass: the whole codebase read and written up as OBSERVATIONS.
 
@@ -5243,6 +5733,9 @@ async def _product_baseline(*, project: str, by: Actor, yes: object = False) -> 
         return bad
     del module  # the pass runs on the worker; this resolved the project and the product role
 
+    denied = _needs_product_owner(by, proj, doing="reading the whole codebase")
+    if denied is not None:
+        return denied
     if not _said_yes(yes):
         return refused(
             INVALID,
@@ -5250,14 +5743,7 @@ async def _product_baseline(*, project: str, by: Actor, yes: object = False) -> 
             f"its documentation repository — it spends real money and writes. Send `yes` to "
             f"confirm.", project=proj.name)
 
-    import asyncio
-
-    from beeverforge.product.module import may_act, unauthorized_message
-
     via = getattr(by, "via", "") or "api"
-    if not await asyncio.to_thread(lambda: may_act(proj, by.id, via=via)):
-        return refused(DENIED, unauthorized_message(proj), project=proj.name)
-
     client, bad_engine = await _connected()
     if bad_engine:
         return bad_engine
@@ -5342,7 +5828,8 @@ async def _product_needs_action(*, project: str, by: Actor, limit: object = 10) 
         # an engine rather than from a repo slug.
         log.exception("the product role could not review what is parked for %s (%s)",
                       proj.name, exc)
-        return refused(FAILED, "I could not work that out just now.", project=proj.name)
+        return _failed("I could not work that out just now.", did="product_needs_action",
+                       project=proj.name)
 
     raw = raw or {}
     if not raw.get("ok"):
@@ -5458,9 +5945,7 @@ async def _product_sessions(*, project: str, by: Actor) -> Outcome:
     registered: dict[str, dict] = {}
     held_items: dict[str, object] = {}
     shared_readable = True
-    from beeverforge.product.module import may_act
-
-    admin = may_act(proj, by.id, via=getattr(by, "via", "") or "api")
+    admin = by.has_role("product-owner")
     try:
         for item in shared.listed(product_key(proj)):
             # A NEEDS-ACTION CONVERSATION is read by the person asked and the admins alone
@@ -5480,8 +5965,8 @@ async def _product_sessions(*, project: str, by: Actor) -> Outcome:
         text = str(extra.get("text", "") or "").strip()
         ts = str(row.get("ts", "") or "")
         role = str(row.get("role", "") or "") or "person"
-        if not text:
-            continue  # an erased line: its conversation was deleted
+        if not text or transcript.unsaid(row):
+            continue  # an erased line (its conversation was deleted), or a step nobody was told
         if key == room:
             room_last = {"ts": ts, "text": text[:160], "role": role}
             continue
@@ -5609,11 +6094,8 @@ def _may_read_it(proj, by: Actor, item) -> bool:
 
 def _may_manage(proj, by: Actor, item) -> bool:
     """Who may rename or delete a shared conversation: the person who opened it (or shared it),
-    and the product's admins — the people the project allows (`module.may_act`)."""
-    from beeverforge.product.module import may_act
-
-    return bool(by.id) and (item.created_by == by.id
-                            or may_act(proj, by.id, via=getattr(by, "via", "") or "api"))
+    and the product's product-owners (ADR-0057 D3)."""
+    return bool(by.id) and (item.created_by == by.id or by.has_role("product-owner"))
 
 
 def _manageable(proj, by: Actor, thread: str, *, verb: str):
@@ -5870,7 +6352,6 @@ async def _product_time(*, project: str, by: Actor, period: str = "day", since: 
         return bad
     from beeverforge.memory import transcript
     from beeverforge.product import time_spent
-    from beeverforge.product.module import may_act
 
     period, shape = str(period or "day").strip().lower(), str(format or "json").strip().lower()
     if period not in time_spent.PERIODS:
@@ -5881,7 +6362,7 @@ async def _product_time(*, project: str, by: Actor, period: str = "day", since: 
         start, end = time_spent.window(since, until)
     except ValueError as exc:
         return refused(INVALID, str(exc))
-    admin = may_act(proj, by.id, via=getattr(by, "via", "") or "api")
+    admin = by.has_role("product-owner")
     lookback = (start - timedelta(days=1)).isoformat() if start is not None else ""
 
     def _read() -> list[dict]:
@@ -5951,11 +6432,10 @@ async def _product_file_attachment(*, project: str, by: Actor, attachment: str,
     from beeverforge.api.product_chat import conversation_for
     from beeverforge.product import attachments as files
     from beeverforge.product.key import product_key
-    from beeverforge.product.module import may_act
 
-    if not may_act(proj, by.id, via=getattr(by, "via", "") or "api"):
-        return refused(DENIED, "filing a document writes to the product's context repository, and "
-                               "that is a product admin's to do — ask one to file it.")
+    denied = _needs_product_owner(by, proj, doing="filing a document")
+    if denied is not None:
+        return denied
     asked_room = str(room).strip().lower() in ("1", "true", "yes")
     conversation, why = conversation_for(by, proj, {"room": asked_room, "session": session})
     if not conversation:
@@ -6174,12 +6654,12 @@ async def _product_document_delete(*, project: str, by: Actor, id: str = "",  # 
     if bad:
         return bad
     from beeverforge.product import documents_view
-    from beeverforge.product.module import may_act
 
     if not str(id or "").strip():
         return refused(INVALID, "say which document to delete — and say yes: nothing was deleted.")
-    if not may_act(proj, by.id, via=getattr(by, "via", "") or "api"):
-        return refused(DENIED, "deleting a document is a product admin's to do — ask one.")
+    denied = _needs_product_owner(by, proj, doing="deleting a document")
+    if denied is not None:
+        return denied
     if (read_only := _a_record_of_the_code(id)) is not None:
         return read_only
     try:
@@ -6222,13 +6702,12 @@ async def _product_discard_attachment(*, project: str, by: Actor, attachment: st
     from beeverforge.product import attachments as files
     from beeverforge.product.conversation import is_room
     from beeverforge.product.key import product_key
-    from beeverforge.product.module import may_act
 
     asked_room = str(room).strip().lower() in ("1", "true", "yes")
     conversation, why = conversation_for(by, proj, {"room": asked_room, "session": session})
     if not conversation:
         return refused(DENIED, why)
-    if is_room(conversation) and not may_act(proj, by.id, via=getattr(by, "via", "") or "api"):
+    if is_room(conversation) and not _a_product_admin(proj, by):
         return refused(DENIED, "a file in the project's room is everybody's — a product admin "
                                "takes it out.")
     found = files.find(product_key(proj), conversation=conversation, ident=attachment)
@@ -6312,11 +6791,10 @@ async def _product_conversation_context(*, project: str, by: Actor, session: str
     from beeverforge.api.product_chat import staged_for
     from beeverforge.product import conversation_context, shared
     from beeverforge.product.key import product_key
-    from beeverforge.product.module import may_act
 
     corpus = ctx.corpus if getattr(ctx, "available", False) else None
     tickets, stages = await _the_whole_board(proj)
-    admin = may_act(proj, by.id, via=getattr(by, "via", "") or "api")
+    admin = by.has_role("product-owner")
     identity = _tracker_identity(proj, by)
 
     def _gather() -> dict:
@@ -6383,12 +6861,69 @@ async def _product_agenda(*, project: str, by: Actor) -> Outcome:
     # — a product admin's alone; `None` when it could not be read, which is said (ADR-0041)
     stopped = await asyncio.to_thread(_parked_for, proj, by)
     found += agenda.from_the_parked(stopped, viewer, language=language)
-    unread = _parked_unread(stopped, language=language)
+    # THE PERSON'S OWN PROPOSALS, AND THE REQUIREMENTS THEIR YES SETTLES (#1479)
+    from beeverforge.product.voice import agenda_unread
+
+    proposals, all_read = await asyncio.to_thread(_proposals_of, proj, by)
+    unsettled = await asyncio.to_thread(module.unsettled_for, by.id)
+    found += agenda.from_the_proposals(proposals, language=language)
+    found += agenda.from_the_requirements(unsettled or [], language=language)
+    unread = "\n".join(filter(None, (
+        _parked_unread(stopped, language=language),
+        "" if all_read else agenda_unread("proposal", language),
+        agenda_unread("requirement", language) if unsettled is None else "")))
     agent = getattr(getattr(proj, "product", None), "agent_name", "") or ""
     return done(_agenda_said(found, unread, language=language), project=proj.name,
                 measured_on=_measured_on(by), items=[item.as_dict() for item in found],
                 about=agenda_about(agent_name=agent, language=language),
                 empty=agenda_empty(language), unread=unread)
+
+
+def _proposals_of(proj, by: Actor) -> tuple[list[dict], bool]:
+    """The proposals that wait for `by`'s own yes, from the two places `product_pending` reads:
+    what is staged (`waiting.in_conversation`'s rule: not answered, expired or replaced) and what a
+    session kept (`roles/waiting.py`). A private conversation's only to its owner, whoever asks.
+    With whether all of them could be read: what was read is listed, and the rest is said."""
+    from datetime import UTC, datetime
+
+    from beeverforge.api.product_chat import staged_for
+    from beeverforge.memory import messages
+    from beeverforge.product.conversation import is_private, owner_of
+    from beeverforge.product.staging import _thaw, conversation_of, requester_of
+    from beeverforge.product.waiting import PROPOSAL, in_conversation
+    from beeverforge.roles import waiting as kept
+
+    def may_see(where: str) -> bool:
+        if not is_private(where):
+            return by.may_enter(PRODUCT)
+        own = getattr(by, "conversation", "") or ""
+        return bool(own) and owner_of(where) == owner_of(own)
+
+    found: dict[str, dict] = {}
+    try:
+        rooms = {conversation_of(q.token.partition("|")[0], _thaw(q.payload), person=by.id)
+                 for q in messages.pending(proj.name) if q.payload}
+        for where in filter(may_see, rooms):
+            drawn = staged_for(proj, where, by.id) or {}      # what a page there draws it from
+            for one in in_conversation(proj, where, by.id):
+                entry = _thaw(one.payload) if one.kind == PROPOSAL else None
+                if entry is not None and requester_of(entry) in ("", by.id):
+                    found[one.token] = {
+                        "id": one.token, "token": one.token, "text": one.text,
+                        "conversation": where, "since": one.ts,
+                        "staged": drawn if drawn.get("token") == one.token else {}}
+        rows, whole = kept.of_person(proj, by.id)
+        for row in rows:
+            if may_see(row["conversation"]):
+                found[row["id"]] = {
+                    "id": row["id"], "token": "", "text": str(row["draft"].get("title") or ""),
+                    "conversation": row["conversation"],
+                    "since": datetime.fromtimestamp(row.get("shown_at") or row["at"],
+                                                    UTC).isoformat()}
+    except Exception:  # noqa: BLE001 — unread is said, never an empty list
+        log.warning("could not read what waits for a person in %s", proj.name, exc_info=True)
+        whole = False
+    return list(found.values()), whole
 
 
 def _parked_for(proj, by: Actor):
@@ -6607,9 +7142,8 @@ async def _product_say(*, project: str, message: str = "", by: Actor, thread: st
     the message is enqueued, and its answer lands in the conversation.
 
     ANYONE MAY SPEAK; EVERY WRITE IS GATED WHERE IT HAPPENS. By the action layer's measure the row
-    writes nothing (`needs_admin=False`): whatever a message can lead to is staged for a yes that
-    `may_act` gates, or — the two declared exceptions of `product/intents.py`, a typed breakdown
-    and a typed refine — refused by `may_act` in the engine before anything runs. That list is the
+    writes nothing (`needs_admin=False`): whatever a message can lead to is a tool of the
+    role's session, which asks `may_act` where it writes. That list is the
     deployment's own (`product.admins`), so a sentence reaches nothing the product's admins do not
     allow, whatever credential carried it.
 
@@ -6699,7 +7233,7 @@ async def _product_say(*, project: str, message: str = "", by: Actor, thread: st
         ack = await door.receive(said_it, project=proj, client=client)
         if not ack.accepted:
             log.error("the door refused a message for %s: %s", proj.name, ack.reason)
-            return refused(FAILED, ack.reason, project=proj.name)
+            return _failed(ack.reason, did="product_say", project=proj.name)
         return done(ack.text or "", project=proj.name, measured_on=_measured_on(by), thread=key,
                     id=ack.id, state=ack.state, ahead=ack.ahead, duplicate=ack.duplicate,
                     replies=[], acknowledged=ack.text, pending=True, asks=False, token="",
@@ -6707,7 +7241,7 @@ async def _product_say(*, project: str, message: str = "", by: Actor, thread: st
     ack, replies = await door.converse(said_it, project=proj, client=client)
     if not ack.accepted:
         log.error("the door refused a message for %s: %s", proj.name, ack.reason)
-        return refused(FAILED, ack.reason, project=proj.name)
+        return _failed(ack.reason, did="product_say", project=proj.name)
     if replies is None:
         # the wait ended first: the message is enqueued and its answer will be published — the
         # acknowledgement is the honest thing to show until then
@@ -7147,7 +7681,7 @@ def _confirm_once(project: str, intent: str, ref: str, by: Actor) -> Outcome:
     from beeverforge.actions.floor_intents import FLOOR_ROWS
 
     spec = CATALOG.get(FLOOR_ROWS.get(intent, intent))
-    if spec is not None and ((spec.needs_admin and not by.admin) or not by.may_enter(spec.scope)):
+    if spec is not None and (not by.has_role(spec.role) or not by.may_enter(spec.scope)):
         log.info("DENIED %s #%s typed by %s on %s: not staged", intent, ref, by, project)
         return _said_done(intent, f"#{ref}", refused(DENIED, f"{by} is not allowed to {intent}."),
                           project, {"performed": None, "issue": ref},
@@ -7157,6 +7691,7 @@ def _confirm_once(project: str, intent: str, ref: str, by: Actor) -> Outcome:
                 project=project, issue=ref, read_as=intent, performed=None, staged=True)
 
 
+@_publishes_requirements
 async def _product_propose(*, project: str, by: Actor, answer: object = None,
                            question: str = "", yes: object = False) -> Outcome:
     """Record a drafted requirement as a pull request — the sign-off surface.
@@ -7223,6 +7758,7 @@ async def _product_propose(*, project: str, by: Actor, answer: object = None,
     return _write_outcome(result, did="proposed the requirement", project=proj.name)
 
 
+@_publishes_requirements
 async def _product_accept(*, project: str, number: str, by: Actor,
                           yes: object = False, force: object = False) -> Outcome:
     """Turn a written requirement into a PROMISE the factory defends (ADR-0032).
@@ -7263,6 +7799,11 @@ async def _product_accept(*, project: str, number: str, by: Actor,
 
     if before_its_code(proj):
         return _with_the_breakdown_waiting(accepted, project=proj, number=num)
+    from beeverforge.product.before_code import onboarding_missing_step
+
+    if await asyncio.to_thread(onboarding_missing_step, proj):
+        return await asyncio.to_thread(
+            _with_the_breakdown_waiting, accepted, project=proj, number=num)
     return await _with_the_work_filed(accepted, project=proj.name, number=num, by=by, proj=proj)
 
 
@@ -7295,6 +7836,8 @@ async def _product_start(*, project: str, docs_repo: str, by: Actor, provider: o
 
     from beeverforge.product import before_code
 
+    if why := await asyncio.to_thread(_a_box_is_handed, token_env, project=project):
+        return refused(INVALID, f"{project} was not started: {why}. Nothing was changed.")
     try:
         got = await asyncio.to_thread(
             before_code.start_before_code, project, docs_repo, provider=str(provider or ""),
@@ -7325,12 +7868,37 @@ async def _product_start(*, project: str, docs_repo: str, by: Actor, provider: o
                 why=got.why, active=got.active, reason=got.reason, link=got.link)
 
 
+def _the_creation_plan_said(got) -> str:
+    """The plan a dry run, or a creation refused for its missing yes, shows: which repository,
+    where, and from what."""
+    if got.plan.get("existing"):
+        return (f"{got.project}'s code repository already exists: {got.plan.get('repository')} "
+                f"({got.plan.get('where')})")
+    holds = dict(got.plan.get("holds") or {})
+    shape = (f"from the template {got.template}" if got.template else "empty")
+    return (f"Plan: create {got.plan.get('repository')} at {got.plan.get('where')} {shape}, "
+            f"holding language: {holds.get('language')}, framework: {holds.get('framework')}, "
+            f"build: {holds.get('build')}")
+
+
 async def _product_first_source(*, project: str, repo_path: str, by: Actor,
                                 token_env: object = "", board_owner: object = "",
-                                board_number: object = "") -> Outcome:
-    """Give a product that started before its code its code repository (#992): the first entry of
-    `sources:` in its context, then the registry's `repo_path` and axes — and the breakdown needs no
-    other step. `product.before_code.first_source` says why in that order.
+                                board_number: object = "", create: object = False,
+                                template: object = "", language: object = "",
+                                framework: object = "", build: object = "",
+                                dry_run: object = False, yes: object = False) -> Outcome:
+    """Give a product that started before its code its code repository (#992, #260): the first
+    entry of `sources:` in its context, then the registry's `repo_path` and axes — and the
+    breakdown needs no other step.
+
+    WITH `create` AND `dry_run` IT RETURNS THE PLAN — which repository, where, and from what
+    (template or empty, and what it is to hold) — and creates nothing. WITH `create` AND `yes` IT
+    MAKES THE REPOSITORY WHEN IT DOES NOT EXIST, in the product's forge organisation, empty or
+    from the `template` the person named; what the repository is to hold (language, framework,
+    build) comes from a document in the product's context or from the person, never guessed.
+    Without `yes`, creation is refused with the plan and nothing is made. Onboarding then runs on
+    the repository (`skip_context`: its context already exists), and the breakdown waits until
+    its box is proven. A second run finds the repository and says so.
 
     THE REQUIREMENTS THAT WAITED ARE NAMED, not broken down here: a breakdown is the product
     owner's to ask for (ADR-0057 D3, `product-owner`), and this act is the operator's. Each one is
@@ -7342,37 +7910,150 @@ async def _product_first_source(*, project: str, repo_path: str, by: Actor,
     found, bad = _project(project)
     if bad:
         return bad
+    making = _said_yes(create)
+    planning = _said_yes(dry_run)
+    consented = _said_yes(yes)
+    if why := await asyncio.to_thread(_a_box_is_handed, token_env, project=found.name):
+        return refused(INVALID, f"{found.name} was given no code repository: {why}. Nothing was "
+                                f"changed.", project=found.name)
+    if planning and not making:
+        return refused(INVALID, "`dry_run` shows the plan of a creation — pass `create` with it. "
+                                "Nothing was done", project=found.name)
     try:
-        got = await asyncio.to_thread(
-            before_code.first_source, found.name, repo_path, token_env=str(token_env or ""),
-            board_owner=str(board_owner or ""), board_number=str(board_number or ""))
+        if making and (planning or not consented):
+            got = await asyncio.to_thread(
+                before_code.plan_first_source, found.name, repo_path,
+                template=str(template or ""), language=str(language or ""),
+                framework=str(framework or ""), build=str(build or ""))
+            if not got.found:
+                said = _the_creation_plan_said(got)
+                shown = {"project": got.project, "repo_path": got.repo_path, "entry": got.entry,
+                         "docs_repo": got.docs_repo, "listed_now": False, "waiting": [],
+                         "created": False, "found": False, "template": got.template,
+                         "holds": dict(got.holds), "hold_sources": dict(got.hold_sources),
+                         "plan": dict(got.plan), "dry_run": True, "onboarding": {}}
+                if planning:
+                    return done(f"{said} — a dry run: nothing was created; run it again with "
+                                f"`yes` to create it", onboarding_ok=True, **shown)
+                return refused(INVALID,
+                               f"{said} — nothing was created: creating {found.name}'s code "
+                               f"repository in its forge's organisation is consequential and needs "
+                               f"`yes`. Run it again with `yes` to create it.",
+                               needs="yes", onboarding_ok=False, **shown)
+            if planning:
+                return done(f"{_the_creation_plan_said(got)} — a dry run: nothing was created",
+                            project=got.project, repo_path=got.repo_path, entry=got.entry,
+                            docs_repo=got.docs_repo, listed_now=False, waiting=[],
+                            created=False, found=True, template="", holds={},
+                            hold_sources={}, plan=dict(got.plan), dry_run=True, onboarding={},
+                            onboarding_ok=True)
+            # FOUND ALREADY, AND NO `yes`: only say so. Onboarding opens pull requests and runs
+            # agent passes, so it is started by a call that carries the person's yes
+            said = _the_creation_plan_said(got)
+            shown = {"project": got.project, "repo_path": got.repo_path, "entry": got.entry,
+                     "docs_repo": got.docs_repo, "listed_now": False,
+                     "waiting": list(got.waiting), "created": False, "found": True,
+                     "template": "", "holds": {}, "hold_sources": {}, "plan": dict(got.plan),
+                     "onboarding": {}}
+            from beeverforge.registry import ProjectRegistry
+
+            current = await asyncio.to_thread(lambda: ProjectRegistry().get(found.name))
+            step = await asyncio.to_thread(before_code.onboarding_missing_step, current)
+            if step:
+                return refused(INVALID,
+                               f"{said}. Its onboarding is not finished (missing: {step}), and "
+                               f"nothing was started: onboarding opens pull requests and needs "
+                               f"`yes`. Run it again with `yes` to onboard it.",
+                               needs="yes", step=step, onboarding_ok=False, **shown)
+            return done(f"{said}. Nothing was done", onboarding_ok=True, **shown)
+        elif making:
+            got = await asyncio.to_thread(
+                before_code.create_first_source, found.name, repo_path,
+                token_env=str(token_env or ""), board_owner=str(board_owner or ""),
+                board_number=str(board_number or ""), template=str(template or ""),
+                language=str(language or ""), framework=str(framework or ""),
+                build=str(build or ""))
+        else:
+            got = await asyncio.to_thread(
+                before_code.first_source, found.name, repo_path, token_env=str(token_env or ""),
+                board_owner=str(board_owner or ""), board_number=str(board_number or ""))
     except before_code.Refused as exc:
         return _refused_before_code(exc)
-    listed = ("listed in `sources:` of" if got.listed_now else "already listed in `sources:` of")
-    said = (f"{got.project}'s first source is {got.entry}: {listed} {got.docs_repo}, and recorded "
-            f"as its code repository ({got.repo_path}). Breaking a requirement into cards needs "
-            "no other step now, and every acceptance files its own.")
+    if making:
+        if got.created:
+            said = (f"{got.project}'s code repository was created: {got.entry} ({got.repo_path}) "
+                    f"in its forge's organisation")
+        elif got.found:
+            said = (f"{got.project}'s code repository was found already there: {got.entry} "
+                    f"({got.repo_path})")
+        else:
+            said = f"{got.project}'s code repository is {got.entry} ({got.repo_path})"
+        if not got.plan.get("existing"):
+            holds = dict(got.plan.get("holds") or {})
+            what = (f"holding language: {holds.get('language')}, framework: "
+                    f"{holds.get('framework')}, build: {holds.get('build')}")
+            if got.found and got.template:
+                said += (f". The template {got.template} was NOT applied: the repository already "
+                         f"existed. It was to be {what}")
+            else:
+                shape = (f"from the template {got.template}" if got.template else "empty")
+                said += f". Plan: {shape}, {what}"
+        listed = ("listed in `sources:` of" if got.listed_now
+                  else "already listed in `sources:` of")
+        said += f"; {listed} {got.docs_repo} and recorded as its code repository"
+    else:
+        listed = ("listed in `sources:` of" if got.listed_now
+                  else "already listed in `sources:` of")
+        said = (f"{got.project}'s first source is {got.entry}: {listed} {got.docs_repo}, and "
+                f"recorded as its code repository ({got.repo_path}). Breaking a requirement into "
+                "cards needs no other step now, and every acceptance files its own.")
+    onboarding_data: dict = {}
+    if making:
+        from beeverforge.registry import ProjectRegistry
+
+        current = await asyncio.to_thread(lambda: ProjectRegistry().get(found.name))
+        step = await asyncio.to_thread(before_code.onboarding_missing_step, current)
+        if step:
+            onboard_out = await _onboard(project=found.name, by=by, skip_context=True)
+            onboarding_data = dict(onboard_out.data)
+            if onboard_out.ok and onboard_out.data.get("ok") is not False:
+                said += f". Onboarding: {onboard_out.message}"
+            else:
+                return refused(
+                    FAILED, f"{said}. Onboarding did not finish: {onboard_out.message}",
+                    project=got.project, repo_path=got.repo_path, entry=got.entry,
+                    docs_repo=got.docs_repo, listed_now=got.listed_now,
+                    waiting=list(got.waiting), created=got.created, found=got.found,
+                    template=got.template, holds=dict(got.holds),
+                    hold_sources=dict(got.hold_sources), plan=dict(got.plan),
+                    step=step, onboarding=onboarding_data, onboarding_ok=False)
+        elif getattr(getattr(current, "product", None), "awaiting_box_proof", False):
+            said += ". Its box is already proven, so onboarding needs nothing more"
     if got.waiting:
         numbers = ", ".join(str(n) for n in got.waiting)
         said += (f" Accepted while it waited: {numbers} — ask for each to be broken down "
                  f"(`beeverforge product break-down {got.project} <number> --yes`).")
     return done(said, project=got.project, repo_path=got.repo_path, entry=got.entry,
-                docs_repo=got.docs_repo, listed_now=got.listed_now, waiting=list(got.waiting))
+                docs_repo=got.docs_repo, listed_now=got.listed_now, waiting=list(got.waiting),
+                created=got.created, found=got.found, template=got.template,
+                holds=dict(got.holds), hold_sources=dict(got.hold_sources),
+                plan=dict(got.plan), onboarding=onboarding_data, onboarding_ok=True)
 
 
 def _with_the_breakdown_waiting(accepted: Outcome, *, project, number: int) -> Outcome:
-    """The acceptance on a product that started before its code (#992): the promise is recorded
-    and its breakdown waits for the code repository its cards would be worked in.
+    """The acceptance on a product that started before its code (#992), or whose created code
+    repository has not had its box proven by onboarding yet (#260): the promise is recorded and
+    its breakdown waits, saying what is missing.
 
     NO ENGINE IS CONNECTED TO, as for a reading of the code (#182): a breakdown that could file
     nothing is not started, and the sentence is the product's own, in the project's language —
-    the one every door into a breakdown says (`voice.breakdown_waits_for_code`). `filed` is in the
+    the one every door into a breakdown says (`before_code.breakdown_wait`). `filed` is in the
     data, empty, and `waits_for_code` is true, so a surface asks one key on every acceptance."""
-    from beeverforge.product.voice import breakdown_waits_for_code
+    from beeverforge.product.before_code import breakdown_wait
 
     data = {**accepted.data, "project": getattr(project, "name", ""), "number": number,
             "filed": [], "nothing_to_build": False, "waits_for_code": True}
-    said = breakdown_waits_for_code(number=number, language=getattr(project, "language", None))
+    said = breakdown_wait(project, number, getattr(project, "language", None))
     return done(f"{accepted.message} {said}", **data)
 
 
@@ -7423,6 +8104,8 @@ async def _with_the_work_filed(accepted: Outcome, *, project: str, number: int,
     believing cards exist that do not.
     """
     filed: list[dict] = []
+    import asyncio
+
     try:
         if by.via == "panel":
             # THE PANEL ANSWERS AT ONCE, AND THE CARDS ARE WRITTEN AFTER IT. The breakdown is the
@@ -7653,6 +8336,7 @@ def _the_running_breakdown(number: int, filed: list[dict] | None) -> str:
             f"another, and it filed nothing{f': {detail}' if detail else '.'}")
 
 
+@_publishes_requirements
 async def _product_break_down(*, project: str, number: str, by: Actor,
                               missing: object = None, yes: object = False) -> Outcome:
     """Turn one ACCEPTED requirement into units of work because a person asked for it (#182).
@@ -7700,11 +8384,16 @@ async def _product_break_down(*, project: str, number: str, by: Actor,
             INVALID, "nothing was filed: `missing` is the title of each part the requirement "
                      "lacks, a list or one per line.", project=proj.name, number=num)
 
-    from beeverforge.product.module import _not_a_promise, may_act, unauthorized_message
+    from beeverforge.product.module import _not_a_promise
 
-    via = getattr(by, "via", "") or "api"
-    if not await asyncio.to_thread(lambda: may_act(proj, by.id, via=via)):
-        return refused(DENIED, unauthorized_message(proj), project=proj.name, number=num)
+    denied = _needs_product_owner(by, proj, doing="breaking a requirement down")
+    if denied is not None:
+        return denied
+    from beeverforge.product.before_code import breakdown_wait
+
+    waiting = await asyncio.to_thread(breakdown_wait, proj, num, getattr(proj, "language", None))
+    if waiting:
+        return refused(CONFLICT, waiting, project=proj.name, number=num)
     ctx = await asyncio.to_thread(module.context)
     if not ctx.available:
         return refused(UNAVAILABLE, ctx.reason or "the product corpus could not be read.",
@@ -7812,8 +8501,9 @@ def _the_parts_named(module, proj, requirement, titles: list[str]) -> tuple[str,
     return said, " " + parts_kept(language=lang)
 
 
+@_publishes_requirements
 async def _product_drop(*, project: str, number: str, by: Actor, reason: str = "",
-                        yes: object = False) -> Outcome:
+                        yes: object = False, replaced: str = "") -> Outcome:
     """Drop a proposed requirement, with the reason recorded beside it."""
     import asyncio
 
@@ -7827,8 +8517,10 @@ async def _product_drop(*, project: str, number: str, by: Actor, reason: str = "
         return refused(INVALID, f"nothing was dropped: requirement {num} stays as it is without "
                                 f"`yes`.")
     result = await asyncio.to_thread(
-        lambda: module.drop(num, actor=by.id, reason=(reason or "").strip()))
-    return _write_outcome(result, did=f"dropped requirement {num}", project=proj.name)
+        lambda: module.drop(num, actor=by.id, reason=(reason or "").strip(),
+                            replaced=str(replaced or "").strip().lower()))
+    return _write_outcome(result, did=f"dropped requirement {num}. {result.also}".rstrip(". "),
+                          project=proj.name)
 
 
 async def _product_release(*, project: str, issue: str, by: Actor,
@@ -7874,12 +8566,13 @@ async def _product_release(*, project: str, issue: str, by: Actor,
             f"nothing was released: this puts #{ref} in front of the client's users, with your "
             f"name on it as the approval. That needs `yes`.")
 
-    from beeverforge.product.module import may_act, unauthorized_message
-
-    via = getattr(by, "via", "") or "api"
-    if not await asyncio.to_thread(lambda: may_act(proj, by.id, via=via)):
-        return refused(DENIED, unauthorized_message(proj))
-
+    if not _a_product_admin(proj, by):
+        theirs = (getattr(proj, "release_by_requester", False) is True
+                  and by.has_role("requester") and module.asked_for(str(ref), by.id))
+        if not theirs:
+            denied = _needs_product_owner(by, proj, doing="releasing a delivery")
+            if denied is not None:
+                return denied
     from beeverforge.lifecycle import CardEvent
     from beeverforge.product.release import release
 
@@ -7937,11 +8630,12 @@ async def _product_queue(*, project: str, by: Actor, limit: object = 20) -> Outc
             id=f"beeverforge-product-queue-{proj.name}-{want}", task_queue=TASK_QUEUE)
     except Exception:  # noqa: BLE001 — a proposal path must degrade, never raise
         log.exception("the product role could not propose a queue for %s", proj.name)
-        return refused(FAILED, "I could not work that out just now.")
+        return _failed("I could not work that out just now.", did="product_queue",
+                       project=proj.name)
 
     raw = raw or {}
     if raw.get("error"):
-        return refused(FAILED, str(raw["error"]), project=proj.name)
+        return _failed(str(raw["error"]), did="product_queue", project=proj.name)
     return done(f"queue proposed for {proj.name}.", project=proj.name,
                 readiness=raw.get("readiness"), proposal=raw.get("proposal"),
                 measured_on=_measured_on(by))
@@ -8226,6 +8920,10 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
                 from beeverforge.contracts.refs import canonical_ref
 
                 column = (placed or {}).get(canonical_ref(wanted)) if placed is not None else None
+                from beeverforge.adapters.tracker.parse import requester_fields
+
+                kept["requester"] = str(getattr(ticket, "requester", "") or "") or str(
+                    (requester_fields(raw) or {}).get("requester", "") or "")
                 detail = {"ref": canonical_ref(wanted), "readable": True, "title": ticket.title,
                           "body": raw, "state": state, "column": column or "",
                           "opened_by_product": opened,
@@ -8244,16 +8942,26 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
     # and has not finished — the one place a change can be waiting on the person who asked for it —
     # and the module says whether THIS viewer may send it back (`ProductModule.adjust_view`).
     shown = read["card"]
+    on_card = {"ref": str(shown.get("ref", "")) if shown else "",
+               "requester": kept.get("requester", "")}
     if (shown and shown.get("readable") and shown.get("open") and shown.get("started")
             and not shown.get("finished")):
-        vouched = bool(by.admin) and by.may_enter(FLOOR)
+        vouched = by.has_role("operator") and by.may_enter(FLOOR)
         shown["adjust"] = await asyncio.to_thread(
             lambda: module.adjust_view(shown["ref"], actor=by.id, vouched=vouched))
+        if shown["adjust"].get("offered") and not _admitted_on_card(
+                "product_adjust", by, proj, on_card, project=proj):
+            shown["adjust"] = {"offered": False,
+                               "note": shown["adjust"].get("note", "")}
         # …AND ITS OTHER HALF, "THIS IS IT" (#448 slice 3): drawn only where the module says this
         # viewer may accept and there is a head they tried
         if callable(getattr(module, "accept_view", None)):
             shown["accept"] = await asyncio.to_thread(
                 lambda: module.accept_view(shown["ref"], actor=by.id, vouched=vouched))
+            if shown["accept"].get("offered") and not _admitted_on_card(
+                    "product_accept_change", by, proj, on_card, project=proj):
+                shown["accept"] = {"offered": False,
+                                   "note": shown["accept"].get("note", "")}
     # PUT IN THE QUEUE, FROM THE CARD (#562): the product owner reads the board, and a card nobody
     # started is one they may say the factory takes up next — the module says whether it is
     # offered to THIS person (`ProductModule.queue_view`); the press is `product_promote`
@@ -8261,9 +8969,17 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
         shown["queue"] = await asyncio.to_thread(
             lambda: module.queue_view(shown["ref"], actor=by.id, column=shown.get("column", ""),
                                       board=board))
+        if shown["queue"].get("offered") and not _admitted_on_card(
+                "product_promote", by, proj, on_card, project=proj):
+            shown["queue"] = {"offered": False, "note": shown["queue"].get("note", "")}
     # A CARD WHOSE WORK STOPPED AND WAITS ON A PERSON (#482): what the stop means, and what this
     # viewer may do about it — the module says (`ProductModule.parked_view`)
     read["card"] = await asyncio.to_thread(_with_its_park, module, proj, shown, by)
+    if (read["card"] and isinstance(read["card"].get("parked"), dict)
+            and read["card"]["parked"].get("offered")
+            and not _admitted_on_card("product_resume_parked", by, proj, on_card,
+                                      project=proj)):
+        read["card"]["parked"]["offered"] = False
     # WHAT THE CARD REALLY IS, AND ITS WAY OUT (T1): the controls follow the card's state, never
     # its column — a card no job holds is sent back to the queue with an instruction
     if read["card"] and read["card"].get("readable") and read["card"].get("open"):
@@ -8301,7 +9017,7 @@ def _tech_lead_actor(by: Actor) -> Actor:
         str(getattr(by, "display", "") or "") or str(by.id))
     return Actor(id="techlead", display=_THROUGH_THE_TECH_LEAD.format(person=person)
                  if person else "the Tech Lead", via=getattr(by, "via", "") or "api",
-                 admin=True, scopes=None)
+                 admin=True, roles=frozenset({"operator", "product-owner"}), scopes=None)
 
 
 class _LiveWorld:
@@ -8544,6 +9260,10 @@ async def _live_world(proj, by: Actor, *, language: str = ""):
     return _LiveWorld(proj, tracker, board, by, language=language)
 
 
+#: The product area's boards being read now (`util/joined.py`).
+_BOARDS: Joined[dict] = Joined()
+
+
 async def _product_board_columns(*, project: str, by: Actor, show_all: object = False,
                                  done_offset: object = 0) -> Outcome:
     """The board for the product area — Backlog (with the readiness verdict), To do (in queue order,
@@ -8570,7 +9290,9 @@ async def _product_board_columns(*, project: str, by: Actor, show_all: object = 
     except ValueError:
         return refused(INVALID, f"{done_offset!r} is not a number of delivered cards to skip.")
     everything = _said_yes(show_all)
+    # ONE READ FOR THOSE WHO ASK TOGETHER: it is the project's board, the same for every person
     board = await asyncio.to_thread(
+        _BOARDS.read, (proj.name, offset, everything),
         lambda: board_view.product_board(
             proj, jobs=jobs, language=str(getattr(proj, "language", "") or "en"),
             sessions=action_sessions.open_by_card(proj), done_offset=offset,
@@ -8703,7 +9425,7 @@ def _real_state_facts(proj, state) -> dict:
     from beeverforge.runtime import card_state
 
     way_out = ("answer" if state.kind == card_state.PARKED else
-               "queue" if state.kind in (card_state.NOT_STARTED, card_state.ENDED,
+               "queue" if state.kind in (card_state.NOT_STARTED, card_state.ENDED, card_state.LEFT,
                                          card_state.AWAITING_REFINEMENT) else "")
     return {**state.facts(), "way_out": way_out,
             "said": card_state.said(state, language=getattr(proj, "language", None))}
@@ -8881,7 +9603,7 @@ async def _product_withdraw_card(*, project: str, number: str, reason: str, by: 
     # the first cut). The floor's rows already vouch for one; on this surface an operator is the
     # actor the transport says is an admin AND who may enter the floor — a product-scoped
     # credential never is, so a business analyst gains nothing by it.
-    operator = bool(by.admin) and by.may_enter(FLOOR)
+    operator = by.has_role("operator") and by.may_enter(FLOOR)
     # THE FLOOR'S WORD FOR THE SAME CLOSE (`_closes_delivered`, #162, #979). A removal records
     # nothing delivered, and a card whose pull request merged is never removed (`_withdraw_refusal`)
     delivered = not removing and await asyncio.to_thread(_closes_delivered, proj, stage.key,
@@ -8915,7 +9637,7 @@ async def _product_adjust(*, project: str, number: str, instruction: str, by: Ac
     bar = [line.strip().lstrip("-*").strip() for line in str(criteria or "").splitlines()]
     # AN OPERATOR IS VOUCHED FOR as on `product_withdraw_card` (#384): an admin who may enter
     # the floor — a product-scoped credential never is
-    vouched = bool(by.admin) and by.may_enter(FLOOR)
+    vouched = by.has_role("operator") and by.may_enter(FLOOR)
     result = await asyncio.to_thread(
         lambda: module.send_back(ref, actor=by.id, instruction=instruction,
                                  criteria=[c for c in bar if c], vouched=vouched))
@@ -8999,7 +9721,7 @@ async def _product_accept_change(*, project: str, number: str, by: Actor,
     ref = str(number or "").strip().lstrip("#")
     if not ref:
         return refused(INVALID, "say which card.")
-    vouched = bool(by.admin) and by.may_enter(FLOOR)
+    vouched = by.has_role("operator") and by.may_enter(FLOOR)
     # WHERE "IT WENT IN" IS TOLD when no delivery of the card names a conversation: this person's
     # own (`Actor.conversation`, #33 slice 3), or nowhere
     where = str(getattr(by, "conversation", "") or "")
@@ -9040,16 +9762,13 @@ async def _product_record_decision(*, project: str, number: str, decision: str, 
         return refused(INVALID, f"nothing was recorded on requirement {num} without `yes`.")
     where = f"{by} ({getattr(by, 'via', '') or 'api'})"
     from beeverforge.product import action_sessions
-    from beeverforge.product.module import may_act
 
     def write():
         # AN ANSWER TO AN OPEN QUESTION CLOSES IT THROUGH THIS DOOR TOO (2026-12-13): the questions
-        # are the requirement's, not a conversation's. Asked only for somebody whose decision is
-        # recorded: the refusal below costs no model call
+        # are the requirement's, not a conversation's. The row already required product-owner.
         lang = getattr(proj, "language", None)
         settles, spoken = action_sessions.settles_of(
-            proj, module, num, said, language=lang) if may_act(
-                proj, by.id, via=getattr(module, "_via", "api")) else ([], {})
+            proj, module, num, said, language=lang) if _a_product_admin(proj, by) else ([], {})
         result = module.record_decision(num, decision=said, actor=by.id, where=where,
                                         **({"settles": settles} if settles else {}))
         follow = (action_sessions.after_an_answer(proj, module, num, language=lang, spoken=spoken,
@@ -9144,6 +9863,7 @@ def _import_source(proj, source: object, *, by: Actor) -> tuple[Path | None, Out
     return candidate, None
 
 
+@_publishes_requirements
 async def _product_import(*, project: str, by: Actor, source: str = "", origin: str = "",
                           token: str = "", yes: object = False) -> Outcome:
     """Import a folder — or an archive of one — of requirements, facts and documents into the
@@ -9163,18 +9883,18 @@ async def _product_import(*, project: str, by: Actor, source: str = "", origin: 
     import asyncio
 
     from beeverforge.product import importing
-    from beeverforge.product.module import may_act, unauthorized_message
     from beeverforge.product.voice import import_said
 
     module, proj, bad = _product_module(project, by=by)
     if bad:
         return bad
     lang = getattr(proj, "language", None)
-    if not await asyncio.to_thread(lambda: may_act(proj, by.id, via=by.via or "api")):
+    denied = _needs_product_owner(by, proj, doing="importing into the product")
+    if denied is not None:
         if not _said_yes(yes):
             return refused(INVALID, import_said("no_yes", language=lang), project=proj.name,
                            written=False)
-        return refused(DENIED, unauthorized_message(proj), project=proj.name)
+        return denied
     where, bad = _import_source(proj, source, by=by)
     if bad:
         return bad
@@ -9203,6 +9923,9 @@ async def _product_import(*, project: str, by: Actor, source: str = "", origin: 
     result = await asyncio.to_thread(
         lambda: module.import_requirements(brought, actor=by.id, origin=said_origin,
                                            token=str(token or "").strip()))
+    from beeverforge.product import handoff_door
+
+    await asyncio.to_thread(handoff_door.settle, proj, brought, result)
     the_plan = getattr(result, "plan", None)
     if getattr(result, "moved", False) and the_plan is not None:
         return refused(CONFLICT, result.detail, project=proj.name, plan=the_plan.as_dict(),
@@ -9212,8 +9935,294 @@ async def _product_import(*, project: str, by: Actor, source: str = "", origin: 
                           landed=list(getattr(result, "landed", []) or []))
 
 
+# ── a handoff over the API (#263) ────────────────────────────────────────────────────────────
+
+async def _product_handoff_discover(*, by: Actor) -> Outcome:
+    """What this deployment accepts from a producer: the contract's versions and limits."""
+    from beeverforge.product import handoff_door
+
+    return done(f"a handoff is sent as a .zip to a named product, and lands only on a person's "
+                f"yes. {handoff_door.STARTED_BEFORE_CODE}", **handoff_door.accepted(),
+                before_code=handoff_door.STARTED_BEFORE_CODE)
+
+
+def _upload_of(archive: str) -> tuple[Path | None, Outcome | None]:
+    from beeverforge.product import handoff_door
+
+    path = handoff_door.staged(archive)
+    if path is None:
+        return None, refused(INVALID, "send the archive as the request's body to the handoff "
+                                      "route: this action reads only an upload of that request.")
+    return path, None
+
+
+async def _product_handoff_check(*, archive: str, by: Actor) -> Outcome:
+    """The dry run of a submission: the contract's check and the import's reading; keeps nothing."""
+    import asyncio
+
+    from beeverforge import handoff
+    from beeverforge.product import handoff_door
+
+    path, bad = _upload_of(archive)
+    if bad:
+        return bad
+    try:
+        notes = await asyncio.to_thread(handoff_door.check, path)
+    except handoff_door.Refused as exc:
+        return done(f"the deployment would refuse this handoff: {exc.sentence}",
+                    verdict=exc.verdict, findings=list(exc.findings), notes=[])
+    except handoff.HandoffCheckError as exc:
+        return refused(FAILED, str(exc))
+    return done("the deployment would take this handoff. Nothing was kept.",
+                verdict=handoff.TAKE, findings=[], notes=notes)
+
+
+def handoff_target(project: str) -> tuple[object | None, Outcome | None]:
+    """`(project, None)` for a product a handoff may be submitted to, or the refusal.
+
+    NOT `_project`: its refusal lists every registered project, and a producer is told nothing of
+    the deployment but who can start the product it named."""
+    from beeverforge.product import handoff_door
+    from beeverforge.registry import ProjectRegistry
+
+    try:
+        found = ProjectRegistry().get(project)
+    except KeyError:
+        return None, refused(NOT_FOUND, f"{no_project_sentence(project)}. "
+                                        f"{handoff_door.STARTED_BEFORE_CODE}")
+    cfg = getattr(found, "product", None)
+    if cfg is None or not getattr(cfg, "enabled", True):
+        return None, refused(INVALID, f"{project} has no product role enabled, so it has no "
+                                      f"import inbox to submit to.")
+    return found, None
+
+
+async def _product_handoff_submit(*, project: str, archive: str, by: Actor) -> Outcome:
+    """Put a handoff into a product's import inbox. Nothing lands: `product_import` with the
+    reference as its source shows the plan, and lands it on a person's yes."""
+    import asyncio
+
+    from beeverforge import handoff
+    from beeverforge.product import handoff_door
+
+    proj, bad = handoff_target(project)
+    if bad:
+        return bad
+    path, bad = _upload_of(archive)
+    if bad:
+        return bad
+    try:
+        record = await asyncio.to_thread(handoff_door.submit, proj, path)
+    except handoff.HandoffCheckError as exc:
+        return refused(FAILED, str(exc), project=proj.name)
+    return _submission_outcome(record, submitting=True)
+
+
+def _submission_outcome(record: dict, *, submitting: bool = False) -> Outcome:
+    """One submission as a producer reads it. A refused one is a refusal of the submit, and an
+    answer of the status read."""
+    from beeverforge.product import handoff_door
+
+    ref, state = record["reference"], record["state"]
+    values = {"project": record["project"], "reference": ref, "state": state,
+              "import_id": record.get("import_id", ""), "sentence": record.get("sentence", "")}
+    if state == handoff_door.LANDED:
+        return done(f"{ref} landed as the import {values['import_id']}.", **values)
+    if state == handoff_door.REFUSED:
+        said = f"{ref or 'the handoff'} was refused: {values['sentence']}"
+        return refused(INVALID, said, **values) if submitting else done(said, **values)
+    return done(f"{ref} is waiting for a person: nothing has landed. Somebody who may import into "
+                f"{record['project']} runs `product_import` with `source` `{ref}`.", **values)
+
+
+async def _product_handoff_status(*, project: str, reference: str, by: Actor) -> Outcome:
+    """Where a submission stands, by its reference."""
+    import asyncio
+
+    from beeverforge.product import handoff_door
+
+    proj, bad = handoff_target(project)
+    if bad:
+        return bad
+    record = await asyncio.to_thread(handoff_door.submission, proj, reference)
+    if record is None:
+        return refused(NOT_FOUND, f"{project} has no submission {reference!r}.",
+                       project=proj.name)
+    return _submission_outcome(record)
+
+
+def _filing_key_text(raw: object) -> tuple[str, Outcome | None]:
+    """`(key, None)` for an optional filing key, or `("", refusal)` when it is the wrong shape."""
+    text = "" if raw is None else str(raw)
+    if not text:
+        return "", None
+    from beeverforge.product import filing_keys
+
+    if not filing_keys.valid_key(text):
+        return "", refused(
+            INVALID,
+            "a filing key is 8 to 128 characters of letters, digits and `.`, `_`, `:`, `-` — "
+            "nothing was filed.",
+            reason=BAD_PARAMETERS,
+        )
+    return text, None
+
+
+def _filing_outcome(module, proj, *, did: str, card: str, repeat: bool,
+                    result=None, detail: str = "") -> Outcome:
+    """The outcome of a keyed filing: the first call's, or a repeat answering its card."""
+    from types import SimpleNamespace
+
+    if repeat:
+        url = ""
+        try:
+            url = str(module._tracker().ticket_url(card) or "")
+        except Exception as exc:  # noqa: BLE001 — a repeat's link is a courtesy; the card ref is not
+            log.info("could not name the ticket URL for %s on a repeat (%s)",
+                     card, type(exc).__name__)
+            url = ""
+        result = SimpleNamespace(ok=True, ref=card, url=url, detail=detail, number=0,
+                                 merged=False, existed=False, thread="")
+    outcome = _write_outcome(result, did=did, project=proj.name)
+    if outcome.ok:
+        outcome = replace(outcome, data={
+            **outcome.data,
+            "card": str(card or getattr(result, "ref", "") or ""),
+            "repeat": bool(repeat),
+        })
+    return outcome
+
+
+def _with_lost_labels(detail: str, lost: list[str]) -> str:
+    return f"{detail} Labels not written: {', '.join(lost)}.".strip()
+
+
+async def _filed_with_key(*, project, module, by: Actor, key: str, digest: str, did: str,
+                          kind: str, file_it, check=None, labels: list[str] | None = None,
+                          lost: list[str] | None = None) -> Outcome:
+    """One keyed filing: reserve, settle a stale pending record by the board, file, record."""
+    import asyncio
+
+    from beeverforge.product import filing_keys
+    from beeverforge.product.module import unplaced_sentences
+
+    subject = filing_keys.subject_of(by)
+    unplaced = unplaced_sentences(project, kind)
+    try:
+        proof = await asyncio.to_thread(filing_keys.proof, project, subject, key)
+        decision = await asyncio.to_thread(
+            filing_keys.begin, project, subject=subject, key=key, digest=digest)
+    except filing_keys.Unavailable as exc:
+        return refused(UNAVAILABLE, exc.sentence, project=project.name)
+    if decision.kind == "settle":
+        original_at, claimed_at = decision.original_at, decision.claimed_at
+        reader = getattr(module, "cards_with_filing_key", None)
+        cards, unreadable = [], True
+        if callable(reader):
+            try:
+                cards, unreadable = await asyncio.to_thread(reader, proof)
+            except Exception as exc:  # noqa: BLE001 — an unreadable board is not an empty one
+                log.warning("the board could not be read while settling a filing key (%s)",
+                            type(exc).__name__)
+        if unreadable:
+            try:
+                await asyncio.to_thread(
+                    filing_keys.restore_pending, project, subject=subject, key=key,
+                    original_at=original_at, claimed_at=claimed_at)
+            except filing_keys.Unavailable as exc:
+                log.warning("could not restore the pending filing key record: %s", exc.sentence)
+            return refused(
+                UNAVAILABLE,
+                "the board could not be read to settle the earlier filing with this key — "
+                "nothing was filed; retry once the board is readable.",
+                project=project.name,
+            )
+        try:
+            decision = await asyncio.to_thread(
+                filing_keys.settle_result, project, subject=subject, key=key, digest=digest,
+                cards=cards, original_at=original_at, claimed_at=claimed_at)
+        except filing_keys.Unavailable as exc:
+            return refused(UNAVAILABLE, exc.sentence, project=project.name)
+    if decision.kind == "repeat":
+        detail = unplaced.get(decision.unplaced, "")
+        gone = [labels[i] for i in decision.lost if labels and 0 <= i < len(labels)]
+        if gone:
+            detail = _with_lost_labels(detail, gone)
+        return await asyncio.to_thread(
+            _filing_outcome, module, project, did=did, card=decision.card, repeat=True,
+            detail=detail)
+    if decision.kind == "reused":
+        return refused(
+            CONFLICT,
+            f"this key already filed {decision.card} with different content — nothing was filed; "
+            "use a new key or send the same content.",
+            reason=KEY_REUSED, project=project.name, card=decision.card)
+    if decision.kind == "in_flight":
+        return refused(
+            CONFLICT,
+            "a call with this key is already being filed — nothing was filed; retry in a moment.",
+            reason=KEY_IN_FLIGHT, project=project.name)
+    if decision.kind == "ambiguous":
+        return refused(
+            CONFLICT,
+            f"this key's proof is on more than one card ({', '.join(decision.cards)}) — nothing "
+            "was filed; use a new key.",
+            reason=KEY_AMBIGUOUS, project=project.name)
+    if decision.kind == "full":
+        return refused(
+            UNAVAILABLE,
+            f"this project already holds {filing_keys.MAX_KEYS} live filing keys, and the oldest "
+            f"expires at {filing_keys.when(decision.expires_at)} — nothing was filed; send the "
+            "call without a key, or wait until then.",
+            reason=KEY_STORE_FULL, project=project.name)
+    try:
+        refusal = await check() if check else None
+        if refusal:
+            try:
+                await asyncio.to_thread(
+                    filing_keys.dropped, project, subject=subject, key=key, digest=digest)
+            except filing_keys.Unavailable as exc:
+                log.warning("could not drop the pending filing key after a refusal: %s",
+                            exc.sentence)
+            return refusal
+        result = await asyncio.to_thread(file_it, proof)
+    except Exception:
+        try:
+            await asyncio.to_thread(
+                filing_keys.dropped, project, subject=subject, key=key, digest=digest)
+        except filing_keys.Unavailable as exc:
+            log.warning("could not drop the pending filing key after a failed write: %s",
+                        exc.sentence)
+        raise
+    if result.ok:
+        try:
+            await asyncio.to_thread(
+                filing_keys.settled, project, subject=subject, key=key,
+                card=str(getattr(result, "ref", "") or ""),
+                unplaced=next((how for how, words in unplaced.items()
+                               if str(getattr(result, "detail", "") or "").startswith(words)), ""),
+                lost=tuple(i for i, one in enumerate(labels or ())
+                           if one.casefold() in {gone.casefold() for gone in lost or ()}))
+        except filing_keys.Unavailable as exc:
+            log.error("BEEVERFORGE_FILING_KEY_NOT_SETTLED project=%s (%s) — the card was filed; "
+                      "a retry settles it from the card's proof after the write bound",
+                      project.name, exc.sentence)
+        return await asyncio.to_thread(
+            _filing_outcome, module, project, did=did, card=str(result.ref), repeat=False,
+            result=result)
+    try:
+        await asyncio.to_thread(
+            filing_keys.dropped, project, subject=subject, key=key, digest=digest)
+    except filing_keys.Unavailable as exc:
+        log.warning("could not drop the pending filing key after a failed write: %s",
+                    exc.sentence)
+    return _write_outcome(result, did=did, project=project.name)
+
+
+@_publishes_requirements
 async def _product_file_defect(*, project: str, restated: str, by: Actor, violates: str = "",
-                               severity: str = "", yes: object = False) -> Outcome:
+                               severity: str = "", key: str = "",
+                               yes: object = False) -> Outcome:
     """Register a broken promise as work — classified, citing the requirement it violates.
 
     `violates` IS OPTIONAL AND MEANINGFUL WHEN ABSENT: a defect nobody can tie to a written
@@ -9232,12 +10241,27 @@ async def _product_file_defect(*, project: str, restated: str, by: Actor, violat
         against, bad_num = _requirement_number(violates)
         if bad_num:
             return bad_num
+    key_text, bad_key = _filing_key_text(key)
+    if bad_key:
+        return bad_key
     if not _said_yes(yes):
         return refused(INVALID, "nothing was filed: this puts a card on the client's board and "
                                 "needs `yes`.")
+    severity_text = (severity or "").strip()
+    if key_text:
+        from beeverforge.product import filing_keys
+
+        digest = filing_keys.content_digest("product_file_defect", restated=said,
+                                            violates=against, severity=severity_text)
+        return await _filed_with_key(
+            project=proj, module=module, by=by, key=key_text, digest=digest,
+            did="filed the defect", kind="defect",
+            file_it=lambda proof: module.file_defect(
+                restated=said, reported_by=by.id, violates=against, severity=severity_text,
+                filing_key=proof))
     result = await asyncio.to_thread(
         lambda: module.file_defect(restated=said, reported_by=by.id, violates=against,
-                                   severity=(severity or "").strip()))
+                                   severity=severity_text))
     return _write_outcome(result, did="filed the defect", project=proj.name)
 
 
@@ -9319,6 +10343,35 @@ async def _card_check(*, project: str, by: Actor, title: str = "", body: str = "
                 fields=form_fields(body or ""))
 
 
+async def _card_requester(*, project: str, issue: str, by: Actor) -> Outcome:
+    """Who asked for one card, from the record the core kept when it opened it — never from the
+    card's text, which anybody who can edit the card can change."""
+    from beeverforge import requester_record
+    from beeverforge.contracts.refs import canonical_ref
+
+    proj, bad = _project(project)
+    if bad:
+        return bad
+    ref = canonical_ref(issue)
+    if not ref:
+        return refused(INVALID, "say which card.")
+    try:
+        record = requester_record.read(proj, ref)
+    except requester_record.Unreadable as exc:
+        log.warning("BEEVERFORGE_REQUESTER_RECORD_UNREADABLE project=%s card=%s (%s)",
+                    proj.name, ref, str(exc)[:160])
+        return refused(UNAVAILABLE, f"the requester record of #{ref} could not be read just now, "
+                                    f"so who asked for it is not known.", project=proj.name)
+    if record is None:
+        return done(f"#{ref} has no recorded requester — the core did not open this card, or "
+                    f"opened it before the record was kept.", project=proj.name, issue=ref,
+                    card=ref, recorded=False, requester=None, conversation=None, at=None)
+    said = (f"#{ref} was asked for by {record.requester}." if record.requester
+            else f"#{ref} has a requester record that names nobody.")
+    return done(said, project=proj.name, issue=ref, card=ref, recorded=True,
+                requester=record.requester, conversation=record.conversation, at=record.at)
+
+
 async def _card_create(*, project: str, title: str, by: Actor, body: str = "",
                        column: str = "") -> Outcome:
     """Open a card on this project's board."""
@@ -9379,6 +10432,10 @@ async def _card_create(*, project: str, title: str, by: Actor, body: str = "",
         ref = await asyncio.to_thread(_open)
     except Exception as exc:  # noqa: BLE001 — a board that refused is an outcome, not a traceback
         return refused(UNAVAILABLE, f"the card was not opened: {exc}")
+    from beeverforge import requester_record
+
+    requester_record.record_opened(proj, ref, requester=by.id,
+                                   conversation=getattr(by, "conversation", ""), via=by.via)
     # THROUGH THE CARD'S DOOR (ADR-0055, #414): `filed`, placed in the column it is filed in —
     # named, where a hosted board otherwise holds a new item with no status of its own — and the
     # role's snapshot forgotten. Opened is opened: what of the filing did not land is said after
@@ -9509,6 +10566,30 @@ async def _card_move(*, project: str, issue: str, column: str, by: Actor) -> Out
         return refused(CONFLICT, stage.cannot_tell)
     issue = stage.ref or issue      # the board's own spelling (#108)
     event = CardEvent.PROMOTED if key == "todo" else CardEvent.REORDERED
+    # A CARD A WORK COLUMN HOLDS WITH NO JOB BEHIND IT (its job was stopped from outside or lost)
+    # is not "a card the factory holds": it goes to its real state, the backlog, through its door
+    # with one comment, and the move asked for goes on from there. One a job builds is refused as
+    # it always was — the door's own refusal below.
+    from beeverforge.adapters.board.columns import WORK_KEYS
+
+    if stage.key in WORK_KEYS:
+        from beeverforge.runtime import card_state
+
+        seen_now = await _real_state(proj, str(issue).lstrip("#"), board)
+        if seen_now.stranded:
+            now = await asyncio.to_thread(card_state.settle, proj, seen_now,
+                                          by=str(by.id or by), tracker=tracker, board=board)
+            if not now:
+                return refused(CONFLICT, f"{issue} is in {stage.column!r} with no job behind it, "
+                                         f"and it could not be moved to the backlog just now — "
+                                         f"nothing was changed.")
+            if event is CardEvent.REORDERED:
+                return done(f"moved {issue} to {now} on {proj.name}'s board ({by}) — no job was "
+                            f"behind it in {stage.column!r}", project=proj.name,
+                            issue=str(issue), column=now)
+            stage = await asyncio.to_thread(_stage, proj, board, issue)
+            if stage.cannot_tell:
+                return refused(CONFLICT, stage.cannot_tell)
 
     async def no_job_waits() -> Outcome | None:
         """A parked card goes back to the queue by hand only when no job waits on it: one that does
@@ -9751,7 +10832,7 @@ async def _delivered_by_a_later_run(proj, tracker, board, issue: str, *,
             and not reading.merged_unconfirmed(history)):
         return {**out, "why": "its deploy does not hold it"}
     try:
-        _p, manifest, forge = await asyncio.to_thread(_forge_and_manifest, proj.name)
+        _p, manifest, forge = await asyncio.to_thread(_its_forge_and_manifest, proj.name, ref)
     except Exception as exc:  # noqa: BLE001 — said; looked at again next round
         return {**out, "why": f"the project's manifest could not be read "
                               f"({first_message(exc, limit=120)})"}
@@ -9783,7 +10864,7 @@ async def _delivered_by_a_later_run(proj, tracker, board, issue: str, *,
     note = later_deploy.delivered_note(found.proof, env=watch.env,
                                        language=getattr(proj, "language", None))
     who = by or Actor(id=_THE_PLATFORM, display=_THE_PLATFORM, via="platform", admin=True,
-                      scopes=None)
+                      roles=frozenset({"operator"}), scopes=None)
     stage = await asyncio.to_thread(_stage, proj, board, ref)
 
     async def no_job_waits() -> Outcome | None:
@@ -9953,17 +11034,17 @@ def _slice_refusal(proj, board, issue: str, *, act: str) -> str:
     what `_stage` reads `columns()` for (#378's review). Through `_stage` every reopen paid a full
     board read, on unscoped boards too, and refused whenever that read failed, though a closed
     card's reopen never read the board before. `holds` answers `True` with no request where no
-    slice is declared, and with one `key =` search where one is. Read through `getattr`, so a
+    slice is declared, and with one `key =` search where one is. Asked through `BOARD`, so a
     board without it, or no board, refuses nothing. `is False` / `is None`, not falsiness: only
     the row's own answer refuses."""
     from beeverforge.product.voice import card_outside_the_slice
 
-    holds = getattr(board, "holds", None) if board is not None else None
+    holds = BOARD.ask(board, "holds") if board is not None else None
     if not callable(holds):
         return ""
     inside = holds(issue)
     if inside is False:
-        named = getattr(board, "scope_named", None)
+        named = BOARD.ask(board, "scope_named")
         return card_outside_the_slice(ref=issue, project=proj.name,
                                       within=named() if callable(named) else "",
                                       language=getattr(proj, "language", None))
@@ -9987,19 +11068,18 @@ def _stage(proj, board, issue: str) -> _Stage:
     A board that reads only its project's slice of a shared tracker (Jira's `scope_jql`) leaves
     out another project's cards, which an edit, a close or a removal still reaches by key — so
     "not in `columns()`" no longer meant "nobody moved it", and another project's running card
-    went through all three. Such a board answers `holds(ref)`, read through `getattr` so the port
+    went through all three. Such a board answers `holds(ref)`, asked through `BOARD` so the port
     does not learn it: `False` refuses by name, `None` refuses as an unreadable board does, and a
     board without the capability, or with no slice declared, answers as before."""
     from beeverforge.adapters.board.base import stage_key, stage_option
+    from beeverforge.contracts.in_part import why_in_part
     from beeverforge.contracts.refs import board_key, canonical_ref
-    from beeverforge.product.voice import card_outside_the_slice, card_unmapped
+    from beeverforge.product.voice import card_board_unread, card_outside_the_slice, card_unmapped
 
     if board is None:
         return _Stage()      # tickets only, no columns at all: nothing can have moved it
-    unreadable = _Stage(cannot_tell=(
-        f"{proj.name}'s board could not be read, so there is no way to tell whether the "
-        f"factory has already taken {issue} up. Nothing was changed — try again, and if "
-        f"the board stays unreadable, say it on the card instead."))
+    unreadable = _Stage(cannot_tell=card_board_unread(
+        ref=issue, project=proj.name, language=getattr(proj, "language", None)))
     where = board.columns()
     if where is None:
         return unreadable
@@ -10010,7 +11090,9 @@ def _stage(proj, board, issue: str) -> _Stage:
     ref = found if found and found not in (canonical_ref(issue), str(issue)) else ""
     issue = ref or issue
     if not column:
-        holds = getattr(board, "holds", None)
+        if why_in_part(where):
+            return unreadable      # not among the cards that were read is not "nobody moved it"
+        holds = BOARD.ask(board, "holds")
         inside = holds(issue) if callable(holds) else True
         if inside is None:
             return unreadable
@@ -10021,7 +11103,7 @@ def _stage(proj, board, issue: str) -> _Stage:
             # one — a test double's board answers a `MagicMock` and keeps reading as before
             # In the project's language (review of PR #884, point 4): the product view's close
             # and remove show this sentence, and a pt-BR project read it in English
-            named = getattr(board, "scope_named", None)
+            named = BOARD.ask(board, "scope_named")
             return _Stage(cannot_tell=card_outside_the_slice(
                 ref=issue, project=proj.name, within=named() if callable(named) else "",
                 language=getattr(proj, "language", None)))
@@ -10147,7 +11229,7 @@ async def _job_on_the_card(project: str, issue: str) -> _JobOnTheCard:
 
       - `in_progress`: the job is inside `run_job` and nothing is waiting on a person, so `stop`
         terminates it — the sentence and its remedy are both true.
-      - `in_review`: alive — `_watch_to_merge` holds the floor in `_ci_merge_loop` for up to
+      - `in_review`: alive — `_watch_to_merge` stays in `_ci_merge_loop` for up to
         `merge_deadline_days`, so a card does keep its job through review. But it answers
         `awaiting_merge`, and
         `_stop` REFUSES a job at a gate: *"it is not stuck … answer it with `merge`, `adjust` or
@@ -10280,6 +11362,32 @@ def _product_owned_refusal(tracker, issue: str, *, act: str) -> str:
             f"Nothing was changed. Ask for it in the conversation with the product role.{then}")
 
 
+def _operates(by: Actor, proj) -> bool:
+    from beeverforge.actions import operates_its_product
+
+    return operates_its_product(by, proj)
+
+
+def _loses_its_source(tracker, issue: str, before: str, after: str) -> str:
+    """Why a correction of a card the product role opened may not be written, or `""`: the new
+    description must still say which writer opened it and which requirement it stands on, or the
+    card would stop being the product's and its requirement would no longer find it (#489). A card
+    that cannot be read refuses."""
+    from beeverforge.product.authoring import filed_by_the_product_role
+    from beeverforge.product.module import _cited_identity
+
+    kind, unreadable = _opened_by(tracker, issue)
+    if unreadable:
+        return unreadable
+    was, now = _cited_identity(before), _cited_identity(after)
+    if filed_by_the_product_role(after) == kind and (
+            was is None or (now is not None and (now.number, now.path) == (was.number, was.path))):
+        return ""
+    return (f"the new description of {issue} no longer says where the card came from — keep its "
+            f"source section (the requirement it stands on) as it is, and change the rest. "
+            f"Nothing was changed.")
+
+
 async def _card_edit(*, project: str, issue: str, by: Actor, title: str = "",
                      body: str = "") -> Outcome:
     """Correct a card's title or description, before the factory has taken it up."""
@@ -10302,12 +11410,15 @@ async def _card_edit(*, project: str, issue: str, by: Actor, title: str = "",
     # capability that would not have mattered (review of #153).
     stage = await asyncio.to_thread(_stage, proj, board, issue)
     issue = stage.ref or issue      # the board's own spelling (#108)
-    refusal = (await asyncio.to_thread(_product_owned_refusal, tracker, issue, act="changes")
-               or _stage_refusal(proj, board, issue, stage=stage))
+    owned = await asyncio.to_thread(_product_owned_refusal, tracker, issue, act="changes")
+    # WHERE THE PRODUCT'S ADMINS OPERATE ITS FACTORY (#489), ONE OF THEM CORRECTS SUCH A CARD
+    # HERE: it is theirs to change, and what ties it to its requirement is kept (below)
+    corrects_owned = bool(owned) and _operates(by, proj)
+    refusal = ("" if corrects_owned else owned) or _stage_refusal(proj, board, issue, stage=stage)
     if refusal:
         return refused(CONFLICT, refusal)
 
-    rename = getattr(tracker, "update_title", None)
+    rename = TRACKER.ask(tracker, "update_title")
     if wanted_title and rename is None:
         return refused(INVALID,
                        f"{proj.name}'s tracker cannot rename a card from here — it can only change "
@@ -10336,6 +11447,10 @@ async def _card_edit(*, project: str, issue: str, by: Actor, title: str = "",
         renamed, sections, before, title = await asyncio.to_thread(_plan)
     except Exception as exc:  # noqa: BLE001 — the card could not be read, so nothing was written
         return refused(UNAVAILABLE, f"nothing was changed on {issue}: {exc}")
+    if corrects_owned and sections:
+        lost = await asyncio.to_thread(_loses_its_source, tracker, str(issue), before, wanted_body)
+        if lost:
+            return refused(CONFLICT, lost)
     if not renamed and not sections:
         line = (f"nothing to change on {issue} — its title and description already say what was "
                 f"sent ({by})")
@@ -10372,7 +11487,7 @@ async def _card_edit(*, project: str, issue: str, by: Actor, title: str = "",
                     rename(issue, wanted_title)
                     changed.append("title")
                 if sections:
-                    tracker.update_body(issue, wanted_body)
+                    card_text.write(tracker, issue, before, wanted_body)
                     changed.extend(sections)
             except Exception as exc:  # noqa: BLE001 — what landed before it is still reported
                 return changed, str(exc) or type(exc).__name__
@@ -10813,6 +11928,97 @@ async def _the_comment_is_read_now(proj) -> None:
                  "the minute", proj.name, str(exc)[:160])
 
 
+async def _card_forecast(*, project: str, issue: str, date: str, by: Actor) -> Outcome:
+    """Write the caller's expected date into the project's tracker date field (#511).
+
+    A project names that field in its manifest (`forecast_field:`); absent, the row does nothing
+    and says why. A named field is written through the tracker's `WritesForecast` capability —
+    idempotent when it already holds the date, never created, never a comment. The date is the
+    caller's; where it comes from is not this row's question."""
+    import asyncio
+    import datetime
+
+    from beeverforge import plugins
+    from beeverforge.adapters.tracker import base as tracker_base
+    from beeverforge.adapters.tracker.registry import tracker_kind, tracker_row
+    from beeverforge.loader import load_manifest
+    from beeverforge.util.causes import first_message
+
+    proj, tracker, _board, bad = _board_pair(project)
+    if bad:
+        return bad
+    try:
+        manifest = await asyncio.to_thread(load_manifest, proj)
+    except Exception as exc:  # noqa: BLE001 — no manifest is a refusal, not a traceback
+        return refused(
+            UNAVAILABLE,
+            f"nothing was written on {issue}: {proj.name}'s manifest could not be read "
+            f"({first_message(exc, limit=140)})", project=proj.name)
+    field = str(getattr(manifest, "forecast_field", "") or "").strip()
+    if not field:
+        return done(
+            f"{proj.name} names no forecast_field in its manifest, so nothing was written — set "
+            f"forecast_field: to the name of a date field on its board to turn card_forecast on",
+            project=proj.name, issue=str(issue), changed=False)
+    text = str(date or "").strip()
+    try:
+        parsed = datetime.date.fromisoformat(text)
+    except ValueError:
+        parsed = None
+    if parsed is None or parsed.isoformat() != text:
+        return refused(
+            INVALID,
+            f"nothing was written on {issue}: the date must be a calendar date as YYYY-MM-DD, "
+            f"not {text!r}.", project=proj.name)
+    cannot_write = plugins.sentence(
+        tracker_row(tracker_kind(proj)), "when_unwritable",
+        "tracker cannot write a date field", proj)
+    if not isinstance(tracker, tracker_base.WritesForecast) or not callable(
+            getattr(tracker, "write_forecast", None)):
+        return refused(
+            INVALID,
+            f"nothing was written on {issue}: {proj.name}'s {cannot_write}.",
+            project=proj.name, reason=FORECAST_UNSUPPORTED)
+    try:
+        outcome = await asyncio.to_thread(tracker.write_forecast, ref=str(issue), field=field,
+                                          date=text)
+    except Exception as exc:  # noqa: BLE001 — the tracker refused; nothing was written
+        return refused(
+            UNAVAILABLE,
+            f"nothing was written on {issue}: the tracker refused {text} in {field!r} "
+            f"({first_message(exc, limit=140)})", project=proj.name)
+    if outcome == tracker_base.FORECAST_FIELD_MISSING:
+        return refused(
+            NOT_FOUND,
+            f"{proj.name}'s board has no field named {field!r} (the manifest's forecast_field) — "
+            f"nothing was created; add the date field on the board, or correct forecast_field.",
+            project=proj.name, reason=FORECAST_FIELD_MISSING)
+    if outcome == tracker_base.FORECAST_FIELD_NOT_DATE:
+        return refused(
+            INVALID,
+            f"{field!r} on {proj.name}'s board is not a date field — nothing was written and no "
+            f"field was created; forecast_field must name a date field.",
+            project=proj.name, reason=FORECAST_FIELD_NOT_DATE)
+    if outcome == tracker_base.FORECAST_NO_CARD:
+        return refused(NOT_FOUND, f"{issue} is not on {proj.name}'s board — nothing was written.",
+                       project=proj.name, reason=FORECAST_CARD_MISSING)
+    if outcome == tracker_base.FORECAST_UNCHANGED:
+        return done(f"{issue}'s {field} is already {text} — nothing changed ({by})",
+                    project=proj.name, issue=str(issue), field=field, date=text, changed=False)
+    if outcome == tracker_base.FORECAST_SET:
+        return done(f"wrote {text} into {field} on {issue} ({by})", project=proj.name,
+                    issue=str(issue), field=field, date=text, changed=True)
+    if outcome == tracker_base.FORECAST_UNSUPPORTED:
+        return refused(
+            INVALID,
+            f"nothing was written on {issue}: {proj.name}'s {cannot_write}.",
+            project=proj.name, reason=FORECAST_UNSUPPORTED)
+    return refused(
+        UNAVAILABLE,
+        f"nothing was written on {issue}: the tracker answered {outcome!r} to the date write.",
+        project=proj.name)
+
+
 async def _card_comment(*, project: str, issue: str, message: str, by: Actor) -> Outcome:
     """Say something on a card, in the person's own name. Where the project's comments are answered
     (`comments.answered_here`), the comment starts its own answer."""
@@ -10836,7 +12042,7 @@ async def _card_comment(*, project: str, issue: str, message: str, by: Actor) ->
         # accepts a comment only from the requester and not from the platform's own posting
         # identity (ADR-0048 §6), so a person's answer written as the bot is an answer that never
         # counts — and the sweep would chase them for something they had already written.
-        say_as = getattr(tracker, "say", None)
+        say_as = TRACKER.ask(tracker, "say")
         if say_as is not None:
             # WHAT THIS DOOR KNOWS OF THE WRITER, kept with their words: an order in the comment is
             # carried out under it (`TicketComment.operator`). A row that keeps none is not told
@@ -10853,8 +12059,10 @@ async def _card_comment(*, project: str, issue: str, message: str, by: Actor) ->
     return done(f"said it on {issue} ({by})", project=proj.name, issue=str(issue))
 
 
+@_publishes_requirements
 async def _product_file_ticket(*, project: str, title: str, by: Actor, body: str = "",
-                               yes: object = False) -> Outcome:
+                               key: str = "", yes: object = False,
+                               labels: object = None) -> Outcome:
     """Open a card as the person described it — no requirement behind it, nothing started."""
     import asyncio
 
@@ -10864,12 +12072,64 @@ async def _product_file_ticket(*, project: str, title: str, by: Actor, body: str
     name = (title or "").strip()
     if not name:
         return refused(INVALID, "say what the card is called — an empty title opens nothing.")
+    key_text, bad_key = _filing_key_text(key)
+    if bad_key:
+        return bad_key
     if not _said_yes(yes):
         return refused(INVALID, "nothing was opened: this puts a card on the client's board and "
                                 "needs `yes`.")
-    result = await asyncio.to_thread(
-        lambda: module.file_ticket(title=name, described=(body or "").strip(),
-                                   reported_by=by.id))
+    from beeverforge.contracts.labels import label_key, labels_of
+    from beeverforge.product import cards
+
+    described = (body or "").strip()
+    try:
+        named = sorted(labels_of(labels) if labels else [], key=label_key)
+    except ValueError:
+        return refused(INVALID, "nothing was opened: `labels` is a list of label names.")
+    wanted: list[str] = []
+    lost: list[str] = []
+
+    async def check() -> Outcome | None:
+        # ONLY FOR A CALL THAT WILL FILE: a repeat answers its card whatever the board says now
+        if not named:
+            return None
+        tickets, error = await asyncio.to_thread(module._read_board, whole=True)
+        spelled, strange = cards.spelled_labels(proj, tickets, named)
+        if strange:
+            used = ", ".join(cards.labels_in_use(proj, tickets)) or "none"
+            return refused(INVALID, f"nothing was opened: the board does not use the labels "
+                                    f"{', '.join(strange)}{' (it could not be read)' * bool(error)}"
+                                    f". It uses: {used}.")
+        wanted.extend(spelled)
+        return None
+
+    def file_it(proof: str = ""):
+        proven = {"filing_key": proof} if proof else {}
+        result = module.file_ticket(title=name, described=described, reported_by=by.id, **proven)
+        if wanted and result.ok and not result.existed:
+            # NAMED AS THEY WERE ASKED FOR, which is how a repeat of this key names them
+            asked_as = {label_key(one): one for one in named}
+            lost.extend(asked_as.get(label_key(one), one) for one in
+                        cards.label_card(module._tracker(), result.ref, wanted))
+            if lost:
+                result.detail = _with_lost_labels(result.detail, lost)
+        return result
+
+    if key_text:
+        from beeverforge.product import filing_keys
+
+        # THE LABELS ARE PART OF WHAT WAS ASKED: the same key with others is another filing
+        asked = {"labels": [label_key(one) for one in named]} if named else {}
+        digest = filing_keys.content_digest("product_file_ticket", title=name, body=described,
+                                            **asked)
+        return await _filed_with_key(
+            project=proj, module=module, by=by, key=key_text, digest=digest,
+            did="opened the card", kind="ticket", file_it=file_it, check=check, labels=named,
+            lost=lost)
+    refusal = await check()
+    if refusal:
+        return refusal
+    result = await asyncio.to_thread(file_it)
     return _write_outcome(result, did="opened the card", project=proj.name)
 
 
@@ -10946,7 +12206,6 @@ def _requirement_number(raw: str) -> tuple[int, Outcome | None]:
         return 0, refused(INVALID, f"{raw!r} is not a requirement number — say `7`, `#7` or "
                                    f"`REQ-0007`.")
     return int(text), None
-
 
 
 async def _env_context(*, target: str, by: Actor, ask: object = False,
@@ -11508,7 +12767,7 @@ async def _env_check(*, project: str, by: Actor, restore: bool = False) -> Outco
     found, bad = _project(project)
     if bad:
         return bad
-    if restore is True and not (by.via == "cli" and by.admin):
+    if restore is True and not (by.via == "cli" and by.has_role("admin")):
         return refused(INVALID, f"`setup:` is run for this check in a shell where the factory runs "
                                 f"— `beeverforge env check {found.name} --restore`. Nothing was "
                                 f"started.", project=found.name)
@@ -12274,8 +13533,33 @@ async def _env_apply_impl(*, project: str, by: Actor, yes: object = False,
 
 # ── people: an invitation from the panel (#33) ──────────────────────────────────────────────────
 
+def _invitation_projects(value: object) -> list[str]:
+    """The project names an invitation confines its person to, in order and without repeats."""
+    if value is None or value == "":
+        return []
+    if isinstance(value, str):
+        items: list[object] = value.split(",")
+    elif isinstance(value, list | tuple):
+        items = list(value)
+    else:
+        raise ValueError(f"{value!r} is not a list of project names — pass a list, or project "
+                         f"names separated by commas")
+    out: list[str] = []
+    for item in items:
+        if not isinstance(item, str):
+            raise ValueError(f"{item!r} is not a project name — every project name is text")
+        name = item.strip()
+        if name and name not in out:
+            out.append(name)
+    if not out:
+        raise ValueError("projects names no project — name one project, or leave it out for an "
+                         "unconfined invitation")
+    return out
+
+
 async def _people_invite(*, person: str, by: Actor, display: str = "",
-                         product: object = "", board: object = "") -> Outcome:
+                         product: object = "", board: object = "",
+                         projects: object = None) -> Outcome:
     """Issue a one-time registration link for `person`, vouched for by whoever asked.
 
     THE VOUCHER IS THE ACTOR, and an anonymous actor cannot vouch: a shared-token caller has no
@@ -12292,8 +13576,12 @@ async def _people_invite(*, person: str, by: Actor, display: str = "",
     scoped actor, of either area, is refused; the administrator's credential is unscoped. That
     refusal was this body's first line and is the row's declaration now (`installation=True`,
     #741): `perform` asks it for every row that changes the installation, so the rows that came
-    after this one cannot forget it."""
+    after this one cannot forget it.
+
+    AN ID THE HOST GRANTS `approver` IS INVITED AT THE HOST ONLY (ADR-0057 D3): from anywhere else,
+    whoever holds the link would choose that approver's password."""
     from beeverforge.identity import people as _people
+    from beeverforge.identity.base import PROJECT_GROUP_PREFIX
     from beeverforge.identity.local import BOARD_GROUP, PRODUCT_GROUP
 
     scoped = _said_yes(product) or str(product or "").strip().lower() == "product"
@@ -12302,16 +13590,27 @@ async def _people_invite(*, person: str, by: Actor, display: str = "",
         return refused(INVALID, "an invitation is to the product owner's area or to the board; "
                                 "to both is the administrator's, which is an invitation with "
                                 "neither")
+    try:
+        confined_to = _invitation_projects(projects)
+    except ValueError as exc:
+        return refused(INVALID, f"no invitation was issued — {exc}")
+    groups = ((PRODUCT_GROUP,) if scoped else (BOARD_GROUP,) if boarded else ())
+    groups += tuple(f"{PROJECT_GROUP_PREFIX}{name}" for name in confined_to)
     why = _people.sink_is_durable()
     if why:
         return refused(UNAVAILABLE, why)
     from beeverforge.observability.query import StoreUnreadable
 
+    at_the_host = by.via == "cli"
     try:
-        got = _people.PeopleStore().invite(str(person or ""), display=str(display or ""),
-                                           groups=((PRODUCT_GROUP,) if scoped else
-                                                   (BOARD_GROUP,) if boarded else ()),
-                                           by=(by.id or "").strip())
+        store = _people.PeopleStore()
+        # somebody already registered is answered as before: nothing is created for them
+        if not at_the_host and str(person or "").strip() not in store.snapshot().people:
+            word, why = _people.host_approver_refusal(str(person or ""), groups)
+            if word:
+                return refused(UNAVAILABLE if word == "unavailable" else DENIED, why)
+        got = store.invite(str(person or ""), display=str(display or ""), groups=groups,
+                           by=(by.id or "").strip(), from_host=at_the_host)
     except StoreUnreadable as exc:
         # AN INVITATION IS CHECKED AGAINST WHO IS ALREADY REGISTERED, and a store that cannot be
         # read cannot say: the old empty answer minted a second link for somebody who already
@@ -12326,7 +13625,8 @@ async def _people_invite(*, person: str, by: Actor, display: str = "",
     return done(f"invitation for {invitation.id} issued, vouched for by {invitation.by}; send them "
                 f"the link appended to the panel's address — it registers them once and expires "
                 f"in {days} days", link=link, person=invitation.id, by=invitation.by,
-                expires_at=invitation.expires_at, product=scoped, board=boarded)
+                expires_at=invitation.expires_at, product=scoped, board=boarded,
+                projects=confined_to)
 
 
 async def _people_name(*, person: str, display: str, by: Actor) -> Outcome:
@@ -12482,9 +13782,10 @@ async def _poller_hold(*, on: bool, by: Actor, note: object) -> Outcome:
                 else "the poller was already on. Nothing was changed")
         return done(said, changed=result["changed"], was_on=result["was_on"],
                     note=result["note"], intake=intake)
-    got = await floor.gather(want=("jobs", "watches", "breakdowns", "turns"))
+    got = await floor.gather(want=("jobs", "watches", "breakdowns", "turns", "other"))
     jobs, watches = got.jobs, got.watches
-    breaking, answering = got.breakdowns, got.turns
+    breaking, answering, other = got.breakdowns, got.turns, got.other
+    ended = [t for t in other or () if not t.get("safe")]
     running = None if jobs is None else [j for j in jobs if j.get("status") == "running"]
     said = ("the poller is paused — no card in TO-DO will be picked up anywhere"
             if result["changed"] else
@@ -12495,7 +13796,7 @@ async def _poller_hold(*, on: bool, by: Actor, note: object) -> Outcome:
     elif running:
         said += (f". The pause holds new pickups only, and {len(running)} job(s) are still "
                  f"running: wait for them before rolling the deployment")
-    elif breaking or answering or breaking is None or answering is None:
+    elif breaking or answering or ended or None in (breaking, answering, other):
         said += ". No job is running"
     else:
         said += ". Nothing is in flight"
@@ -12527,6 +13828,12 @@ async def _poller_hold(*, on: bool, by: Actor, note: object) -> Outcome:
             said += (" is safe for the message: the turn is run again once on the new worker, at "
                      "the cost of the time already spent, and a second restart under its second "
                      "try ends it with an apology to the person")
+    if other is None:
+        said += (". What else is running could not be read, so this cannot say whether a restart "
+                 "would end it: do not roll the deployment until it can")
+    elif ended:
+        said += (f". {len(ended)} other task(s) are running that a restart ends: "
+                 + ", ".join(f"{t['activity']} ({t['why']})" for t in ended))
     if watches is None:
         said += (". The deploy watches could not be read, so this cannot say whether a merged "
                  "card's deploy is still being watched")
@@ -12534,7 +13841,8 @@ async def _poller_hold(*, on: bool, by: Actor, note: object) -> Outcome:
         said += (f". {len(watches)} deploy(s) of merged cards are being watched — a restart is "
                  f"safe for them: a watch resumes by itself")
     return done(said, changed=result["changed"], was_on=result["was_on"], note=result["note"],
-                in_flight=running, watching=watches, breaking_down=breaking, answering=answering)
+                in_flight=running, watching=watches, breaking_down=breaking, answering=answering,
+                other_work=other)
 
 
 async def _poller_pause(*, by: Actor, note: object = "") -> Outcome:
@@ -12571,6 +13879,213 @@ async def _product_name(*, project: str, by: Actor, agent_name: object = None) -
     return done(f"{project}'s product role is now called {chosen!r}" if chosen
                 else f"{project}'s product role has no name now — it introduces itself by "
                      f"function", project=project, agent_name=chosen, changed=True)
+
+
+async def _product_who_answers(*, project: str, by: Actor, conversation: object = None,
+                               why: str = "") -> Outcome:
+    """Who answers a message to the product role (ADR-0061). There is one way, one continuing
+    session per conversation, so nothing is chosen any more: the row says so, whatever word it is
+    given.
+
+    It writes in one case alone: an entry this version refuses because its `product.conversation`
+    is a word it does not know is put right here, without opening the file."""
+    from beeverforge.registry import ProjectRefused, ProjectRegistry
+
+    registry = ProjectRegistry()
+    try:
+        found = registry.get(project)
+    except KeyError:
+        return _no_such_project(project, so="nothing was changed")
+    except ProjectRefused as exc:
+        if conversation is None or "product.conversation" not in exc.settings:
+            return refused(CONFLICT, str(exc), project=project)
+        try:
+            registry.set_conversation(project, "session")
+        except ValueError as again:
+            return refused(INVALID, f"{again}. Nothing was changed.", project=project)
+        return done(f"{project} is read again. There is one way now: its product role answers as "
+                    f"one continuing session per conversation", project=project, changed=True,
+                    conversation="session")
+    if getattr(found, "product", None) is None:
+        return refused(INVALID, f"{project} has no product module — declare its context "
+                                f"repository first (`beeverforge product declare`)",
+                       project=project)
+    return done(f"There is one way now: {project}'s product role answers as one continuing session "
+                f"per conversation. `product.conversation` is ignored, and nothing was changed",
+                project=project, changed=False, conversation="session")
+
+
+# ── the settings of a project that are one word: its stopped cards and its start check ──
+
+#: What each word means for the people of a project, as a refusal lists them and a reading says it.
+_MODE_MEANS: dict[str, dict[str, str]] = {
+    "tech_lead.mode": {
+        "off": "a stopped card waits for a person",
+        "shadow": "a stopped card waits for a person, and what the tech lead would have done is "
+                  "kept in the card's record",
+        "on": "the tech lead first tries the plays turned on for the project",
+        "session": "the tech lead is told of every stopped card and works on it by itself"},
+    "door": {
+        "shadow": "a card starts even when the check finds it not ready, and what it would have "
+                  "held is only counted",
+        "gate": "a card that is not ready goes back to the product role, with the reason, in "
+                "place of starting"},
+}
+
+
+def _a_mode_asked(project: str, setting: str, asked: object):
+    """`(project, the word it runs, the word asked for, None)`, or an `Outcome` in the last place:
+    the reading when nothing was asked for, "already" when it is what runs, or the refusal of a
+    name or a word this deployment does not know.
+
+    A PROJECT THIS VERSION REFUSES FOR A WORD IT DOES NOT KNOW IS FOUND ALL THE SAME, its word "":
+    this act is how such a word is put right without opening the file."""
+    from beeverforge.ops import modes
+    from beeverforge.registry import ProjectRefused, ProjectRegistry
+
+    registry = ProjectRegistry()
+    stuck = ""
+    try:
+        found = registry.get(project)
+    except KeyError:
+        return None, "", "", _no_such_project(project, so="nothing was changed")
+    except ProjectRefused as exc:
+        found, stuck = registry.as_it_stands(project), str(exc)
+    was = "" if stuck else modes.word_of(found, setting)
+    called, words = modes.SETTINGS[setting]
+    means = _MODE_MEANS[setting]
+    if asked is None:
+        if stuck:
+            return None, "", "", refused(CONFLICT, stuck, project=project)
+        return None, "", "", done(f"{project}'s {called}: `{was}`, {means[was]}", project=project,
+                                  changed=False, mode=was)
+    word = {True: "on", False: "off"}[asked] if isinstance(asked, bool) else (
+        str(asked).strip().lower())
+    if word not in words:
+        return None, "", "", refused(
+            INVALID, f"{asked!r} is not a word this version knows for the {called} of a project. "
+                     f"Nothing was changed. The words are: "
+                     + "; ".join(f"`{w}` ({means[w]})" for w in words), project=project)
+    if word == was:
+        return None, "", "", done(f"{project}'s {called}: already `{was}`, {means[was]}. Nothing "
+                                  f"was changed", project=project, changed=False, mode=was)
+    return found, was, word, None
+
+
+def _cannot_hold_a_session(found, who: str, converses, variable: str) -> tuple[str, str]:
+    """`(the harness, why the role cannot be a session)`, the why "" when it can be one. The box a
+    job runs in may forbid it whatever the harness is, and then THAT is what is said."""
+    from beeverforge.roles.places import why_no_session
+
+    kind, can = converses(found)
+    if can:
+        return kind, ""
+    if box := why_no_session(found):
+        return kind, f"{box} Nothing was changed."
+    return kind, (f"the {who} of {found.name} runs on the `{kind}` harness, which cannot hold a "
+                  f"continuing session — nothing was changed. Choose a harness that can with "
+                  f"`{variable}` or the project's `harness:` setting, then ask again")
+
+
+def _a_mode_written(found, setting: str, was: str, word: str, by: Actor, why: str, *,
+                    changes: str, **data: object) -> Outcome:
+    """The word written, put down with who and why, and said: what changes for the project's people
+    and the command that goes back."""
+    from beeverforge.ops import modes
+    from beeverforge.registry import MODE_COMMANDS, ProjectRegistry
+
+    name = found.name
+    registry = ProjectRegistry()
+    try:
+        registry.set_mode(name, setting, word)
+    except KeyError:
+        return _no_such_project(name, so="nothing was changed")
+    except ValueError as exc:
+        return refused(INVALID, f"{exc}. Nothing was changed", project=name)
+    modes.remember(name, setting, was=was, now=word, by=str(by), why=str(why or ""))
+    called, _words = modes.SETTINGS[setting]
+    reason = f": {' '.join(str(why).split())}" if str(why or "").strip() else ""
+    said = (f"{name}'s {called}: now `{word}`, {_MODE_MEANS[setting][word]} ({by}{reason}). "
+            f"{changes}")
+    if was:
+        said += (" To go back: `beeverforge "
+                 + MODE_COMMANDS[setting].format(name=name).replace("<mode>", was) + "`")
+    if still := registry.refused().get(name):
+        said += f" Still to put right: {still}"
+    return done(said, project=name, changed=True, was=was, mode=word, **data)
+
+
+async def _project_tech_lead(*, project: str, by: Actor, mode: object = None,
+                             why: str = "") -> Outcome:
+    """How a project's stopped cards are handled — read, or set (`contracts/tech_lead.py`): `off`,
+    `shadow`, `on` or `session`.
+
+    THE ONLY GESTURE THAT GRANTS THE TECH LEAD A POWER, AND IT IS A PERSON'S: a row that changes
+    the installation answers no scoped credential, and no play may call it
+    (`techlead/plays.py::NEVER`). Until it existed the word was written into the registry file by
+    hand, under nobody's name, where a harness that cannot hold a session was found out by the
+    first card that stopped. The plays and the ceiling of tries stay as the entry holds them.
+
+    LEAVING `session` LEAVES NOTHING HANGING: the turn that runs is ended and each stopped card it
+    was told of goes back to its road, said once on the card (`roles/session_off.py`, asked by the
+    worker's next look, so a file edited by hand is heard too)."""
+    from beeverforge.contracts import tech_lead as authority
+    from beeverforge.ops import modes
+    from beeverforge.roles import techlead_session
+
+    found, was, word, said = _a_mode_asked(project, modes.STOPS, mode)
+    if said is not None:
+        return said
+    if word == authority.SESSION:
+        if not found.enabled:
+            return refused(CONFLICT, f"{project} is not active: its pickup is off, so nobody would "
+                                     f"look at its stopped cards. Turn it on first (`beeverforge "
+                                     f"act enable -p {project}`). Nothing was changed.",
+                           project=project)
+        kind, cannot = _cannot_hold_a_session(found, "tech lead",
+                                              techlead_session.harness_converses,
+                                              "BEEVERFORGE_HARNESS_TECHLEAD")
+        if cannot:
+            return refused(INVALID, cannot, project=project, harness=kind)
+        changes = ("It is told within about three minutes of a stop. What it does is written on "
+                   "the card, it asks a person for what is theirs to decide, and what it cannot "
+                   "solve reaches whoever runs the factory.")
+    elif word == authority.ON:
+        turned_on = sorted(p for p, own in found.tech_lead.plays.items() if own == authority.ON)
+        changes = (f"Turned on: {', '.join(turned_on)}. What they do not solve reaches a person."
+                   if turned_on else
+                   "No play is turned on for this project (`tech_lead.plays` in the registry), so "
+                   "for now it acts on nothing and a stopped card waits for a person.")
+    else:
+        changes = "The factory says on the card why it stopped and what a person can answer."
+    if was == authority.SESSION:
+        changes += (" If the tech lead is working on a card now, that is ended within a minute; "
+                    "each stopped card it was working on says once that it goes back to this.")
+    return _a_mode_written(found, modes.STOPS, was, word, by, why, changes=changes)
+
+
+async def _project_start_check(*, project: str, by: Actor, mode: object = None,
+                               why: str = "") -> Outcome:
+    """How a project's start check stands — read, or set (`Project.door`): `shadow` judges every
+    card and holds none, `gate` may hold one. It was changed in the registry file by hand."""
+    from beeverforge.contracts.project import DOOR_GATE
+    from beeverforge.ops import modes
+
+    found, was, word, said = _a_mode_asked(project, modes.START_CHECK, mode)
+    if said is not None:
+        return said
+    if word == DOOR_GATE:
+        if not found.enabled:
+            return refused(CONFLICT, f"{project} is not active: its pickup is off, so no card of "
+                                     f"it starts and there is nothing to check. Turn it on first "
+                                     f"(`beeverforge act enable -p {project}`). Nothing was "
+                                     f"changed.", project=project)
+        changes = ("From the next start on, whoever asked for a card that is not ready is told "
+                   "what it lacks and settles it with the product role. A card that runs already "
+                   "is not touched.")
+    else:
+        changes = "From the next start on, no card is held for what the check finds."
+    return _a_mode_written(found, modes.START_CHECK, was, word, by, why, changes=changes)
 
 
 async def _product_declare(*, project: str, docs_repo: str, by: Actor) -> Outcome:
@@ -12810,7 +14325,7 @@ async def _box_prove(*, project: str, by: Actor, repo: str = "", ref: str = "", 
                                 f"never recorded, so a proof of it here would answer nobody. "
                                 f"Nothing was started.", project=found.name, ref=ref)
     from beeverforge.adapters.sandbox.registry import durable_refusal, installed_box_traits
-    from beeverforge.factory import resolve_box_image
+    from beeverforge.factory import image_outside_namespaces, resolve_box_image
     from beeverforge.runtime.temporal import TASK_QUEUE
     from beeverforge.runtime.temporal.io import BoxProveInput, default_sandbox
 
@@ -12818,18 +14333,24 @@ async def _box_prove(*, project: str, by: Actor, repo: str = "", ref: str = "", 
     # repository's proof and the default one never share a flight
     view, key = found, found.name
     if repo:
-        from beeverforge.actions import _REPO_MAX, _REPO_RE
-        from beeverforge.runtime.card_repo import _runner_view
+        from beeverforge.actions import _DECLARED_REPO_RE, _REPO_MAX, _REPO_RE
+        from beeverforge.runtime.card_repo import declares, repository_view
 
-        if len(repo) > _REPO_MAX or not _REPO_RE.match(repo):
-            return refused(INVALID, f"that is not a repository — owner/name, letters, digits, "
-                                    f"'.', '-' or '_', got {repo!r}. Nothing was started.",
+        # A REPOSITORY THE PRODUCT WRITES WITHOUT AN OWNER is named as it writes it (#1288)
+        if len(repo) > _REPO_MAX or not (_REPO_RE.match(repo) or (
+                _DECLARED_REPO_RE.match(repo) and await asyncio.to_thread(declares, found, repo))):
+            return refused(INVALID, f"that is not a repository — owner/name, or the name the "
+                                    f"product's `sources:` gives it, in letters, digits, '.', "
+                                    f"'-' or '_', got {repo!r}. Nothing was started.",
                            project=found.name, repo=repo)
-        view, key = _runner_view(found, f"{repo}#0")
+        view, key = repository_view(found, repo)
     # A BOX THE WORKER CANNOT RUN IS REFUSED HERE, as `_start` refuses it: an unknown box, or an
     # image the box cannot honour, would otherwise be answered `running` and fail on the worker
     # where nobody reads it. The box is stamped into the input, so the worker proves what was asked.
     box_kind = (sandbox or "").strip().lower() or default_sandbox()
+    if image and (why := image_outside_namespaces(image.strip())):
+        return refused(INVALID, f"{why}. Nothing was started.", project=found.name,
+                       sandbox=box_kind)
     try:
         resolve_box_image(view, explicit=image or None, sandbox=box_kind)
         why = durable_refusal(box_kind)
@@ -13294,14 +14815,15 @@ async def _project_set_box_image(*, project: str, by: Actor, image: str = "") ->
 
     REFUSES WHAT `box prove` REFUSES BEFORE IT STARTS (#539): the same `resolve_box_image`, asked
     of the box this deployment runs, says an image its sandbox kind cannot honour; and a reference
-    that does not parse is refused with it. Every refusal is `INVALID` with "Nothing was changed".
+    that does not parse, or one outside the deployment's allowed namespaces (#665), is refused with
+    it. Every refusal is `INVALID` with "Nothing was changed" and never repeats the value.
 
     AN IMAGE THAT CHANGED MARKS EVERY RECORDED PROOF OF THE PROJECT STALE, so the gate holds with
     the reason and the next job or `box prove` proves the box in the new image. The same image set
     again is no change: nothing is written and no proof is marked."""
     from beeverforge import box_prove
     from beeverforge.contracts.project import BoxConfig
-    from beeverforge.factory import image_refused, resolve_box_image
+    from beeverforge.factory import image_outside_namespaces, image_refused, resolve_box_image
     from beeverforge.registry import ProjectRegistry
     from beeverforge.runtime.temporal.io import default_sandbox
 
@@ -13309,7 +14831,7 @@ async def _project_set_box_image(*, project: str, by: Actor, image: str = "") ->
     if bad:
         return bad
     wanted = str(image or "").strip()
-    why = image_refused(wanted) if wanted else ""
+    why = (image_refused(wanted) or image_outside_namespaces(wanted)) if wanted else ""
     if not why and wanted:
         box = (found.box or BoxConfig()).model_copy(update={"image": wanted})
         try:
@@ -13317,8 +14839,9 @@ async def _project_set_box_image(*, project: str, by: Actor, image: str = "") ->
         except ValueError as exc:
             why = str(exc)
     if why:
-        return refused(INVALID, f"the image was not changed — {' '.join(why.split())[:400]}. "
-                                f"Nothing was changed.", project=found.name, image=wanted)
+        return refused(INVALID, f"the image was not changed — "
+                                f"{' '.join(why.split())[:_REFUSAL_WHY_CHARS]}. "
+                                f"Nothing was changed.", project=found.name)
     try:
         changed = ProjectRegistry().set_box_image(found.name, wanted)
     except KeyError:
@@ -13561,7 +15084,6 @@ def _columns_asked(columns: object) -> dict[str, str]:
     """`{stage: column}` from what a caller handed: a mapping, a list of `stage=column`, or the
     words of a front end — a JSON object or `stage=column` pairs, comma-separated. A stage is
     named by the core's key, in any case and with `-` or a space for `_` (`in progress`)."""
-    import json
 
     if columns in (None, "", [], (), {}):
         return {}
@@ -13624,7 +15146,7 @@ async def _board_rename_column(*, project: str, key: str, name: str, by: Actor) 
         return refused(INVALID, f"{key!r} is not a stage; the stages are {', '.join(BOARD_ORDER)}.")
     if not wanted:
         return refused(INVALID, "say the new name of the column (`name`).")
-    if not callable(getattr(board, "rename_column", None)):
+    if not callable(BOARD.ask(board, "rename_column")):
         return refused(UNAVAILABLE, f"{proj.name}'s board is a {type(board).__name__} and this "
                                     f"platform cannot rename its columns; rename the column on the "
                                     f"board itself, and the stage {stage} keeps meaning the same.")
@@ -13708,7 +15230,6 @@ async def _project_set_board_columns(*, project: str, by: Actor, columns: object
     `pickup` set beside a held `todo` mapping moves that, or the one written last would be silently
     the other's loser."""
     import asyncio
-    import json
 
     from beeverforge.adapters.board.base import stage_option
     from beeverforge.adapters.board.columns import BOARD_ORDER
@@ -13867,7 +15388,6 @@ def _options_asked(options: object) -> dict[str, object]:
     AN ITEM IS NAMED BY ITS PLACE, NEVER REPEATED (review of #1010): the likeliest item without an
     `=` is a token pasted where an option was meant, and a refusal that quoted it carried it to
     the terminal, the panel and the action's answer."""
-    import json
 
     if options in (None, "", [], (), {}):
         return {}
@@ -13891,6 +15411,7 @@ def _options_asked(options: object) -> dict[str, object]:
         else:
             raise ValueError("`options` is a mapping, a JSON object or key=value items")
         pairs = []
+        seen: set[str] = set()
         for place, item in enumerate((str(i).strip() for i in items), start=1):
             if not item:
                 continue
@@ -13902,14 +15423,275 @@ def _options_asked(options: object) -> dict[str, object]:
                                      f"environment or the credential store and name it with "
                                      f"token_env")
                 raise ValueError(f"item {place} in `options` is not key=value")
+            key = str(key).strip()
+            if key in seen:
+                raise ValueError(f"`options` names {key!r} twice, and only one value can be kept")
+            seen.add(key)
             pairs.append((key, value))
     return {str(k).strip(): v for k, v in pairs}
+
+
+def _clearing(value: object) -> bool:
+    """Whether an option value asks for the key to be REMOVED: the literal spelling `null` from a
+    shell (`token_env=null`), so a project switches between a token and the workload identity
+    without editing the registry file (#213). A JSON `null` in a mapping stays what it was — too
+    often a missing form field — and is refused as an empty value."""
+    return isinstance(value, str) and value.strip().lower() == "null"
+
+
+def _axis_options_write(kind: str, axis: str, asked: dict[str, object],
+                        held: dict[str, str]) -> tuple[dict[str, str | None], list[str]]:
+    """Validate and shape an options mapping for one axis of a tracker or forge `kind` (#213).
+
+    Returns `(write, cleared)`: `write` maps each key to the string the registry holds, or `None`
+    when the key is to be removed; `cleared` lists those keys. Raises `ValueError` naming the key
+    and never repeating a credential-shaped value."""
+    import json
+
+    from beeverforge.adapters.tracker.registry import settable_options as tracker_options
+
+    accepted = (tracker_options(kind) if axis == "tracker" else
+                __import__("beeverforge.adapters.forge.registry", fromlist=["settable_options"])
+                .settable_options(kind))
+    for key, value in asked.items():
+        said = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        if _A_CREDENTIAL.search(key):
+            raise ValueError("an option's name has the shape of a credential, and the registry "
+                             "never holds one — keep it in the environment or the credential "
+                             "store and name it with token_env")
+        if _A_CREDENTIAL.search(said):
+            raise ValueError(f"the value given for {key!r} has the shape of a credential, and "
+                             f"the registry never holds one — keep it in the environment or the "
+                             f"credential store and name it with token_env")
+    if not accepted:
+        raise ValueError(f"the {kind} {axis} declares no options this action sets")
+    write: dict[str, str | None] = {}
+    cleared: list[str] = []
+    for key, value in asked.items():
+        if key != "token_env" and _CREDENTIAL_KEY.search(key):
+            raise ValueError(f"{key!r} would hold a credential, and the registry never holds "
+                             f"one — keep it in the environment or the credential store and "
+                             f"name it with token_env")
+        if key not in accepted:
+            raise ValueError(f"{key!r} is not an option the {kind} {axis} reads (it reads "
+                             f"{', '.join(sorted(accepted))})")
+        if _clearing(value):
+            write[key] = None
+            cleared.append(key)
+            continue
+        write[key] = _option_value(key, accepted[key], value, held)
+        if key == "token_env" and write[key] != held.get(key):
+            if why := _a_box_is_handed(write[key], held.get(key)):
+                raise ValueError(why)
+    return write, cleared
+
+
+def _box_env_names(value: object) -> list[str]:
+    """`box.env` from a list, a JSON list or a comma-separated string — trimmed names, no
+    duplicates; raises `ValueError` naming what is wrong without repeating a credential."""
+    import json as _json
+
+    if isinstance(value, str):
+        text = value.strip()
+        if text.startswith("["):
+            try:
+                value = _json.loads(text)
+            except ValueError:
+                raise ValueError("`env` is not a JSON list of environment variable names") from None
+        else:
+            value = [part for part in text.split(",")]
+    if not isinstance(value, list | tuple):
+        raise ValueError("`env` is a list of environment variable NAMES, or names separated by "
+                         "commas")
+    out: list[str] = []
+    for item in value:
+        name = str(item).strip()
+        if not name:
+            continue
+        if _A_CREDENTIAL.search(name) or not _A_VARIABLE.fullmatch(name):
+            raise ValueError("`env` must name environment variable NAMES — letters, digits and "
+                             "_ only, never a value")
+        if name not in out:
+            out.append(name)
+    return out
+
+
+#: WHAT NO VERB HANDS A BOX OR A REGISTRY LOGIN (#213): the factory's own credentials and the
+#: forges' and trackers'. A panel credential writes these options, and `box.env` is read by code an
+#: agent wrote. The names a harness route requires stay allowed; editing the file stays the
+#: operator's.
+_NOT_THE_BOXS_PREFIXES = ("BEEVERFORGE_", "OPENFACTORY_", "TEMPORAL_")
+_NOT_THE_BOXS_NAMES = frozenset({
+    "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GITLAB_TOKEN",
+    "AZURE_DEVOPS_PAT", "AZURE_DEVOPS_EXT_PAT", "JIRA_API_TOKEN",
+})
+#: A docker volume or network by NAME: no `/` (a path of the host, mounted into the box) and no `:`
+#: (a mount mode, or another container's network).
+_A_DOCKER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+
+
+def _registry_token_names() -> set[str]:
+    """Every variable name any registered project says holds one of its credentials."""
+    from beeverforge.registry import ProjectRegistry, token_envs
+
+    return {_bare(one) for p in ProjectRegistry().list() for one in token_envs(p)}
+
+
+def _bare(name: object) -> str:
+    """The variable or stored name in `NAME`, `env:NAME` or `file:NAME`."""
+    return str(name or "").strip().split(":", 1)[-1].strip()
+
+
+def _a_box_is_handed(name: object, *already: object, project: str = "") -> str:
+    """Why `name` may not become a factory, forge or tracker credential: a project's box or its
+    image pull already names it (`_box_options_write` refuses the same pair asked the other way
+    round). `""` when none does, or when it is one of `already` or a credential `project` holds
+    now: asking again for what stands changes nothing."""
+    from beeverforge.registry import ProjectRegistry, token_envs
+
+    said = _bare(name)
+    projects = ProjectRegistry().list() if said else []
+    held = {_bare(one) for one in already} | {
+        _bare(one) for p in projects if p.name == project for one in token_envs(p)}
+    for owner in projects if said not in held else ():
+        box = getattr(owner, "box", None)
+        if said in (getattr(box, "env", None) or ()) or said == _bare(
+                getattr(box, "pull_credential", None)):
+            return (f"`token_env` names {said}, which the box of {owner.name} is handed (`env` "
+                    f"or `pull_credential`): code an agent wrote would read the credential. Name "
+                    f"another variable, or take it off that box first")
+    return ""
+
+
+#: This deployment's own volumes, as `docker-compose.yml` keys them: its registry, its people and
+#: its engine's history. Compose puts the project's name in front, whatever that name is.
+_THE_DEPLOYMENTS_VOLUME = re.compile(
+    r"(?:.*[_-])?(?:temporal_db|(?:beeverforge|openfactory)_(?:state|toolbox|repos|logs))",
+    re.IGNORECASE)
+
+
+def _is_the_deployments(key: str, name: str) -> bool:
+    """Whether the docker volume or network `name` is the deployment's own. On its network a box
+    reaches the engine and its database, which ask nobody who they are."""
+    if key == "cache_volume":
+        return bool(_THE_DEPLOYMENTS_VOLUME.fullmatch(name))
+    # by the names the compose files declare: a stack started under another one is not known here
+    return name.lower() in ("beeverforge_default", "openfactory_default")
+
+
+def _not_the_boxs(name: str, tokens: set[str]) -> bool:
+    from beeverforge.adapters.sandbox.worktree import _AWS_CRED_VARS, _AZURE_IDENTITY_VARS
+
+    upper = name.upper()
+    # the worker's own cloud identity too: what lets code BE the machine, which the box strips
+    return (upper.startswith(_NOT_THE_BOXS_PREFIXES) or upper in _NOT_THE_BOXS_NAMES
+            or upper in _AWS_CRED_VARS or upper in _AZURE_IDENTITY_VARS or name in tokens)
+
+
+def _box_feeds(value: object) -> dict[str, str]:
+    """`box.feeds` from a mapping, its JSON or the word `workload`, or `ValueError`."""
+    import json
+
+    if isinstance(value, str):
+        text = value.strip()
+        if text.startswith("{"):
+            try:
+                value = json.loads(text, object_pairs_hook=_no_repeated_keys)
+            except ValueError:
+                raise ValueError("`feeds` is not a JSON object naming each key once") from None
+        else:
+            value = {"identity": text}
+    if (not isinstance(value, dict) or set(value) - {"identity", "identity_client_id"}
+            or value.get("identity") != "workload"
+            or not all(isinstance(v, str) and v.strip() for v in value.values())):
+        raise ValueError("`feeds` is {identity: workload}, with identity_client_id beside it for "
+                         "an identity of its own")
+    return {k: v.strip() for k, v in value.items()}
+
+
+def _box_options_write(held: object, asked: dict[str, object], *, allow_image: bool = False,
+                       tokens: set[str] | None = None) -> tuple[dict[str, object], list[str]]:
+    """Validate and shape box options for `project_set_box_options` and `project_add` (#213).
+
+    `held` is the `BoxConfig` in force (or None). Returns `(values, cleared)`: `values` are the
+    values to write into the `box:` block, `cleared` the keys to remove. Raises `ValueError`
+    naming the key and never echoing a credential-shaped value."""
+    import json
+
+    from beeverforge.project_options import BOX_OPTION_FIELDS
+
+    keys = set(BOX_OPTION_FIELDS) | ({"image"} if allow_image else set())
+    old = (held.model_dump(mode="json") if held is not None else {})
+    tokens = _registry_token_names() | (tokens or set())
+    values: dict[str, object] = {}
+    cleared: list[str] = []
+    for key, value in asked.items():
+        said = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        if _A_CREDENTIAL.search(key):
+            raise ValueError("an option's name has the shape of a credential, and the registry "
+                             "never holds one — keep it in the environment or the credential "
+                             "store and name it with token_env")
+        if _A_CREDENTIAL.search(said):
+            raise ValueError(f"the value given for {key!r} has the shape of a credential, and "
+                             f"the registry never holds one — keep it in the environment or the "
+                             f"credential store and name it with token_env")
+        if key == "image" and not allow_image:
+            raise ValueError("`image` has its own verb — project_set_box_image — and is not an "
+                             "option of project_set_box_options")
+        if key not in keys:
+            raise ValueError(f"{key!r} is not an option a project's box has (it takes "
+                             f"{', '.join(sorted(keys))})")
+        if key == "env":
+            if _clearing(value) or value == "" or value == [] or value == ():
+                if old.get("env"):
+                    cleared.append(key)
+                continue
+            values[key] = _box_env_names(value)
+            if refused_names := [n for n in values[key] if _not_the_boxs(n, tokens)]:
+                raise ValueError(f"`env` names {', '.join(refused_names)}, a credential of the "
+                                 f"factory's, its cloud machine's, a forge's or a tracker's, "
+                                 f"which no box is handed by a verb")
+            continue
+        if _clearing(value) or (isinstance(value, str) and not value.strip()):
+            cleared.append(key)
+            continue
+        if key == "feeds":
+            values[key] = _box_feeds(value)
+            continue
+        if not isinstance(value, str):
+            raise ValueError(f"`{key}` is text, not a {type(value).__name__}")
+        text = value.strip()
+        if any(ord(ch) < 32 for ch in text):
+            raise ValueError(f"`{key}` must be text without control characters")
+        if key in ("network", "cache_volume") and (
+                not _A_DOCKER_NAME.fullmatch(text) or (key == "network" and text == "host")):
+            what = "network" if key == "network" else "volume"
+            raise ValueError(f"`{key}` names a docker {what} — never a path, the host's own "
+                             f"network or another container's")
+        if key in ("network", "cache_volume") and _is_the_deployments(key, text):
+            raise ValueError(f"`{key}` names {text}, which is this deployment's own: a box runs "
+                             f"code an agent wrote, and would reach the factory's records or its "
+                             f"engine. Name one made for the boxes")
+        if key == "setup_identity_env":
+            if not _A_VARIABLE.fullmatch(text):
+                raise ValueError("`setup_identity_env` must be an environment variable NAME")
+        if key == "pull_credential":
+            if not (_A_VARIABLE.fullmatch(text) or _A_STORED_NAME.fullmatch(text)):
+                raise ValueError("`pull_credential` names a stored secret as a bare variable "
+                                 "name, `env:<NAME>` or `file:<name>` — never a value")
+            # it is sent to the image's registry, and the image is a panel's to set as well
+            if _not_the_boxs(text.split(":", 1)[-1], tokens):
+                raise ValueError("`pull_credential` names a credential of the factory's, a forge's "
+                                 "or a tracker's, which is sent to no image registry")
+        if key == "pull_username" and not text:
+            raise ValueError("`pull_username` is empty — give it a user name")
+        values[key] = text
+    return values, cleared
 
 
 def _held_stage_map(key: str, held: object) -> dict[str, str]:
     """The stage map the project holds under `key`, `{}` when it holds none, or `ValueError`
     when what it holds cannot be merged into (and would be lost by a write)."""
-    import json
 
     if not held:
         return {}
@@ -13931,7 +15713,6 @@ def _stage_map(key: str, value: object, held: dict[str, str]) -> str:
     TWO STAGES ON ONE STATUS ARE REFUSED where one of them is asked, as that row refuses them: the
     status reads back as one stage, so the pickup queue and Done on one status would read every
     queued card as delivered. A pair the project already held is left to it."""
-    import json
 
     from beeverforge.adapters.board.columns import BOARD_ORDER
 
@@ -13990,7 +15771,6 @@ def _url_refused(key: str, text: str) -> str:
 def _option_value(key: str, shape: str, value: object, held: dict[str, str]) -> str:
     """The string the registry holds for `key`, or `ValueError` naming what is refused. A value is
     never repeated in a refusal; a credential's shape was refused before this is asked."""
-    import json
 
     if shape == "stage_map":
         return _stage_map(key, value, _held_stage_map(key, held.get(key)))
@@ -14024,6 +15804,8 @@ def _option_value(key: str, shape: str, value: object, held: dict[str, str]) -> 
     text = value.strip()
     if not text:
         raise ValueError(f"{key!r} is empty — give it a value")
+    if key == "scope_epic" and not re.fullmatch(r"[0-9]+", text):
+        raise ValueError(f"`{key}` is the Epic's work item number, all digits")
     if shape == "identity" and text.lower() != "workload":
         raise ValueError(f"`{key}` must be workload")
     if shape == "url" and (why := _url_refused(key, text)):
@@ -14039,10 +15821,18 @@ def _option_value(key: str, shape: str, value: object, held: dict[str, str]) -> 
     return text
 
 
+def _wants_dry_run(value: object) -> bool:
+    """`dry_run` as a yes or no — `False` when omitted; `ValueError` for anything else."""
+    said = _either(value)
+    return bool(said) if said is not None else False
+
+
 async def _project_set_tracker_options(*, project: str, by: Actor, options: object = None,
-                                       ) -> Outcome:
+                                       dry_run: object = False) -> Outcome:
     """Set a project's tracker options — the ones its tracker's row declares it reads — merged
-    into what is held, and answering which were set. A stage map is merged stage by stage.
+    into what is held, and answering which were set. A stage map is merged stage by stage; a
+    value of `null` (or nothing) removes that option, so a credential can be switched without
+    editing the file; `dry_run` shows the diff and writes nothing (#213).
 
     DECIDED BEFORE ANYTHING IS WRITTEN, AND EVERY REFUSAL IS `INVALID`, ONE SENTENCE ENDING
     "nothing was changed". FIRST, ANYTHING WITH A CREDENTIAL'S SHAPE, in a key or a value, before
@@ -14056,7 +15846,6 @@ async def _project_set_tracker_options(*, project: str, by: Actor, options: obje
 
     NOTHING IS READ FROM THE SITE: the options are what lets it be read. `beeverforge doctor
     <project>` reads the board with them afterwards."""
-    import json
 
     from beeverforge.adapters.tracker.registry import build_tracker, settable_options
     from beeverforge.registry import ProjectRegistry
@@ -14071,43 +15860,24 @@ async def _project_set_tracker_options(*, project: str, by: Actor, options: obje
 
     kind = (found.tracker.kind or "").strip().lower()
     try:
+        dry = _wants_dry_run(dry_run)
         asked = _options_asked(options)
     except ValueError as exc:
         return no(str(exc))
     if not asked:
         return no("say at least one in `options`, as key=value")
-    for key, value in asked.items():
-        said = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-        if _A_CREDENTIAL.search(key):
-            return no("an option's name has the shape of a credential, and the registry never "
-                      "holds one — keep it in the environment or the credential store and name it "
-                      "with token_env")
-        if _A_CREDENTIAL.search(said):
-            return no(f"the value given for {key!r} has the shape of a credential, and the "
-                      f"registry never holds one — keep it in the environment or the credential "
-                      f"store and name it with token_env")
-    accepted = settable_options(kind)
-    if not accepted:
-        return no(f"the {kind} tracker declares no options this action sets")
     held = dict(found.tracker.options or {})
-    write: dict[str, str] = {}
-    for key, value in asked.items():
-        if key != "token_env" and _CREDENTIAL_KEY.search(key):
-            return no(f"{key!r} would hold a credential, and the registry never holds one — keep "
-                      f"it in the environment or the credential store and name it with token_env")
-        if key not in accepted:
-            return no(f"{key!r} is not an option the {kind} tracker reads (it reads "
-                      f"{', '.join(sorted(accepted))})")
-        try:
-            write[key] = _option_value(key, accepted[key], value, held)
-        except ValueError as exc:
-            return no(str(exc))
+    try:
+        write, cleared = _axis_options_write(kind, "tracker", asked, held)
+    except ValueError as exc:
+        return no(str(exc))
+    accepted = settable_options(kind)
 
     # THE QUEUE IS ONE COLUMN UNDER TWO NAMES (`board/factory.py::with_the_queue`): a held
     # `pickup_status` wins over a map's `todo`, so a map that disagrees would lose in silence
     queue = str(held.get("pickup_status") or "").strip()
     for key, value in write.items():
-        if accepted[key] != "stage_map" or not queue:
+        if value is None or accepted[key] != "stage_map" or not queue:
             continue
         todo = str(json.loads(value).get("todo") or "").strip()
         if todo and todo.casefold() != queue.casefold():
@@ -14116,7 +15886,10 @@ async def _project_set_tracker_options(*, project: str, by: Actor, options: obje
                       f"project_set_board_columns")
 
     trial = found.model_copy(deep=True)
-    trial.tracker.options = {**held, **write}
+    merged = {**held, **{k: v for k, v in write.items() if v is not None}}
+    for key in cleared:
+        merged.pop(key, None)
+    trial.tracker.options = merged
     from beeverforge.adapters.credential.registry import declared_identity
 
     _, problem = declared_identity(trial.tracker.options)
@@ -14126,8 +15899,22 @@ async def _project_set_tracker_options(*, project: str, by: Actor, options: obje
         build_tracker(trial)
     except ValueError as exc:
         return no(" ".join(str(exc).split()).rstrip("."))
+    from beeverforge.credentials import setup_credential_of
 
-    changed = any(held.get(k) != v for k, v in write.items())
+    try:
+        setup_credential_of(trial)
+    except ValueError as exc:
+        return no(" ".join(str(exc).split())[:300])
+
+    differing = {k: v for k, v in write.items() if held.get(k) != v}
+    changed = bool(differing)
+    diff = {f"tracker.options.{k}": {"from": held.get(k), "to": v}
+            for k, v in sorted(differing.items())}
+    names = sorted(write)
+    if dry:
+        return done(f"{project}: would {'set ' if changed else 'leave '}{', '.join(names)} on its "
+                    f"{kind} tracker — nothing was changed", project=project, changed=False,
+                    would_change=changed, dry_run=True, diff=diff, options=names, kind=kind)
     if changed:
         try:
             ProjectRegistry().set_tracker_options(project, dict(write))
@@ -14135,11 +15922,159 @@ async def _project_set_tracker_options(*, project: str, by: Actor, options: obje
             return _no_such_project(project)
         except ValueError as exc:
             return no(" ".join(str(exc).split())[:300])
-    names = sorted(write)
     return done(f"{project}: {', '.join(names)} on its {kind} tracker"
                 + (" — set; the next pass reads them, no restart needed (the registry is read per "
                    "run)" if changed else " — already so, nothing was changed"),
-                project=project, changed=changed, options=names, kind=kind)
+                project=project, changed=changed, diff=diff, options=names, kind=kind)
+
+
+async def _project_set_forge_options(*, project: str, by: Actor, options: object = None,
+                                     dry_run: object = False) -> Outcome:
+    """Set a project's forge options — the workload identity, its client id and the credential
+    variable its forge row declares it reads — through the forge's own row (#213). `dry_run`
+    shows the diff and writes nothing; `null` removes an option so the credential can be switched
+    without editing the registry."""
+    from beeverforge.adapters.credential.registry import declared_identity
+    from beeverforge.adapters.forge.registry import build_forge, forge_kind
+    from beeverforge.registry import ProjectRegistry
+
+    found, bad = _project(project)
+    if bad:
+        return bad
+
+    def no(why: str) -> Outcome:
+        return refused(INVALID, f"{project}'s forge options were not set: {why} — nothing was "
+                                f"changed", project=project)
+
+    kind = (forge_kind(found) or "").strip().lower()
+    try:
+        dry = _wants_dry_run(dry_run)
+        asked = _options_asked(options)
+    except ValueError as exc:
+        return no(str(exc))
+    if not asked:
+        return no("say at least one in `options`, as key=value")
+    held = dict(getattr(found.forge, "options", None) or {})
+    try:
+        write, cleared = _axis_options_write(kind, "forge", asked, held)
+    except ValueError as exc:
+        return no(str(exc))
+
+    trial = found.model_copy(deep=True)
+    from beeverforge.contracts.project import ProviderRef
+
+    if trial.forge is None:
+        trial.forge = ProviderRef(kind=kind, repo=found.tracker.repo, options={})
+    merged = {**held, **{k: v for k, v in write.items() if v is not None}}
+    for key in cleared:
+        merged.pop(key, None)
+    trial.forge.options = merged
+    _, problem = declared_identity(trial.forge.options)
+    if problem:
+        return no(problem)
+    try:
+        build_forge(trial)
+    except ValueError as exc:
+        return no(" ".join(str(exc).split()).rstrip("."))
+    from beeverforge.credentials import setup_credential_of
+
+    try:
+        setup_credential_of(trial)
+    except ValueError as exc:
+        return no(" ".join(str(exc).split())[:300])
+
+    differing = {k: v for k, v in write.items() if held.get(k) != v}
+    changed = bool(differing)
+    diff = {f"forge.options.{k}": {"from": held.get(k), "to": v}
+            for k, v in sorted(differing.items())}
+    names = sorted(write)
+    if dry:
+        return done(f"{project}: would {'set ' if changed else 'leave '}{', '.join(names)} on its "
+                    f"{kind} forge — nothing was changed", project=project, changed=False,
+                    would_change=changed, dry_run=True, diff=diff, options=names, kind=kind)
+    if changed:
+        try:
+            ProjectRegistry().set_forge_options(project, dict(write))
+        except KeyError:
+            return _no_such_project(project)
+        except ValueError as exc:
+            return no(" ".join(str(exc).split())[:300])
+    return done(f"{project}: {', '.join(names)} on its {kind} forge"
+                + (" — set; the next pass reads them, no restart needed (the registry is read per "
+                   "run)" if changed else " — already so, nothing was changed"),
+                project=project, changed=changed, diff=diff, options=names, kind=kind)
+
+
+async def _project_set_box_options(*, project: str, by: Actor, options: object = None,
+                                   dry_run: object = False) -> Outcome:
+    """Set a project's box options besides `image` — `env`, `cache_volume`, `network`, `cpus`,
+    `memory`, `pull_credential`, `pull_username`, `setup_identity_env` — validated against
+    `BoxConfig` and the rules the box actually applies (#213). `dry_run` shows the diff and writes
+    nothing; an empty value or `null` clears the option."""
+    from beeverforge.contracts.project import BoxConfig
+    from beeverforge.registry import ProjectRegistry
+
+    found, bad = _project(project)
+    if bad:
+        return bad
+
+    def no(why: str) -> Outcome:
+        return refused(INVALID, f"{project}'s box options were not set: {why} — nothing was "
+                                f"changed", project=project)
+
+    try:
+        dry = _wants_dry_run(dry_run)
+        asked = _options_asked(options)
+    except ValueError as exc:
+        return no(str(exc))
+    if not asked:
+        return no("say at least one in `options`, as key=value")
+    held = found.box or BoxConfig()
+    try:
+        values, cleared = _box_options_write(held, asked)
+    except ValueError as exc:
+        return no(str(exc))
+
+    trial_box = held.model_copy(update={**values, **{k: ([] if k == "env" else None)
+                                                     for k in cleared}})
+    trial = found.model_copy(deep=True)
+    trial.box = trial_box
+    from beeverforge.credentials import setup_credential_of
+
+    try:
+        setup_credential_of(trial)
+    except ValueError as exc:
+        return no(" ".join(str(exc).split())[:300])
+
+    old = held.model_dump(mode="json")
+    new = trial_box.model_dump(mode="json")
+    differing = {}
+    for key in sorted(set(values) | set(cleared) | {"env", "cache_volume", "network", "cpus",
+                                                     "memory", "pull_credential", "pull_username",
+                                                     "setup_identity_env"}):
+        before = old.get(key)
+        after = new.get(key) if key in values or key in cleared else before
+        if before != after:
+            differing[key] = (before, after)
+    changed = bool(differing)
+    diff = {f"box.{k}": {"from": before, "to": after}
+            for k, (before, after) in differing.items()}
+    names = sorted(asked)
+    if dry:
+        return done(f"{project}: would {'set ' if changed else 'leave '}{', '.join(names)} on "
+                    f"its box — nothing was changed", project=project, changed=False,
+                    would_change=changed, dry_run=True, diff=diff, options=names)
+    if changed:
+        try:
+            ProjectRegistry().set_box_options(project, values, clear=cleared)
+        except KeyError:
+            return _no_such_project(project)
+        except ValueError as exc:
+            return no(" ".join(str(exc).split())[:300])
+    return done(f"{project}: {', '.join(names)} on its box"
+                + (" — set; the next job reads them, no restart needed (the registry is read per "
+                   "run)" if changed else " — already so, nothing was changed"),
+                project=project, changed=changed, diff=diff, options=names)
 
 
 # ── registering a project, and making it ready to move a ticket (#741) ──────────────────────────
@@ -14172,7 +16107,7 @@ def _differs(held, asked) -> list[str]:
     already says what was asked. An axis agrees when its kind and its repository are the same (in
     any case, #385) and every option asked for is held with the same value, so a board attached
     since, or a credential variable named since, is not a disagreement."""
-    from beeverforge.contracts.project import ProviderRef
+    from beeverforge.contracts.project import BoxConfig, ProviderRef
 
     out = []
     for key in sorted(asked.model_fields_set - {"name"}):
@@ -14181,6 +16116,10 @@ def _differs(held, asked) -> list[str]:
             same = (isinstance(have, ProviderRef) and want.kind == have.kind
                     and (want.repo or "").casefold() == (have.repo or "").casefold()
                     and all(have.options.get(k) == v for k, v in want.options.items()))
+        elif isinstance(want, BoxConfig):
+            same = (isinstance(have, BoxConfig)
+                    and all(getattr(have, field) == getattr(want, field)
+                            for field in want.model_fields_set))
         else:
             same = want == have
         if not same:
@@ -14188,13 +16127,89 @@ def _differs(held, asked) -> list[str]:
     return out
 
 
+def _add_options_asked(options: object) -> dict[str, dict[str, object]]:
+    """`{axis: {key: value}}` from `project add`'s `options`: a list of `axis.key=value` items or
+    a mapping of `axis.key` to value, for the axes `tracker`, `forge` and `box` (#213).
+
+    Refuses a malformed item by its place (never repeating a credential-shaped value), an axis
+    that has no options, and a key named twice."""
+    from collections.abc import Mapping as _Mapping
+
+    from beeverforge.project_options import PROJECT_AXES
+
+    if options in (None, "", [], (), {}):
+        return {}
+    if isinstance(options, _Mapping):
+        pairs = [(str(k), v) for k, v in options.items()]
+    else:
+        if isinstance(options, str):
+            items: Sequence[object] = [options]
+        elif isinstance(options, list | tuple):
+            items = options
+        else:
+            raise ValueError("`options` is a list of axis.key=value items or a mapping of "
+                             "axis.key to value")
+        pairs = []
+        for place, item in enumerate((str(i).strip() for i in items), start=1):
+            if not item:
+                continue
+            if _A_CREDENTIAL.search(item):
+                raise ValueError(f"item {place} in `options` has the shape of a credential, and "
+                                 f"the registry never holds one — keep it in the environment or "
+                                 f"the credential store and name it with token_env")
+            path, eq, value = item.partition("=")
+            if not eq:
+                raise ValueError(f"item {place} in `options` is not axis.key=value")
+            pairs.append((path, value))
+    out: dict[str, dict[str, object]] = {}
+    for path, value in pairs:
+        path = str(path).strip()
+        if _A_CREDENTIAL.search(path):
+            raise ValueError("an option's name has the shape of a credential, and the registry "
+                             "never holds one — keep it in the environment or the credential "
+                             "store and name it with token_env")
+        if "." not in path:
+            raise ValueError(f"{path!r} is not axis.key=value — say `tracker.<key>=…`, "
+                             f"`forge.<key>=…` or `box.<key>=…`")
+        axis, _, key = path.partition(".")
+        axis, key = axis.strip().lower(), key.strip()
+        if axis not in PROJECT_AXES or not key:
+            raise ValueError(f"{axis!r} is not an option axis (one of {', '.join(PROJECT_AXES)})"
+                             if axis not in PROJECT_AXES else
+                             f"{path!r} names no option key")
+        if key in out.setdefault(axis, {}):
+            raise ValueError(f"`options` names {axis}.{key} twice, and only one value can be kept")
+        out[axis][key] = value
+    return out
+
+
+def _axis_ref_with_options(ref, *, kind: str, asked: dict[str, object], axis: str):
+    """`ref` with `asked` validated and merged over its options for a tracker or forge `axis`;
+    a `null` value removes the held option. Raises `ValueError` naming what is wrong."""
+    from beeverforge.contracts.project import ProviderRef
+
+    held = dict(getattr(ref, "options", None) or {})
+    write, cleared = _axis_options_write(kind, axis, asked, held)
+    merged = {**held, **{k: v for k, v in write.items() if v is not None}}
+    for key in cleared:
+        merged.pop(key, None)
+    return ProviderRef(kind=getattr(ref, "kind", None) or kind,
+                       repo=getattr(ref, "repo", None), options=merged)
+
+
 async def _project_add(*, project: str, repo_path: str, by: Actor, provider: object = "",
                        repo: object = "", board_owner: object = "", board_number: object = "",
                        organization: object = "", ado_project: object = "",
                        repository: object = "", work_item_type: object = "",
                        token_env: object = "", model: object = "",
-                       language: object = "", tracker: object = "") -> Outcome:
+                       language: object = "", tracker: object = "",
+                       options: object = None, enabled: object = "") -> Outcome:
     """Register a project with every axis its address and its options say — one write.
+
+    PICKUP IS OFF unless `enabled` says otherwise. A project just added has no box image and no
+    forge identity, so a card picked up for it would run in a box nobody proved; the answer says
+    the one command that switches pickup on once it is. It is not part of what a second add is
+    compared on: a project switched on since is the same project.
 
     `tracker` IS THE TRACKER'S KIND WHEN IT IS NOT THE FORGE'S (#1010): code on GitHub, cards in
     Jira. The forge and its CI are what the address says, the tracker is the kind named, and
@@ -14248,6 +16263,61 @@ async def _project_add(*, project: str, repo_path: str, by: Actor, provider: obj
         return refused(INVALID, f"{name} was not registered: {', '.join(missing)} could not be "
                                 f"read from {where!r}, and a project of this kind needs {them} — "
                                 f"pass {them}", project=name, missing=missing)
+    try:
+        extra = _add_options_asked(options)
+    except ValueError as exc:
+        return refused(INVALID, f"{name} was not registered — {exc}", project=name)
+    try:
+        if extra.get("tracker"):
+            ref = fields.get("tracker")
+            kind = (getattr(ref, "kind", "") or "").strip().lower()
+            fields["tracker"] = _axis_ref_with_options(
+                ref, kind=kind, asked=extra["tracker"], axis="tracker")
+        if extra.get("forge"):
+            from beeverforge.contracts.project import ProviderRef
+
+            ref = fields.get("forge")
+            tracker_ref = fields.get("tracker")
+            fallback = (getattr(tracker_ref, "kind", "") or "").strip().lower()
+            if ref is None:
+                ref = ProviderRef(kind=fallback, repo=getattr(tracker_ref, "repo", None),
+                                  options={})
+            kind = (getattr(ref, "kind", "") or fallback).strip().lower()
+            fields["forge"] = _axis_ref_with_options(
+                ref, kind=kind, asked=extra["forge"], axis="forge")
+        if extra.get("box"):
+            from beeverforge.contracts.project import BoxConfig
+
+            box_asked = dict(extra["box"])
+            if "image" in box_asked and not _clearing(box_asked["image"]):
+                from beeverforge.factory import image_outside_namespaces, image_refused
+
+                asked_image = str(box_asked["image"]).strip()
+                why = image_refused(asked_image) or image_outside_namespaces(asked_image)
+                if why:
+                    return refused(INVALID, f"{name} was not registered — "
+                                           f"{' '.join(why.split())[:_REFUSAL_WHY_CHARS]}. "
+                                           f"Nothing was changed.", project=name)
+            named = {_bare((getattr(fields.get(axis), "options", None) or {}).get("token_env"))
+                     for axis in ("tracker", "forge")} - {""}
+            values, _cleared = _box_options_write(None, box_asked, allow_image=True,
+                                                  tokens=named)
+            if values:
+                box_config = BoxConfig(**values)
+                if box_config.image:
+                    from beeverforge.factory import resolve_box_image
+                    from beeverforge.runtime.temporal.io import default_sandbox
+
+                    resolve_box_image(Project(name=name, repo_path=where, box=box_config),
+                                      sandbox=default_sandbox())
+                fields["box"] = box_config
+        for axis in ("tracker", "forge"):
+            options_of = getattr(fields.get(axis), "options", None) or {}
+            if why := _a_box_is_handed(options_of.get("token_env"), project=name):
+                raise ValueError(why)
+    except ValueError as exc:
+        return refused(INVALID, f"{name} was not registered — "
+                                f"{' '.join(str(exc).split())[:300]}", project=name)
     if _given(language):
         fields["language"] = _given(language)
     if model not in (None, ""):
@@ -14260,6 +16330,31 @@ async def _project_add(*, project: str, repo_path: str, by: Actor, provider: obj
     except ValidationError as exc:
         return refused(INVALID, f"{name} was not registered — {' '.join(str(exc).split())[:300]}",
                        project=name)
+    if extra:
+        from beeverforge.adapters.credential.registry import declared_identity
+
+        try:
+            for axis in ("tracker", "forge"):
+                if extra.get(axis):
+                    _, problem = declared_identity(getattr(asked, axis).options)
+                    if problem:
+                        return refused(INVALID, f"{name} was not registered — {problem}",
+                                       project=name)
+            if extra.get("tracker"):
+                from beeverforge.adapters.tracker.registry import build_tracker
+
+                build_tracker(asked)
+            if extra.get("forge"):
+                from beeverforge.adapters.forge.registry import build_forge
+
+                build_forge(asked)
+            if extra.get("box"):
+                from beeverforge.credentials import setup_credential_of
+
+                setup_credential_of(asked)
+        except ValueError as exc:
+            return refused(INVALID, f"{name} was not registered — "
+                                    f"{' '.join(str(exc).split())[:300]}", project=name)
     registry = ProjectRegistry()
     try:
         held = registry.get(name)
@@ -14276,14 +16371,19 @@ async def _project_add(*, project: str, repo_path: str, by: Actor, provider: obj
                            project=name, differs=differs)
         return done(f"{name} is already registered as asked — nothing was changed", project=name,
                     changed=False, registered=held.model_dump(mode="json", exclude_none=True))
+    on = _given(enabled).lower() in ("1", "true", "on", "yes")
     try:
-        registry.add(asked)
+        registry.add(asked.model_copy(update={"enabled": on}))
     except ValueError as exc:
         # A name another caller registered a moment ago, two projects one installation cannot
         # hold together, two names one preview slug: the registry's own sentence, and nothing was
         # written.
         return refused(CONFLICT, f"{name} was not registered — {exc}", project=name)
-    return done(f"registered project {name!r}", project=name, changed=True,
+    said = f"registered project {name!r}"
+    if not on:
+        said += (f" — pickup is off until its box is proved: once `beeverforge box prove {name}` "
+                 f"passes, `beeverforge act enable -p {name}` switches it on")
+    return done(said, project=name, changed=True, enabled=on,
                 registered=asked.model_dump(mode="json", exclude_none=True))
 
 
@@ -14443,6 +16543,9 @@ async def _project_update(*, project: str, by: Actor, repo_path: object = "",
     if not any(given.values()):
         return refused(INVALID, f"{project} was not updated — say what to change: "
                                 f"{', '.join(given)}", project=project)
+    if why := _a_box_is_handed(given["token_env"], project=project):
+        return refused(INVALID, f"{project} was not updated — {why}. Nothing was changed.",
+                       project=project)
     try:
         fields = list(ProjectRegistry().set_axes(
             project, lambda held: _axes_updated(held, name=project, **given)))
@@ -14929,6 +17032,43 @@ def _withheld(text: object, *secrets: str) -> str:
     return scrubbed(text, *secrets, limit=sys.maxsize)
 
 
+def _what_the_sources_claim(project, sources: list[str], into: Path) -> dict[str, str | None]:
+    """The `docs_repo` each source's manifest declares (#244): `""` for none, None when the
+    manifest could not be read. The registry project's own repository is read as the project's
+    manifest is; every other one from a shallow clone of its default branch."""
+    import subprocess
+
+    from beeverforge.contracts.project import before_its_code
+    from beeverforge.loader import load_manifest
+    from beeverforge.product.config import _source_repo, normalize_repo
+    from beeverforge.product.onboard import context_clone_url
+
+    claims: dict[str, str | None] = {}
+    if not sources:
+        return claims
+    own = "" if before_its_code(project) else normalize_repo(_source_repo(project))
+    for at, source in enumerate(sources):
+        try:
+            if own and normalize_repo(source) == own:
+                manifest = load_manifest(project)
+            else:
+                url, checkout = context_clone_url(project, source), into / f"source-{at}"
+                with gitowner.upload_pack(url) as served:
+                    command, env = gitcredential.signed(gitpin.argv(
+                        ["clone", "--no-local", "--depth", "1", "-q", *served, "--", url,
+                         str(checkout)]))
+                    subprocess.run(command, capture_output=True, check=True, env=env,
+                                   timeout=_A_CONTEXT_GIT_S)
+                manifest = load_manifest(project, repo_root=checkout)
+            claims[source] = str(manifest.docs_repo or "").strip()
+        except Exception as exc:  # noqa: BLE001 — said to the person as not read
+            # ITS KIND ONLY: what git raises is its whole argv, and the address carries a credential
+            log.info("[%s] the manifest of %s could not be read (%s)", project.name,
+                     normalize_repo(source), type(exc).__name__)
+            claims[source] = None
+    return claims
+
+
 def _the_declaration_step(project, docs_repo: str, root: Path, *, sources: list[str],
                           write: bool, made_now: bool, shown: dict, withhold: list[str]) -> dict:
     """The product's declaration in its context repository, as one step: already there, shown,
@@ -14954,9 +17094,8 @@ def _the_declaration_step(project, docs_repo: str, root: Path, *, sources: list[
     withhold.append(_the_credential_in(url))
     clone = gitpin.argv(["clone", "--no-local", *([] if made_now else ["--depth", "1"]), "--", url,
                          str(root)])
-    # the clone writes `url`, credential and all, down as `origin`, which the push below reaches:
-    # both ask no credential helper (#744)
-    env = gitcredential.forge_env(url)
+    # GIT IS HANDED ITS SIGN-IN BY ITS ENVIRONMENT, here and at the push to the `origin` this leaves
+    clone, env = gitcredential.signed(clone)
     try:
         cloned = subprocess.run(clone, capture_output=True, text=True, timeout=_A_CONTEXT_GIT_S,
                                 env=env)
@@ -14976,7 +17115,8 @@ def _the_declaration_step(project, docs_repo: str, root: Path, *, sources: list[
         # base is what every later step assumes.
         subprocess.run(["git", "-C", str(root), "checkout", "-B", "main"],
                        capture_output=True, text=True, timeout=60)
-    result = plan(project, root, sources=sources)
+    result = plan(project, root, sources=sources,
+                  claims=_what_the_sources_claim(project, sources, root.parent))
     if result.refusal:
         return _step("declaration", STEP_FAILED, result.refusal)
     shown.update(docs_repo=result.docs_repo, requirements_dir=result.requirements_dir,
@@ -15011,8 +17151,9 @@ def _the_declaration_step(project, docs_repo: str, root: Path, *, sources: list[
                  # (pushed, then the review request did not open) overwrites rather than
                  # dead-locking on a non-fast-forward — and an open review shows the latest
                  gitpin.pinned(["push", "--force", "-u", "--", "origin", branch])):
-        ran = subprocess.run(["git", "-C", str(root), *ident, *args],
-                             capture_output=True, text=True, timeout=_A_CONTEXT_GIT_S, env=env)
+        command, env = gitcredential.signed(["git", "-C", str(root), *ident, *args], forge=url)
+        ran = subprocess.run(command, capture_output=True, text=True, timeout=_A_CONTEXT_GIT_S,
+                             env=env)
         if ran.returncode != 0:
             # `origin` IS THE CLONE'S ADDRESS, and a push that cannot reach it names it.
             said = _withheld(ran.stderr or '', *withhold)[-200:]
@@ -15149,8 +17290,70 @@ async def _product_init(*, project: str, by: Actor, source: object = None,
                                    create_context=_said_yes(create_context))
 
 
+#: What the `why` of a row that sets a mode is, and where it is read back.
+_WHY_A_MODE = ("why it is changed, in a sentence: kept with who changed it, and read back by "
+               "`beeverforge doctor`")
+
+_PRODUCT_OWNER_ROWS = frozenset({
+    "preview_own_shape", "product_accept", "product_align_card", "product_baseline",
+    "product_break_down", "product_close_card", "product_confirm_capability",
+    "product_correct", "product_correct_card", "product_correct_split", "product_document_audience",
+    "product_document_delete", "product_drop", "product_file_attachment", "product_import",
+    "product_promote", "product_propose", "product_record_decision", "product_refine_card",
+    "product_release", "product_reorder", "product_resume_parked",
+    "reopen_acceptance",
+})
+_REQUESTER_ROWS = frozenset({
+    "preview_rebuild", "preview_start", "preview_stop", "product_accept_change", "product_adjust",
+    "product_announce", "product_answer", "product_ask_queue", "product_ask_reorder",
+    "product_discard_attachment", "product_document_upload",
+    "product_file_defect", "product_file_ticket", "product_memory_correct", "product_note_fact",
+    "product_outside", "product_outside_ask_again", "product_outside_done",
+    "product_say", "product_session_delete", "product_session_rename",
+    "product_session_share", "product_shared_create", "product_stop", "product_withdraw_card",
+})
+#: Product rows that change nothing. NAMED, like the two sets above: a new product row in none of
+#: them has no role, so it is refused to everybody until its author says which one it is
+_VIEWER_ROWS = frozenset({
+    "product_agenda", "product_blockers", "product_board", "product_board_columns",
+    "product_card_story", "product_cases", "product_conversation", "product_conversation_context",
+    "product_conversation_time", "product_document", "product_documents", "product_memory_of_me",
+    "product_needs_action", "product_pending", "product_queue", "product_recall",
+    "product_requests",
+    "product_requirement", "product_requirements", "product_sessions", "product_status",
+    "product_thread", "product_time", "product_triage",
+})
+_APPROVER_ROWS = frozenset({"approve_prod", "promote"})
+#: Product rows that only an admin ran before roles, and that ask nothing about the product's own
+#: list: a pass over the whole product that spends a model's tokens
+_ADMIN_ROWS = frozenset({"product_ingest", "product_refresh"})
+#: A producer's four rows, and no other row is theirs (#263)
+_PRODUCER_ROWS = frozenset({"product_handoff_discover", "product_handoff_check",
+                            "product_handoff_submit", "product_handoff_status"})
+
+
+def _role_of(spec: ActionSpec) -> str:
+    if spec.installation or spec.name in _ADMIN_ROWS:
+        return "admin"
+    if spec.name in _APPROVER_ROWS:
+        return "approver"
+    if spec.scope == PRODUCT:
+        if spec.name in _PRODUCER_ROWS:
+            return "producer"
+        if spec.name in _PRODUCT_OWNER_ROWS:
+            return "product-owner"
+        if spec.name in _REQUESTER_ROWS:
+            return "requester"
+        return "viewer" if spec.name in _VIEWER_ROWS else ""
+    return "operator" if spec.needs_admin else "viewer"
+
+
+def _with_its_role(spec: ActionSpec) -> ActionSpec:
+    return replace(spec, role=_role_of(spec))
+
+
 CATALOG: dict[str, ActionSpec] = {
-    spec.name: spec for spec in (
+    spec.name: _with_its_role(spec) for spec in (
         ActionSpec(
             name="resume",
             summary="tell a parked job to carry on — optionally picking one of the options it "
@@ -15193,9 +17396,10 @@ CATALOG: dict[str, ActionSpec] = {
         ),
         ActionSpec(
             name="settle_stranded",
-            summary="list every card a needs-action column holds with nothing behind it — no "
-                    "job, no question, no delivery to come — and, with apply=true, move it to the "
-                    "backlog saying why; list the rest with what holds them",
+            summary="list every card a needs-action column or a work column (In progress, In "
+                    "review) holds with nothing behind it — no job, no question, no delivery to "
+                    "come — and, with apply=true, move it to the backlog saying why; list the "
+                    "rest with what holds them",
             run=_settle_stranded,
             refuses=(INVALID, NOT_FOUND, UNAVAILABLE, FAILED, CONFLICT),
             required=("project",),
@@ -15211,10 +17415,14 @@ CATALOG: dict[str, ActionSpec] = {
         ),
         ActionSpec(
             name="skip",
-            summary="abandon a parked job and free the floor for the next ticket",
+            summary="stop working on a parked job and set its card aside",
             run=_skip,
             refuses=(NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "issue"),
+            optional=("quiet",),
+            params={"quiet": "`true` when this skip is a tool's own tidy-up and not news of its "
+                             "own (J, #1294) — the requester is not told; leave it unset to tell "
+                             "them the card is back in the backlog"},
             choose_when="for a parked job a re-run cannot advance, and for an ORPHANED one "
                         "(ticket closed, workflow still holding the line). The ticket is left for "
                         "its owner rather than thrown away",
@@ -15287,12 +17495,56 @@ CATALOG: dict[str, ActionSpec] = {
                               "on this deployment and leaves pickup alone"},
         ),
         ActionSpec(
+            name="project_tech_lead",
+            summary="say how a project's stopped cards are handled — by a person (`off`, or "
+                    "`shadow`, which also records what the tech lead would do), by its tech "
+                    "lead's plays first (`on`), or by its tech lead as one continuing session "
+                    "(`session`) — or, with no mode given, which is in use",
+            run=_project_tech_lead,
+            refuses=(INVALID, NOT_FOUND, CONFLICT),
+            required=("project",),
+            # OPTIONAL BECAUSE ABSENT IS AN ANSWER: the row then reads the word in force
+            optional=("mode", "why"),
+            installation=True,
+            needs_code=False,
+            params={"mode": "`off`, `shadow`, `on` or `session`; omitted, the row only says which "
+                            "is in use. `session` is refused when the tech lead's harness cannot "
+                            "hold one, and when the project's pickup is off",
+                    "why": _WHY_A_MODE},
+        ),
+        ActionSpec(
+            name="project_start_check",
+            summary="say whether a project's start check may hold a card that is not ready "
+                    "(`gate`: it goes back to the product role with the reason) or only counts "
+                    "what it would have held (`shadow`) — or, with no mode given, which is in use",
+            run=_project_start_check,
+            refuses=(INVALID, NOT_FOUND, CONFLICT),
+            required=("project",),
+            optional=("mode", "why"),
+            installation=True,
+            needs_code=False,
+            params={"mode": "`shadow` or `gate`; omitted, the row only says which is in use. "
+                            "`gate` is refused when the project's pickup is off",
+                    "why": _WHY_A_MODE},
+        ),
+        ActionSpec(
             name="card_create",
             summary="open a card on this project's board",
             run=_card_create,
             refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE),
             required=("project", "title"),
             optional=("body", "column"),
+        ),
+        ActionSpec(
+            name="card_requester",
+            summary="who asked for a card, from the record the core kept when it opened it",
+            run=_card_requester,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
+            required=("project", "issue"),
+            needs_admin=False,
+            needs_code=False,
+            choose_when="to read who asked for a card from the core's own record, never from "
+                        "the card's editable text",
         ),
         ActionSpec(
             name="card_move",
@@ -15305,6 +17557,19 @@ CATALOG: dict[str, ActionSpec] = {
                         "deploy the factory watched as its last stage failed or was never seen to "
                         "finish: that delivers it and tells whoever asked for it. Every other move "
                         "into a column the factory writes is refused",
+        ),
+        ActionSpec(
+            name="card_forecast",
+            summary="write an expected date into the date field the project's manifest names",
+            run=_card_forecast,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE, FORECAST_FIELD_MISSING,
+                     FORECAST_FIELD_NOT_DATE, FORECAST_CARD_MISSING, FORECAST_UNSUPPORTED),
+            required=("project", "issue", "date"),
+            params={"date": "the expected date as YYYY-MM-DD; where it comes from is the "
+                            "caller's"},
+            choose_when="when a caller has computed an expected date and the project's manifest "
+                        "names a date field in `forecast_field:` — writing the same date twice "
+                        "changes nothing and no comment is posted",
         ),
         ActionSpec(
             name="card_comment",
@@ -15456,7 +17721,7 @@ CATALOG: dict[str, ActionSpec] = {
         ),
         ActionSpec(
             name="discard",
-            summary="close the PR without merging and free the floor — the branch is untouched",
+            summary="close the PR without merging and set the card aside — the branch stays",
             run=_discard,
             refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "issue"),
@@ -15515,17 +17780,20 @@ CATALOG: dict[str, ActionSpec] = {
             name="approve_prod",
             summary="answer a job's production-release gate — the parked workflow is waiting on it",
             run=_approve_prod,
-            refuses=(DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            refuses=(DENIED, FOUR_EYES, REQUESTER_UNKNOWN, NOT_FOUND, CONFLICT, UNAVAILABLE,
+                     FAILED),
             required=("project", "issue", "version"),
             optional=("comment", "approver", "password", "proof"),
+            step_up=True,
         ),
         ActionSpec(
             name="promote",
             summary="run the staging→production promotion for a ticket in this process",
             run=_promote,
-            refuses=(DENIED, NOT_FOUND, UNAVAILABLE),
+            refuses=(DENIED, FOUR_EYES, REQUESTER_UNKNOWN, NOT_FOUND, UNAVAILABLE),
             required=("project", "issue", "version"),
             optional=("comment", "approver", "password", "proof"),
+            step_up=True,
         ),
         ActionSpec(
             name="ask",
@@ -15583,22 +17851,42 @@ CATALOG: dict[str, ActionSpec] = {
         ActionSpec(
             name="product_first_source",
             summary="give a product that started before its code its code repository — the "
-                    "first entry of `sources:` and the registry's, so the breakdown starts",
+                    "first entry of `sources:` and the registry's, creating it when `create` "
+                    "asks and onboarding it, so the breakdown starts once its box is proven",
             run=_product_first_source,
-            refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE),
+            refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "repo_path"),
-            optional=("token_env", "board_owner", "board_number"),
+            optional=("token_env", "board_owner", "board_number", "create", "template",
+                      "language", "framework", "build", "dry_run", "yes"),
             needs_code=False,
             # IT GIVES A PROJECT ITS CODE REPOSITORY in the registry — the installation's (#741),
             # written through `product/before_code.py` like the start above
             installation=True,
             params={
-                "repo_path": "the code repository: its clone URL, or a path on this machine",
+                "repo_path": "the code repository: its clone URL, a path on this machine, or the "
+                             "name to create when `create` is true",
                 "token_env": "the name of the environment variable holding this project's "
                              "credential, when it is not the one its context is read with",
                 "board_owner": "who owns its board on the tracker, when the tracker's boards "
                                "have an owner",
                 "board_number": "its board's number, when the tracker numbers its boards",
+                "create": "`true` to create the code repository in the product's forge "
+                          "organisation when it does not exist — consequential: with `dry_run` "
+                          "the plan is returned and nothing is made; creating it needs `yes`; it "
+                          "is empty or from `template`, and onboarding then runs on it",
+                "template": "the repository template to create it from (`owner/name`), when it "
+                            "is not empty",
+                "language": "the programming language the repository is to hold, when no document "
+                            "in the product's context says so",
+                "framework": "the framework the repository is to hold, when no document in the "
+                             "product's context says so",
+                "build": "how the repository builds, when no document in the product's context "
+                         "says so",
+                "dry_run": "`true` with `create` to return the plan of the repository that would "
+                           "be created — which repository, where, and from what — and make "
+                           "nothing",
+                "yes": "`true` to create the repository `create` asks for; without it a creation "
+                       "is refused with the plan and nothing is made",
             },
         ),
         ActionSpec(
@@ -15647,6 +17935,22 @@ CATALOG: dict[str, ActionSpec] = {
             # and the requirements are there before any code is. The one source that needs the
             # code — a project's board — is the pass's to skip, by name (`refresh._boards`)
             needs_code=False,
+        ),
+        ActionSpec(
+            name="product_correct",
+            scope=PRODUCT,
+            summary="record that a statement in a concept of the code map is wrong, or confirm "
+                    "the concept; the next knowledge refresh applies it",
+            run=_product_correct,
+            refuses=(INVALID, DENIED, NOT_FOUND, UNAVAILABLE),
+            required=("project", "concept"),
+            optional=("statement", "corrected", "confirm", "repo"),
+            params={"concept": "the concept's file in the bundle, or its title",
+                    "statement": "the statement that is wrong",
+                    "corrected": "the right wording — or nothing, and the concept is marked "
+                                 "deprecated",
+                    "confirm": "yes, to confirm the concept is right",
+                    "repo": "which source repository, when not the project's own"},
         ),
         ActionSpec(
             name="product_triage",
@@ -16028,6 +18332,7 @@ CATALOG: dict[str, ActionSpec] = {
             required=("project", "attachment"),
             optional=("room", "session"),
             needs_admin=False,
+            per_param="room",
         ),
         ActionSpec(
             name="product_requirement",
@@ -16132,6 +18437,7 @@ CATALOG: dict[str, ActionSpec] = {
             refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "number", "reason"),
             optional=("remove",),
+            per_card=True,
             params={"remove": "`true` to remove the card instead of closing it — only before the "
                               "factory takes it up, and what removal means is the tracker's"},
             # THE MODULE DECIDES WHO (#384): a product admin, or the person who asked for the card
@@ -16150,6 +18456,7 @@ CATALOG: dict[str, ActionSpec] = {
             refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "number", "instruction"),
             optional=("criteria",),
+            per_card=True,
             # THE MODULE DECIDES WHO (#448, #384's rule): a product admin, or the person who asked
             # for the card — and the second is on no allowlist, so `needs_admin` would refuse them
             needs_admin=False,
@@ -16186,6 +18493,7 @@ CATALOG: dict[str, ActionSpec] = {
             refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "number"),
             optional=("head",),
+            per_card=True,
             # THE MODULE DECIDES WHO (#448, #384's rule): a product admin, or the person who asked
             # for the card — and the second is on no allowlist, so `needs_admin` would refuse them
             needs_admin=False,
@@ -16203,6 +18511,7 @@ CATALOG: dict[str, ActionSpec] = {
             refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "number"),
             optional=("text", "title", "yes"),
+            per_card=True,
             choose_when="when a card the product role opened from a request or a defect says the "
                         "wrong thing and the factory has not taken it up — the board refuses to "
                         "edit those cards, and this is the product owner's way to change one",
@@ -16316,22 +18625,77 @@ CATALOG: dict[str, ActionSpec] = {
                              "again"},
         ),
         ActionSpec(
+            name="product_handoff_discover",
+            scope=PRODUCT,
+            summary="what this deployment accepts from a producer: the handoff contract's "
+                    "versions and limits",
+            run=_product_handoff_discover,
+            needs_admin=False,
+            needs_code=False,
+            no_project_data=True,
+        ),
+        ActionSpec(
+            name="product_handoff_check",
+            scope=PRODUCT,
+            summary="check a handoff archive as a submission would, and keep nothing",
+            run=_product_handoff_check,
+            refuses=(INVALID, FAILED),
+            required=("archive",),
+            needs_admin=False,
+            needs_code=False,
+            no_project_data=True,
+            params={"archive": "the upload's own name, as the handoff route holds it; send the "
+                               ".zip to that route, never a path here"},
+        ),
+        ActionSpec(
+            name="product_handoff_submit",
+            scope=PRODUCT,
+            summary="put a handoff archive into a product's import inbox; nothing lands until a "
+                    "person imports it",
+            run=_product_handoff_submit,
+            refuses=(INVALID, NOT_FOUND, FAILED),
+            required=("project", "archive"),
+            needs_admin=False,
+            needs_code=False,
+            params={"archive": "the upload's own name, as the handoff route holds it; send the "
+                               ".zip to that route, never a path here"},
+        ),
+        ActionSpec(
+            name="product_handoff_status",
+            scope=PRODUCT,
+            summary="where a submitted handoff stands, by its reference",
+            run=_product_handoff_status,
+            refuses=(INVALID, NOT_FOUND),
+            required=("project", "reference"),
+            needs_admin=False,
+            needs_code=False,
+            params={"reference": "what the submission answered, `sub-` and 32 characters"},
+        ),
+        ActionSpec(
             name="product_file_defect",
             scope=PRODUCT,
             summary="register a broken promise as work, citing the requirement it violates",
             run=_product_file_defect,
-            refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            refuses=(BAD_PARAMETERS, INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED,
+                     KEY_REUSED, KEY_IN_FLIGHT, KEY_STORE_FULL, KEY_AMBIGUOUS),
             required=("project", "restated"),
-            optional=("violates", "severity", "yes"),
+            optional=("violates", "severity", "key", "yes"),
+            params={"key": "an optional 8 to 128 character idempotency key of letters, digits, "
+                           "`.`, `_`, `:`, `-`; the same call with the same key answers the card "
+                           "already filed and files nothing"},
         ),
         ActionSpec(
             name="product_file_ticket",
             scope=PRODUCT,
             summary="open a card as the person described it — no requirement behind it",
             run=_product_file_ticket,
-            refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            refuses=(BAD_PARAMETERS, INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED,
+                     KEY_REUSED, KEY_IN_FLIGHT, KEY_STORE_FULL, KEY_AMBIGUOUS),
             required=("project", "title"),
-            optional=("body", "yes"),
+            optional=("body", "key", "yes", "labels"),
+            params={"key": "an optional 8 to 128 character idempotency key of letters, digits, "
+                           "`.`, `_`, `:`, `-`; the same call with the same key answers the card "
+                           "already filed and files nothing"},
         ),
         ActionSpec(
             name="product_queue",
@@ -16434,6 +18798,7 @@ CATALOG: dict[str, ActionSpec] = {
             refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE),
             required=("project", "issue"),
             optional=("yes",),
+            per_card=True,
         ),
         ActionSpec(
             name="product_drop",
@@ -16443,7 +18808,7 @@ CATALOG: dict[str, ActionSpec] = {
             run=_product_drop,
             refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "number"),
-            optional=("reason", "yes"),
+            optional=("reason", "yes", "replaced"),
         ),
         # ── a preview of the product, on demand (ADR-0050 D6). Product-area rows: the person who
         # asked for the change is the one who looks at it before it merges.
@@ -16546,7 +18911,7 @@ CATALOG: dict[str, ActionSpec] = {
             run=_people_invite,
             refuses=(INVALID, UNAVAILABLE),
             required=("person",),
-            optional=("display", "product", "board"),
+            optional=("display", "product", "board", "projects"),
             installation=True,
             params={
                 "person": "the person's id — an email or a handle, spelled the way a project's "
@@ -16556,6 +18921,8 @@ CATALOG: dict[str, ActionSpec] = {
                            "refused the floor by name",
                 "board": "`yes` to scope them to the board — whoever runs it, refused the "
                          "product owner's area by name",
+                "projects": "the projects to confine them to — one name, a comma-separated list "
+                            "or a list; leave it out for an unconfined person",
             },
         ),
         ActionSpec(
@@ -16623,6 +18990,21 @@ CATALOG: dict[str, ActionSpec] = {
             params={"agent_name": "what the role is called, e.g. `Nina`; `\"\"` for no name, so "
                                   "it introduces itself by function; omitted, the row only says "
                                   "what it is called now"},
+        ),
+        ActionSpec(
+            name="product_who_answers",
+            summary="say who answers a message to the product role: one continuing session per "
+                    "conversation, the one way there is",
+            run=_product_who_answers,
+            refuses=(INVALID, NOT_FOUND, CONFLICT),
+            required=("project",),
+            optional=("conversation", "why"),
+            installation=True,
+            # THE SAME FLOOR AS `product_name`, and for the same reason: it is a setting of the
+            # product role, which works before its code exists
+            needs_code=False,
+            params={"conversation": "accepted and ignored: there is one way to converse",
+                    "why": _WHY_A_MODE},
         ),
         ActionSpec(
             name="product_declare",
@@ -16857,6 +19239,7 @@ CATALOG: dict[str, ActionSpec] = {
             run=_project_set_tracker_options,
             refuses=(INVALID, NOT_FOUND),
             required=("project", "options"),
+            optional=("dry_run",),
             installation=True,
             # A PROJECT BEFORE ITS CODE IS SET TOO (#992): see `project_set_preview`
             needs_code=False,
@@ -16865,7 +19248,45 @@ CATALOG: dict[str, ActionSpec] = {
                            "or `key=value` items; only the options the project's tracker reads, "
                            "as its row declares them (its site, account, key, slice and status "
                            "names), and a credential only by the name of what holds it, "
-                           "`token_env`",
+                           "`token_env`; a value of `null` removes the option",
+            },
+        ),
+        ActionSpec(
+            name="project_set_forge_options",
+            summary="set a project's forge options — its workload identity and credential "
+                    "variable — merged into what is held, and never by editing the registry file",
+            run=_project_set_forge_options,
+            refuses=(INVALID, NOT_FOUND),
+            required=("project", "options"),
+            optional=("dry_run",),
+            installation=True,
+            # A PROJECT BEFORE ITS CODE IS SET TOO (#992): see `project_set_preview`
+            needs_code=False,
+            params={
+                "options": "option to value, merged into what is held: a mapping, a JSON object, "
+                           "or `key=value` items; only the options the project's forge row "
+                           "reads (`identity`, `identity_client_id`, `token_env`), and a "
+                           "credential only by the name of what holds it; a value of `null` "
+                           "removes the option so a credential can be switched without an edit",
+            },
+        ),
+        ActionSpec(
+            name="project_set_box_options",
+            summary="set a project's box options besides `image` — env, cache, network, size, "
+                    "pull credential and setup identity variable — merged into what is held",
+            run=_project_set_box_options,
+            refuses=(INVALID, NOT_FOUND),
+            required=("project", "options"),
+            optional=("dry_run",),
+            installation=True,
+            # A PROJECT BEFORE ITS CODE IS SET TOO (#992): see `project_set_preview`
+            needs_code=False,
+            params={
+                "options": "option to value, merged into what is held: a mapping, a JSON object, "
+                           "or `key=value` items; only the options a project's box has (`env`, "
+                           "`cache_volume`, `network`, `cpus`, `memory`, `pull_credential`, "
+                           "`pull_username`, `setup_identity_env`); `env` is names separated "
+                           "by commas or a list, and an empty value or `null` clears the option",
             },
         ),
         ActionSpec(
@@ -16878,9 +19299,17 @@ CATALOG: dict[str, ActionSpec] = {
             required=("project", "repo_path"),
             optional=("provider", "repo", "board_owner", "board_number", "organization",
                       "ado_project", "repository", "work_item_type", "token_env", "model",
-                      "language", "tracker"),
+                      "language", "tracker", "options",
+                      "enabled"),
             installation=True,
             params={
+                "options": "axis.key=value options for a first registration — `tracker.<key>`, "
+                           "`forge.<key>` or `box.<key>`, the same keys the option verbs take "
+                           "(e.g. `forge.identity=workload box.env=ACME_SCANNER_TOKEN`), or a "
+                           "mapping of axis.key to value; a key named twice and an axis this "
+                           "deployment does not read are refused",
+                "enabled": "`on` to pick cards up at once; empty leaves pickup off until "
+                           "`enable` switches it on, once the box is proved",
                 "project": "the name to register the project under in this deployment's "
                            "registry, e.g. `podbeam`",
                 "repo_path": "where the code is: a path on the machine the factory runs on, or "
@@ -17024,8 +19453,8 @@ CATALOG: dict[str, ActionSpec] = {
             refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project",),
             optional=("repo", "ref", "image", "sandbox"),
-            params={"repo": "owner/name — another of the product's repositories, proven on its "
-                            "own manifest",
+            params={"repo": "owner/name, or the name the product's `sources:` gives it — another "
+                            "of the product's repositories, proven on its own manifest",
                     "ref": "a branch or tag whose manifest is measured and never recorded — "
                            "by the shell's own `box prove` only; refused anywhere else",
                     "image": "an image for this proof only",
@@ -17076,3 +19505,66 @@ CATALOG: dict[str, ActionSpec] = {
 #: `ask` and `diagnose` are blocked on C-24 (#52) and #53 rather than on effort — their brains do
 #: not exist as neutral code yet.
 NOT_MOVED: tuple[str, ...] = ()
+
+
+def _admitted_on_card(row: str, by: Actor, proj, on: dict, *, project=None) -> bool:
+    """Whether the one admission function allows `row` to this actor on this card (#1174)."""
+    from beeverforge import actions
+
+    spec = CATALOG.get(row)
+    if spec is None:
+        return False
+    got = actions.admit(spec, by=by, project=str(getattr(proj, "name", "") or ""),
+                        project_grants=proj if project is None else project, on=on)
+    return got.allowed
+
+
+async def admission_context(found: ActionSpec, params: dict, by: Actor) -> dict | None:
+    """The card or conversation `perform` hands the shared admission for one row (#1174).
+
+    Read once, before the row runs, so the read and the act answer the same question. A card that
+    cannot be read here is left to the row's own sentence; a read of the board is never made for a
+    row that names no card.
+    """
+    import asyncio
+
+    project = str(params.get("project") or "").strip()
+    if not project:
+        return None
+    proj, bad = _project(project)
+    if bad:
+        return None
+    if found.per_param:
+        from beeverforge.api.product_chat import conversation_for
+
+        room = str(params.get("room", "")).strip().lower() in ("1", "true", "yes")
+        try:
+            conversation, _why = conversation_for(
+                by, proj, {"room": room, "session": str(params.get("session") or "")})
+        except Exception as exc:  # noqa: BLE001 — the row reports its own refusal
+            log.info("could not resolve the conversation for %s (%s) — the row answers alone",
+                     found.name, type(exc).__name__)
+            conversation = ""
+        return {"conversation": conversation}
+    if not found.per_card:
+        return None
+    ref = (params.get("issue") or params.get("number") or params.get("card") or "")
+    ref = str(ref).strip()
+    if not ref:
+        return None
+    try:
+        _proj, tracker, _board, bad = _board_pair(project)
+        if bad:
+            return None
+        ticket = await asyncio.to_thread(tracker.get_ticket, ref.lstrip("#"))
+        requester = str(getattr(ticket, "requester", "") or "")
+        if not requester:
+            from beeverforge.adapters.tracker.parse import requester_fields
+
+            requester = str((requester_fields(getattr(ticket, "raw", "") or "")
+                             or {}).get("requester", "") or "")
+        return {"ref": ref, "requester": requester}
+    except Exception as exc:  # noqa: BLE001 — unreadable here; the row asks its own board
+        log.info("could not read the card for %s's admission (%s) — the row asks its own board",
+                 found.name, type(exc).__name__)
+        return None

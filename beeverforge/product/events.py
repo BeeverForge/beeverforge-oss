@@ -55,9 +55,25 @@ line on that conversation — behind the turn in progress, never inside one.
                         there and said it is right, and the project does not let their word
                         release it, so the ROOM hears it, for a product admin (#448 slice 4); once
                         per card and run
+    changed_again       the later change itself (`card_changes.tell_whose_went`) — what a
+                        person asked for on a card, and was told is done, was taken off it by a
+                        request of somebody else; to the conversation it was asked in, once per
+                        change, never saying who, and which was asked first when it is known
+    requirement_gone    the act that takes a requirement out of force (`ProductModule.drop` and
+                        `supersede`) — withdrawn or replaced, whole; to each conversation
+                        it, or a change of it, had been asked in, but for whoever did it; once per
+                        conversation
     imported            the import itself (`ProductModule.import_requirements`, #994) — the
                         moment its one commit landed: what arrived, from where, how many were
                         added, revised or kept beside an agreed one; to the room, once per import
+
+STEPS, AND NEWS (#1292). On a project whose product role is a session, a delivery is told once, by
+the session, from the facts (`roles/news.py`, announced by `lifecycle/loops.py::announce`); the
+steps on the way to it are `merged` (while a delivery of the card is open) and `ci_red`, which are
+recorded in the conversation (`door.keep`) for the session's next turn and the panel, and not said.
+Everything else is news a person must have now (something to try, a question only they can answer,
+something of theirs refused or withdrawn): the sentence composed here is handed to the role as a
+fact, and it says it in its own words or says nothing (`_told_by_the_role`).
 
 WHERE AN EVENT IS SAID (`conversation_for`). About a card: to the conversation its REQUESTER asked
 in — recorded on the card's delivery loop when the work was filed, from what they had staged
@@ -92,10 +108,13 @@ guard (`tests/test_events_and_the_agenda.py`).
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import json
 import logging
+import threading
 import time
 import uuid
+from collections.abc import Callable
 
 log = logging.getLogger("beeverforge.product.events")
 
@@ -114,30 +133,11 @@ TRIED = "tried"
 IMPORTED = "imported"
 #: A pull request a person holds while cards wait behind it on the lane (the stop of 2026-12-12).
 LANE_HELD = "lane_held"
+#: What somebody asked for on a card, and was told is done, was changed by a later request.
+CHANGED_AGAIN = "changed_again"
+#: What somebody asked for was withdrawn, or replaced by another, whole.
+REQUIREMENT_GONE = "requirement_gone"
 
-KINDS = (DELIVERED, CI_RED, PR_WAITING, PREVIEW_UP, DOCUMENT_INGESTED, CARD_MOVED,
-         READY_FOR_YOU, MERGED, STAGED, TRIED, IMPORTED, LANE_HELD)
-
-#: Which producer tells each kind on this branch — "" for a kind whose producer lives elsewhere.
-#: The guard reads this, so a producer claimed here is a call that exists.
-PRODUCERS = {
-    DELIVERED: "beeverforge/lifecycle/loops.py::announce_what_it_completes",
-    CI_RED: "beeverforge/runtime/temporal/activities.py::repair_ci",
-    PR_WAITING: "beeverforge/runtime/temporal/activities.py::techlead_watch",
-    PREVIEW_UP: "beeverforge/runtime/temporal/activities.py::preview_up",
-    DOCUMENT_INGESTED: "beeverforge/product/documents/ingest.py::announce",
-    CARD_MOVED: "beeverforge/lifecycle/ports.py::tell",
-    READY_FOR_YOU: "beeverforge/runtime/temporal/activities.py::tell_the_requester",
-    # #448 slice 6: the requester's loop past the pull request is told by the card's door, from
-    # the job's `merged`, the round's `staged` and `accepted` at the last gate
-    MERGED: "beeverforge/lifecycle/ports.py::tell",
-    STAGED: "beeverforge/lifecycle/ports.py::tell",
-    TRIED: "beeverforge/lifecycle/ports.py::tell",
-    # #994: the import itself, the moment its one commit landed
-    IMPORTED: "beeverforge/product/module.py::import_requirements",
-    # the stop of 2026-12-12: the round that sees every gate a person holds
-    LANE_HELD: "beeverforge/runtime/temporal/activities.py::techlead_watch",
-}
 
 #: Whose loops these are.
 OWNER = "product"
@@ -254,14 +254,6 @@ def to_room(project, text: str, *, asks: str = "") -> bool:
                  text=text, asks=asks)
 
 
-def say_to(project, conversation: str, text: str, *, asks: str = "") -> bool:
-    """`to_room`, to the conversation a loop lives in — a reminder about something asked there."""
-    if not (text or "").strip():
-        return False
-    return _tell(project, id=f"said-{uuid.uuid4().hex}", conversation=conversation or
-                 room_of(project), text=text, asks=asks)
-
-
 def _event_id(kind: str, project, *parts: str) -> str:
     """The id of a HAPPENING: the same thing told twice is one event (see the module)."""
     from beeverforge.product.speaker import sealed
@@ -311,6 +303,7 @@ def _read(path) -> dict:
         log.warning("could not read what was told from %s (%s)", path, exc)
         raw = {}
     return {"told": dict(raw.get("told") or {}), "seen": dict(raw.get("seen") or {}),
+            "unsaid": dict(raw.get("unsaid") or {}),
             # how often a held lane was said, per (card, pull request) (the stop of 2026-12-12)
             "lane_held": {k: v for k, v in dict(raw.get("lane_held") or {}).items()
                           if isinstance(v, dict)}}
@@ -319,7 +312,7 @@ def _read(path) -> dict:
 def _write(path, data: dict) -> None:
     from beeverforge.util.filelock import replace_atomically
 
-    for key in ("told", "seen"):
+    for key in ("told", "seen", "unsaid"):
         kept = sorted(data[key].items(), key=lambda kv: kv[1])[-_KEEP:]
         data[key] = dict(kept)
     held = data.get("lane_held") or {}
@@ -347,18 +340,33 @@ def forget_record(project) -> int:
     return held
 
 
-def _once(project, event_id: str, compose, *, asks: str = "") -> bool:
+def _keep(project, *, id: str, conversation: str, text: str, asks: str = "") -> bool:
+    """`_tell`'s place for a step: recorded in the conversation, put in line nowhere."""
+    from beeverforge.product import door
+
+    return door.keep(project, id=id, conversation=conversation, text=text,
+                     room=conversation if conversation == room_of(project) else "")
+
+
+def _once(project, event_id: str, compose, *, asks: str = "", step: bool = False,
+          fact: bool = False) -> bool:
     """Tell what `compose()` says — `(conversation, text)` — unless `event_id` was told already.
     Composed only when it will be told, so a producer that fires on every round costs a read.
-    Returns whether it was told now. `asks` is what the line asks (`product/last_asked.py`)."""
+    Returns whether it was told now. `asks` is what the line asks (`product/last_asked.py`).
+
+    `fact`: `text` is what happened and is HANDED TO THE ROLE as a
+    fact, and it tells it in its own words or says nothing (ADR-0068): the platform's own sentence
+    is never what the person reads. It is kept as told either way, so it is not handed twice."""
+    if fact:
+        return _told_by_the_role(project, event_id, compose, asks=asks)
     try:
         with _held(project, required=True) as path:
             data = _read(path)
             if event_id in data["told"]:
                 return False
             conversation, text = compose()
-            if not text or not _tell(project, id=event_id, conversation=conversation, text=text,
-                                     asks=asks):
+            if not text or not (_keep if step else _tell)(
+                    project, id=event_id, conversation=conversation, text=text, asks=asks):
                 return False
             data["told"][event_id] = time.time()
             _write(path, data)
@@ -366,6 +374,40 @@ def _once(project, event_id: str, compose, *, asks: str = "") -> bool:
     except (OSError, TimeoutError) as exc:
         # NOT TOLD RATHER THAN TOLD TWICE: with no record of what was said, every round of the
         # producer would say it again — the next round tries again once the record answers
+        log.error("BEEVERFORGE_PRODUCT_EVENT_UNRECORDED project=%s event=%s — what was told "
+                  "cannot be recorded (%s), so it is not told", getattr(project, "name", "?"),
+                  event_id, exc)
+        return False
+
+
+def _told_by_the_role(project, event_id: str, compose, *, asks: str = "") -> bool:
+    """A FACT HANDED TO THE ROLE, outside the telling lock (a turn takes minutes): what it writes is
+    told, and when it writes nothing, nothing is. Either way the happening is kept as told."""
+    from beeverforge.roles import news
+
+    try:
+        with _held(project, required=True) as path:
+            if event_id in _read(path)["told"]:
+                return False
+            conversation, text = compose()
+        if not text:
+            return False
+        said = news.write(project, conversation=conversation, event_id=event_id,
+                          facts=news.Facts(asked=text, kind="event",
+                                           language=str(language_of(project, conversation) or "")))
+        with _held(project, required=True) as path:
+            data = _read(path)
+            if event_id in data["told"]:
+                return False
+            if said and not _tell(project, id=event_id, conversation=conversation, text=said,
+                                  asks=asks):
+                return False
+            data["told"][event_id] = time.time()
+            if not said:    # handled, and nobody was told: kept for later, or nothing to say
+                data["unsaid"][event_id] = time.time()
+            _write(path, data)
+            return bool(said)
+    except (OSError, TimeoutError) as exc:
         log.error("BEEVERFORGE_PRODUCT_EVENT_UNRECORDED project=%s event=%s — what was told "
                   "cannot be recorded (%s), so it is not told", getattr(project, "name", "?"),
                   event_id, exc)
@@ -399,7 +441,7 @@ def _title_of(project, card: str) -> str:
         from beeverforge.contracts.refs import canonical_ref
         from beeverforge.product.board import read_board
 
-        tickets, error = read_board(project)
+        tickets, error = read_board(project, limit=0)
         if error:
             return ""
         want = canonical_ref(card)
@@ -418,7 +460,7 @@ def _delivered_now(project) -> set[str] | None:
     from beeverforge.product.module import ProductModule
     from beeverforge.product.triage import delivered_numbers
 
-    tickets, error = ProductModule(project)._read_board(fresh=True)
+    tickets, error = ProductModule(project)._read_board(fresh=True, whole=True)
     if error:
         log.info("[%s] the board could not be read to see what was delivered (%s)",
                  getattr(project, "name", "?"), error)
@@ -496,10 +538,11 @@ def ci_went_red(project, *, card: str, pr_url: str = "") -> bool:
         return False
     from beeverforge.product import voice
 
+    # A STEP: the factory is repairing it, nothing for the requester to do (#1292)
     return _once(project, _event_id(CI_RED, project, card, pr_url), lambda: _in(
         project, conversation_for(project, card), lambda language: voice.ci_went_red(
             ref=card, title=_title_of(project, card), language=language,
-            agent_name=_agent(project))))
+            agent_name=_agent(project))), step=True)
 
 
 def pull_requests_at_the_gate(project, gates: list[tuple[str, str]], *,
@@ -534,15 +577,16 @@ def pull_requests_at_the_gate(project, gates: list[tuple[str, str]], *,
                 project, conversation_for(project, c),
                 lambda language: voice.pull_request_waiting(
                     ref=c, title=_title_of(project, c), days=int(s // 86400), language=language,
-                    agent_name=_agent(project)))):
+                    agent_name=_agent(project))), fact=True):
             told.append(card)
     return told
 
 
 def lanes_held_at_the_gate(project, gates: list[tuple[str, str]], *,
                            now: float | None = None) -> list[dict]:
-    """THE ROUND SAW THESE (card, pull request) WAITING ON A PERSON WHILE CARDS WAIT BEHIND THEM ON
-    THE LANE (the stop of 2026-12-12): the card's requester is told — how long, how many cards wait
+    """THE ROUND SAW THESE (card, pull request) WAITING ON A PERSON WHILE QUEUED CARDS WAIT FOR THEM
+    (the stop of 2026-12-12; since ADR-0065 those that depend on it, as a card that waits for a
+    person holds no place in the lane): the card's requester is told — how long, how many cards wait
     and the first three, and the one thing to do — past `lanes.held_tell_after_hours()` counted from
     the first round that saw the gate (`pull_requests_at_the_gate`'s own count), again every
     `LANE_HELD_AGAIN_HOURS` while it lasts, at most `LANE_HELD_TIMES` times per wait, the last
@@ -592,7 +636,7 @@ def lanes_held_at_the_gate(project, gates: list[tuple[str, str]], *,
                      lambda language: voice.lane_held(
                          ref=o["card"], title=_title_of(project, o["card"]), hours=o["hours"],
                          behind=o["behind"], last=o["last"], language=language,
-                         agent_name=_agent(project)))):
+                         agent_name=_agent(project))), fact=True):
             told.append({k: one[k] for k in ("card", "pr", "behind", "hours", "last")})
     return told
 
@@ -610,7 +654,7 @@ def preview_up(project, *, card: str, url: str, key: str = "") -> bool:
     return _once(project, _event_id(PREVIEW_UP, project, card, key or url), lambda: _in(
         project, conversation_for(project, card), lambda language: voice.preview_up(
             ref=card, title=_title_of(project, card), url=url, language=language,
-            agent_name=_agent(project))))
+            agent_name=_agent(project))), fact=True)
 
 
 def document_ingested(project, *, name: str, key: str = "", conversation: str = "") -> bool:
@@ -626,7 +670,7 @@ def document_ingested(project, *, name: str, key: str = "", conversation: str = 
 
     return _once(project, _event_id(DOCUMENT_INGESTED, project, key or name), lambda: _in(
         project, conversation or room_of(project), lambda language: voice.document_ingested(
-            name=name, language=language, agent_name=_agent(project))))
+            name=name, language=language, agent_name=_agent(project))), fact=True)
 
 
 def imported(project, *, ident: str, origin: str, counts: dict) -> bool:
@@ -645,11 +689,12 @@ def imported(project, *, ident: str, origin: str, counts: dict) -> bool:
         project, room_of(project), lambda language: voice.imported(
             origin=origin, new=int(counts.get("new") or 0),
             revision=int(counts.get("revision") or 0), beside=int(counts.get("beside") or 0),
-            language=language, agent_name=_agent(project))))
+            language=language, agent_name=_agent(project))), fact=True)
 
 
 def card_moved(project, *, card: str, notice: str, event_id: str, title: str = "",
-               removed: bool = False, conversation: str = "", pass_number: int = 0) -> str:
+               removed: bool = False, conversation: str = "", pass_number: int = 0,
+               until: str = "") -> str:
     """THE CARD'S DOOR MOVED IT (ADR-0055 D10) — said to the conversation its requester asked in,
     else the room, once per transition: `event_id` is the transition's own, so the door applying
     its effects again (a retry, the sweep) never says it twice.
@@ -673,12 +718,159 @@ def card_moved(project, *, card: str, notice: str, event_id: str, title: str = "
             project, conversation or conversation_for(project, card),
             lambda language: voice.card_moved(
                 notice, ref=card, title=title, removed=removed, language=language,
-                agent_name=_agent(project), pass_number=pass_number,
-                link=_where_to_try(project, card) if pass_number else ""))):
+                agent_name=_agent(project), pass_number=pass_number, until=until,
+                link=_where_to_try(project, card) if pass_number else "")
+            + (_and_its_requirement(project, card) if notice == "will_not_be_built" else "")),
+            fact=True):
         return "told"
     if said in _read(_store_path(project))["told"]:
         return "told already"
     raise RuntimeError("the conversation's door did not take it")
+
+
+def _and_its_requirement(project, card: str) -> str:
+    """For the role that tells that `card` will not be built: that the whole requirement it was of
+    is gone too. SEEN ON THE TRIAL: somebody withdrew what another person had asked
+    for, and that person was told of each step that it had been closed, and asked, four times in
+    four, whether to ask for the first of them again. NEVER RAISES: the card is told all the
+    same."""
+    from beeverforge.contracts.refs import canonical_ref
+    from beeverforge.product.module import ProductModule, _cited_requirement
+
+    try:
+        read = ProductModule(project, via="api").read_unwatched(canonical_ref(card).lstrip("#"))
+        number = _cited_requirement(getattr(read, "raw", "") or "")
+        said = _how_it_went(project, number) if number else ""
+    except Exception as exc:  # noqa: BLE001 — said as what is known: the card
+        log.warning("BEEVERFORGE_REQUIREMENT_OF_A_CARD_UNREAD project=%s card=%s (%s)",
+                    getattr(project, "name", "?"), card, str(exc)[:160])
+        return ""
+    return f" The whole request it was a step of, {said}" if said else ""
+
+
+def _how_it_went(project, number: int) -> str:
+    """How requirement `number` left force, as a fact for the role; "" while it stands."""
+    from beeverforge.product.module import ProductModule
+
+    found = ProductModule(project, via="api").context(refresh=True)
+    one = found.corpus.by_number(int(number)) if found.available else None
+    if one is None or one.is_live:
+        return ""
+    named = f"“{one.title or one.slug}” (REQ-{int(number):04d}), "
+    return named + (f"was replaced by REQ-{one.superseded_by:04d}, which carries it from now on."
+                    if one.superseded_by else
+                    "was withdrawn, all of it: nothing more of it will be built.")
+
+
+def _asked_for_in(project, number: int) -> list[str]:
+    """The conversations in which requirement `number`, or a change of it, was asked for: of its
+    deliveries, ended ones too, and of what was handed to the Tech Lead for it."""
+    from beeverforge.memory import store
+    from beeverforge.memory.ledger import DELIVERY, fold
+    from beeverforge.product.followup import a_requirements_loop
+    from beeverforge.roles import outbox
+
+    where = [str((x.context or {}).get("conversation") or "")
+             for x in fold(store.read(project.name, strict=True))
+             if x.kind == DELIVERY and a_requirements_loop(x) and int(x.subject) == int(number)]
+    for row in outbox.rows(project):
+        order = row.get("order") or {}
+        if str(row.get("number") or order.get("requirement") or "").lstrip("0") == str(int(number)):
+            where.append(str(row.get("conversation") or order.get("asked_in") or ""))
+    return list(dict.fromkeys(filter(None, where)))
+
+
+def requirement_gone(project, number: int, *, by: str = "", said_in: str = "") -> int:
+    """REQUIREMENT `number` IS OUT OF FORCE, and whoever asked for it is told so, once, in each
+    conversation it was asked in; not where that was said (`said_in`), nor in a private one of
+    whoever did it (`by`). How many are. NEVER RAISES: it is written.
+
+    KEPT FIRST, for their next message, and told `_meanwhile`: the role writes each in a turn of
+    its own, and whoever withdrew it waits for none of them; what a restart cuts is still kept."""
+    from beeverforge.product.conversation import person_of
+    from beeverforge.roles import news
+
+    told: list[tuple[str, str, str]] = []
+    try:
+        if not (said := _how_it_went(project, number)):
+            return 0
+        for where in _asked_for_in(project, number):
+            if where == said_in or (by and person_of(where) == by):
+                continue
+            event = _event_id(REQUIREMENT_GONE, project, str(number), said, where)
+            if event in _read(_store_path(project))["told"]:
+                continue
+            told.append((where, event, f"What was asked for here, {said}"))
+            news.keep_untold(project, *told[-1])
+        if told:
+            _meanwhile(lambda: [_told_now(project, *one) for one in told])
+    except Exception as exc:  # noqa: BLE001 — see the docstring
+        log.warning("BEEVERFORGE_REQUIREMENT_GONE_NOT_TOLD project=%s requirement=%s (%s)",
+                    getattr(project, "name", "?"), number, str(exc)[:160])
+    return len(told)
+
+
+def _meanwhile(run: Callable[[], object]) -> None:
+    """`run`, while whoever asked for this goes on."""
+    threading.Thread(target=contextvars.copy_context().run, args=(run,), daemon=True,
+                     name="product-news").start()
+
+
+def changed_again(project, *, card: str, conversation: str, key: str, said: str,
+                  now: bool = True, by_the_lead: bool = False, theirs: str = "") -> bool:
+    """WHAT WAS ASKED FOR IN `conversation` ON `card`, and told there as done, is not on it any
+    more: the change `key` took it off, asked by somebody else, or made by the Tech Lead. `said` is
+    what it said and says, `theirs` whether this conversation's was asked "before" or "after" the
+    other ("" when not known): written later is not asked later. A fact for the role that told it:
+    said `now`, or with that person's next message."""
+    from beeverforge.roles import news
+
+    who = ("the tech lead, who says why on the card" if by_the_lead else
+           "a request of somebody else" + {
+               "before": ", asked after this one",
+               "after": ", asked BEFORE this one and written after it"}.get(theirs, ""))
+    said = (f"What was asked for here on {card} was written on it, and was changed since by {who}. "
+            f"{said}")
+    event = _event_id(CHANGED_AGAIN, project, card, key, conversation)
+    # …for the Tech Lead's own, and when the conversation's door did not take what was said
+    if not (now and _told_now(project, conversation, event, said)):
+        news.keep_untold(project, conversation, event, said)
+    return True
+
+
+def _told_now(project, conversation: str, event: str, said: str) -> bool:
+    """Whether the role was handed `said` for `conversation`, now or before; what was kept of it for
+    that person's next message is kept no more."""
+    from beeverforge.roles import news
+
+    kept = _kept_untold(project, conversation, event)
+    if not (_once(project, event, lambda: (conversation, said), fact=True)
+            or event in _read(_store_path(project))["told"]):
+        return False
+    # what an earlier try kept was handed to the role now; what this one kept, with no role to
+    # ask, was not
+    if kept and _kept_untold(project, conversation, event) == kept:
+        news.keep_untold(project, conversation, event, "")
+    return True
+
+
+def not_changed_after_all(project, *, card: str, conversation: str, key: str) -> None:
+    """What `changed_again` kept for that person's next message is on the card again."""
+    from beeverforge.roles import news
+
+    event = _event_id(CHANGED_AGAIN, project, card, key, conversation)
+    if _kept_untold(project, conversation, event):
+        news.keep_untold(project, conversation, event, "")
+
+
+def _kept_untold(project, conversation: str, event: str) -> dict:
+    """The row that keeps `event` for that person's next message, if there is one."""
+    from beeverforge.roles import news, places
+    from beeverforge.roles.desk import _rows
+
+    row = next((r for r in reversed(_rows(places.home(project, conversation) / news.UNTOLD))
+                if r.get("event") == event), {})
+    return row if row.get("fact") else {}
 
 
 def _where_to_try(project, card: str) -> str:
@@ -747,6 +939,10 @@ def _preview_offered(project, card: str) -> bool:
         return False
 
 
+#: The review read the change, and something was written to it since (`voice._READY_REVIEW`).
+CHANGED_SINCE = "changed_since"
+
+
 def _stance(verdict) -> str:
     """What the automatic review said, as `verdict.headline`'s own word — "" when the verdict is
     not known here (None), which says nothing rather than "no review"."""
@@ -754,6 +950,9 @@ def _stance(verdict) -> str:
         return ""
     from beeverforge.review.verdict import headline
 
+    if isinstance(verdict, dict) and verdict.get("stale"):
+        # a pass wrote after the review: it was read, and what was read is not what is there now
+        return CHANGED_SINCE
     return str(headline(verdict if isinstance(verdict, dict) else {}).get("stance") or "")
 
 
@@ -796,7 +995,7 @@ def ready_to_try(project, *, card: str, pr_url: str, review: str = "",
                 ref=card, title=_title_of(project, card), card_url=_card_url(project, card),
                 review=review, preview=not preview_url and _preview_offered(project, card),
                 preview_url=preview_url, language=language, agent_name=_agent(project),
-                preview_starts_itself=_preview_starts_itself(project)))):
+                preview_starts_itself=_preview_starts_itself(project))), fact=True):
         return "told"
     if said in _read(_store_path(project))["told"]:
         return "told already"
@@ -812,7 +1011,6 @@ def ready_for_you(project, *, card: str, pr_url: str, verdict: dict | None = Non
                             preview_url=preview_url) == "told"
     except RuntimeError:
         return False
-
 
 
 # ── the change went in ───────────────────────────────────────────────────────────────────────────
@@ -881,10 +1079,14 @@ def went_in(project, *, card: str, pr_url: str, stages_follow: bool = False) -> 
     from beeverforge.product import voice
 
     said = _event_id(MERGED, project, card, pr_url)
+    # A STEP of what they asked for (#1292) when a delivery of the card is open: the delivery's own
+    # news says it all. A card with no delivery behind it has no news to come, so it is said here
+    step = bool(_deliveries_of(rows, card))
     if _once(project, said, lambda: _in(
             project, where, lambda language: voice.merged_for_you(
                 ref=card, title=_title_of(project, card), stages_follow=stages_follow,
-                language=language, agent_name=_agent(project)))):
+                language=language, agent_name=_agent(project))),
+            step=step, fact=not step):
         return "told"
     if _said_already(project, said):
         return "told already"
@@ -983,7 +1185,7 @@ def to_try_at_the_stage(project, *, card: str, where: str = "", run: str = "") -
             project, to, lambda language: voice.staged_for_you(
                 ref=card, title=_title_of(project, card), where=where, language=language,
                 agent_name=_agent(project))),
-            asks=mark(ACCEPTANCE, f"release-{str(card).lstrip('#')}")):
+            asks=mark(ACCEPTANCE, f"release-{str(card).lstrip('#')}"), fact=True):
         return "told"
     if _said_already(project, said):
         return "told already"
@@ -1025,11 +1227,14 @@ def tried_it_right(project, *, card: str, run: str, where: str = "", who: str = 
     if _once(project, event, lambda: _in(
             project, room_of(project), lambda language: voice.tried_and_right(
                 ref=card, title=_title_of(project, card), who=who, where=where, language=language,
-                agent_name=_agent(project)))):
+                agent_name=_agent(project))), fact=True):
         return "told"
     try:
         with _held(project, required=True) as path:
-            if event in _read(path)["told"]:
+            data = _read(path)
+            if event in data["unsaid"]:
+                return "not said: the role said nothing to the room"
+            if event in data["told"]:
                 return "told already"
     except (OSError, TimeoutError) as exc:
         raise RuntimeError(f"what the room was told could not be read ({exc})") from exc
@@ -1047,14 +1252,12 @@ def tried_and_right(project, *, card: str, run: str, where: str = "", who: str =
         return False
 
 
-__all__ = ["CARD_MOVED", "CI_RED", "DELIVERED", "DOCUMENT_INGESTED", "KINDS", "LANE_HELD",
-           "LANE_HELD_AGAIN_HOURS", "LANE_HELD_TIMES", "MERGED",
-           "PREVIEW_UP", "PRODUCERS", "PR_WAITING", "PR_WAIT_HOURS", "READY_FOR_YOU", "STAGED",
-           "STORE_FILE",
-           "TRIED", "card_moved", "ci_went_red", "conversation_for", "document_ingested",
-           "forget_record", "issues_of", "language_of", "lanes_held_at_the_gate", "merged_for_you",
-           "preview_up",
-           "pull_requests_at_the_gate", "ready_for_you", "ready_to_try",
-           "requester_conversation", "requester_of", "room_of", "say_to", "staged_for_you",
-           "to_room", "to_try_at_the_stage", "told_at_the_stage", "tried_and_right",
-           "tried_it_right", "went_in"]
+__all__ = [
+    "CARD_MOVED", "CI_RED", "DELIVERED", "DOCUMENT_INGESTED", "LANE_HELD", "LANE_HELD_AGAIN_HOURS",
+    "LANE_HELD_TIMES", "MERGED", "PREVIEW_UP", "PR_WAITING", "PR_WAIT_HOURS", "READY_FOR_YOU",
+    "STAGED", "STORE_FILE", "TRIED", "card_moved", "ci_went_red", "conversation_for",
+    "document_ingested", "forget_record", "issues_of", "language_of", "lanes_held_at_the_gate",
+    "merged_for_you", "preview_up", "pull_requests_at_the_gate", "ready_for_you", "ready_to_try",
+    "requester_conversation", "requester_of", "room_of", "staged_for_you", "to_room",
+    "to_try_at_the_stage", "told_at_the_stage", "tried_and_right", "tried_it_right", "went_in",
+]

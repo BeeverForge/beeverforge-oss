@@ -9,6 +9,8 @@ dragging the product package in behind it.
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -43,6 +45,19 @@ class ProductKnowledge(BaseModel):
     #: WHETHER A TURN NAMES THE PERSON ASKING to the service (`Knowledge-Person`, #916). Off unless
     #: said: the person's subject at the deployment's identity provider leaves the deployment.
     names_person: bool = False
+
+
+class ProductDocuments(BaseModel):
+    """`product.documents:` — a document source beside the file row (#274): `kind` (`mcp`),
+    `endpoint`, `scopes` (URI prefixes that bound the read) and `token_env` (credential
+    reference through the store)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    kind: str = "file"
+    endpoint: str = ""
+    scopes: list[str] = Field(default_factory=list)
+    token_env: str = ""
 
 
 class ProductConfig(BaseModel):
@@ -95,6 +110,11 @@ class ProductConfig(BaseModel):
     #: is already tomorrow in UTC. Empty → UTC, and the role is told it is UTC.
     timezone: str = ""
 
+    #: IGNORED: there is one way to converse, one continuing session per conversation
+    #: (`roles/session.py`, ADR-0061). Both words still load, so a registry written before names
+    #: either and is not refused.
+    conversation: Literal["classic", "session"] = "classic"
+
     #: branch the requirements live on
     docs_branch: str = "main"
 
@@ -135,6 +155,12 @@ class ProductConfig(BaseModel):
     #: kept configured but switched off, without deleting the section (an incident switch)
     enabled: bool = True
 
+    #: True when `product_first_source` created the product's code repository through its
+    #: `create` path (#260): the breakdown then waits until onboarding has proven its box on this
+    #: deployment. Omitted from a registry entry that never used that path, so such an entry is
+    #: byte for byte what it was.
+    awaiting_box_proof: bool = False
+
     #: WHERE THE CLIENT GOES TO TRY IT before it goes live (board #6). Named for them, not for the
     #: pipeline: the manifest already declares a staging environment for the platform to VERIFY,
     #: and that entry is a deploy ref and a health URL — machine coordinates, in the client's
@@ -149,6 +175,7 @@ class ProductConfig(BaseModel):
     #: the deployment switched the `beeverforge-knowledge` row on; None, and that row is not asked
     #: for this product, which its facts say in one line.
     knowledge: ProductKnowledge | None = None
+    documents: ProductDocuments | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -167,6 +194,10 @@ class ProductConfig(BaseModel):
         written = handler(self)
         if isinstance(written, dict) and written.get("knowledge", "") is None:
             written.pop("knowledge")
+        if isinstance(written, dict) and written.get("documents") is None:
+            written.pop("documents", None)
+        if isinstance(written, dict) and not written.get("awaiting_box_proof"):
+            written.pop("awaiting_box_proof", None)
         return written
 
 

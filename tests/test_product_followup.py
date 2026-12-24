@@ -8,73 +8,17 @@ with nobody aware.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-
 import pytest
 
 from beeverforge.memory.ledger import DELIVERY, QUESTION, open_loop
 from beeverforge.product.followup import (
-    Question,
     answered,
-    ask_text,
-    chase_text,
     delivered,
     delivered_text,
-    questions_from,
-    to_open,
 )
 from tests.the_tree_read_once import parsed
 
-
-def _obs(kind: str, ticket: int = 412):
-    """A REAL triage Observation — not a lookalike. The first fixtures here were a dataclass with
-    the field names followup.py had invented (`code`, `message`); fixture and code agreed with
-    each other and both were wrong about triage, so the tests were green while the loop was inert.
-    A fixture for another module's type must be that module's type."""
-    from beeverforge.product.triage import Observation
-
-    return Observation(ticket=ticket, kind=kind,
-                       detail="não diz o que acontece com um extrato já conciliado")
-
-
-@dataclass
-class _Ticket:
-    number: int
-    assignees: list[str] = field(default_factory=list)
-
-
 # ── asking the right person ─────────────────────────────────────────────────────────────────────
-
-def test_a_question_is_addressed_to_the_person_who_can_answer():
-    """"Somebody should clarify #412" is a message everybody reads and nobody owns."""
-    qs = questions_from([_obs("no-criteria")], [_Ticket(412, ["alice"])])
-    assert len(qs) == 1 and qs[0].person == "alice"
-
-
-def test_an_unowned_finding_is_still_asked_just_not_at_anybody():
-    """An unowned problem is still a problem — it just cannot be anybody's to answer yet."""
-    qs = questions_from([_obs("no-criteria")], [_Ticket(412)])
-    assert len(qs) == 1 and qs[0].person == ""
-
-
-def test_only_findings_a_PERSON_can_resolve_interrupt_somebody():
-    """Everything triage notices is worth writing down; only some of it is worth interrupting
-    somebody about. `closed-elsewhere` is real triage vocabulary — board hygiene the report
-    already covers — so it must stay out of anybody's mentions."""
-    assert questions_from([_obs("closed-elsewhere")], [_Ticket(412)]) == []
-
-
-def test_she_never_asks_the_same_thing_twice():
-    """Asking twice is indistinguishable, from the reader's side, from an agent not paying
-    attention — and it is how a channel learns her messages are noise."""
-    already = [open_loop(QUESTION, "412", owner="product", about="no-criteria", ts="T1")]
-    assert to_open([Question(412, "no-criteria", "x")], already, ts="T2") == []
-
-
-def test_a_DIFFERENT_question_about_the_same_ticket_is_still_asked():
-    already = [open_loop(QUESTION, "412", owner="product", about="no-criteria", ts="T1")]
-    out = to_open([Question(412, "stale", "parado há muito tempo")], already, ts="T2")
-    assert len(out) == 1 and out[0].about == "stale"
 
 
 # ── closing by observation ──────────────────────────────────────────────────────────────────────
@@ -181,34 +125,12 @@ def test_a_delivery_is_not_opened_twice_for_one_requirement(monkeypatch):
 
 # ── how it reads ────────────────────────────────────────────────────────────────────────────────
 
-def test_the_question_carries_the_mention_the_people_module_resolved():
-    """A wrong mention is worse than none, so this takes whatever `people.py` decided — a real id
-    when it identified somebody, a plain name when it could not."""
-    loop = open_loop(QUESTION, "412", owner="product", ts="T1",
-                     context={"asked": "e um extrato já conciliado?"})
-    assert "<@U1>" in ask_text(loop, mention="<@U1>")
-    assert "alice" in ask_text(loop, mention="alice")
-
-
-def test_the_reminder_says_it_is_a_reminder():
-    """Otherwise it reads as a new question the person missed, which is a small accusation."""
-    loop = open_loop(QUESTION, "412", owner="product", ts="T1", context={"asked": "x"})
-    text = chase_text(loop, language="pt-BR")
-    assert "voltando" in text and "perguntei" in text
-
-
-def test_the_reminder_offers_a_way_OUT_not_just_a_repeat():
-    """A chase somebody cannot answer with "not now" is just pressure."""
-    loop = open_loop(QUESTION, "412", owner="product", ts="T1", context={"asked": "x"})
-    assert "paro de cobrar" in chase_text(loop, language="pt-BR")
-
 
 def test_every_client_facing_sentence_avoids_delivery_jargon():
     from beeverforge.product.voice import jargon_in
 
-    loop = open_loop(QUESTION, "412", owner="product", ts="T1", context={"asked": "e o extrato?"})
     done = open_loop(DELIVERY, "7", owner="product", ts="T1")
-    for text in (ask_text(loop), chase_text(loop), delivered_text(done)):
+    for text in (delivered_text(done),):
         assert not jargon_in(text), f"jargon leaked: {jargon_in(text)} in {text!r}"
 
 
@@ -227,103 +149,3 @@ def _real_triage_kinds() -> set[str]:
                 and isinstance(getattr(node.value, "value", None), str):
             kinds.add(node.value.value)
     return kinds
-
-
-def test_ASKABLE_speaks_triages_actual_vocabulary():
-    """The first ASKABLE was five plausible codes invented in followup.py; triage emits ONE of
-    them. Every question silently failed the `code not in ASKABLE` check and the loop shipped
-    fully inert — eleventh instance of built-tested-reached-by-nothing, in code written the same
-    day as the guard for the tenth."""
-    from beeverforge.product.followup import ASKABLE
-
-    real = _real_triage_kinds()
-    assert real, "the scan found no kinds — triage.py changed shape and this guard went blind"
-    ghosts = set(ASKABLE) - real
-    assert not ghosts, (
-        f"ASKABLE names kinds triage never emits: {sorted(ghosts)}. Real vocabulary: {sorted(real)}"
-    )
-
-
-def test_questions_actually_come_out_of_a_REAL_triage_report():
-    """End to end through the genuine triage function — a fixture invented here could agree with
-    followup.py about field names and both be wrong about triage."""
-    from datetime import UTC, datetime, timedelta
-
-    from beeverforge.product.followup import questions_from
-    from beeverforge.product.triage import Ticket, triage
-
-    old = (datetime.now(UTC) - timedelta(days=40)).isoformat()
-    tickets = [Ticket(number=412, title="Conciliação", state="open", column="Backlog",
-                      body="sem critérios aqui", updated_at=old, assignees=["alice"])]
-    report = triage(tickets)
-    assert report.observations, "triage saw nothing wrong with a criteria-less stale ticket"
-
-    questions = questions_from(report.observations, tickets)
-    assert questions, (
-        "a real triage finding produced no question — the loop is inert again; check the field "
-        "names and ASKABLE against triage.py"
-    )
-    assert questions[0].person == "alice", "the assignee was not resolved as the person to ask"
-
-
-def test_she_never_floods_the_channel_with_questions():
-    """The first real sweep against a live 52-card backlog produced THIRTEEN questions in one
-    burst. Nobody answers thirteen questions — they mute the channel, and the fourteenth, the one
-    that mattered, goes unread."""
-    from beeverforge.product.followup import MAX_QUESTIONS_PER_PASS
-
-    many = [Question(ticket=n, code="no-criteria", text=f"pergunta {n}") for n in range(400, 420)]
-    assert len(to_open(many, [], ts="T1")) == MAX_QUESTIONS_PER_PASS
-
-
-def test_the_cap_counts_questions_ALREADY_waiting():
-    """Three new a week on top of ten unanswered is the same flood arriving slowly."""
-    from beeverforge.memory.ledger import QUESTION, open_loop
-    from beeverforge.product.followup import MAX_QUESTIONS_PER_PASS
-
-    outstanding = [open_loop(QUESTION, str(n), owner="product", about="stalled", ts="T0")
-                   for n in range(300, 300 + MAX_QUESTIONS_PER_PASS)]
-    many = [Question(ticket=n, code="no-criteria", text="x") for n in range(400, 410)]
-    assert to_open(many, outstanding, ts="T1") == [], "it asked more while N were unanswered"
-
-
-def test_a_batch_of_questions_is_ONE_message_with_ONE_reason():
-    """Observed in the client channel, 2026-07-28: three separate posts, each closing with the
-    same "enquanto isso não estiver claro..." paragraph. Repeated, a justification stops being a
-    reason and becomes wallpaper — and three posts in a row read as a machine emptying a queue
-    rather than a colleague asking something."""
-    from beeverforge.memory.ledger import QUESTION, open_loop
-    from beeverforge.product.followup import _WHY_ASKING_T, _say, ask_batch
-
-    loops = [(open_loop(QUESTION, str(n), owner="product", about="x", ts="T1",
-                        context={"title": f"Card {n}", "asked": "o que falta?"}), "")
-             for n in (280, 272, 141)]
-    text = ask_batch(loops, agent_name="Nina", language="pt-BR")
-
-    assert text.count(_say(_WHY_ASKING_T, "pt-BR")) == 1, "the reason is repeated per question again"
-    for n in (280, 272, 141):
-        assert f"#{n} (Card {n})" in text, f"#{n} lost its line or its title"
-    assert text.count("Nina:") == 1, "the signature repeats"
-
-
-def test_a_single_question_keeps_its_full_shape():
-    """One question is a sentence, not a bulleted list of one."""
-    from beeverforge.memory.ledger import QUESTION, open_loop
-    from beeverforge.product.followup import _WHY_ASKING_T, _say, ask_batch
-
-    loop = open_loop(QUESTION, "412", owner="product", about="x", ts="T1",
-                     context={"title": "Conciliação", "asked": "o que falta?"})
-    text = ask_batch([(loop, "<@U1>")], agent_name="Nina", language="pt-BR")
-    assert "•" not in text and "<@U1>" in text and _say(_WHY_ASKING_T, "pt-BR") in text
-
-
-def test_each_line_keeps_its_OWN_person():
-    """A batch must not flatten who is being asked what — the whole point of naming somebody."""
-    from beeverforge.memory.ledger import QUESTION, open_loop
-    from beeverforge.product.followup import ask_batch
-
-    a = open_loop(QUESTION, "1", owner="product", about="x", ts="T1", context={"asked": "q"})
-    b = open_loop(QUESTION, "2", owner="product", about="x", ts="T1", context={"asked": "q"})
-    text = ask_batch([(a, "<@U1>"), (b, "")], agent_name="", language="pt-BR")
-    assert "<@U1> — sobre o #1" in text
-    assert "sobre o #2" in text and text.count("<@U1>") == 1

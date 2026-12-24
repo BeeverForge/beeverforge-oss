@@ -249,8 +249,10 @@ CODING_PHASES: frozenset[str] = frozenset({
 #: `product_same` joined them with the semaphore on what becomes work (#266 slice 3): `none` or an
 #: item's number, read by `ProductModule._same_as` and by no person — a translated `nenhum` would
 #: read as no verdict, and the closest item would be taken for a match nobody judged.
+#: `product_documents` copies passages of a document word for word, checked against it by code: a
+#: passage in another language than the document's is one that is not there.
 MACHINE_PHASES: frozenset[str] = frozenset({"product_confirm", "product_accept", "product_same",
-                                            "prove"})
+                                            "product_documents", "prove"})
 
 #: THE CATALOGUE of phases whose output a HUMAN reads: the tech-lead's answers and diagnoses, the
 #: sizer's verdict, and everything else the product role says. Documentation of what exists today,
@@ -267,9 +269,6 @@ HUMAN_PHASES: frozenset[str] = frozenset({
     # already carries the requirement's own words around them — an English block between two
     # Portuguese ones reads as two different people wrote the ticket
     "product_align",
-    # THE CARD A PERSON ASKED FOR (#383): the draft is the card the client opens, and the judge's
-    # `ask` is the question the role puts to the person when the card cannot be filed yet
-    "product_card_draft", "product_card_judge",
     # ANOTHER PASS ON A CHANGE THAT WAITS ON ITS REQUESTER (#448): the criteria it drafts are
     # written onto the card they open, and the instruction is shown to them before the yes
     "product_adjust_draft",

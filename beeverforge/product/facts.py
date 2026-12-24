@@ -26,31 +26,11 @@ possible. `module.py` logs one line per pass with the file and gap counts for th
 PURE TEXT OVER WHAT THE MODULE ALREADY READ. The board came from `_board_cards()` (one paginated
 query behind the snapshot cache); the ledger from `memory.store.read`. This module renders and
 writes; it reaches no provider, so it can keep the role's promise never to raise.
-
-AND THE PRODUCT AS THE PANEL SHOWS IT (#267). When the module hands in the product's read model
-(`product/model.py`), the pack gains its files — `now.md` (the floor, the live jobs and why, what
-waits on whom), `history.md` (the version in production, deliveries, finished jobs, who asked),
-`requirements.md` (with `Asked by`), `documents.md` (what the context repository's ingestion
-could not read, and why — #269), a file per card under `cards/` and per pull request under
-`pulls/` — and `board.md` becomes the product's WHOLE board, every member's, with no window.
-Every file here, the three above included, is written through the model's withholdings: no name
-from another conversation, no spend, no credential.
-
-AND THE CHAIN (#268 slice 3). With the model, an answer's pack carries `chain.md`
-(`product/chain.py`): every requirement walked to production through its card, its job, its pull
-request, the deploy and the release tag, and every flow across the sources to the code that serves
-it — the model's chain crossed with the system map's, through the same withholdings.
-
-AND WHAT THE ENGINE FOUND IN THE PRODUCT'S MEMORY (#269 slice 2, ADR-0053 D8): `found/` holds the
-engine's search before the turn and, one file per round, the searches the role asked for with
-`[[BUSCA: …]]` — each hit with its citation (`product/index/retrieval.py`). A round's file is
-written after the pack, into it, and the manifest gains its line (`add_file`).
 """
 
 from __future__ import annotations
 
 import logging
-import re
 import shutil
 from pathlib import Path
 
@@ -65,7 +45,6 @@ from beeverforge.memory.ledger import (
     waiting,
 )
 from beeverforge.techlead.pack import _MIN_BODY, _PREFIX, _exclude, manifest
-from beeverforge.util import utf8
 
 log = logging.getLogger("beeverforge.product")
 
@@ -74,17 +53,6 @@ OWNER = "product"
 
 #: The files, in the order the manifest lists them.
 FILES = ("board.md", "loops.md", "decisions.md")
-
-#: The read model's own files (#267), listed after those, and the directories it writes a file per
-#: card and per pull request into. Nothing else is written: a name outside these is refused.
-#: `chain.md` is the traceability chain (#268 slice 3, `product/chain.py`): the model's first chain
-#: joined to the system map's second, walked for every requirement. `documents.md` names what the
-#: context repository holds, and what in it could not be read (#269).
-MODEL_FILES = ("now.md", "history.md", "requirements.md", "chain.md", "documents.md")
-MODEL_DIRS = ("cards", "pulls")
-#: What the engine found in the product's memory for this turn (#269 slice 2) — a file per search.
-FOUND_DIR = "found"
-
 
 # ── rendering ───────────────────────────────────────────────────────────────────────────────────
 
@@ -167,36 +135,6 @@ def render_decisions(rows: list[Loop]) -> str:
     return "\n".join(lines) + "\n"
 
 
-#: How many of a conversation's writes `decisions.md` lists, the newest; the rest are counted.
-WRITTEN_MAX = 400
-
-
-def render_written(rows: list[dict]) -> str:
-    """WHAT EVERY YES OF THIS CONVERSATION WROTE, card by card — `rows` are the transcript's
-    (`transcript.rows_of`), and each carries what the platform recorded of it: the act, the card,
-    who said yes, whether it was written, and the sentence that says the decision. Asked the next
-    morning which cards twelve confirmed waits were about, the role had only its own sentences."""
-    lines = ["## What the yeses of this conversation wrote, card by card", "",
-             "The platform's record, newest first. Answer \"did you record it?\" and \"which "
-             "cards?\" "
-             "from here, and never from what you remember saying. A card not listed was not "
-             "written in this conversation.", ""]
-    found = []
-    for row in sorted(rows, key=lambda r: str(r.get("ts") or ""), reverse=True):
-        extra = row.get("extra") if isinstance(row.get("extra"), dict) else {}
-        for one in extra.get("performed") or ():
-            outcome = ("written" if one.get("written") else "already so, nothing new written"
-                       if one.get("unchanged") else "NOT written")
-            by = f" — the yes of {one['by']}" if one.get("by") else ""
-            found.append(f"- {str(row.get('ts') or '?')[:16]} {one.get('act') or '?'} "
-                         f"{one.get('card') or ''} — {outcome}{by}: {one.get('said') or ''}")
-    if not found:
-        return "\n".join([*lines, "No yes has written anything in this conversation."]) + "\n"
-    more = len(found) - WRITTEN_MAX
-    return "\n".join([*lines, *found[:WRITTEN_MAX],
-                      *([f"- and {more} older ones, not listed"] if more > 0 else [])]) + "\n"
-
-
 def _loop_line(loop: Loop) -> str:
     asked = str((loop.context or {}).get("asked", "") or "").strip()
     chased = f", chased {loop.chased_ts[:10]}" if loop.chased_ts else ""
@@ -214,56 +152,22 @@ def _number(card) -> int:
 
 # ── gathering ───────────────────────────────────────────────────────────────────────────────────
 
-def gather(project_name: str, cards, *, read=None, model=None, speaker: str = "",
-           chain: str = "", audience: str = "internal",
-           found: dict[str, str] | None = None, written=None) -> tuple[dict[str, str], list[str]]:
+def gather(project_name: str, cards, *, read=None) -> tuple[dict[str, str], list[str]]:
     """`(files, gaps)` — the pack's files, and every fact that could NOT be gathered.
 
-    Without a `model` these are the three renderings below. With the product's read model
-    (#267) its files join them, `board.md` becomes its whole board, and its gaps join these.
-    `speaker` is the person the turn answers — the one person the files may call "you" — or ""
-    when the pack may be read by another conversation's turn. `chain` is the traceability chain's
-    text (#268 slice 3), or "" for a pack that carries none. `audience` is which documents the
-    turn may be shown by name (#269, `documents/record.py::turn_audience`): the client's unless
-    the caller says the turn answers one of the product's own people in private. `found` is the
-    engine's search before the turn, as files under `found/` (#269 slice 2).
-
-    EVERY FILE LEAVES THROUGH THE MODEL'S WITHHOLDINGS, the three below included: a loop's `about`
-    is often a private conversation's key, and a key is a person's id — and a hit of the search
-    quotes a document or a conversation, which can name anybody."""
-    from beeverforge.product.model import Names, finish, render
+    EVERY FILE LEAVES THROUGH THE WITHHOLDINGS (`model.finish`): a loop's `about` is often a
+    private conversation's key, and a key is a person's id."""
+    from beeverforge.product.model import Names, finish
 
     files, gaps = _pack(project_name, cards, read=read)
-    if written is not None:
-        # WHAT EACH YES OF THIS CONVERSATION WROTE, beside the decisions it asked for: `written`
-        # reads the conversation's own lines, and a read that failed is a gap, never "no yes"
-        try:
-            files["decisions.md"] = "\n".join(
-                x for x in (files.get("decisions.md"), render_written(written())) if x)
-        except Exception as exc:  # noqa: BLE001 — a gap, with its reason
-            gaps.append(f"what a yes wrote in this conversation could not be read ({exc}) — it is "
-                        f"not known, never that nothing was written")
-    files.update({name: text for name, text in (found or {}).items()
-                  if name.startswith(f"{FOUND_DIR}/")})
-    names = Names(getattr(model, "people", ()) or (), speaker=speaker)
+    names = Names(())
     files = {name: finish(text, names) for name, text in files.items()}
-    if model is not None:
-        # THE MODEL OWNS THE BOARD: its `board.md` is every member's whole board, and a board it
-        # could not read is its own gap, per member. Its files leave `render` already withheld.
-        files.pop("board.md", None)
-        gaps = [g for g in gaps if g != _BOARD_UNREAD]
-        files.update(render(model, speaker=speaker, audience=audience))
-        gaps += list(model.gaps)
-    if chain:
-        # THE CHAIN LEAVES THROUGH THE SAME WITHHOLDINGS: it names requirements, cards and code,
-        # and a card's title can carry anything a person typed
-        files["chain.md"] = finish(chain, names)
     # THE GAPS ARE WRITTEN TOO — into the manifest — and a read that failed says why in the words
     # of whatever failed, which is not ours to trust with a name or a token.
     return files, [finish(gap, names) for gap in gaps]
 
 
-#: The gap a failed board read leaves — one sentence, so the model's board can take its place.
+#: The gap a failed board read leaves.
 _BOARD_UNREAD = ("the board could not be read for this message — the platform could not look; "
                  "do not report any card as absent, say the board was not readable")
 
@@ -301,34 +205,9 @@ def _pack(project_name: str, cards, *, read=None) -> tuple[dict[str, str], list[
 # ── writing ─────────────────────────────────────────────────────────────────────────────────────
 
 def _ordered(files: dict[str, str]) -> list[str]:
-    """The names this pack may write, in the order the manifest lists them: the three, the model's
-    files, then a file per card and per pull request.
-
-    A NAME IS ADMITTED, NEVER TRUSTED. Only the names above, or ONE file directly under one of
-    `MODEL_DIRS` whose name is a plain word — never a path that climbs out of the pack."""
-    fixed = [n for n in (*FILES, *MODEL_FILES) if n in files]
-    nested = sorted(n for n in files if _one_file_under(n))
-    return fixed + nested
-
-
-def _listed(written: list[str]) -> list[str]:
-    """What the manifest lists: every file by name, and a directory of files as ONE line with its
-    count and its naming — a board of two thousand cards is two thousand files, and a README that
-    lists them all is an index the role pays to read before it has read anything. The searches
-    under `found/` are a few a turn, each named."""
-    out = [name for name in written if "/" not in name or name.startswith(f"{FOUND_DIR}/")]
-    for folder, what in (("cards", "card"), ("pulls", "pull request")):
-        count = sum(1 for name in written if name.startswith(f"{folder}/"))
-        if count:
-            out.append(f"{folder}/<project>-<ref>.md ({count} file{'s' if count > 1 else ''}, "
-                       f"one per {what})")
-    return out
-
-
-def _one_file_under(name: str) -> bool:
-    folder, _, leaf = str(name).partition("/")
-    return (folder in (*MODEL_DIRS, FOUND_DIR) and bool(leaf) and "/" not in leaf
-            and "\\" not in leaf and not leaf.startswith(".") and leaf.endswith(".md"))
+    """The names this pack may write, in the order the manifest lists them: `FILES` and no
+    other."""
+    return [n for n in FILES if n in files]
 
 
 #: THE PACK'S ONE NAME (lot 6, slice 2). It was `pack_dir`'s random eight hex per pass, and the
@@ -363,10 +242,8 @@ def write_facts(root: Path, *, files: dict[str, str], gaps: list[str]) -> Path |
         for name in _ordered(files):
             body = files.get(name, "")
             if body and len(body.strip()) >= _MIN_BODY:
-                (into / name).parent.mkdir(parents=True, exist_ok=True)
                 (into / name).write_text(body, encoding="utf-8")
                 written.append(name)
-        written = _listed(written)
         (into / "README.md").write_text(manifest(into.name, written, list(gaps)),
                                         encoding="utf-8")
         if (root / ".git").is_dir():
@@ -378,123 +255,3 @@ def write_facts(root: Path, *, files: dict[str, str], gaps: list[str]) -> Path |
         log.warning("could not write the product facts (%s) — answering from the prompt's own "
                     "sections", exc)
         return None
-
-
-def add_file(into: Path, name: str, body: str) -> bool:
-    """One more file in a pack already written — a round of the role's `[[BUSCA: …]]` searches
-    (#269 slice 2) — and its line in the manifest, so the README still names every file. Admitted
-    like every other name (`_one_file_under`); False when it is not, or could not be written —
-    nothing at all is written when the README is not UTF-8 text and so could not name it."""
-    if not _one_file_under(name) or not str(name).startswith(f"{FOUND_DIR}/"):
-        log.warning("refusing to add %r to the product facts: not a file under %s/", name,
-                    FOUND_DIR)
-        return False
-    try:
-        return _added(Path(into), name, lambda target: target.write_text(body, encoding="utf-8"))
-    except OSError as exc:  # noqa: BLE001 — a search that could not be written is said by the caller
-        log.warning("could not add %s to the product facts (%s)", name, exc)
-        return False
-
-
-def _added(into: Path, name: str, write) -> bool:
-    """`write` the file `name` under `into` and name it in the pack's README — or, when the README
-    is not UTF-8 text, write nothing and say so: a file the README cannot name is not added, so
-    the README still names every file the pack holds."""
-    readme = into / "README.md"
-    text, unread = utf8.decode(readme.read_bytes(), f"{into.name}/README.md")
-    if text is None:
-        log.warning("could not add %s to the product facts: %s Nothing was written.", name,
-                    unread)
-        return False
-    target = into / name
-    target.parent.mkdir(parents=True, exist_ok=True)
-    write(target)
-    named = _with_line(text, f"- `{into.name}/{name}`")
-    if named != text:
-        readme.write_text(named, encoding="utf-8")
-    return True
-
-
-def _with_line(text: str, line: str) -> str:
-    """The README's `text` naming `line`: before the closing section on what could not be read,
-    or at its end."""
-    if line in text:
-        return text
-    marker = "\n\n## What could NOT be read"
-    return (text.replace(marker, f"\n{line}{marker}", 1) if marker in text
-            else f"{text.rstrip()}\n{line}\n")
-
-
-#: The one kind of file a pack holds that is not text: an image a person attached (#336), put in
-#: front of the role as itself — named by its place in the message, never by what it was called.
-_ATTACHED_IMAGE = re.compile(r"^attached-\d{1,2}\.(?:png|jpe?g|gif|webp)$")
-
-
-#: What a pack may hold besides its facts, written by the role that is going to read them (lot 6,
-#: slice 2): the tables a prompt used to paste and the procedures it used to carry, as files the
-#: role opens when a question or an act needs them. A file by name, or one directly under a folder.
-LOOKUP_FILES = ("index.md", "glossary.md", "capabilities.md")
-LOOKUP_DIRS = ("acts", "how-to")
-
-
-def add_lookup(into: Path, files: dict[str, str]) -> bool:
-    """The role's lookup files, written into a pack already there and named in its README (once,
-    in a fixed order): False when one was refused or could not be written, and then the caller
-    keeps the prompt that carries what the files would have held. Nothing is written when the
-    README is not UTF-8 text and so could not name them."""
-    into = Path(into)
-    names = [n for n in LOOKUP_FILES if n in files]
-    for folder in LOOKUP_DIRS:
-        names += sorted(n for n in files if n.startswith(f"{folder}/"))
-    refused = [n for n in files if n not in names or not _lookup_name(n)]
-    if refused:
-        log.warning("refusing to add %s to the product facts: not a lookup file", refused)
-        return False
-    try:
-        readme = into / "README.md"
-        text, unread = utf8.decode(readme.read_bytes(), f"{into.name}/README.md")
-        if text is None:
-            log.warning("could not add the lookup files to the product facts: %s", unread)
-            return False
-        listed = []
-        for name in names:
-            target = into / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(files[name], encoding="utf-8")
-            if "/" not in name:
-                listed.append(f"- `{into.name}/{name}`")
-        for folder, what in (("acts", "the procedure of one act of yours"),
-                             ("how-to", "how to do one thing")):
-            count = sum(1 for n in names if n.startswith(f"{folder}/"))
-            if count:
-                listed.append(f"- `{into.name}/{folder}/<name>.md` ({count} files, {what})")
-        for line in listed:
-            text = _with_line(text, line)
-        readme.write_text(text, encoding="utf-8")
-        return True
-    except OSError as exc:  # noqa: BLE001 — said by the caller, which then keeps the long prompt
-        log.warning("could not add the lookup files to the product facts (%s)", exc)
-        return False
-
-
-def _lookup_name(name: str) -> bool:
-    folder, _, leaf = str(name).partition("/")
-    if not leaf:
-        return name in LOOKUP_FILES
-    return (folder in LOOKUP_DIRS and "/" not in leaf and "\\" not in leaf
-            and not leaf.startswith(".") and leaf.endswith(".md"))
-
-
-def add_image(into: Path, name: str, data: bytes) -> bool:
-    """An image attached to the message, as itself, under `found/` — False when the name is not
-    one an attachment is given, or it could not be written (as for `add_file`, nothing is written
-    when the README is not UTF-8 text)."""
-    folder, _, leaf = str(name).partition("/")
-    if folder != FOUND_DIR or not _ATTACHED_IMAGE.match(leaf):
-        log.warning("refusing to add %r to the product facts: not an attached image", name)
-        return False
-    try:
-        return _added(Path(into), name, lambda target: target.write_bytes(data))
-    except OSError as exc:  # noqa: BLE001 — said by the caller
-        log.warning("could not add %s to the product facts (%s)", name, exc)
-        return False

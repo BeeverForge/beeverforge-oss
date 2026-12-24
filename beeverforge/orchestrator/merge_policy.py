@@ -4,11 +4,85 @@ Pure logic — the orchestrator applies the decision via the forge/tracker."""
 
 from __future__ import annotations
 
-from beeverforge.adapters.forge.base import ReviewEvent
+import logging
+import time
+from dataclasses import dataclass
+
+from beeverforge.adapters.abilities import FORGE
+from beeverforge.adapters.forge.base import GatesNotListed, ReviewEvent, merge_gates_of
 from beeverforge.contracts import Manifest, ReviewResult, RunResult
+from beeverforge.contracts.checks import verifies
 from beeverforge.contracts.forge_capabilities import can, cannot
 from beeverforge.contracts.review import not_a_verdict, unread_words
+from beeverforge.contracts.run import MergeHold
 from beeverforge.policy.profiles import ResolvedProfile
+
+log = logging.getLogger(__name__)
+
+#: Why a project's merge does not take the commit that was read: it keeps what it always had (the
+#: merge armed on the forge, and a person after a correction).
+HUMAN, NOT_WATCHED, CANNOT_NAME, QUEUE, UP_TO_DATE, NO_BUILD, NOT_LISTED = (
+    "human", "not-watched", "cannot-name", "queue", "up-to-date", "no-build", "not-listed")
+_ASKS = 3
+
+
+class TheBaseWasNotRead(RuntimeError):
+    """The forge did not say what stands between a commit and the base. Not "it cannot": the job
+    stops here and is asked again, rather than merging by the other road on a guess."""
+
+
+@dataclass(frozen=True)
+class Takes:
+    """Whether the merge takes exactly the commit that was read, and, when not, why."""
+
+    yes: bool
+    why: str = ""
+
+
+def takes_the_commit_that_was_read(manifest: Manifest, forge: object, base: str, *,
+                                   watched: bool = True, pause: float = 2.0) -> Takes:
+    """THE ONE ANSWER to "does this project's merge take the commit that was read?", asked by
+    every reader. With `merge_policy: auto` it does: nothing is armed, the job asks the forge to
+    merge that commit once the checks the base requires have passed, and a correction is read
+    again by a new review and goes in the same way. It cannot where nothing would say the commit
+    passed (a base that requires no build), where the forge cannot name the commit it merges, where
+    the branch merges through a queue, or when no job follows the run: there the project keeps
+    what it had.
+
+    A READ THAT FAILED IS ASKED AGAIN and, still failing, raises `TheBaseWasNotRead`; it is never
+    taken for "cannot". A forge that says it cannot list the gates, or has no way to, is a known
+    "cannot": it answers `NOT_LISTED`."""
+    if manifest.merge_policy != "auto":
+        return Takes(False, HUMAN)
+    if not watched:
+        return Takes(False, NOT_WATCHED)
+    if not callable(FORGE.ask(forge, "complete_named")):
+        return Takes(False, CANNOT_NAME)
+    if not callable(FORGE.ask(forge, "merge_gates")):
+        return Takes(False, NOT_LISTED)
+    for attempt in range(_ASKS):
+        rows = merge_gates_of(forge, base)
+        if isinstance(rows, GatesNotListed):
+            return Takes(False, NOT_LISTED)
+        if isinstance(rows, list):
+            rows = [r for r in rows if isinstance(r, dict)]
+            for kind, why in (("queue", QUEUE), ("up-to-date", UP_TO_DATE)):
+                if any(r.get("kind") == kind for r in rows):
+                    return Takes(False, why)
+            return (Takes(True) if any(verifies(r.get("blocking"), r.get("kind")) for r in rows)
+                    else Takes(False, NO_BUILD))
+        log.info("the gates of %s were not read (try %d of %d)", base, attempt + 1, _ASKS)
+        if attempt + 1 < _ASKS:
+            time.sleep(pause)
+    raise TheBaseWasNotRead(f"the forge did not answer in time with what it requires of a merge "
+                            f"into {base}")
+
+
+def rejects(review: ReviewResult | None) -> bool:
+    """A review that rejects. The one definition: such a change never merges by itself when its
+    commit is the one that was read, whatever the project's review mode."""
+    return review is not None and review.decision == "rejected"
+
 
 _EVENT: dict[str, ReviewEvent] = {
     "approved": "approve",
@@ -130,6 +204,11 @@ PART_OF_ANOTHER_FACT: dict[str, str] = {
     "test_census_after": "qualifies `test_census_before`, not a fact of its own. The two are one "
                          "comparison — before against after — and `_pr_body`'s census line "
                          "already reads both to render the delta a person sees.",
+    "read_commit": "qualifies `review`, not a fact of its own. It only says that the verdict being "
+                   "judged is a reading of a pull request that waited, of the commit it read; what "
+                   "holds the merge there is the review's rejection, which the `review` row of the "
+                   "body already tells, and the check that settles nothing over it is the "
+                   "`check_settles` qualifier above.",
     "level": "qualifies `needs_a_human`, not a fact of its own. `assessment.level` is the same "
              "`RiskAssessment` `of_attempt` builds and `needs_a_human` already reads off; "
              "`_pr_body` already renders it — `assessment.level.value` — in the sentence "
@@ -140,15 +219,25 @@ PART_OF_ANOTHER_FACT: dict[str, str] = {
 def should_auto_merge(manifest: Manifest, result: RunResult, *,
                      profile: ResolvedProfile | None = None,
                      check_settles: bool = False) -> bool:
+    """Whether the factory may merge this change by itself: nothing holds it (`first_hold`)."""
+    return not first_hold(manifest, result, profile=profile, check_settles=check_settles)
+
+
+def first_hold(manifest: Manifest, result: RunResult, *,
+               profile: ResolvedProfile | None = None,
+               check_settles: bool = False) -> str:
+    """THE NAME OF THE FIRST THING THAT HOLDS THIS MERGE FOR A PERSON, or "": the one policy, asked
+    by the factory's own merge and by a Tech Lead's session before its own. Each branch answers
+    what it held on, so the reason is never worked out a second time (`hold_of`)."""
     if manifest.merge_policy != "auto":
-        return False
+        return "policy"
     if not result.all_passed:
-        return False
+        return "checks"
     # ADR-0014: only a BLOCKING review gates the merge. An advisory review informs a human via a
     # PR comment; the deterministic gates (validations, below) are the real merge floor.
     if (manifest.review_mode == "blocking"
             and result.review is not None and result.review.decision == "rejected"):
-        return False
+        return "rejected"
     # THE PLAN IS VERIFIED, NOT JUDGED (proof at the source). Each criterion's proof was fixed
     # before the card started, and the plan holds the merge only for what it says: a criterion
     # found not met, a proof that did not happen (no test for a `test`, a gate that did not run),
@@ -160,10 +249,13 @@ def should_auto_merge(manifest: Manifest, result: RunResult, *,
     # with `check_settles`. It settles what the factory could not VERIFY, and nothing the plan
     # holds for a person whatever a check says (`the_plan_holds_for_a_person`): a criterion found
     # not met, a declared `manual-verify`. Everything below is still asked.
+    # …AND NOTHING OF A REVIEW THAT REJECTED the commit that was read: a check does not undo it
+    check_settles = check_settles and not (result.read_commit is not None
+                                           and rejects(result.review))
     if result.proofs:
         if the_plan_holds(result) and not (check_settles and manifest.merge_verified_by
                                            and not the_plan_holds_for_a_person(result)):
-            return False
+            return "plan"
     # NOTHING EXECUTED WHAT THE CARD ASKED FOR (#447), and that holds WHATEVER the review mode —
     # for a result written before proofs, read as it always was. Advisory review leaves the
     # deterministic gates as the merge floor (ADR-0014) — and this is the case where the floor has
@@ -173,30 +265,30 @@ def should_auto_merge(manifest: Manifest, result: RunResult, *,
     elif (result.review is not None and _not_verified(result.review)
             and not verified_in_its_kind(result)
             and not (check_settles and manifest.merge_verified_by)):
-        return False
+        return "not-verified"
     # A REVIEW THAT JUDGED NOTHING (#131) is no review, and a review was asked for: the job holds
     # on one before it gets here (`JobRunner.run`), and this is the same answer in the policy,
     # whatever the review mode — advisory mode reads a rejection as information, and this one
     # carries none.
     reviewed = None if result.review is None or not_a_verdict(result.review) else result.review
     if result.review is not None and reviewed is None:
-        return False
+        return "review-unread"
     # Suppressions that SURVIVED the suppression-repair loop (ADR-0011). A HARD suppression
     # (noqa / type: ignore / nosec) always goes to a human. A coverage pragma may auto-merge —
     # but ONLY when an INDEPENDENT review has vetted it (the reviewer caught #207 and passed
     # #69's legit wiring); with no reviewer, ANY surviving suppression stays human-gated (#12).
     if result.added_suppressions:
         if _hard_suppressions(result.added_suppressions):
-            return False
+            return "suppression"
         if reviewed is None:  # an unread review vetted nothing (#131)
-            return False
+            return "suppression-unread"
     # A CHANGE THAT LOOSENS THE PROJECT'S OWN CHECKS (`policy/loosened.py`) — an ignore added, a
     # threshold lowered, a check tool moved back, a gate step removed or made soft — is the
     # suppression's configuration-sized sibling, and no review vets it: seen on a deployment, a
     # repair that put a lint rule on the ignore list merged because the review that flagged it is
     # advisory. A person decides, told exactly what moved.
     if result.checks_loosened:
-        return False
+        return "loosened"
     # RISK IS ASKED IN ONE PLACE NOW, and that place answers a wider question than this loop did.
     # The loop walked the components the diff MATCHED and looked for `high` — so a change matching
     # NO component walked an empty list, found nothing, and merged. A path the manifest never
@@ -208,27 +300,27 @@ def should_auto_merge(manifest: Manifest, result: RunResult, *,
 
     assessment = of_attempt(manifest, result)
     if assessment.needs_a_human:
-        return False
+        return "risk"
     # THE THING BEING MEASURED CANNOT ALSO MOVE THE RULER. A change that edited the manifest naming
     # its own gates, the profile saying what the project is, or the CI configuration is human-gated
     # by definition — not refused, and nothing is lost: it is exactly the ticket a person signs off.
     # `roles/executor.md` asked for this in prose, which is the weak form of a rule.
     if result.protected_hits:
-        return False
+        return "protected"
     # AND THE OTHER HALF OF THE SAME QUESTION, WHICH IS NOT A FINDING ABOUT THIS CHANGE. A build
     # that cannot read its own protected-path floor cannot say which paths were protected, and the
     # honest answer to "may this merge by itself" is no. Read as its own field rather than smuggled
     # in as a list of paths: the record a human is shown must not claim the client's change touched
     # files it did not touch. `policy/protected.floor_unreadable` carries the reasoning.
     if result.floor_unreadable:
-        return False
+        return "floor"
     # AND THE READ THE OTHER THREE GATES DEPEND ON (#251). `risk_of_attempt`, `protected_hits` and
     # the per-component gate selection are all answers ABOUT THE DIFF, and with the diff unread
     # all three answer "nothing" — so this attempt reaches here looking cleaner than one that was
     # measured. It is the same shape as the floor above, one layer earlier: not a finding about
     # the change, and still no as the answer to "may this merge by itself".
     if result.diff_unreadable:
-        return False
+        return "diff"
     # THE CENSUS. A suite that stopped COLLECTING tests exits 0 exactly as convincingly as one that
     # passed them, and only the exit code was ever read (`policy/census.py`).
     #
@@ -240,7 +332,7 @@ def should_auto_merge(manifest: Manifest, result: RunResult, *,
     before = result.test_census_before
     after = result.test_census_after
     if before is not None and (after is None or after < before):
-        return False
+        return "tests"
     # THE PROJECT'S CLASS MAY STRENGTHEN THIS GATE AND MAY NEVER WEAKEN IT. A profile declares
     # what a risk level COSTS in this kind of project — a regulated client sends `high` to a
     # person even where the manifest says `auto` — so it is asked after the checks above and can
@@ -250,9 +342,9 @@ def should_auto_merge(manifest: Manifest, result: RunResult, *,
         # the unresolved profile as "no extra opinion" would auto-merge a regulated project under
         # generic rules precisely when the wiring is wrong, which is the failure that must not be
         # silent. The direction is closed, the same way the floor's is.
-        return False
+        return "class-unresolved"
     if profile is not None and profile.requires_human(assessment.level):
-        return False
+        return "class"
     # THE KNOWLEDGE GATE (ADR-0046). `enforce` sends an amber change to a person and refuses a dark
     # one an unattended merge; `advise` informs and moves nothing — the stance is in the body.
     # A GATE THAT COULD NOT RUN IS NOT A PASSING GATE (#457): under `enforce` an unread change
@@ -260,13 +352,75 @@ def should_auto_merge(manifest: Manifest, result: RunResult, *,
     # diff takes (#251); under `advise` it stays informational.
     if manifest.okf_gate == "enforce" and (
             result.knowledge_stance in {"amber", "dark"} or result.knowledge_unreadable):
-        return False
+        return "knowledge"
     # A LOOK BEFORE THE MERGE (ADR-0050 D9). The operator requires a person to see this project
     # running before a change lands, and the person who merges is that acknowledgement — so the
     # factory never merges it by itself. The pull request goes to a person like every hold above.
     if result.preview_required:
-        return False
-    return True
+        return "look"
+    return ""
+
+
+def hold_of(manifest: Manifest, result: RunResult, *,
+            profile: ResolvedProfile | None = None) -> MergeHold | None:
+    """What holds this merge for a person, with what it names and the criteria counted; None when
+    nothing does. WHICH hold is `first_hold`'s answer; this adds only what is in it."""
+    kind = first_hold(manifest, result, profile=profile)
+    if not kind:
+        return None
+    if kind == "plan":
+        return _what_the_plan_holds_on(result)
+    if kind in ("rejected", "not-verified"):
+        from beeverforge.review.verdict import criteria
+
+        tally = criteria(result.review.model_dump())
+        if kind == "rejected" and tally["failed"]:
+            return MergeHold(kind="not-met", n=tally["failed"], total=tally["total"])
+        return MergeHold(kind=kind, n=tally["unverified"], total=tally["total"],
+                         what=[str(at) for at in tally["unverified_at"]]
+                         if kind == "not-verified" else [])
+    from beeverforge.orchestrator.risk import of_attempt
+
+    risk = of_attempt(manifest, result)
+    what = {
+        "checks": [v.name for v in result.validations if not v.advisory and not v.passed],
+        "suppression": _hard_suppressions(result.added_suppressions),
+        "suppression-unread": sorted(set(result.added_suppressions)),
+        "loosened": result.checks_loosened,
+        "risk": risk.undeclared_paths if risk.undeclared else risk.driven_by,
+        "protected": result.protected_hits,
+        "class-unresolved": [manifest.profile],
+        "class": [manifest.profile],
+        "knowledge": [result.knowledge_stance],
+    }.get(kind, ())
+    return MergeHold(kind=kind, what=[str(w) for w in what])
+
+
+def _what_the_plan_holds_on(result: RunResult) -> MergeHold:
+    """Which of the plan's holds: a criterion not met first, then one a person verifies by hand,
+    then one nothing proved. Its criteria by number, as the card lists them."""
+    plan, total = plan_of(result), len(result.proofs)
+    if plan.not_met:
+        return MergeHold(kind="not-met", n=len(plan.not_met), total=total,
+                         what=[str(i + 1) for i, _why in plan.not_met if i >= 0])
+    if plan.by_hand:
+        return MergeHold(kind="by-hand", n=len(plan.proven), total=total,
+                         what=[str(i + 1) for i in plan.by_hand])
+    open_ = sorted({i for i, _why in plan.not_proven} | {*plan.undecided, *plan.unread})
+    return MergeHold(kind="not-proven", n=len(open_), total=total,
+                     what=[str(i + 1) for i in open_])
+
+
+def what_a_reading_after_a_pass_leaves_out(manifest: Manifest,
+                                           result: RunResult) -> MergeHold | None:
+    """What the policy reads of a change and a reading of a new head does not measure again: the
+    project's tests counted, and the knowledge stance where it gates. Measured on the head before,
+    they say nothing of this one, and unknown is a person's."""
+    if result.test_census_before is not None:
+        return MergeHold(kind="tests-uncounted")
+    if manifest.okf_gate == "enforce":
+        return MergeHold(kind="knowledge-unread")
+    return None
 
 
 def auto_but_for_the_look(manifest: Manifest, result: RunResult, *,

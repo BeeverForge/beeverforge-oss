@@ -29,6 +29,12 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from beeverforge.identity.base import Subject
+from beeverforge.policy.vocabulary import (  # noqa: F401 — re-exported
+    FLOOR,
+    PRODUCT,
+    ROLES,
+    SCOPES,
+)
 
 # ── the codes a front end maps ───────────────────────────────────────────────────────────────────
 #
@@ -78,8 +84,14 @@ OUT_OF_SCOPE = "out_of_scope"
 #: `out_of_scope`, and told apart from it because the remedy differs: a credential of another area
 #: will not do, only the deployment's administrator will
 NOT_THE_INSTALLATIONS = "not_the_installations"
-#: the row needs an admin and the actor is not one
+#: the credential does not hold the role the row declares (ADR-0057 D3); the refusal sentence and
+#: `data["role"]` name the role
+NOT_ROLE = "not_role"
+#: the old word for a missing admin, kept in the vocabulary for callers that still read it
 NOT_ADMIN = "not_admin"
+#: the project a row names is not one a confined credential may reach (or the row names none while
+#: the credential is confined); its code is NOT_FOUND and its sentence is the unregistered one
+NO_SUCH_PROJECT = "no_such_project"
 #: the row needs the project's code and the project started before it (#992): its product has a
 #: context repository and no code repository yet
 NO_CODE_YET = "no_code_yet"
@@ -97,18 +109,42 @@ MEMORY_PRESENT = "memory_present"
 ARCHIVE_MISMATCH = "archive_mismatch"
 #: an archive a newer core wrote — CONFLICT, told apart because the remedy is an upgrade
 ARCHIVE_NEWER = "archive_newer"
+#: `card_forecast` (#511): the field the manifest names does not exist on the board, is not a date
+#: field, the card is not on the board, or the tracker cannot write a date field at all.
+FORECAST_FIELD_MISSING = "forecast_field_missing"
+FORECAST_FIELD_NOT_DATE = "forecast_field_not_date"
+FORECAST_CARD_MISSING = "forecast_card_missing"
+FORECAST_UNSUPPORTED = "forecast_unsupported"
+#: a filing key that already filed a different card — CONFLICT, naming the card the key filed
+KEY_REUSED = "key_reused"
+#: a filing key another call is using now — CONFLICT, and the caller retries
+KEY_IN_FLIGHT = "key_in_flight"
+#: the project's filing key store is at its bound — UNAVAILABLE, naming when the oldest expires
+KEY_STORE_FULL = "key_store_full"
+#: a filing key's proof appears on more than one card — CONFLICT, naming every card it matches
+KEY_AMBIGUOUS = "key_ambiguous"
 
 #: What `perform` itself may refuse ANY row with, before or around its runner — in the order it
 #: checks them. `actions.reasons` narrows it per row: `bad_ref` only for a row that takes an
 #: `issue`, `not_the_installations` only for one that changes the `installation`, `not_admin` only
 #: for one that `needs_admin`, `no_code_yet` only for one that `needs_code` and takes a `project`.
-AROUND_EVERY_ROW = (BAD_PARAMETERS, BAD_REF, OUT_OF_SCOPE, NOT_THE_INSTALLATIONS, NOT_ADMIN,
-                    NO_CODE_YET, ENGINE_UNREACHABLE, RAISED, REPORTED_NOTHING)
+AROUND_EVERY_ROW = (BAD_PARAMETERS, BAD_REF, OUT_OF_SCOPE, NOT_THE_INSTALLATIONS, NO_SUCH_PROJECT,
+                    NOT_ROLE, NO_CODE_YET, ENGINE_UNREACHABLE, RAISED, REPORTED_NOTHING)
+
+#: A production release requires four eyes and the person approving it is the card's requester.
+FOUR_EYES = "four_eyes"
+#: A production release requires four eyes and the card has no recorded requester the platform can
+#: compare — it was opened by hand, or before the record existed.
+REQUESTER_UNKNOWN = "requester_unknown"
 
 #: Every reason a refusal may carry. Closed, like `CODES`, so a typo is an error at the refusal
 #: rather than a word no program was told to expect.
-REASONS = frozenset(CODES - {OK}) | {UNKNOWN_ACTION, *AROUND_EVERY_ROW, MEMORY_PRESENT,
-                                     ARCHIVE_MISMATCH, ARCHIVE_NEWER}
+REASONS = (frozenset(CODES - {OK}) | {UNKNOWN_ACTION, *AROUND_EVERY_ROW, MEMORY_PRESENT,
+                                       ARCHIVE_MISMATCH, ARCHIVE_NEWER, FORECAST_FIELD_MISSING,
+                                       FORECAST_FIELD_NOT_DATE, FORECAST_CARD_MISSING,
+                                       FORECAST_UNSUPPORTED,
+                                       KEY_REUSED, KEY_IN_FLIGHT, KEY_STORE_FULL, KEY_AMBIGUOUS,
+                                       NOT_ADMIN, FOUR_EYES, REQUESTER_UNKNOWN})
 
 
 # ── where an action lives, and where a credential may go ─────────────────────────────────────────
@@ -117,16 +153,6 @@ REASONS = frozenset(CODES - {OK}) | {UNKNOWN_ACTION, *AROUND_EVERY_ROW, MEMORY_P
 # the tickets and drop them in TO-DO, fine — but the product role is available ON THE PLATFORM"*.
 # A business analyst writing requirements is not an operator of the floor, and the panel's posture
 # until now was that holding its credential made you both.
-
-#: Jobs, the board, merges, the engine — the operator's console. The default for every row.
-FLOOR = "floor"
-#: The product role: requirements, their drafting, sign-off and withdrawal.
-PRODUCT = "product"
-
-#: Every area a row may declare. A registry rather than a free string, for the reason every other
-#: registry in this codebase exists: a typo'd scope would otherwise be an area nobody can reach and
-#: nothing would say so.
-SCOPES = frozenset({FLOOR, PRODUCT})
 
 
 # ── who asked ────────────────────────────────────────────────────────────────────────────────────
@@ -194,10 +220,44 @@ class Actor:
     #: step-up reads the id_token's own `auth_time` from it. NEVER PRINTED: not in `repr`, not in
     #: `str`, not in an audit line.
     credential: str = field(default="", compare=False, repr=False)
+    #: WHICH IDENTITY PROVIDER named the caller (`local`, `oidc`, `anonymous`), apart from the
+    #: transport `via` above. The panel fills it from the Subject; a transport that resolves no
+    #: provider leaves it empty. Carried for the durable audit record (#43), never compared.
+    identity_provider: str = field(default="", compare=False)
+    #: THE CORRELATION ID THIS TRANSPORT PASSED: the panel takes it from `X-Correlation-Id`, the
+    #: CLI generates one, and `perform` puts it in the audit record and in the events of a job the
+    #: action starts (#43). Empty means the layer generates one; never compared.
+    correlation_id: str = field(default="", compare=False)
+    #: The roles the policy granted this actor (ADR-0057 D3), resolved by `perform` from the
+    #: credential's own row and the project's grants. Empty on a legacy actor: `has_role` falls
+    #: back to its `admin` and `scopes` fields for those callers only.
+    roles: frozenset[str] = field(default_factory=frozenset, compare=False)
+    #: WHICH PROJECTS THIS CREDENTIAL IS CONFINED TO, or `None` for one that names none. A
+    #: deployment confines a subject with `project:<name>` groups; several such groups are their
+    #: union, and a set (even empty) is a confinement. None and the empty set differ exactly as
+    #: `scopes` does.
+    projects: frozenset[str] | None = None
 
     def may_enter(self, scope: str) -> bool:
         """Whether this actor may act in `scope`. Unscoped actors may enter anywhere."""
         return self.scopes is None or scope in self.scopes
+
+    def may_touch(self, project: str) -> bool:
+        """Whether this actor's confinement reaches `project`. Unconfined actors reach every one."""
+        return self.projects is None or str(project or "") in self.projects
+
+    def has_role(self, role: str) -> bool:
+        """Whether this actor holds `role`, directly or by implication (ADR-0057 D3)."""
+        from beeverforge.policy.vocabulary import satisfies
+        if self.roles:
+            return any(satisfies(held, role) for held in self.roles)
+        if self.admin:
+            return True
+        if role in ("viewer", "requester") and (self.id or self.scopes is not None):
+            if role == "requester" and self.scopes is not None and PRODUCT not in self.scopes:
+                return False
+            return True
+        return False
 
     def __str__(self) -> str:
         who = self.display or self.id or "anonymous"
@@ -207,7 +267,9 @@ class Actor:
 #: For the paths that genuinely have no subject yet — a scheduled poll, an internal call. Kept as a
 #: named constant rather than `Actor("")` at each site so a grep for it finds every place the
 #: platform acts on nobody's behalf, which is exactly the list C-26 will want.
-SYSTEM = Actor(id="system", display="the factory", via="internal", admin=True)
+SYSTEM = Actor(id="system", display="the factory", via="internal", admin=True,
+               identity_provider="internal",
+               roles=frozenset(ROLES))
 
 
 # ── what comes back ──────────────────────────────────────────────────────────────────────────────
@@ -235,6 +297,13 @@ class Outcome:
 def done(message: str, **data: object) -> Outcome:
     """It worked. `data` carries whatever the caller may want to render."""
     return Outcome(ok=True, message=message, data=data, code=OK)
+
+
+def no_project_sentence(project: str) -> str:
+    """The one sentence an unregistered project is answered with — and every project outside a
+    confinement, with nothing of the registry in it: the same status, body and sentence whether
+    the name is registered elsewhere or exists nowhere."""
+    return f"no project named {project!r} in this deployment"
 
 
 def refused(code: str, message: str, *, reason: str = "", **data: object) -> Outcome:
@@ -325,6 +394,8 @@ PARAMS: dict[str, str] = {
     "numbers": "the ticket numbers, comma-separated, e.g. `87,88,91`",
     "limit": "how many rows to return at most; the default is this deployment's",
     "force": "`true` to proceed past a check that would otherwise stop it — say why in `reason`",
+    "dry_run": "`true` to show the change and write nothing — the answer's `data.diff` names each "
+               "path's old and new value, and the registry is not touched",
     # words a human will read afterwards
     "reason": "one sentence a person will read later, saying WHY — it is stored and shown",
     "comment": "a sentence posted on the pull request as this platform's own voice",
@@ -451,6 +522,10 @@ class ActionSpec:
     #: the area a scoped credential CANNOT reach. Same direction as `needs_admin`'s default: the
     #: forgetful case is the closed one.
     scope: str = FLOOR
+    #: THE LEAST ROLE THAT MAY RUN THIS ROW (ADR-0057 D3). Declared on every row; empty means
+    #: nobody wrote one, and the guard in `test_the_roles_are_the_six_of_the_decision_record.py`
+    #: fails the suite until it is declared.
+    role: str = ""
     #: WHETHER THIS ROW NEEDS THE PROJECT'S CODE (#992). A product may start before its code — a
     #: context repository and no code repository (`contracts.project.before_its_code`) — and on
     #: such a project `perform` refuses a row that needs one, by name and before it runs, rather
@@ -459,6 +534,10 @@ class ActionSpec:
     #: the code, and the rows that work without it — the product owner's conversation, its
     #: requirements, its context — say so on themselves.
     needs_code: bool = True
+    #: WHETHER THE ROW ANSWERS ABOUT NO PROJECT'S DATA (#263): what the deployment accepts, or a
+    #: dry run over what the caller itself sent. A credential confined to projects may run such a
+    #: row without naming one; every other row that names no project is closed to it.
+    no_project_data: bool = False
     #: WHETHER THIS ROW CHANGES THE INSTALLATION ITSELF (#741) — the registry's projects, the
     #: people the deployment names, the poller's schedule — rather than work inside it. Such a row
     #: is THE ADMINISTRATOR'S, and `perform` refuses it to any credential scoped to an area: a
@@ -471,6 +550,16 @@ class ActionSpec:
     #: runner remembers. Default False: work on the floor or the product is the ordinary case, and
     #: the rows that change the installation say so.
     installation: bool = False
+    #: WHETHER THIS ROW'S ANSWER DEPENDS ON ONE CARD (#1172, #1174). A card the caller asked
+    #: for, a vouched operator, or the project's release setting can change the answer; the
+    #: read answers for the role alone until asked with `card`.
+    per_card: bool = False
+    #: THE PARAMETER A ROW'S NEED DEPENDS ON, when it is not a card (#1174): the conversation a
+    #: file is in decides whether its need is the requester's or the product owner's.
+    per_param: str = ""
+    #: WHETHER THIS ROW IS ALLOWED ONLY AFTER THE IDENTITY PROVIDER STEPS THE PERSON UP (#42,
+    #: #1174): a production approval is the one act that needs a fresh proof of who asked.
+    step_up: bool = False
     #: WHEN A PROPOSER SHOULD PICK THIS ROW over its neighbours — the judgment, not the definition
     #: (#172). `summary` says what the row does; this says when it is the right answer, which is a
     #: different question and the one that actually decides. It lived in a private map inside

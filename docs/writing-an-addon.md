@@ -65,6 +65,13 @@ class attributes, as `AzureReposForge` declares its 4,000. The core then fits th
 body to it, giving up its own least important rows first (`forge.base.description_ceiling`); keep
 your own cut as the backstop. A forge that declares neither is treated as having no limit.
 
+**What an adapter may do beside its port is one table**, `beeverforge/adapters/abilities.py`: each
+name, what people lose without it and what the platform does instead. Give your adapter the ones
+your vendor can answer, with the signature the port's `base.py` gives them; nothing is registered.
+`beeverforge doctor` reads what yours lacks off the adapter itself and says it on its `abilities`
+line. `beeverforge/conformance/contract.py` holds the rules every shipped forge and tracker is put
+to, each over a scene you can set for your own vendor (`testing/vendors.py` shows how).
+
 **And say what your vendor needs SAID.** A remedy is a vendor's own words — its variable, its
 login, its console — and the core spells none: `beeverforge doctor`, `product declare` and
 `project init` ask the row (`beeverforge/plugins.py::sentence`), by the name of the moment the
@@ -177,6 +184,7 @@ that matters:
 | `board_setup` | `builder()` | a `BoardCreator` |
 | `role` | `builder()` | a `RoleSpec` (a value, not a client) |
 | `preview` | `builder()` | a `(PreviewTraits, factory)` row; `factory(**kw)` → a `PreviewRuntime` (§3b) |
+| `lock` | `builder(path, key=…)` | a `Lock`: `acquire(timeout=…)` raises `Waited`, `release()`, `held(timeout=…)`, `held_here()` |
 | `knowledge_source` | `builder(project=None)` | a `KnowledgeSource`: `search(query, *, product, excluding)` yields a `Found` (the passages so far, best first) each time it knows more, or raises `NotAsked` with one sentence saying why; a `search` that also takes `stop` is handed a `threading.Event` the turn sets when it stops waiting, and closes what it opened there |
 
 The safe shape is **accept what your axis passes, then `**_kw`** — a keyword the core grows

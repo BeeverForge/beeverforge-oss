@@ -77,6 +77,7 @@ def _file(number: int, title: str) -> str:
 
 
 def _tree(root: Path, files: dict[str, str | bytes]) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
     for rel, data in files.items():
         target = root / rel
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -748,7 +749,7 @@ def _left_out_cases() -> list[tuple[str, str]]:
 def test_every_reason_a_file_is_left_out_is_one_the_plan_can_say():
     cases = {why for _path, why in _left_out_cases()}
     assert cases | {"a_link", "not_a_file", "too_large_a_file", "outside_the_folder",
-                    "a_retired_fact", "unreadable_manifest", "no_register",
+                    "a_retired_fact", "unreadable_manifest", "unreadable_answers", "no_register",
                     "under_a_link"} == importing._REASONS
 
 
@@ -950,13 +951,15 @@ def test_only_a_person_whose_yes_writes_may_import_and_the_folder_is_not_read_fi
                                 json={"params": {"project": NAME, "source": "no-such-thing",
                                                  "yes": True}})
 
-    assert said.status_code == 403 and said.json()["data"]["reason"] == actions.DENIED
+    assert said.status_code == 403
+    assert said.json()["data"]["reason"] == actions.base.NOT_ROLE
+    assert said.json()["data"]["role"] == "product-owner"
     assert "no-such-thing" not in said.text
-    # and without the yes, the missing yes — with no plan shown
     shown = TestClient(app).post("/api/act/product_import",
                                  headers={"authorization": "Bearer bia-token"},
                                  json={"params": {"project": NAME, "source": "no-such-thing"}})
-    assert shown.status_code == 400 and "plan" not in shown.json()["data"], shown.text
+    assert shown.status_code == 403 and "plan" not in shown.json()["data"], shown.text
+    assert "no-such-thing" not in shown.text
 
 
 def test_the_push_happens_under_the_products_semaphore(deployment, monkeypatch):

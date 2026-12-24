@@ -28,8 +28,7 @@ chosen by, never a sentence.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from beeverforge.product.authoring import WriteResult
 
@@ -70,6 +69,9 @@ class Gate:
     #: whose binary predates the numbers (#448); it is sent the answer, and its own branch decides
     passes: int | None = None
     left: int | None = None
+    #: the corrections the factory made on its own, apart from `passes` — None when the job does
+    #: not count them apart
+    factory: int | None = None
     #: THE LOOK IS THE ONLY THING HOLDING THIS MERGE (#448 slice 3): the job's own word
     #: (`auto_but_for_the_look` on its merge wait), so the requester's acceptance of the head they
     #: tried may answer this gate with `merge` (`product/accept.py`). False for a job that does
@@ -100,6 +102,7 @@ def read(gate: dict | None, *, card: str, deaf: str = "") -> Gate:
         return Gate(card=card, why=WORKING, pr_url=str(gate.get("pr_url") or ""))
     passes, left = _count(gate.get("adjust_passes")), _count(gate.get("adjusts_left"))
     said = dict(card=card, pr_url=str(gate.get("pr_url") or ""), passes=passes, left=left,
+                factory=_count(gate.get("factory_passes")),
                 look_only=gate.get("auto_but_for_the_look") is True)
     if deaf:
         return Gate(why=DEAF, **said)
@@ -116,7 +119,8 @@ def read_release(gate: dict | None, *, card: str) -> Gate:
     if not gate:
         return Gate(card=card, why=NOT_WAITING)
     passes, left = _count(gate.get("adjust_passes")), _count(gate.get("adjusts_left"))
-    said = dict(card=card, passes=passes, left=left, merged=True)
+    said = dict(card=card, passes=passes, left=left, merged=True,
+                factory=_count(gate.get("factory_passes")))
     if gate.get("hears") is not True:
         return Gate(why=DEAF, **said)
     if left == 0:
@@ -164,7 +168,11 @@ def _gate(project, card: str, *, last: bool) -> Gate:
         client = await _client()
         gate = await tv.merge_gate(client, name, card)
         if not gate and last:
-            return read_release(await tv.release_gate(client, name, card), card=card)
+            released = await tv.release_gate(client, name, card)
+            # A STOP ON AN OPEN PULL REQUEST that takes words for the builder is a gate too
+            gate = None if released else await tv.park_gate(client, name, card)
+            if not gate:
+                return read_release(released, card=card)
         deaf = tv.gate_cannot_hear(gate) if gate and not gate.get("working") else ""
         return read(gate, card=card, deaf=deaf)
 
@@ -287,26 +295,11 @@ def answer_gate(project, card: str, *, answer: str, instruction: str = "", by: s
 
 # ── the pass, drafted from the conversation (ADR-0054 D1: never from the message alone) ─────────
 
-#: The phase the draft is metered under, and the one `adapters/agent/roles.py` localises: the
-#: criteria are written onto the card the person opens, and the instruction is shown to them.
-DRAFT_PHASE = "product_adjust_draft"
 
 #: The longest instruction a pass takes. THE WORKFLOW CUTS AT THIS NUMBER (`workflow._ADJUST_CHARS`)
 #: and the floor's row refuses past it (`catalog._ADJUST_MAX_CHARS`), so a longer one would reach
 #: the pass shorter than the person confirmed it. Held equal to both by a test.
 INSTRUCTION_LIMIT = 2000
-
-#: One draft and one redraft, then the person is asked again (ADR-0054 D4's bound): a third try at
-#: the same conversation is a loop, and what is missing is information only the person has.
-ATTEMPTS = 2
-
-
-@dataclass(frozen=True)
-class Adjustment:
-    """What the next pass must change, and the card's criteria as they must read after it."""
-
-    instruction: str
-    criteria: tuple[str, ...] = field(default_factory=tuple)
 
 
 @dataclass
@@ -337,113 +330,3 @@ def headline(sent: Sent, *, instruction: str, language: str | None = None) -> st
                        passes=getattr(sent, "passes", None),
                        corrected=bool(getattr(sent, "corrected", False)), language=language,
                        merged=bool(getattr(sent, "merged", False)))
-
-
-@dataclass(frozen=True)
-class Prepared:
-    """What the conversation stages for the yes — or, when `ok` is False, what it says instead."""
-
-    ok: bool = False
-    said: str = ""
-    instruction: str = ""
-    criteria: tuple[str, ...] = ()
-    #: why the card's criteria stay as written — `requirement` (the requirement changes first) or
-    #: `board` (a person wrote the card on the board, and it is theirs) — "" when they are corrected
-    keeps: str = ""
-    gate: Gate | None = None
-
-
-def one_line(text: str) -> str:
-    return " ".join(str(text or "").split())
-
-
-def floor(raw: dict | None) -> tuple[Adjustment | None, list[str]]:
-    """The draft, checked by code before anybody is asked to confirm it — `(adjustment, [])`, or
-    `(None, problems)` naming what to change in a redraft. No model can switch it off (ADR-0054
-    D2's rule for the card, applied to the pass)."""
-    if not isinstance(raw, dict):
-        return None, ["answer with one JSON object, nothing else"]
-    problems: list[str] = []
-    instruction = str(raw.get("instruction") or "").strip()
-    if not instruction:
-        problems.append("`instruction` is empty — say what the pass must change")
-    elif len(instruction) > INSTRUCTION_LIMIT:
-        problems.append(f"`instruction` is {len(instruction)} characters; it must be at most "
-                        f"{INSTRUCTION_LIMIT}")
-    given = raw.get("criteria")
-    criteria = tuple(dict.fromkeys(one_line(c) for c in given if one_line(c))) \
-        if isinstance(given, list) else ()
-    if not criteria:
-        problems.append("`criteria` is empty — the card's whole list of acceptance criteria as it "
-                        "must read now")
-    if problems:
-        return None, problems
-    return Adjustment(instruction=instruction, criteria=criteria), []
-
-
-def draft_prompt(*, number: str, card: str, conversation: str, request: str, reply: str,
-                 language: str | None, problems: list[str] | None = None,
-                 merged: bool = False) -> str:
-    """What the role is asked when it drafts the pass — in `language` when one is named (#429).
-    `merged`: the change they tried is already in, and the pass is a NEW change of the card
-    (#448 slice 4) — never "the same pull request", which is closed."""
-    from beeverforge.product.voice import language_rules
-
-    written_in = (f"Write both in {language}, the conversation's language — whatever language "
-                  f"the card is in." if language else "Write it in the person's language.")
-    rules = language_rules(language) if language else ""
-    again = ""
-    if problems:
-        again = ("\n\n## Your previous answer could not be used\n\nChange exactly this:\n"
-                 + "\n".join(f"- {p}" for p in problems))
-    where = ("NEW change of the card — the one they tried is already merged, and the pass builds "
-             "on top of it from the base —" if merged else "SAME pull request")
-    return (
-        f"The person who asked for card #{number} tried the change that is waiting on them and "
-        "said what is still wrong. From the conversation below, write what the next pass on the "
-        f"{where} must change, and the card's acceptance criteria as they must read "
-        "now — the bar that pass is reviewed against. The pass reads only the card and your "
-        f"instruction; it never sees this conversation. {written_in}\n\n"
-        + (f"{rules}\n\n" if rules else "")
-        + "Rules:\n"
-        "- `instruction`: what the pass must change, in one to three concrete sentences the "
-        "person can read too — name the screen or behaviour and the change wanted, not the "
-        f"symptom. At most {INSTRUCTION_LIMIT} characters, and only what the conversation "
-        "established.\n"
-        "- `criteria`: the card's WHOLE list of acceptance criteria as it must read after this — "
-        "each current one that still holds, as written; the ones the conversation showed were "
-        "loose or wrong, rewritten; what the person established, added. Each one an observable "
-        "statement a reviewer can check without opening the code; never HOW to build it.\n"
-        "- Nothing private or unrelated to the work goes into either.\n\n"
-        f"## The card as it reads now\n\n{card.strip() or '(the card could not be read)'}\n\n"
-        f"## The conversation (oldest first)\n\n{conversation.strip() or '(no earlier messages)'}"
-        f"\n\n## The message that asked for another pass\n\n{request.strip()}"
-        + (f"\n\n## Your reply to it\n\n{reply.strip()}" if reply.strip() else "")
-        + again
-        + "\n\n## Answer\n\nAnswer at once with ONLY a JSON object (no prose, no code fences, "
-        "nothing to look up — everything the pass is drafted from is above):\n"
-        '{"instruction": str, "criteria": [str]}'
-    )
-
-
-def draft(ask: Callable[[str], dict | None], *, number: str, card: str, conversation: str,
-          request: str, reply: str = "", language: str | None = None,
-          merged: bool = False) -> Adjustment | None:
-    """At most `ATTEMPTS` drafts, the floor's problems handed to the second — the adjustment, or
-    None when neither was usable (the person is then asked to say it again)."""
-    problems: list[str] = []
-    for attempt in range(1, ATTEMPTS + 1):
-        try:
-            raw = ask(draft_prompt(number=number, card=card, conversation=conversation,
-                                   request=request, reply=reply, language=language,
-                                   problems=problems, merged=merged))
-        except Exception as exc:  # noqa: BLE001 — a draft that broke is a draft not usable
-            log.warning("BEEVERFORGE_ADJUST_DRAFT_FAILED card=#%s attempt=%d (%s)", number,
-                        attempt, str(exc)[:200])
-            raw = None
-        adjustment, problems = floor(raw)
-        log.info("BEEVERFORGE_ADJUST_DRAFTED card=#%s attempt=%d usable=%s problems=%s", number,
-                 attempt, adjustment is not None, problems)
-        if adjustment is not None:
-            return adjustment
-    return None

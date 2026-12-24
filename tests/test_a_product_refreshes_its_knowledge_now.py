@@ -412,6 +412,8 @@ async def test_product_ingest_still_answers_what_it_read_inside_the_request(prod
         raise AssertionError("product_ingest asked the durable engine")
 
     monkeypatch.setattr(catalog, "_connected", _no_engine)
+    # that a document was read is told by the role's own session: stood in, no model is called
+    monkeypatch.setattr("beeverforge.roles.news.write", lambda *a, **k: "")
     out = await actions.perform("product_ingest", by=_admin(), project="tidewater",
                                 path="notes/2020-02-10-kickoff.md")
 
@@ -464,7 +466,7 @@ def test_the_workflow_runs_its_one_activity_with_the_pass_s_bounds_and_a_heartbe
 
     assert ast.unparse(call.args[0]) == "refresh_product_knowledge"
     assert given == {"start_to_close_timeout": "KNOWLEDGE_PASS_CEILING",
-                     "heartbeat_timeout": "KNOWLEDGE_PASS_HEARTBEAT", "retry_policy": "_ONCE"}
+                     "heartbeat_timeout": "KNOWLEDGE_PASS_HEARTBEAT", "retry_policy": "once(refresh_product_knowledge)"}
     assert (wf.KNOWLEDGE_PASS_CEILING, wf.KNOWLEDGE_PASS_HEARTBEAT) == (
         knowledge.PASS_CEILING, knowledge.PASS_HEARTBEAT)
 

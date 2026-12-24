@@ -87,12 +87,14 @@ from __future__ import annotations
 import html
 import logging
 import urllib.parse
+from datetime import UTC, datetime
 from html.parser import HTMLParser
 
 from beeverforge.adapters.azure_devops import (
     AzureDevOpsClient,
     AzureDevOpsError,
     epic_subtree,
+    repo_for_area,
     scope_epic_of,
     within_epic,
 )
@@ -107,7 +109,8 @@ from beeverforge.adapters.tracker.base import (
 )
 from beeverforge.adapters.tracker.base import column_keys as _column_keys
 from beeverforge.contracts import JobState, Ticket
-from beeverforge.contracts.refs import ref_number, split_repo_ref
+from beeverforge.contracts.in_part import WHOLE_BOARD_MAX, ListInPart, stopped_at
+from beeverforge.contracts.refs import qualify_ref, ref_number, split_repo_ref
 
 log = logging.getLogger("beeverforge.tracker.azure_devops")
 
@@ -120,16 +123,23 @@ COMMENTS_API_VERSION = "7.1-preview.4"
 #: The fields one board row is built from. Named explicitly so the batch read does not drag every
 #: process field (and every custom one a client added) across the wire for three hundred cards.
 _LIST_FIELDS = ("System.Id,System.Title,System.Description,System.State,System.WorkItemType,"
-                "System.Tags,System.AssignedTo,System.ChangedDate")
+                "System.Tags,System.AssignedTo,System.ChangedDate,System.Parent")
 
 #: The fields one work item's HISTORY is built from (#934) — what a `WorkItem` carries, no text.
 _HISTORY_FIELDS = ("System.Id,System.WorkItemType,System.State,System.Tags,System.Parent,"
                    "System.BoardColumn,System.CreatedDate,Microsoft.VSTS.Common.ClosedDate,"
-                   "System.ChangedDate")
+                   "System.ChangedDate,System.IterationPath")
 
-#: What `limit=0` costs at most, in work items. WIQL will happily return a whole project; this
-#: bounds one read, and reaching it is logged rather than silently trimmed.
-_LIST_CEILING = 1000
+#: How many ids one query of a board read asks for. The service answers 20,000 at most and refuses
+#: a query that would name more; half of it is one request for nearly every project, and the next
+#: page is asked by the key of the last card read (`_older_than`), so a larger one is read to its
+#: end too.
+_IDS_PAGE = 10_000
+
+#: Past this many ids, a read of the open cards alone (or of the closed ones) is asked of the
+#: server by state (`_state_clause`): the fields of five pages are more than the two requests the
+#: question costs, and on a project with years of closed cards it is nearly all of them.
+_ASK_BY_STATE_ABOVE = 1000
 
 #: The vendor's own answer to "is this finished". `Removed` is a cancelled card — closed, and (via
 #: `close_ticket(delivered=False)`) closed WITHOUT having been delivered.
@@ -160,6 +170,9 @@ _NEEDS_ACTION_ALIASES = (
     "precisa de acao", "precisa de ação", "bloqueado", "aguardando", "impedido",
 )
 
+#: The most ids the service answers one WIQL query with; a query that reaches it was cut.
+_WIQL_CEILING = 20_000
+
 #: Batch reads (`GET wit/workitems?ids=…`) are capped by the service at 200 ids per call.
 _BATCH_LIMIT = 200
 #: Pages an un-limited comment read will follow before giving up with a warning. The service pages
@@ -186,7 +199,7 @@ class AzureBoardsTracker:
     def __init__(self, *, organization: str, project: str, token: str | None = None,
                  work_item_type: str = "Issue", state_map: dict[str, str] | None = None,
                  options: dict | None = None, client: AzureDevOpsClient | None = None,
-                 language: str | None = None) -> None:
+                 language: str | None = None, default_repo: str = "") -> None:
         self.organization = (organization or "").strip()
         #: The PROJECT's language, for the one sentence this row writes to a person in its own
         #: name — the note on a card its process could not record as not delivered. Everything
@@ -203,6 +216,11 @@ class AzureBoardsTracker:
         #: area → repository, the board's own `areas` option (a JSON map, like `state_map`) — read
         #: backwards here to say which area a card of a repository is filed under
         self._areas = _areas_of((options or {}).get("areas"))
+        #: THE REPOSITORY A BARE CARD BELONGS TO, spelled as the board spells it
+        #: (`{project}/{repo}`): with it a card filed in another repository is answered by the ref
+        #: the board files it under, so the two can be joined. `""` keeps every ref bare (a product
+        #: of one repository).
+        self._default_repo = (default_repo or "").strip()
         #: The Epic whose subtree is this project's slice of the cards (#235), `""` for all of
         #: them. The board reads the same option through the same normaliser, so the poller's
         #: reads and the panel's cannot drift into two different slices of one project. What the
@@ -531,6 +549,61 @@ class AzureBoardsTracker:
                         total, ref)
         return rows
 
+    def commented_since(self, since: str) -> list[str] | None:
+        """The cards with a comment written at or after `since` (`SaysWhatWasCommented`).
+
+        NO ONE REQUEST ANSWERS IT HERE. The service lists comments of one card at a time, and its
+        report of changes can be asked for the ones where ONLY a comment was written, which leaves
+        out a comment saved together with a change of state: a person's words, lost. So it is asked
+        in two steps, and neither can miss one. A comment always changes the card it is on, so the
+        cards changed since then are listed, and of those only the ones that have comments at all
+        (`System.CommentCount`) are asked for their NEWEST, one small read each. A card moved or
+        relabelled and never commented on costs nothing more, and no thread is read whole here.
+
+        UNSURE NAMES THE CARD: one whose count or whose newest comment could not be read is
+        answered as commented on, and the caller opens it. Only the list itself failing, or a list
+        cut short by the service's own ceiling, is `None`."""
+        try:
+            moment = datetime.fromisoformat(since).astimezone(UTC)
+            clauses = ["[System.TeamProject] = @project",
+                       f"[System.ChangedDate] >= '{moment:%Y-%m-%dT%H:%M:%SZ}'"]
+            if self._scope_epic:
+                below = self._below()
+                if not below:
+                    return []
+                clauses = [*clauses, within_epic(below)]
+            found = self.ado.call(
+                "POST", "wit/wiql", params={"$top": _WIQL_CEILING, "timePrecision": "true"},
+                body={"query": "SELECT [System.Id] FROM WorkItems WHERE " + " AND ".join(clauses)
+                      + " ORDER BY [System.ChangedDate] DESC"})
+            listed = found.get("workItems")
+            if not isinstance(listed, list) or len(listed) >= _WIQL_CEILING:
+                raise AzureDevOpsError("the list of changed cards did not come whole")
+            ids = [str(row.get("id")) for row in listed]
+            quiet: set[str] = set()
+            for start in range(0, len(ids), _BATCH_LIMIT):
+                rows = self.ado.values("wit/workitems", params={
+                    "ids": ",".join(ids[start:start + _BATCH_LIMIT]),
+                    "fields": "System.Id,System.CommentCount"})
+                quiet |= {str(r.get("id")) for r in rows
+                          if (r.get("fields") or {}).get("System.CommentCount") == 0}
+        except Exception as exc:  # noqa: BLE001 — an unread list is None, never []
+            log.warning("could not read which work items of %s were commented on (%s) — the caller "
+                        "is being told UNREADABLE, not empty", self.project, str(exc)[:200])
+            return None
+        return [ref for ref in ids if ref not in quiet and self._commented_after(ref, moment)]
+
+    def _commented_after(self, ref: str, moment: datetime) -> bool:
+        """Whether the card's newest comment was written at or after `moment`: True as well when
+        that could not be told."""
+        newest = self.comments(ref, limit=1)
+        if newest is None:
+            return True
+        try:
+            return bool(newest) and datetime.fromisoformat(newest[-1].created_at) >= moment
+        except (TypeError, ValueError):
+            return True
+
     def list_tickets(self, *, state: str = "all", updated_since: str = "",
                      limit: int = 0) -> list[TicketSummary] | None:
         """WIQL for the ids, then one batched field read — the same two-call shape `find_ticket`
@@ -564,50 +637,87 @@ class AzureBoardsTracker:
         # live drive. GitHub spends its limit on the filtered set (`--state` goes to the server) and
         # so does Jira (a `statusCategory` clause inside the JQL); this is the third provider
         # agreeing with them instead of quietly under-answering.
-        filtered = wanted != "all"
-        ceiling = limit if (limit > 0 and not filtered) else _LIST_CEILING
         clauses = ["[System.TeamProject] = @project"]
-        params: dict[str, str | int] = {"$top": ceiling}
         if updated_since:
             # the stamp is one THIS adapter produced (`System.ChangedDate`, e.g.
             # `2026-08-06T11:27:51.75Z`) and goes back in the vendor's own spelling; the quote is
             # doubled for the same reason `find_ticket` doubles one, WIQL being SQL-shaped
             clauses.append(
                 f"[System.ChangedDate] >= '{str(updated_since).replace(chr(39), chr(39) * 2)}'")
-            params["timePrecision"] = "true"
         try:
             if self._scope_epic:
                 below = self._below()
                 if not below:
                     return []     # an Epic with nothing under it: a read, and nothing there
                 clauses.append(within_epic(below))
-            query = ("SELECT [System.Id] FROM WorkItems WHERE " + " AND ".join(clauses)
-                     + " ORDER BY [System.ChangedDate] DESC")
-            found = self.ado.call("POST", "wit/wiql", body={"query": query}, params=params)
-            ids = [str(row.get("id")) for row in (found.get("workItems") or []) if row.get("id")]
-            # ONLY WHEN THE CEILING WAS OURS. A caller that asked for three and got three learned
-            # nothing; a caller that asked for EVERYTHING and got exactly `_LIST_CEILING` is
-            # holding a partial board and has no way to know it, because the ceiling is this
-            # module's private number.
-            if limit <= 0 and len(ids) >= ceiling:
-                log.warning("%s answered with %d work items, which is this adapter's own ceiling — "
-                            "the board is larger than what the caller is about to judge",
-                            self.project, ceiling)
-            out = self._summaries(ids, wanted=wanted, limit=limit)
+            return self._walk(clauses, wanted=wanted, limit=limit, dated=bool(updated_since))
         except Exception as exc:  # noqa: BLE001 — an unread board is None, never []
             log.warning("could not list the work items of %s (%s) — the caller is being told "
                         "UNREADABLE, not empty", self.project, str(exc)[:200])
             return None
 
-        # A SHORT ANSWER THAT IS OUR OWN FAULT SAYS SO. The filtered walk stops at `_LIST_CEILING`
-        # cards scanned, so a caller that asked for twenty closed cards and got four may be holding
-        # four because the board has four, or because the ceiling arrived first — and only this
-        # module knows which, the ceiling being its own number.
-        if filtered and 0 < limit and len(out) < limit and len(ids) >= ceiling:
-            log.warning("found only %d of the %d %s work items asked for inside this adapter's own "
-                        "ceiling of %d scanned cards — the answer is short because the read was "
-                        "bounded, not because the board is", len(out), limit, wanted, ceiling)
-        return out
+    def _walk(self, clauses: list[str], *, wanted: str, limit: int,
+              dated: bool) -> list[TicketSummary]:
+        """The cards `clauses` name, newest changed first, page by page to the end — or to `limit`
+        cards of the `wanted` state. A read that ended before the end is a `ListInPart`."""
+        out: list[TicketSummary] = []
+        size = min(limit, _IDS_PAGE) if (limit > 0 and wanted == "all") else _IDS_PAGE
+        read, last, by_state = 0, "", False
+        while True:
+            params: dict[str, str | int] = {"$top": size}
+            if dated or last:
+                params["timePrecision"] = "true"
+            query = ("SELECT [System.Id] FROM WorkItems WHERE "
+                     + " AND ".join([*clauses, *([last] if last else [])])
+                     + " ORDER BY [System.ChangedDate] DESC, [System.Id] DESC")
+            found = self.ado.call("POST", "wit/wiql", body={"query": query}, params=params)
+            ids = [str(row.get("id")) for row in (found.get("workItems") or [])
+                   if row.get("id")][:size]
+            if wanted != "all" and limit <= 0 and not by_state and len(ids) > _ASK_BY_STATE_ABOVE:
+                by_state = True
+                if only := self._state_clause(wanted):
+                    clauses = [*clauses, only]
+                    continue
+            kept, key = self._summaries(ids, wanted=wanted,
+                                        limit=limit - len(out) if limit > 0 else 0)
+            out += kept
+            read += len(ids)
+            if 0 < limit <= len(out) or len(ids) < size:
+                return out
+            if not key or key == last or read >= WHOLE_BOARD_MAX:
+                log.warning("stopped listing %s after %d work items and there are more — the "
+                            "caller is told it holds a part of the board", self.project, read)
+                return ListInPart(out, why=stopped_at(read, "work items"))
+            last = key
+
+    def _state_clause(self, wanted: str) -> str:
+        """The states of the project's own process that are closed, as a condition: what leaves
+        them out for `open`, what asks for them for `closed` — or `""` when the process did not
+        say. ONLY A SIEVE: each card's own state still decides (`_summaries`), so a name closed
+        for one type and live for another is never left out of the open cards."""
+        try:
+            types = self.ado.values("wit/workitemtypes")
+        except Exception as exc:  # noqa: BLE001 — every card is read instead, as it always was
+            log.info("the work item types of %s could not be read (%s) — its cards are read "
+                     "whatever their state", self.project, str(exc)[:160])
+            return ""
+        closed: dict[str, str] = {}
+        live: set[str] = set()
+        for kind in types:
+            states = kind.get("states") or []
+            if not states:
+                return ""      # a type that did not say its states may have one of these names live
+            for state in states:
+                name = str(state.get("name") or "")
+                if str(state.get("category") or "").lower() in CLOSED_CATEGORIES:
+                    closed[_fold(name)] = name
+                else:
+                    live.add(_fold(name))
+        names = sorted(n for key, n in closed.items() if wanted == "closed" or key not in live)
+        quoted = ["'" + n.replace("'", "''") + "'" for n in names]
+        if wanted == "open":
+            return " AND ".join(f"[System.State] <> {n}" for n in quoted)
+        return f"[System.State] IN ({', '.join(quoted)})" if quoted else ""
 
     #: Requests one history page costs (#934): the WIQL that lists the ids, and the batch read of
     #: their fields. The history read spends the tracker's budget by it.
@@ -644,9 +754,7 @@ class AzureBoardsTracker:
             clauses.append(
                 f"[System.ChangedDate] >= '{str(updated_since).replace(chr(39), quoted)}'")
         if stamp:
-            at = stamp.replace(chr(39), quoted)
-            clauses.append(f"([System.ChangedDate] < '{at}' OR ([System.ChangedDate] = '{at}' "
-                           f"AND [System.Id] < {int(last)}))")
+            clauses.append(_older_than(stamp, last))
         if updated_since or stamp:
             params["timePrecision"] = "true"
         try:
@@ -697,11 +805,15 @@ class AzureBoardsTracker:
             closed_at=(fields.get("Microsoft.VSTS.Common.ClosedDate") or None) if closed else None,
             closing_reason=({"not_planned": "wont_do", "completed": "done"}.get(reason)
                             if closed else None),
+            release=fields.get("System.IterationPath") or None,
             updated_at=str(fields.get("System.ChangedDate") or ""),
         )
 
-    def _summaries(self, ids: list[str], *, wanted: str, limit: int) -> list[TicketSummary]:
-        """The board rows for `ids`, in the QUERY's order, keeping only the wanted lifecycle state.
+    def _summaries(self, ids: list[str], *, wanted: str,
+                   limit: int) -> tuple[list[TicketSummary], str]:
+        """The board rows for `ids`, in the QUERY's order, keeping only the wanted lifecycle state
+        — and the condition that names the cards older than the last one read (`_older_than`), `""`
+        when none of them was.
 
         Chunked because `GET wit/workitems?ids=…` is capped by the service at 200 ids per call — a
         201st is not truncated, it is a 400 — so a board bigger than that has to arrive in pieces.
@@ -710,14 +822,15 @@ class AzureBoardsTracker:
         the same defect: filtering afterwards let the limit be spent on cards that were then thrown
         away (see `list_tickets`), and stopping early is what keeps the corrected version from
         reading every card up to the ceiling for a caller who asked for three. So a filtered read
-        costs one request per 200 cards SCANNED rather than per 200 returned — bounded by
-        `_LIST_CEILING`, and it is the price of an answer that is not quietly short.
+        costs one request per 200 cards SCANNED rather than per 200 returned: the price of an
+        answer that is not quietly short.
         """
         out: list[TicketSummary] = []
+        key = ""
         for start in range(0, len(ids), _BATCH_LIMIT):
             chunk = ids[start:start + _BATCH_LIMIT]
             rows = self.ado.values("wit/workitems", params={
-                "ids": ",".join(chunk), "fields": _LIST_FIELDS})
+                "ids": ",".join(chunk), "fields": self._list_fields()})
             by_id = {str(r.get("id")): r for r in rows}
             for number in chunk:  # WIQL's order is what the query asked for; the batch's is not
                 row = by_id.get(number)
@@ -730,24 +843,45 @@ class AzureBoardsTracker:
                                 number)
                     continue
                 card = self._summary(row)
+                key = _older_than(card.updated_at, number) if card.updated_at else ""
                 if wanted != "all" and (card.state == "closed") is not (wanted == "closed"):
                     continue
                 out.append(card)
                 if 0 < limit <= len(out):
-                    return out
-        return out
+                    return out, key
+        return out, key
+
+    def _list_fields(self) -> str:
+        """`_LIST_FIELDS`, with the area path when the product has several repositories."""
+        return _LIST_FIELDS + (",System.AreaPath" if self._default_repo else "")
+
+    def _ref_of(self, row: dict) -> str:
+        """The card's ref as the board files it (`repo_for_area`, `qualify_ref`): bare for a card
+        of the default repository and for every card of a product that names none."""
+        number = str(row.get("id") or (row.get("fields") or {}).get("System.Id") or "")
+        if not self._default_repo or not number:
+            return number
+        repo = repo_for_area(str((row.get("fields") or {}).get("System.AreaPath") or ""),
+                             project=self.project,
+                             areas={k.lower(): v for k, v in self._areas.items()})
+        return qualify_ref(repo, number, self._default_repo)
 
     def _summary(self, row: dict) -> TicketSummary:
+        from beeverforge.adapters.tracker.parse import depends_on_fields
+
         fields = row.get("fields") or {}
         formats = row.get("multilineFieldsFormat") or {}
         type_name = str(fields.get("System.WorkItemType") or self.work_item_type)
         state_name = str(fields.get("System.State") or "")
         closed = self._is_closed(type_name, state_name)
+        body = description_text(fields.get("System.Description"),
+                                str(formats.get("System.Description") or "html"))
+        ref = self._ref_of(row)
+        parent = fields.get("System.Parent")
         return TicketSummary(
-            ref=str(row.get("id") or fields.get("System.Id") or ""),
+            ref=ref,
             title=str(fields.get("System.Title") or ""),
-            body=description_text(fields.get("System.Description"),
-                                  str(formats.get("System.Description") or "html")),
+            body=body,
             state="closed" if closed else "open",
             # THE SAME CATEGORY THE WRITE SIDE USES. `close_ticket(delivered=False)` looks for a
             # `Removed` state; this reads one back. Deriving delivery from `System.Reason` instead
@@ -757,6 +891,8 @@ class AzureBoardsTracker:
             labels=[t.lower() for t in split_tags(fields.get("System.Tags"))],
             assignees=[who] if (who := _identity(fields.get("System.AssignedTo"))) else [],
             updated_at=str(fields.get("System.ChangedDate") or ""),
+            parent=str(parent) if parent else "",
+            depends_on=depends_on_fields(body, ref)["depends_on"],
         )
 
     def _closed_reason(self, type_name: str, state_name: str) -> str:
@@ -953,29 +1089,46 @@ class AzureBoardsTracker:
                  f"AND [System.Title] = '{escaped}' {scope}ORDER BY [System.Id] DESC")
         found = self.ado.call("POST", "wit/wiql", body={"query": query})
         ids = [str(row.get("id")) for row in (found.get("workItems") or []) if row.get("id")]
-        if not ids:
-            return None
-        if len(ids) > _BATCH_LIMIT:
-            log.warning("%d work items share the title %r — only the %d most recent are checked",
-                        len(ids), title, _BATCH_LIMIT)
-            ids = ids[:_BATCH_LIMIT]
-        rows = self.ado.values("wit/workitems", params={
-            "ids": ",".join(ids),
-            "fields": "System.Id,System.Title,System.State,System.WorkItemType"})
-        for row in rows:
-            fields = row.get("fields") or {}
-            if str(fields.get("System.Title") or "").strip() != (title or "").strip():
-                continue
-            if self._is_closed(str(fields.get("System.WorkItemType") or self.work_item_type),
-                               str(fields.get("System.State") or "")):
-                continue
-            return str(row.get("id"))
+        # EVERY ONE THAT SHARES IT, the service's 200 at a time: an open card past the first 200 of
+        # a title that comes back every night is still the one not to file again
+        for start in range(0, len(ids), _BATCH_LIMIT):
+            rows = self.ado.values("wit/workitems", params={
+                "ids": ",".join(ids[start:start + _BATCH_LIMIT]),
+                "fields": "System.Id,System.Title,System.State,System.WorkItemType"})
+            for row in rows:
+                fields = row.get("fields") or {}
+                if str(fields.get("System.Title") or "").strip() != (title or "").strip():
+                    continue
+                if self._is_closed(str(fields.get("System.WorkItemType") or self.work_item_type),
+                                   str(fields.get("System.State") or "")):
+                    continue
+                return str(row.get("id"))
         return None
 
     def update_body(self, ref: str, body: str) -> None:
         """Replace the description — the one destructive write on this port, and it rewrites what
         somebody else wrote. Stored as markdown for the same reason `create_ticket` does."""
         self._patch(ref, self._description_ops(body))
+
+    def update_body_over(self, ref: str, body: str, *, instead_of: str) -> bool:
+        """`update_body`, only while the card says `instead_of`: False, and nothing written, when it
+        says something else by now. The revision it was read at goes with the write, and the board
+        refuses the two together when the card was changed in between."""
+        data = self._work_item(ref)
+        fields = data.get("fields") or {}
+        formats = data.get("multilineFieldsFormat") or {}
+        said = description_text(fields.get("System.Description"),
+                                str(formats.get("System.Description") or "html"))
+        if said != instead_of:
+            return False
+        at = [{"op": "test", "path": "/rev", "value": data["rev"]}] if data.get("rev") else []
+        try:
+            self._patch(ref, [*at, *self._description_ops(body)])
+        except AzureDevOpsError as exc:
+            if at and exc.status in (409, 412):
+                return False
+            raise
+        return True
 
     def close_ticket(self, ref: str, reason: str, *, delivered: bool = True) -> None:
         """Close the work item with a final comment.
@@ -1101,6 +1254,14 @@ def _areas_of(raw: object) -> dict[str, str]:
             return {}
     return {str(k).strip(): str(v).strip() for k, v in (data or {}).items()
             if str(k).strip() and str(v).strip()} if isinstance(data, dict) else {}
+
+
+def _older_than(stamp: str, ref: str) -> str:
+    """The condition that names the cards after one, newest changed first and ties by id: the key
+    a board is walked by, page after page."""
+    at = stamp.replace("'", "''")
+    return (f"([System.ChangedDate] < '{at}' OR ([System.ChangedDate] = '{at}' "
+            f"AND [System.Id] < {int(ref)}))")
 
 
 def split_tags(raw: object) -> list[str]:

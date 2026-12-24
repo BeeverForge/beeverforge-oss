@@ -94,9 +94,8 @@ def project_memory_dir(project: Project) -> Path:
     reason they live where they do: it is the installation's derived state, rebuildable from the
     stores it indexes, with exactly the lifetime of the registry and the metrics database.
 
-    NOT EVERYTHING IN IT IS DERIVED: `plans.json` (`product/plans.py`, #485) is the only record of
-    the plans the role laid out and of what became of each item — nothing rebuilds it, and
-    deleting it loses them."""
+    NOT EVERYTHING IN IT IS DERIVED: `plans.json` (`product/plans.py`) holds the plans an earlier
+    version recorded, and nothing rebuilds it."""
     return project_log_dir(project) / "memory"
 
 

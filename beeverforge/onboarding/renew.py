@@ -51,7 +51,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from beeverforge.knowledge import behind as remembered
-from beeverforge.knowledge import identity, rounds
+from beeverforge.knowledge import corrections, identity, rounds
 from beeverforge.knowledge.check import (
     FRESH,
     CheckReport,
@@ -94,6 +94,8 @@ log = logging.getLogger("beeverforge.onboarding.renew")
 STALE_GAP = "stale"
 #: The mode of a round that found a manifest it cannot read, and so wrote nothing.
 MANIFEST_UNREADABLE = "manifest-unreadable"
+#: …and that what people corrected could not be read, so the round wrote nothing either (#214).
+CORRECTIONS_UNREADABLE = "corrections-unreadable"
 
 
 class Renewal(NamedTuple):
@@ -127,6 +129,8 @@ class Renewal(NamedTuple):
     #: sources that recorded the commit they were read at and no fingerprint, given one from that
     #: commit's bytes this round (`check.fingerprint_from_its_commit`) — written into their files
     fingerprinted: int = 0
+    #: concept files amended by a person's record, or a record newly to be looked at again
+    corrected: int = 0
 
     @property
     def wrote(self) -> bool:
@@ -136,12 +140,15 @@ class Renewal(NamedTuple):
         memory of what was behind, the clearing; and one that fingerprinted a source from its
         commit, the fingerprint — or every other reader of the bundle could still not check it."""
         return ((self.broken > 0 or self.unverifiable > 0 or self.inventoried
-                 or self.removed > 0 or self.cleared or self.fingerprinted > 0)
+                 or self.removed > 0 or self.cleared or self.fingerprinted > 0
+                 or self.corrected > 0)
                 and self.mode != "failed")
 
     def summary(self) -> str:
         if self.mode == MANIFEST_UNREADABLE:
             return f"manifest cannot be read — {self.reason}"
+        if self.mode == CORRECTIONS_UNREADABLE:
+            return f"nothing renewed — {self.reason}"
         return self._counts()
 
     def _counts(self) -> str:
@@ -189,6 +196,13 @@ def _renew(project, bundle_dir: Path, source: Path, *, commit: str, generated_at
     except ManifestUnreadable as exc:
         log.warning("BEEVERFORGE_OKF_MANIFEST_UNREADABLE %s", exc)
         return Renewal(len(existing), 0, 0, 0, MANIFEST_UNREADABLE, reason=str(exc))
+    # NOR IS ANYTHING WRITTEN WITHOUT WHAT PEOPLE CORRECTED: a pass not told of it would say the
+    # refuted statement again, and a concept that carries a record would lose it
+    try:
+        corrections.standing(project, source, at=generated_at)
+    except corrections.CorrectionsUnreadable as exc:
+        log.warning("BEEVERFORGE_OKF_CORRECTIONS_UNREADABLE %s", exc)
+        return Renewal(len(existing), 0, 0, 0, CORRECTIONS_UNREADABLE, reason=str(exc))
     # THE INVENTORY FIRST, EVERY ROUND (#48 joins the renewal path). The backfill took it once; a
     # bundle whose concepts were all fresh kept an inventory of a tree that no longer existed —
     # the coverage table divided by yesterday's files, a credential risk that was fixed still a
@@ -207,24 +221,35 @@ def _renew(project, bundle_dir: Path, source: Path, *, commit: str, generated_at
     verdicts = {c.file: c.verdict for c in report.concepts}
     mods = list(modules) if modules is not None else (
         identity.modules_of(source) if existing else [])
+    # WHAT A PERSON SAID IS WRONG, OR CONFIRMED (#214, `knowledge/corrections.py`), before what
+    # the round owes is settled: a `status` it changes decides what may be replaced
+    said = corrections.apply(project, bundle_dir, source, existing, verdicts, mods,
+                             at=generated_at)
+    if said.changed:
+        existing = read_concepts(bundle_dir)
+    looked = [g for g in (previous.gaps if previous else []) if g.kind == corrections.LOOK_AGAIN]
+    corrected = said.changed + (sorted(g.key for g in looked)
+                                != sorted({g.key for g in said.gaps}))
     # ONE DESCRIPTION PER MODULE (`knowledge/identity.py`): what the bundle owes before any pass —
     # the modules a broken description asks for, and the stale twins of a module already
     # described afresh, which go now, with no agent pass
     plan = identity.settle(existing, verdicts, mods)
     unverifiable = sum(1 for c in existing if identity.unchecked(c, verdicts))
-    if not broken and not plan.remove and not plan.author:
+    if not broken and not plan.remove and not plan.author and not said.owed:
         cleared = previous is not None and previous.behind is not None
-        if inventoried or cleared:
+        if inventoried or cleared or corrected:
             manifest = _manifest_for(previous, inventory, existing, commit=commit,
-                                     generated_at=generated_at)
+                                     generated_at=generated_at,
+                                     stale_gaps=list(said.gaps))
             write_okf(bundle_dir, manifest=manifest, concepts=[])
             (bundle_dir / OKF_INDEX_FILE).write_text(render_index(manifest, existing),
                                                      encoding="utf-8")
         return Renewal(len(existing), 0, 0, 0, "fresh", inventoried, cleared=cleared,
-                       fingerprinted=fingerprinted)
+                       fingerprinted=fingerprinted, corrected=corrected)
 
     authored = None
-    if plan.author:
+    owed = list(dict.fromkeys([*plan.author, *said.owed]))
+    if owed:
         # THE SAME HARNESS, BUDGET AND SURVEY THE BACKFILL USES — imported here, not copied, so
         # the refresh cannot come to a different answer than onboarding about what this machine
         # can run. THE ONE AUTHORING (#56), asked for the MODULES a broken description is owed —
@@ -232,7 +257,7 @@ def _renew(project, bundle_dir: Path, source: Path, *, commit: str, generated_at
         # description that cited a shared configuration file.
         from beeverforge.onboarding.concepts import author_for_paths
 
-        authored = author_for_paths(project, source, list(plan.author), commit=commit,
+        authored = author_for_paths(project, source, owed, commit=commit,
                                     generated_at=generated_at, answered=answered_gaps(previous))
         if authored.concepts:
             plan = identity.settle(existing, verdicts, mods, rewritten=authored.concepts)
@@ -252,7 +277,7 @@ def _renew(project, bundle_dir: Path, source: Path, *, commit: str, generated_at
                                        at=generated_at)
     manifest = _manifest_for(previous, inventory, now, commit=commit, generated_at=generated_at,
                              new_gaps=list(authored.gaps) if authored is not None else [],
-                             stale_gaps=stale_gaps, behind=memory)
+                             stale_gaps=[*stale_gaps, *said.gaps], behind=memory)
     write_okf(bundle_dir, manifest=manifest, concepts=rewritten, replaced=plan.remove)
     # THE INDEX LISTS WHAT IS THERE NOW — the untouched, the rewritten and the gaps — not only what
     # this round wrote. Re-derived from the directory for the reason `_front_door` gives.
@@ -261,7 +286,7 @@ def _renew(project, bundle_dir: Path, source: Path, *, commit: str, generated_at
     mode = authored.mode if authored is not None else "no pass needed"
     return Renewal(len(existing), len(broken), len(rewritten), len(plan.kept), mode,
                    inventoried, removed=len(gone), behind=left, memory=memory, tell=tell,
-                   unverifiable=unverifiable, fingerprinted=fingerprinted)
+                   unverifiable=unverifiable, fingerprinted=fingerprinted, corrected=corrected)
 
 
 def _what_is_wrong(kept: identity.Kept) -> str:
@@ -389,7 +414,8 @@ def _manifest_for(previous: OkfManifest | None, inventory: Inventory, concepts: 
     `behind` is the memory of what the refreshes left behind as this round leaves it; None, the
     default, clears it (`knowledge/behind.py`)."""
     manifest = previous or OkfManifest(bundle_kind="source-repo", scope_limit=SCOPE_LIMIT)
-    kept = [g for g in manifest.gaps if g.kind != STALE_GAP and g.kind not in INVENTORY_GAP_KINDS]
+    kept = [g for g in manifest.gaps if g.kind not in (STALE_GAP, corrections.LOOK_AGAIN)
+            and g.kind not in INVENTORY_GAP_KINDS]
     gaps = merge_gaps(kept, list(new_gaps or []) + list(stale_gaps or [])
                       + inventory_gaps(inventory))
     return manifest.model_copy(update={

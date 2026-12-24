@@ -175,6 +175,11 @@ def resolve_repo_path(project, *, token: str | None = None, cache_key: str | Non
     # branch's checkout with it, which is the same hole from the other side.
     checkout = RepoCache().sync(cache_key or project.name, _authenticated(project, raw, token),
                                 ref or load_manifest_base_branch(project, default=""))
+    if (checkout is None and not ref and cache_key not in (None, "", project.name)
+            and load_manifest_base_branch(project, default="")):
+        # THE BASE THE REGISTRY NAMES IS THE PROJECT'S OWN REPOSITORY'S (C-18): another one of the
+        # product may have no branch of that name, and is then read where it points
+        checkout = RepoCache().sync(cache_key, _authenticated(project, raw, token), "")
     if checkout is None:
         raise RuntimeError(
             f"project {project.name!r} is registered as {raw!r} and it could not be fetched. "
@@ -375,9 +380,53 @@ def image_refused(image: str) -> str:
     [:tag][@sha256:digest]`. A value `docker run` would read as a flag or split on a space is
     refused here, where the setting is written."""
     if not _IMAGE_REFERENCE.fullmatch(image or ""):
-        return (f"{image!r} is not an image reference — name[:tag] or "
-                f"host/name[:tag][@sha256:...], with no spaces")
+        # the value is not repeated: a refusal reaches a response, a log and the audit (#665)
+        return ("the value given is not an image reference — name[:tag] or "
+                "host/name[:tag][@sha256:...], with no spaces")
     return ""
+
+
+#: Optional, comma-separated: the registry namespaces a project's box image may be named from by an
+#: action (`ghcr.io/acme`, `registry.local:5000`, `docker.io/library`). Unset: any.
+BOX_IMAGE_NAMESPACES_ENV = "BEEVERFORGE_BOX_IMAGE_NAMESPACES"
+_HUB_HOSTS = ("docker.io", "index.docker.io", "registry-1.docker.io")
+
+
+def _host_and_path(name: str) -> tuple[str, tuple[str, ...]]:
+    """`(registry, path components)` of a name by docker's own rule: the first part is a registry
+    when it has a dot, a port or a capital, or is `localhost`; else the name is Docker Hub's."""
+    first, _sep, rest = name.partition("/")
+    if "." in first or ":" in first or first == "localhost" or first != first.lower():
+        host, path = first.lower(), rest
+    else:
+        host, path = "docker.io", name
+    return ("docker.io" if host in _HUB_HOSTS else host), tuple(p for p in path.split("/") if p)
+
+
+def image_outside_namespaces(image: str) -> str:
+    """Why this deployment does not let an action name `image`, or "" when it does (#665). The
+    deployment's own default and a `--image` in the host's shell are not asked.
+
+    WHOLE COMPONENTS, NEVER A TEXT PREFIX: the registry is compared as a host (with its port) and
+    the path part by part, so `ghcr.io/acme` allows neither `ghcr.io/acme-evil/x` nor
+    `ghcr.io.evil/acme/x`. The path is compared by case. The sentence never repeats the value."""
+    listed = os.environ.get(BOX_IMAGE_NAMESPACES_ENV, "").strip()
+    if not listed:
+        return ""
+    head, slash, last = image.split("@", 1)[0].rpartition("/")
+    name = head + slash + last.split(":", 1)[0]
+    host, path = _host_and_path(name) if slash else ("docker.io", (name,))
+    if host == "docker.io" and len(path) == 1:
+        path = ("library", *path)
+    for entry in listed.split(","):
+        if not (entry := entry.strip().rstrip("/")):
+            continue
+        allowed_host, allowed = _host_and_path(entry)
+        if host == allowed_host and path[:len(allowed)] == allowed:
+            return ""
+    return (f"the image is outside the registry namespaces this deployment allows "
+            f"(`{BOX_IMAGE_NAMESPACES_ENV}`) — name one inside them, or ask whoever owns the host "
+            f"to add its namespace")
 
 
 def resolve_box_image(project=None, *, explicit: str | None = None,
@@ -435,7 +484,7 @@ def resolve_box_image(project=None, *, explicit: str | None = None,
             honours = True
         if not honours:
             raise ValueError(
-                f"project {getattr(project, 'name', '?')!r} declares box.image={declared!r}, but "
+                f"project {getattr(project, 'name', '?')!r} declares a box.image, but "
                 f"this deployment's box is {kind!r}, which cannot honour it — so the declaration "
                 "would be silently ignored. Use the 'container' box, or remove box.image "
                 "(ADR-0037 D1; the cloud path is phase 2)."
@@ -545,6 +594,12 @@ def box_knobs(project) -> dict:
 
     if (pull := pull_credential_of(declared)) is not None:
         knobs["pull_credential"] = pull
+    # WHO READS THE PROJECT'S PACKAGE FEEDS: an identity named in the registry, minted by the worker
+    # and handed as a value to the commands the framework runs (`credential/package_feeds.py`).
+    if (named := getattr(declared, "feeds", None)) is not None:
+        from beeverforge.adapters.credential.package_feeds import PackageFeeds, forge_identities
+
+        knobs["feeds"] = PackageFeeds(named, forge_identities(project))
     # WHAT `setup:` ALONE IS HANDED (#570): the variable and who mints it, refused by name here
     # when this deployment's forge does not run as the machine's identity.
     from beeverforge.credentials import setup_credential_of
@@ -717,8 +772,8 @@ def drain_queued_effects(project, *, tracker_for, clock=None) -> int:
 
 
 def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool, events=None,
-                 repo_key: str | None = None, change: int = 0, branch_prefix: str = "", stop=None,
-                 merge_watch: bool = True):
+                 repo_key: str | None = None, change: int = 0, branch_id: str = "",
+                 branch_prefix: str = "", stop=None, merge_watch: bool = True):
     """Assemble a JobRunner for one ticket: tracker + forge + agent + sandbox +
     reviewer + manifest + bot identity, credentials from env. `events` overrides the
     default journal (e.g. a Tee that also streams to stdout in a Fargate task).
@@ -730,6 +785,11 @@ def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool,
 
     `change` is which change of the card the runner builds (#448 slice 4, `JobRunner.change`) —
     the branch's name follows it, so every runner of one job must be handed the same number.
+
+    `branch_id` is what names the branch when the card's ref alone does not
+    (`card_repo.branch_id_of_a_job`, asked of the PROJECT: `project` here is the card's view, whose
+    own repository is the card's). The same rule: every runner of one job is handed the same.
+
     `branch_prefix` is the other half of that name (#742, `JobParams.branch_prefix`), for the same
     reason the job's own and not read from the environment here; "" is the product's.
 
@@ -792,6 +852,7 @@ def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool,
     runner = JobRunner(
         project=project,  # ADR-0027: the gate needs to know whose board this is
         change=change,  # #448 slice 4: which change of the card — it names the branch
+        branch_id=branch_id,
         branch_prefix=branch_prefix,  # #742: the prefix this job was started under
         # what the journal says the pass runs in: nothing, for a box that runs no image (#694)
         box_image=image if installed_box_traits(sandbox).honours_image else "",
@@ -839,8 +900,13 @@ def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool,
     return runner
 
 
-def build_promotion_runner(project, issue: str):
-    """Assemble a PromotionRunner (post-merge: staging observe → prod release)."""
+def build_promotion_runner(project, issue: str, *, repo_key: str | None = None):
+    """Assemble a PromotionRunner (post-merge: staging observe → prod release).
+
+    `repo_key` NAMES WHICH OF THE PROJECT'S REPOSITORIES the promotion reads the manifest of (C-18),
+    as `build_runner`'s does. Inside a remote box the repository is the box's own clone and the key
+    is never needed; on THIS worker (#1438) a card of a foreign repository would otherwise be
+    fetched under the project's own key, replacing the default repository's checkout."""
     from beeverforge.adapters.environment.registry import build_observer
     from beeverforge.adapters.forge.registry import build_forge
     from beeverforge.adapters.tracker.registry import build_tracker
@@ -868,7 +934,7 @@ def build_promotion_runner(project, issue: str):
     forge_found = axis_answer_for(project, "forge")
     tracker_found = axis_answer_for(project, "tracker")
     forge_tok, tracker_tok = forge_found.value, tracker_found.value
-    repo_path = resolve_repo_path(project, token=forge_tok or app_tok)
+    repo_path = resolve_repo_path(project, token=forge_tok or app_tok, cache_key=repo_key)
     forge_provider = (stored_token_provider(project, "forge", forge_found)
                       if forge_tok
                       else deployment_forge_provider(project))

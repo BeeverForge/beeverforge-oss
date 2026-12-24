@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -266,6 +267,18 @@ def _already_at(dest: Path, want: str) -> bool:
     return at.returncode == 0 and at.stdout.strip() == want
 
 
+def commit_of(worktree: str | Path) -> str:
+    """The commit a source's worktree stands on, read from its git directory without starting git
+    — "" when it cannot be read."""
+    try:
+        pointer = (Path(worktree) / ".git").read_text(encoding="utf-8").strip()
+        head = (Path(pointer.removeprefix("gitdir:").strip()) / "HEAD").read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return ""
+    head = head.strip()
+    return head if re.fullmatch(r"[0-9a-f]{40,64}", head) else ""
+
+
 def _place(src: Path, dest: Path) -> str:
     """`dest` made a worktree of the cached checkout `src` at the commit it holds, or left as it is
     when it already is one. `""`, or why it could not be."""
@@ -452,7 +465,7 @@ TURN_VIEW_TTL_SECONDS = 2 * 60 * 60
 
 
 def turn_view(into: str | Path, *, docs: str | Path,
-              sources: dict[str, Path] | None = None, withheld=()) -> Path:
+              sources: dict[str, Path] | None = None, withheld=(), copies: bool = False) -> Path:
     """A directory of THIS TURN'S OWN, holding what the role may read — removed by
     `release_turn_view` when the turn ends.
 
@@ -474,6 +487,10 @@ def turn_view(into: str | Path, *, docs: str | Path,
     A checkout replaces a file by unlinking it and writing a new one — never by rewriting it in
     place — so a rebuild of the cache leaves every link this view holds exactly as it was. Where a
     link cannot be made (another filesystem) the file is copied instead.
+
+    `copies` makes every source file a COPY (#168): for a harness nothing but its instructions
+    keeps from writing, a write in place through a link would change the cached worktree, which
+    every other turn's view is made from. A mode does not stop it: the worker runs as root.
 
     `sources` maps each repository to its cached worktree; with none, the view is the
     documentation alone, laid at the view's root — the degraded shape `ProductModule.mounted`
@@ -498,7 +515,7 @@ def turn_view(into: str | Path, *, docs: str | Path,
         for checkout in sources.values():
             src = Path(checkout)
             shutil.copytree(src, dest / "src" / src.name, symlinks=True, ignore=_inside(src),
-                            copy_function=_link_or_copy)
+                            copy_function=shutil.copy2 if copies else _link_or_copy)
     except BaseException:
         shutil.rmtree(dest, ignore_errors=True)
         raise

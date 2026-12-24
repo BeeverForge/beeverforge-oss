@@ -52,6 +52,7 @@ def criteria(verdict: dict) -> dict:
     kinds = {"read": 0, "after_merge": 0, "by_hand": 0, "unread": 0}
     would_verify: list[str] = []
     by_hand_at: list[int] = []
+    unverified_at: list[int] = []
     for at, check in enumerate(checks, start=1):
         status = str(check.get("status") or "unknown").lower()
         if status not in tally:
@@ -72,13 +73,16 @@ def criteria(verdict: dict) -> dict:
         elif proof == "manual-verify":
             kinds["by_hand"] += 1
             by_hand_at.append(at)
+        elif status != "failed":
+            unverified_at.append(at)
         pointer = str(check.get("would_verify") or "").strip()
         if pointer and pointer not in would_verify:
             would_verify.append(pointer)
     return {**tally, "unmet": unmet, "total": len(checks),
             "checked": bool(verdict.get("evidence_checked")), "verified": verified, **kinds,
             "unverified": len(checks) - verified - tally["failed"] - sum(kinds.values()),
-            "would_verify": would_verify, "by_hand_at": by_hand_at}
+            "would_verify": would_verify, "by_hand_at": by_hand_at,
+            "unverified_at": unverified_at}
 
 
 def _unjudged(verdict: dict) -> list[tuple[int, dict]]:
@@ -387,4 +391,6 @@ def of_result(result) -> dict | None:
                            if c.status != "passed" else {})}
                        for c in (getattr(review, "acceptance", None) or [])[:12]],
         "evidence_checked": bool(getattr(review, "evidence_checked", False)),
+        # WHAT HOLDS ITS MERGE, as the policy named it (`review/holds.py` says it)
+        **({"held_by": held.model_dump()} if (held := getattr(result, "held_by", None)) else {}),
     }

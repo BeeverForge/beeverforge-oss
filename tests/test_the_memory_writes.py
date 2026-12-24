@@ -25,7 +25,6 @@ that answers a turn, and the distiller.
 
 from __future__ import annotations
 
-import re
 import shutil
 import subprocess
 import threading
@@ -50,16 +49,9 @@ from beeverforge.product.index.items import conversation_digest
 from beeverforge.product.index.search import Query, search
 from beeverforge.product.index.store import Index
 from beeverforge.product.loader import ProductContext
-from beeverforge.product.module import ProductModule, _done_before
-from beeverforge.product.speaker import ADMIN, ENGINEER, Person
-from beeverforge.product.speaker import CLIENT as A_CLIENT
+from beeverforge.product.module import ProductModule
 from tests import index_bed as bed
 
-#: What only the fixture's internal documents say — the margin review, labelled internal by its
-#: folder, and the kickoff notes, which nobody labelled and so are internal too.
-INTERNAL_WORDS = ("fell to 12 percent", "will not be renewed", "2023-02-20-margin-review",
-                  "Margin review — key accounts", "Margin review of the key accounts",
-                  "billing team kept since 2016", "2020-02-10-kickoff")
 MARGIN = "internal/2023-02-20-margin-review.md"
 KICKOFF = "notes/2020-02-10-kickoff.md"
 
@@ -92,52 +84,6 @@ def _project(**product) -> Project:
 
 # ── "was this asked before?" reaches the whole memory (D7) ──────────────────────────────────────
 
-def _asking_module(tmp_path, project, *, cards, conversation: str = CARLA,
-                   audience: str = CLIENT, own: bool = True):
-    """A module answering in `conversation`, whose board window is `cards` — the three reads
-    `already_asked` makes of it, and the scope its searches run with."""
-    root = tmp_path / "ws"
-    root.mkdir(exist_ok=True)
-    ctx = SimpleNamespace(available=True, corpus=bed.corpus(tmp_path / "context"),
-                          requirements_dir="requirements")
-    fake = SimpleNamespace(project=project, _board_cards=lambda: list(cards),
-                           context=lambda: ctx, _combined=str(root),
-                           _turn_view=str(root) if own else str(tmp_path),
-                           _conversation=conversation, _documents_audience=audience)
-    fake.already_asked = lambda text: ProductModule.already_asked(fake, text)
-    return fake
-
-
-@pytest.fixture
-def no_ledger(monkeypatch):
-    from beeverforge.memory import store
-
-    monkeypatch.setattr(store, "read", lambda _name: [])
-
-
-def test_was_this_asked_before_finds_a_request_dropped_two_years_earlier(tmp_path, no_ledger):
-    """THE ACCEPTANCE. In 2022 a fuel surcharge line was asked for, written as REQ-0007, and dropped
-    at the November review; its card, #640, was closed as not planned. Years later a client asks
-    for it again. The board a turn reads is a window — here, only what is open — and the card is
-    not in it; the product's index still holds it, and the section says so, dated, naming nobody."""
-    project, _index = bed.build(tmp_path)
-    window = [card for card in bed.cards() if card.state == "open"]
-    assert "640" not in {str(c.number) for c in window}, "the window must not hold the old card"
-    fake = _asking_module(tmp_path, project, cards=window)
-
-    section = fake.already_asked("We would like a fuel surcharge line on every invoice")
-
-    line = next(x for x in section.splitlines() if "#640" in x)
-    assert "closed as not planned" in line and "2022-11-20" in line, line
-    assert "Fuel surcharge line on invoices" in line
-    requirement = next(x for x in section.splitlines() if "REQ-0007" in x)
-    assert "dropped" in requirement, requirement
-    dropped_on = datetime(2022, 11, 20, tzinfo=UTC)
-    assert datetime.now(UTC) - dropped_on > timedelta(days=2 * 365)
-    assert "helena" not in section.lower(), "REQ-0007 names who asked; the section never does"
-    assert retrieval.recorded(bed.KEY)[-1]["by"] == retrieval.DONE_BEFORE, \
-        "the done-before search is recorded like every search"
-
 
 def test_the_index_alone_finds_a_dropped_request_with_no_board_and_no_corpus(tmp_path):
     """What the index found is a lead of its own: with no board read and no corpus handed in, the
@@ -169,174 +115,7 @@ def test_done_before_reads_superseded_requirements_and_documents(tmp_path):
     assert "#498" in by_ref, "the card that built the old rule is found, whatever its age"
 
 
-def test_done_before_shows_every_person_every_document(tmp_path, no_ledger):
-    """The product owner's decision of 2026-09-25: a client asking, an engineer in private and a
-    pack another conversation may read are all shown the internal document — the check reads
-    what every turn reads."""
-    from beeverforge.product.documents.record import turn_audience
-
-    project, _index = bed.build(tmp_path)
-    window = [card for card in bed.cards() if card.state == "open"]
-    question = "the margin on the Nordwind account and the volume discount renewal"
-    everybody = turn_audience(Person(id="carla", role=A_CLIENT), private=False)
-
-    client = _asking_module(tmp_path, project, cards=window,
-                            audience=everybody).already_asked(question)
-    engineer = _asking_module(tmp_path, project, cards=window, conversation=BRUNO,
-                              audience=everybody).already_asked(question)
-    shared = _asking_module(tmp_path, project, cards=window, conversation=BRUNO,
-                            audience=everybody, own=False).already_asked(question)
-    for said in (client, engineer, shared):
-        assert MARGIN in said, said
-
-
-def test_the_done_before_search_never_runs_under_the_semaphore(tmp_path, no_ledger, caplog):
-    project, _index = bed.build(tmp_path)
-    fake = _asking_module(tmp_path, project, cards=[])
-    before = len(retrieval.recorded(bed.KEY))
-
-    with semaphore.held(project):
-        with caplog.at_level("WARNING", logger="beeverforge.product"):
-            assert _done_before(fake, "a fuel surcharge line on every invoice") == []
-        assert "could not be searched" not in caplog.text, "it did not even try under the lock"
-        with pytest.raises(semaphore.ModelUnderSemaphore):
-            retrieval.done_before(project, "a fuel surcharge line on every invoice")
-
-    assert len(retrieval.recorded(bed.KEY)) == before, "nothing was searched under the lock"
-    assert _done_before(fake, "a fuel surcharge line on every invoice"), "and outside it, it is"
-
-
-def test_the_switch_turns_the_done_before_search_off(tmp_path, monkeypatch, no_ledger):
-    project, _index = bed.build(tmp_path)
-    monkeypatch.setenv(retrieval.SWITCH_ENV, "off")
-
-    assert _done_before(_asking_module(tmp_path, project, cards=[]),
-                        "a fuel surcharge line on every invoice") == []
-
-
-def test_the_draft_is_checked_against_what_the_answer_was_shown(tmp_path, no_ledger):
-    """The duplicate check before a draft is staged reads the same whole-memory section: the role is
-    told to report a dropped or superseded twin as a `duplicates` conflict, before the yes."""
-    from beeverforge.product.role import ProductRole
-
-    project, _index = bed.build(tmp_path)
-    fake = _asking_module(tmp_path, project, cards=[])
-    seen: list[str] = []
-
-    class _Harness:
-        name = "stub"
-
-        def ask(self, *, sandbox, workspace, prompt, phase="ask"):
-            seen.append(prompt)
-            return AgentRunResult(ok=True, summary='{"title": "Fuel surcharge line", '
-                                                   '"must_be_true": ["it shows"]}')
-
-    role = ProductRole(_Harness())
-    fake._workspace = lambda: (None, None)
-    fake._role = lambda **_kw: role
-    drafted = ProductModule.draft(fake, "a fuel surcharge line on every invoice")
-
-    assert drafted.ok
-    assert "# Possibly already asked" in seen[-1] and "#640" in seen[-1], seen[-1]
-    assert "`duplicates` conflict" in seen[-1]
-
-    older = ProductRole(_Harness())
-    older.draft = lambda *, sandbox, workspace, request, asked_by="": "drafted as before"
-    fake._role = lambda **_kw: older
-    assert ProductModule.draft(fake, "x y z") == "drafted as before", \
-        "a role whose draft predates the section is called exactly as before"
-
-
 # ── an internal document never reaches a client's turn, by any path (D10) ───────────────────────
-
-class _Reader:
-    """A harness that answers from a script and records, for every question it is asked, the
-    prompt and every file of the directory it stands in — everything a model can read."""
-
-    name = "stub"
-
-    def __init__(self, *answers: str) -> None:
-        self.answers = list(answers)
-        self.read: list[str] = []
-
-    def ask(self, *, sandbox, workspace, prompt, phase="ask"):
-        self.read.append(prompt)
-        root = Path(workspace.path)
-        for path in sorted(root.rglob("*")):
-            if path.is_file():
-                self.read.append(f"{path.relative_to(root)}\n{path.read_text(errors='replace')}")
-        said = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
-        return AgentRunResult(ok=True, summary=said)
-
-
-def _turn(tmp_path, monkeypatch, *, person: Person, private: bool, conversation: str):
-    """A REAL module turn on the years-old fixture: its view made to its audience, its facts pack
-    written with the search before the turn, a `[[BUSCA]]` round, the answer's done-before section
-    — and then the draft of the same message. Returns what the model could read, all of it."""
-    from beeverforge.product.corpus import load_corpus
-    from beeverforge.product.domain import load_domain
-
-    project, _index = bed.build(tmp_path)
-    root = tmp_path / "context"
-    harness = _Reader("[[BUSCA: margin review Nordwind volume discount]]",
-                      "I could not find anything about that.",
-                      '{"title": "Nordwind terms", "must_be_true": ["they hold"]}')
-    ctx = ProductContext(link=ProductLink(active=True, docs_repo="tidewater/context", kind="ok"),
-                         corpus=load_corpus(root / "requirements"),
-                         domain=load_domain(root / "domain"), docs_path=str(root),
-                         requirements_dir="requirements")
-    module = ProductModule(project, token="", context=ctx, agent=harness)
-    monkeypatch.setattr(module, "_source_checkout", lambda: None)
-    monkeypatch.setattr(module, "_board_cards", lambda: bed.cards())
-    from beeverforge.memory import store
-
-    monkeypatch.setattr(store, "read", lambda _name: [])
-    module.answering_in(conversation)
-    question = "What is our margin on Nordwind, and is their volume discount renewed?"
-    try:
-        answer = module.answer(question, speaker=person, private=private)
-        assert answer.ok, answer
-        module.draft(question)
-    finally:
-        module.release()
-    return harness.read
-
-
-@pytest.mark.parametrize(("person", "private", "conversation"), [
-    (Person(id="carla", role=A_CLIENT), False, ROOM),
-    (Person(id="carla", role=A_CLIENT), True, CARLA),
-    (Person(id="bruno", role=ENGINEER), False, ROOM),
-    (Person(id="helena", role=ADMIN, approver=True), False, ROOM),
-], ids=["client-in-a-room", "client-in-private", "engineer-in-a-room", "admin-in-a-room"])
-def test_every_person_s_turn_reads_every_document_by_every_path(
-        tmp_path, monkeypatch, person, private, conversation):
-    """THE ACCEPTANCE (the product owner's decision of 2026-09-25, replacing #266 decision 8 for
-    what the role reads): whoever talks to the role — a client, an engineer, an admin, in a room or
-    in private — reads everything the product exposes. Every prompt the model is asked in the turn
-    and every file of the directory it stands in is read, and the internal documents are there:
-    the margin review (labelled by its folder) and the kickoff notes (labelled by nobody)."""
-    read = _turn(tmp_path, monkeypatch, person=person, private=private,
-                 conversation=conversation)
-
-    assert len(read) > 3, "the walk read nothing"
-    found = sorted({word for text in read for word in INTERNAL_WORDS if word in text})
-    assert found == sorted(INTERNAL_WORDS), f"a document was withheld from a turn: {found}"
-    assert any(text.startswith(MARGIN) for text in read), "the document is in the view"
-    assert any("found/search-1.md" in text for text in read), "the marker's round was walked"
-    assert any("found/before-the-turn.md" in text for text in read), "the pre-turn search was"
-    assert any("## The request" in text for text in read), "and the draft's prompt"
-
-
-@pytest.mark.parametrize("person", [Person(id="bruno", role=ENGINEER),
-                                    Person(id="helena", role=ADMIN, approver=True)],
-                         ids=["engineer", "admin"])
-def test_the_product_s_own_people_in_private_are_shown_it(tmp_path, monkeypatch, person):
-    """The control: the same walk, for one of the product's own people alone with the role, finds
-    the internal document — in the view and in the searches — so the guard above can see it."""
-    read = _turn(tmp_path, monkeypatch, person=person, private=True, conversation=BRUNO)
-
-    assert any("fell to 12 percent" in text for text in read)
-    assert any(text.startswith(MARGIN) for text in read), "the document is in the view"
 
 
 def test_a_client_s_view_holds_exactly_what_a_client_may_read(tmp_path):
@@ -434,16 +213,6 @@ def test_a_view_that_cannot_be_made_to_its_audience_is_empty_never_the_shared_on
 
     assert made != str(root) and not any(Path(made).iterdir()), made
     assert "BEEVERFORGE_PRODUCT_EMPTY_VIEW" in caplog.text
-
-
-def test_the_manifest_says_no_document_was_left_out_of_a_client_s_workspace(tmp_path,
-                                                                             monkeypatch):
-    read = _turn(tmp_path, monkeypatch, person=Person(id="carla", role=A_CLIENT), private=True,
-                 conversation=CARLA)
-
-    readme = next(text for text in read
-                  if re.match(r"^\.beeverforge-facts-\w+/README\.md\n", text))
-    assert "are not in your workspace" not in readme, readme
 
 
 def test_a_view_made_before_the_answer_holds_every_document(tmp_path):
@@ -768,34 +537,6 @@ def test_a_private_conversation_s_distillate_comes_back_only_to_it(tmp_path, bas
     assert bruno not in withheld(root, INTERNAL, own=BRUNO)
     assert bruno in withheld(root, INTERNAL, own=CARLA)
     assert room not in withheld(root, CLIENT, own=CARLA)
-
-
-def test_done_before_finds_what_a_room_asked_and_let_drop(tmp_path, base, no_ledger):
-    """A distilled conversation is part of the whole memory: asked for again from another
-    conversation, the room's distillate is a lead — cited by what it is and when, naming nobody."""
-    from beeverforge.product.documents.ingest import ingest
-    from beeverforge.product.documents.store import Store
-    from beeverforge.product.index.sync import sync
-    from beeverforge.product.key import product_key
-
-    project = _project()
-    distillation.distil(project, module=_writer(project, base, _checkout(base, tmp_path / "a")),
-                        root=tmp_path / "a", said=_conversations(),
-                        distiller=_Distiller(project), now=NOW)
-    root = _checkout(base, tmp_path / "context")
-    key = product_key(project)
-    ingest(project, root=root, reader=bed.FixtureReader(), announce=lambda *_a, **_k: False)
-    sync(Index(key), records=Store(key), corpus=bed.corpus(root))
-
-    found = retrieval.done_before(project, "fuel surcharge line on every invoice stays dropped",
-                                  conversation=CARLA)
-    matches = asked.already_asked("fuel surcharge line on every invoice stays dropped",
-                                  found=found.hits, limit=10)
-
-    conversation = next(m for m in matches if m.kind == "conversation")
-    assert "distilled" in conversation.where and "never a decision" in conversation.where
-    rendered = asked.render(matches, name_people=False)
-    assert "helena" not in rendered.lower() and "bruno" not in rendered.lower()
 
 
 def test_the_documents_pass_neither_announces_nor_re_reads_a_distillate(tmp_path, base):
@@ -1164,7 +905,7 @@ class _Writes:
 
         def write(*_a, **_k):
             self.called.append(name)
-            done = SimpleNamespace(ok=True, existed=False, ref="#1", url="", detail="",
+            done = SimpleNamespace(ok=True, existed=False, ref="#1", url="", detail="", also="",
                                    number=7, merged=False, just_asked=False,
                                    nothing_to_build=False)
             return [done] if name in ("promote", "reorder") else done
@@ -1174,9 +915,9 @@ class _Writes:
 
 #: What each confirmation writes, by the kind staged — every kind the executor knows.
 WRITES = {"queue": "promote", "defect": "file_defect", "ticket": "file_ticket",
-          "reorder": "reorder", "accept": "accept", "drop": "drop",
+          "reorder": "reorder", "accept": "accept", "drop": "drop", "supersede": "supersede",
           "decision": "record_decision", "close": "close_card", "align": "align_card",
-          "correct": "correct_card", "fact": "note_fact", "draft": "propose",
+          "correct": "correct_card", "fact": "note_fact",
           # #448: another pass, the card's bar corrected with it
           "adjust": "send_back",
           # #448 slice 3: the requester's "that's it", recorded against the head they tried
@@ -1199,7 +940,9 @@ WRITES = {"queue": "promote", "defect": "file_defect", "ticket": "file_ticket",
           # several proposals under one yes: what a card waits for and the queue, in the order shown
           "together": "correct_split",
           # a run of the project's checks, for the evidence of a card's tests
-          "tests": "test_evidence.start"}
+          "tests": "test_evidence.start",
+          # #1276: an act only a session stages, here the agreement to a requirement by its number
+          "session": "accept"}
 
 
 def _entry(kind: str) -> dict:
@@ -1214,6 +957,8 @@ def _entry(kind: str) -> dict:
                                           "reason": ""}]} if kind == "batch" else {}),
             **({"parts": [{"kind": "waits", "number": "1", "depends_on": [], "reason": ""},
                           {"kind": "queue", "numbers": ["1"]}]} if kind == "together" else {}),
+            **({"act": "agree"} if kind == "session" else {}),
+            **({"in_favour_of": 2} if kind == "supersede" else {}),
             # the manual-verify question is its requester's alone (#1085): the walk's yes is theirs
             **({"requester": "helena"} if kind == "manual_verify" else {})}
 
@@ -1225,7 +970,7 @@ def test_every_confirmation_writes_when_it_is_confirmed(kind, monkeypatch):
     from beeverforge.product import breaking, staging
     from beeverforge.product import confirm as confirm_module
 
-    assert set(WRITES) == {*confirm_module._EXECUTORS, "draft"}, "a kind this walk does not know"
+    assert set(WRITES) == set(confirm_module._EXECUTORS) - {"draft"}, "a kind this walk does not know"
     monkeypatch.setattr(confirm_module, "_also_broke_it_down",
                         lambda *a, **k: "broken down")
     module = _Writes()
@@ -1256,7 +1001,8 @@ def test_every_confirmation_writes_when_it_is_confirmed(kind, monkeypatch):
     confirm_module.confirm(project, key="walk", entry=entry, module=module, user="helena")
 
     # a read is no write waiting: a decision first reads which open questions it answers (2026-12-13)
-    wrote = [verb for verb in module.called if verb != "context"]
+    # …and a session's act asks once more who may, before its first write (#1276)
+    wrote = [verb for verb in module.called if verb not in ("context", "acceptance_refused")]
     assert wrote and wrote[0] == WRITES[kind], module.called
 
 
@@ -1349,9 +1095,8 @@ class _Turn:
                                         name="2026-11-29.md")
         theirs.parent.mkdir(parents=True, exist_ok=True)
         theirs.write_text(f"# A private conversation\n\n{THEIR_WORDS}.\n", encoding="utf-8")
-        self.harness = _Reader("nothing to add")
         self.module = ProductModule(
-            bed.project(tmp_path), token="", agent=self.harness, context=ProductContext(
+            bed.project(tmp_path), token="", context=ProductContext(
                 link=ProductLink(active=True, docs_repo="tidewater/context", kind="ok"),
                 docs_path=str(root), requirements_dir="requirements"))
         monkeypatch.setattr(self.module, "_source_checkout", lambda: None)
@@ -1359,32 +1104,22 @@ class _Turn:
         from beeverforge.memory import store
 
         monkeypatch.setattr(store, "read", lambda _name: [])
-        self.module.answering_in(ROOM)
-        try:
-            assert self.module.answer("What is our margin on Nordwind?",
-                                      speaker=Person(id="carla", role=A_CLIENT),
-                                      private=False).ok
-        finally:
-            self.module.release()
+        # THE VIEW A TURN IN THE ROOM IS HANDED, and every file of it
+        _box, view = self.module._workspace()
+        self.read = [f"{p.relative_to(view.path)}\n{p.read_text(errors='replace')}"
+                     for p in sorted(Path(view.path).rglob("*")) if p.is_file()]
+        self.module.release()
 
     @property
     def files(self) -> list[str]:
-        return [text.split("\n", 1)[0] for text in self.harness.read[1:]]
+        return [text.split("\n", 1)[0] for text in self.read]
 
 
 def test_a_view_holds_no_other_conversation_s_direct_distillate(tmp_path, monkeypatch):
     turn = _Turn(tmp_path, monkeypatch)
 
-    assert not any(THEIR_WORDS in text for text in turn.harness.read[1:]), turn.files
+    assert not any(THEIR_WORDS in text for text in turn.read), turn.files
     assert any("client/minutes/2023-03-12-billing-review.md" in f for f in turn.files), turn.files
-
-
-def test_the_manifest_counts_the_distillate_the_view_left_out(tmp_path, monkeypatch):
-    turn = _Turn(tmp_path, monkeypatch)
-
-    readme = next(text for text in turn.harness.read
-                  if re.match(r"^\.beeverforge-facts-\w+/README\.md\n", text))
-    assert "1 document(s) of the context repository are not in your workspace" in readme, readme
 
 
 def test_a_distillate_a_pass_ingests_is_announced_to_nobody(tmp_path, base):

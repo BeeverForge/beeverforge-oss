@@ -271,6 +271,10 @@ services:
     # after 39 hours, against a `pids.max` of 17,435, and could no longer start a thread. The image
     # carries `tini -s` as well, for a runtime that starts it with no init at all.
     init: true
+    # LONGER THAN THE WORKER TAKES TO STOP: a minute for what is running to finish
+    # (`worker.DRAIN_SECONDS`) and a minute for what is cancelled then to end its agent. Docker's
+    # own ten seconds would kill it in the middle.
+    stop_grace_period: 150s
     # COMES BACK BY ITSELF: after a crash (the worker died of SIGBUS on 2026-12-15 and stayed down
     # until somebody noticed) and after the machine restarts. `unless-stopped`, and not `always`:
     # a person's `docker stop` or `docker compose stop` keeps it stopped, even across a reboot.
@@ -287,6 +291,10 @@ services:
         # own mirror over http. `sandbox-image` needs no row: it builds FROM the base and inherits
         # the sources file the base rewrote.
         DEBIAN_MIRROR: "${DEBIAN_MIRROR:-}"
+        # OCR is a build argument of the worker image (`docker/worker.Dockerfile`): true by
+        # default so an installation that sets nothing reads scanned PDFs as before; `OCR=false`
+        # in `.env.compose` leaves tesseract and poppler-utils out of a build from this checkout.
+        OCR: "${OCR:-true}"
     depends_on:
       temporal: {condition: service_healthy}
       # NO `sandbox-image` ROW HERE ANY MORE, and its absence is load-bearing rather than an
@@ -541,10 +549,11 @@ services:
       context: .
       dockerfile: docker/worker.Dockerfile
       args:
-        # The panel builds from the WORKER's Dockerfile, so it needs the same row. It was missed
+        # The panel builds from the WORKER's Dockerfile, so it needs the same rows. It was missed
         # when this was first wired and the build failed on the panel's copy of the toolbox stage
         # while the worker's was still running — a service list written by hand instead of derived.
         DEBIAN_MIRROR: "${DEBIAN_MIRROR:-}"
+        OCR: "${OCR:-true}"
     command: ["python", "-m", "beeverforge.cli", "serve", "--host", "0.0.0.0", "--port", "8787"]
     # An init as PID 1, as on the worker (#532): the panel's git work orphans the same children.
     init: true

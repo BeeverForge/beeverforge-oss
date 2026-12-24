@@ -1,0 +1,3 @@
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+/work/src/Ledger/Account.cs(7,1): error CS0116: A namespace cannot directly contain members such as fields, methods or statements [/work/src/Ledger/Ledger.csproj]

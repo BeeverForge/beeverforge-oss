@@ -25,14 +25,10 @@ doubled and counted, so a case can say NOT STARTED where the rule says nothing m
 
 from __future__ import annotations
 
-import ast
 import asyncio
 import dataclasses
-import functools
-import inspect
 import subprocess
 import sys
-import textwrap
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -380,89 +376,6 @@ def test_a_row_says_it_may_wait_for_the_code_exactly_when_it_does(name):
         actions.spec(name))
 
 
-# ── the rows that only write the context, read from the code ────────────────────────────────────
-
-def _source(fn) -> ast.AST:
-    return ast.parse(textwrap.dedent(inspect.getsource(fn)))
-
-
-def _context_only_rows() -> list[str]:
-    """Every product row that writes the context repository and reaches nothing of the code —
-    READ FROM THE CODE, not from what the row declares (`product_import` was added waiting, #999):
-
-    - a module method WRITES THE CONTEXT when it hands its write `_saved_in_the_repository`, the
-      module's own name for what a write to the context repository saved;
-    - it REACHES THE CODE when it, or a module method it calls on itself, builds the tracker or the
-      board (`build_tracker`, `build_board`), files a card (`_saved_on_the_board`), resolves the
-      code's checkout (`resolve_repo_path`) or reads the code's map (`beeverforge.knowledge`);
-    - a row ONLY WRITES THE CONTEXT when its runner calls a module method that writes it and none
-      that reaches the code."""
-    from beeverforge.product.module import ProductModule
-
-    methods = {n: f for n, f in vars(ProductModule).items() if inspect.isfunction(f)}
-    trees = {n: _source(f) for n, f in methods.items()}
-
-    # Memoised per method (#1069): `reaches` asks every method's whole reach, and without the
-    # memo a method's tree was walked again for every method that reached it.
-    @functools.cache
-    def words(name: str) -> frozenset[str]:
-        tree = trees[name]
-        said = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom):
-                said |= {node.module or ""} | {a.name for a in node.names}
-        return frozenset(said)
-
-    @functools.cache
-    def on_itself(name: str) -> frozenset[str]:
-        return frozenset(
-            n.attr for n in ast.walk(trees[name]) if isinstance(n, ast.Attribute)
-            and isinstance(n.value, ast.Name) and n.value.id == "self" and n.attr in methods)
-
-    @functools.cache
-    def reached(name: str) -> frozenset[str]:
-        seen, todo = set(), [name]
-        while todo:
-            if (one := todo.pop()) not in seen:
-                seen.add(one)
-                todo += on_itself(one)
-        return frozenset(seen)
-
-    code = {"build_tracker", "build_board", "_saved_on_the_board", "resolve_repo_path"}
-    reaches = {m for m in methods if any(w in code or w.startswith("beeverforge.knowledge")
-                                         for r in reached(m) for w in words(r))}
-    writes = {m for m in methods if "_saved_in_the_repository" in words(m)} - reaches
-
-    rows = []
-    for name in actions.names():
-        row = actions.spec(name)
-        if row.scope != actions.PRODUCT or "project" not in row.parameters:
-            continue
-        called = {n.attr for n in ast.walk(_source(row.run))
-                  if isinstance(n, ast.Attribute) and n.attr in methods}
-        if called & writes and not called & reaches:
-            rows.append(name)
-    return rows
-
-
-CONTEXT_ONLY = _context_only_rows()
-
-
-def test_the_rows_that_only_write_the_context_are_found_on_both_sides():
-    assert {"product_import", "product_note_fact", "product_record_decision", "product_accept",
-            "product_drop", "product_file_attachment"} <= set(CONTEXT_ONLY)
-    # a card is filed on the board; a capability confirms what the code's map observed
-    assert not {"product_file_defect", "product_file_ticket", "product_confirm_capability",
-                "product_break_down"} & set(CONTEXT_ONLY)
-
-
-@pytest.mark.parametrize("name", CONTEXT_ONLY)
-def test_a_row_that_only_writes_the_context_does_not_wait_for_the_code(name):
-    assert not actions.waits_for_code(actions.spec(name)), (
-        f"{name} writes only the context repository and is refused before the code — it says "
-        f"`needs_code=False` on its catalogue row")
-
-
 def test_requirements_are_imported_into_a_product_before_its_code(started, monkeypatch):
     """The hand-over into a product with no code yet (#993 after #992): the plan is shown and
     nothing is written; with its yes and its token the requirements land in the context."""
@@ -599,48 +512,17 @@ def test_an_acceptance_records_the_promise_and_says_its_breakdown_waits(started,
     assert "**Status:** accepted" in _context_file(started, "requirements/0001-export.md")
 
 
-def test_every_conversation_door_into_a_breakdown_says_the_wait(started, monkeypatch):
-    """The person's own request and the acceptance's second act start the breakdown through
-    `breaking.start`, which asks no engine; the conversation's just-written requirement stages
-    its second yes on the requirement itself, with no card."""
-    from beeverforge.product import breaking, confirm, door
-    from beeverforge.product.authoring import WriteResult
-    from beeverforge.product.voice import breakdown_waits_for_code, written_before_code
-    from beeverforge.registry import ProjectRegistry
-
-    async def _no_engine():
-        raise AssertionError("the engine was asked about a product with no code")
-
-    monkeypatch.setattr(door, "_engine", _no_engine)
-    project = ProjectRegistry().get("myapp")
-    waits = breakdown_waits_for_code(number=4)
-
-    assert breaking.start_now(project, 4, actor="ana", asked_for=True) == breaking.WAITS
-    assert confirm._confirm_breakdown(project, {"number": 4}, module=None, user="ana",
-                                      lang="en") == waits
-    assert confirm._also_broke_it_down(4, "ana", "Agreed.", "en", project) == f"Agreed.\n\n{waits}"
-
-    def _propose(answer, **_kw):
-        return WriteResult(ok=True, merged=True, number=4, url="u")
-
-    entry = {"answer": SimpleNamespace(draft=SimpleNamespace(title="Export")), "asked_by": "ana"}
-    said = confirm._confirm_draft(project, entry, module=SimpleNamespace(propose=_propose),
-                                  user="ana", lang="en")
-    assert said.endswith(written_before_code(number=4, language="en"))
-    assert entry["next"]["kind"] == "accept" and entry["next"]["cards"] == []
-
-
 def test_the_breakdown_itself_files_nothing_and_asks_no_model(started, monkeypatch):
     """The sink asks as well as the doors: a door nobody has written yet still gets the wait."""
     from beeverforge.product import module as product_module
-    from beeverforge.product.module import ProductModule
     from beeverforge.registry import ProjectRegistry
+    from beeverforge.roles import breakdown
 
     _write_requirement(started, 1, accepted=True)
-    monkeypatch.setattr(product_module.ProductModule, "_role", lambda self: (_ for _ in ()).throw(
-        AssertionError("a model was asked to draft cards for a product with no code")))
-    module = ProductModule(ProjectRegistry().get("myapp"), via="cli")
-    results = module.break_down(1, actor="ana", asked_for=True)
+    monkeypatch.setattr(product_module, "may_act", lambda *a, **k: True)
+    monkeypatch.setattr(breakdown, "_Work", lambda *a, **k: pytest.fail(
+        "a turn was opened to draft cards for a product with no code"))
+    results = breakdown.cards_of(ProjectRegistry().get("myapp"), 1, actor="ana", asked_for=True)
 
     assert [(r.ok, r.waits_for_code) for r in results] == [(False, True)]
 

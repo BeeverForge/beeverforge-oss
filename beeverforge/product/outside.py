@@ -64,6 +64,8 @@ class Outside:
     done_by: str = ""
     done_at: str = ""
     closed: bool = False
+    #: the conversation that wrote it down: only that one is told of it, never another person
+    conversation: str = ""
 
     def forward(self, project, *, language: str | None = None) -> str:
         """The text ready to send: its author's, or the one its fields make."""
@@ -94,7 +96,7 @@ def _of(loop) -> Outside:
                    asked=int(kept.get("asked") or 1), closed=not loop.waiting,
                    **{f: str(kept.get(f) or "") for f in ("what", "where", "who", "text", "card",
                                                           "requirement", "by", "done_by",
-                                                          "done_at")})
+                                                          "done_at", "conversation")})
 
 
 def _waiting(name: str, rows=None) -> list:
@@ -140,22 +142,6 @@ def history(project, rows=None, *, card: str = "") -> list[Outside]:
                   key=lambda o: o.since)
 
 
-def told(project, cards: Iterable[str], *, language: str | None = None, zone=None,
-         rows=None) -> list[str]:
-    """One sentence for each action written about any of `cards`, open or closed, in the order they
-    were written: when it was recorded and by whom, and — for a closed one — when it was marked done
-    and by whom. `[]` for none, and when the ledger could not be read (said in the log: the role
-    is then told nothing, and never that nothing was recorded)."""
-    try:
-        found = [o for card in dict.fromkeys(canonical_ref(c) for c in cards or () if c)
-                 for o in history(project, rows, card=card)]
-    except Exception as exc:  # noqa: BLE001 — told nothing, and never "nothing was written"
-        log.warning("BEEVERFORGE_OUTSIDE_HISTORY_UNREAD project=%s (%s)",
-                    getattr(project, "name", "?"), str(exc)[:160])
-        return []
-    return told_each(project, found, language=language, zone=zone)
-
-
 def told_each(project, found: Iterable[Outside], *, language: str | None = None,
               zone=None) -> list[str]:
     """The sentence of each of `found`, oldest first (`told`)."""
@@ -176,7 +162,7 @@ def told_each(project, found: Iterable[Outside], *, language: str | None = None,
 
 
 def needed(project, *, what: str, by: str, where: str = "", who: str = "", text: str = "",
-           card: str = "", requirement: str = "") -> tuple[Outside, bool]:
+           card: str = "", requirement: str = "", conversation: str = "") -> tuple[Outside, bool]:
     """Write down that somebody outside has to do `what` — `(it, whether it is new)`. The same
     action about the same card or requirement already waiting is answered as it stands. RAISES when
     the ledger could not be read or did not take it."""
@@ -194,7 +180,8 @@ def needed(project, *, what: str, by: str, where: str = "", who: str = "", text:
         return _of(there), False
     row = open_loop(OUTSIDE, ident, owner=OWNER, ts=_now(), context={
         "what": what, "where": _cut(where), "who": _cut(who), "text": _cut(text), "card": card,
-        "requirement": number, "by": _cut(by), "asked": "1"})
+        "requirement": number, "by": _cut(by), "asked": "1",
+        "conversation": conversation})
     _keep(name, row)
     return _of(row), True
 
@@ -262,5 +249,20 @@ def said(key: str, one: Outside | None = None, *, project, language: str | None 
         card=f"#{str(card or (one.card if one else '')).lstrip('#')}")
 
 
-__all__ = ["DONE", "NotKept", "Outside", "ask_again", "done", "history", "needed", "said",
-           "told", "told_each", "waiting", "written"]
+__all__ = [
+    "DONE", "NotKept", "Outside", "ask_again", "done", "history", "needed", "said", "told_each",
+    "waiting", "written",
+]
+
+
+def is_theirs(one: Outside, *, person: str, conversation: str, admin: bool) -> bool:
+    """Whether `person`, in `conversation`, hears what `one` asks of somebody outside: the one who
+    asked for it, in their private conversations or in the very conversation it was written in; with
+    no person on it, the product's admins."""
+    from beeverforge.product.conversation import is_private
+
+    if one.conversation and one.conversation == conversation:
+        return True
+    if one.by:
+        return one.by == person and is_private(conversation)
+    return admin

@@ -26,8 +26,6 @@ from __future__ import annotations
 
 import re
 
-from beeverforge.product.intents import _asks_rather_than_tells
-
 #: intent → the catalogue row it performs. The row is where the gate, the scope and the engine
 #: check live; this table only says which door the sentence knocked on.
 FLOOR_ROWS: dict[str, str] = {
@@ -265,6 +263,16 @@ _NEGATORS = re.compile(
 _CLAUSES = re.compile(r"[.!?;\n,]")
 
 
+
+
+def _asks_rather_than_tells(text: str, end: int) -> bool:
+    """Whether the gesture that ended at `end` sits inside a question.
+
+    The CLAUSE decides, not the message: "o que você acha? faz o merge do #12" is a question
+    followed by an instruction, and reading the whole message would throw the instruction away.
+    """
+    terminator = re.search(r"[.!?;\n]", text[end:])
+    return bool(terminator) and terminator.group(0) == "?"
 
 
 def _clause_start(body: str, start: int) -> int:

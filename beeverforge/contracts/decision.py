@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 from pydantic import BaseModel, Field
 
@@ -32,6 +32,11 @@ class DecisionOption(BaseModel):
     label: str  # one-line human-readable choice
     consequence: str = ""  # what happens if this is picked — the whole point of options
     recommended: bool = False  # the machine's suggestion (exactly one should be true)
+
+    def as_told(self) -> str:
+        """The option a person chose, in the words the run that goes on with it is told."""
+        return f"DECISION {self.key} — {self.label}" + (
+            f" ({self.consequence})" if self.consequence else "")
 
 
 class DecisionRequest(BaseModel):
@@ -139,19 +144,23 @@ class CoordinatorAdvice(BaseModel):
     watch_outs: str = ""  # optional risk to double-check
 
 
-def parse_advice(text: str) -> CoordinatorAdvice | None:
+def parse_advice(text: str, *,
+                 withhold: Callable[[str], str] = str) -> CoordinatorAdvice | None:
     """Pull the coordinator's advice out of its output — the LAST fenced ```json block with a
-    `summary` or `recommend`. Degrades to None (caller just skips the advice), never raises."""
+    `summary` or `recommend`. Degrades to None (caller just skips the advice), never raises.
+
+    `withhold` is applied to each field whole, BEFORE it is cut: a credential the cut had split
+    would no longer be recognised."""
     if not text:
         return None
     for d in json_objects(text):
         if not (d.get("summary") or d.get("recommend")):
             continue
         return CoordinatorAdvice(
-            summary=str(d.get("summary", ""))[:600],
-            recommend=str(d.get("recommend", ""))[:40],
-            rationale=str(d.get("rationale", ""))[:600],
-            watch_outs=str(d.get("watch_outs", ""))[:400],
+            summary=withhold(str(d.get("summary", "")))[:600],
+            recommend=withhold(str(d.get("recommend", "")))[:40],
+            rationale=withhold(str(d.get("rationale", "")))[:600],
+            watch_outs=withhold(str(d.get("watch_outs", "")))[:400],
         )
     return None
 

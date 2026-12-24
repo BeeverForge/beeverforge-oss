@@ -44,7 +44,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from beeverforge.knowledge import rounds
+from beeverforge.knowledge import corrections, rounds
 from beeverforge.knowledge.contracts import BusinessRule, Concept, ConceptSource, Gap
 from beeverforge.knowledge.gaps import about as _gaps_about
 from beeverforge.onboarding.context import RepoSurvey, SurveyedModule, _Anchorer
@@ -122,7 +122,8 @@ def rank_modules(survey: RepoSurvey, *, budget: int) -> list[SurveyedModule]:
 
 
 def concept_prompt(module: SurveyedModule, *, language: str | None = None,
-                   answered: list[Gap] | None = None) -> str:
+                   answered: list[Gap] | None = None,
+                   refuted: list[dict] | None = None) -> str:
     """The per-module read-only prompt. Exposed rather than inlined for the same reason
     `build_prompt` is: a prompt nobody can read is a prompt nobody can review, and this one asks a
     model to describe a client's business.
@@ -166,6 +167,7 @@ def concept_prompt(module: SurveyedModule, *, language: str | None = None,
         f"- public surface: {surface}",
         "",
         *_already_answered(answered or []),
+        *corrections.refuted_lines(refuted or []),
         "## The rules, and they are the product",
         "",
         "1. EVERY business rule cites `path:line`. Citations are CHECKED against the repository",
@@ -263,8 +265,10 @@ class Authored(NamedTuple):
 
 
 def author_for_paths(project, source: Path, paths: list[str], *, commit: str,
-                     generated_at: str, answered: list[Gap] | None = None) -> Authored:
-    """Author concepts for the modules that own `paths`, under the project's budget.
+                     generated_at: str, answered: list[Gap] | None = None,
+                     repo: str = "") -> Authored:
+    """Author concepts for the modules that own `paths`, under the project's budget. `repo` is the
+    repository `source` is a checkout of — the project's own when none is named.
 
     ONE AUTHORING FOR EVERY TRIGGER — the renewal's rule, kept: the harness the backfill would
     use (`semantic_pass_for`), the survey, the modules owning the paths by longest prefix
@@ -286,16 +290,17 @@ def author_for_paths(project, source: Path, paths: list[str], *, commit: str,
 
     # A MODULE ASKED FOR BY ITS PATH IS IN THE SURVEY even past its first two hundred: the renewal
     # asks for modules, and one left out would be authored as its parent, for ever
-    survey = ctx.survey(str(source), history=read_history(source), label=repo_of(project),
+    survey = ctx.survey(str(source), history=read_history(source), label=repo or repo_of(project),
                         including=[p for p in paths if p])
     wanted = modules_for_sources(survey, [p for p in paths if p])
     if not wanted:
         return Authored([], [], NO_MODULE_OWNS, ran=False)
     budget = _concept_budget(project, source)
+    holding, _ = corrections.standing(project, Path(source), at=generated_at, repo=repo)
     concepts, gaps = propose_concepts(
         survey, ask=ask_fn, budget=budget, modules=wanted, commit=commit,
         generated_at=generated_at, language=getattr(project, "language", None),
-        answered=answered)
+        answered=answered, refuted=holding)
     # WHY A MODULE ASKED FOR WAS NOT DESCRIBED, in the pass's own words: refused, or an answer
     # that could not be read. One the round's time did not reach has no gap, and is not here
     failed = {g.path: g.detail for g in gaps if g.kind == "not-described"}
@@ -312,6 +317,7 @@ def propose_concepts(
     generated_at: str = "",
     modules: list[SurveyedModule] | None = None,
     answered: list[Gap] | None = None,
+    refuted: list[dict] | None = None,
 ) -> tuple[list[Concept], list[Gap]]:
     """Author up to `budget` concepts, each verified. Returns `(concepts, gaps)`.
 
@@ -364,8 +370,11 @@ def propose_concepts(
                 break
             round_.at(f"describing module {done} of {len(chosen)} ({module.path})")
         known = _gaps_about(answered or [], module.path)
+        wrong = corrections.of_module(refuted or [], module.path or ".",
+                                      [m.path for m in survey.modules])
         try:
-            answer = _parse(ask(concept_prompt(module, language=language, answered=known)))
+            answer = _parse(ask(concept_prompt(module, language=language, answered=known,
+                                               refuted=wrong)))
         except Exception as exc:  # noqa: BLE001 — one module's failure is a gap, not the run's end
             log.warning("concept pass failed for %s (%s)", module.path, str(exc)[:200])
             gaps.append(Gap(kind="not-described", path=module.path,
@@ -384,7 +393,7 @@ def propose_concepts(
                 continue  # asked again in the same words — the answer on record stands
             gaps.append(question)
 
-        concepts.append(Concept(
+        concepts.append(corrections.stamp(Concept(
             type=str(answer.get("type") or "module").strip() or "module",
             title=str(answer.get("title") or module.name).strip() or module.name,
             description=str(answer.get("description") or "").strip(),
@@ -401,7 +410,7 @@ def propose_concepts(
             depends_on=_strings(answer.get("depends_on"))[:12],
             consumed_by=_strings(answer.get("consumed_by"))[:12],
             caveats=_strings(answer.get("caveats"))[:10],
-        ))
+        ), wrong))
     return concepts, gaps
 
 

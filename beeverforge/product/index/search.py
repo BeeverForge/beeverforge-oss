@@ -65,6 +65,7 @@ from dataclasses import dataclass, field
 from beeverforge.contracts.document import AUDIENCES, INTERNAL, may_read
 from beeverforge.product.index.items import (
     CARD,
+    CHUNK_CHARS,
     CURRENT,
     DECISION,
     DISTILLATE,
@@ -75,6 +76,7 @@ from beeverforge.product.index.items import (
     UNREADABLE,
     conversation_digest,
 )
+from beeverforge.product.index.meaning_record import note_search
 from beeverforge.product.index.store import Index, ref_token, unpack
 
 log = logging.getLogger("beeverforge.product.index")
@@ -87,12 +89,18 @@ RRF_K = 60
 SLOW_MS = 500
 #: How many candidates each stage hands to the fusion.
 CANDIDATES = 100
+#: How many pieces of ONE source a stage hands to the fusion. A long requirement is dozens of
+#: pieces and the search shows one hit per source: without this a source with many pieces that
+#: match fills the stage's hundred places and the other sources never reach the fusion.
+PER_SOURCE = 3
 DEFAULT_LIMIT = 8
 #: A semantic neighbour below this cosine is not a candidate: a query about nothing the product
 #: holds must come back empty, not with the eight least-unrelated things in it.
 SEMANTIC_FLOOR = 0.3
 #: How much of an item a hit carries, and how many superseded items one hit lists under it.
-EXCERPT_CHARS = 700
+#: A hit shows the piece that matched, whole: it is at most a piece long (`items.CHUNK_CHARS`), and
+#: at 700 the fact a long text was found for could be in the half the reader never saw.
+EXCERPT_CHARS = CHUNK_CHARS
 HISTORY_PER_HIT = 4
 #: A name counts as an exact term only while it is rare in the index — a client's name is; "invoice"
 #: in an invoicing product is not. At most this many items, or this share of them.
@@ -130,6 +138,11 @@ class Query:
     #: role, as nameless paraphrases about the product - for `product/confidence.py`'s block and
     #: for nothing else. Every other search sees a private memory only when it is the asker's own.
     held: bool = False
+    #: the digests of OTHER private conversations the asker may read besides `own` — their own
+    #: earlier sessions (`conversation.owner_of`); the caller decides which, the filter only
+    #: admits them. Never a way to name somebody else's: it is read as given, so a caller builds
+    #: it from `memory.recall.may_read`.
+    also: tuple[str, ...] = ()
 
 
 @dataclass
@@ -161,6 +174,9 @@ class Hit:
     semantic: int | None = None
     #: not matched by the query: here because it superseded a hit
     pulled: bool = False
+    #: said or kept in a private conversation OF THE PERSON SEARCHING — the only private lines a
+    #: search hands anybody, a held view of others' apart (`Query.held`)
+    theirs: bool = False
     #: what the item says about itself beyond its columns (a memory's label and topic)
     extra: dict = field(default_factory=dict)
     #: what this item superseded, oldest first — shown with it, never on its own
@@ -249,7 +265,7 @@ def _rare_names(con: sqlite3.Connection, exact: Exact, total: int, where: str,
         phrase = '"' + " ".join(words).replace('"', '""') + '"'
         try:
             seen = con.execute(
-                f"SELECT count(*) FROM fts JOIN items ON items.rowid = fts.rowid "  # nosec B608
+                f"SELECT count(DISTINCT items.grp) FROM fts JOIN items ON items.rowid = fts.rowid "  # nosec B608
                 f"WHERE fts MATCH ? AND {where}", [phrase, *params]).fetchone()
         except sqlite3.OperationalError:
             continue
@@ -290,12 +306,14 @@ def _filters(key: str, query: Query) -> tuple[str, list]:
                # somebody else only when a person or the role asked for a search, and the
                # conversation already in front of the role not at all
                # (its lines older than what the prompt holds, when that is said, are found)
-               "(items.kind != 'turn' OR ((items.private = 0 OR items.conversation = ?) "
+               "(items.kind != 'turn' OR ((items.private = 0 OR items.conversation = ?"
+               + (f" OR items.conversation IN ({','.join('?' * len(query.also))})"
+                  if query.also else "") + ") "
                "AND (? = 1 OR items.addressed = 1) AND (items.conversation != ? "
                "OR (? != '' AND COALESCE(json_extract(items.extra, '$.ts'), '') < ?))))",
                # a conversation's distillate: a private conversation's only to it (#269 slice 3)
                "(items.kind != 'distillate' OR items.private = 0 OR items.conversation = ?)"]
-    params: list = [key, *allowed, conversation_digest(query.own) or "-",
+    params: list = [key, *allowed, conversation_digest(query.own) or "-", *query.also,
                     1 if query.overheard else 0, conversation_digest(query.exclude) or "-",
                     query.exclude_from, query.exclude_from,
                     conversation_digest(query.own) or "-"]
@@ -327,12 +345,14 @@ def _filters(key: str, query: Query) -> tuple[str, list]:
 
 #: The words a question is built from and no answer is about — "what HOLDS TODAY about X?" is a
 #: question about X, and an item that happens to say "an account holds…" is not an answer to it.
-#: Both languages the clients write in.
+#: Both languages the clients write in. The English question words are already stop words of the
+#: words stage (`recall._STOP`); the Portuguese ones were not, so "qual o prazo…" made every item
+#: with a "qual" a lexical candidate that outranked the semantic neighbours.
 _ASKING = frozenset("""
 hold holds held today now currently current still anymore tell know say said says mean means
 give show find look search please regarding concerning
 vale valem hoje agora atual atualmente ainda diz dizer sabe saber mostra mostrar procura
-procurar busca buscar favor respeito
+procurar busca buscar favor respeito qual quais quando onde quem porque
 """.split())
 
 
@@ -347,15 +367,27 @@ def _lexical(con: sqlite3.Connection, query: Query, exact: Exact, where: str,
         return []
     match = " OR ".join(_quote(w) for w in dict.fromkeys(words))
     rows = con.execute(
-        f"SELECT items.rowid FROM fts JOIN items ON items.rowid = fts.rowid "  # nosec B608
+        f"SELECT items.rowid, items.grp FROM fts JOIN items ON items.rowid = fts.rowid "  # nosec B608
         f"WHERE fts MATCH ? AND {where} ORDER BY bm25(fts, 2.0, 1.0, 10.0) LIMIT ?",
-        [match, *params, CANDIDATES]).fetchall()
-    return [int(r[0]) for r in rows]
+        [match, *params, CANDIDATES * PER_SOURCE]).fetchall()
+    return _per_source([(int(r[0]), str(r[1])) for r in rows])
 
 
-def _cosines(query: list[float], rows: list[sqlite3.Row]) -> list[tuple[float, int]]:
-    """`(cosine, rowid)` for every row — numpy when it is installed (the `embed` extra brings it),
-    `math.sumprod` when it is not. Vectors are stored unit-length, so a dot product is a cosine."""
+def _per_source(ranked: list[tuple[int, str]]) -> list[int]:
+    """The best `CANDIDATES` rowids of a stage, at most `PER_SOURCE` of one source (`grp`)."""
+    seen: dict[str, int] = {}
+    kept: list[int] = []
+    for rowid, grp in ranked:
+        seen[grp] = seen.get(grp, 0) + 1
+        if seen[grp] <= PER_SOURCE:
+            kept.append(rowid)
+    return kept[:CANDIDATES]
+
+
+def _cosines(query: list[float], rows: list[sqlite3.Row]) -> list[tuple[float, int, str]]:
+    """`(cosine, rowid, grp)` for every row — numpy when it is installed (the `embed` extra
+    brings it), `math.sumprod` when it is not. Vectors are stored unit-length, so a dot product
+    is a cosine."""
     try:
         import numpy as np
     except ImportError:
@@ -363,8 +395,8 @@ def _cosines(query: list[float], rows: list[sqlite3.Row]) -> list[tuple[float, i
     if np is not None and rows:
         matrix = np.frombuffer(b"".join(r[1] for r in rows), dtype="<f4").reshape(len(rows), -1)
         scores = matrix @ np.asarray(query, dtype="<f4")
-        return [(float(s), int(r[0])) for s, r in zip(scores, rows, strict=True)]
-    return [(math.sumprod(query, unpack(r[1])), int(r[0])) for r in rows]
+        return [(float(s), int(r[0]), str(r[2])) for s, r in zip(scores, rows, strict=True)]
+    return [(math.sumprod(query, unpack(r[1])), int(r[0]), str(r[2])) for r in rows]
 
 
 def _semantic(con: sqlite3.Connection, query: Query, where: str, params: list,
@@ -381,12 +413,12 @@ def _semantic(con: sqlite3.Connection, query: Query, where: str, params: list,
         return [], (f"the {embedder.id} row failed on the query (the reason is in the "
                     f"platform's log)")
     size = 4 * len(vector)
-    rows = con.execute(f"SELECT items.rowid, items.vector FROM items WHERE {where} "  # nosec B608
+    rows = con.execute(f"SELECT items.rowid, items.vector, items.grp FROM items WHERE {where} "  # nosec B608
                        f"AND items.vector IS NOT NULL AND length(items.vector) = ?",
                        [*params, size]).fetchall()
     scored = sorted((s for s in _cosines(vector, rows) if s[0] >= SEMANTIC_FLOOR),
-                    reverse=True)[:CANDIDATES]
-    return [rowid for _score, rowid in scored], ""
+                    reverse=True)
+    return _per_source([(rowid, grp) for _score, rowid, grp in scored]), ""
 
 
 # ── supersession ────────────────────────────────────────────────────────────────────────────────
@@ -442,7 +474,8 @@ def _extra(row: sqlite3.Row) -> dict:
     return loaded if isinstance(loaded, dict) else {}
 
 
-def _hit(row: sqlite3.Row, *, status: str, successors: tuple[int, ...] = ()) -> Hit:
+def _hit(row: sqlite3.Row, *, status: str, successors: tuple[int, ...] = (),
+         held: bool = False) -> Hit:
     return Hit(id=str(row["id"]), grp=str(row["grp"]), kind=str(row["kind"]),
                source=str(row["source"]), title=str(row["title"]),
                text=str(row["text"])[:EXCERPT_CHARS], date=str(row["date"]),
@@ -450,7 +483,9 @@ def _hit(row: sqlite3.Row, *, status: str, successors: tuple[int, ...] = ()) -> 
                audience=str(row["audience"]), status=status, locator=str(row["locator"]),
                requirements=tuple(_ints(row["requirements"])),
                cards=tuple(str(row["cards"]).split()), number=_number(row),
-               successors=successors, addressed=bool(row["addressed"]), extra=_extra(row))
+               successors=successors, addressed=bool(row["addressed"]),
+               # `_filters` hands a private line to its own person alone; a held view is others'
+               theirs=bool(row["private"]) and not held, extra=_extra(row))
 
 
 def _day(date: str) -> str:
@@ -481,6 +516,10 @@ def search(index: Index, query: Query, *, embedder=None, degraded: str = "") -> 
         why = degraded or ("" if embedder is not None else "no embedder is configured")
         if embedder is not None:
             semantic, why = _semantic(con, query, where, params, embedder)
+        # WHETHER THE MEANING STAGE RAN AT ALL — taken before the sentence below, which also calls
+        # a search "degraded" when the stage ran over an index some of whose items have no vector
+        # yet: that is the index catching up, counted by the sync, not a search made by words
+        ran = embedder is not None and not why
         if not why and unembedded:
             why = (f"{unembedded} of the {searched} items this conversation may search have no "
                    f"vector yet — those are found by their words only")
@@ -492,10 +531,11 @@ def search(index: Index, query: Query, *, embedder=None, degraded: str = "") -> 
                 ranks.setdefault(rowid, {})[stage] = rank
         requirements = {}
         for row in con.execute(f"SELECT items.rowid, items.* FROM items WHERE {where} "  # nosec B608
-                               f"AND items.kind = 'requirement'", params):
+                               f"AND items.kind = 'requirement' ORDER BY items.rowid", params):
             number = _number(row)
             if number is not None:
-                requirements[number] = row
+                # its FIRST piece stands for it: a pulled-in successor opens at its start
+                requirements.setdefault(number, row)
         rows = {}
         if fused:
             marks = ",".join("?" * len(fused))
@@ -505,7 +545,7 @@ def search(index: Index, query: Query, *, embedder=None, degraded: str = "") -> 
     candidates: list[Hit] = []
     for rowid, row in rows.items():
         status, successors = _standing(row, requirements)
-        hit = _hit(row, status=status, successors=successors)
+        hit = _hit(row, status=status, successors=successors, held=query.held)
         hit.exact, hit.score = _exact_tier(row, exact), fused[rowid]
         hit.lexical = ranks[rowid].get("lexical")
         hit.semantic = ranks[rowid].get("semantic")
@@ -518,6 +558,10 @@ def search(index: Index, query: Query, *, embedder=None, degraded: str = "") -> 
     log.info("BEEVERFORGE_PRODUCT_INDEX_SEARCH product=%s hits=%d lexical=%d semantic=%d "
              "withheld=%d degraded=%s ms=%d", index.key, len(hits), len(lexical), len(semantic),
              withheld, "yes" if why else "no", took)
+    # …AND WHERE A MONITOR READS IT (`meaning_record.py`): the line above said `degraded=yes` on
+    # every search for days while the model could not load, and nobody who could act read it.
+    # After the search is made and never raising: a record that cannot be written costs the record.
+    note_search(index, embedder=embedder, ran=ran)
     if took > SLOW_MS:
         # THE TRIGGER `store.py` NAMES, MEASURED: the vectors are scanned in full per query, and
         # past this a native vector index starts to pay for what it costs

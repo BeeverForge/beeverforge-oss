@@ -5,7 +5,7 @@ Every requirement has the core's shape — the header lines (`Status`, `Asked by
 *Open questions* and the decision register. A company has more: a business owner, its own priority
 scheme, a regulatory-impact flag, a cost centre, a section its approval board reads. This is where
 it says so, in the requirements directory it already keeps — `template.yaml` beside the
-`NNNN-*.md` files, the way a product commits `cards/template.md` (ADR-0054 D7):
+`NNNN-*.md` files:
 
     fields:
       - name: Business owner          # the header line:  - **Business owner:** Ana Lima

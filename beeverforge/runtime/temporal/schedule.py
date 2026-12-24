@@ -52,6 +52,10 @@ from beeverforge.runtime.temporal.connection import (
 )
 from beeverforge.runtime.temporal.deadlines import read_deadline
 from beeverforge.runtime.temporal.io import PollInput
+from beeverforge.runtime.temporal.vocabulary import (
+    PRODUCT_SCHEDULE_PREFIX,
+    WATCH_SCHEDULE_PREFIX,
+)
 
 log = logging.getLogger("beeverforge.schedule")
 
@@ -60,7 +64,6 @@ SCHEDULE_ID = "beeverforge-poller"
 #: The product role's board sweep. Its own schedule, per project, because its cadence is a
 #: judgement about people rather than about throughput: a poll every three minutes keeps the floor
 #: busy, while a report every three minutes trains everyone to ignore it.
-PRODUCT_SCHEDULE_PREFIX = "beeverforge-product-sweep"
 
 #: WEEKLY. Every finding this sweep reports is rot — a ticket nobody can finish because nobody wrote
 #: what "done" means, a decision nobody made, work that ended and nobody closed. That decays over
@@ -68,10 +71,9 @@ PRODUCT_SCHEDULE_PREFIX = "beeverforge-product-sweep"
 #: NEW and summarises the rest as counts, which makes even this cadence quiet most weeks.
 PRODUCT_EVERY_HOURS = 24 * 7
 
-#: The tech-lead's rounds. HOURLY, not weekly: a park holding the single-line floor costs capacity
+#: The tech-lead's rounds. HOURLY, not weekly: a park costs what depends on it
 #: every hour it sits — #478 cost eighteen — while a rotting backlog costs over weeks. Two watchers,
 #: two cadences, because they watch things that decay at different speeds.
-WATCH_SCHEDULE_PREFIX = "beeverforge-techlead-watch"
 WATCH_EVERY_HOURS = 1
 
 #: The answers to the questions the factory asked on cards (ADR-0048 §6). Hourly like the watch —
@@ -126,6 +128,15 @@ WORK_HISTORY_EVERY_MINUTES = 15
 #: not wait for the minute (`read_the_comments_now`).
 COMMENTS_SCHEDULE_ID = "beeverforge-card-comments"
 COMMENTS_EVERY_MINUTES = 1
+
+#: What stopped, told to each project's tech lead where it is a session (`roles/wakes.py`). A
+#: schedule of its own and never a step of the poller's round: a board that does not answer would
+#: end the round before a card of any project started. THREE MINUTES, the poller's own pace: a stop
+#: it is not told of keeps the place of every card behind it. The round holds no limit; each
+#: project's look has its own (`techlead_session.LOOK_LIMIT`), and an idle project costs one
+#: listing of jobs and one read of the board, no model.
+TECH_LEAD_WAKE_SCHEDULE_ID = "beeverforge-techlead-wake"
+TECH_LEAD_WAKE_EVERY_MINUTES = 3
 
 #: OPENFACTORY 0.7'S SCHEDULES, RETIRED AT BOOT UNTIL 1.0 (#264). A 0.7 deployment upgraded in
 #: place against the same engine still has them, each firing onto 0.7's task queue — which the
@@ -273,6 +284,7 @@ async def ensure_all(former: FormerInstall | None = None) -> list[str]:
     out.append(await ensure_preview_reaper())
     out.append(await ensure_work_history())
     out.append(await ensure_card_comments())
+    out.append(await ensure_techlead_wake())
     out.append(await ensure_metrics_backup())
     out.append(await ensure_metrics_purge())
     # After every `ensure_*` above and never before: a boot that could not create BeeverForge's
@@ -399,7 +411,7 @@ async def decide_former() -> FormerInstall:
         _could_not_decide("list the engine's schedules", exc)
         return FormerInstall()
     try:
-        known = {p.name for p in ProjectRegistry().list()}
+        known = set(ProjectRegistry().names())   # one this version refuses is not gone
     except Exception as exc:  # an unreadable registry is never read as "no projects"
         _could_not_decide("read the project registry", exc)
         return FormerInstall()
@@ -511,7 +523,7 @@ async def retire_orphan_schedules() -> list[str]:
     from beeverforge.registry import ProjectRegistry
 
     try:
-        known = {p.name for p in ProjectRegistry().list()}
+        known = set(ProjectRegistry().names())   # one this version refuses is not gone
     except Exception as exc:  # noqa: BLE001 — an unreadable registry must not look like "no
         log.warning("could not read the registry; retiring no schedule (%s)", exc)  # projects"
         return []
@@ -995,6 +1007,34 @@ async def ensure_card_comments(every_minutes: int = COMMENTS_EVERY_MINUTES) -> s
         handle = client.get_schedule_handle(COMMENTS_SCHEDULE_ID)
         await handle.update(lambda _: ScheduleUpdate(schedule=schedule))
         return f"updated {COMMENTS_SCHEDULE_ID}"
+
+
+def _techlead_wake_schedule(every_minutes: int) -> Schedule:
+    return Schedule(
+        action=ScheduleActionStartWorkflow(
+            "TechLeadWakeWorkflow",
+            id=TECH_LEAD_WAKE_SCHEDULE_ID,
+            task_queue=TASK_QUEUE,
+            # NO ROUND LIMIT, on purpose: one activity per project, each under its own limit
+            # (`TechLeadWakeWorkflow`). The schedule skips a tick that would overlap it.
+        ),
+        spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=timedelta(minutes=every_minutes))]),
+        policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+    )
+
+
+async def ensure_techlead_wake(every_minutes: int = TECH_LEAD_WAKE_EVERY_MINUTES) -> str:
+    """The look that tells each tech lead what stopped, created or brought to this build's
+    definition. Idempotent."""
+    client = await connect()
+    schedule = _techlead_wake_schedule(every_minutes)
+    try:
+        await client.create_schedule(TECH_LEAD_WAKE_SCHEDULE_ID, schedule)
+        return f"created {TECH_LEAD_WAKE_SCHEDULE_ID}"
+    except ScheduleAlreadyRunningError:
+        handle = client.get_schedule_handle(TECH_LEAD_WAKE_SCHEDULE_ID)
+        await handle.update(lambda _: ScheduleUpdate(schedule=schedule))
+        return f"updated {TECH_LEAD_WAKE_SCHEDULE_ID}"
 
 
 async def read_the_comments_now() -> None:

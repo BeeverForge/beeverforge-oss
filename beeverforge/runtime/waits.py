@@ -351,6 +351,10 @@ _SAID = {
     "en": {
         "waits_one": "This card waits for {cards} and starts by itself once it is delivered.",
         "waits_many": "This card waits for {cards} and starts by itself once they are delivered.",
+        "unqueued_one": "This card waits for {cards}. It is not in the queue, so it does not "
+                        "start by itself: once that one is delivered, put it in the queue.",
+        "unqueued_many": "This card waits for {cards}. It is not in the queue, so it does not "
+                         "start by itself: once they are delivered, put it in the queue.",
         "none_one": "This card waits for no other card: it names {cards}, which does not have to "
                     "be delivered first.",
         "none_many": "This card waits for no other card: it names {cards}, none of which has to "
@@ -406,6 +410,15 @@ _SAID = {
         "merged": "This card waits for {card}, whose change is merged and not delivered yet: the "
                   "deploy its project declares has not been seen green. It starts by itself once "
                   "it is delivered.",
+        "merged_since": "This card waits for {card}, whose change is merged since {at} and not "
+                        "delivered yet: the deploy its project declares has not been seen green. "
+                        "It starts by itself once it is delivered.",
+        "merged_red": "This card waits for {card}, whose change is merged: its deploy did not go "
+                      "green on {at}, and the Tech Lead is looking at it. This card starts "
+                      "by itself once that one is delivered.",
+        "merged_theirs": "This card waits for {card}, whose change is merged: its deploy did not "
+                         "go green on {at}, and the people who run the factory have to look at it. "
+                         "This card starts by itself once that one is delivered.",
         "unread": "This card waits for {card}, and whether that was delivered could not be read "
                   "for a while. {me} is not started until it can be, and it is asked again every "
                   "time the queue is looked at.",
@@ -429,6 +442,10 @@ _SAID = {
                      "entregue.",
         "waits_many": "Este cartão espera por {cards} e começa sozinho quando todos estiverem "
                       "entregues.",
+        "unqueued_one": "Este cartão espera por {cards}. Ele não está na fila, por isso não "
+                        "começa sozinho: quando esse estiver entregue, coloque-o na fila.",
+        "unqueued_many": "Este cartão espera por {cards}. Ele não está na fila, por isso não "
+                         "começa sozinho: quando todos estiverem entregues, coloque-o na fila.",
         "none_one": "Este cartão não espera por nenhum outro: ele cita {cards}, que não precisa "
                     "ser entregue antes.",
         "none_many": "Este cartão não espera por nenhum outro: ele cita {cards}, e nenhum deles "
@@ -487,6 +504,15 @@ _SAID = {
         "merged": "Este cartão espera por {card}, cuja mudança já foi integrada e ainda não foi "
                   "entregue: o deploy que o projeto declara ainda não foi visto com sucesso. Ele "
                   "começa sozinho quando ela for entregue.",
+        "merged_since": "Este cartão espera por {card}, cuja mudança foi integrada em {at} e ainda "
+                        "não foi entregue: o deploy que o projeto declara ainda não foi visto "
+                        "com sucesso. Ele começa sozinho quando ela for entregue.",
+        "merged_red": "Este cartão espera por {card}, cuja mudança foi integrada: o deploy dela "
+                      "não ficou verde em {at}, e o Tech Lead está cuidando. Este cartão começa "
+                      "sozinho quando ela for entregue.",
+        "merged_theirs": "Este cartão espera por {card}, cuja mudança foi integrada: o deploy dela "
+                         "não ficou verde em {at}, e quem opera a fábrica tem de olhar. Este "
+                         "cartão começa sozinho quando ela for entregue.",
         "unread": "Este cartão espera por {card}, e há algum tempo não é possível ler se ele foi "
                   "entregue. O {me} não começa enquanto não for possível, e isso é verificado de "
                   "novo a cada leitura da fila.",
@@ -576,12 +602,14 @@ def cause(decision, *, card: str, waits_for, named=(), language=None, about: str
 
 
 def said_waits(cards: list[str], *, language=None, decision=None, card: str = "",
-               unread=()) -> str:
+               unread=(), queued: bool = True) -> str:
     """The sentence on a card that waits for `cards` — and, when the card says who decided it
     (`decision`), the cause: who, when, from which sentence, and how to change it. `unread`: its
-    waits that name no card, said beside them."""
+    waits that name no card, said beside them. `queued` False, a card left in the backlog: the
+    pickup reads only the queue, so it is not told that it starts by itself."""
     words = _words(language)
-    said = words["waits_many" if len(cards) > 1 else "waits_one"].format(cards=_listed(cards))
+    key = ("waits_" if queued else "unqueued_") + ("many" if len(cards) > 1 else "one")
+    said = words[key].format(cards=_listed(cards))
     if decision is None:
         return f"{said} {_said_unread(None, unread, words)}".rstrip()
     return f"{said} {cause(decision, card=card, waits_for=cards, language=language, unread=unread)}"
@@ -661,7 +689,23 @@ def asked_of_a_person(named: list[tuple[str, str]], *, card: str, language=None)
                                                because=because[:SENTENCE_LIMIT])
 
 
-def said_blocked(verdict, waits_for: str, *, card: str, language=None) -> str:
+def since_when(history) -> tuple[str, str]:
+    """`(which sentence, the moment it names)` for a card merged and not delivered, from its record:
+    since when it is merged, or when its deploy was said not to have gone green and who has it. Two
+    empty words for a record that says neither. The moment and never a count of hours: the sentence
+    is said once, and one that changed every hour would be said every hour."""
+    from beeverforge.lifecycle import reading
+
+    rows = tuple(getattr(history, "rows", ()) or ())
+    if reading.held_by_its_deploy(history):
+        red = next(r for r in reversed(rows) if r.event == "parked")
+        return "merged_red" if reading.with_the_tech_lead(history) else "merged_theirs", red.ts
+    merged = next((r for r in reversed(rows) if r.event == "merged"), None)
+    return ("merged_since", merged.ts) if merged is not None and merged.ts else ("", "")
+
+
+def said_blocked(verdict, waits_for: str, *, card: str, language=None,
+                 since: tuple[str, str] = ("", "")) -> str:
     """The sentence on `card`, held by `waits_for`, a card that is not delivered and not merely open
     (`predecessors.Verdict`): the real reason, and what ends the wait — a delivery, or a person's
     word. It never says the card starts: nothing but those two starts it."""
@@ -673,6 +717,9 @@ def said_blocked(verdict, waits_for: str, *, card: str, language=None) -> str:
         shown = words["a_part"].format(part=_shown(verdict.part), card=first)
     if verdict.kind == predecessors.OPEN:
         return words["waits_part"].format(card=first)
+    if verdict.kind == predecessors.MERGED and since[0]:
+        at = since[1]
+        return words[since[0]].format(card=shown, at=f"{at[:10]} {at[11:16]} UTC")
     return words[verdict.kind].format(card=shown, me=_shown(card),
                                       until=words["until"].format(me=_shown(card), first=first))
 

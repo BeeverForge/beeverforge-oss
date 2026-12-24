@@ -198,31 +198,6 @@ def _model(reply):
     return ask
 
 
-def test_the_composed_answer_names_the_questions_it_settles_by_index(monkeypatch):
-    model = _model({"settled": True, "record": "Euros, monthly.", "person": "Euros, por mês.",
-                    "settles": [1, 2]})
-    monkeypatch.setattr(sessions, "ask_the_model", model)
-    got = sessions.compose_answer(
-        _project(), None, question=" / ".join(QUESTIONS), dialogue="", latest="Euros, monthly.",
-        record_language="en", person_language="pt-PT", questions=QUESTIONS)
-    assert got["settles"] == QUESTIONS[:2]
-    assert "1. Which currency" in model.prompts[0] and "4. Does the fee" in model.prompts[0]
-
-
-@pytest.mark.parametrize("settles", [[], [0], [9], ["Which currency"], [True], None, "1"])
-def test_an_index_that_names_no_question_settles_nothing(monkeypatch, caplog, settles):
-    monkeypatch.setattr(sessions, "ask_the_model", _model(
-        {"settled": True, "record": "Euros.", "person": "Euros.", "settles": settles}))
-    with caplog.at_level(logging.WARNING):
-        got = sessions.compose_answer(
-            _project(), None, question="q", dialogue="", latest="Euros.", record_language="en",
-            person_language="en", questions=QUESTIONS)
-    assert got["settles"] == []
-    # AN ENTRY THAT NAMES NO QUESTION IS SAID; an answer that names none at all is a plain answer
-    named_something = settles not in ([], None)
-    assert ("BEEVERFORGE_GATE_QUESTIONS_NOT_MATCHED" in caplog.text) == named_something, settles
-
-
 def test_a_decision_in_the_conversation_asks_the_model_which_questions_it_settles(
         docs_base, monkeypatch):
     from beeverforge.product import confirm
@@ -537,6 +512,8 @@ async def test_a_dropped_requirement_says_it_is_no_longer_in_force_and_cannot_be
         docs_base, monkeypatch):
     project = _project()
     module = _fresh(project, docs_base)
+    # who is told that it is gone is not what is read here (and reads the repository again)
+    monkeypatch.setattr("beeverforge.product.events.requirement_gone", lambda *a, **k: 0)
     assert module.drop(1, actor=ADMIN, reason="no longer wanted").ok
     monkeypatch.setattr(catalog, "_product_module", lambda name, **_k: (module, project, None))
     monkeypatch.setattr(catalog, "_the_whole_board", lambda proj: _async((None, {})))

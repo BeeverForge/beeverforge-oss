@@ -25,15 +25,18 @@ import pytest
 
 from beeverforge.language.pt_pt import to_pt_pt
 from beeverforge.product import confirm as confirm_module
-from beeverforge.product import contract, engine, queueing
+from beeverforge.product import contract, queueing, staging
 from beeverforge.product.authoring import NOT_REFUSED, NOT_VALID, NOT_WAITING, WriteResult
+from beeverforge.product.role import BATCH_LIMIT
 from tests.test_a_card_that_stopped_unchanged_is_not_started_again import (  # noqa: F401
     ADMIN,
     deployment,
 )
-from tests.test_a_person_queues_exactly_the_cards_they_name import _card, _said
+from tests.test_a_person_queues_exactly_the_cards_they_name import _card
 from tests.test_the_card_asked_for_goes_in_the_queue_first_and_the_order_comes_after import (  # noqa: F401
+    KEY,
     QUEUE,
+    ROOM,
     _column_order,
     _nothing_staged,
     _staged,
@@ -48,9 +51,15 @@ QUESTION = ("Should the list be kept in the file data/lists/items.json of the re
 OPEN = f"It cannot start yet: the card needs an answer to: {QUESTION}"
 
 
+def _asked(project, number: str, *, place: str = queueing.LAST) -> None:
+    """ADMIN's card `number` waits for their yes, as a proposal of the queue stages it."""
+    move = {"numbers": [number], "place": place, "anchor": ""}
+    staging.remember(KEY, queueing.staged([move], channel=ROOM, limit=BATCH_LIMIT), lang="en",
+                     project=project, person=ADMIN)
+
+
 def _yes(project, lang: str = "en"):
     from beeverforge.product.module import ProductModule
-    from tests.test_the_card_asked_for_goes_in_the_queue_first_and_the_order_comes_after import KEY
 
     return confirm_module.confirm(project, key=KEY, entry=_staged(project), user=ADMIN,
                                   module=ProductModule(project, token="t"), lang=lang)
@@ -67,7 +76,7 @@ def test_THE_CONVERSATION_a_card_held_for_a_question_is_answered_with_the_questi
         deployment, cards, ready, reason):
     queued, one = cards
     ready.refuses[one] = reason
-    _said(deployment, f"put #{one} in the queue", f"Ok.\n[[FILA: {one}]]")
+    _asked(deployment, one)
 
     said = str(_yes(deployment))
 
@@ -81,7 +90,7 @@ def test_THE_CONVERSATION_a_card_held_for_a_question_is_answered_with_the_questi
 def test_the_record_of_the_yes_keeps_the_same_reason(deployment, cards, ready):
     _queued, one = cards
     ready.refuses[one] = OPEN
-    _said(deployment, f"put #{one} in the queue", f"Ok.\n[[FILA: {one}]]")
+    _asked(deployment, one)
 
     [row] = _yes(deployment).performed
 
@@ -155,14 +164,6 @@ def test_a_breakdowns_summary_reads_each_fronts_refusal():
     rows = [_refusal(NOT_VALID, front="Export"), WriteResult(ok=True, ref="#8", front="Import")]
 
     said = confirm_module._breakdown_reply(rows, 4, "", "en")
-
-    assert "has no such file" in said and BROKE[0] not in said, said
-
-
-def test_what_a_yes_would_be_refused_for_is_read_before_the_question(deployment):
-    module = SimpleNamespace(refused_before=lambda entry: DETAIL)
-
-    said = engine._refused_before(deployment, module, {"kind": "ticket"}, "en")
 
     assert "has no such file" in said and BROKE[0] not in said, said
 
@@ -289,7 +290,7 @@ def test_no_platform_sentence_says_the_team_was_told_in_the_masculine():
 def test_a_queued_card_that_waits_is_named_with_what_it_waits_for(deployment, cards, ready):
     queued, one = cards
     waits = _card(deployment, "After the first", waits=f"'#{queued[0]}'", column=QUEUE)
-    _said(deployment, f"put #{one} first", f"Ok.\n[[FILA: {one}; primeiro]]")
+    _asked(deployment, one, place=queueing.FIRST)
 
     said = str(_yes(deployment))
 

@@ -426,15 +426,11 @@ def test_what_blocks_the_product_is_not_known_whole(listed):
 
 
 def test_the_roles_are_not_told_that_a_silent_job_is_being_built():
-    from beeverforge.product import briefing
     from beeverforge.runtime import lanes
 
     lane = lanes.told_lines(lanes.told("books", 1, [dict(ROW)], {}, slots=1))
     [holder] = [line for line in lane if "#7" in line]
     assert "did not answer" in holder and not holder.endswith("being built")
-    [moving] = briefing._moving(SimpleNamespace(  # noqa: SLF001
-        members=["books"], now={"books": {"jobs": [dict(ROW)]}}))
-    assert "#7 (its job did not answer" in moving.body
 
 
 def test_the_tech_lead_is_told_that_the_job_could_not_be_asked():

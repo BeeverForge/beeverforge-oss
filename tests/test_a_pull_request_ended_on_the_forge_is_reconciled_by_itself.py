@@ -20,6 +20,7 @@ import pytest
 from temporalio import activity
 from temporalio.client import WorkflowExecutionStatus
 from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.service import RPCError
 from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
@@ -215,9 +216,16 @@ async def _start(env, issue: str = "10"):
 
 async def _hours(env, hours: int) -> None:
     """`hours` of the engine's clock, a quarter at a time: the engine answers one long sleep only
-    when everything in it ran, which on a busy machine outlives the call that asked."""
+    when everything in it ran, which on a busy machine outlives the call that asked. A quarter that
+    did is asked again: a task a stopped worker held keeps the clock still until it times out."""
     for _ in range(hours * 4):
-        await env.sleep(timedelta(minutes=15))
+        for left in (2, 1, 0):
+            try:
+                await env.sleep(timedelta(minutes=15))
+                break
+            except RPCError as exc:
+                if not left or "Timeout expired" not in str(exc):
+                    raise
 
 
 async def _until(said, what: str) -> None:
@@ -296,7 +304,9 @@ async def test_a_parked_job_sees_its_pull_request_merged_without_a_command(env, 
         h = await _start(env)
         result = await h.result()
     assert result.state == JobState.MERGED, (result.state, result.note)
-    assert W.runs == [0], "the builder ran again on a pull request already merged"
+    # THE FACTORY'S OWN TRY, ten minutes into an impediment and hours before the merge (ADR-0065)
+    ran = [0, 1] if where == "an impediment" else [0]
+    assert W.runs == ran, "the builder ran again on a pull request already merged"
     assert W.marked, "the job was never parked, so this proves nothing"
     assert W.told[0] - done_at <= PROMPTLY
     assert [s for s, _ in W.settled] == [JobState.DONE.value]
@@ -472,8 +482,9 @@ def _before(monkeypatch):
     from temporalio import workflow as tw
 
     real = tw.patched
+    later = (wf._THE_ENDING_IS_WATCHED, wf._A_STOP_IS_RUN_ONCE_MORE)
     monkeypatch.setattr(tw, "patched", lambda name: False
-                        if name.startswith(wf._THE_ENDING_IS_WATCHED) else real(name))
+                        if name.startswith(later) else real(name))
 
 
 async def test_a_job_begun_before_this_replays_and_is_watched_from_its_next_look(env, monkeypatch):

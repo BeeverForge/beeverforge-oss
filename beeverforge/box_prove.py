@@ -47,7 +47,7 @@ import threading
 from collections.abc import Callable
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -56,13 +56,15 @@ from beeverforge import gitowner, namespace
 from beeverforge.adapters.sandbox.setup_credential import StillHeld, lent
 from beeverforge.adapters.sandbox.stopping import Stop
 from beeverforge.adapters.sandbox.timeouts import TIMEOUT_MARKER, timed_out
+from beeverforge.contracts.manifest import Timeouts
 from beeverforge.credentials import CredentialUnavailable
+from beeverforge.locks import Lock, Waited, lock_for
 from beeverforge.observability.job_record import record_one_pass
 from beeverforge.orchestrator.validation import advisory_gates, gate_commands, gate_timeout
-from beeverforge.util.filelock import FileLock, Waited
 
 if TYPE_CHECKING:
     from beeverforge.adapters.agent.base import DocumentFit
+    from beeverforge.onboarding.dotnet_sdk import Wants
     from beeverforge.runtime.judging_harness import Answer
 
 log = logging.getLogger("beeverforge.box_prove")
@@ -226,7 +228,8 @@ def _prove_slug(key: str) -> str:
 
 
 def proof_lock_path(key: str) -> Path:
-    """The file whose `flock` says a proof of `key` is running on this machine.
+    """The lock path that says a proof of `key` is running (through the lock port; the shared kind
+    keys it across hosts).
 
     IN THE PROOFS DIRECTORY because that is the one directory the CLI and the worker must already
     share for the gate to read a proof at all, so a lock there is one inode for both processes. IN
@@ -247,14 +250,14 @@ class ProveBusy(RuntimeError):
         super().__init__(self.sentence)
 
 
-def _hold_the_proof_of(key: str) -> FileLock | None:
+def _hold_the_proof_of(key: str) -> Lock | None:
     """Take the lock that says a proof of `key` is running here, or refuse with `ProveBusy`.
 
     `timeout=0`: a second proof is refused, never queued — the issue asks for a refusal, and a
     queued proof would hold its door open for as long as the first one runs. `None` when the lock
     file cannot be created (an unwritable proofs directory): the proof then runs unlocked, which
     is what every proof did before the lock existed, and the warning names the path."""
-    lock = FileLock(proof_lock_path(key))
+    lock = lock_for(proof_lock_path(key), key=f"box-proof:{key}")
     try:
         lock.acquire(timeout=0)
     except Waited:  # before OSError: `Waited` is a `TimeoutError`, so an `OSError` too
@@ -266,7 +269,7 @@ def _hold_the_proof_of(key: str) -> FileLock | None:
     return lock
 
 
-def _let_go(lock: FileLock | None) -> None:
+def _let_go(lock: Lock | None) -> None:
     if lock is not None:
         lock.release()
 
@@ -508,6 +511,8 @@ class Probes:
     #: `timeout_minutes` the way a job does (#70). Defaults to nothing: an older `Probes` gives
     #: every gate the box's own limit, exactly as before.
     validation_gates: Callable[[], dict] = dict
+    #: How long each step of the project is waited for (`Manifest.timeouts`), as a job waits.
+    timeouts: Callable[[], Timeouts] = Timeouts
     #: Run ONE GATE inside the box with an explicit limit: `(command, timeout_s, on_line)`, where
     #: `on_line` is None when nobody is watching. None = an older probe set, which keeps running
     #: gates through `run_in_box`/`run_streaming` with the box's default. A separate entry rather
@@ -519,9 +524,37 @@ class Probes:
     #: The commit the box's checkout is at, or "" when it cannot be said — what a stored red set
     #: is keyed by (#1144). Defaulted so an older `Probes` stores none.
     base_commit: Callable[[], str] = lambda: ""
+    #: What the project's `setup:` starts from: "image" or "clean" (`clean_environment`).
+    setup_environment: Callable[[], str] = lambda: "image"
+    #: Make the clean environment and enter it: the exit code and words of what stopped it. None =
+    #: an older probe set, which can make none.
+    enter_clean: Callable[[], tuple[int, str]] | None = None
+    #: The steps the forge runs on a pull request, held against what this box runs
+    #: (`onboarding/forge_steps.Reading`); an inner None = they could not be read. None = an older
+    #: probe set, and nothing is said.
+    forge_steps: Callable[[], object | None] | None = None
+    #: Which .NET SDK the repository asks for (`onboarding/dotnet_sdk.Wants`), or None when it holds
+    #: no .NET project. Asked of the box only when a command of the project runs `dotnet`.
+    dotnet_wants: Callable[[], Wants | None] = lambda: None
+    #: The private package feeds the repository names, with what the box is handed for them; None =
+    #: there is none to ask.
+    package_feeds: Callable[[], FeedsToAsk | None] = lambda: None
     #: What `setup:` runs inside (`setup_credential.lent`, #570), as a job's does. Answers the name
     #: of the variable `setup:` was handed, or "". Defaulted so an older `Probes` hands nothing.
     setup_credential: Callable[[], AbstractContextManager[str]] = lambda: nullcontext("")
+
+
+@dataclass(frozen=True)
+class FeedsToAsk:
+    """The private feeds of a repository, as the proof asks them from inside the box."""
+
+    feeds: list
+    #: `(exit code, output)` of a command run with what the box is handed for the feeds.
+    run: Callable[[str], tuple[int, str]]
+    #: Whether the registry names an identity for them (`box.feeds`).
+    declared: bool = False
+    #: What is wrong with that declaration, or that the identity did not answer, in a sentence.
+    problem: str = ""
 
 
 def component_gates(manifest) -> dict[str, str]:
@@ -556,7 +589,7 @@ def component_gates(manifest) -> dict[str, str]:
 
 
 def _hash_commands(setup: list[str], validate: dict[str, str],
-                   components: dict[str, str] | None = None) -> str:
+                   components: dict[str, str] | None = None, environment: str = "image") -> str:
     """A stable fingerprint of what the client asked to be run.
 
     Sorted, because a reordered `validate:` mapping is the same environment — and an unstable hash
@@ -565,9 +598,13 @@ def _hash_commands(setup: list[str], validate: dict[str, str],
     THE HASH COVERS EXACTLY WHAT THE PROOF COVERS. Adding the component gates to the proof without
     adding them here would leave a client free to declare a component needing a tool the box has
     never seen, with a proof that still reads valid — the very hole C-35 closes, reopened one
-    level up."""
+    level up.
+
+    `environment` ENTERS ONLY WHEN IT IS NOT THE DEFAULT: a project that asks for the clean one has
+    another box to prove, and every proof taken before the setting existed keeps its fingerprint."""
     payload = json.dumps({"setup": list(setup), "validate": dict(sorted(validate.items())),
-                          "components": dict(sorted((components or {}).items()))},
+                          "components": dict(sorted((components or {}).items())),
+                          **({} if environment == "image" else {"environment": environment})},
                          sort_keys=True)
     return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
@@ -733,6 +770,22 @@ def _failing_test_ids(output: str) -> list[str]:
     return sorted(test_id(f, n) for f, n in _failing_tests(output))
 
 
+def _failing_ids(command: str, output: str) -> list[str]:
+    """What a red gate names: the tests that failed, or, for a dependency audit, its advisories — so
+    an audit red on the base neither hides the red tests beside it nor keeps the project's hold up
+    after it is cured."""
+    from beeverforge.orchestrator import dotnet_tests
+    from beeverforge.orchestrator.audit_on_base import advisories
+    from beeverforge.policy.scanners import AUDIT, is_only
+
+    if is_only(command, AUDIT):
+        return sorted(advisories(output))
+    if named := _failing_test_ids(output):
+        return named
+    dotnet = dotnet_tests.of_a_gate(command, output)
+    return dotnet.names if dotnet is not None else []
+
+
 def resolved_commit(said: str, run: Callable[..., tuple[int, str]]) -> str:
     """The full commit `said` names (HEAD when it says none), asked of the box's own git — or ""
     when that cannot be established, which is "not measured" and never a guess. Platform action:
@@ -749,6 +802,194 @@ def resolved_commit(said: str, run: Callable[..., tuple[int, str]]) -> str:
         return ""
     lines = out.strip().splitlines() if rc == 0 else []
     return normalised_commit(lines[-1]) if lines else ""
+
+
+#: The finding that names what the forge runs and the box does not, by the name the certificate
+#: and the command read it under.
+FORGE_STEPS = "forge steps"
+_STEPS_NAMED = 12
+
+
+def _what_only_the_forge_runs(p: Probes) -> Finding | None:
+    """Every step of the project's pull-request pipelines that no gate of the box runs and the
+    manifest does not declare, or None for a probe set that cannot look.
+
+    TOLD, NEVER HELD (`advisory`): the project works today, and its cards run exactly as they did.
+    The command and the certificate carry the warning and answer as the proof does. A step nobody
+    could read is SAID as not read, whatever else is true."""
+    if p.forge_steps is None:
+        return None
+    reading = p.forge_steps()
+    if reading is None:
+        return Finding(FORGE_STEPS, True,
+                       "the pipelines of this repository could not be read, so nothing was "
+                       "compared with what this box runs")
+    missing, unread = reading.of("undeclared"), reading.of("unread")
+    lines = []
+    if maybe := reading.of("maybe"):  # nobody knows, so it is neither missing nor run
+        lines.append("; ".join(s.words() for s in maybe[:_STEPS_NAMED]) + _and_more(maybe))
+    if unread:
+        lines.append(f"not read, so not compared: "
+                     f"{'; '.join(s.words() for s in unread[:_STEPS_NAMED])}"
+                     + _and_more(unread))
+    if not reading.required_known and reading.files:
+        lines.append("the forge did not say which builds it requires, so these were read: "
+                     + ", ".join(reading.files))
+    if reading.stale:
+        lines.append("`forge_only:` names a step no pipeline has any more: "
+                     + ", ".join(reading.stale))
+    if not missing:
+        head = ("no build runs on a pull request here" if not reading.files else
+                f"{len(reading.of('covered'))} step(s) of the forge's build are run by this box, "
+                f"{len(reading.of('declared'))} declared as the forge's alone")
+        return Finding(FORGE_STEPS, True, "\n".join([head, *lines]))
+    tools = ", ".join(sorted({s.tool() for s in missing}))
+    return Finding(
+        FORGE_STEPS, False,
+        "\n".join([f"{len(missing)} step(s) the forge runs on a pull request are run by no gate of "
+                   f"this box and are not declared: {tools}",
+                   *(f"- {s.words()}" for s in missing[:_STEPS_NAMED]),
+                   *([_and_more(missing).strip()] if _and_more(missing) else []), *lines]),
+        "this does NOT hold pickup: cards run as before, and meet these after the review. Add each "
+        "one a box can run to `validate:` (a dependency audit, a secret scan), and name the others "
+        f"under `forge_only:` in `{namespace.MANIFEST}` with their reason",
+        advisory=True)
+
+
+def _and_more(steps: list) -> str:
+    left = len(steps) - _STEPS_NAMED
+    return f" and {left} more" if left > 0 else ""
+
+
+#: How many of the packages an environment holds are named; the rest are counted.
+_PACKAGES_NAMED = 8
+
+
+def _what_setup_starts_from(p: Probes, setup: list[str]) -> Finding | None:
+    """Whether the environment `setup:` runs in holds a package before it, or None when there is
+    nothing to say: no `setup:` line installs into the image's Python, or the box has none.
+
+    A PROJECT THAT ASKED FOR THE CLEAN ONE FAILS when it is not clean, because its `setup:` then
+    proves something else. EVERY OTHER PROJECT IS TOLD, AND NOTHING IS HELD: it works today on what
+    the image carries, and the box may not stop it for that."""
+    from beeverforge.orchestrator import clean_environment as env
+
+    clean = p.setup_environment() == env.CLEAN
+    if not clean and not env.installs_into_the_images_python(setup):
+        return None
+    if clean:
+        rc, out = p.enter_clean() if p.enter_clean else (1, "this box cannot make one")
+        if rc != 0:
+            return Finding("environment", False,
+                           f"the clean environment could not be made (exit {rc})\n{_tail(out)}",
+                           env.REMEDY)
+    held = env.packages(*p.run_in_box(env.LIST))
+    if held is None:
+        return None if not clean else Finding(
+            "environment", False, "what the clean environment holds could not be read", env.REMEDY)
+    if not held:
+        return Finding("environment", True, "`setup:` starts from an environment that holds no "
+                                            "package")
+    more = f" and {len(held) - _PACKAGES_NAMED} more" if len(held) > _PACKAGES_NAMED else ""
+    said = (f"the environment `setup:` installs into already holds {len(held)} package(s): "
+            f"{', '.join(held[:_PACKAGES_NAMED])}{more}")
+    if clean:
+        return Finding("environment", False, said,
+                       "this box does not run its commands in the environment made for them — the "
+                       "box adapter must prefix every command with its `prologue`")
+    return Finding("environment", False, said,
+                   "this does NOT hold pickup. An install keeps these versions where a requirement "
+                   "allows them, and your pipeline installs the newest, so a gate can disagree "
+                   "with the forge about correct code. `setup_environment: clean` in "
+                   f"`{namespace.MANIFEST}` starts `setup:` from nothing, and a lock file makes "
+                   "both sides install the same versions", advisory=True)
+
+
+def _the_sdk(p: Probes, commands: list[str]) -> Finding | None:
+    """Whether the box has the .NET SDK the repository asks for, or None when no command of the
+    project runs `dotnet`, or the repository asks for none.
+
+    AFTER `setup:`, WHICH MAY INSTALL IT. The tool's own refusal fails the proof; what is read from
+    the files alone is told and holds nothing (`dotnet_sdk`)."""
+    from beeverforge.onboarding import dotnet_sdk
+
+    asked = p.dotnet_wants()
+    # SAID WHETHER OR NOT A COMMAND RUNS `dotnet`: a box that compiled nothing proves nothing
+    if (windows := dotnet_sdk.windows_only(asked)) is not None:
+        return Finding(".NET Framework", False, windows.message, windows.remedy, advisory=True)
+    if not dotnet_sdk.uses_dotnet(commands) or asked is None:
+        return None
+    got = dotnet_sdk.ask(asked, p.run_in_box, image=p.honours_image)
+    return Finding(".NET SDK", got.ok, got.message, got.remedy,
+                   advisory=not got.ok and not got.refused)
+
+
+#: Who reads a feed is set on the feed; the two facts a person needs to find the setting.
+_READER = ("make the identity a Reader of that feed (the feed's settings, Permissions) and a user "
+           "of its organisation, then re-run this")
+
+
+#: Azure Artifacts answers 404 both to a feed that is not there and to an identity that may not
+#: see it.
+_READER_OR_NAME = ("a 404 is either a wrong feed name in the address or an identity that may not "
+                   "see the feed: check the name in the address, then " + _READER)
+
+
+def _the_feeds(p: Probes, *, setup_failed: bool = False) -> list[Finding]:
+    """What each private feed the repository names answers to this box, BY NAME: one that refused
+    who asked is given a permission, and one nobody reached is the box's network.
+
+    ASKED BEFORE `setup:` when the registry names an identity for them, whose token is what the
+    restore will carry. A project that names none is asked only once its `setup:` failed: it may
+    hold a credential of its own this cannot see, and a box that works is told nothing."""
+    from beeverforge.adapters.credential import package_feeds as pf
+
+    ask = p.package_feeds()
+    if ask is None or ask.declared is setup_failed:
+        return []
+    if ask.problem:
+        return [Finding("package feeds", False, ask.problem,
+                        "`box.feeds` in the registry is `{identity: workload}`, with the "
+                        "`identity_client_id` of an identity of its own that only reads the "
+                        "feeds (docs/setup/azure-devops.md)")]
+    found: list[Finding] = []
+    answered: list[str] = []
+    for feed in ask.feeds:
+        if ask.declared and not feed.carries:
+            found.append(Finding(
+                "package feeds", False,
+                f"the feed {feed.name} cannot be handed a credential: the package manager reads it "
+                f"from a variable named after the feed, and a shell drops a variable whose name "
+                f"holds anything but letters, digits and `_`",
+                f"rename its `key` in `{feed.file}` (the address stays the same), for example to "
+                f"`{re.sub(r'[^A-Za-z0-9_]', '_', feed.name)}`"))
+            continue
+        what, words = pf.answer(*ask.run(pf.question(feed)))
+        if what == pf.ANSWERS:
+            answered.append(feed.name)
+        elif what == pf.REFUSED:
+            who = "this identity" if ask.declared else "this box, which holds no credential for it"
+            found.append(Finding(
+                "package feeds", False, f"the feed {feed.name} refused {who} ({words})",
+                _READER if ask.declared else
+                "name who may read it in the registry: `box.feeds: {identity: workload}`, or a "
+                "credential of the feed's in `box.env`", advisory=not ask.declared))
+        elif what == pf.UNREACHED:
+            found.append(Finding(
+                "package feeds", False,
+                f"the feed {feed.name} could not be reached from inside the box: {words}",
+                "no credential changes this: check the box's network (`box.network`), its proxy "
+                "and that its image trusts your certificates", advisory=not ask.declared))
+        else:
+            found.append(Finding(
+                "package feeds", False,
+                f"the feed {feed.name} answered {words} at the address `{feed.file}` gives it",
+                (_READER_OR_NAME if words == "HTTP 404" else
+                 "check that the address is the feed's, and that the feed still exists"),
+                advisory=not ask.declared))
+    if answered and ask.declared:
+        found.append(Finding("package feeds", True, f"{', '.join(answered)} answered this box"))
+    return found
 
 
 def _record_the_red_set(proof: Proof, p: Probes, gates: dict[str, list[str]]) -> None:
@@ -814,11 +1055,12 @@ def _feeds_said(feeds: dict[str, str]) -> tuple[str, str]:
 
 
 def _setup_station(setup: list[str], image: str, run: Callable[..., tuple[int, str]], *,
-                   honours_image: bool) -> Finding:
+                   honours_image: bool, wall: int | None = None) -> Finding:
     """The client's `setup:` in the box, up to the first command that fails. One station, asked by
-    the proof and by `restore`, so the two never say the same failure in two ways."""
+    the proof and by `restore`, so the two never say the same failure in two ways. `wall` is the
+    seconds each may take where the project gives them another time than the box's."""
     for cmd in setup:
-        rc, out = run(cmd, label=f"setup: {cmd}")
+        rc, out = run(cmd, label=f"setup: {cmd}", timeout=wall)
         if rc == 0:
             continue
         said = f"`{cmd}` exited {rc}"
@@ -851,7 +1093,8 @@ def _setup_station(setup: list[str], image: str, run: Callable[..., tuple[int, s
 
 
 def _setup_with_its_credential(p: Probes, setup: list[str], image: str,
-                               run: Callable[..., tuple[int, str]]) -> list[Finding]:
+                               run: Callable[..., tuple[int, str]], *,
+                               wall: int | None = None) -> list[Finding]:
     """The setup station INSIDE WHAT A JOB'S `setup:` RUNS INSIDE (#570): the credential the project
     turned on, if any, is handed to these commands alone and shown to be gone before anything else
     runs in the box. Asked by the proof and by `restore`, so neither answers for a `setup:` the job
@@ -859,7 +1102,7 @@ def _setup_with_its_credential(p: Probes, setup: list[str], image: str,
     ran: Finding | None = None
     try:
         with p.setup_credential() if setup else nullcontext("") as handed:
-            ran = _setup_station(setup, image, run, honours_image=p.honours_image)
+            ran = _setup_station(setup, image, run, honours_image=p.honours_image, wall=wall)
     except (StillHeld, CredentialUnavailable) as exc:
         held = Finding(
             "setup credential", False, str(exc),
@@ -1162,9 +1405,13 @@ def prove(project: str, image: str, p: Probes, *,
             log.debug("the box-prove reporter raised on %s", kind, exc_info=True)
 
     setup, validate = p.setup_commands(), p.validate_commands()
+    # ONLY WHERE THE PROJECT GIVES ITS PREPARATION ANOTHER TIME: the default is the box's own
+    wait = p.timeouts().setup_minutes
+    setup_wall = None if wait == Timeouts().setup_minutes else wait * 60
     per_component = p.component_gate_commands()
     proof = Proof(project=project, image=image, at=_now(),
-                  commands_hash=_hash_commands(setup, validate, per_component))
+                  commands_hash=_hash_commands(setup, validate, per_component,
+                                               p.setup_environment()))
 
     # EVERY STATION REPORTS, AND NOBODY HAS TO REMEMBER TO MAKE IT. Instrumenting the fourteen
     # `findings.append` sites by hand would have worked today and rotted at the fifteenth: a new
@@ -1206,6 +1453,10 @@ def prove(project: str, image: str, p: Probes, *,
         proof.findings.append(Finding(
             "documents", True, message + (f"\n{note}" if note else "")))
 
+    behind = _what_only_the_forge_runs(p)  # files alone, so said even when a station below stops it
+    if behind is not None:
+        proof.findings.append(behind)
+
     def _run(command: str, *, label: str, timeout: int | None = None) -> tuple[int, str]:
         """One command inside the box, streamed when there is somebody watching.
 
@@ -1214,8 +1465,9 @@ def prove(project: str, image: str, p: Probes, *,
         catching the exception a wrong signature would raise is how a real defect gets to look
         like a supported configuration.
 
-        `timeout` is given to GATES only, and only reaches a probe set that can take one
-        (`run_gate`); everything else keeps the box's own limit (#70)."""
+        `timeout` is given to gates and to a preparation with a time of its own, and only reaches a
+        probe set that can take one (`run_gate`); everything else keeps the box's own limit
+        (#70)."""
         _say("start", label)
         watched = on_stage is not None and p.run_streaming is not None
         if timeout is not None and p.run_gate is not None:
@@ -1334,11 +1586,34 @@ def prove(project: str, image: str, p: Probes, *,
     proof.findings.append(Finding("box", True, "the box starts and runs commands"))
 
     # ── the client's own setup, then their own gates ────────────────────────────────────────────
-    ran = _setup_with_its_credential(p, setup, image, _run)
+    held = _what_setup_starts_from(p, setup)
+    if held is not None:
+        proof.findings.append(held)
+        if proof.failures():
+            return proof  # `setup:` would run in an environment the project did not ask for
+    commands = [*setup, *validate.values(), *per_component.values()]
+    for feed in _the_feeds(p):
+        proof.findings.append(feed)
+    if proof.failures():
+        return proof  # a restore would fail for this one reason and say it in the tool's words
+    ran = _setup_with_its_credential(p, setup, image, _run, wall=setup_wall)
+    if any(f.check == "setup" and not f.ok for f in ran):
+        for feed in _the_feeds(p, setup_failed=True):
+            proof.findings.append(feed)
+        if (sdk := _the_sdk(p, commands)) is not None and not sdk.ok:
+            proof.findings.append(sdk)
+            if not sdk.advisory:  # `dotnet` is there: what is missing is the version asked for
+                ran = [f if f.ok or f.check != "setup" else replace(
+                    f, remedy="the `.NET SDK` finding above says what is missing and what adds it")
+                    for f in ran]
     for finding in ran:  # one at a time: only `append` announces (`_Reporting`)
         proof.findings.append(finding)
     if not all(f.ok for f in ran):
         return proof  # validating a broken environment stacks a second, misleading error
+    if (sdk := _the_sdk(p, commands)) is not None:
+        proof.findings.append(sdk)
+        if proof.failures():
+            return proof  # no gate that runs `dotnet` could start
 
     advisory = p.advisory_gates()
     failed_gates: list[str] = []
@@ -1353,7 +1628,6 @@ def prove(project: str, image: str, p: Probes, *,
     # default — one formula, `gate_timeout`, shared with `machine`. A name the probe set did not
     # declare a gate for keeps the box's limit, as an older probe set always did.
     from beeverforge.orchestrator.base_red import gate_key
-    from beeverforge.orchestrator.machine import _VALIDATION_TIMEOUT
 
     gates = p.validation_gates()
     #: THE RED SET IS KNOWN ONLY WHEN EVERY GATE RAN TO THE END AND NAMED EVERY TEST IT FAILED
@@ -1366,14 +1640,14 @@ def prove(project: str, image: str, p: Probes, *,
     red: dict[str, list[str]] = {}
     red_known = True
     for name, cmd in sorted(validate.items()):
-        limit = gate_timeout(gates[name], _VALIDATION_TIMEOUT) if name in gates else None
+        limit = gate_timeout(gates[name], p.timeouts().gate_minutes * 60) if name in gates else None
         rc, out = _run(cmd, label=f"{name}: {cmd}", timeout=limit)
         blocking = name not in advisory  # an advisory gate never decides, run or not
         if rc == 0:
             if blocking:
                 red[gate_key(name, cmd)] = []
             continue
-        named = _failing_test_ids(out) if not (timed_out(rc, out) or _cannot_run(rc, out)) else ()
+        named = _failing_ids(cmd, out) if not (timed_out(rc, out) or _cannot_run(rc, out)) else ()
         if blocking:
             if named:
                 red[gate_key(name, cmd)] = list(named)
@@ -2153,6 +2427,33 @@ def _the_cause(exc: Exception) -> str:
     return cause if isinstance(exc, gitowner.Refused) else cause[:200]
 
 
+def _the_open_proposal(view) -> str | None:
+    """The URL of the open pull request that brings the manifest of `view`'s repository, `""` for
+    none, `None` when the forge could not be asked. Never raises."""
+    try:
+        from beeverforge.adapters.forge.registry import build_forge
+        from beeverforge.credentials import deployment_forge_token, forge_token_for
+        from beeverforge.onboarding.propose_manifest import already_proposed
+        from beeverforge.runtime.card_repo import _default_repo
+
+        token = forge_token_for(view) or deployment_forge_token(view)
+        return already_proposed(build_forge(view, token=token), _default_repo(view))
+    except Exception as exc:  # noqa: BLE001 — the sentence is told without it
+        log.info("could not ask the forge for the open manifest proposal (%s)",
+                 type(exc).__name__)
+        return None
+
+
+def _nothing_to_prove_yet(key: str, view, exc: FileNotFoundError) -> str:
+    """The sentence for a repository whose main line has no manifest: the state it is in, that it
+    is no fault of the platform, and either the pull request that brings it or how one is made."""
+    said = f"{key} has no manifest on its main line yet, so there is nothing to prove"
+    if proposal := _the_open_proposal(view):
+        return (f"{said}. The pull request that brings it is still open: {proposal} — merge it "
+                f"and prove again. This is no fault of the platform.")
+    return f"{said}. {exc} This is no fault of the platform."
+
+
 def prove_the_box(project, *, repo: str = "", ref: str = "", image: str = "",
                   sandbox: str = "", record: Callable[[Proof], Path | None] | None = None,
                   abandoned: threading.Event | None = None) -> Run:
@@ -2182,9 +2483,9 @@ def prove_the_box(project, *, repo: str = "", ref: str = "", image: str = "",
         # C-18: the card's-eye view of the project — forge/ci swapped to that repository, the
         # checkout and the proof keyed so two repos never share either. THE KEY COMES FROM THE
         # VIEW, never recomputed from the raw flag: a bare name resolves to the DEFAULT repository
-        from beeverforge.runtime.card_repo import _runner_view
+        from beeverforge.runtime.card_repo import repository_view
 
-        view, key = _runner_view(project, f"{repo}#0")
+        view, key = repository_view(project, repo)
         if key == project.name:
             _tell("said", f"· --repo {repo} names the project's default repository — proving it "
                           f"under its own key")
@@ -2220,13 +2521,18 @@ def prove_the_box(project, *, repo: str = "", ref: str = "", image: str = "",
                                f"and carries the file. Nothing was changed.")
     try:
         with box_probes(view, resolved, key=key, sandbox=box_kind,
-                        repo_path=ref_root, manifest=ref_manifest,
+                        repo_path=ref_root, manifest=ref_manifest, start_from=ref,
                         **({} if abandoned is None else {"abandoned": abandoned})) as probes:
             proof = prove(key, resolved, probes, on_stage=_tell)
     except ProveBusy as exc:
         # BEFORE `save`: a refused proof measured nothing, and recording it as failed would hold
         # the pickup the running proof is about to decide
         return Run(key=key, ref=ref, refused=exc.sentence, busy=True)
+    except FileNotFoundError as exc:
+        # NO MANIFEST ON THE MAIN LINE IS A STATE: the onboarding's pull request is not merged yet.
+        # It is said, and nothing is recorded: no proof was taken, so none is held against it.
+        log.info("%s has no manifest to prove: %s", key, exc)
+        return Run(key=key, ref=ref, refused=_nothing_to_prove_yet(key, view, exc))
     finally:
         _let_go(held)
     if abandoned is not None and abandoned.is_set():
@@ -2257,7 +2563,11 @@ def restore(project) -> Finding | None:
         rc, out = p.run_in_box("true")
         if rc != 0:
             return _box_did_not_start(p, out)
-        ran = _setup_with_its_credential(p, setup, image, lambda cmd, label: p.run_in_box(cmd))
+        held = _what_setup_starts_from(p, setup)
+        if held is not None and not held.ok and not held.advisory:
+            return held
+        ran = _setup_with_its_credential(
+            p, setup, image, lambda cmd, label, timeout=None: p.run_in_box(cmd))
         return next((f for f in ran if not f.ok), ran[-1])
 
 
@@ -2278,7 +2588,7 @@ def _re_check_the_hold(key: str, proof: Proof) -> None:
 @contextmanager
 def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=None,
                key: str | None = None, sandbox: str | None = None,
-               abandoned: threading.Event | None = None):
+               abandoned: threading.Event | None = None, start_from: str = ""):
     """The live probes, over a REAL box — the same `ContainerSandbox` a job gets.
 
     ONE CONTAINER FOR THE WHOLE PROOF, and the first real run is why this is stated. The first
@@ -2290,6 +2600,9 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
     A proof taken in a lookalike proves the lookalike — this way the mounts, the network, the
     limits, the container naming and the toolbox mount are the ones the job will have, because
     they are produced by the same code.
+
+    `start_from` is the branch a `--ref` proof was cut from: the checkout holds that branch, not the
+    manifest's `base_branch`, which may be a main line nobody has fetched into it.
 
     `repo_path` / `manifest` / `key` exist for C-18: one product, N repositories, and each
     repository's box must be provable on ITS OWN manifest against ITS OWN checkout (a proof
@@ -2311,9 +2624,11 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
     """
     import subprocess
 
+    from beeverforge.adapters.credential import package_feeds
     from beeverforge.adapters.sandbox.registry import build_sandbox, installed_box_traits
     from beeverforge.factory import resolve_repo_path
     from beeverforge.loader import load_manifest
+    from beeverforge.onboarding.dotnet_sdk import wants as dotnet_wants
     from beeverforge.runtime import toolbox as tb
     from beeverforge.runtime.temporal.io import default_sandbox
 
@@ -2461,8 +2776,31 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
         # 1800 IS FOR A CLIENT'S TEST SUITE, and a caller asking one question needs its own
         # wall — see `agent_answer.SMOKE_SECONDS`. Hardcoding it here meant every caller
         # inherited the longest wall in the system whether it wanted it or not.
-        return box.run(workspace=workspace, command=command, timeout=timeout,
-                       on_output=on_line)
+        # the proof's own commands, as a job's: the one question to the harness goes by another way
+        with package_feeds.handed_to(box):
+            return box.run(workspace=workspace, command=command, timeout=timeout,
+                           on_output=on_line)
+
+    def _feeds_to_ask() -> FeedsToAsk | None:
+        feeds = package_feeds.feeds_of(repo, package_feeds.environment_of(box))
+        reader = getattr(box, "feeds", None)
+        token = reader.token() if reader is not None else None
+        problem = reader.problem if reader is not None else ""      # as the token left it
+        if not feeds and not problem:
+            return None
+        if reader is not None and not problem and not token:
+            problem = (f"`box.feeds` names the identity of this worker's machine, and it did not "
+                       f"answer, so no credential was made for the feeds "
+                       f"{', '.join(f.name for f in feeds)}")
+        return FeedsToAsk(feeds, lambda command: _in_box(command, timeout=60),
+                          declared=reader is not None, problem=problem)
+
+    def _enter_clean() -> tuple[int, str]:
+        """The clean environment, made by the function a job makes it with, in this proof's box."""
+        from beeverforge.orchestrator import clean_environment
+
+        return (_in_box("true") if workspace is None or box is None
+                else clean_environment.enter(box, workspace))
 
     def _checkout_commit() -> str:
         """The FULL commit the box's checkout is at — what the red set is measured at (#1144). The
@@ -2648,7 +2986,7 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
             # 2026-10-18). Nothing is pushed and no commit happens, so the base stays untouched;
             # the lock above is what keeps a second proof of THIS key off this branch.
             workspace = box.prepare(
-                repo_path=repo, base_branch=manifest.base_branch,
+                repo_path=repo, base_branch=start_from or manifest.base_branch,
                 branch=f"{namespace.BRANCH_PREFIX}/box-prove-{_prove_slug(subject)}")
         except Exception as exc:  # noqa: BLE001 — an unstartable box IS the finding, not a crash
             start_error, start_exception = str(exc)[:300], exc
@@ -2695,9 +3033,13 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
             harness_answers=_answers,
             judging_harnesses=_judges,
             setup_commands=lambda: list(manifest.setup),
+            setup_environment=lambda: getattr(manifest, "setup_environment", "image"),
+            enter_clean=_enter_clean,
+            forge_steps=lambda: _forge_steps(project, repo, manifest),
             validate_commands=lambda: gate_commands(manifest.validation),
             advisory_gates=lambda: advisory_gates(manifest.validation),
             validation_gates=lambda: dict(manifest.validation),
+            timeouts=lambda: getattr(manifest, "timeouts", None) or Timeouts(),
             run_gate=lambda cmd, timeout, on_line: _in_box(cmd, on_line, timeout=timeout),
             component_gate_commands=lambda: component_gates(manifest),
             # THROUGH THE BOX'S OWN SEAM, exactly as the executor does. `harness_path` (ADR-0037
@@ -2719,6 +3061,8 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
             inlined_documents=_inlined_documents,
             box_start_exception=lambda: start_exception,
             base_commit=_checkout_commit,
+            dotnet_wants=lambda: dotnet_wants(repo),
+            package_feeds=_feeds_to_ask,
             setup_credential=lambda: lent(box, workspace),
         )
     finally:
@@ -2733,11 +3077,41 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
             _let_go(held)
 
 
+def _forge_steps(project, repo: Path, manifest):
+    """The steps the forge runs, read in the checkout this proof is about."""
+    from beeverforge.onboarding import forge_steps
+
+    return forge_steps.of_project(project, repo, manifest)
+
+
 def _harness_binary(project) -> str:
     """The CLI the executor role will actually invoke, so the smoke test smokes the right one."""
     from beeverforge.adapters.agent.registry import harness_binary, harness_kind
 
     return harness_binary(harness_kind(project, "executor"))
+
+
+def image_in_effect(project, *, sandbox: str, proof: Proof | None, held: bool) -> dict:
+    """The image this project's next job runs, for a read (#665): the reference, its digest when
+    one is known, and the sentence that says which. A digest is known when the reference names one,
+    or when the proof that lets the project be picked up read one for this very reference — never
+    from a proof that no longer holds, whose tag may point elsewhere by now."""
+    from beeverforge.adapters.sandbox.registry import box_traits
+    from beeverforge.factory import resolve_box_image
+
+    if not box_traits(sandbox).honours_image:
+        return {"image_in_effect": "", "digest_in_effect": "", "image_said": ""}
+    image = resolve_box_image(project, sandbox=sandbox)
+    _name, _at, digest = image.partition("@")
+    if digest:
+        said = f"the box image in effect is {image}, named by digest"
+    elif (not held and proof is not None and proof.image == image
+          and proof.digest.startswith("sha256:")):
+        digest = proof.digest
+        said = f"the box image in effect is {image} at {digest}, the digest its box proof read"
+    else:
+        said = f"the box image in effect is {image}, named only by a tag: its digest is not known"
+    return {"image_in_effect": image, "digest_in_effect": digest, "image_said": said}
 
 
 # ── the gate (ADR-0037 D5) ──────────────────────────────────────────────────────────────────────
@@ -3075,6 +3449,46 @@ def _the_failure_said(proof: Proof, run_it: str) -> str:
     return f"the last box proof FAILED — {what}{more} — {line(first.remedy) or run_it}"
 
 
+def _a_failed_proofs_commands_moved(proof: Proof, commands: str) -> bool:
+    """Whether a FAILED proof's own `setup:`/`validate:` differ from `commands` (#614, L): one
+    place for this one comparison, asked both where `commands` is freshly read (`gate_reason`,
+    through `_failed_proof_also_expired`) and where a caller already holds it (`status`)."""
+    return proof.commands_hash != commands
+
+
+def _failed_proof_also_expired(project, repo: str, key: str, name: str, proof: Proof) -> bool:
+    """Whether a FAILED proof's `setup:`/`validate:` no longer match the manifest (#614, L): the
+    project's commands moved since the proof measured them, so proving again would NOT measure
+    the same fault.
+
+    BEST-EFFORT AND SEPARATE FROM THE FRESHNESS PATH BELOW: an unreadable manifest here answers
+    False — the proof's own failure already needs a person, and nothing here changes that; the OK
+    path's own "manifest not on the base branch yet" wording does not apply to a box that failed."""
+    from beeverforge.loader import load_manifest
+
+    try:
+        if repo and key != name:
+            from beeverforge.factory import resolve_repo_path
+            from beeverforge.runtime.card_repo import repository_view
+
+            view, view_key = repository_view(project, repo)
+            manifest = load_manifest(view, repo_root=resolve_repo_path(view, cache_key=view_key))
+        else:
+            manifest = load_manifest(project)
+        commands = _hash_commands(list(manifest.setup), gate_commands(manifest.validation),
+                                  component_gates(manifest),
+                                  getattr(manifest, "setup_environment", "image"))
+    except Exception as exc:  # noqa: BLE001 — unreadable is not "changed"; the failure stands
+        log.info("could not read %s's manifest to say whether a FAILED proof also expired (%s)",
+                 key, str(exc)[:160])
+        return False
+    return _a_failed_proofs_commands_moved(proof, commands)
+
+
+#: `gate_reason`'s `proof` when the caller has not read it.
+_UNREAD = object()
+
+
 def _recheck_in_a_box(project, view, *, key: str, sandbox: str, proof: Proof) -> Proof | None:
     """Open the proof's box and run ONLY its harness stations (#497). None when the box cannot
     start, which `_freshness_reason` answers with today's expiry. `ProveBusy` is raised, not
@@ -3105,7 +3519,8 @@ def _recheck_in_a_box(project, view, *, key: str, sandbox: str, proof: Proof) ->
         return None
 
 
-def gate_reason(project, *, sandbox: str, repo: str = "", may_recheck: bool = False) -> str | None:
+def gate_reason(project, *, sandbox: str, repo: str = "", may_recheck: bool = False,
+                proof: object = _UNREAD) -> str | None:
     """Why this project may NOT be picked up, or None when it may (ADR-0037 D5).
 
     Configuration is a declaration; a proof is a fact — and a fact about a world that moves. Three
@@ -3153,7 +3568,7 @@ def gate_reason(project, *, sandbox: str, repo: str = "", may_recheck: bool = Fa
     except ValueError:
         return None  # an unknown box is the registry's error to report, not a silent pickup halt
 
-    from beeverforge.runtime.card_repo import _checkout_key, _runner_view, _without_userinfo
+    from beeverforge.runtime.card_repo import _checkout_key, _without_userinfo, repository_view
 
     name = getattr(project, "name", "?")
     key = _checkout_key(project, repo) if repo else name
@@ -3163,11 +3578,18 @@ def gate_reason(project, *, sandbox: str, repo: str = "", may_recheck: bool = Fa
     said = _without_userinfo(repo)
     run_it = (f"run `beeverforge box prove {name} --repo {said}`" if repo and key != name
               else f"run `beeverforge box prove {name}`")
-    proof = load(key)
+    # A CALLER THAT HAS JUST READ THIS PROOF HANDS IT IN (`health`): one read per answer, not two
+    proof = load(key) if proof is _UNREAD else proof
     if proof is None:
         subject = f"the box for {said}" if repo and key != name else "the box"
         return f"{subject} has never been proven — {run_it}"
     if not proof.ok:
+        if _failed_proof_also_expired(project, repo, key, name, proof):
+            # A PLAIN str, NEVER `Expired`: a proof that FAILED still needs a person to run it
+            # again (`Expired`'s own docstring), whatever moved in the manifest meanwhile — this
+            # names the fact, and never lets the worker start a proof by itself over it.
+            return (f"the last box proof FAILED, and this project's `setup:` or `validate:` "
+                    f"changed since — EXPIRED, not just failed; {run_it}")
         return _the_failure_said(proof, run_it)
     if proof.stale:
         return Expired(f"{proof.stale} — {run_it}")
@@ -3178,17 +3600,18 @@ def gate_reason(project, *, sandbox: str, repo: str = "", may_recheck: bool = Fa
         if repo and key != name:
             # THE FOREIGN REPO'S OWN MANIFEST — its setup:/validate: are what the proof hashed,
             # and hashing the default repo's here would expire the wrong proof (or worse, keep
-            # a stale one fresh). `_runner_view` swaps the axes to the card's repo; the resolve
+            # a stale one fresh). `repository_view` swaps the axes to the card's repo; the resolve
             # syncs the same cache the job will use.
             from beeverforge.factory import resolve_repo_path
 
-            view, view_key = _runner_view(project, f"{repo}#0")
+            view, view_key = repository_view(project, repo)
             manifest = load_manifest(
                 view, repo_root=resolve_repo_path(view, cache_key=view_key))
         else:
             manifest = load_manifest(project)
         commands = _hash_commands(list(manifest.setup), gate_commands(manifest.validation),
-                                  component_gates(manifest))
+                                  component_gates(manifest),
+                                  getattr(manifest, "setup_environment", "image"))
     except namespace.RetiredNamespace as exc:
         # A REPOSITORY STILL ON THE DIRECTORY'S RETIRED NAME. The arm below REWRITES the
         # message — "not on the base branch yet" — and for this repository that is a false
@@ -3349,7 +3772,7 @@ def proof_running(key: str) -> bool:
     shell's, the worker's, onboarding's); the same thread holding it would not be, so this is asked
     from the tick, which proves nothing itself. A lock that cannot be opened says no, as
     `_hold_the_proof_of` runs unlocked then."""
-    lock = FileLock(proof_lock_path(key))
+    lock = lock_for(proof_lock_path(key), key=f"box-proof:{key}")
     try:
         lock.acquire(timeout=0)
     except Waited:
@@ -3428,14 +3851,20 @@ def health(project) -> dict:
 
     try:
         sandbox = default_sandbox()
-        held = gate_reason(project, sandbox=sandbox)
         proof = load(project.name)
+        held = gate_reason(project, sandbox=sandbox, proof=proof)
     except Exception as exc:  # noqa: BLE001 — one bad project must not empty the whole page
         log.warning("could not read the box health of %s (%s)", project.name, str(exc)[:160])
         return {"state": "unknown", "detail": "the proof could not be read from here",
                 "gate": "", "image": "", "at": ""}
 
+    try:
+        in_effect = image_in_effect(project, sandbox=sandbox, proof=proof, held=bool(held))
+    except Exception as exc:  # noqa: BLE001 — the gate's own sentence says what is wrong
+        log.info("could not name the box image of %s (%s)", project.name, type(exc).__name__)
+        in_effect = {"image_in_effect": "", "digest_in_effect": "", "image_said": ""}
     return {
+        **in_effect,
         # `held` is what the POLLER acts on, so it is what decides the badge — not the proof's own
         # `ok`. A proof that succeeded against an image that has since moved is `ok` and expired,
         # and showing green there would be the panel disagreeing with the factory.
@@ -3569,9 +3998,9 @@ def status(project, *, repo: str = "") -> BoxStatus:
     proof_key, view = name, project
     if repo:
         # the key comes from the view — box prove's rule, for the same bare-name reason
-        from beeverforge.runtime.card_repo import _runner_view
+        from beeverforge.runtime.card_repo import repository_view
 
-        view, proof_key = _runner_view(project, f"{repo}#0")
+        view, proof_key = repository_view(project, repo)
     command = f"beeverforge box prove {name}" + (f" --repo {repo}" if repo else "")
     proof = load(proof_key)
     if proof is None:
@@ -3584,11 +4013,19 @@ def status(project, *, repo: str = "") -> BoxStatus:
     else:
         manifest = load_manifest(view)
     current = _hash_commands(list(manifest.setup), gate_commands(manifest.validation),
-                             component_gates(manifest))
+                               component_gates(manifest),
+                               getattr(manifest, "setup_environment", "image"))
     stamp = tb.read_stamp() or {}
     variant = stamp.get("variant", "")
     live_digest = _current_digest(proof.image) or proof.digest
     if not proof.ok:
+        if _a_failed_proofs_commands_moved(proof, current):
+            # L: the commands that failed are not the commands this manifest declares NOW —
+            # proving again would not measure the same fault, so `box status` says so plainly,
+            # though a FAILED proof still needs a PERSON to run it again (never the worker alone)
+            return BoxStatus(name, repo, proof_key, "expired",
+                             f"the last proof FAILED, and this project's `setup:` or `validate:` "
+                             f"changed since — run `{command}`", command, proof)
         return BoxStatus(name, repo, proof_key, "failed", "the last proof FAILED", command,
                          proof)
     # THE SAME FUNCTION THE POLLER ASKS. `box status` used to reproduce the freshness rules — and

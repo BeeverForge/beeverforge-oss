@@ -44,10 +44,16 @@ projects:
       engineers: []
       staging_url: ''
       timezone: ''
+    product_admins_operate: false
     release_by_requester: false
     repo_path: /srv/products/tidewater
     rounds: 'on'
     shared_board: false
+    stopped_days: null
+    tech_lead:
+      mode: 'off'
+      plays: {}
+      tries_per_card_per_day: 3
     tracker:
       kind: github
       options: {}

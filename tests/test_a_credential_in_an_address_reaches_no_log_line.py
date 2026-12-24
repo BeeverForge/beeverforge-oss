@@ -99,7 +99,7 @@ REFUSALS = {
     "DENIED_SCOPE": ({}, dataclasses.replace(ADMIN, scopes=frozenset({base.PRODUCT}))),
     "DENIED_INSTALLATION": ({"installation": True},
                             dataclasses.replace(ADMIN, scopes=frozenset({base.FLOOR}))),
-    "DENIED": ({"needs_admin": True}, dataclasses.replace(ADMIN, admin=False)),
+    "DENIED": ({"needs_admin": True}, dataclasses.replace(ADMIN, admin=False, via="slack")),
     "NO_CODE_YET": ({"needs_code": True}, ADMIN),
 }
 
@@ -241,7 +241,7 @@ def test_why_a_box_holds_a_card_back_is_said_without_the_credential(
     monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path))
     monkeypatch.setattr(box_prove, "load", lambda key: None if proof is None else SimpleNamespace(
         ok=proof != "failed", stale="", image="", failures=list, at=""))
-    monkeypatch.setattr("beeverforge.runtime.card_repo._runner_view", _no_manifest)
+    monkeypatch.setattr("beeverforge.runtime.card_repo.repository_view", _no_manifest)
     monkeypatch.setattr(box_prove, "_say_to_the_channel",
                         lambda *_a, reason, **_kw: told.append(reason))
 

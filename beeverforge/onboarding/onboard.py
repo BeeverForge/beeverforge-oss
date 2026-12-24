@@ -53,7 +53,7 @@ import logging
 import re
 import secrets
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
@@ -121,6 +121,8 @@ class RepoOutcome:
     #: whether the manifest this run proposed says the design records live in the product's context
     #: repository (`docs.records: context`) — the context half then proposes their folder
     records_in_context: bool = False
+    #: whether the manifest this run proposed names the context repository (`docs_repo`)
+    names_the_context: bool = False
     #: one sentence when not ok
     detail: str = ""
 
@@ -134,6 +136,105 @@ def _say(stream: StageFn | None, kind: str, text: str) -> None:
                         exc_info=True)
 
 
+def _the_products_sources(project) -> tuple[list[str], str]:
+    """The repositories `product.yaml` names in the product's context repository, or why that could
+    not be read; none for a product that has no context repository yet."""
+    from beeverforge.onboarding.propose_manifest import clone_for_proposal
+    from beeverforge.product.onboard import context_clone_url
+    from beeverforge.product.sources import declared
+
+    docs = (getattr(getattr(project, "product", None), "docs_repo", "") or "").strip()
+    if not docs:
+        return [], ""
+    checkout, why = clone_for_proposal(clone_url=context_clone_url(project, docs))
+    if checkout is None:
+        return [], f"the product's list of repositories (`{docs}`) could not be read: {why}"
+    try:
+        found = declared(checkout)
+        return list(found.repos), (f"the product's list of repositories (`{docs}`) could not be "
+                                   f"read: {found.error}" if found.error else "")
+    finally:
+        import shutil
+
+        shutil.rmtree(checkout, ignore_errors=True)
+
+
+class _TheProductsRepositories:
+    """Opens, read only, another repository THE PRODUCT DECLARES, for a pipeline that takes its
+    steps from one: `pipeline_templates.Elsewhere`. Cloned when it is first asked for, at the branch
+    or tag the pipeline pins, and removed by `close`. The pipeline's own naming is enough for a
+    repository of the forge's own project (read with the identity the forge already has, declared
+    as a source or not); one of another project is read only when the product declares it."""
+
+    def __init__(self, project, declared: list[str], *, token) -> None:
+        self._project, self._declared, self._token = project, declared, token
+        self._asked_the_product = False
+        self._why = ""
+        self._open: dict[tuple[str, str], tuple[Path | None, str]] = {}
+
+    def _is(self, declared: str, name: str) -> bool:
+        from beeverforge.product.config import MATCH_EXACT, normalize_repo, repo_match
+
+        match = repo_match(declared, name)
+        if match == MATCH_EXACT or not match:
+            return bool(match)
+        # ONE SIDE SAID ONLY THE NAME: the other's project has to be the one the forge is on
+        options = getattr(getattr(self._project, "forge", None), "options", None) or {}
+        here = str(options.get("project") or "").strip().lower()
+        longer = max(normalize_repo(declared), normalize_repo(name), key=lambda r: r.count("/"))
+        return longer.count("/") == 0 or not here or longer.split("/")[-2] == here
+
+    def _declares(self, name: str) -> str:
+        found = next((r for r in self._declared if self._is(r, name)), "")
+        if not found and not self._asked_the_product:
+            self._asked_the_product = True
+            try:
+                more, self._why = _the_products_sources(self._project)
+            except Exception as exc:  # what could not be asked is said, and the template is unread
+                log.warning("could not read which repositories the product declares",
+                            exc_info=True)
+                more, self._why = [], ("the product's list of repositories could not be read "
+                                       f"({type(exc).__name__})")
+            self._declared = [*self._declared, *more]
+            found = next((r for r in more if self._is(r, name)), "")
+        return found
+
+    def _beside(self, name: str) -> str:
+        """`name` when it is a repository of the forge's own project, else ""."""
+        options = getattr(getattr(self._project, "forge", None), "options", None) or {}
+        here = str(options.get("project") or "").strip().lower()
+        # BY ITS OWN SEGMENTS: a project's name may hold a space, which `normalize_repo` refuses as
+        # "", and what it refused read as a bare name, so as one of ours
+        given = [part.strip().lower() for part in str(name).strip().strip("/").split("/")]
+        if len(given) == 1:
+            return name
+        return name if here and given[-2] == here and ".." not in given and "" not in given else ""
+
+    def __call__(self, name: str, ref: str) -> tuple[Path | None, str]:
+        from beeverforge.adapters.forge.registry import clone_url_for
+        from beeverforge.onboarding.propose_manifest import clone_for_proposal, scrub
+
+        if (name, ref) in self._open:
+            return self._open[(name, ref)]
+        repo = self._declares(name) or self._beside(name)
+        if not repo:
+            got = (None, self._why or f"`{name}` is not a repository of this forge's project, and "
+                                      f"the product does not declare it in its `sources:`")
+        else:
+            # with no `ref:` Azure reads `main`, whatever the repository's default branch is
+            checkout, why = clone_for_proposal(
+                clone_url=clone_url_for(self._project, repo, token=self._token), base=ref or "main")
+            got = (checkout, "" if checkout else scrub(
+                f"the repository `{name}`{f' at `{ref}`' if ref else ''} could not be read: {why}"))
+        self._open[(name, ref)] = got
+        return got
+
+    def close(self) -> None:
+        import shutil
+
+        for checkout, _ in self._open.values():
+            if checkout is not None:
+                shutil.rmtree(checkout, ignore_errors=True)
 class Abandoned(BaseException):
     """The worker gave this onboarding up, and `step` was not taken. A `BaseException` for
     `TurnStopped`'s reason (`product/stop.py`): the backfill keeps a failed pass from costing the
@@ -163,11 +264,11 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
     `docs: records: context` and no records folder of this repository. Without one it declares
     none, and says so in one line. A manifest the repository already declares is never edited.
 
-    `abandoned`, once set, stops it before the proof or the pull request (`Abandoned`, #586): the
-    proof in the box ends and records nothing, and nothing is pushed.
+    A PIPELINE THAT TAKES ITS STEPS FROM ANOTHER REPOSITORY is read there when the product declares
+    it: one of `declared`, or of the `sources:` of its `product.yaml`.
 
-    `declared` is the product's other repositories, where a pipeline's templates may be read
-    (`onboarding/templates.py`)."""
+    `abandoned`, once set, stops it before the proof or the pull request (`Abandoned`, #586): the
+    proof in the box ends and records nothing, and nothing is pushed."""
     from beeverforge.adapters.forge.registry import build_forge, clone_url_for
     from beeverforge.contracts.manifest import Manifest
     from beeverforge.credentials import deployment_forge_token, forge_token_for
@@ -181,8 +282,7 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
         leaves_the_repository,
         propose,
     )
-    from beeverforge.onboarding.templates import ProductTemplates
-    from beeverforge.runtime.card_repo import _checkout_key, _runner_view
+    from beeverforge.runtime.card_repo import _checkout_key, repository_view
 
     out = RepoOutcome(repo=repo)
     manifest_rel = str(getattr(project, "manifest_path", namespace.MANIFEST))
@@ -198,7 +298,7 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
                       f"carry files that live in it. Nothing was cloned, written or proposed; "
                       f"name it relative to the repository root.")
         return out
-    view, _ = _runner_view(project, f"{repo}#0")
+    view, _ = repository_view(project, repo)
     key = _checkout_key(project, repo)
     # The deployment's own credential as the last resort: an App-only GitHub deployment holds
     # no static token at all (docs/setup/github.md says to leave BEEVERFORGE_BOT_TOKEN empty),
@@ -214,7 +314,7 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
     if checkout is None:
         out.detail = f"could not clone {repo}: {why}"
         return out
-    templates = ProductTemplates(project, declared=declared)
+    others = _TheProductsRepositories(view, [repo, *declared], token=token)
     try:
         base = default_branch(checkout)
         _say(stream, "step", MANIFEST)
@@ -246,11 +346,13 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
             out.detail = (f"{repo} carries a manifest that does not load "
                           f"({str(exc)[:200]}) — fix or remove it; nothing was proposed")
             return out
+        templates_not_read: list[str] = []
         if out.manifest_already_there:
             _say(stream, "line", f"{repo}: already declares its manifest — proving it as-is")
         else:
             _say(stream, "start", f"{repo}: reading the repository")
-            proposal = infer(checkout, templates=templates)
+            proposal = infer(checkout, elsewhere=others)
+            templates_not_read = list(proposal.templates_not_read)
             # WHAT THE FILES CANNOT SAY, ASKED OF THE FORGE (#117). `infer` is offline and
             # vendor-neutral by design, and on disk a retired workflow is byte-identical to a
             # living one — so the pilot's proposal carried a `bandit` command read verbatim from a
@@ -271,6 +373,11 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
                 document["docs"] = {"records": "context"}
                 out.records_in_context = True
                 _say(stream, "line", f"{repo}: {RECORDS_IN_CONTEXT_SAID}")
+                # THE LINE THE PRODUCT'S CONTEXT BACKFILL WOULD OTHERWISE LIST AS A PERSON'S TO ADD
+                if known := (getattr(getattr(project, "product", None), "docs_repo", "")
+                             or "").strip():
+                    document["docs_repo"] = known
+                    out.names_the_context = True
             else:
                 _say(stream, "line", f"{repo}: {RECORDS_IN_CODE_SAID}")
             manifest = Manifest.model_validate(document)
@@ -291,7 +398,8 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
         _say(stream, "start", f"{repo}: proving the box on its own manifest")
         stood = _on_record(key)
         out.proof, failures, advisories = _prove_in_box(
-            view, key, checkout, manifest, sandbox=sandbox, stream=stream, abandoned=abandoned)
+            view, key, checkout, manifest, sandbox=sandbox, stream=stream, abandoned=abandoned,
+            templates_not_read=templates_not_read)
         out.proof_failures, out.failures_in_brief = _both(failures)
         out.proof_advisories, out.advisories_in_brief = _both(advisories)
         # A FIRST PROOF, OR ONE THAT SAYS OTHERWISE, IS A CHANGE OF THIS RUN (#237). A repository
@@ -339,7 +447,7 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
     finally:
         import shutil
 
-        templates.close()
+        others.close()
         shutil.rmtree(checkout, ignore_errors=True)
 
 
@@ -361,6 +469,7 @@ def _both(said: list[tuple[str, list[str]]]) -> tuple[list[str], list[str]]:
 
 def _prove_in_box(view, key: str, checkout: Path, manifest, *, sandbox: str,
                   stream: StageFn | None, abandoned: threading.Event | None = None,
+                  templates_not_read: Sequence[str] = (),
                   ) -> tuple[str, list[tuple[str, list[str]]], list[tuple[str, list[str]]]]:
     """The proposal, measured — never a guess, and never a blocker: `(verdict, failures,
     advisories)`, each finding in full and each of its commands in brief.
@@ -370,11 +479,16 @@ def _prove_in_box(view, key: str, checkout: Path, manifest, *, sandbox: str,
     The proof is SAVED under the repo's own key either way it completes — see the module
     docstring for why a saved failing proof is correct (the gate holds pickup and says so).
 
+
     THE BOX ASKED FOR IS THE BOX BUILT: `sandbox` goes to both calls below (#587). Handed to the
     image alone, the proof was taken in the deployment's default box and saved as the asked one's.
 
     ONE THE WORKER GAVE UP ON IS NOT SAVED (#586), as `prove_the_box` does not: its commands were
-    refused or killed, and what it would record is not what the box does."""
+    refused or killed, and what it would record is not what the box does.
+
+    `proven` IS SAID ONLY OF WHAT A RUN PROVED. A green run of commands proposed without the
+    template the pipeline takes its steps from, or of a solution only Windows builds, is
+    `unverified`, with the why first among the advisories."""
     from beeverforge.box_prove import ProveBusy, box_probes, prove, save
     from beeverforge.factory import resolve_box_image
     from beeverforge.onboarding.propose_manifest import scrub
@@ -400,7 +514,19 @@ def _prove_in_box(view, key: str, checkout: Path, manifest, *, sandbox: str,
             return made
 
         if proof.ok:
-            return "proven", [], lines(proof.advisories())
+            advisories = lines(proof.advisories())
+            if any(a.check == ".NET Framework" for a in proof.advisories()):
+                why = ("a green run here proves nothing of this code: every project targets .NET "
+                       "Framework, and the Linux commands end with 0 having compiled nothing. "
+                       "A Windows build of the forge has to check it.")
+                return "unverified", [], [(why, [why]), *advisories]
+            if templates_not_read:
+                names = ", ".join(f"`{t}`" for t in templates_not_read)
+                why = (f"the commands ran green, but they were proposed without reading {names}, "
+                       f"where the pipeline's own steps are: they may not be the ones it runs. "
+                       f"Say what it runs, or have the template read.")
+                return "unverified", [], [(why, [why]), *advisories]
+            return "proven", [], advisories
         # scrub(): these lines carry captured command output and they land in a PULL REQUEST
         # BODY on the client's forge — the one place a leaked credential cannot be un-published.
         # THE REMEDY RIDES ALONG: "sh: 1: uv: not found" without the box.image sentence is the
@@ -480,6 +606,7 @@ class ContextOutcome:
 
 def onboard_product_context(project, *, sources: list[str], stream: StageFn | None = None,
                             records_folder: bool = False,
+                            names_it: Iterable[str] = (),
                             abandoned: threading.Event | None = None,
                             passes: PassFn | None = None) -> ContextOutcome:
     """The context box: use the repository, backfill it, propose it — one PR.
@@ -504,6 +631,9 @@ def onboard_product_context(project, *, sources: list[str], stream: StageFn | No
     repository (`docs.records: context`), so the proposal carries their folder — its presence is
     the one switch of where a record card is delivered. Never added otherwise: a project whose
     records are still in its code repository would have its next record card split them.
+
+    `names_it`: the sources whose proposed manifest already carries `docs_repo`, which are not
+    listed as still to be done by a person.
 
     `abandoned`, once set, stops the backfill before its next source or pass, and before anything
     is pushed (`Abandoned`, #586).
@@ -563,7 +693,7 @@ def onboard_product_context(project, *, sources: list[str], stream: StageFn | No
             # the remote does not have (adversarial review, 2026-08-13).
             base = named
 
-        result = plan(project, docs_clone, sources=sources)
+        result = plan(project, docs_clone, sources=sources, names_it=names_it)
         if result.refusal:
             out.detail = result.refusal
             return out
@@ -1030,7 +1160,7 @@ def _write_concepts(project, survey, source: Path, docs_clone: Path, *,
     concepts are the richer half and must never cost a client the part that already worked. A
     failure here is logged with its reason and returns nothing written — the caller still reports
     the documents it did write."""
-    from beeverforge.knowledge import identity
+    from beeverforge.knowledge import corrections, identity
     from beeverforge.knowledge.contracts import OkfManifest
     from beeverforge.knowledge.inventory import (
         inventory_gaps,
@@ -1056,10 +1186,12 @@ def _write_concepts(project, survey, source: Path, docs_clone: Path, *,
         # against — taken before the agent pass, so a pass that fails still leaves the repository
         # counted.
         inventory = take_inventory(source, commit=commit, generated_at=_now_iso())
+        # WHAT A PERSON SAID IS WRONG IS TOLD TO THIS PASS TOO (#214), while its code holds
+        holding, _ = corrections.standing(project, source, at=_now_iso(), repo=repo)
         concepts, gaps = propose_concepts(
             survey, ask=ask_fn, budget=budget, commit=commit,
             generated_at=_now_iso(),
-            language=getattr(project, "language", None))
+            language=getattr(project, "language", None), refuted=holding)
         manifest = OkfManifest(
             bundle_kind="source-repo", generated_at=_now_iso(), source_commit=commit,
             coverage=_coverage(survey, concepts, budget=budget, inventory=inventory),
@@ -1371,7 +1503,29 @@ def repositories(project, sources: list[str]) -> list[str]:
     Azure DevOps (adversarial review, 2026-08-13)."""
     forge, tracker = getattr(project, "forge", None), getattr(project, "tracker", None)
     default_repo = (forge.repo if forge else None) or (tracker.repo if tracker else None) or ""
-    return sorted({r for r in [default_repo, *(sources or [])] if r})
+    walked: list[str] = []
+    for repo in (r for r in [default_repo, *(sources or [])] if r):
+        if not any(_one_repository(project, repo, held) for held in walked):
+            walked.append(repo)
+    return sorted(walked)
+
+
+def _one_repository(project, one: str, other: str) -> bool:
+    """Whether two spellings name one repository: the same name in any case, or one with its
+    project (`AI/Name`) and one without (`Name`), the project being this project's own. The
+    project's own repository is one whatever it is spelled as."""
+    from beeverforge.runtime.card_repo import _is_default_repo
+
+    if one.casefold() == other.casefold():
+        return True
+    if _is_default_repo(project, one) and _is_default_repo(project, other):
+        return True
+    forge = getattr(project, "forge", None)
+    own = str((getattr(forge, "options", None) or {}).get("project", "")).casefold()
+    (long, short) = (one, other) if one.count("/") > other.count("/") else (other, one)
+    head, _, tail = long.rpartition("/")
+    return bool(own) and "/" not in short and head.casefold() == own \
+        and tail.casefold() == short.casefold()
 
 
 def through_product_init(by) -> Callable[[str], object]:
@@ -1478,6 +1632,9 @@ def steps_of(out) -> list[dict]:
         steps.append(step(PROOF, STEP_DONE, "proven in the box", recorded=recorded))
     elif proof.startswith("skipped"):
         steps.append(step(PROOF, STEP_SKIPPED, proof))
+    elif proof == "unverified":
+        why = " ".join(str(w) for w in (getattr(out, "proof_advisories", None) or [])[:1])
+        steps.append(step(PROOF, STEP_SKIPPED, f"unverified: {why}", recorded=recorded))
     else:
         failures = list(getattr(out, "proof_failures", None) or [])
         steps.append(step(PROOF, STEP_FAILED, "; ".join(failures) or proof or "not proven",
@@ -1577,6 +1734,7 @@ def _repo_document(outcome, steps: list[dict]) -> dict:
             "pr": str(getattr(outcome, "pr", "") or ""),
             "existed": bool(getattr(outcome, "existed", False)),
             "proof": str(getattr(outcome, "proof", "") or ""),
+            "proof_failures": [str(f) for f in (getattr(outcome, "proof_failures", None) or [])],
             "detail": str(getattr(outcome, "detail", "") or ""),
             "questions": list(getattr(outcome, "questions", None) or []),
             # WHAT THIS RUN CHANGED: a pull request or a preview proposal it opened, or a proof
@@ -1784,6 +1942,7 @@ def _each_step(project, journal: _Journal, record: job.Job, documents: list[dict
     context_expected = (not skip_context) or bool(
         (getattr(getattr(project, "product", None), "docs_repo", "") or "").strip())
     records_in_context = False
+    names_the_context: list[str] = []
 
     def heard(kind: str, text: str) -> None:
         if kind == "step":  # the record's alone: whoever watches reads the stage that follows
@@ -1825,6 +1984,8 @@ def _each_step(project, journal: _Journal, record: job.Job, documents: list[dict
                                               abandoned=abandoned, declared=repos)
                 records_in_context = records_in_context or bool(
                     getattr(outcome, "records_in_context", False))
+                if getattr(outcome, "names_the_context", False):
+                    names_the_context.append(repo)
         except Exception as exc:
             # A PROVIDER THAT ANSWERED NO IS THIS REPOSITORY'S FAILED STEP, and the others still
             # run; anything else stops the run, with its last word in the journal
@@ -1879,7 +2040,9 @@ def _each_step(project, journal: _Journal, record: job.Job, documents: list[dict
                             else onboard_product_context(
                                 project, sources=repos, stream=heard,
                                 records_folder=records_in_context, abandoned=abandoned,
-                                passes=heard_pass))
+                                passes=heard_pass,
+                                **({"names_it": names_the_context}
+                                   if names_the_context else {})))
         except Exception as exc:
             # THE CONTEXT ASKS THE FORGE TOO — for its token, its clone, the review it opens: a
             # provider that answered no is the context's failed step, as it is a repository's

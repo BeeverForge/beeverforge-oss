@@ -7,7 +7,7 @@ required; the SPEC_VALIDATION gate checks its quality deterministically (D-8).
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
 
 
 class AcceptanceCriterion(BaseModel):
@@ -50,6 +50,10 @@ DECIDED_BECAUSE = "depends_on_because"
 #: …and WHAT ITS WRITER SAID IT WAITS FOR IN WORDS THAT NAME NO CARD, kept apart from `depends_on`
 #: with nobody written as having decided, until somebody says which cards they mean.
 WAITS_UNREAD = "depends_on_unread"
+
+#: The front-matter key of a card WRITTEN FROM AN EARLIER TEXT of the requirement it names: that
+#: requirement was written anew after it, under the same number (`product/new_text.py`).
+EARLIER_TEXT = "written_from_an_earlier_text_of"
 
 
 class WaitsDecision(BaseModel):
@@ -132,6 +136,20 @@ class Ticket(BaseModel):
     manual_verify: bool = False
     manual_verify_accepted_by: str | None = None
     manual_verify_accepted_at: str | None = None
+    #: THE REQUIREMENT WHOSE TEXT WAS WRITTEN ANEW AFTER THIS CARD (`EARLIER_TEXT`), None for every
+    #: other card: what it asks is from the text of before, so it does not start until it is written
+    #: again, which takes the mark away.
+    earlier_text: str | None = None
+
+    @model_serializer(mode="wrap")
+    def _without_the_mark_nobody_set(self, handler: SerializerFunctionWrapHandler) -> dict:
+        """A card no new text touched carries no `earlier_text` key: the builder's and the
+        reviewer's briefs are this dump, and a key that is null for every card is words they
+        never had."""
+        said = handler(self)
+        if said.get("earlier_text") is None:
+            said.pop("earlier_text", None)
+        return said
 
     #: WHERE THE TRACKER KEEPS THE CARD — never read as the repository a pull request lives in
     #: (#403). A GitHub issue lives in a repository, so there the two coincide; the local board
@@ -214,16 +232,23 @@ INSTRUCTS = {REQUESTER: "who asked for this card", PRODUCT_ADMIN: "a product adm
 #: The value the factory writes when nobody was recorded — never a person.
 NOBODY = ("não registrado", "nao registrado", "not recorded", "unknown", "")
 
+#: …and the factory's own roles, which write cards and are never a person to ask: a question about
+#: the card the Tech Lead had written to repair a deploy went to the Tech Lead, and nobody heard it.
+ITS_OWN_ROLES = ("techlead", "tech-lead", "the tech lead", "product-owner", "product owner")
+
+
+def _a_person(name: object) -> str:
+    """`name` when it is somebody who can be asked, else ""."""
+    said = str(name or "").strip()
+    return "" if said.lower() in NOBODY or said.lower() in ITS_OWN_ROLES else said
+
 
 def requester_of(ticket) -> str | None:
     """The person a question about this card goes to: the requester when the card names one,
     else the creator — a hand-written card's creator IS its requester; a factory-opened card's
     creator is the bot, which is why the requester is read first."""
-    named = (getattr(ticket, "requester", None) or "").strip()
-    if named and named.lower() not in NOBODY:
-        return named
-    author = (getattr(ticket, "author", None) or "").strip()
-    return author or None
+    return (_a_person(getattr(ticket, "requester", None))
+            or _a_person(getattr(ticket, "author", None)) or None)
 
 
 def tracker_requester_of(ticket) -> str:
@@ -235,10 +260,9 @@ def tracker_requester_of(ticket) -> str:
     tracker cannot name — its `author` is the platform's own identity, and returning that would
     address the question to the bot that asked it. A card carrying neither was written by hand,
     and its author is its requester."""
-    forge = (getattr(ticket, "requester_forge", None) or "").strip()
-    if forge and forge.lower() not in NOBODY:
+    if forge := _a_person(getattr(ticket, "requester_forge", None)):
         return forge
     chat = (getattr(ticket, "requester", None) or "").strip()
     if chat and chat.lower() not in NOBODY:
         return ""
-    return (getattr(ticket, "author", None) or "").strip()
+    return _a_person(getattr(ticket, "author", None))

@@ -551,37 +551,6 @@ def test_the_floor_of_a_written_card_names_the_reference_that_does_not_resolve(c
     assert "documents/unfiled-rules.md" in problem and "criterion 1" in problem
 
 
-def test_a_breakdown_card_that_cannot_be_made_valid_is_not_filed_and_says_which(context):
-    """The redraft is bounded: the writer is told which reference does not resolve, and a card that
-    still cites it is not filed — the breakdown says which front and why."""
-    from beeverforge.product import cards
-    from beeverforge.runtime import product_material as pm
-
-    fields = {"title": "Map the rules to the inputs", "objective": "Map them.",
-              "acceptance_criteria": ["Every rule is mapped."], "out_of_scope": [],
-              "proves_with": ["gate:test"], "needs": [["context:documents/unfiled-rules.md"]],
-              "depends_on": [], "cites": 11}
-    told: list[str] = []
-
-    def redraft(prompt: str):
-        told.append(prompt)
-        return dict(fields)   # the writer could not find the document either
-
-    def body_of(f: dict) -> str:
-        draft = IssueDraft(**{k: v for k, v in f.items() if k in IssueDraft.model_fields})
-        return issue_body(draft, requirement_path=REQUIREMENT_PATH, docs_repo=DOCS_REPO,
-                          commit=context.pin, waits_by="tech-lead")
-
-    kept, why = cards.vet_issue(fields, body_of=body_of, source="REQ-0011",
-                                rubric=cards.load_rubric(),
-                                judge=None, redraft=redraft, gates=["test: pytest -q"],
-                                product_reach=pm.reach_in(context.path))
-
-    assert kept is None, "a card whose reference does not resolve is never filed"
-    assert told and "documents/unfiled-rules.md" in told[0], "the writer is told which"
-    assert "documents/unfiled-rules.md" in why
-
-
 # ── material pasted in a thread is filed as a document and cited ───────────────────────────────
 
 TABLE = ("The rates, as agreed:\n\n| region | rate |\n|---|---|\n| north | 21% |\n"
@@ -620,6 +589,9 @@ def test_a_pasted_table_becomes_a_filed_document_and_a_citation(git_bed, tmp_pat
     class _Tracker:
         def comments(self, ref):
             return thread
+
+        def get_ticket(self, ref):
+            return card
 
         def update_body(self, ref, body):
             edits.append((ref, body))

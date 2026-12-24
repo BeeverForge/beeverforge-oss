@@ -47,14 +47,11 @@ import pytest
 from temporalio import activity, workflow
 
 import beeverforge.product.channel as pc
-from beeverforge import after_merge
 from beeverforge.contracts import JobState, RunResult
 from beeverforge.contracts.checks import CiDecision
 from beeverforge.contracts.manifest import PostMergeDeploy
-from beeverforge.memory import store as loop_store
-from beeverforge.memory.ledger import ACCEPTANCE, DELIVERY, open_loop, waiting
+from beeverforge.memory.ledger import DELIVERY, open_loop
 from beeverforge.product import events, followup, voice
-from beeverforge.product.speaker import sealed
 from beeverforge.runtime.temporal import activities as acts
 from beeverforge.runtime.temporal.io import (
     DeployNotifyInput,
@@ -69,7 +66,6 @@ from beeverforge.runtime.temporal.io import (
     TicketRef,
 )
 from beeverforge.runtime.temporal.workflow import DeployWatchWorkflow, JobWorkflow
-from tests.the_chat_turn import chat_turn
 
 LANG, AGENT, ROOM = "en", "Nina", "acme"
 ASKER, ADMIN, STRANGER = "ana-asked-77", "po-admin-12", "somebody-else-42"
@@ -164,11 +160,7 @@ def _pen(project, tmp_path, monkeypatch):
                                           reason="fine"),
                          corpus=_corpus(), docs_path=str(tmp_path), docs_commit=COMMIT,
                          requirements_dir=REQUIREMENTS_DIR)
-    pen = ProductModule(project, context=ctx, agent=_Harness("{}"))
-    # THE MODEL'S READING OF A MESSAGE is the one thing a turn would spend on: every message here
-    # is settled before the conversation, and one that reached it would be a test that went wrong
-    monkeypatch.setattr(pen, "answer", lambda *a, **k: pytest.fail("the turn reached the model"))
-    return pen
+    return ProductModule(project, context=ctx, agent=_Harness("{}"))
 
 
 def _asked_for(project, tracker, board, tmp_path, monkeypatch, *, where: str = KEY,
@@ -205,11 +197,6 @@ def _column(board, ref: str) -> str:
 
 def _told() -> list[tuple[str, str]]:
     return [(e[1], e[2]) for e in _LOG if e[0] == "told"]
-
-
-def _went_in(ref: str, *, stages: bool) -> str:
-    return voice.merged_for_you(ref=ref, title=TITLE, stages_follow=stages, language=LANG,
-                                agent_name=AGENT)
 
 
 def _announced(project, ref: str) -> str:
@@ -437,41 +424,6 @@ def _journalled() -> list[str]:
 
 
 @pytest.mark.owns_its_engine
-async def test_a_watched_deploy_is_the_last_stage_and_the_delivery_waits_for_it_green(
-        env, deployment, tracker, board, door, done_reads_delivered, tmp_path, monkeypatch):
-    """BEHAVIOUR 6: nothing is delivered at the merge; the requester hears the change went in and
-    that a stage follows; the delivery and its "did it work?" come when the watch sees it green."""
-    ref = _asked_for(deployment, tracker, board, tmp_path, monkeypatch)
-    _RUN["post_merge_deploy"] = _deploy(timeout_minutes=45)
-    _PROBES[:] = [{"status": "pending", "run_url": None}, {"status": "success", "run_url": "u/7"}]
-
-    result, watched, _, _ = await _job(env, ref)
-
-    assert result.state is JobState.MERGED and watched == "success"
-    # IN REVIEW AT THE MERGE, said on the card, and before the watch's first look
-    assert _settled() == [JobState.MERGED.value, JobState.DONE.value], _LOG
-    [at_merge] = [e for e in _LOG if e[0] == "settle" and e[1] == JobState.MERGED.value]
-    plain, _, operator = at_merge[2].partition(after_merge.OPERATOR)
-    assert "deploy.yml" in operator and "deploy.yml" not in plain
-    assert "staging" in plain and "45" in plain
-    assert "When it finishes green this card moves to Done" in at_merge[2]
-    assert _LOG.index(at_merge) < _LOG.index(("probe", "pending"))
-    # …ON THE CARD, through its door: the settle at the merge is its `merged` (#414)
-    assert at_merge[2] in [c.body for c in tracker.comments(f"#{ref}")], (
-        "the card was never told why it waits In review")
-    # the job's own end found nothing delivered; the watch's end did
-    assert _journalled() == [JobState.MERGED.value, JobState.DONE.value]
-    assert _told() == [(KEY, _went_in(ref, stages=True)),
-                       (KEY, _announced(deployment, ref))], _told()
-    delivered_at = _LOG.index(("told", KEY, _announced(deployment, ref)))
-    assert _LOG.index(("journal", JobState.MERGED.value)) < _LOG.index(("probe", "success")) \
-        < delivered_at, _LOG
-    assert _column(board, ref) == "Done"
-    # …and the watch still spoke where it always spoke
-    assert ("notified", "success") in _LOG
-
-
-@pytest.mark.owns_its_engine
 async def test_a_deploy_green_at_the_watchs_first_look_leaves_the_card_done(
         env, deployment, tracker, board, door, done_reads_delivered, tmp_path, monkeypatch):
     """THE CARD IS SETTLED IN REVIEW BEFORE ITS WATCH STARTS (#448 slice 5, the review of #503).
@@ -500,43 +452,6 @@ async def test_a_deploy_green_at_the_watchs_first_look_leaves_the_card_done(
     [at_merge] = [e[2] for e in _LOG if e[0] == "settle" and e[1] == JobState.MERGED.value]
     assert at_merge in [c.body for c in tracker.comments(f"#{ref}")], (
         "the card was settled In review after its watch had settled it Done")
-
-
-@pytest.mark.parametrize("probes,status,said", [
-    # CHANGED BY T3, ON PURPOSE: the note says the change is merged, what the deploy did, that the
-    # people who run the factory are looking at it and that the factory checks a later deploy
-    # itself — and a deploy never seen to finish is never said to have failed
-    ([{"status": "failure", "run_url": "u/9"}], "failure",
-     "The change is merged. The staging deploy failed"),
-    ([{"status": "pending", "run_url": "u/7"}], "timeout",
-     "The change is merged. The staging deploy was not seen to finish within 5 minutes"),
-], ids=["failed", "never seen"])
-@pytest.mark.owns_its_engine
-async def test_a_deploy_that_fails_or_is_never_seen_delivers_nothing(
-        env, deployment, tracker, board, door, done_reads_delivered, tmp_path, monkeypatch,
-        probes, status, said):
-    ref = _asked_for(deployment, tracker, board, tmp_path, monkeypatch)
-    _RUN["post_merge_deploy"] = _deploy(timeout_minutes=5)
-    _PROBES[:] = probes
-
-    result, watched, _, _ = await _job(env, ref)
-
-    assert result.state is JobState.MERGED and watched == status
-    assert _settled() == [JobState.MERGED.value, JobState.ON_HOLD.value], _LOG
-    [held] = [e for e in _LOG if e[0] == "settle" and e[1] == JobState.ON_HOLD.value]
-    assert held[2].startswith(said) and "not on staging" in held[2], held[2]
-    assert "nobody needs to verify anything" in held[2], held[2]
-    if status == "timeout":
-        assert "fail" not in held[2], held[2]
-    # held through the card's door — its `parked`, as the box's own park is (#414) — and said there
-    assert held[2] in [c.body for c in tracker.comments(f"#{ref}")]
-    # THE JOB'S END AND THE WATCH'S ARE TWO WORKFLOWS: since its merge telling is a transition of
-    # the card's door (#448 slice 6), the job's tail is a door long, and a deploy red at the watch's
-    # first look may be journalled first — what each journal says is the claim, not their order
-    assert sorted(_journalled()) == sorted([JobState.MERGED.value, JobState.ON_HOLD.value])
-    assert _told() == [(KEY, _went_in(ref, stages=True))], "something was announced as delivered"
-    assert _column(board, ref) == "Needs Tech Intervention"
-    assert ("notified", status) in _LOG, "the watch stopped saying it where it always did"
 
 
 def _the_act_named_in(note: str) -> tuple[str, dict[str, str]]:
@@ -585,8 +500,7 @@ async def test_a_held_card_is_delivered_by_the_act_its_note_names_once_the_chang
 
     assert out.ok and out.data["event"] == "delivered", out.message
     assert _column(board, ref) == "Done"
-    assert _told() == [(KEY, _went_in(ref, stages=True)),
-                       (KEY, _announced(deployment, ref))], _told()
+    assert _told() == [(KEY, _announced(deployment, ref))], _told()
     assert any(c.startswith("Rob (via cli) says the change is live")
                for c in [c.body for c in tracker.comments(f"#{ref}")]), "who said so is not on it"
 
@@ -637,11 +551,10 @@ async def test_a_chain_with_production_is_delivered_once_production_is_released(
 
     result, _, at_the_gate, _ = await _job(env, ref, approve=True)
 
-    assert [(e[1], e[2]) for e in at_the_gate if e[0] == "told"] == [
-        (KEY, _went_in(ref, stages=True))], "delivered before production was released"
+    assert [(e[1], e[2]) for e in at_the_gate if e[0] == "told"] == [], "delivered before production was released"
     assert result.state is JobState.DONE
     assert _settled() == [], "the promotion owns this card's column, as it always did"
-    assert _told() == [(KEY, _went_in(ref, stages=True)), (KEY, _announced(deployment, ref))]
+    assert _told() == [(KEY, _announced(deployment, ref))]
     assert _LOG.index(("released", ref)) < _LOG.index(("told", KEY, _announced(deployment, ref)))
 
 
@@ -661,8 +574,7 @@ async def test_promote_on_a_deploy_only_manifest_WATCHES_THE_DEPLOY_not_an_empty
     assert result.state is JobState.MERGED and watched == "success"
     assert _settled() == [JobState.MERGED.value, JobState.DONE.value], _LOG
     assert _journalled() == [JobState.MERGED.value, JobState.DONE.value]
-    assert _told() == [(KEY, _went_in(ref, stages=True)),
-                       (KEY, _announced(deployment, ref))], _told()
+    assert _told() == [(KEY, _announced(deployment, ref))], _told()
     assert _LOG.index(("probe", "success")) < _LOG.index(
         ("told", KEY, _announced(deployment, ref))), "delivered before the deploy was green"
     assert _column(board, ref) == "Done"
@@ -810,141 +722,6 @@ def test_the_forge_closes_the_card_at_the_merge_only_when_nothing_follows(declar
 
 # ── 4. "it did not work": a defect linked to the card, for the requester's yes ──────────────────
 
-def _delivered(project, tracker, board, tmp_path, monkeypatch, **kw) -> str:
-    """A card asked for, delivered and announced — its "did it work?" asked where it was asked: the
-    job's settle through the card's door, whose `delivered` announces it (#414)."""
-    from beeverforge.lifecycle import CardEvent, transition
-
-    ref = _asked_for(project, tracker, board, tmp_path, monkeypatch, **kw)
-    moved = transition(project, ref, CardEvent.DELIVERED, by="the workflow",
-                       facts={"note": ""}, tracker=tracker)
-    assert moved.ok and moved.outcome("loops") == "1 announced", moved
-    assert [x.kind for x in waiting(loop_store.read(project.name))] == [ACCEPTANCE]
-    return ref
-
-
-def _say(project, pen, text: str, *, who: str = ASKER, where: str = KEY) -> str:
-    return str(chat_turn(project, text=text, user=who, thread=where, module=pen))
-
-
-def _staged(project, *, who: str = ASKER, where: str = KEY):
-    return pc.find_waiting(where, where, project=project, person=who)[1]
-
-
-def _cards(tracker) -> dict[str, str]:
-    return {str(t.ref).lstrip("#"): t.title for t in tracker.list_tickets(state="all")}
-
-
-def test_the_requester_says_it_did_not_work_and_their_yes_files_the_linked_defect(
-        deployment, tracker, board, door, done_reads_delivered, tmp_path, monkeypatch):
-    """BEHAVIOUR 6, its second half, end to end on real parts — and no approver is needed: the
-    delivery was theirs."""
-    ref = _delivered(deployment, tracker, board, tmp_path, monkeypatch)
-    [asked] = [x for x in waiting(loop_store.read(ROOM)) if x.kind == ACCEPTANCE]
-    assert asked.context["issues"] == ref and asked.context["requester"] == sealed(ASKER)
-    pen = _pen(deployment, tmp_path, monkeypatch)
-
-    said = _say(deployment, pen, STILL_BROKEN)
-
-    assert said == voice.delivery_did_not_work(cards=[ref], title=TITLE, language=LANG,
-                                               agent_name=AGENT), said
-    assert f"I'll file a defect for #{ref} ({TITLE}) with what you said, linked to it." in said
-    staged = _staged(deployment)
-    assert staged["kind"] == "defect" and staged["linked"] == ref and staged["their_delivery"]
-    assert staged["restated"] == STILL_BROKEN and staged["requester"] == ASKER
-    assert staged["title"] == f"Did not work after delivery: {TITLE} (#{ref})"
-    # the "did it work?" is answered — as not working — and nothing is filed before the yes
-    assert not [x for x in waiting(loop_store.read(ROOM)) if x.kind == ACCEPTANCE]
-    assert list(_cards(tracker)) == [ref]
-
-    filed = _say(deployment, pen, "yes")
-
-    assert filed.startswith(voice.defect_filed(ref="", violates=None, language=LANG)), filed
-    [defect] = [r for r in _cards(tracker) if r != ref]
-    assert _cards(tracker)[defect] == staged["title"]
-    body = {str(t.ref).lstrip("#"): t.body for t in tracker.list_tickets(state="all")}[defect]
-    assert f"**After the delivery of:** #{ref} — the person who asked said it did not work." \
-        in body, body
-    assert STILL_BROKEN in body
-    assert _column(board, defect) == "Backlog", "a defect is filed where a person promotes it"
-    notes = [c.body for c in tracker.comments(f"#{ref}")]
-    assert any(f"#{defect}" in n and "after this card's delivery" in n for n in notes), notes
-    # …and the fix is owed to them, where they said it did not work
-    [owed] = [x for x in waiting(loop_store.read(ROOM)) if x.kind == DELIVERY]
-    assert owed.subject == f"defeito-{defect}" and owed.context["conversation"] == KEY
-    assert _staged(deployment) is None
-
-
-def test_in_the_room_anybody_s_report_is_staged_like_any_other_and_their_yes_files_nothing(
-        deployment, tracker, board, door, done_reads_delivered, tmp_path, monkeypatch):
-    """A delivery nobody's conversation was known for is announced in the room, and answered from
-    it. Whoever says it did not work there is not the person it was for: their report is staged as
-    any other report is, and their own yes — on no approvers' list — files nothing."""
-    ref = _delivered(deployment, tracker, board, tmp_path, monkeypatch, where="", who="")
-    pen = _pen(deployment, tmp_path, monkeypatch)
-
-    said = _say(deployment, pen, STILL_BROKEN, who=STRANGER, where=ROOM)
-
-    staged = _staged(deployment, who=STRANGER, where=ROOM)
-    assert staged["kind"] == "defect" and staged["linked"] == ref
-    assert "their_delivery" not in staged
-    assert said == voice.delivery_did_not_work(cards=[ref], title=TITLE, language=LANG,
-                                               agent_name=AGENT), said
-
-    refused = _say(deployment, pen, "yes", who=STRANGER, where=ROOM)
-
-    assert refused == voice.cannot_write(approvers=[ADMIN], language=LANG), refused
-    assert list(_cards(tracker)) == [ref], "a defect was filed on a yes nobody may give"
-
-
-def test_where_approvers_confirm_for_a_reporter_they_are_named_and_their_yes_files_it(
-        deployment, tracker, board, door, done_reads_delivered, tmp_path, monkeypatch):
-    """`accept_on_behalf`: the product lets an approver confirm what somebody else reported — so
-    the proposal names them, as every other report's does, and an approver's yes files it."""
-    on_behalf = deployment.model_copy(update={"product": deployment.product.model_copy(
-        update={"accept_on_behalf": True})})
-    ref = _delivered(on_behalf, tracker, board, tmp_path, monkeypatch, where="", who="")
-    pen = _pen(on_behalf, tmp_path, monkeypatch)
-
-    said = _say(on_behalf, pen, STILL_BROKEN, who=STRANGER, where=ROOM)
-
-    assert said.endswith(f"({ADMIN}: registering this needs your confirmation.)"), said
-
-    _say(on_behalf, pen, "yes", who=ADMIN, where=ROOM)
-
-    [defect] = [r for r in _cards(tracker) if r != ref]
-    body = {str(t.ref).lstrip("#"): t.body for t in tracker.list_tickets(state="all")}[defect]
-    assert f"**After the delivery of:** #{ref}" in body and STRANGER in body, body
-
-
-def test_a_requirement_s_delivery_that_did_not_work_cites_the_promise(
-        deployment, tracker, board, door, tmp_path, monkeypatch):
-    """A requirement's delivery owed its cards against requirement 7: the defect breaks REQ-0007."""
-    ref = tracker.create_ticket(title=TITLE, body="b", requester=ASKER).lstrip("#")
-    loop_store.write(ROOM, [followup.acceptance_of(
-        open_loop(DELIVERY, "7", owner="product", ts="t", context={"issues": ref}),
-        ts="2026-10-04T10:00:00+00:00")])
-    pen = _pen(deployment, tmp_path, monkeypatch)
-
-    _say(deployment, pen, STILL_BROKEN, who=STRANGER, where=ROOM)
-
-    staged = _staged(deployment, who=STRANGER, where=ROOM)
-    assert staged["violates"] == 7 and staged["linked"] == ref
-
-
-def test_an_acceptance_asked_before_this_names_no_card_and_is_answered_as_it_was(
-        deployment, tracker, board, door, tmp_path, monkeypatch):
-    loop_store.write(ROOM, [open_loop(ACCEPTANCE, "cartao-12", owner="product", ts="t",
-                                      context={"ticket": "1", "title": TITLE,
-                                               "conversation": KEY})])
-    pen = _pen(deployment, tmp_path, monkeypatch)
-
-    said = _say(deployment, pen, STILL_BROKEN)
-
-    assert said == followup.rejected_text(
-        open_loop(ACCEPTANCE, "cartao-12", owner="product", ts="t"), agent_name=AGENT), said
-    assert _staged(deployment) is None
-
 
 def test_the_acceptance_names_the_cards_delivered_never_one_cancelled_out_of_it():
     from beeverforge.memory.ledger import CANCELLED_CARDS
@@ -967,20 +744,6 @@ def test_two_cards_reports_in_the_same_words_are_two_proposals():
     other = {**one, "linked": "501"}
 
     assert proposal_token(KEY, one) != proposal_token(KEY, other)
-
-
-@pytest.mark.parametrize("language", ["en", "pt-BR"])
-def test_what_the_requester_reads_is_in_their_language_and_free_of_jargon(language):
-    said = [voice.delivery_did_not_work(cards=["7"], title="t", language=language),
-            voice.delivery_did_not_work(cards=["7", "8"], language=language),
-            voice.defect_after_delivery_title(ref="7", title="t", language=language)]
-
-    assert not {s: voice.jargon_in(s) for s in said if voice.jargon_in(s)}
-    if language == "pt-BR":
-        assert said[0].startswith("Entendido — então NÃO está resolvido")
-        assert "o #7 (t)" in said[0] and "o #7 e o #8" in said[1] and "ligado a eles" in said[1]
-    else:
-        assert "#7 and #8" in said[1] and "linked to them" in said[1]
 
 
 def test_a_long_title_is_cut_and_its_card_kept_whole():

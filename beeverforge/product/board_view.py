@@ -124,7 +124,7 @@ def compose(project, *, tickets, stages, verdicts, todo, sessions=None, asking=(
             language: str | None = None, gaps=(), awaiting=None, live=None,
             done_offset: int = 0, show_all: bool = False, delivered=None,
             done: tuple[list[dict], dict | None] | None = None, places=None,
-            refusals=None) -> dict:
+            refusals=None, repositories=None) -> dict:
     """The board as the product area draws it. Pure: everything it needs is handed in.
 
     `tickets` are the board's cards (`triage.Ticket`), `stages` the board's `{column: stage key}`,
@@ -141,6 +141,9 @@ def compose(project, *, tickets, stages, verdicts, todo, sessions=None, asking=(
     `refusals` is `{ref: ready.Verdict}`, the start check's newest recorded verdicts
     (`ready.newest_of`), or None when they were not read: a refusal of the card's text as it reads
     now holds it (`runtime/startable.py`).
+
+    `repositories` is `{ref: card_repo.NotRunHere}`, the backlog cards of a repository no job of
+    this board works (`startable.repositories_of`).
 
     `places` IS THE QUEUE'S OWN NUMBERING (`sight.queue`, `Queue.places`) — the one the Tech Lead,
     the role and the asks read. Left out, it is computed here over `tickets` and `todo`, which is
@@ -163,7 +166,10 @@ def compose(project, *, tickets, stages, verdicts, todo, sessions=None, asking=(
                 "stage": stage, "column": str(ticket.column or ""),
                 # THE DOCUMENT IT DELIVERS (T4), openable in Documents once delivered
                 "delivers_document": delivers_document(str(ticket.number), ticket.body or "",
-                                                       delivered=delivered or {})}
+                                                       delivered=delivered or {}),
+                # THE REPOSITORY ITS CHANGE IS IN, when its board keeps it beside a number that
+                # does not say it (#1288): "" for the project's own
+                "repository": str(getattr(ticket, "repo", "") or "")}
         by_ref[card["ref"]] = card
         columns[stage].append(card)
     repo = circles.repo_of(project)
@@ -179,7 +185,8 @@ def compose(project, *, tickets, stages, verdicts, todo, sessions=None, asking=(
     # reads off a card's text alone is the start check's to judge here, which this page shows
     reading = startable.reading(project, tickets, [c["ref"] for c in columns["backlog"]],
                                 stages=stages, checked=verdicts, awaiting=awaiting,
-                                refusals=refusals, questions=sessions)
+                                refusals=refusals, questions=sessions,
+                                repositories=repositories)
     for card in columns["backlog"]:
         found = (awaiting or {}).get(card["ref"])
         # WHAT WAS FOUND, AS DATA: the reason sentence, and the builder's finding part by part
@@ -357,8 +364,8 @@ def lane_of(project, jobs, *, language: str | None = None) -> dict:
 
     size = lanes.lane_of(project)
     if jobs is None:
-        return {"lane": size, "running": None, "cards": [], "waiting": [], "parked": [],
-                "read": False, **lanes.hot_paths_shown(project.name, size)}
+        return {"lane": size, "running": None, "cards": [], "waiting": [], "turns": [],
+                "parked": [], "read": False, **lanes.hot_paths_shown(project.name, size)}
     waits = lanes.recorded(project.name)
     return {**lanes.reading(project.name, size, jobs, waits, language=language,
                             overlaps=lanes.recorded_overlaps(project.name)), "read": True}
@@ -390,7 +397,7 @@ def _product_board(project, *, jobs, tracker, token, sessions, language, done_of
     from beeverforge.memory.ledger import CARD_QUESTION, waiting
     from beeverforge.product import techlead_asks
     from beeverforge.product.board import read_board, stages_for
-    from beeverforge.runtime import card_state
+    from beeverforge.runtime import card_state, startable
     from beeverforge.techlead import sight
 
     # A JOB AT A MERGE THAT HAPPENED IS A MERGED CARD, as the two roles read it
@@ -410,7 +417,9 @@ def _product_board(project, *, jobs, tracker, token, sessions, language, done_of
         from beeverforge.techlead.conversation import tracker_for
 
         tracker = tracker_for(project)
-    queue_found = sight.queue(project, tracker=tracker)
+    # THE CARDS ARE THE BOARD READ'S, which this request just took: asking the tracker for each
+    # one again was a round trip per card (#948)
+    queue_found = sight.queue(project, tracker=tracker, read_first=True)
     todo, why = queue_found.cards, queue_found.why
     if todo is None:
         gaps.append(why)
@@ -420,8 +429,7 @@ def _product_board(project, *, jobs, tracker, token, sessions, language, done_of
     backlog_refs = [t.number for t in tickets
                     if _COLUMN_OF_STAGE.get(stages.get(t.column, ""), "") == "backlog"
                     and t.state != "closed"]
-    found = sight.checked(project, tickets, backlog_refs, tracker=tracker, todo=todo,
-                          language=language)
+    found = sight.checked(project, tickets, backlog_refs, todo=todo, language=language)
     cards, verdicts = found.cards, found.verdicts
     if found.unread:
         gaps.append(f"{len(found.unread)} backlog card(s) could not be read and were not checked")
@@ -468,4 +476,6 @@ def _product_board(project, *, jobs, tracker, token, sessions, language, done_of
                    language=language, gaps=gaps, awaiting=awaiting, live=live,
                    done_offset=done_offset, show_all=show_all, delivered=delivered,
                    done=done, places=queue_found.places if todo else None,
-                   refusals=_refusals(project, backlog_refs, gaps))
+                   refusals=_refusals(project, backlog_refs, gaps),
+                   repositories=startable.repositories_of(project, {
+                       str(c.id).lstrip("#"): c for c in cards}))

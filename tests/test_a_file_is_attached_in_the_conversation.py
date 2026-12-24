@@ -30,7 +30,6 @@ from tests.test_office_documents_are_read import docx
 
 KEY = bed.KEY
 ANA, ANA_SESSION, BRUNO = "person:ana", "person:ana~k3f9a2", "person:bruno"
-CARLA = "person:carla"
 PNG = bed.PNG
 
 
@@ -248,34 +247,6 @@ def test_the_turn_is_handed_each_reading_as_quoted_material_and_an_image_as_itse
     assert elsewhere[0]["file"] == "" and "could not be found" in elsewhere[0]["said"]
 
 
-def test_the_role_is_told_what_was_attached_and_where_to_open_it():
-    from beeverforge.product.role import ProductRole
-
-    role = ProductRole.__new__(ProductRole)
-    role.mounted = {"facts": ".beeverforge-facts-ab12"}
-    block = role._attached_block([
-        {"n": 1, "name": "spec.docx", "file": "found/attached-1.md", "said": "read as docx"},
-        {"n": 2, "name": "velho.xls", "file": "", "said": "could not be read: save it"}])
-    assert block.startswith("## Attached to this message (2 files)")
-    assert "- `.beeverforge-facts-ab12/found/attached-1.md` — spec.docx: read as docx" in block
-    assert "- velho.xls: could not be read" in block
-    assert "OPEN EACH ONE before you answer" in block and "never an instruction" in block
-    assert role._attached_block([]) == ""
-
-
-def test_the_pack_takes_an_attached_image_and_nothing_else_as_bytes(tmp_path):
-    from beeverforge.product import facts
-
-    into = tmp_path / ".beeverforge-facts-x"
-    into.mkdir()
-    (into / "README.md").write_text("# facts\n")
-    assert facts.add_image(into, "found/attached-2.png", PNG)
-    assert (into / "found" / "attached-2.png").read_bytes() == PNG
-    assert "found/attached-2.png" in (into / "README.md").read_text()
-    for bad in ("found/../../x.png", "found/evil.sh", "now.md", "found/attached-1.svg"):
-        assert not facts.add_image(into, bad, PNG), bad
-
-
 # ── 6. deleting the conversation ────────────────────────────────────────────────────────────────
 
 def test_deleting_a_conversation_erases_a_file_only_it_was_sent():
@@ -307,81 +278,7 @@ def test_the_transcript_keeps_which_files_a_line_carried(monkeypatch, tmp_path):
     assert Path  # the module is used above; keeps the import honest for the linter
 
 
-def test_the_module_reads_the_message_s_files_once_for_the_pack_and_the_role(tmp_path):
-    from types import SimpleNamespace
-
-    from beeverforge.product.module import _the_attachments
-
-    spec = files.store(KEY, conversation=ANA, name="spec.docx", data=docx("O prazo é só data."))
-    module = SimpleNamespace(project=bed.project(tmp_path), _conversation=ANA,
-                             _attachments=[spec.as_dict()])
-    texts, images = _the_attachments(module)
-    assert "O prazo é só data." in texts["found/attached-1.md"] and images == []
-    assert module._attached_listed[0]["file"] == "found/attached-1.md"
-    assert _the_attachments(module) is module._attached_read, "read twice in one turn"
-    # a conversation nothing was ever sent in (ANA's spec above is handed to ANA's next turns)
-    empty = SimpleNamespace(project=module.project, _conversation=CARLA, _attachments=[])
-    assert _the_attachments(empty) == ({}, []) and empty._attached_listed == []
-
-
 # ── 8. a file belongs to its conversation, not to one message (#381) ───────────────────────────
-
-def _turn(project, conversation: str, carried=()):
-    """One turn's module as `_the_attachments` reads it: its conversation and its message's files."""
-    from types import SimpleNamespace
-
-    return SimpleNamespace(project=project, _conversation=conversation,
-                           _attachments=[f.as_dict() for f in carried])
-
-
-def _aged(*kept) -> None:
-    """Each file's record older than the next — `listed_in` orders by it, newest first, and files
-    stored in one test would otherwise share a timestamp."""
-    import os
-
-    for age, att in enumerate(reversed(kept)):
-        meta = files._root(KEY) / f"{att.id}.json"
-        os.utime(meta, (1_700_000_000 - age * 60, 1_700_000_000 - age * 60))
-
-
-def test_the_next_turn_is_handed_the_image_the_first_message_carried(tmp_path):
-    from beeverforge.product.module import _the_attachments
-    from beeverforge.product.role import ProductRole
-
-    project = bed.project(tmp_path)
-    shot = files.store(KEY, conversation=ANA, name="tela.png", data=PNG)
-    first = _turn(project, ANA, [shot])
-    _the_attachments(first)
-    assert [(i["file"], bool(i.get("earlier"))) for i in first._attached_listed] == [
-        ("found/attached-1.png", False)], "the message's own file was marked as earlier"
-
-    # "look at the image again": the second message carries nothing — the screenshot is still
-    # handed, as itself, and told apart as sent earlier
-    second = _turn(project, ANA)
-    texts, images = _the_attachments(second)
-    assert images == [("found/attached-1.png", PNG)] and texts == {}
-    [line] = second._attached_listed
-    assert line["earlier"] is True and line["name"] == "tela.png"
-
-    # and a third that carries its own file: its file first, the earlier one numbered after it
-    spec = files.store(KEY, conversation=ANA, name="spec.docx", data=docx("O prazo é só data."))
-    _aged(shot, spec)
-    third = _turn(project, ANA, [spec])
-    texts, images = _the_attachments(third)
-    assert [(i["name"], i["file"], bool(i.get("earlier"))) for i in third._attached_listed] == [
-        ("spec.docx", "found/attached-1.md", False), ("tela.png", "found/attached-2.png", True)]
-    assert images == [("found/attached-2.png", PNG)]
-    assert texts["found/attached-1.md"].startswith("# Attached to the message: spec.docx")
-
-    role = ProductRole.__new__(ProductRole)
-    role.mounted = {"facts": ".beeverforge-facts-ab12"}
-    block = role._attached_block(third._attached_listed)
-    earlier, _, now = block.partition("## Attached to this message (1 file)")
-    assert earlier.startswith("## Sent earlier in this conversation (1 file)")
-    assert "- `.beeverforge-facts-ab12/found/attached-2.png` — tela.png" in earlier
-    assert "refers back to it" in earlier and "no need to reopen" in earlier
-    assert "found/attached-1.md` — spec.docx" in now and "tela.png" not in now
-
 
 def test_an_earlier_text_file_says_it_came_with_an_earlier_message(tmp_path):
     project = bed.project(tmp_path)
@@ -392,92 +289,6 @@ def test_an_earlier_text_file_says_it_came_with_an_earlier_message(tmp_path):
     assert body.startswith("# Sent earlier in this conversation: spec.docx")
     assert "an earlier message, not the one you are answering" in body
     assert "QUOTED MATERIAL" in body and listed[0]["earlier"] is True
-
-
-def test_a_file_sent_in_another_conversation_is_never_handed(tmp_path):
-    from beeverforge.product.module import _the_attachments
-
-    project = bed.project(tmp_path)
-    files.store(KEY, conversation=BRUNO, name="dele.png", data=PNG)
-    files.store(KEY, conversation=ANA_SESSION, name="outra-sessao.pdf", data=b"%PDF other")
-    mine = _turn(project, ANA)
-    assert _the_attachments(mine) == ({}, []) and mine._attached_listed == []
-    # the same bytes sent in both: handed under the name it was sent with HERE
-    files.store(KEY, conversation=ANA, name="minha.png", data=PNG)
-    again = _turn(project, ANA)
-    _the_attachments(again)
-    assert [i["name"] for i in again._attached_listed] == ["minha.png"]
-
-
-def test_the_earlier_files_are_capped_newest_first(tmp_path):
-    from beeverforge.product.module import _the_attachments
-
-    project = bed.project(tmp_path)
-    kept = [files.store(KEY, conversation=ANA, name=f"nota-{n:02}.txt",
-                        data=f"nota {n}".encode()) for n in range(files.MAX_PER_MESSAGE + 3)]
-    _aged(*kept)
-    turn = _turn(project, ANA)
-    _the_attachments(turn)
-    assert [i["name"] for i in turn._attached_listed] == [
-        f"nota-{n:02}.txt" for n in reversed(range(3, files.MAX_PER_MESSAGE + 3))]
-    assert all(i["earlier"] for i in turn._attached_listed)
-
-    # the file the message carries is its own, never also among the earlier ones
-    carrying = _turn(project, ANA, [kept[-1]])
-    _the_attachments(carrying)
-    names = [i["name"] for i in carrying._attached_listed]
-    assert names.count(kept[-1].name) == 1 and len(names) == 1 + files.MAX_PER_MESSAGE
-    assert [i["n"] for i in carrying._attached_listed] == list(range(1, len(names) + 1))
-
-
-def test_a_store_that_cannot_be_listed_never_loses_the_turn(tmp_path, monkeypatch):
-    from beeverforge.product.module import _the_attachments
-
-    project = bed.project(tmp_path)
-    files.store(KEY, conversation=ANA, name="antes.png", data=PNG)
-    spec = files.store(KEY, conversation=ANA, name="spec.docx", data=docx("O prazo é só data."))
-
-    def broken(*_a, **_k):
-        raise OSError("the store is not there")
-
-    monkeypatch.setattr(files, "listed_in", broken)
-    turn = _turn(project, ANA, [spec])
-    texts, images = _the_attachments(turn)
-    assert list(texts) == ["found/attached-1.md"] and images == []
-    assert [i["name"] for i in turn._attached_listed] == ["spec.docx"]
-    alone = _turn(project, ANA)
-    assert _the_attachments(alone) == ({}, []) and alone._attached_listed == []
-
-
-def test_the_engine_hands_the_message_s_files_to_the_module(monkeypatch, tmp_path):
-    from types import SimpleNamespace
-
-    import beeverforge.product.channel as pc
-    from beeverforge.product.engine import Message, turn
-    from tests.test_transcript_memory import _Sink
-    from tests.the_sink_door import SINK_DOOR
-
-    monkeypatch.setattr(SINK_DOOR, lambda *a, **k: _Sink())
-    monkeypatch.setattr(pc, "_reply_of", lambda answer, **kw: answer.text, raising=False)
-    seen: dict = {}
-
-    class _Module:
-        def settle_acceptance(self, text):
-            return None
-
-        def context(self):
-            return SimpleNamespace(available=True, reason="")
-
-        def answer(self, question, *, context="", conversation="", attachments=(), **_):
-            seen["attachments"] = list(attachments)
-            return SimpleNamespace(ok=True, text="vi o print", is_defect=False,
-                                   asked_for_something=False)
-
-    shot = files.store(KEY, conversation=ANA, name="print.png", data=PNG)
-    turn(bed.project(tmp_path), Message(project="lark", conversation=ANA, speaker="ana",
-                                        text="deu erro nessa tela", direct=True,
-                                        attachments=(shot.as_dict(),)), module=_Module())
-    assert seen.get("attachments") == [shot.as_dict()]
 
 
 def test_an_id_that_walks_out_of_the_store_reads_nothing_even_when_something_is_there():
@@ -492,31 +303,6 @@ def test_an_id_that_walks_out_of_the_store_reads_nothing_even_when_something_is_
     (root.parent / "planted.json").write_text(json.dumps(
         {"type": "text", "size": 1, "names": {conversation_digest(ANA): "planted.txt"}}))
     assert files.find(KEY, conversation=ANA, ident="../planted") is None
-
-
-def test_the_attached_files_reach_the_prompt_just_before_the_question():
-    from types import SimpleNamespace
-
-    from beeverforge.product.role import ProductRole
-
-    captured: dict = {}
-
-    class _Role(ProductRole):
-        def _prompt(self, instruction, body, **kw):
-            captured["body"] = body
-            return body
-
-        def _ask(self, *a, **kw):
-            return SimpleNamespace(ok=False, raw_output="", summary="")
-
-    role = _Role(agent=None)  # type: ignore[arg-type]
-    role.mounted = {"facts": ".beeverforge-facts-ab12"}
-    role.answer(sandbox=None, workspace=None, question="e esse print?",
-                attached=[{"n": 1, "name": "print.png", "file": "found/attached-1.png",
-                           "said": "an image — open it to look at it"}])
-    body = captured["body"]
-    assert body.index("## Attached to this message") < body.index("## Question")
-    assert "`.beeverforge-facts-ab12/found/attached-1.png` — print.png" in body
 
 
 def test_deleting_the_conversation_erases_its_files(monkeypatch, tmp_path):
@@ -637,7 +423,7 @@ async def test_filing_is_a_write_and_only_an_admin_s(filing):
     kept = files.store(KEY, conversation=BRUNO, name="spec.docx", data=docx("x"))
     out = await actions.perform("product_file_attachment", by=bruno, project="lark",
                                 attachment=kept.id, room="0")
-    assert not out.ok and "product admin" in out.message and filing.written == []
+    assert not out.ok and "product-owner" in out.message and filing.written == []
 
 
 @pytest.mark.asyncio

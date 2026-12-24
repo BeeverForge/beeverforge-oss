@@ -32,7 +32,7 @@ from temporalio.worker import Replayer, Worker
 
 from beeverforge.contracts import JobState, RunResult
 from beeverforge.contracts.checks import ASK, WAIT, CiDecision
-from beeverforge.runtime.temporal.io import AdjustInput, RunJobInput
+from beeverforge.runtime.temporal.io import THE_BASE_MOVED, AdjustInput, RunJobInput
 from beeverforge.runtime.temporal.workflow import JobWorkflow
 
 pytestmark = pytest.mark.owns_its_engine
@@ -164,10 +164,13 @@ async def test_the_other_merge_watch_questions_hear_an_adjust_too(env, mstate, o
         h = await gate._start(env.client)
         first = await _parked(h, env, step=step)
         assert _options(first) == options and first.get("hears_adjust") is True, first
+        # A CONFLICT HAD ITS ONE PASS BEFORE ANYBODY WAS ASKED (ADR-0065)
+        assert [a.source for a in _ADJUSTS] == ([THE_BASE_MOVED] if mstate == "dirty" else [])
 
+        before = len(_ADJUSTS)
         await answer_merge_gate(h, "adjust", "move the button", "ana")
-        again = await _parked(h, env, after=1, step=step)
-        assert [a.instruction for a in _ADJUSTS] == ["move the button"]
+        again = await _parked(h, env, after=before + 1, step=step)
+        assert [a.instruction for a in _ADJUSTS[before:]] == ["move the button"]
         assert _options(again) == options, again
         assert again.get("adjusts_left") == first["adjusts_left"] - 1, (first, again)
         assert gate._FORCED == [], "an adjust was read as 'merge it now'"
@@ -214,3 +217,31 @@ async def test_a_decision_park_recorded_before_the_marker_replays(env, monkeypat
 
     await Replayer(workflows=[JobWorkflow],
                    data_converter=pydantic_data_converter).replay_workflow(history)
+
+
+async def test_a_stop_after_the_repairs_were_spent_takes_words_for_the_builder(env):
+    """#1279: not only the watch's questions. A stop with its pull request open offered `resume`
+    alone, which ran again what had failed with nothing changed."""
+    gate._CI[0] = gate.RED
+    async with Worker(env.client, task_queue=gate.TQ, workflows=[JobWorkflow], activities=MOCKS):
+        h = await gate._start(env.client)
+
+        async def stopped() -> dict:
+            for _ in range(400):
+                parked = await h.query(JobWorkflow.awaiting_action)
+                if parked and parked.get("kind") == "impediment":
+                    return parked
+                await env.sleep(timedelta(minutes=1))
+            raise AssertionError("the job never stopped")
+
+        parked = await stopped()
+        assert parked.get("hears_adjust") is True and parked.get("pr_url") == PR, parked
+
+        gate._CI[0] = QUIET
+        await answer_merge_gate(h, "adjust", "the export needs one more commit", "ana")
+        await _at_the_gate(h, env)
+
+        assert [a.instruction for a in _ADJUSTS] == ["the export needs one more commit"]
+        assert len(_RUNS) == 1, "the words went to a new first run, not to a pass on the branch"
+        await answer_merge_gate(h, "discard", "", "ana")
+        await h.result()

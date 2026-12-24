@@ -86,6 +86,18 @@
       "additionalProperties": true,
       "description": "What became of a message the page sent, by the id the page gave it.",
       "properties": {
+        "conversation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Conversation"
+        },
         "id": {
           "title": "Id",
           "type": "string"
@@ -519,6 +531,10 @@
       "additionalProperties": true,
       "description": "The page of turns before the one shown, as the page asked.",
       "properties": {
+        "conversation": {
+          "title": "Conversation",
+          "type": "string"
+        },
         "turns": {
           "items": {
             "$ref": "#/$defs/Turn"
@@ -532,6 +548,7 @@
         }
       },
       "required": [
+        "conversation",
         "turns",
         "earlier"
       ],
@@ -952,9 +969,49 @@
       "title": "Filed",
       "type": "object"
     },
+    "Fold": {
+      "additionalProperties": true,
+      "description": "Where one proposal appended whole lies in a reply's text, in the units a page counts\n(UTF-16 code units): `text[start:end]` is the proposal's own words, and the counts say what is\ninside it without reading it.",
+      "properties": {
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "start": {
+          "title": "Start",
+          "type": "integer"
+        },
+        "end": {
+          "title": "End",
+          "type": "integer"
+        },
+        "terms": {
+          "title": "Terms",
+          "type": "integer"
+        },
+        "out": {
+          "title": "Out",
+          "type": "integer"
+        },
+        "decided": {
+          "title": "Decided",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "title",
+        "start",
+        "end",
+        "terms",
+        "out",
+        "decided"
+      ],
+      "title": "Fold",
+      "type": "object"
+    },
     "HelloData": {
       "additionalProperties": true,
-      "description": "A socket opened. The floor's says how often it re-reads (`tick`, seconds); the chat's says\nnothing more.",
+      "description": "A socket opened. The floor's says how often it re-reads (`tick`, seconds); the chat's says\nnothing more. A confined caller's hello carries `confined_to`, its projects sorted.",
       "properties": {
         "tick": {
           "anyOf": [
@@ -970,6 +1027,21 @@
           ],
           "default": null,
           "title": "Tick"
+        },
+        "confined_to": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confined To"
         }
       },
       "title": "HelloData",
@@ -1026,6 +1098,10 @@
       "additionalProperties": true,
       "description": "The conversation's recent turns, handed on (re)subscribing. `staged` is what waits for the\nperson's answer, `null` when nothing does; `earlier` is the cursor of the page before them,\n`\"\"` when these are all of it.",
       "properties": {
+        "conversation": {
+          "title": "Conversation",
+          "type": "string"
+        },
         "turns": {
           "items": {
             "$ref": "#/$defs/Turn"
@@ -1049,6 +1125,7 @@
         }
       },
       "required": [
+        "conversation",
         "turns",
         "staged",
         "earlier"
@@ -1230,6 +1307,21 @@
           ],
           "default": null,
           "title": "Build"
+        },
+        "confined_to": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confined To"
         }
       },
       "required": [
@@ -1300,6 +1392,11 @@
         },
         "ticket_id": {
           "title": "Ticket Id",
+          "type": "string"
+        },
+        "correlation_id": {
+          "default": "",
+          "title": "Correlation Id",
           "type": "string"
         },
         "kind": {
@@ -1600,6 +1697,10 @@
       "additionalProperties": true,
       "description": "What the role is doing, as this person may see it: `ahead` is how many turns come before\ntheirs, `stage` what it is doing while it thinks.",
       "properties": {
+        "conversation": {
+          "title": "Conversation",
+          "type": "string"
+        },
         "state": {
           "enum": [
             "idle",
@@ -1628,6 +1729,7 @@
         }
       },
       "required": [
+        "conversation",
         "state",
         "ahead"
       ],
@@ -1892,6 +1994,18 @@
       "additionalProperties": true,
       "description": "What the page asked was refused, and why.",
       "properties": {
+        "conversation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Conversation"
+        },
         "why": {
           "title": "Why",
           "type": "string"
@@ -2032,6 +2146,10 @@
       "additionalProperties": true,
       "description": "The role answered. `options` is its proposal's confirmation, or `null` without one;\n`proposal` is the requirement it stages, whole, or `null`.",
       "properties": {
+        "conversation": {
+          "title": "Conversation",
+          "type": "string"
+        },
         "seq": {
           "title": "Seq",
           "type": "integer"
@@ -2110,9 +2228,36 @@
           },
           "title": "Performed",
           "type": "array"
+        },
+        "folds": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Fold"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Folds"
+        },
+        "see_all": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SeeAll"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
+        "conversation",
         "seq",
         "id",
         "text",
@@ -2258,7 +2403,15 @@
     "ResyncData": {
       "additionalProperties": true,
       "description": "The socket fell behind: read the conversation again from the transcript.",
-      "properties": {},
+      "properties": {
+        "conversation": {
+          "title": "Conversation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "conversation"
+      ],
       "title": "ResyncData",
       "type": "object"
     },
@@ -2314,6 +2467,10 @@
       "additionalProperties": true,
       "description": "A person said something in the conversation.",
       "properties": {
+        "conversation": {
+          "title": "Conversation",
+          "type": "string"
+        },
         "seq": {
           "title": "Seq",
           "type": "integer"
@@ -2356,6 +2513,7 @@
         }
       },
       "required": [
+        "conversation",
         "seq",
         "id",
         "text",
@@ -2414,6 +2572,72 @@
       "title": "SaidEvent",
       "type": "object"
     },
+    "SeeAll": {
+      "additionalProperties": true,
+      "description": "THE WHOLE BEHIND A SHORT TEXT, one click away: `label` is the quiet line the page draws\n(\"See everything · 12 rules\"), `parts` what it opens. `line_start`/`line_end` say where the\nplain line that names the same step lies in `text` (UTF-16 code units, `-1` when none): a page\nthat draws the control leaves that line out.",
+      "properties": {
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/$defs/SeeAllPart"
+          },
+          "title": "Parts",
+          "type": "array"
+        },
+        "line_start": {
+          "title": "Line Start",
+          "type": "integer"
+        },
+        "line_end": {
+          "title": "Line End",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "label",
+        "parts",
+        "line_start",
+        "line_end"
+      ],
+      "title": "SeeAll",
+      "type": "object"
+    },
+    "SeeAllPart": {
+      "additionalProperties": true,
+      "description": "One part of the whole a page opens under a short text: `kind` (`rules`, `out`, `decided`,\n`cards`, or `text` for a whole text said as it is), its heading in the person's language, its\nlines, and the words of a `text` part.",
+      "properties": {
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Items",
+          "type": "array"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "title",
+        "items",
+        "text"
+      ],
+      "title": "SeeAllPart",
+      "type": "object"
+    },
     "Staged": {
       "additionalProperties": true,
       "description": "What waits for the person's answer in this conversation: the proposal's token, and the\nwords of its two buttons. `proposal` is the requirement a draft stages, whole — `null` for a\nproposal that is not one (a defect, a fact, a card), so a page reloaded draws the card again.",
@@ -2465,6 +2689,10 @@
       "additionalProperties": true,
       "description": "What waits for the person's answer changed; `null` when nothing does any more.",
       "properties": {
+        "conversation": {
+          "title": "Conversation",
+          "type": "string"
+        },
         "staged": {
           "anyOf": [
             {
@@ -2477,6 +2705,7 @@
         }
       },
       "required": [
+        "conversation",
         "staged"
       ],
       "title": "StagedData",
@@ -2726,6 +2955,10 @@
       "additionalProperties": true,
       "description": "The socket follows a conversation now: the room, or one of the person's own. Its own\n`kind` is `subscribed`; who reads the conversation is `audience`, nested.",
       "properties": {
+        "conversation": {
+          "title": "Conversation",
+          "type": "string"
+        },
         "project": {
           "title": "Project",
           "type": "string"
@@ -2747,6 +2980,7 @@
         }
       },
       "required": [
+        "conversation",
         "project",
         "private",
         "room",
@@ -2896,6 +3130,32 @@
           ],
           "default": null,
           "title": "Performed"
+        },
+        "folds": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Fold"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Folds"
+        },
+        "see_all": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SeeAll"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [

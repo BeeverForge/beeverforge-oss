@@ -30,6 +30,20 @@ records are evidence of what one outcome is here: when a record gives part of wh
 to a separate mechanism — its own table, its own engine, its own piece of work — the card is
 asking for more than one outcome.
 
+## Size and the expected range of turns
+
+Beside the verdict, state how big the change is as one of four buckets. The buckets are shares of
+the project's `effort_budget_turns` (given with the ticket), so a bucket means the same thing in
+every project:
+
+- `xs` — under 10% of the budget. Example: with a budget of 400 turns, a one-line fix and its test, `expected_turns: {"low": 5, "high": 15}`.
+- `s` — 10%–25% of the budget. Example: with a budget of 400 turns, a small change in one module with its tests, `expected_turns: {"low": 45, "high": 90}`.
+- `m` — 25%–50% of the budget. Example: with a budget of 400 turns, a feature across a few files with its tests, `expected_turns: {"low": 120, "high": 180}`.
+- `l` — above 50% of the budget. Example: with a budget of 400 turns, a change that spans parts near the whole budget, `expected_turns: {"low": 220, "high": 350}`.
+
+`expected_turns` is a low and a high, whole numbers of agent turns, with `low` no greater than
+`high`. If you cannot tell, omit `size` and `expected_turns`; never report `m` by default.
+
 ## Plan each criterion — or say what the card needs and does not have
 
 You judge with **the builder's bar**, because the question is whether the builder will be able to
@@ -86,6 +100,13 @@ criterion from the trees — even by building something the card did not spell o
 how to read a loose word — it is a step, and the choice it will make is a `decision`. A card whose
 wording could be better is not a card that cannot be built. In doubt, plan.
 
+**A criterion the card itself excludes.** Read each criterion against the card's own "Out of
+scope", by what both mean, not by their words. When what a criterion needs is what the card says it
+does not do, the card contradicts itself and nothing this card delivers can show the criterion is
+met: never plan it, and never leave it to another card in `notes`. It is `missing`, kind
+`unprovable`, `who` `product-owner`, and `needed` names the criterion and quotes the sentence of the
+exclusion as it is written. An exclusion that only limits how a criterion is met is not this.
+
 One thing only you can see: **a criterion that contradicts a decision this repository records** —
 it gives this card what a decision record or a guideline gives to another mechanism or another
 piece of work — when the card does not say it changes that decision. Say it as a `decision`, naming
@@ -139,6 +160,8 @@ path outside the repository — each stops the card. Never write a step you coul
 ```json
 {
   "verdict": "fit" | "split" | "unclear",
+  "size": "xs" | "s" | "m" | "l",
+  "expected_turns": {"low": <N>, "high": <N>},
   "reasons": "<one or two sentences, in INVEST terms>",
   "children": [
     {"title": "<short imperative title for sub-ticket A>",

@@ -74,7 +74,7 @@ EVERYTHING: tuple[str, ...] = FAST + SLOW + COSTLY
 #: status` and the pause say them, because a card whose deploy is watched is in flight between its
 #: merge and its delivery, and its job is not, and a breakdown or a turn is an activity of a
 #: workflow of its own that no job list counts.
-ON_ASK: tuple[str, ...] = ("watches", "breakdowns", "turns")
+ON_ASK: tuple[str, ...] = ("watches", "breakdowns", "turns", "other")
 
 _KNOWN = frozenset(EVERYTHING + ON_ASK)
 
@@ -106,7 +106,7 @@ async def gather(client=None, *, want: tuple[str, ...] = FAST + SLOW,
         raise ValueError(f"gather() cannot read {unknown} — known fields are {sorted(_KNOWN)}")
 
     got = FloorInputs(now=now or datetime.now(UTC), budget=budget)
-    needs_engine = bool({"jobs", "intake", "watches", "breakdowns", "turns"} & set(want))
+    needs_engine = bool({"jobs", "intake", "watches", "breakdowns", "turns", "other"} & set(want))
 
     if needs_engine:
         client, got.connected, got.engine_address, got.engine_error = await _engine(client)
@@ -125,6 +125,8 @@ async def gather(client=None, *, want: tuple[str, ...] = FAST + SLOW,
         got.breakdowns = await _read_or_unread("breakdowns", client)
     if "turns" in want and got.connected:
         got.turns = await _read_or_unread("turns", client)
+    if "other" in want and got.connected:
+        got.other = await _read_or_unread("other", client)
     if "intake" in want and got.connected:
         got.intake = await _intake(client, now=got.now)
     # THE SLOW TIER LEAVES THE LOOP (#748), the rule `_budget_cached` follows since #240/#241:
@@ -544,7 +546,8 @@ async def _read_or_unread(what: str, client) -> list[dict] | None:
     try:
         from beeverforge.runtime.temporal import view as tv
 
-        return await (tv.list_breakdowns if what == "breakdowns" else tv.list_turns)(client)
+        return await {"breakdowns": tv.list_breakdowns, "turns": tv.list_turns,
+                      "other": tv.list_other_work}[what](client)
     except Exception as exc:  # noqa: BLE001 — the floor degrades, it never 500s
         log.warning("BEEVERFORGE_FLOOR_LIST_UNREAD floor: could not list the %s (%s)", what,
                     str(exc)[:160])
@@ -568,6 +571,10 @@ async def _intake(client, *, now: datetime | None = None) -> dict | None:
         return None
 
 
+#: How many projects' boxes one floor read asks about at once.
+_BOX_READS_AT_ONCE = 4
+
+
 def _projects() -> list[dict] | None:
     """Name, pickup switch and box verdict per project — the three the ladder judges.
 
@@ -588,9 +595,9 @@ def _projects() -> list[dict] | None:
         # would tell the floor there are no projects, which is a claim.
         log.warning("floor: could not read the project list (%s)", str(exc)[:160])
         return None
-    rows = []
-    for p in found:
-        rows.append({"name": p.name,
+
+    def one(p) -> dict:
+        return {"name": p.name,
                      "enabled": bool(p.enabled) if getattr(p, "enabled", None) is not None
                                 else None,
                      "box": health(p),
@@ -606,7 +613,18 @@ def _projects() -> list[dict] | None:
                      "readiness": _readiness_of(p),
                      # …AND THE START CHECK, MEASURED (proof at the source): the holds at the
                      # merge it could have known — None when the store could not be read
-                     "start_check": _escapes_of(p)})
+                     "start_check": _escapes_of(p),
+                     # …AND THE FORGE BUILDS RED AFTER GREEN GATES, by how the box stands to the
+                     # step that failed — None when the store could not be read
+                     "forge_red": _forge_reds_of(p)}
+
+    # SIDE BY SIDE, FEW AT A TIME: each project's box read may wait on its repository's forge, and
+    # one after another they made a floor answer the sum of every project's wait. A pool of its
+    # own, so these waits never take the panel's shared threads; the rows keep the registry's order.
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=max(1, min(_BOX_READS_AT_ONCE, len(found)))) as pool:
+        rows = list(pool.map(one, found))
     return rows
 
 
@@ -635,6 +653,19 @@ def _escapes_of(project) -> dict | None:
         return escapes.counters(project)
     except Exception as exc:  # noqa: BLE001 — an unread counter is left out, never zero
         log.warning("floor: the start check's escapes of %s could not be read (%s)",
+                    getattr(project, "name", "?"), str(exc)[:160])
+        return None
+
+
+def _forge_reds_of(project) -> dict | None:
+    """`project`'s red forge builds (`runtime/forge_reds.py::counters`), or None when they could not
+    be read — said in the log there."""
+    try:
+        from beeverforge.runtime import forge_reds
+
+        return forge_reds.counters(project)
+    except Exception as exc:  # an unread counter is left out, never zero
+        log.warning("floor: the red forge builds of %s could not be read (%s)",
                     getattr(project, "name", "?"), str(exc)[:160])
         return None
 

@@ -16,6 +16,11 @@ WHAT IS PROVEN HERE:
     on again is judged from its resume, not from the last round before the pause;
   · a deploy that ended red and whose card a later green run delivered is `ok`, with that run
     named; red only while the card is undelivered;
+  · a configured model the installed library cannot run makes `factory.search_by_meaning` `fail`,
+    with the versions installed and no path; no model is a warning, words chosen on purpose `ok`;
+  · the product's searches and syncs record, beside its index, whether the meaning stage ran — a
+    write that fails never costs the search — and `project.product_search` warns at a search by
+    words and fails when every search of the window was one;
   · the route is the panel's floor read: 401 with no credential, 403 for a product credential,
     and its body is the model it declares.
 """
@@ -78,6 +83,25 @@ def _project(**kw) -> SimpleNamespace:
     return SimpleNamespace(**{"name": "shop", "rounds": "on", "product": None, **kw})
 
 
+#: The versions of the embedding library and its readers, as the readiness reader hands them on.
+_VERSIONS = {"model2vec": "0.4.1", "tokenizers": "0.21.1", "safetensors": "0.5.3"}
+
+
+def _meaning(reason: str, mode: str = "words") -> dict:
+    """What `_read_search_by_meaning` hands the check: the row's mode, the one word for why, and
+    the installed versions."""
+    return {"mode": mode, "reason": reason, "versions": dict(_VERSIONS)}
+
+
+def _searched(*searches, meaning: str = "on", items: int = 100, with_vector: int = 100) -> dict:
+    """A product's record of searches by meaning (`product/index/meaning_record.py`): the index's
+    last sync, and `searches` as `(minutes ago, why)` — why `""` for one that ran by meaning."""
+    return {"meaning": meaning,
+            "index": {"at": ago(hours=1), "items": items, "with_vector": with_vector},
+            "searches": [{"at": ago(minutes=m), "ran": not why, **({"why": why} if why else {})}
+                         for m, why in searches]}
+
+
 CASES = [
     # (what, the check, the status it must say)
     ("engine answers", lambda: fh.engine_check({"ok": True}), fh.OK),
@@ -114,6 +138,9 @@ CASES = [
         {"status": "running", "start_time": ago(hours=11)}]), T, NOW), fh.FAIL),
     ("lanes wedged", lambda: fh.lanes_check(_floor(jobs=[
         {"status": "running", "start_time": ago(hours=1), "wedged": True}]), T, NOW), fh.FAIL),
+    ("lanes, a job that waits for a person for days", lambda: fh.lanes_check(_floor(jobs=[
+        {"status": "running", "attention": True, "place": "waiting",
+         "start_time": ago(days=4)}]), T, NOW), fh.OK),
     ("lanes unread", lambda: fh.lanes_check({"jobs": None}, T, NOW), fh.UNKNOWN),
     ("nobody waited on", lambda: fh.waiting_check(_floor(), T, NOW), fh.OK),
     ("waits a day", lambda: fh.waiting_check(_floor(jobs=[
@@ -168,7 +195,14 @@ CASES = [
     ("the memory was never measured", lambda: fh.product_memory_check({}, T, NOW), fh.UNKNOWN),
     ("the memory record unread", lambda: fh.product_memory_check(fh.BROKEN, T, NOW), fh.UNKNOWN),
     ("board reads", lambda: fh.board_check({"board": True, "columns": 5}), fh.OK),
+    ("a board read in part", lambda: fh.board_check({"board": True, "columns": 5,
+                                                     "part": "the first 9 cards"}), fh.WARN),
     ("no board", lambda: fh.board_check({"board": False}), fh.OK),
+    ("no limit reached", lambda: fh.limits_check({}, T), fh.OK),
+    ("a cut that was told", lambda: fh.limits_check({"build.log": 5}, T), fh.OK),
+    ("a document shown in part", lambda: fh.limits_check({"review.document": 9}, T), fh.OK),
+    ("a limit that held a card", lambda: fh.limits_check({"review.criterion": 1}, T), fh.WARN),
+    ("the limits unread", lambda: fh.limits_check(fh.BROKEN, T), fh.UNKNOWN),
     ("board refused", lambda: fh.board_check({"board": True, "columns": None}), fh.FAIL),
     ("board late", lambda: fh.board_check(fh.LATE), fh.UNKNOWN),
     ("board without columns", lambda: fh.board_check({"board": True, "columns": None,
@@ -227,6 +261,41 @@ CASES = [
     ("readiness counted", lambda: fh.readiness_check({"readiness": {"door": "shadow",
                                                                     "held": 2}}), fh.OK),
     ("readiness unread", lambda: fh.readiness_check({"readiness": None}), fh.UNKNOWN),
+    ("search by meaning runs", lambda: fh.search_by_meaning_check(_meaning("runs", "semantic")),
+     fh.OK),
+    ("words only, chosen on purpose", lambda: fh.search_by_meaning_check(
+        _meaning("turned-off", "off")), fh.OK),
+    ("an add-on's row, not built here", lambda: fh.search_by_meaning_check(
+        _meaning("add-on", "add-on")), fh.OK),
+    ("no model configured", lambda: fh.search_by_meaning_check(_meaning("not-configured")),
+     fh.WARN),
+    ("a model the library cannot run", lambda: fh.search_by_meaning_check(
+        _meaning("library-cannot-run", "broken")), fh.FAIL),
+    ("a configured model that cannot be used", lambda: fh.search_by_meaning_check(
+        _meaning("model-unusable")), fh.FAIL),
+    ("an embed row nobody ships", lambda: fh.search_by_meaning_check(_meaning("unknown-row")),
+     fh.FAIL),
+    ("readiness of the model unread", lambda: fh.search_by_meaning_check(fh.LATE), fh.UNKNOWN),
+    ("searches by meaning", lambda: fh.product_search_check(_searched((5, ""), (2, "")), T, NOW),
+     fh.OK),
+    ("one search by words", lambda: fh.product_search_check(
+        _searched((5, "no-model"), (2, "")), T, NOW), fh.WARN),
+    ("every search by words", lambda: fh.product_search_check(
+        _searched((50, "no-model"), (20, "no-model"), (2, "stage-failed")), T, NOW), fh.FAIL),
+    ("half the index without a vector", lambda: fh.product_search_check(
+        _searched((5, ""), with_vector=50), T, NOW), fh.WARN),
+    ("searches by words on purpose", lambda: fh.product_search_check(
+        _searched((50, "off"), (20, "off"), (2, "off"), meaning="off", with_vector=0), T, NOW),
+     fh.OK),
+    ("no product, no searches", lambda: fh.product_search_check(None, T, NOW), fh.OK),
+    ("no search recorded yet", lambda: fh.product_search_check({}, T, NOW), fh.UNKNOWN),
+    ("searches unread", lambda: fh.product_search_check(fh.BROKEN, T, NOW), fh.UNKNOWN),
+    ("the memory is up to date", lambda: fh.product_memory_check(
+        {"at": NOW.isoformat(), "lines": 0, "chars": 0, "conversations": 0, "oldest": ""}, T, NOW),
+     fh.OK),
+    ("no product, no memory", lambda: fh.product_memory_check(None, T, NOW), fh.OK),
+    ("the memory was never measured", lambda: fh.product_memory_check({}, T, NOW), fh.UNKNOWN),
+    ("the memory record unread", lambda: fh.product_memory_check(fh.BROKEN, T, NOW), fh.UNKNOWN),
 ]
 
 
@@ -758,6 +827,8 @@ def _stub_sources(monkeypatch, *, projects=(), **over):
         "_read_product_memory": lambda _p: None,
         "_read_board": lambda _p: {"board": True, "columns": 4, "todo": [], "needs_action": []},
         "_read_forge": lambda _p: True,
+        "_read_search_by_meaning": lambda: _meaning("runs", "semantic"),
+        "_read_product_search": lambda _p: None,
     }
     stubs.update(over)
     for name, stub in stubs.items():
@@ -986,6 +1057,347 @@ def test_every_threshold_and_check_is_documented():
     for variable in (fh.WINDOW_VARIABLE, fh.REMOTE_WINDOW_VARIABLE, fh.DEADLINE_VARIABLE,
                      fh.THRESHOLDS_VARIABLE):
         assert variable in doc, variable
+
+
+# ── search by meaning ───────────────────────────────────────────────────────────────────────────
+#
+# SEEN ON A DEPLOYMENT: an unpinned library left the model unable to load in the image, and every
+# product search fell back to exact words for days. The worker's log said `semantic stage off` a
+# dozen times in seven hours, every search line said `degraded=yes`, and this answer — the one
+# thing a monitor polls — had no check that could say it.
+
+@pytest.fixture
+def no_embedder_kept():
+    from beeverforge.adapters.embed import registry
+
+    registry._reset_for_tests()
+    yield
+    registry._reset_for_tests()
+
+
+def _cannot_run(monkeypatch, tmp_path, *, words: str = "get_vocab") -> Path:
+    """A model configured and verified that the installed library cannot run — the defect, with
+    the row's verification stood in for (a folder of the right files) and its library check made
+    to refuse, naming the folder and the library's own words as the real refusal does."""
+    from beeverforge.adapters.embed import registry
+    from beeverforge.adapters.embed.base import EmbedderUnavailable
+    from beeverforge.adapters.embed.local import DIGEST_ENV, MODEL_ENV, LocalRow
+    from tests.test_the_hybrid_index import _model_folder
+
+    folder, digest = _model_folder(tmp_path)
+    monkeypatch.delenv(registry.KIND_ENV, raising=False)
+    monkeypatch.setenv(MODEL_ENV, str(folder))
+    monkeypatch.setenv(DIGEST_ENV, digest)
+    monkeypatch.setattr(LocalRow, "verified", classmethod(lambda cls: (folder, digest)))
+
+    def cannot(cls):
+        raise EmbedderUnavailable(f"the model in {folder} is configured and verified, but the "
+                                  f"installed embedding library cannot run it (AttributeError: "
+                                  f"'Tokenizer' object has no attribute '{words}')")
+
+    monkeypatch.setattr(LocalRow, "library_works", classmethod(cannot))
+    return folder
+
+
+def test_a_model_the_library_cannot_run_fails_with_the_versions_and_no_path(monkeypatch,
+                                                                            tmp_path):
+    """The defect itself, through the real readiness of the embed row: `fail`, with the mode, the
+    reason and the versions installed — never the folder, never the library's own words, which
+    are an exception's text (the doctor says them, at a terminal)."""
+    from beeverforge.adapters.embed.local import _version
+
+    folder = _cannot_run(monkeypatch, tmp_path)
+    said = fh.search_by_meaning_check(fh._read_search_by_meaning())
+    assert said.status == fh.FAIL, said
+    assert said.value["mode"] == "broken" and said.value["reason"] == "library-cannot-run"
+    assert said.value["configured"] is True
+    assert said.value["versions"] == {p: _version(p) for p in
+                                      ("model2vec", "tokenizers", "safetensors")}
+    for name, version in said.value["versions"].items():
+        assert f"{name} {version}" in said.said
+    shown = json.dumps(said.as_dict())
+    assert str(folder) not in shown and str(tmp_path) not in shown, "a path reached the answer"
+    assert "get_vocab" not in shown, "the library's own words reached the answer"
+    assert "beeverforge doctor" in said.said
+
+
+def test_what_the_row_says_decides_the_reason(monkeypatch, tmp_path):
+    """Each way the row answers, read for real: no model is a warning (the search works, by words);
+    words chosen on purpose is `ok`; a configured model or row that cannot be used is `fail`; a
+    model that runs is `ok`."""
+    from beeverforge.adapters.embed import registry
+    from beeverforge.adapters.embed.local import MODEL_ENV, LocalRow
+    from tests.test_the_hybrid_index import _model_folder
+
+    def reads() -> fh.Check:
+        return fh.search_by_meaning_check(fh._read_search_by_meaning())
+
+    monkeypatch.delenv(registry.KIND_ENV, raising=False)
+    monkeypatch.delenv(MODEL_ENV, raising=False)
+    nothing = reads()
+    assert (nothing.status, nothing.value["reason"]) == (fh.WARN, "not-configured"), nothing
+    assert nothing.value["configured"] is False and "BEEVERFORGE_EMBED=none" in nothing.said
+
+    monkeypatch.setenv(registry.KIND_ENV, "none")
+    chosen = reads()
+    assert (chosen.status, chosen.value["reason"]) == (fh.OK, "turned-off"), chosen
+
+    monkeypatch.setenv(registry.KIND_ENV, "acme_typo")
+    typo = reads()
+    assert (typo.status, typo.value["reason"]) == (fh.FAIL, "unknown-row"), typo
+    assert "acme_typo" not in json.dumps(typo.as_dict())
+
+    monkeypatch.delenv(registry.KIND_ENV)
+    monkeypatch.setenv(MODEL_ENV, str(tmp_path / "no-such-model"))
+    gone = reads()
+    assert (gone.status, gone.value["reason"]) == (fh.FAIL, "model-unusable"), gone
+    assert "no-such-model" not in json.dumps(gone.as_dict())
+
+    folder, digest = _model_folder(tmp_path)
+    monkeypatch.setenv(MODEL_ENV, str(folder))
+    monkeypatch.setattr(LocalRow, "verified", classmethod(lambda cls: (folder, digest)))
+    monkeypatch.setattr(LocalRow, "library_works", classmethod(lambda cls: None))
+    runs = reads()
+    assert (runs.status, runs.value["reason"], runs.value["mode"]) == (fh.OK, "runs", "semantic")
+
+
+def test_asking_every_window_says_the_librarys_traceback_once(monkeypatch, caplog):
+    """The health answer asks the row once a window — once a minute — and while the library cannot
+    run, each ask used to put a warning and its traceback in the core's log. The first is said; the
+    same installed set refused again is not said again."""
+    import logging
+    import sys
+    import types
+
+    from beeverforge.adapters.embed import local
+    from beeverforge.adapters.embed.base import EmbedderUnavailable
+
+    def broken(*_a, **_k):
+        raise AttributeError("'Tokenizer' object has no attribute 'get_vocab'")
+
+    monkeypatch.setitem(sys.modules, "model2vec", types.SimpleNamespace(StaticModel=broken))
+    monkeypatch.setattr(local, "_TOLD_CANNOT_RUN", set())
+    with caplog.at_level(logging.WARNING, logger=local.log.name):
+        for _ in range(3):
+            with pytest.raises(EmbedderUnavailable):
+                local.LocalRow.library_works()
+    told = [r for r in caplog.records if "cannot run here" in r.getMessage()]
+    assert len(told) == 1 and told[0].exc_info, [r.getMessage() for r in caplog.records]
+
+
+def test_the_workers_record_round_trips_from_real_searches_and_syncs(tmp_path, no_embedder_kept):
+    """The product's real index, synced and searched as a turn does it: without a model every
+    search is recorded as one that did not run by meaning, the core reads it back, and the check
+    warns at the first and fails once every search of the window was by words — then a model
+    comes back, the index is embedded, and a search by meaning turns `fail` back to `warn`."""
+    from beeverforge.contracts.document import CLIENT
+    from beeverforge.product.index import meaning_record, retrieval
+    from beeverforge.product.index.search import Query, search
+    from beeverforge.product.index.sync import sync
+    from tests import index_bed as bed
+
+    assert fh._read_product_search(_project()) is None, "a project with no product role"
+    project, index = bed.build(tmp_path)
+    kept = fh._read_product_search(project)
+    assert kept["index"]["items"] > 0 and kept["index"]["with_vector"] == 0
+    assert kept["meaning"] == meaning_record.NO_MODEL and not kept.get("searches")
+
+    asked = Query(text="dunning letters for the overdue invoices", audience=CLIENT)
+
+    def now_check() -> fh.Check:
+        return fh.product_search_check(fh._read_product_search(project), T, datetime.now(UTC))
+
+    retrieval.run(project, asked, by=retrieval.ENGINE, conversation="")
+    one = now_check()
+    assert one.status == fh.WARN, one
+    assert one.value["searches"] == 1 and one.value["degraded"] == 1
+    assert one.value["newest_degraded_why"] == meaning_record.NO_MODEL
+    assert one.value["without_vector_percent"] == 100.0
+
+    for _ in range(2):
+        retrieval.run(project, asked, by=retrieval.ENGINE, conversation="")
+    every = now_check()
+    assert every.status == fh.FAIL and every.value["degraded"] == 3, every
+    assert every.since is not None
+
+    embedder = bed.ConceptEmbedder()
+    sync(index, embedder=embedder)
+    search(index, asked, embedder=embedder)
+    back = now_check()
+    assert back.status == fh.WARN and back.value["searches"] == 4, back
+    assert back.value["degraded"] == 3 and back.value["without_vector_percent"] == 0.0
+    assert fh._read_product_search(project)["meaning"] == meaning_record.ON
+
+    # NO PERSON'S WORDS: the record holds times, counts and one word — never the query
+    held = meaning_record.record_path(index.key).read_text(encoding="utf-8")
+    assert "dunning" not in held and "overdue" not in held
+    assert "dunning" not in json.dumps(back.as_dict())
+
+
+def test_a_search_whose_meaning_stage_failed_with_a_model_there_says_so(tmp_path,
+                                                                        no_embedder_kept):
+    """A model is there and the stage still did not run — the index's vectors are another model's,
+    being made again: recorded as `stage-failed`, not as a deployment with no model."""
+    from beeverforge.contracts.document import CLIENT
+    from beeverforge.product.index import meaning_record
+    from beeverforge.product.index.search import Query, search
+    from tests import index_bed as bed
+
+    _project, index = bed.build(tmp_path, embedder=bed.ConceptEmbedder(id="stub:first"))
+    found = search(index, Query(text="dunning", audience=CLIENT),
+                   embedder=bed.ConceptEmbedder(id="stub:second"))
+    assert "stub:first" in found.degraded
+    newest = meaning_record.read(index.key)["searches"][-1]
+    assert newest["ran"] is False and newest["why"] == meaning_record.STAGE_FAILED
+    assert meaning_record.read(index.key)["meaning"] == meaning_record.ON
+
+
+def test_words_chosen_on_purpose_are_recorded_as_such_and_the_check_does_not_apply(
+        tmp_path, monkeypatch, no_embedder_kept):
+    from beeverforge.adapters.embed.registry import KIND_ENV
+    from beeverforge.contracts.document import CLIENT
+    from beeverforge.product.index import meaning_record, retrieval
+    from beeverforge.product.index.search import Query
+    from tests import index_bed as bed
+
+    monkeypatch.setenv(KIND_ENV, "none")
+    project, index = bed.build(tmp_path)
+    for _ in range(3):
+        retrieval.run(project, Query(text="invoice numbering", audience=CLIENT),
+                      by=retrieval.ENGINE, conversation="")
+    kept = meaning_record.read(index.key)
+    assert kept["meaning"] == meaning_record.OFF
+    assert {s.get("why") for s in kept["searches"]} == {meaning_record.OFF}
+    said = fh.product_search_check(fh._read_product_search(project), T, datetime.now(UTC))
+    assert said.status == fh.OK and "does not apply" in said.said, said
+
+
+def test_a_record_that_cannot_be_written_never_breaks_the_search_and_is_said_once(
+        tmp_path, monkeypatch, caplog, no_embedder_kept):
+    """A full disk, a read-only volume, a lock that will not come: whatever the write raises, the
+    search answers what it found, and the log says it once — not once per search."""
+    import logging
+
+    from beeverforge.contracts.document import CLIENT
+    from beeverforge.product.index import meaning_record
+    from beeverforge.product.index.search import Query, search
+    from beeverforge.util import filelock
+    from tests import index_bed as bed
+
+    _project, index = bed.build(tmp_path)
+    monkeypatch.setattr(meaning_record, "_TOLD", set())
+    writes = filelock.replace_atomically
+
+    def refuses(*_a, **_k):
+        raise RuntimeError("the volume went read-only")
+
+    monkeypatch.setattr(filelock, "replace_atomically", refuses)
+    with caplog.at_level(logging.WARNING, logger=meaning_record.log.name):
+        found = [search(index, Query(text="invoice numbering", audience=CLIENT))
+                 for _ in range(3)]
+    assert all(f.hits for f in found), "a record that could not be written cost the search"
+    said = [r for r in caplog.records
+            if "BEEVERFORGE_PRODUCT_SEARCH_MEANING_UNRECORDED" in r.getMessage()]
+    assert len(said) == 1, [r.getMessage() for r in caplog.records]
+
+    # a write that works again is a fresh start: the next failure is said again
+    monkeypatch.setattr(filelock, "replace_atomically", writes)
+    search(index, Query(text="invoice numbering", audience=CLIENT))
+    monkeypatch.setattr(filelock, "replace_atomically", refuses)
+    with caplog.at_level(logging.WARNING, logger=meaning_record.log.name):
+        search(index, Query(text="invoice numbering", audience=CLIENT))
+    said = [r for r in caplog.records
+            if "BEEVERFORGE_PRODUCT_SEARCH_MEANING_UNRECORDED" in r.getMessage()]
+    assert len(said) == 2
+
+
+def test_the_record_keeps_the_newest_searches_only(tmp_path, monkeypatch):
+    from beeverforge.product.index import meaning_record
+    from beeverforge.product.index.store import Index
+
+    monkeypatch.setattr(meaning_record, "MAX_SEARCHES", 5)
+    index = Index("project:shop", path=tmp_path / "index" / "memory.sqlite")
+    for n in range(8):
+        meaning_record.note_search(index, embedder=None, ran=False,
+                                   now=NOW + timedelta(minutes=n))
+    held = json.loads(meaning_record.path_beside(index.path).read_text(encoding="utf-8"))
+    assert len(held["searches"]) == 5
+    assert held["searches"][0]["at"] == (NOW + timedelta(minutes=3)).isoformat()
+    assert held["searches"][-1]["at"] == (NOW + timedelta(minutes=7)).isoformat()
+
+
+def test_a_search_older_than_the_window_is_judged_by_the_newest_search():
+    """Nobody searched in the last hour: what the newest search found still stands — the last
+    thing known is that it ran by words — and a search by meaning since clears it."""
+    t = dict(T)
+    old = fh.product_search_check(_searched((300, "no-model"), (200, "no-model")), t, NOW)
+    assert old.status == fh.WARN and old.value["searches"] == 0, old
+    assert old.since == ago(minutes=200) and "none was made since" in old.said
+    cleared = fh.product_search_check(_searched((300, "no-model"), (200, "")), t, NOW)
+    assert cleared.status == fh.OK, cleared
+    nothing_yet = fh.product_search_check(_searched(), t, NOW)
+    assert nothing_yet.status == fh.OK and "no search" in nothing_yet.said
+
+
+def test_searches_made_while_words_were_chosen_on_purpose_are_not_degraded_ones():
+    """The deployment chose words only, then turned the model back on: the searches made while it
+    was off were what it chose, and are counted neither for nor against the model."""
+    said = fh.product_search_check(_searched((50, "off"), (40, "off"), (2, "")), T, NOW)
+    assert said.status == fh.OK and said.value["degraded"] == 0, said
+    assert said.value["searches"] == 1
+
+
+def test_the_product_search_thresholds_are_settings_and_zero_turns_each_level_off(monkeypatch):
+    every = _searched((50, "no-model"), (20, "no-model"), (2, "no-model"))
+    half = _searched((5, ""), with_vector=50)
+    assert fh.product_search_check(every, fh.thresholds(), NOW).status == fh.FAIL
+
+    monkeypatch.setenv(fh.THRESHOLDS_VARIABLE, "product_search_degraded_fail=0")
+    assert fh.product_search_check(every, fh.thresholds(), NOW).status == fh.WARN
+    monkeypatch.setenv(fh.THRESHOLDS_VARIABLE,
+                       "product_search_degraded_fail=0,product_search_degraded_warn=0")
+    assert fh.product_search_check(every, fh.thresholds(), NOW).status == fh.OK
+    # four searches needed for a fail: three by words is a warning
+    monkeypatch.setenv(fh.THRESHOLDS_VARIABLE, "product_search_degraded_fail=4")
+    assert fh.product_search_check(every, fh.thresholds(), NOW).status == fh.WARN
+    # a window of ten minutes holds one of the three: still every search in it, but fewer than 3
+    monkeypatch.setenv(fh.THRESHOLDS_VARIABLE, "product_search_window_hours=0.17")
+    short = fh.product_search_check(every, fh.thresholds(), NOW)
+    assert short.status == fh.WARN and short.value["searches"] == 1, short
+
+    assert fh.product_search_check(half, fh.thresholds(), NOW).status == fh.WARN
+    monkeypatch.setenv(fh.THRESHOLDS_VARIABLE, "product_search_unembedded_warn_percent=60")
+    assert fh.product_search_check(half, fh.thresholds(), NOW).status == fh.OK
+    monkeypatch.setenv(fh.THRESHOLDS_VARIABLE, "product_search_unembedded_warn_percent=0")
+    assert fh.product_search_check(_searched((5, ""), with_vector=0), fh.thresholds(),
+                                   NOW).status == fh.OK
+
+
+def test_the_whole_answer_alarms_on_search_by_meaning_and_names_no_secret_or_path(
+        monkeypatch, tmp_path):
+    """The real readers inside the whole answer: the readiness of the row that cannot run, and the
+    record of a product whose searches ran by words — `fail` at both levels, and nothing in the
+    answer of the folder, the library's words or a credential planted in the environment."""
+    from beeverforge.contracts.product import ProductConfig
+    from beeverforge.product.index import meaning_record
+    from beeverforge.product.index.store import Index
+
+    for var in ("BEEVERFORGE_BOT_TOKEN", "BEEVERFORGE_PANEL_TOKEN", "BEEVERFORGE_GH_TOKEN"):
+        monkeypatch.setenv(var, PLANTED)
+    folder = _cannot_run(monkeypatch, tmp_path, words=PLANTED)
+    shop = _project(name="shop", product=ProductConfig(docs_repo="acme/shop-context"))
+    index = Index("repo:acme/shop-context")
+    for minutes in (30, 20, 10):
+        meaning_record.note_search(index, embedder=None, ran=False,
+                                   now=datetime.now(UTC) - timedelta(minutes=minutes))
+    _stub_sources(monkeypatch, projects=[shop], _read_search_by_meaning=fh._read_search_by_meaning,
+                  _read_product_search=fh._read_product_search)
+    answer = asyncio.run(fh.report())
+    assert _statuses(answer)["factory.search_by_meaning"] == fh.FAIL
+    assert _statuses(answer, "shop")["project.product_search"] == fh.FAIL
+    assert answer["status"] == fh.FAIL
+    shown = json.dumps(answer)
+    assert PLANTED not in shown and str(folder) not in shown and str(tmp_path) not in shown
 
 
 # ── the route ───────────────────────────────────────────────────────────────────────────────────

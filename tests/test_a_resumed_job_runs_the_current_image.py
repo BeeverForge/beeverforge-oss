@@ -116,7 +116,8 @@ def test_an_image_the_box_cannot_honour_stops_the_resume_and_is_not_tried_again(
 
     with pytest.raises(ApplicationError) as refused:
         launched(resumed=True, attempt=1, sandbox="worktree", box=BoxConfig(image=DECLARED))
-    assert refused.value.non_retryable and DECLARED in str(refused.value)
+    said = str(refused.value)
+    assert refused.value.non_retryable and "declares a box.image" in said and DECLARED not in said
 
 
 def test_a_box_that_runs_no_image_claims_none(launched):
@@ -185,7 +186,7 @@ async def _inputs_of(env, params: JobParams, *, pauses: int = 0, ends=None, resu
                      ) -> list[RunJobInput]:
     """What each pass of a job was handed, when its first `pauses` passes hit a usage limit. `ends`
     says how every pass ends instead; each of `resumes` is called with the park's reason once the
-    job waits for a person, who then resumes it."""
+    job is parked, by a person who does not wait for its own next try."""
     seen: list[RunJobInput] = []
 
     @activity.defn(name="run_job")
@@ -208,7 +209,7 @@ async def _inputs_of(env, params: JobParams, *, pauses: int = 0, ends=None, resu
 
         async def waits() -> bool:
             return ((await handle.query(JobWorkflow.awaiting_action)) or {}
-                    ).get("kind") == "impediment"
+                    ).get("kind") in ("impediment", "self_healing")
 
         for passes, change in enumerate(resumes, start=1):
             await ended._until(waits, f"park {passes}, for a person")  # noqa: SLF001
@@ -276,7 +277,8 @@ async def test_a_resume_the_box_refuses_parks_again_with_the_reason(env, world, 
         env, JobParams(project="p", issue="10", image=OLD, sandbox="worktree"), ends=ends,
         resumes=[declares(BoxConfig(image=DECLARED)), declares(None)])
     assert len(seen) == 3, "the refused pass was tried again by itself, or never resumed"
-    assert DECLARED in reasons[1] and "terraform" not in reasons[1]
+    assert "declares a box.image" in reasons[1] and DECLARED not in reasons[1]
+    assert "terraform" not in reasons[1]
 
 
 @pytest.mark.owns_its_engine

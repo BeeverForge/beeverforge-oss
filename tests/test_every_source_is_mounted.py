@@ -27,7 +27,6 @@ import http.server
 import ipaddress
 import logging
 import os
-import re
 import shutil
 import ssl
 import stat
@@ -144,7 +143,6 @@ def bed(tmp_path, monkeypatch, git_bed) -> Bed:
     # pinned by the test that opens it.
     monkeypatch.setenv("BEEVERFORGE_SOURCES_FRESH_SECONDS", "0")
     # the read model is #267's, and reads the engine; nothing here is about it
-    monkeypatch.setattr("beeverforge.product.module._the_read_model", lambda module, root: {})
     made = tmp_path / "repositories"
     repos = {name: a_served_tree(git_bed, FIXTURE / rel, made / name)
              for name, rel in REPOS.items()}
@@ -187,32 +185,6 @@ class _Recording:
     def ask(self, *, sandbox, workspace, prompt, phase="ask"):
         self.prompts.append(prompt)
         return AgentRunResult(ok=True, summary=self.answer)
-
-
-class _Reader(_Recording):
-    """A harness that DOES what the role is told: for every source the prompt lists, it lists the
-    directory and opens a file in it — through the sandbox's `run`, at the root it was handed.
-    Nothing here knows where the sources are except the prompt."""
-
-    LISTED = re.compile(r"^  - `(src/[^`]+)/` — the repository `([^`]+)`", re.MULTILINE)
-
-    def __init__(self) -> None:
-        super().__init__("I read the code of every repository.")
-        self.opened: dict[str, tuple[str, str]] = {}
-
-    def ask(self, *, sandbox, workspace, prompt, phase="ask"):
-        for where, repo in self.LISTED.findall(prompt):
-            code, listing = sandbox.run(
-                workspace=workspace, timeout=30,
-                command=f"find {where} -type f \\( -name '*.py' -o -name '*.ts' \\) | sort")
-            files = [f for f in listing.split() if f.strip()]
-            wanted = OPENS[repo][0]
-            path = next((f for f in files if f.endswith(wanted)), files[0] if files else "")
-            if code == 0 and path:
-                rc, text = sandbox.run(workspace=workspace, command=f"cat {path}", timeout=30)
-                if rc == 0:
-                    self.opened[repo] = (path, text)
-        return super().ask(sandbox=sandbox, workspace=workspace, prompt=prompt, phase=phase)
 
 
 def _certificate(where: Path) -> tuple[Path, Path]:
@@ -281,6 +253,13 @@ def _closed_port() -> int:
         return s.getsockname()[1]
 
 
+def _ground(bed, module):
+    """The copy of the documents and the code a session of the role is handed."""
+    from beeverforge.roles import running
+
+    return running.lay_the_ground(module, module.project, "room")
+
+
 # ── 1. every declared source is in the turn's view, and the role opens code in each ────────────
 
 def test_the_turns_view_holds_code_from_every_declared_source(bed):
@@ -298,28 +277,14 @@ def test_the_turns_view_holds_code_from_every_declared_source(bed):
 
 
 def test_the_role_opens_a_file_in_every_source_with_its_own_tools(bed):
-    """The acceptance, driven: the stub harness finds the sources where the prompt says they are,
-    lists each through the sandbox, and opens a file — and what it read is the fixture's code."""
-    reader = _Reader()
-    answer = bed.module(agent=reader).answer("where is the freight price computed?")
+    """What a session is handed to work in holds every source, and what it reads there is the
+    fixture's code."""
+    _sandbox, ground, said = _ground(bed, bed.module())
 
-    assert answer.ok, answer
-    assert sorted(reader.opened) == sorted(REPOS), reader.opened
-    for repo, (path, text) in reader.opened.items():
-        rel, line = OPENS[repo]
-        assert path.endswith(rel) and line in text, (repo, path)
-        assert text == (FIXTURE / REPOS[repo] / rel).read_text()
-
-
-def test_every_source_is_named_in_the_prompt_with_the_repository_it_is(bed):
-    harness = _Recording()
-    bed.module(agent=harness).answer("what repositories is the product made of?")
-    prompt = harness.prompts[0]
-
-    for repo in REPOS:
-        assert re.search(rf"`src/{re.escape(repo)}/` — the repository `{repo}`", prompt), repo
-    assert "this project's own" in prompt
-    assert "could NOT be opened" not in prompt, "a whole product reads as a partial one"
+    for repo, (rel, line) in OPENS.items():
+        text = (ground / "src" / repo / rel).read_text()
+        assert line in text and text == (FIXTURE / REPOS[repo] / rel).read_text(), repo
+    assert "NOT here" not in said, "a whole product reads as a partial one"
 
 
 # ── 2. a source that cannot be mounted is named, with why ──────────────────────────────────────
@@ -329,37 +294,31 @@ def test_a_source_the_credential_may_not_read_is_named_as_not_authorised(bed, tm
     server, url = _secret_server(tmp_path, monkeypatch)
     try:
         bed.urls["harbourline-tracking"] = url
-        harness = _Recording()
-        module = bed.module(agent=harness)
-        module.answer("when does the tracking service tell a shipper about a delay?")
+        _sandbox, ground, said = _ground(bed, bed.module())
     finally:
         server.shutdown()
-    prompt = harness.prompts[0]
 
-    assert f"- `harbourline-tracking` — {mount.NOT_AUTHORISED}" in prompt
-    assert "could NOT be opened for this conversation" in prompt
-    assert "never conclude anything about code you did not see" in prompt
+    assert f"harbourline-tracking ({mount.NOT_AUTHORISED})" in said, said
+    assert "conclude nothing about them" in said
     # the other three are still there: one source's trouble never costs the others
-    assert all(f"`src/{r}/`" in prompt for r in REPOS if r != "harbourline-tracking")
-    assert "`src/harbourline-tracking/`" not in prompt
+    assert all((ground / "src" / r).is_dir() for r in REPOS if r != "harbourline-tracking")
+    assert not (ground / "src" / "harbourline-tracking").exists()
 
 
 def test_a_source_whose_forge_cannot_be_reached_is_named_as_unreachable(bed, monkeypatch):
     # A closed port ON LOOPBACK, so git must be let speak https to find it closed (#335).
     monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file:https")
     bed.urls["harbourline-web"] = f"https://127.0.0.1:{_closed_port()}/acme/web.git"
-    harness = _Recording()
-    bed.module(agent=harness).answer("what does the quote page show?")
+    _sandbox, _path, said = _ground(bed, bed.module())
 
-    assert f"- `harbourline-web` — {mount.UNREACHABLE}" in harness.prompts[0]
+    assert f"harbourline-web ({mount.UNREACHABLE})" in said, said
 
 
 def test_a_source_that_does_not_exist_is_named_as_not_found(bed):
     bed.urls["harbourline-pricing"] = f"file://{bed.tmp}/gone/pricing.git"
-    harness = _Recording()
-    bed.module(agent=harness).answer("how is freight priced?")
+    _sandbox, _path, said = _ground(bed, bed.module())
 
-    assert f"- `harbourline-pricing` — {mount.NOT_FOUND}" in harness.prompts[0]
+    assert f"harbourline-pricing ({mount.NOT_FOUND})" in said, said
 
 
 def test_the_team_hears_of_a_missing_source_as_the_prompt_says_it_already_has(bed, monkeypatch):
@@ -461,20 +420,19 @@ def test_a_url_in_sources_is_cloned_from_the_projects_forge_not_from_its_host(mo
 
 def test_no_credential_reaches_a_path_a_prompt_a_log_or_the_disk(bed, caplog, tmp_path,
                                                                   monkeypatch):
-    """A clone URL carries the token. The prompt gets a fixed sentence, the log a scrubbed one,
-    the cache persists the public URL — and nothing under the cache is named after it."""
+    """A clone URL carries the token. The session is told a fixed sentence, the log a scrubbed
+    one, the cache persists the public URL — and nothing under the cache is named after it."""
     bed.urls["harbourline-pricing"] = bed.urls["harbourline-pricing"].replace(
         "file://", f"file://x-access-token:{SECRET}@")
     server, url = _secret_server(tmp_path, monkeypatch)
     bed.urls["harbourline-tracking"] = url
-    harness = _Recording()
     try:
         with caplog.at_level(logging.DEBUG):
-            bed.module(agent=harness).answer("how is freight priced?")
+            _sandbox, _path, said = _ground(bed, bed.module())
     finally:
         server.shutdown()
 
-    assert SECRET not in harness.prompts[0]
+    assert SECRET not in said
     assert SECRET not in caplog.text
     for where, dirs, files in os.walk(bed.cache):
         for name in dirs + files:
@@ -793,92 +751,6 @@ def test_no_read_follows_a_link_out_of_its_tree(bed):
 
 # ── 5. the bound reads every source's bundle ───────────────────────────────────────────────────
 
-def test_the_bound_reads_every_sources_bundle(bed):
-    """`Chargeable weight` is the pricing service's concept, published in its own folder. A bound
-    that read the registry project's bundle alone graded it "not in the bundle"."""
-    from beeverforge.product.reading import ALTA
-
-    module = bed.module(agent=_Recording("It works like this.\n[[USO: Chargeable weight]]"))
-    answer = module.answer("is a light, bulky pallet charged on its weight?")
-    homes = [p.name for p in module._okf_dirs()]
-
-    assert homes == ["harbourline", "harbourline-pricing"], homes
-    assert answer.reading.confidence == ALTA, (answer.reading.confidence,
-                                               answer.reading.bounded_by)
-    assert answer.reading.verified["concepts"] == {"Chargeable weight": "fresh"}
-
-
-def test_a_concept_no_source_publishes_is_still_graded_missing(bed):
-    from beeverforge.product.reading import BAIXA
-
-    module = bed.module(agent=_Recording("It works like this.\n[[USO: Delay notices]]"))
-    answer = module.answer("when is a shipper told about a delay?")
-
-    assert answer.reading.confidence == BAIXA
-    assert answer.reading.verified["concepts"] == {"Delay notices": "missing"}
-
-
-# ── 6. the map, checked, and the onboarding documents, named ───────────────────────────────────
-
-def test_the_module_maps_are_named_only_after_they_were_checked(bed):
-    harness = _Recording()
-    bed.module(agent=harness).answer("which module computes the chargeable weight?")
-    prompt = harness.prompts[0]
-
-    for repo in ("harbourline", "harbourline-pricing", "harbourline-web"):
-        assert (f"`{repo}`: `docs/.okf/repos/{repo}/modules.yaml` — checked, it matches "
-                f"`src/{repo}/`") in prompt, repo
-    assert f"`harbourline-tracking`: {mount.NO_MAP}" in prompt
-
-
-@pytest.fixture()
-def a_later_release(monkeypatch):
-    import beeverforge
-    monkeypatch.setattr(beeverforge, "__version__", "99.0.0")
-
-
-def test_the_fixture_maps_are_current_whatever_the_release_number(a_later_release, bed):
-    """The fixture manifests carry no release of their own: the bed stamps the running one, so a
-    version bump never turns every harbourline map stale (#680)."""
-    harness = _Recording()
-    bed.module(agent=harness).answer("which module computes the chargeable weight?")
-    prompt = harness.prompts[0]
-
-    assert "`docs/.okf/repos/harbourline/modules.yaml` — checked" in prompt
-
-
-def test_a_map_the_code_moved_past_is_not_given(bed):
-    pricing = bed.repos["harbourline-pricing"]
-    (pricing / "pricing" / "discounts.py").write_text("def loyalty(freight): return freight\n")
-    _commit(pricing, "a module the map has never seen")
-    harness = _Recording()
-    bed.module(agent=harness).answer("which module computes the chargeable weight?")
-    prompt = harness.prompts[0]
-
-    assert f"`harbourline-pricing`: {mount.MAP_STALE}" in prompt
-    assert "`docs/.okf/repos/harbourline-pricing/modules.yaml` — checked" not in prompt
-    assert "`docs/.okf/repos/harbourline/modules.yaml` — checked" in prompt
-
-
-def test_the_onboarding_documents_are_named_in_the_prompt(bed):
-    """Named to every turn (#269 slice 3; the product owner's decision of 2026-09-25): the
-    fixture's documents carry no audience, which makes them internal, and whoever talks to the
-    role — an admin in private, a client in the room — reads them and is told they are there."""
-    from beeverforge.product.speaker import ADMIN, Person
-
-    paths = ("docs/docs/architecture/", "docs/docs/invariants.md",
-             "docs/docs/open-questions.md", "docs/docs/survey.md")
-    harness = _Recording()
-    bed.module(agent=harness).answer("how do the services talk to each other?",
-                                     speaker=Person(id="ines", role=ADMIN), private=True)
-    for path in paths:
-        assert f"- `{path}` — " in harness.prompts[0], path
-
-    client = _Recording()
-    bed.module(agent=client).answer("how do the services talk to each other?")
-    for path in paths:
-        assert f"- `{path}` — " in client.prompts[0], f"a client's prompt does not name {path}"
-
 
 # ── the pieces, alone ──────────────────────────────────────────────────────────────────────────
 
@@ -916,21 +788,22 @@ def test_the_cone_leaves_out_only_directories_of_weight(paths, cone, left_out):
 
 
 def test_the_credential_rides_in_the_environment_and_the_public_url_is_what_git_keeps(monkeypatch):
-    """What git may write down is the public URL; the credentialed one is a rewrite held in the
-    environment of the git processes alone — and a deployment's own `GIT_CONFIG_*` entries stay."""
+    """What git may write down is the public URL; it is handed its sign-in by its environment, and
+    a deployment's own `GIT_CONFIG_*` entries stay."""
     from beeverforge.runtime.repo_cache import _credential_env
 
     monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "beeverforge.probe")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "kept")
     url = f"https://x-access-token:{SECRET}@github.com/acme/web.git"
     public, env = _credential_env(url)
 
     assert public == "https://github.com/acme/web.git"
-    # and after it, the cleared credential helper (#744)
-    assert env["GIT_CONFIG_COUNT"] == "3" and "GIT_CONFIG_KEY_0" not in env
-    assert env["GIT_CONFIG_KEY_1"] == f"url.{url}.insteadOf"
-    assert env["GIT_CONFIG_VALUE_1"] == public and env["GIT_TERMINAL_PROMPT"] == "0"
-    assert (env["GIT_CONFIG_KEY_2"], env["GIT_CONFIG_VALUE_2"]) == ("credential.helper", "")
-    assert _credential_env("https://github.com/acme/web.git")[1] == {"GIT_TERMINAL_PROMPT": "0"}
+    assert (env["GIT_CONFIG_KEY_0"], env["GIT_CONFIG_VALUE_0"]) == ("beeverforge.probe", "kept")
+    assert (env["GIT_CONFIG_KEY_1"], env["GIT_CONFIG_VALUE_1"]) == ("credential.helper", "")
+    assert env["GIT_TERMINAL_PROMPT"] == "0"
+    assert _credential_env("https://github.com/acme/web.git")[1] == {
+        **os.environ, "GIT_TERMINAL_PROMPT": "0"}
 
 
 def test_what_git_said_is_kept_without_the_credential_and_logged_without_it(tmp_path, caplog):

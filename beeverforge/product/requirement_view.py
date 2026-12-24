@@ -18,6 +18,7 @@ from beeverforge.product.corpus import (
     _bullets,
     _section,
     answered_questions,
+    as_written,
     decision_cells,
     open_questions,
 )
@@ -68,20 +69,25 @@ def met(criteria: list[str], number: int, tickets) -> list[bool | None]:
     return [carried.get(norm_criterion(c)) for c in criteria]
 
 
+def promise(body: str) -> str:
+    """What a requirement promises, as recorded: its `Why`, on one line, or "" when none is."""
+    why = re.sub(r"\s*\n\s*", " ", as_written(_section(body, "Why"))).strip()
+    return "" if why == "(not stated)" else why
+
+
 def read(requirement, *, tickets, stages: dict[str, str], documents: list[dict],
          gaps: list[str]) -> dict:
     """The requirement `requirement` (a `corpus.Requirement`) as the page draws it. `tickets` is
     the board's, or None when it could not be read (`cards` is then None, and `gaps` says so)."""
     body = str(requirement.body or "")
     criteria = _criteria(body)
-    why = re.sub(r"\s*\n\s*", " ", _section(body, "Why")).strip()
     decisions = [{"date": day, "who": who, "text": said}
                  for day, said, who in decision_cells(body)][:MAX_ITEMS]
     return {
         "number": int(requirement.number), "title": str(requirement.title or ""),
         "status": str(requirement.status), "slug": str(requirement.slug),
         "path": str(requirement.path),
-        "why": "" if why == "(not stated)" else why,
+        "why": promise(body),
         "criteria": [{"text": c, "met": m}
                      for c, m in zip(criteria, met(criteria, int(requirement.number), tickets),
                                      strict=True)],
@@ -102,4 +108,4 @@ def read(requirement, *, tickets, stages: dict[str, str], documents: list[dict],
     }
 
 
-__all__ = ["read", "met", "cards_of"]
+__all__ = ["promise", "read", "met", "cards_of"]

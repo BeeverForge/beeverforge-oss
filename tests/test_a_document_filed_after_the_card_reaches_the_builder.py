@@ -168,37 +168,9 @@ def test_the_run_records_what_it_was_lent_and_when(context, cache, tmp_path, sta
     assert lent["pinned"] == ctx.pin[:12]
 
 
-def test_the_roles_view_of_the_card_says_what_its_last_run_was_lent(context, cache, tmp_path,
-                                                                    state):
-    from beeverforge.product.model import lent_line
-
-    ctx, head = context
-    project = a_project(tmp_path)
-    pm.give_back(pm.lend(project, a_card(pin=ctx.pin), cache=cache))
-
-    line = lent_line(pm.last_lent(project, "#21"))
-
-    assert head[:12] in line and "filed after" in line and "next run" in line
-
-
 def test_what_is_recorded_is_bounded(state, tmp_path, monkeypatch):
     project = a_project(tmp_path)
     monkeypatch.setattr(pm, "LENT_KEPT", 3)
     for n in range(6):
         pm.record_lent(project, f"#{n}", commit=f"{n:040d}", pinned="", requirement="")
     assert pm.last_lent(project, "#0") is None and pm.last_lent(project, "#5") is not None
-
-
-def test_the_cards_file_the_role_reads_carries_the_line():
-    """The card's file in the role's facts (`model._render_card`) says what its last run was lent,
-    and the read model puts it there for every card of the board (`_one_member`)."""
-    import inspect
-
-    from beeverforge.product import model
-
-    lent = {"commit": "a" * 40, "at": "2026-12-11T11:00:00+00:00", "pinned": "", "requirement": ""}
-    card = {"ref": "21", "title": "Map the rules", "lent": lent}
-    text = model._render_card("shop", card, [], [], model.Names())  # noqa: SLF001
-
-    assert model.lent_line(lent) in text
-    assert 'card["lent"] = lent' in inspect.getsource(model._one_member)  # noqa: SLF001

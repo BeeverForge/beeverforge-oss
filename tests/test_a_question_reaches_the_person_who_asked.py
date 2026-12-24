@@ -431,7 +431,8 @@ def test_record_answer_is_declared_where_the_gate_is_and_stores_the_author_verba
     authority = src[src.index("WHAT WRITES WITHOUT ASKING"):src.index('"""', src.index(
         "WHAT WRITES WITHOUT ASKING"))]
     assert "record_answer" in authority
-    body = src[src.index("    def record_answer("):src.index("    def file_issues(")]
+    start = src.index("    def record_answer(")
+    body = src[start:src.index("\n    def ", start + 10)]
     assert "may_act" not in body.split('"""')[2], "provenance, not authorisation"
     assert "<@" not in body.split('"""')[2], "a tracker identity is not a chat mention"
     assert "decided_by=who" in body and "said_by=who" in body
@@ -449,3 +450,20 @@ def test_the_sweep_is_scheduled_not_only_registered():
     assert acts.gather_context in worker.WORKER_ACTIVITIES
     wsrc = Path("beeverforge/runtime/temporal/worker.py").read_text(encoding="utf-8")
     assert "CardQuestionSweepWorkflow," in wsrc.split("workflows=[")[1].split("]")[0]
+
+
+def test_a_role_of_the_factory_is_nobody_to_ask():
+    """SEEN IN A REHEARSAL: the card the Tech Lead had written to repair a red deploy named the Tech
+    Lead as its requester, so the question it then had for a person was put to itself. Nobody heard
+    it and the deploy stayed red. With nobody named, the caller asks the product's admins."""
+    from types import SimpleNamespace
+
+    from beeverforge.contracts.ticket import requester_of, tracker_requester_of
+
+    for role in ("techlead", "the Tech Lead", "tech-lead", "product-owner"):
+        written = SimpleNamespace(requester=role, requester_forge=role, author=role)
+        assert tracker_requester_of(written) == "" and requester_of(written) is None, role
+    for_ana = SimpleNamespace(requester="ana", requester_forge="ana@x", author="techlead")
+    assert tracker_requester_of(for_ana) == "ana@x" and requester_of(for_ana) == "ana"
+    by_hand = SimpleNamespace(requester=None, requester_forge=None, author="bruno")
+    assert tracker_requester_of(by_hand) == "bruno" and requester_of(by_hand) == "bruno"

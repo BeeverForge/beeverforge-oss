@@ -951,6 +951,9 @@ def _remote_calls(s: Scene, call) -> list[list[str]]:
                             [*cached, "clone", "--no-local", "--", repo, master]],
         _the_caches_refresh: [[*cached, "clone", "--no-local", "--branch", "main", "--", repo,
                                master],
+                              # whether it moved is asked first (#948), and it had
+                              [*cached, "ls-remote", "--symref", "--", repo, "HEAD",
+                               "refs/heads/main"],
                               [*cached, "fetch", "--", repo, spec]],
         _the_merge_with_the_base_not_out: [["git", "-C", repo, *pin, "fetch", "--", ".",
                                             f"{CARD}:main"]],
@@ -1366,15 +1369,16 @@ def test_a_push_git_refuses_keeps_its_own_environment_and_reads_as_it_did(scene,
 
 
 def test_a_hosted_push_is_what_it_was_under_root(scene, monkeypatch):
-    from beeverforge import gitpin
+    from beeverforge import gitcredential, gitpin
     from beeverforge.adapters.sandbox import container, host_push
 
     scene.the_job_commits()
     _root_and_the_owner(scene, monkeypatch, setpriv=False)
-    ran = []
+    ran, words = [], []
 
     def run(argv, timeout=120, env=None):
         ran.append(argv)
+        words.append((env or {}).get(gitcredential.WORD_VARIABLE, ""))
         return (0, "") if "push" in argv else container._host(argv, timeout=timeout, env=env)
 
     url = "https://user:secret@example.invalid/a.git"
@@ -1384,7 +1388,9 @@ def test_a_hosted_push_is_what_it_was_under_root(scene, monkeypatch):
     ref = f"refs/heads/{JOB}"
     own = ran[-1][ran[-1].index("-C") + 1]
     assert ran[-1] == gitpin.argv(["-c", "core.hooksPath=/dev/null", "-C", own, "push", "--force",
-                                   "--no-verify", "--", url, f"{ref}:{ref}"])
+                                   "--no-verify", "--", "https://example.invalid/a.git",
+                                   f"{ref}:{ref}"])
+    assert words[-1] == "secret" and not any(words[:-1]), "handed to the push alone"
 
 
 def test_a_refused_refresh_keeps_the_caches_master_and_is_logged_whole(scene, monkeypatch, caplog):

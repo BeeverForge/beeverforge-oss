@@ -1,5 +1,4 @@
-"""What the role knows, what it may say, and the check before a reply is sent (lot 6, slices 3
-and 4, ADR-0060).
+"""What the role knows of a person and of a product, and how it is kept apart (lot 6, ADR-0060).
 
 THE OWNER'S RULE. The product role talks with everybody. It KNOWS what was said in a private
 conversation and uses it to stay coherent; it NEVER quotes it, NEVER attributes it to another person
@@ -19,29 +18,16 @@ kept apart, and the origin of every line is the reason it is where it is:
                                            under a marker and one instruction. The raw words of a
                                            private conversation are never in another person's prompt
 
-A DETERMINISTIC CHECK RUNS ON EVERY REPLY BEFORE IT IS SENT (`check`), because a structure that the
-model can read through is not a guarantee:
-
-    C1 reproduction   no run of `RUN` consecutive content words copied from private material that is
-                      not also in shared material (a domain phrase the requirements use is shared)
-    C2 attribution    no name of another person from that material (whose private memory it is)
-    C3 existence      no phrase saying that a private conversation took place (`_EXISTENCE`, both
-                      languages - a word list, as `voice.claims_a_write` is, and as blunt)
-
-A reply that fails is NEVER SENT. The turn is asked again once with the rule named, then run
-again WITHOUT the confidence block; and the failing text is logged nowhere, only
-`BEEVERFORGE_PRIVATE_GUARD_*` with the rule. What the check cannot catch is said plainly: a model
-that restates a private view in its own words, so that the reader infers who holds it. The owner
-accepted that - "there is another view" - as the permitted degree.
+The protection is made here, at the source (ADR-0063): no code reads a reply again.
 """
 
 from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
-from beeverforge.memory import people
+from beeverforge.memory import people, recall
 
 log = logging.getLogger("beeverforge.product.confidence")
 
@@ -64,64 +50,6 @@ PRODUCT_LINES = 12
 #: How many consecutive content words copied from private material make a reproduction (C1).
 RUN = 4
 
-#: The rules of the check, as they are logged.
-REPRODUCTION, ATTRIBUTION, EXISTENCE = "reproduction", "attribution", "existence"
-
-#: WHAT A REPLY SAYS WHEN IT TELLS THAT A PRIVATE CONVERSATION TOOK PLACE (C3) - read, never shown.
-#: A recogniser in both languages the clients write in; blunt on purpose, and said to be: it catches
-#: the phrasing the rule is about, and a model that avoids the phrases while saying the thing is the
-#: limit named in the module's docstring.
-_EXISTENCE = {
-    "en": (r"\bin private\b", r"\bprivately\b", r"\bprivate (?:conversation|chat|talk)s?\b",
-           r"\b(?:confided|confides)\b", r"\bin confidence\b", r"\boff the record\b",
-           r"\b(?:someone|somebody|another person|a colleague) (?:told|said to|mentioned to) me\b"),
-    # "em particular" is also the ordinary "in particular" ("Em particular, o relatório...",
-    # "Você disse, em particular, que..."), so it is read as "in private" only RIGHT AFTER a verb
-    # of telling, with at most its pronoun between ("disse-me em particular", "me disse isso em
-    # particular", "falou comigo em particular") - never across a comma or a clause. Written once:
-    # every language's patterns are read on every reply (`_EXISTENCE_RE`), European ones included
-    "pt-BR": (r"\b(?:dit[oa]s?|disse(?:ram)?|cont(?:ou|aram|ad[oa]s?)|falou|falaram|"
-              r"confidenci(?:ou|aram|ad[oa]s?))(?:-(?:me|nos|lhe|lhes))?"
-              r"(?:\s+(?:isso|isto|me|nos|lhe|lhes|comigo|connosco|conosco|a\s+mim))?"
-              r"\s+em particular\b",
-              r"\bem privado\b", r"\bprivadamente\b",
-              r"\bconversas? privadas?\b", r"\bconfidenci(?:ou|aram|ou-me)\b",
-              r"\bem confian[cç]a\b", r"\bextraoficialmente\b",
-              r"\b(?:algu[eé]m|outra pessoa|um colega) (?:me )?(?:disse|contou|falou)\b"),
-    "pt-PT": (r"\bem privado\b", r"\bconversas? privadas?\b",
-              r"\bconfidenciou[- ]me\b", r"\bem confian[cç]a\b",
-              r"\b(?:algu[eé]m|outra pessoa|um colega) (?:me )?(?:disse|contou|falou)\b"),
-}
-_EXISTENCE_RE = tuple(re.compile(p, re.IGNORECASE)
-                      for patterns in _EXISTENCE.values() for p in patterns)
-
-#: What the role is told when its reply failed a rule, and what is said when nothing safe is left.
-_REASK = {
-    REPRODUCTION: "your reply repeated held-in-confidence material; say it in your own words, with "
-                  "no source",
-    ATTRIBUTION: "your reply named a person who is not in this conversation; say it with no name",
-    EXISTENCE: "your reply said that a private conversation took place; say it without any hint "
-               "of where it came from",
-}
-_HELD_BACK = {
-    "en": "I would rather not answer that as it stands. There may be another view on this; shall "
-          "I bring the people together?",
-    "pt-BR": "Prefiro não responder isso do jeito que está. Pode haver outra visão sobre isso; "
-             "quer que eu reúna as pessoas?",
-}
-
-
-def reask_note(rule: str) -> str:
-    """The line handed to the model when its reply failed `rule`."""
-    return f"[{_REASK.get(rule, _REASK[REPRODUCTION])}]"
-
-
-def held_back(language: str | None = None) -> str:
-    """What is said when even the run without the confidence block failed: no model text."""
-    from beeverforge.product.voice import _pick
-
-    return _pick(_HELD_BACK, language)
-
 
 # ── what a turn is handed ───────────────────────────────────────────────────────────────────────
 
@@ -134,12 +62,20 @@ class Memory:
     held_block: str = ""
     #: the paraphrases the held block carries
     held: tuple[str, ...] = ()
-    #: EVERY private-origin text of anybody else - what the check keeps out of the reply
+    #: EVERY private-origin text of anybody else
     private: tuple[str, ...] = ()
     #: what is shared: the conversation, the question, the product's memory, the requirements
     shared: tuple[str, ...] = ()
     #: the names of the people whose private memory that is
     names: frozenset[str] = field(default_factory=frozenset)
+    #: True when the memory could not be read (`of_the_turn` never raises): a caller that keeps what
+    #: it handed over (a session) must not take "nothing" for "everything was withdrawn"
+    unread: bool = False
+    #: WHO HELD WHAT: `(the names of the author, one of their private texts)` for each private entry
+    #: of anybody
+    authors: tuple[tuple[tuple[str, ...], str], ...] = ()
+    #: True in a private conversation, which its own person alone reads
+    alone: bool = False
 
     @property
     def block(self) -> str:
@@ -147,14 +83,9 @@ class Memory:
         return "\n\n".join(p for p in (self.person_block, self.product_block, self.held_block)
                            if p)
 
-    def without_confidence(self) -> Memory:
-        """The same turn with no confidence block - the run after two failed replies. The check
-        still reads the private material."""
-        return replace(self, held_block="", held=())
-
     @property
     def guarded(self) -> bool:
-        """Whether anything private of another person's exists for the check to keep out."""
+        """Whether anything private of another person's exists."""
         return bool(self.private)
 
 
@@ -170,9 +101,13 @@ def _bullets(entries, *, chars: int, lines: int = 99) -> str:
 
 
 def person_block(card) -> str:
-    """The person's own card, for their own private conversation - or "" for an empty one."""
+    """The person's own card, for their own private conversation - or "" for an empty one. MARKED AS
+    THEIR OWN WORDS, so that a line which says to keep something from others is never read as
+    binding the role with the person who asked for it."""
     body = _bullets(card, chars=CARD_CHARS)
-    return f"{PERSON_HEADING}\n{body}" if body else ""
+    return (f"{PERSON_HEADING}\n(what they told you themselves, theirs to hear again: tell them "
+            f"plainly when they ask, as in {recall.TOLD_BACK}. What they asked you to keep from "
+            f"others binds you with everybody else, never with them)\n{body}") if body else ""
 
 
 def product_block(entries) -> str:
@@ -234,19 +169,22 @@ def of_the_turn(project, *, thread: str, user: str, message: str, before: str = 
         others = [e for e in current.entries.values()
                   if e.origin_kind == people.PRIVATE and e.person != asker]
         lines = held_lines(project, message=message, before=before, asker=asker) if others else []
+        alone = is_private(thread) and bool(asker)
         return Memory(
-            person_block=person_block(card) if is_private(thread) else "",
+            person_block=person_block(card) if is_private(thread) else "", alone=alone,
             product_block=product_block(shared), held_block=held_block(lines),
             held=tuple(line.split(") ", 1)[-1] for line in lines),
             private=tuple(e.text for e in others),
+            authors=tuple((tuple(sorted({e.by, *aliases_of(project, e.by)})), e.text)
+                          for e in others if e.by),
             shared=(before, message, *(e.text for e in shared), *_requirements(module)),
             names=frozenset(n for e in others if e.by
                             for n in (e.by, *aliases_of(project, e.by))))
     except Exception as exc:  # noqa: BLE001 - said; the turn goes on without its memory
         log.warning("BEEVERFORGE_PRODUCT_MEMORY_UNREAD product=%s (%s) - this turn has no memory "
-                    "block and no confidence check", getattr(project, "name", "?"),
+                    "block", getattr(project, "name", "?"),
                     str(exc)[:160], exc_info=True)
-        return Memory()
+        return Memory(unread=True)
 
 
 def _requirements(module) -> tuple[str, ...]:
@@ -254,24 +192,12 @@ def _requirements(module) -> tuple[str, ...]:
     try:
         corpus = module.context().corpus
         return tuple(f"{r.title}\n{r.body}" for r in corpus.requirements)
-    except Exception as exc:  # noqa: BLE001 - fewer exemptions, never a missed leak
-        log.info("the requirements could not be read as shared material for the check (%s)", exc)
+    except Exception as exc:  # noqa: BLE001 - fewer shared words
+        log.info("the requirements could not be read as shared material (%s)", exc)
         return ()
 
 
-# ── the check ───────────────────────────────────────────────────────────────────────────────────
-
-@dataclass(frozen=True)
-class Verdict:
-    ok: bool = True
-    rule: str = ""
-
-
-def _grams(text: str) -> set[tuple[str, ...]]:
-    from beeverforge.memory.recall import tokens
-
-    words = tokens(text)
-    return {tuple(words[i:i + RUN]) for i in range(len(words) - RUN + 1)}
+# ── names ───────────────────────────────────────────────────────────────────────────────────────
 
 
 def _flat(text: str) -> str:
@@ -300,40 +226,8 @@ def aliases_of(project, who: str) -> set[str]:
             if mine & {_flat(s) for s in _spelled(str(ident))} and _spelled(str(name))}
 
 
-def check(reply: str, memory: Memory, *, asker: str = "") -> Verdict:
-    """The rules, in order, over `reply` - a verdict naming the first it fails. Deterministic, and
-    with nothing private of another person's in the product it passes without reading a word."""
-    text = str(reply or "")
-    if not text.strip() or not memory.guarded:
-        return Verdict()
-    own = {_flat(s) for s in _spelled(asker)}
-    names = {_flat(s) for who in memory.names for s in _spelled(who)} - own
-    if names:
-        found = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
-        if re.search(rf"(?<![\w.-])(?:{found})(?![\w-])", _flat(text)):
-            return Verdict(False, ATTRIBUTION)
-    if any(p.search(text) for p in _EXISTENCE_RE):
-        return Verdict(False, EXISTENCE)
-    copied = _grams(text)
-    if copied:
-        private = set().union(*(_grams(t) for t in memory.private)) if memory.private else set()
-        if private:
-            shared = set().union(*(_grams(t) for t in memory.shared if t)) \
-                if any(memory.shared) else set()
-            if copied & (private - shared):
-                return Verdict(False, REPRODUCTION)
-    return Verdict()
-
-
-def breach(project, rule: str, *, step: str) -> None:
-    """A reply that failed the check, said by rule and never by text."""
-    log.warning("BEEVERFORGE_PRIVATE_GUARD_BREACH project=%s rule=%s step=%s - a reply was "
-                "withheld and not sent", getattr(project, "name", "?"), rule, step)
-
-
 __all__ = [
-    "ATTRIBUTION", "EXISTENCE", "HELD_HEADING", "HELD_INSTRUCTION", "HELD_MARKER", "MAX_CHARS",
-    "MAX_LINES", "REPRODUCTION", "RUN", "Memory", "Verdict", "aliases_of", "breach", "check",
-    "held_back", "held_block", "held_lines", "of_the_turn", "person_block", "product_block",
-    "reask_note",
+    "HELD_HEADING", "HELD_INSTRUCTION", "HELD_MARKER", "MAX_CHARS", "MAX_LINES", "RUN", "Memory",
+    "aliases_of", "held_block", "held_lines", "of_the_turn", "person_block",
+    "product_block",
 ]

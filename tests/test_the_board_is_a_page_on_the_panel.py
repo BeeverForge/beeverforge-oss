@@ -63,7 +63,9 @@ def test_the_board_is_one_read_through_the_two_ports(deployment, tracker):
     assert got["cards"] == [{"ref": "1", "column": "TO-DO", "title": "Render the board",
                              "labels": [], "updated_at": got["cards"][0]["updated_at"],
                              "requester": None, "requester_forge": None,
-                             "requester_read": True, "areas": ["unknown"],
+                             "requester_read": True, "requirement": None,
+                             "parent": None, "children": [], "depends_on": [],
+                             "areas": ["unknown"],
                              "areas_source": "unknown", "areas_said": got["cards"][0]["areas_said"]}]
 
 
@@ -78,6 +80,8 @@ def test_a_card_the_board_does_not_place_is_still_listed(deployment, tracker):
         {"ref": "1", "column": "", "title": "filed, unplaced", "labels": [],
          "updated_at": board_view("acme")["cards"][0]["updated_at"],
          "requester": None, "requester_forge": None, "requester_read": False,
+         "requirement": None,
+         "parent": None, "children": [], "depends_on": [],
          "areas": ["unknown"], "areas_source": "unknown",
          "areas_said": board_view("acme")["cards"][0]["areas_said"]}]
 
@@ -349,7 +353,7 @@ def test_a_card_is_corrected_while_the_factory_has_not_taken_it_up(deployment, t
 
 
 def test_a_card_the_factory_has_TAKEN_UP_is_not_edited(deployment, tracker):
-    """Roberto's rule, and the reason it is a rule: an agent works from the text it read at pickup,
+    """Omar's rule, and the reason it is a rule: an agent works from the text it read at pickup,
     so an edit afterwards moves the target under it. The refusal names the column and says what to
     do instead."""
     from beeverforge.contracts import JobState
@@ -801,7 +805,7 @@ def test_an_edit_whose_body_failed_AFTER_the_rename_says_the_rename_happened(dep
     had been renamed, with nothing on the thread — and a retry then found the title matching and
     the rename was never recorded at all."""
     ref = _queued(deployment, tracker, title="Old title", body="## Objective\n\nLock it\n")
-    monkeypatch.setattr(type(tracker), "update_body", _refusing("tracker refused the description"))
+    monkeypatch.setattr(type(tracker), "update_body_over", _refusing("tracker refused the description"))
 
     out = _act("card_edit", project="acme", issue=ref, title="New title",
                body="## Objective\n\nLock it all\n")

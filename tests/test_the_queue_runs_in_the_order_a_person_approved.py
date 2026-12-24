@@ -84,9 +84,10 @@ def told(monkeypatch) -> list[tuple[str, bool]]:
 
 def _yes(project, module, numbers: list[str], *, lang: str = "pt-BR") -> str:
     """The queue `numbers` is staged for Ana, as the proposal stages it, and Ana says yes."""
-    staging.remember(ROOM, {"kind": "queue", "channel": ROOM, "numbers": list(numbers)},
+    staging.remember(staging.key_for(ROOM, ANA), {"kind": "queue", "channel": ROOM, "numbers": list(numbers)},
                      lang=lang, project=project, person=ANA)
-    key, waiting = staging.find_waiting(ROOM, ROOM, project=project, person=ANA)
+    key = staging.key_for(ROOM, ANA)
+    waiting = staging.pending_for(key, project=project)
     assert waiting is not None and waiting["kind"] == "queue", "nothing is staged"
     return confirm(project, key=key, entry=waiting, module=module, user=ANA, lang=lang)
 

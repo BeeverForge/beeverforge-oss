@@ -78,6 +78,8 @@ commitment.
 | *"the reconciliation is duplicating"* | records it as a **defect**, citing the promise it breaks | creates the classified item, and tells you when the fix ships |
 | *"note that the firm uses Primavera"* | shows you how it will note it | stores it as a **learned** fact, attributed to whoever said it |
 | *"break requirement 7 into tasks"* | the tasks it derived | creates the items in Backlog, each citing the requirement |
+| *"requirement 7 should also say Y"*, nobody having agreed to 7 yet | the whole new text, and that it stays requirement 7 | writes it into 7: its number, who asked, its decisions and what a person added stay, and the commit says what changed. An agreed one is replaced by a new requirement instead |
+| *"requirement 7 was replaced by 12"*, both written already | what stays, what stops being in force, and what becomes of 7's open cards | marks 7 as replaced by 12: its text, number, decisions and history stay, and no other file changes |
 | *"survey what already exists"* | warns you it will take minutes | reads the code and opens **one** pull request with what it observed |
 | *"what goes in now?"* | the proposed queue | moves items to TO-DO — the only point that **starts spending** |
 | *"corrige o #12: the report is weekly, not monthly"* | the new text, before anything is written | replaces what a card it opened from a request or a defect says, keeps the old text in a comment, and removes the criteria written from the old text. Refused once the factory has taken the card up, and on a card that carries out a requirement (the requirement changes first, then the card is realigned) |
@@ -208,7 +210,7 @@ the execution queue.
 
 **3. What is said to the client is verified.** Every fixed sentence goes through a jargon test; a
 wrong mention degrades to a plain name; and a sweep of 2,000+ simulated conversations makes sure no
-message breaks the invariants (`tests/test_conversation_worlds.py`).
+message breaks the invariants.
 
 ---
 
@@ -224,7 +226,7 @@ because it holds a particular installation's coordinates. It lives wherever
 | a role's doctrine | `beeverforge/org_defaults/roles/*.md` |
 | what a review asks for | `beeverforge/adapters/reviewer/harness.py` → `build_review_prompt` |
 | how the agent speaks to the client | `beeverforge/product/voice.py` — `AUDIENCE_RULES` and the fixed sentences |
-| what it recognises in a sentence | `beeverforge/product/intents.py` |
+| what the product role is told, and the acts it can call | `beeverforge/roles/instructions/product.md` and `beeverforge/roles/product_tools.py` |
 | what it can do, and the locks | `beeverforge/product/module.py` |
 | who may authorise | the registry → `product.admins` |
 | delete a client's conversations | `beeverforge project forget-conversations <project>` |

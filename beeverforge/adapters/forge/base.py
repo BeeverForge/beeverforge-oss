@@ -17,6 +17,8 @@ from typing import Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from beeverforge.adapters.abilities import FORGE
+from beeverforge.contracts.checks import OLDER_HEAD
 from beeverforge.contracts.forge_capabilities import asked, can, cannot
 
 log = logging.getLogger("beeverforge.forge")
@@ -53,6 +55,12 @@ def truncated(text: str, max_chars: int) -> str:
 #: `repairable.log_names_the_change` reads a log that carries it as "could not see all of it",
 #: never as a log that names no changed file (#161).
 LOG_CUT_MARKER = "[... this log was cut here:"
+
+
+def log_cut_from(text: str) -> int:
+    """How long the log was that `text` is a cut of (`LOG_CUT_MARKER`); 0 for a whole one."""
+    found = re.search(re.escape(LOG_CUT_MARKER) + r" (\d+) characters in total", text or "")
+    return int(found.group(1)) if found else 0
 
 
 def truncated_tail(text: str, max_chars: int) -> str:
@@ -406,10 +414,10 @@ class ForgeAdapter(Protocol):
 
         A ROW THAT DECLARES `links_work_items = True` ALSO TAKES `work_items: Sequence[str]` (#515):
         the card's number as that forge's own item, which it attaches the pull request to. The
-        signature above is NOT widened — a declaration is asked with `getattr`, as `closing_keyword`
-        is (`contracts/item_space.py::links_work_items`) — because the job hands the argument only
-        to a row that declares it, on a card the forge owns. A row that declares nothing is called
-        exactly as before.
+        signature above is NOT widened — a declaration is asked through `FORGE`, as
+        `closing_keyword` is (`contracts/item_space.py::links_work_items`) — because the job hands
+        the argument only to a row that declares it, on a card the forge owns. A row that declares
+        nothing is called exactly as before.
 
         A WRAPPER AROUND A FORGE MUST FORWARD THE DECLARATIONS, `closing_keyword` and
         `links_work_items` alike, together with `open_pr`: a declaration the wrapper does not
@@ -499,7 +507,11 @@ class ForgeAdapter(Protocol):
 
     def disable_auto_merge(self, *, pr: str) -> None:
         """Disarm a previously-armed auto-merge (best-effort) — used when a CI-repair pass
-        adds a gate suppression and the change must go to a human, not auto-merge on green."""
+        adds a gate suppression and the change must go to a human, not auto-merge on green.
+
+        BEST-EFFORT MEANS THE CALLER THAT NEEDS IT GONE READS IT BACK: before an agent's work is
+        pushed to a pull request, `withdraw_before_a_push` calls this and then asks
+        `auto_merge_armed`, and pushes nothing on an arming it cannot confirm withdrawn."""
         ...
 
     def pr_ci_status(self, *, pr: str) -> str:
@@ -747,8 +759,12 @@ class RepositoryCreatingForge(Protocol):
     """
 
     def create_repository(self, *, name: str, private: bool = True,
-                          description: str = "") -> tuple[str, bool]:
+                          description: str = "", template: str = "") -> tuple[str, bool]:
         """`(repo, created)` — the `owner/name` that now exists, and whether WE made it.
+
+        `template` is the repository template the person named (`owner/name`), when the new
+        repository is to start from one; empty asks for an empty repository. A forge that cannot
+        create from a template refuses by name rather than silently making an empty one.
 
         IDEMPOTENT, AND THE SECOND VALUE IS WHY. A repository that already exists is the expected
         case, not a failure: a client may have made it themselves, an earlier onboarding may have
@@ -783,9 +799,9 @@ def merge_gates_of(forge: object, base: str) -> list[dict] | GatesNotListed | No
     A ROW CAPABILITY, NOT A PORT METHOD. A forge that can enumerate its gates before any pull
     request exists answers `merge_gates(base=...)` with the same typed rows `pr_checks` carries,
     minus a state — `{name, blocking, kind, remedy}` — and `[]` for "asked, and there are none".
-    It is asked through what the row declares (`contracts/forge_capabilities.py`, #1299): the
-    honest answer for a forge that has no such listing is an ABSENCE, and widening the Protocol
-    would make every add-on and every double claim one.
+    It is asked through `FORGE`, the way `closing_keyword` and `checks_are_typed` are: the honest
+    answer for a forge that has no such listing is an ABSENCE, and widening the Protocol would
+    make every add-on and every double claim one.
 
     `None` IS TWO THINGS THE CALLER TREATS ALIKE: the row has no way to list them, or the read
     failed. Both mean "not known here", and neither may read as "there are none" — the diagnostic
@@ -794,8 +810,8 @@ def merge_gates_of(forge: object, base: str) -> list[dict] | GatesNotListed | No
     A ROW THAT KNOWS WHY raises `GatesNotListed`, and it is handed on AS A VALUE (#206): still
     "not a list" to a caller that asks nothing more, so nothing written against the two answers
     above changes, and the reason is there for the one that says it to a person."""
-    ask = asked(forge, "merge_gates")
-    if ask is None:
+    ask = FORGE.ask(forge, "merge_gates")
+    if not callable(ask):
         return None
     try:
         rows = ask(base=base)
@@ -810,17 +826,36 @@ def merge_gates_of(forge: object, base: str) -> list[dict] | GatesNotListed | No
     return rows if isinstance(rows, list) else None
 
 
+def required_pipelines_of(forge: object, base: str) -> list[str] | None:
+    """The pipeline files whose build a merge into `base` requires, by their path in the repository
+    — `[]` for "asked, and no build is required" — or None when this forge cannot say.
+
+    A ROW CAPABILITY, asked as `merge_gates_of` is. The file that runs on a pull request does not
+    always say so itself: on Azure Repos the branch policy names the build, and the `pr:` key of the
+    file is ignored there. A pipeline that is no file of this repository is answered by a name no
+    file has, so its reader says it as unread instead of leaving it out."""
+    ask = FORGE.ask(forge, "required_pipelines")
+    if not callable(ask):
+        return None
+    try:
+        found = ask(base=base)
+    except Exception as exc:  # an unreadable listing is not an empty one
+        log.info("%s could not name the pipelines a merge into %s requires (%s)",
+                 type(forge).__name__, base, str(exc)[:160])
+        return None
+    return found if isinstance(found, list) and all(isinstance(f, str) for f in found) else None
+
+
 #: What a forge may say about one named check on a pull request's head commit (#1200).
 HEAD_CHECK_STATES = ("success", "failure", "pending", "absent", "unreadable")
 
 
 def head_sha_of(forge: object, pr: str) -> str:
     """The SHA of `pr`'s HEAD commit, or "" when it could not be read or this forge cannot read it
-    (#1200). A `pinned_merge` row capability like `head_check_of`: the SHA the named check is
-    asked of is the one the merge is then pinned to (`force_merge_at`), so the two reads cannot
-    disagree."""
-    ask = asked(forge, "pr_head_sha")
-    if ask is None:
+    (#1200). A row capability like `head_check_of`: the SHA the named check is asked of is the
+    one the merge is then pinned to (`force_merge_at`), so the two reads cannot disagree."""
+    ask = FORGE.ask(forge, "pr_head_sha")
+    if not callable(ask):
         return ""
     try:
         sha = ask(pr=pr)
@@ -837,12 +872,12 @@ def head_check_of(forge: object, pr: str, check: str, head: str = "") -> str:
     `unreadable` (the read failed, or this forge cannot make it). With `head`, on that commit:
     the one `head_sha_of` read, so the merge can be pinned to the commit the check passed on.
 
-    A ROW CAPABILITY, NOT A PORT METHOD, declared as `named_check` (#1299): a forge that
+    A ROW CAPABILITY, NOT A PORT METHOD, asked through `FORGE` as `merge_gates_of` is: a forge that
     does not read a commit's statuses has no answer, and the honest one is `unreadable`. Only
     `success` ever settles anything; every other word, this one's own failure included, leaves
     the merge where it was."""
-    ask = asked(forge, "pr_head_check")
-    if ask is None:
+    ask = FORGE.ask(forge, "pr_head_check")
+    if not callable(ask):
         return "unreadable"
     try:
         said = ask(pr=pr, check=check, head=head) if head else ask(pr=pr, check=check)
@@ -853,6 +888,48 @@ def head_check_of(forge: object, pr: str, check: str, head: str = "") -> str:
     return said if said in HEAD_CHECK_STATES else "unreadable"
 
 
+#: The line a review's comment names the commit it read with: ``Commit: `<sha>` ``.
+_READ_COMMIT = re.compile(r"Commit:\s*`?([0-9a-f]{12,40})", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class Published:
+    """One comment on a pull request, as a row hands it over to be read for a check's findings:
+    the account that wrote it as a person may declare it, its text and when it was created."""
+
+    author: str
+    body: str
+    at: str = ""
+
+
+def findings_for_the_head(comments: Iterable[Published], *, marker: str, author: str, head: str,
+                          theirs: Callable[[Published], bool]) -> tuple[str, str]:
+    """`(the findings, "")` of a declared check among `comments`, or `("", why there are none)`.
+
+    ONE RULE FOR EVERY ROW, because what it answers becomes an agent's work order. The comment
+    counts only when its text starts with the marker, the declared account wrote it (`theirs`,
+    which the row answers: how a vendor spells an account is its own), and its `Commit:` line names
+    the pull request's head: anybody can comment, and a review of an older commit is a review of
+    code that is gone. The newest such comment by its creation wins; a review that edits its one
+    comment in place names the head it read last."""
+    marked = [c for c in comments if c.body.lstrip().startswith(marker)]
+    if not marked:
+        return "", f"no comment on the pull request starts with '{marker}'"
+    written = [c for c in marked if theirs(c)]
+    if not written:
+        return "", (f"the comment that starts with '{marker}' was written by "
+                    f"'{marked[-1].author or 'an unknown author'}', not by '{author}', the author "
+                    f"the project declared for it")
+    named_any = False
+    for c in sorted(written, key=lambda c: c.at, reverse=True):
+        named = [m.lower() for m in _READ_COMMIT.findall(c.body)]
+        named_any = named_any or bool(named)
+        if head and any(head.lower().startswith(n) for n in named):
+            return c.body.strip(), ""
+    if not named_any:
+        return "", (f"the comment that starts with '{marker}' names no commit (`Commit: <sha>`), "
+                    f"so it cannot be told to be about the pull request's head ({head[:12]})")
+    return "", f"the comment that starts with '{marker}' {OLDER_HEAD} ({head[:12]})"
 def can_pin_a_merge(forge: object) -> bool:
     """Whether `forge` offers the whole `pinned_merge` capability: the pinned merge, the head it
     pins to and the mergeability read made on that head (or all three methods of a row that
@@ -869,7 +946,7 @@ def force_merge_at(forge: object, pr: str, head: str) -> None:
     RAISES, as `force_merge` does, when the merge is refused — and when this forge cannot pin a
     merge to a head at all, or no head is given: merging unpinned is exactly the merge of an
     unchecked commit this exists to refuse."""
-    pinned = asked(forge, "force_merge_pinned")
+    pinned = FORGE.ask(forge, "force_merge_pinned")
     if not head:
         raise RuntimeError(f"no head commit to pin the merge of {pr} to — not merged")
     if pinned is None:
@@ -878,6 +955,27 @@ def force_merge_at(forge: object, pr: str, head: str) -> None:
     pinned(pr=pr, head=head)
 
 
+class TheHeadMoved(RuntimeError):
+    """The forge did not merge a pull request at the commit it was asked to: its head is another."""
+
+
+def complete_at(forge: object, pr: str, commit: str) -> None:
+    """Ask the forge to merge `pr` AT `commit`, now, and at no other: the one merge request of a
+    project whose setting is a read-commit merge. NOTHING IS ARMED AND NOTHING IS BYPASSED:
+    the forge compares the commit with the pull request's head and reads its own rules, and what
+    it answers is the answer.
+
+    RAISES `TheHeadMoved` when the head is another commit, and any other refusal in the forge's own
+    words. A request it took IS NOT A MERGE: the caller reads the pull request again. No commit is
+    refused before anything is asked, and so is a forge that cannot name one (`complete_named` is
+    a row capability, like `force_merge_pinned`)."""
+    ask = FORGE.ask(forge, "complete_named")
+    if not commit:
+        raise RuntimeError(f"no commit was named for {pr}, so the forge was not asked to merge it")
+    if not callable(ask):
+        raise RuntimeError(f"{type(forge).__name__} cannot merge a pull request at a commit it is "
+                           f"told, so it was not asked to merge {pr}")
+    ask(pr=pr, head=commit)
 class CannotNameTheCommit(RuntimeError):
     """A forge whose `merge_pr` predates the `head` keyword asked to merge one specific commit.
     Its old signature would accept the call only as a raw `TypeError`; this names what is missing
@@ -946,7 +1044,7 @@ class CommentsNotListed(RuntimeError):
 def review_comments_of(forge: object, pr: str) -> list[ReviewComment] | CommentsNotListed:
     """The comments people left on `pr` that still stand, or why they could not be listed (#330).
 
-    A ROW CAPABILITY, NOT A PORT METHOD, declared by the row (#1299). A row that keeps
+    A ROW CAPABILITY, NOT A PORT METHOD, asked through `FORGE` like `merge_gates`. A row that keeps
     review threads answers `review_comments(pr=...)`:
       · only what still stands: an unresolved thread, or a person's request for changes that
         has not been withdrawn;
@@ -955,8 +1053,8 @@ def review_comments_of(forge: object, pr: str) -> list[ReviewComment] | Comments
     A row without the method is answered BY NAME. So is a read that failed: an unreadable listing
     is not an empty one. A test double is not an answer: only a list counts."""
     name = display_name(forge)
-    ask = asked(forge, "review_comments")
-    if ask is None:
+    ask = FORGE.ask(forge, "review_comments")
+    if not callable(ask):
         return CommentsNotListed(cannot(forge, "review_comments"))
     try:
         rows = ask(pr=pr)
@@ -1059,8 +1157,8 @@ def rerun_failed_of(forge: object, pr: str) -> Reran | RerunRefused | None:
     """Re-run the failed jobs of `pr`'s red blocking checks: the names of the checks re-run, why
     the forge refused, or `None` when the row cannot re-run anything (#756).
 
-    A ROW CAPABILITY, NOT A PORT METHOD, declared by the row (#1299).
-    The core calls it — the CI repair re-runs a red check that names no
+    A ROW CAPABILITY, NOT A PORT METHOD, asked through `FORGE` like `merge_gates` and
+    `review_comments`. The core calls it — the CI repair re-runs a red check that names no
     changed file before paying an agent to repair it — so it is not a provider feature leaking
     into a port (CONTRIBUTING, "Widening a port because a provider has a feature"). Two rows
     answer it today (GitHub Actions' `run rerun --failed`, Azure Repos' re-queue of a failed
@@ -1075,8 +1173,8 @@ def rerun_failed_of(forge: object, pr: str) -> Reran | RerunRefused | None:
       · `RerunRefused` — the forge refused, or raised anything else (wrapped, its words kept), or
         answered something that is not a list of names. The call WAS made, so this is not `None`:
         a test double (`MagicMock`) lands here, and is never read as a success."""
-    ask = asked(forge, "rerun_failed")
-    if ask is None:
+    ask = FORGE.ask(forge, "rerun_failed")
+    if not callable(ask):
         return None
     try:
         names = ask(pr=pr)
@@ -1096,6 +1194,27 @@ def rerun_failed_of(forge: object, pr: str) -> Reran | RerunRefused | None:
         return RerunRefused(f"{display_name(forge)} answered something that is not a list of "
                             "re-run checks")
     return Reran(names, left=left)
+
+
+def failed_steps_of(forge: object, pr: str) -> list[str] | None:
+    """The names of the steps that failed in `pr`'s red blocking builds, as their pipeline names
+    them, each once — or None when this forge cannot say, or could not be read.
+
+    A ROW CAPABILITY, asked as `rerun_failed_of` is. What a red build means turns on WHICH step was
+    red: a dependency audit, a secret scan and a test each want another answer, and the failing log
+    alone says it only to somebody who knows that forge's log format."""
+    ask = FORGE.ask(forge, "failed_steps")
+    if not callable(ask):
+        return None
+    try:
+        names = ask(pr=pr)
+    except Exception as exc:  # a step nobody could read is "cannot say", never "none failed"
+        log.info("%s could not name the failed steps of %s (%s)", type(forge).__name__, pr,
+                 str(exc)[:160])
+        return None
+    if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+        return None
+    return list(dict.fromkeys(n for n in names if n.strip()))
 
 
 def rerun_check_of(forge: object, pr: str, name: str) -> Reran | RerunRefused | None:
@@ -1134,12 +1253,12 @@ def description_ceiling(forge: object) -> tuple[int, Callable[[str], int]] | Non
     knows none of that. AND THE ADAPTER'S OWN CUT STAYS THE BACKSTOP, the vendor's guarantee
     against a refusal, which a fitted body passes through untouched.
 
-    Read with `getattr`, like `closing_keyword`: a row that declares nothing has no limit, and a
+    Read through `FORGE`, like `closing_keyword`: a row that declares nothing has no limit, and a
     test double or a non-int is not a declaration."""
-    limit = getattr(forge, "description_limit", None)
+    limit = FORGE.ask(forge, "description_limit")
     if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0:
         return None
-    measure = getattr(forge, "description_length", None)
+    measure = FORGE.ask(forge, "description_length")
     return limit, measure if callable(measure) else len
 
 
@@ -1194,7 +1313,7 @@ def display_name(forge: object) -> str:
 
     ASKED OF THE ROW, because a sentence written in generic code that names a vendor is wrong on
     every other one: the CI-repair brief told the agent "The GitHub CI for this PR is FAILING" on
-    Azure Repos, on the local forge and on every add-on. An optional attribute read with `getattr`,
+    Azure Repos, on the local forge and on every add-on. An optional attribute read through `FORGE`,
     like `closing_keyword` and `checks_are_typed`: a row that declares nothing is named neutrally,
     and a test double is not a declaration — only a non-empty string counts."""
     from beeverforge import plugins
@@ -1278,8 +1397,8 @@ def branch_protection_of(forge: object, branch: str, *, repo: str = "") -> Branc
     ONLY A REAL ANSWER IS BELIEVED: a `BranchProtection`. A row without the capability, a row
     that raised, and a double answering a mock are all "could not read", and none of them may
     read as a protected branch."""
-    ask = asked(forge, "branch_protection")
-    if ask is None or not (branch or "").strip():
+    ask = FORGE.ask(forge, "branch_protection")
+    if not callable(ask) or not (branch or "").strip():
         return None
     try:
         said = ask(repo, branch)
@@ -1311,8 +1430,8 @@ def credential_permissions_of(forge: object) -> frozenset[str] | None:
 
     A set of strings, or nothing: an empty set is a real answer (granted nothing), and a mock or
     a list of anything else is not one."""
-    ask = asked(forge, "credential_permissions")
-    if ask is None:
+    ask = FORGE.ask(forge, "credential_permissions")
+    if not callable(ask):
         return None
     try:
         said = ask()
@@ -1328,7 +1447,7 @@ def credential_permissions_of(forge: object) -> frozenset[str] | None:
 def ci_write_permissions_of(forge: object) -> frozenset[str]:
     """The grants `forge`'s row says reach its CI definitions — empty when it declares none,
     which a caller reads as "this row cannot say", never as "nothing reaches them"."""
-    named = getattr(forge, "ci_write_permissions", None)
+    named = FORGE.ask(forge, "ci_write_permissions")
     if not isinstance(named, set | frozenset) or not all(isinstance(p, str) for p in named):
         return frozenset()
     return frozenset(named)
@@ -1337,8 +1456,8 @@ def ci_write_permissions_of(forge: object) -> frozenset[str]:
 def published_releases_of(forge: object, url: str) -> list[str] | None:
     """The published release tags of the repository at `url`, read through `forge`, or None —
     the ONE place generic code asks. Only a list of strings is believed."""
-    ask = asked(forge, "published_releases")
-    if ask is None or not (url or "").strip():
+    ask = FORGE.ask(forge, "published_releases")
+    if not callable(ask) or not (url or "").strip():
         return None
     try:
         said = ask(url)
@@ -1619,9 +1738,10 @@ class ClaimingForge(Protocol):
 
 def claims_of(forge: object) -> str:
     """`atomic` when `forge`'s row can claim a card (`ClaimingForge`), else `unsupported` — what
-    `doctor` says on the project's `shared_board` line. Read off what the row declares, like every
-    capability here (`contracts/forge_capabilities.py`, #1299)."""
-    return "atomic" if can(forge, "claims") and not _a_double(forge) else "unsupported"
+    `doctor` says on the project's `shared_board` line. Asked through `FORGE`, like every row
+    capability here: a row that declares nothing has no atomic create."""
+    able = all(callable(FORGE.ask(forge, name)) for name in ("claim", "claim_holder"))
+    return "atomic" if able and not _a_double(forge) else "unsupported"
 
 
 def _a_double(forge: object) -> bool:
@@ -1699,7 +1819,8 @@ def card_of_key(key: str) -> str:
 
 
 def _releases(forge: object) -> bool:
-    return can(forge, "release_claims") and claims_of(forge) == "atomic"
+    able = all(callable(FORGE.ask(forge, name)) for name in ("unclaim", "claims_held"))
+    return able and claims_of(forge) == "atomic"
 
 
 def release_card(forge: object, card: str, me: Holder | None, *,
@@ -1769,6 +1890,24 @@ class DeployHistoryForge(Protocol):
 
 
 @runtime_checkable
+class RunsAgainForge(Protocol):
+    """A forge that can say what ran on a branch, whichever pipeline it was, and run a failed run
+    again: what a Tech Lead needs of a deploy that failed for a reason that passes, and to see that
+    the main line is red (`runs_on_of`, `run_again_of`)."""
+
+    def runs_on(self, *, branch: str, limit: int = 40) -> list[dict] | None:
+        """The latest runs of every pipeline on `branch` that a change or a person started, newest
+        first, each as `DeployHistoryForge.deploy_runs` says one, with `name` its pipeline's. A run
+        on a timer is none of them: it says nothing about the change before it."""
+        ...
+
+    def run_again(self, *, run: str) -> None:
+        """Run the failed jobs of `run` again, the same run on the same commit. RAISES, in the
+        forge's words, when it does not."""
+        ...
+
+
+@runtime_checkable
 class RunContentsForge(Protocol):
     """A forge that can say WHAT A RUN OF ITS PIPELINE PUBLISHED — its artefacts, and the names of
     the files in one.
@@ -1793,7 +1932,8 @@ class RunContentsForge(Protocol):
 
 def lists_a_run(forge: object) -> bool:
     """Whether `forge` can be asked what a run published (`RunContentsForge`)."""
-    return can(forge, "run_contents")
+    return callable(FORGE.ask(forge, "run_artefacts")) and callable(
+        FORGE.ask(forge, "artefact_files"))
 
 
 #: How a test came out, in every row's words.
@@ -1823,8 +1963,8 @@ class TestResultsForge(Protocol):
 def test_run_of(forge: object, *, run: str, timeout: float) -> dict | None:
     """`forge.test_run`, asked the way every optional capability is — None for a row that has no
     such read, one that did not answer, or an answer that is no run."""
-    ask = asked(forge, "test_run")
-    if ask is None or not run:
+    ask = FORGE.ask(forge, "test_run")
+    if not callable(ask) or not run:
         return None
     try:
         found = ask(run=run, timeout=timeout)
@@ -1842,8 +1982,8 @@ def deploy_runs_of(forge: object, *, workflow: str, branch: str,
     """`forge.deploy_runs`, asked the way every optional capability is — None for a row that has
     no such listing, a read that failed, or an answer that is not a list: none of them is "no run
     happened"."""
-    ask = asked(forge, "deploy_runs")
-    if ask is None or not workflow or not branch:
+    ask = FORGE.ask(forge, "deploy_runs")
+    if not callable(ask) or not workflow or not branch:
         return None
     try:
         found = ask(workflow=workflow, branch=branch, limit=limit)
@@ -1854,13 +1994,43 @@ def deploy_runs_of(forge: object, *, workflow: str, branch: str,
     return [dict(r) for r in found if isinstance(r, dict)] if isinstance(found, list) else None
 
 
+def runs_on_of(forge: object, *, branch: str, limit: int = 40) -> list[dict] | None:
+    """`forge.runs_on`, asked as `deploy_runs_of` asks: None for a row that cannot say and for a
+    read that failed, and neither is "nothing ran"."""
+    ask = FORGE.ask(forge, "runs_on")
+    if not callable(ask) or not branch:
+        return None
+    try:
+        found = ask(branch=branch, limit=limit)
+    except Exception as exc:  # noqa: BLE001 — an unread list is not an empty one
+        log.info("%s could not list the runs on %s (%s)", type(forge).__name__, branch,
+                 str(exc)[:160])
+        return None
+    return [dict(r) for r in found if isinstance(r, dict)] if isinstance(found, list) else None
+
+
+def run_again_of(forge: object, *, run: str) -> str | None:
+    """`forge.run_again`: "" when the forge took it, why it did not in its words, and None for a row
+    that cannot run anything again. A forge that raised did NOT take it, and is never read as if it
+    had: whoever waits for the run would wait for nothing."""
+    ask = FORGE.ask(forge, "run_again")
+    if not callable(ask) or not str(run or "").strip():
+        return None
+    try:
+        ask(run=str(run))
+    except Exception as exc:  # noqa: BLE001 — a refusal, in the forge's words
+        log.info("%s did not run %s again (%s)", type(forge).__name__, run, str(exc)[:300])
+        return str(exc)[:300] or "the forge did not say why"
+    return ""
+
+
 def contains_of(forge: object, *, sha: str, commit: str) -> bool | None:
     """`forge.contains` — None for a row that cannot tell, a read that failed or an answer that is
     not a yes or a no. Only `True` delivers a card."""
     if sha and sha == commit:
         return True
-    ask = asked(forge, "contains")
-    if ask is None or not sha or not commit:
+    ask = FORGE.ask(forge, "contains")
+    if not callable(ask) or not sha or not commit:
         return None
     try:
         said = ask(sha=sha, commit=commit)
@@ -1885,8 +2055,8 @@ def stage_path(path: object) -> str:
 
 def deploy_failure_of(forge: object, *, run: str) -> dict | None:
     """`forge.deploy_failure` — None when the row cannot say or the read failed."""
-    ask = asked(forge, "deploy_failure")
-    if ask is None or not str(run or "").strip():
+    ask = FORGE.ask(forge, "deploy_failure")
+    if not callable(ask) or not str(run or "").strip():
         return None
     try:
         said = ask(run=str(run))
@@ -1963,8 +2133,8 @@ def changed_files_of(forge: object, *, pr: str) -> list[ChangedFile] | None:
     """`forge.changed_files`, asked the way every optional capability is — None for a row that
     cannot say, a read that failed or an answer that is no list of files: none of them is "it
     changed nothing"."""
-    ask = asked(forge, "changed_files")
-    if ask is None or not str(pr or "").strip():
+    ask = FORGE.ask(forge, "changed_files")
+    if not callable(ask) or not str(pr or "").strip():
         return None
     try:
         found = ask(pr=pr)
@@ -1977,11 +2147,237 @@ def changed_files_of(forge: object, *, pr: str) -> list[ChangedFile] | None:
     return found
 
 
+class CommitHand(BaseModel):
+    """Who made one commit on a pull request, oldest-to-newest order, as TWO different sources say
+    it (#1303, F2).
+
+    MATCHED is the forge's OWN account for it, "" when it could not name one. An account cannot be
+    put a name to that is not one's own the way the fields below can.
+
+    RAW is what git itself records on the commit (`commit.author`/`commit.committer`): a name and
+    an email ANYBODY WITH PUSH ACCESS SETS WITH `git config user.name`/`user.email` BEFORE THEY
+    COMMIT. It costs nothing and proves nothing — read only when the matched account above could
+    not say, because nothing else is left to ask."""
+
+    model_config = ConfigDict(frozen=True)
+
+    sha: str
+    author_login: str = ""
+    committer_login: str = ""
+    author_name: str = ""
+    author_email: str = ""
+    committer_name: str = ""
+    committer_email: str = ""
+
+
+def commits_of(forge: object, *, pr: str) -> list[CommitHand] | None:
+    """Every commit on `pr`, oldest first, each as `CommitHand` says it (`forge.commits`) — None
+    for a row with no such read, or one that failed: an unread history is not "nothing was
+    pushed"."""
+    ask = FORGE.ask(forge, "commits")
+    if not callable(ask) or not str(pr or "").strip():
+        return None
+    try:
+        found = ask(pr=pr)
+    except Exception as exc:  # noqa: BLE001 — unread commits are not "none were made"
+        log.info("%s could not list the commits of %s (%s)", type(forge).__name__, pr,
+                 str(exc)[:160])
+        return None
+    if not isinstance(found, list) or not all(isinstance(c, CommitHand) for c in found):
+        return None
+    return found
+
+
+def whoami_of(forge: object) -> str | None:
+    """`forge.whoami`, asked the way every optional capability is (#1303, F2): the identity this
+    credential pushes as, read from the forge itself — never a name written in config — so that a
+    commit's pusher can be compared against it directly. None for a row with no such read, or one
+    that failed."""
+    ask = FORGE.ask(forge, "whoami")
+    if not callable(ask):
+        return None
+    try:
+        found = ask()
+    except Exception as exc:  # noqa: BLE001 — an unread identity is not "none pushes this way"
+        log.info("%s could not say which identity it pushes as (%s)", type(forge).__name__,
+                 str(exc)[:160])
+        return None
+    return found if isinstance(found, str) and found else None
+
+
+@dataclass(frozen=True)
+class ChangeRefs:
+    """Where a change stands on the forge: the branch it is on, the branch it goes into, and the
+    commit its head is at RIGHT NOW. All three are read together, so the head belongs to the
+    branch."""
+
+    branch: str
+    base: str
+    head: str
+
+
+def change_refs_of(forge: object, *, pr: str) -> ChangeRefs | None:
+    """`forge.change_refs`, asked the way every optional capability is: None for a row that cannot
+    say, a read that failed, or an answer with no commit in it. A tool that merges or pushes a
+    change pins the head it read, so "unknown" must never read as "unchanged"."""
+    ask = FORGE.ask(forge, "change_refs")
+    if not callable(ask) or not str(pr or "").strip():
+        return None
+    try:
+        found = ask(pr=pr)
+    except Exception as exc:  # noqa: BLE001 — an unread head is not a head that did not move
+        log.info("%s could not say where %s stands (%s)", type(forge).__name__, pr,
+                 str(exc)[:160])
+        return None
+    if not isinstance(found, ChangeRefs) or not (found.branch and found.base and found.head):
+        return None
+    return found
+
+
+def tags_at(forge: object, *, sha: str) -> list[str]:
+    """The tags of the commit `sha`, through an optional `forge.tags_at(sha=…)` — `[]` for a row
+    that has no such read, one that did not answer, and a commit with none: whoever asks is told of
+    a tag that is there, and of nothing else."""
+    ask = FORGE.ask(forge, "tags_at")
+    if not callable(ask) or not str(sha or "").strip():
+        return []
+    try:
+        found = ask(sha=sha)
+    except Exception as exc:  # noqa: BLE001 — see the docstring
+        log.info("%s could not say which tags %s carries (%s)", type(forge).__name__, sha[:12],
+                 str(exc)[:160])
+        return []
+    return [str(t) for t in found if t] if isinstance(found, list) else []
+
+
+def repository_of_change(forge: object, pr: str) -> str:
+    """The repository the pull request `pr` is in, as this forge's refs write one — read off what
+    the platform holds about it (its address, the row that opened it), with no call. `""` when the
+    row cannot say: the caller then reads the project's own, as before anybody asked."""
+    ask = FORGE.ask(forge, "repository_of_pr")
+    if not callable(ask) or not str(pr or "").strip():
+        return ""
+    try:
+        found = ask(pr)
+    except Exception as exc:  # noqa: BLE001 — see the docstring
+        log.info("%s could not say which repository %s is in (%s)", type(forge).__name__, pr,
+                 str(exc)[:160])
+        return ""
+    return found if isinstance(found, str) else ""
+
+
+@dataclass(frozen=True)
+class Arming:
+    """Whether the forge will merge a pull request BY ITSELF once its checks pass, and who asked it
+    to. Read from the forge each time it is needed, never remembered: a job can hold a pull
+    request as a person's while the forge still carries an arming an earlier attempt set."""
+
+    armed: bool
+    #: armed by the identity this adapter acts as: the only arming the platform may withdraw
+    ours: bool = False
+    #: who armed it, as a person reads the name; "" when nobody did or the forge names nobody
+    by: str = ""
+    #: the pull request is still open. A merged or closed one takes no push.
+    is_open: bool = True
+
+
+def arming_of(forge: object, pr: str) -> Arming | None:
+    """`forge.auto_merge_armed`, asked the way every optional capability is: None for a row that
+    cannot say and for a read that failed. NONE IS NOT "NOT ARMED": the one caller pushes an
+    agent's work to the pull request, and an arming it did not see would merge that work unread."""
+    ask = FORGE.ask(forge, "auto_merge_armed")
+    if not callable(ask) or not str(pr or "").strip():
+        return None
+    try:
+        found = ask(pr=pr)
+    except Exception as exc:  # noqa: BLE001 — unread, said as unread: the caller pushes nothing
+        log.warning("BEEVERFORGE_ARMING_UNREAD %s could not say whether a merge is armed on %s "
+                    "(%s)", type(forge).__name__, pr, str(exc)[:160])
+        return None
+    return found if isinstance(found, Arming) else None
+
+
+class MergeInTheWay(RuntimeError):
+    """Why nothing may be pushed to a pull request now, in a sentence a card can carry. WHAT TO DO
+    NEXT IS NOT IN IT: a job that held on it is resumed, and a change somebody asked for at an open
+    gate is asked for again."""
+
+
+class SomebodyElsesMerge(MergeInTheWay):
+    """The merge in the way is one somebody else set: theirs to withdraw, and no try of ours
+    changes it."""
+
+
+def withdraw_before_a_push(forge: object, pr: str) -> bool:
+    """THE DOOR EVERY PUSH OF AN AGENT'S WORK TO AN OPEN PULL REQUEST GOES THROUGH. True when a
+    merge the platform armed was withdrawn, False when none was armed; `MergeInTheWay` when
+    nothing may be pushed.
+
+    AN ARMED MERGE TAKES WHATEVER THE BRANCH HOLDS WHEN ITS CHECKS PASS. A repair pushed to one was
+    merged with nobody having read it, which happened on a deployment more than once. So the arming
+    is withdrawn FIRST, and the pull request is read again: only one that reads unarmed and open is
+    pushed to. Nothing arms it again: the merge is a person's from there.
+
+    AN ARMING SOMEBODY ELSE SET IS NEITHER WITHDRAWN NOR PUSHED INTO. Withdrawing it overrides a
+    person on their own forge; pushing into it merges code nobody read under their name. The
+    sentence names them, and the pass waits for them.
+
+    COULD NOT READ IS NOT "NOT ARMED", before the withdrawal and after it."""
+    was = arming_of(forge, pr)
+    if was is None:
+        raise MergeInTheWay(
+            f"the forge did not say whether a merge is armed on {pr}, so nothing was pushed to it: "
+            f"an armed merge would take what this pass wrote before anybody read it.")
+    if not was.is_open:
+        raise MergeInTheWay(f"{pr} is not open any more (it was merged or closed while this pass "
+                            f"ran), so nothing was pushed to it.")
+    if not was.armed:
+        return False
+    if not was.ours:
+        raise SomebodyElsesMerge(
+            f"{was.by or 'an account that is not this platform'} set {pr} to merge by itself once "
+            f"its checks pass, so nothing was pushed to it: what this pass wrote would go in under "
+            f"their name before anybody read it. That waits until they withdraw it, or merge the "
+            f"pull request themselves.")
+    try:
+        forge.disable_auto_merge(pr=pr)  # type: ignore[attr-defined] — on the port
+    except Exception as exc:  # noqa: BLE001 — said on the card, and nothing is pushed
+        log.warning("BEEVERFORGE_ARMING_NOT_WITHDRAWN %s on %s (%s)", type(forge).__name__, pr,
+                    str(exc)[:160])
+        raise MergeInTheWay(
+            f"the merge this platform armed on {pr} could not be withdrawn ({str(exc)[:200]}), so "
+            f"nothing was pushed to it.") from exc
+    now = arming_of(forge, pr)
+    if now is None or now.armed:
+        raise MergeInTheWay(
+            f"the merge this platform armed on {pr} was asked to be withdrawn and the forge "
+            f"{'still shows it armed' if now is not None else 'could not be read afterwards'}, so "
+            f"nothing was pushed to it.")
+    if not now.is_open:
+        raise MergeInTheWay(f"{pr} merged or closed while its armed merge was being withdrawn, "
+                            f"so nothing was pushed to it.")
+    return True
+
+
+def disable_auto_merge_unless_anothers(forge: object, pr: str) -> str:
+    """`forge.disable_auto_merge`, after a guard refused what a pull request holds, as it always
+    was: also when nothing is armed, and WHEN NOBODY COULD SAY WHO ARMED IT, because a merge left
+    armed on code a guard refused is the dear direction. Only an arming positively read as somebody
+    ELSE'S is left: it is theirs, on their own forge. Answers the words that name them, for what the
+    card says of it, and "" otherwise."""
+    was = arming_of(forge, pr)
+    if was is not None and was.armed and not was.ours:
+        return (f". {was.by or 'An account that is not this platform'} set it to merge by itself "
+                f"once its checks pass, and that stands: it is theirs to withdraw")
+    forge.disable_auto_merge(pr=pr)  # type: ignore[attr-defined] — on the port
+    return ""
+
+
 def file_link_of(forge: object, *, path: str, commit: str, pr: str) -> str:
     """`forge.file_link` — "" for a row that has no such page, a read that failed, or no commit to
     read it at: a link to another version of the file is not its link."""
-    ask = asked(forge, "file_link")
-    if ask is None or not path or not commit:
+    ask = FORGE.ask(forge, "file_link")
+    if not callable(ask) or not path or not commit:
         return ""
     try:
         return str(ask(path=path, commit=commit, pr=pr) or "")

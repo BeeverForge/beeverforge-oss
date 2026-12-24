@@ -11,6 +11,7 @@ command takes a project handle. Adding a project is data, not code.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import sys
 import time
@@ -32,7 +33,7 @@ from beeverforge.factory import build_runner, resolve_box_image
 from beeverforge.listeners import PANEL as _PANEL
 from beeverforge.loader import load_manifest
 from beeverforge.policy import check
-from beeverforge.registry import ProjectRegistry
+from beeverforge.registry import ProjectRefused, ProjectRegistry
 
 log = logging.getLogger("beeverforge.cli")
 
@@ -95,10 +96,23 @@ def _load_environment() -> None:
     former_names.warn(former_names.carry_over())
 
 
+def _refuse_refused_gate_overlay(ctx: typer.Context | None = None) -> None:
+    command = getattr(ctx, "invoked_subcommand", "") if ctx is not None else ""
+    if command in ("doctor", "explain"):
+        return
+    from beeverforge.policy import gate_overlay
+
+    state = gate_overlay.doctor_state()
+    if state.status == "refused":
+        typer.echo(f"✗ {state.message}")
+        raise typer.Exit(2)
+
+
 @app.callback()
-def _main() -> None:
+def _main(ctx: typer.Context | None = None) -> None:
     """Runs before every command (including subcommands), so every entry loads the same way."""
     _load_environment()
+    _refuse_refused_gate_overlay(ctx)
 
 
 @project_app.command("add")
@@ -145,6 +159,13 @@ def project_add(
         None, help="The tracker's kind when it is not the forge's, e.g. `jira` beside a GitHub "
                    "repository; --token-env is then the tracker's credential. Its options: "
                    "`beeverforge project set-tracker-options`"),
+    option: list[str] = typer.Option(  # noqa: B008 — typer's own idiom
+        None, "--option",
+        help="axis.key=value for a first registration — `tracker.<key>`, `forge.<key>` or "
+             "`box.<key>`, repeatable: `--option forge.identity=workload --option box.cpus=4`"),
+    enabled: bool = typer.Option(
+        False, "--enabled", help="Pick cards up at once. Without it pickup is off until the box "
+                                 "is proved: `beeverforge act enable -p <name>`"),
 ) -> None:
     """Register a project. GitHub: `--repo owner/name` (inferred from a clone URL) and a board
     via --board-owner/--board-number — or let `beeverforge project init` create one. Azure
@@ -163,10 +184,11 @@ def project_add(
                        board_number=board_number or "", organization=organization or "",
                        ado_project=ado_project or "", repository=repository or "",
                        work_item_type=work_item_type or "", token_env=token_env or "",
-                       model=model or "", language=language or "", tracker=tracker or "")
+                       model=model or "", language=language or "", tracker=tracker or "",
+                       options=list(option or []),
+                       enabled="on" if enabled else "")
     if outcome.ok:
-        typer.echo(f"registered project {name!r}" if outcome.data["changed"]
-                   else f"· {outcome.message}")
+        typer.echo(outcome.message if outcome.data["changed"] else f"· {outcome.message}")
         return
     if outcome.data.get("foreign"):
         typer.echo(_foreign_refusal(str(outcome.data["foreign"]), provider))
@@ -202,10 +224,19 @@ def _refuse_the_row(outcome, name: str) -> None:
 
 
 def _says_the_row(outcome, name: str) -> None:
-    """A row's success as this file prints one — `✓` and the row's sentence — or its refusal."""
+    """A row's success as this file prints one — `✓` and the row's sentence — or its refusal.
+    A row that answers a `diff` (a dry run of an option setter) prints each path's old and new
+    value beside the sentence, so the person sees what it would write before writing it."""
     if not outcome.ok:
         _refuse_the_row(outcome, name)
     typer.echo(f"✓ {outcome.message}")
+    diff = outcome.data.get("diff") if isinstance(outcome.data, dict) else None
+    if isinstance(diff, dict):
+        for path, change in diff.items():
+            old = change.get("from") if isinstance(change, dict) else None
+            new = change.get("to") if isinstance(change, dict) else None
+            typer.echo(f"  {path}: {old if old is not None else '(unset)'} → "
+                       f"{new if new is not None else '(unset)'}")
 
 
 def _model_recognition_note(project: str, model: str) -> str:
@@ -318,6 +349,44 @@ def project_set_box_image(
     _says_the_row(_perform("project_set_box_image", project=name, image=image), name)
 
 
+@project_app.command("set-box-options")
+def project_set_box_options(
+    name: str,
+    options: Annotated[list[str], typer.Argument(
+        help="key=value, one per option — env=NAME1,NAME2 network=acme-egress cpus=4 "
+             "pull_credential=file:acme-registry setup_identity_env=ACME_FEED_TOKEN "
+             "feeds=workload")],
+    dry_run: bool = typer.Option(False, "--dry-run", help="show the change and write nothing"),
+) -> None:
+    """Set this project's box options besides `image` — the environment NAMES the box may receive
+    (`env`), `cache_volume`, `network`, `cpus`, `memory`, the image pull credential
+    (`pull_credential`, `pull_username`), the variable `setup:` alone is handed a minted token
+    from (`setup_identity_env`) and who reads the private package feeds (`feeds`). `env` and
+    `pull_credential` never name a factory, forge or tracker credential; `cache_volume` and
+    `network` are docker names, not `host`. Merged into what the registry holds; an empty value
+    or `null` clears the option. An unknown key or a wrong type is refused by name and nothing is
+    changed. `beeverforge project set-box-image` sets the image itself."""
+    _says_the_row(_perform("project_set_box_options", project=name, options=list(options),
+                           dry_run=dry_run), name)
+
+
+@project_app.command("set-forge-options")
+def project_set_forge_options(
+    name: str,
+    options: Annotated[list[str], typer.Argument(
+        help="key=value, one per option — identity=workload identity_client_id=<client-id> "
+             "token_env=ACME_ADO_PAT; token_env=null removes it")],
+    dry_run: bool = typer.Option(False, "--dry-run", help="show the change and write nothing"),
+) -> None:
+    """Set this project's forge options — the machine's own workload identity (`identity`,
+    `identity_client_id`) and the NAME of the variable holding its forge credential (`token_env`),
+    merged into what the registry holds. A value of `null` removes the option, so a project
+    switches between a token and the workload identity without editing the file. An unknown key
+    or a wrong type is refused by name and nothing is changed."""
+    _says_the_row(_perform("project_set_forge_options", project=name, options=list(options),
+                           dry_run=dry_run), name)
+
+
 @project_app.command("set-rounds")
 def project_set_rounds(
     name: str,
@@ -330,6 +399,40 @@ def project_set_rounds(
     it works cards and nothing else."""
     # A MAPPING ONTO THE `project_set_rounds` ROW: the row validates, writes and reschedules
     _says_the_row(_perform("project_set_rounds", project=name, rounds=rounds), name)
+
+
+#: `--why` of the verbs that set one of a project's modes: kept with who changed it.
+_WHY_OPTION = typer.Option("", "--why", help="why, in a sentence: kept with who changed it, and "
+                                             "read back by `beeverforge doctor`")
+
+
+@project_app.command("tech-lead")
+def project_tech_lead(
+    name: str,
+    mode: str = typer.Argument(None, help="`off`, `shadow`, `on` or `session`; omit it to see "
+                                          "which is in use"),
+    why: str = _WHY_OPTION,
+) -> None:
+    """How this project's stopped cards are handled: by a person (`off`; `shadow` also records what
+    the tech lead would do), by its tech lead's plays first (`on`), or by its tech lead as one
+    continuing session (`session`), which needs a harness that can hold one.
+
+    It takes effect within minutes, with no restart, and the answer says how to go back."""
+    # A MAPPING ONTO THE `project_tech_lead` ROW: the row refuses, writes and says what changes
+    _says_the_row(_perform("project_tech_lead", project=name, mode=mode, why=why), name)
+
+
+@project_app.command("start-check")
+def project_start_check(
+    name: str,
+    mode: str = typer.Argument(None, help="`shadow` or `gate`; omit it to see which is in use"),
+    why: str = _WHY_OPTION,
+) -> None:
+    """Whether this project's start check may hold a card: `gate` sends one that is not ready back
+    to the product role, with the reason, in place of starting it; `shadow` only counts what it
+    would have held."""
+    # A MAPPING ONTO THE `project_start_check` ROW
+    _says_the_row(_perform("project_start_check", project=name, mode=mode, why=why), name)
 
 
 @project_app.command("pickup-priority")
@@ -476,6 +579,9 @@ def project_show(name: str) -> None:
         typer.echo(f"✗ no project named {name!r} — `beeverforge project list` shows what this "
                    f"deployment drives (and remember the worker has its own registry)")
         raise typer.Exit(2) from None
+    except ProjectRefused as exc:
+        typer.echo(f"✗ {exc}")
+        raise typer.Exit(2) from None
     import json
 
     # JSON, not YAML: this READS the registry back and writes nothing, so it must not look like
@@ -490,6 +596,8 @@ def project_list() -> None:
         flag = "" if p.enabled else " (disabled)"
         axes = f"tracker:{p.tracker.kind} forge:{p.forge.kind} ci:{p.ci.kind}"
         typer.echo(f"{p.name}\t{p.repo_path}\t[{axes}]{flag}")
+    for name, why in ProjectRegistry().refused().items():
+        typer.echo(f"{name}\t✗ {why}")
 
 
 def _forget_the_plans(members) -> None:
@@ -641,21 +749,31 @@ def project_set_tracker_options(
     options: Annotated[list[str], typer.Argument(
         help="key=value, one per option — site=https://tracker.example email=bot@acme.example "
              "project_key=ACME 'status_map={\"todo\": \"To Do\"}'")],
+    dry_run: bool = typer.Option(False, "--dry-run", help="show the change and write nothing"),
 ) -> None:
     """Set this project's tracker options — on Jira its site (and `api_base`, the gateway its
     REST calls go through when that is not the site), account e-mail, project key, `scope_jql`,
     `status_map`, `not_delivered_status` and the rest its row reads; on Azure DevOps its team,
     board, area-to-repository map, column and state maps, and workload identity.
-    Options are merged into what the project holds; an `areas` map replaces that map as a whole.
+    Options are merged into what the project holds; an `areas` map replaces that map as a whole;
+    a value of `null` removes the option, so a credential can be switched without an edit.
     A credential is named by its variable with `token_env`, never given. An option the tracker
     does not read, an unbalanced `scope_jql`, a `status_map` that is not an object of the core's
     stages and a credential's value are refused, and nothing is changed. `beeverforge doctor
     <name>` then reads the board with them."""
     # A MAPPING ONTO THE `project_set_tracker_options` ROW (#1010): the row decides and writes.
-    outcome = _perform("project_set_tracker_options", project=name, options=list(options))
+    outcome = _perform("project_set_tracker_options", project=name, options=list(options),
+                       dry_run=dry_run)
     if not outcome.ok:
         _refuse_the_row(outcome, name)
     typer.echo(f"✓ {outcome.message}" if outcome.data["changed"] else f"· {outcome.message}")
+    diff = outcome.data.get("diff") if isinstance(outcome.data, dict) else None
+    if isinstance(diff, dict):
+        for path, change in diff.items():
+            old = change.get("from") if isinstance(change, dict) else None
+            new = change.get("to") if isinstance(change, dict) else None
+            typer.echo(f"  {path}: {old if old is not None else '(unset)'} → "
+                       f"{new if new is not None else '(unset)'}")
 
 
 @project_app.command("export-memory")
@@ -879,8 +997,6 @@ def project_init(
                f"anything else missing. When it is green, a card in TO-DO starts on its own.")
     if {s["step"] for s in steps if s["state"] == STEP_FAILED} & {"board", "manifest"}:
         raise typer.Exit(1)
-
-
 
 
 def _foreign_refusal(foreign: str, provider: str | None) -> str:
@@ -1401,6 +1517,62 @@ box_app = typer.Typer(help="The ephemeral environment a job runs in.")
 app.add_typer(box_app, name="box")
 
 
+handoff_app = typer.Typer(help="Check a handoff a producer wrote for a deployment.")
+app.add_typer(handoff_app, name="handoff")
+
+
+class _HandoffCheck(typer.core.TyperCommand):
+    """A command of its own, so a command used wrongly exits 3 rather than the app's usual 2."""
+
+    def make_context(self, info_name, args, parent=None, **extra):
+        try:
+            return super().make_context(info_name, args, parent=parent, **extra)
+        except Exception as exc:  # noqa: BLE001 — click's usage errors are named below
+            if any(base.__name__ == "UsageError" for base in type(exc).__mro__):
+                exc.show()
+                raise typer.Exit(3) from None
+            raise
+
+
+@handoff_app.command("check", cls=_HandoffCheck)
+def handoff_check(
+    source: str = typer.Argument(..., help="a handoff folder or .zip to check"),
+    as_json: bool = typer.Option(False, "--json",
+                                 help="print the verdict and its findings as JSON"),
+) -> None:
+    """Check a handoff folder or .zip against the contract.
+
+    Exits 0 when the handoff is taken, 1 when it is refused, 2 when it cannot be read, 3 when
+    this command is used wrongly and 4 when the check itself fails."""
+    from beeverforge import handoff
+
+    try:
+        result = handoff.check(source)
+    except handoff.HandoffCheckError as exc:
+        said = " ".join(str(exc).split()) or type(exc).__name__
+        typer.echo(said[:300])
+        raise typer.Exit(4) from None
+    except Exception as exc:  # noqa: BLE001 — a failed check is exit 4, never a refusal
+        said = " ".join(str(exc).split()) or type(exc).__name__
+        typer.echo(f"the handoff check failed: {said[:300]}")
+        raise typer.Exit(4) from None
+    if as_json:
+        typer.echo(json.dumps(result.as_dict(), sort_keys=True))
+    else:
+        for note in result.notes:
+            typer.echo(note)
+        for finding in result.findings:
+            typer.echo(finding.sentence)
+        if result.verdict == handoff.TAKE:
+            typer.echo(f"{source}: take")
+    code = {"take": 0, "refuse": 1, "unreadable": 2}.get(result.verdict)
+    if code is None:
+        typer.echo(f"the handoff check failed: the check answered {result.verdict!r}, not a "
+                   f"verdict")
+        raise typer.Exit(4)
+    raise typer.Exit(code)
+
+
 @box_app.command("prove")
 def box_prove_cmd(
     name: str,
@@ -1426,6 +1598,7 @@ def box_prove_cmd(
     """
     from beeverforge.actions.base import CONFLICT, INVALID, NO_CODE_YET, NOT_FOUND
     from beeverforge.box_prove import (
+        FORGE_STEPS,
         PROOF_DIR,
         PROVEN,
         RUNNING,
@@ -1484,6 +1657,7 @@ def box_prove_cmd(
     proof_key = str(data.get("key") or name)
     findings = [Finding.from_dict(f) for f in (data.get("proof") or {}).get("findings", [])]
     proven = data.get("state") == PROVEN
+    behind = any(f.check == FORGE_STEPS and not f.ok for f in findings)
     for f in findings:
         typer.echo(f"  {f.mark:<4}  {f.check:<9} {f.message}")
         if not f.ok and f.remedy:
@@ -1515,6 +1689,11 @@ def box_prove_cmd(
         gates = next((f for f in findings if f.check == "validate"), None)
         if gates:
             typer.echo(f"  {gates.message}")
+        if behind:
+            # A WARNING, AND THE COMMAND ANSWERS AS THE PROOF DOES: a project that works today does
+            # not start failing a command because it was told something
+            typer.echo("  ! Your forge runs steps this box does not: the `forge steps` line above "
+                       "names them. Cards keep running, and meet those after the review.")
         return
     typer.echo("NOT PROVEN — fix the FAIL lines above, then re-run (nothing recorded as valid).")
     typer.echo("  Changing a declared command is a normal step, not a detour: edit "
@@ -1635,7 +1814,15 @@ def box_status_cmd(
     # `box_prove.status` judges freshness with `_freshness_reason`, THE SAME FUNCTION THE POLLER
     # ASKS — this command used to reproduce the rules inline, and would have said EXPIRED about a
     # proof the factory was happily picking cards up on (2026-08-15). One status, two renderings.
-    st = box_prove.status(project, repo=repo or "")
+    try:
+        st = box_prove.status(project, repo=repo or "")
+    except FileNotFoundError as exc:
+        # A MANIFEST NOT MERGED YET IS A STATE, not a crash: said as `box prove` says it
+        from beeverforge.runtime.card_repo import repository_view
+
+        view, key = repository_view(project, repo) if repo else (project, project.name)
+        typer.echo(f"✗ {box_prove._nothing_to_prove_yet(key, view, exc)}")
+        raise typer.Exit(1) from None
     if as_json:
         typer.echo(box_prove.status_json(st))
     else:
@@ -1653,7 +1840,8 @@ app.add_typer(poller_app, name="poller")
 
 
 def _poller_reading() -> tuple[dict, list[dict] | None, list[dict] | None,
-                                list[dict] | None, list[dict] | None]:
+                                list[dict] | None, list[dict] | None,
+                                list[dict] | None]:
     """The schedule's state, the jobs in flight, the deploys being watched, the requirements being
     broken down and the conversation turns being answered, from ONE gather.
 
@@ -1672,12 +1860,15 @@ def _poller_reading() -> tuple[dict, list[dict] | None, list[dict] | None,
 
     AND A REQUIREMENT BEING BROKEN DOWN AND A TURN BEING ANSWERED, which no job list counts either:
     this said "in flight: nothing" while one ran, and an install made on that word restarted the
-    worker under it (`view.list_breakdowns`, `view.list_turns`)."""
+    worker under it (`view.list_breakdowns`, `view.list_turns`).
+
+    AND WHATEVER ELSE A WORKER IS RUNNING (`view.list_other_work`)."""
     from beeverforge.floor import reading as floor
 
-    got = asyncio.run(floor.gather(want=("intake", "jobs", "watches", "breakdowns", "turns")))
+    got = asyncio.run(floor.gather(
+        want=("intake", "jobs", "watches", "breakdowns", "turns", "other")))
     return ((got.intake or {"known": False, "on": None, "note": ""}), got.jobs, got.watches,
-            got.breakdowns, got.turns)
+            got.breakdowns, got.turns, got.other)
 
 
 def _in_flight(jobs: list[dict]) -> list[dict]:
@@ -1720,7 +1911,8 @@ _NOT_ASKED: list[dict] = []
 
 def _say_flight(jobs: list[dict] | None, watches: list[dict] | None,
                 breakdowns: list[dict] | None = _NOT_ASKED,
-                turns: list[dict] | None = _NOT_ASKED, *, after_pause: bool = False) -> None:
+                turns: list[dict] | None = _NOT_ASKED,
+                other: list[dict] | None = _NOT_ASKED, *, after_pause: bool = False) -> None:
     """What is in flight, in lines a script can read: `in flight: nothing` or `in flight: N
     job(s)` — with `, N breakdown(s)` and `, N turn(s)` when those run — then `watching: N
     deploy(s)`, `breaking down: N requirement(s)` and `answering: N conversation turn(s)`,
@@ -1729,15 +1921,21 @@ def _say_flight(jobs: list[dict] | None, watches: list[dict] | None,
 
     `in flight: nothing` IS SAID ONLY WHEN NO JOB, NO BREAKDOWN AND NO TURN RUNS: an installer
     parses it, and said over a breakdown it let a restart through. A list a caller did not ask for
-    (`_NOT_ASKED`) is left unsaid, as before there was one."""
-    _say_jobs(jobs, breakdowns, turns, after_pause=after_pause)
+    (`_NOT_ASKED`) is left unsaid, as before there was one.
+
+    OF THE OTHER WORK only what a restart ends is counted there: the periodic rounds are nearly
+    always running somewhere, and an installer that waited for them would never install. Every one
+    is listed all the same."""
+    _say_jobs(jobs, breakdowns, turns, other, after_pause=after_pause)
     _say_watches(watches)
     _say_breakdowns(breakdowns)
     _say_turns(turns)
+    _say_other(other)
 
 
 def _say_jobs(jobs: list[dict] | None, breakdowns: list[dict] | None = _NOT_ASKED,
-              turns: list[dict] | None = _NOT_ASKED, *, after_pause: bool = False) -> None:
+              turns: list[dict] | None = _NOT_ASKED,
+              other: list[dict] | None = _NOT_ASKED, *, after_pause: bool = False) -> None:
     if jobs is None:
         # AN UNREAD LIST IS NOT A DRAINED FLOOR (#298): say what could not be read, and after a
         # pause say what that means for a roll — the same caution as a job that IS running.
@@ -1751,8 +1949,10 @@ def _say_jobs(jobs: list[dict] | None, breakdowns: list[dict] | None = _NOT_ASKE
     counted = [f"{len(running)} job(s)"] if running else []
     counted += [f"{len(found)} {noun}" for found, noun in ((breakdowns, "breakdown(s)"),
                                                            (turns, "turn(s)")) if found]
-    unread = [what for found, what in ((breakdowns, "breakdowns"), (turns, "conversation turns"))
-              if found is None]
+    if ended := [t for t in other or () if not t.get("safe")]:
+        counted.append(f"{len(ended)} other task(s)")
+    unread = [what for found, what in ((breakdowns, "breakdowns"), (turns, "conversation turns"),
+                                       (other, "other work")) if found is None]
     if not counted and unread:
         typer.echo(f"in flight: UNKNOWN — the {' and the '.join(unread)} could not be read "
                    f"(is the engine reachable?)")
@@ -1825,6 +2025,23 @@ def _say_turns(turns: list[dict] | None) -> None:
                    f"{_RESTART_NOT_SAFE_TURN if second else _RESTART_SAFE_TURN}")
 
 
+def _say_other(other: list[dict] | None) -> None:
+    """Every other activity a worker is running (`view.list_other_work`), since when, and what a
+    restart does to it."""
+    if other is _NOT_ASKED:
+        return
+    if other is None:
+        typer.echo("other work: UNKNOWN — what else is running could not be read (is the engine "
+                   "reachable?)")
+        return
+    typer.echo(f"other work: {len(other)} task(s)")
+    for row in other:
+        verdict = "safe" if row.get("safe") else "NOT safe"
+        typer.echo(f"    {row.get('workflow_id') or '?'}  {row.get('activity') or '?'} since "
+                   f"{row.get('since') or '?'} (attempt {int(row.get('attempt') or 1)})  "
+                   f"restart: {verdict} — {row.get('why') or ''}")
+
+
 def _describe_intake(intake: dict) -> None:
     if not intake.get("known"):
         typer.echo("poller: UNKNOWN — the schedule could not be read (is the engine reachable?)")
@@ -1873,9 +2090,9 @@ def poller_status() -> None:
     # a question about a process, for a reader whose remedy is an install, while `beeverforge
     # floor` on the same machine named the install. Same sentence, same exit code as its siblings.
     _refuse_without_the_client("the poller's schedule cannot be read", code=2)
-    intake, jobs, watches, breakdowns, turns = _poller_reading()
+    intake, jobs, watches, breakdowns, turns, other = _poller_reading()
     _describe_intake(intake)
-    _say_flight(jobs, watches, breakdowns, turns)
+    _say_flight(jobs, watches, breakdowns, turns, other)
 
 
 @poller_app.command("pause")
@@ -1900,7 +2117,8 @@ def poller_pause(
         typer.echo(f'  note: "{reason}"')
     _say_flight(outcome.data["in_flight"], outcome.data.get("watching"),
                 outcome.data.get("breaking_down", _NOT_ASKED),
-                outcome.data.get("answering", _NOT_ASKED), after_pause=True)
+                outcome.data.get("answering", _NOT_ASKED),
+                outcome.data.get("other_work", _NOT_ASKED), after_pause=True)
 
 
 @poller_app.command("resume")
@@ -1936,11 +2154,40 @@ def _git_head(repo: Path) -> str:
     return head.strip()
 
 
+@knowledge_app.command("correct")
+def knowledge_correct(
+    project: str,
+    concept: str = typer.Argument(..., help="the concept's file in the bundle, or its title"),
+    statement: str = typer.Option(..., "--statement", help="the statement that is wrong"),
+    corrected: str = typer.Option("", "--corrected", help="the right wording; without it the "
+                                                          "concept is marked deprecated"),
+    repo: str = typer.Option("", "--repo", help="another of this product's repositories"),
+) -> None:
+    """Record that a statement in a concept is wrong; the next knowledge refresh applies it."""
+    _says_the_row(_perform("product_correct", project=project, concept=concept,
+                           statement=statement, corrected=corrected, repo=repo), project)
+
+
+@knowledge_app.command("confirm")
+def knowledge_confirm(
+    project: str,
+    concept: str = typer.Argument(..., help="the concept's file in the bundle, or its title"),
+    repo: str = typer.Option("", "--repo", help="another of this product's repositories"),
+) -> None:
+    """Record that a concept is right; the next knowledge refresh marks it `stable`."""
+    _says_the_row(_perform("product_correct", project=project, concept=concept, confirm=True,
+                           repo=repo), project)
+
+
 @knowledge_app.command("check-concepts")
 def knowledge_check_concepts(
     bundle: Path = typer.Argument(..., help="the bundle directory — the one holding concepts/, "  # noqa: B008
                                             "as published into the context repository"),
     repo: Path = typer.Argument(..., help="the checkout the bundle claims to describe"),  # noqa: B008
+    project: str = typer.Option("", "--project", help="also list this project's open "
+                                                      "corrections (`knowledge correct`)"),
+    source: str = typer.Option("", "--repo", help="with --project: which of its repositories "
+                                                  "this bundle describes"),
 ) -> None:
     """Re-verify a published bundle's CONCEPTS against a checkout; fail if any no longer hold.
 
@@ -1962,9 +2209,35 @@ def knowledge_check_concepts(
         for src in concept.sources:
             if src.verdict != FRESH:
                 typer.echo(f"      {src.verdict:<12} {src.path}  {src.detail}".rstrip())
-    typer.echo(report.summary())
+    open_lines = _corrections_of(bundle, repo, project, source)
+    for line in open_lines:
+        typer.echo(line)
+    typer.echo(report.summary()
+               + (f"; {len(open_lines)} correction(s) waiting" if open_lines else ""))
     if not report.holds:
         raise typer.Exit(code=1)
+
+
+def _corrections_of(bundle: Path, checkout: Path, project: str, source: str) -> list[str]:
+    """What people's corrections still ask of this bundle: what a refresh wrote into its manifest
+    to be looked at again, and, with a project named, the records no concept carries yet."""
+    from beeverforge.knowledge import corrections
+    from beeverforge.knowledge.okf import read_concepts, read_manifest
+
+    if not project:
+        manifest = read_manifest(bundle)
+        return [f"  correction   look again {gap.detail}"
+                for gap in (manifest.gaps if manifest else [])
+                if gap.kind == corrections.LOOK_AGAIN]
+    from beeverforge.adapters.forge.registry import repo_of
+
+    found = _get_project(project)
+    try:
+        rows = corrections.records(corrections.inbox_for(found), source or repo_of(found))
+    except corrections.CorrectionsUnreadable as exc:
+        typer.echo(f"✗ {exc}")
+        raise typer.Exit(2) from None
+    return corrections.report(rows, read_concepts(bundle), checkout)
 
 
 @knowledge_app.command("build")
@@ -1996,13 +2269,13 @@ def knowledge_build(
     from beeverforge.factory import resolve_repo_path
     from beeverforge.knowledge import build_bundle, write_bundle
     from beeverforge.knowledge.bundle import BundleOverCeiling
-    from beeverforge.runtime.card_repo import _runner_view
+    from beeverforge.runtime.card_repo import repository_view
 
     project = _get_project(name)
     view, cache_key = (project, name)
     if repo_flag:
         # the cache key comes from the view — box prove's rule, for the same bare-name reason
-        view, cache_key = _runner_view(project, f"{repo_flag}#0")
+        view, cache_key = repository_view(project, repo_flag)
     raw = str(view.repo_path)
     cloned_by_us = "://" in raw or raw.startswith("git@")
     repo = resolve_repo_path(view, cache_key=cache_key)
@@ -2406,6 +2679,12 @@ def onboard_cmd(
             line = f"  ✗ {o['repo']:<30} {o['detail']}"
             failed = True
         typer.echo(line)
+        # A PROOF THAT FAILED SAYS WHY on the screen, not only in the pull request's body
+        for why in (o.get("proof_failures") or [])[:3]:
+            first, *rest = str(why).splitlines() or [""]
+            typer.echo(f"        ✗ {first}")
+            for more in rest[:6]:
+                typer.echo(f"          {more}")
         for q in o["questions"][:4]:
             typer.echo(f"        ? {q}")
     if context_outcome is not None:
@@ -3654,14 +3933,27 @@ def preview_read_cmd(
     typer.echo(outcome.message)
 
 
-approver_app = typer.Typer(help="Manage prod-release approvers (identity + password).")
+#: Said by the two verbs that still write the legacy approver store (ADR-0057 D5, release 1):
+#: the verb is deprecated, and where the role is granted after it.
+_APPROVER_STORE_NOTICE = (
+    "the approver store is deprecated: the approver role is granted in the registry's `roles:` by "
+    "whoever owns the host, or through the identity provider's group map; the legacy store is "
+    "still read for one release"
+)
+
+approver_app = typer.Typer(help="Manage prod-release approvers (deprecated: the approver role is "
+                               "granted in the registry's `roles:` or the identity provider's "
+                               "group map).")
 app.add_typer(approver_app, name="approver")
 
 
 @approver_app.command("add")
 def approver_add(login: str) -> None:
-    """Add/update an approver; prompts for a password (stored only as a hash)."""
+    """Add/update an approver; prompts for a password (stored as salted scrypt; a legacy SHA-256
+    hash is still accepted)."""
     from beeverforge import approvals
+
+    typer.echo(f"deprecated: {_APPROVER_STORE_NOTICE}")
 
     # THE STORE SAYS WHICH SOURCE IS IN FORCE, AND IT IS ASKED BEFORE THE PASSWORD (#202). This
     # prompted, wrote the file and printed `saved` whatever the deployment reads — so with
@@ -3720,6 +4012,7 @@ def approver_list() -> None:
 def approver_remove(login: str) -> None:
     from beeverforge import approvals
 
+    typer.echo(f"deprecated: {_APPROVER_STORE_NOTICE}")
     # THE STORE ANSWERS AND THIS VERB READS IT (#138's shape, found on the sweep). It printed
     # `removed '<login>'` for any string, so a mistyped login reported success while the person
     # kept their say over a production release.
@@ -3763,8 +4056,10 @@ def people_invite(
     display: str = typer.Option("", help="how the team will see them (they may change it)"),
     product: bool = typer.Option(False, "--product", help="scope them to the product surface — a "
                                                           "requirement-writer, refused the floor"),
-    board: bool = typer.Option(False, "--board", help="scope them to the board — whoever runs it, "
-                                                      "refused the product owner's area"),
+    board: bool = typer.Option(False, "--board", help="DEPRECATED for one release: scope them to "
+                                                      "the board"),
+    projects: str = typer.Option("", "--projects", help="the projects to confine them to — one "
+                                                        "name, or names separated by commas"),
     by: str = typer.Option(None, "--by", hidden=True, help="gone: the login that runs it vouches"),
 ) -> None:
     """Issue a one-time registration link. Printed ONCE; the store keeps only its hash.
@@ -3787,8 +4082,11 @@ def people_invite(
                    "stand behind the invitation, and nothing was issued. Run it as a user this "
                    "machine knows by name, or invite from the panel, signed in.", err=True)
         raise typer.Exit(code=1)
+    if board:
+        typer.echo("people invite: --board is deprecated for one release.", err=True)
     outcome = _perform("people_invite", person=person, display=display,
-                       product="yes" if product else "", board="yes" if board else "")
+                       product="yes" if product else "", board="yes" if board else "",
+                       projects=projects)
     if not outcome.ok:
         typer.echo(f"people invite: {outcome.message}", err=True)
         raise typer.Exit(code=1)
@@ -3943,6 +4241,11 @@ def _refuse_panel_flags_without_the_panel(panel_host: str | None, panel_port: in
         raise typer.Exit(code=2)
 
 
+#: `worker.DRAIN_SECONDS` and the minute a cancelled pass takes to end, with room. Written here
+#: because this command answers before it imports the worker (#178).
+_WORKER_STOPS_WITHIN_S = 140.0
+
+
 def _worker_with_panel(*, panel_host: str, panel_port: int | None) -> None:
     """`worker --with-panel`: the worker and the panel under `host.run`, which supervises (#363).
 
@@ -3975,7 +4278,9 @@ def _worker_with_panel(*, panel_host: str, panel_port: int | None) -> None:
     for line in planned.said:
         say(f"! {line}")
     say(f"the panel will be at {planned.reach[_PANEL.name]} (listening on {panel_host})")
-    code = host.run(planned.plan, say=say, env=planned.env)
+    # THE WORKER IS GIVEN ITS TIME TO STOP, which is longer than a panel's: what it runs is
+    # let finish, and what cannot is cancelled (`worker.DRAIN_SECONDS`)
+    code = host.run(planned.plan, say=say, env=planned.env, grace=_WORKER_STOPS_WITHIN_S)
     if code:
         raise typer.Exit(code)
 
@@ -4285,7 +4590,20 @@ def _box_kind(explicit: str | None) -> str:
     return (explicit or "").strip().lower() or default_sandbox()
 
 
-def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = True):
+def _apart(project, issue: str, key: str) -> dict[str, str]:
+    """What keeps a run of another repository's card apart from the project's own: its checkout's
+    key and its branch. Nothing for a card of the project's own repository."""
+    from beeverforge.runtime.card_repo import branch_id_of_a_job
+
+    named = branch_id_of_a_job(project, issue)
+    return {**({"repo_key": key} if key != project.name else {}),
+            **({"branch_id": named} if named else {})}
+
+
+def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = True,
+               repo_key: str = "", branch_id: str = "",
+               correlation_id: str = "",
+               queue_position: int | None = None):
     """One attended job — AND the record of what it spent.
 
     THE ATTENDED DRIVER IS A SPENDER TOO, and it was the one that recorded nothing. A ticket run
@@ -4306,6 +4624,7 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
     from datetime import UTC, datetime
 
     from beeverforge.lifecycle.handed_back import apply as the_outcomes_go_through_the_door
+    from beeverforge.observability import audit
     from beeverforge.observability.job_record import (
         BY_THE_ATTENDED_DRIVER,
         record_conflicts,
@@ -4314,6 +4633,8 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
         record_job_ending,
     )
 
+    correlation_id = (audit.sanitize_correlation_id(correlation_id)
+                      or audit.current_correlation_id() or audit.new_correlation_id())
     started = time.monotonic()
     from beeverforge.adapters.sandbox.stopping import Stop
     from beeverforge.namespace import BadJobBranchPrefix
@@ -4326,10 +4647,14 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
     except (BadJobBranchPrefix, job_branch.PullRequestUnread) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from None
+    # …IN THE CARD'S OWN REPOSITORY: `repo_key` and `branch_id` keep two repositories of one product
+    # apart here as on the worker — their checkouts, their boxes and their branches.
     # THE ATTENDED DRIVER HAS NO WORKFLOW TO LAND A MERGE IT HANDS OFF: on a forge that cannot
     # arm a pinned merge (GitHub), the run merges the checked commit in hand (#1303).
     runner = build_runner(view, issue, sandbox=sandbox, image=image, branch_prefix=prefix,
-                          review=review, stop=stop, merge_watch=False)
+                          review=review, stop=stop, merge_watch=False,
+                          **({"repo_key": repo_key} if repo_key else {}),
+                          **({"branch_id": branch_id} if branch_id else {}))
     # WHAT PEOPLE SAID ON THE CARD SINCE ITS LAST RUN is this run's instruction here too (K7): a
     # card that ended needing refinement, then was commented on and requeued, runs on the one
     # machine with the comment, as the worker hands it (`endings.instruction_for`, never raises)
@@ -4345,7 +4670,8 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
     # its own, which neither signal reaches, so both are raised here as Ctrl-C is
     previous = _stop_on_signals()
     try:
-        result = runner.run(issue, **({"said_since": said} if said else {}))
+        with audit.correlation_scope(correlation_id):
+            result = runner.run(issue, **({"said_since": said} if said else {}))
     except KeyboardInterrupt:
         # between two passes no command is waited on, and what `setup:` left is in its own group
         stop.request("the attended run was interrupted")
@@ -4368,7 +4694,10 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
                ts=datetime.now(UTC).isoformat(), state=state,
                wall_s=round(time.monotonic() - started, 1),
                total_cost_usd=result.total_cost_usd, pr_url=result.pr_url or "",
-               knowledge=result.knowledge, agent_runs=result.agent_runs)
+               knowledge=result.knowledge, agent_runs=result.agent_runs,
+               spent_turns=getattr(result, "spent_turns", None),
+               effort_budget_turns=getattr(result, "effort_budget_turns", None),
+               queue_position=queue_position)
     record_conflicts(project=view.name, issue=str(issue), conflicts=result.conflicts,
                      event_id=datetime.now(UTC).isoformat())
     # AND ITS ENDING ROW IN THE METRICS (#609), the one the workflow's `record_outcome` writes too
@@ -4378,7 +4707,9 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
     # it every job this driver ran read as never ended, and a one-machine deployment's evidence
     # pack counted none. Never a reason to change what happened to the job.
     try:
-        record_ending(view, str(issue), state, by=BY_THE_ATTENDED_DRIVER, note=result.note or "")
+        with audit.correlation_scope(correlation_id):
+            record_ending(view, str(issue), state, by=BY_THE_ATTENDED_DRIVER,
+                          note=result.note or "")
     except Exception as exc:  # noqa: BLE001 — the job ended; the record failing must not undo it
         log.warning("BEEVERFORGE_OUTCOME_NOT_JOURNALLED %s#%s ended as %s and its journal does "
                     "not say so (%s)", view.name, issue, state, str(exc)[:160])
@@ -4405,6 +4736,9 @@ def run(
     force: bool = typer.Option(False, "--force",
                                help="start the card even when the factory did not verify it "
                                     "before the lane (recorded in the log)"),
+    correlation_id: str = typer.Option(None, "--correlation-id",
+                                       help="the action's correlation id for the audit record and "
+                                            "this job's events; generated when omitted"),
 ) -> None:
     """Drive one ticket through the state machine."""
     project = _with_its_code(_get_project(name), "running a ticket")
@@ -4427,10 +4761,12 @@ def run(
     if why := start_scope_refusal(project, issue):
         typer.echo(why)
         raise typer.Exit(1)
-    view, _ = _runner_view(project, issue)
+    view, key = _runner_view(project, issue)
     box = _box_kind(sandbox)
     resolved = resolve_box_image(view, explicit=image, sandbox=box)
-    result = _drive_one(view, issue, sandbox=box, image=resolved, review=review)
+    result = _drive_one(view, issue, sandbox=box, image=resolved, review=review,
+                        correlation_id=correlation_id or "",
+                        **_apart(project, issue, key))
     typer.echo(result.model_dump_json(indent=2))
     if result.state not in _DONE_STATES:
         raise typer.Exit(1)
@@ -4549,12 +4885,22 @@ def poll(
     # proof: the gate standing open while looking closed, which is exactly what the unattended
     # path was taught not to do.
     from beeverforge.box_prove import gate_reason
-    from beeverforge.runtime.card_repo import _is_default_repo, _ref_repo
+    from beeverforge.runtime.card_repo import (
+        _is_default_repo,
+        _ref_repo,
+        _runner_view,
+        not_driven_here,
+    )
 
     default_held = gate_reason(project, sandbox=box, may_recheck=True)
     held_by_repo: dict[str, str | None] = {}
     started = 0
     for num in queue:
+        # A CARD OF A REPOSITORY NO JOB OF THIS BOARD WORKS is not driven here either, as the
+        # pickup, the queue and a start by name say of it (`card_repo.not_run_here`)
+        if (why := not_driven_here(project, str(num))):
+            typer.echo(f"  #{num} held — {why}")
+            continue
         card_repo, _bare = _ref_repo(project, str(num))
         if _is_default_repo(project, card_repo):
             held = default_held
@@ -4568,7 +4914,13 @@ def poll(
             continue
         started += 1
         typer.echo(f"→ #{num}")
-        result = _drive_one(project, str(num), sandbox=box, image=resolved)
+        # THE CARD'S OWN REPOSITORY, as `run` drives it (C-18): handed the registry entry, a card of
+        # another one was built in the project's
+        view, key = _runner_view(project, str(num))
+        # its place in the column it waited in (#507); a resumed card that is not there has none
+        result = _drive_one(view, str(num), sandbox=box, image=resolved,
+                            queue_position=todo.index(str(num)) + 1 if str(num) in todo else None,
+                            **_apart(project, str(num), key))
         typer.echo(f"  {result.state.value}")
         if result.state is JobState.PAUSED:
             typer.echo(f"  agent paused ({result.note}) — stopping the board.")
@@ -4611,6 +4963,9 @@ def _get_project(name: str):
         typer.echo(f"✗ project {name!r} is not registered — run "
                    f"`beeverforge project add {name} <path-or-clone-url> --repo <org>/<repo>` "
                    f"first. Registered here: {_registered_here(reg, refusing=name)}.")
+        raise typer.Exit(2) from None
+    except _registry_module.ProjectRefused as exc:
+        typer.echo(f"✗ {exc}")
         raise typer.Exit(2) from None
 
 
@@ -4687,7 +5042,55 @@ def actions_list() -> None:
         takes = " ".join(f"<{p}>" for p in entry.required)
         takes += "".join(f" [{p}]" for p in entry.optional)
         mark = "" if not entry.pending else "  (not moved yet)"
-        typer.echo(f"{entry.name:<14}{takes:<44}{entry.summary}{mark}")
+        typer.echo(f"{entry.name:<30}{entry.role:<14}{takes:<44}{entry.summary}{mark}")
+
+
+@app.command("audit")
+def audit_cmd(
+    actor: str = typer.Option(None, "--actor", help="Only records for this actor id or display"),
+    action: str = typer.Option(None, "--action", help="Only records for this action"),
+    project: str = typer.Option(None, "--project", "-p", help="Only records for this project"),
+    outcome: str = typer.Option(None, "--outcome",
+                                help="`ok`, `refused`, or a refusal code or reason"),
+    since: str = typer.Option(None, "--since",
+                              help="Earliest time, ISO-8601 (UTC when it carries no offset)"),
+    until: str = typer.Option(None, "--until",
+                              help="Latest time, ISO-8601 (UTC when it carries no offset)"),
+    limit: int = typer.Option(100, "--limit",
+                              help="At most this many records, oldest first "
+                                   "(the newest kept; 1 to 1000)"),
+    as_json: bool = typer.Option(False, "--json", help="Print the records as JSON"),
+) -> None:
+    """List the durable audit records: who asked the factory to do what, allowed or refused.
+
+    Reads `observability/audit.py::records` — the same filters and bound as `GET /api/v1/audit` —
+    from the deployment's metrics store (the local default is sqlite). Records are returned oldest
+    first, at most `limit` (newest when more match); `--since` and `--until` are inclusive."""
+    from beeverforge.observability import audit
+    from beeverforge.observability.query import StoreUnreadable
+
+    try:
+        found = audit.records(actor=actor, action=action, project=project, outcome=outcome,
+                              since=since, until=until, limit=limit)
+    except audit.FilterError as exc:
+        typer.echo(f"✗ {exc}", err=True)
+        raise typer.Exit(2) from None
+    except StoreUnreadable as exc:
+        typer.echo(f"✗ {exc}", err=True)
+        raise typer.Exit(1) from None
+    if as_json:
+        import json
+
+        typer.echo(json.dumps([record.as_dict() for record in found], indent=2))
+        return
+    for record in found:
+        who = record.actor_display or record.actor_id or "anonymous"
+        typer.echo(f"{record.ts} {who} (via {record.via}) {record.action} "
+                   f"{'ok' if record.ok else 'refused'} code={record.code or '-'} "
+                   f"reason={record.reason or '-'} project={record.project or '-'} "
+                   f"correlation={record.correlation_id}")
+    if not found:
+        typer.echo("no audit records match.")
 
 
 @app.command("act")
@@ -4725,8 +5128,7 @@ def act_cmd(
         # audit line, not the authority. Named rather than a catch-all, so this stays a defined
         # branch instead of a swallow (`tests/test_no_silent_failures.py`).
         who = "unknown"
-    outcome = asyncio.run(act_layer.perform(
-        name, by=act_layer.Actor(id=who, display=who, via="cli", admin=True), **params))
+    outcome = asyncio.run(act_layer.perform(name, by=_cli_actor(who), **params))
     if as_json:
         typer.echo(_json.dumps({"ok": outcome.ok, "code": outcome.code,
                                 "message": outcome.message, "data": dict(outcome.data)}, indent=2))
@@ -4734,8 +5136,6 @@ def act_cmd(
         typer.echo(("" if outcome.ok else f"{outcome.code}: ") + outcome.message)
     if not outcome.ok:
         raise typer.Exit(1)
-
-
 
 
 # ── `beeverforge env` — the environment round (#99)
@@ -4786,6 +5186,17 @@ def _shell_user() -> str:
         return _NO_LOGIN
 
 
+def _cli_actor(who: str):
+    """The break-glass actor a shell on the host carries: `via="cli"` and every role, since a
+    shell where the factory runs outranks every gate (ADR-0057 D3, #40)."""
+    from beeverforge import actions as act_layer
+    from beeverforge.observability.audit import new_correlation_id
+    from beeverforge.policy.vocabulary import ROLES
+
+    return act_layer.Actor(id=who, display=who, via="cli", admin=True, roles=frozenset(ROLES),
+                           identity_provider="cli", correlation_id=new_correlation_id())
+
+
 def _perform(name: str, **params: object):
     """Run one catalogued action as the shell's own user. The CLI's whole job in this sub-app,
     and in every verb that changes the installation (#741).
@@ -4798,8 +5209,7 @@ def _perform(name: str, **params: object):
     from beeverforge import actions as act_layer
 
     who = _shell_user()
-    return asyncio.run(act_layer.perform(
-        name, by=act_layer.Actor(id=who, display=who, via="cli", admin=True), **params))
+    return asyncio.run(act_layer.perform(name, by=_cli_actor(who), **params))
 
 
 def _show(value: object) -> list[str]:
@@ -4949,11 +5359,11 @@ def env_read_cmd(
             typer.echo("")
             _field_block(row, width=width)
 
-    # WHAT THE SCHEMA CANNOT SAY ABOUT THIS REPOSITORY. A `Component` requires BOTH `path` and
-    # `stack`, so an area whose stack ships no preset (`available_stacks()`) cannot be declared as
-    # one at all. Emitting one anyway produces YAML `conformance` refuses; staying quiet lets a
-    # client discover it three days later. It is neither a proposal nor a failure, so it gets its
-    # own heading.
+    # WHAT THE SCHEMA CANNOT SAY ABOUT THIS REPOSITORY — the block that is client 2 in its
+    # entirety. A `Component` requires BOTH `path` and `stack`, and `stack` is one a preset exists
+    # for, so an area of any other cannot be declared at all. Emitting one anyway produces YAML
+    # `conformance` refuses; staying quiet lets a client discover it three days later. It is
+    # neither a proposal nor a failure, so it gets its own heading.
     # …minus anything a field above already said in the same words. A question printed twice is
     # twenty seconds of a room re-reading something it has read, and the ten seconds this report
     # gets are the whole product.
@@ -5378,9 +5788,13 @@ def product_drop_cmd(
     number: str = typer.Argument(..., help="A requirement — `7`, `#7` or `REQ-0007`"),
     reason: str = typer.Option("", "--reason", help="Recorded beside it, for whoever reads later"),
     yes: bool = typer.Option(False, "--yes", help="Required"),
+    replaced: str = typer.Option(
+        "", "--replaced", help="What becomes of the requirement this one had replaced: `restore` "
+                               "or `none`. Also settles one left by an earlier drop"),
 ) -> None:
     """Drop a proposed requirement, with the reason recorded beside it."""
-    outcome = _perform("product_drop", project=name, number=number, reason=reason, yes=yes)
+    outcome = _perform("product_drop", project=name, number=number, reason=reason, yes=yes,
+                       replaced=replaced)
     typer.echo(outcome.message if outcome.ok else f"{outcome.code}: {outcome.message}")
     if not outcome.ok:
         raise typer.Exit(1)
@@ -5556,25 +5970,82 @@ def product_start_cmd(
 @product_app.command("first-source")
 def product_first_source_cmd(
     name: str = typer.Argument(..., help="A project that started before its code"),
-    repo_path: str = typer.Argument(..., help="Its code repository: the clone URL, or a path "
-                                              "on this machine"),
+    repo_path: str = typer.Argument(..., help="Its code repository: the clone URL, a path on "
+                                              "this machine, or the name to create with --create"),
     token_env: str = typer.Option(None, help="Name of the env var holding this project's "
                                              "credential, when it is not the context's"),
     board_owner: str = typer.Option(None, help="Who owns its board on the tracker, when the "
                                                "tracker's boards have an owner"),
     board_number: str = typer.Option(None, help="Its board's number, when the tracker numbers "
                                                 "its boards"),
+    create: bool = typer.Option(
+        False, "--create",
+        help="Create the code repository in the product's forge organisation when it does not "
+             "exist — consequential: with --dry-run the plan is returned and nothing is made; "
+             "creating it needs --yes. It is empty or from --template, and onboarding then runs "
+             "on it."),
+    dry_run: bool = typer.Option(
+        False, "--dry-run",
+        help="With --create, return the plan — which repository, where, and from what — and "
+             "make nothing."),
+    yes: bool = typer.Option(
+        False, "--yes",
+        help="With --create, make the repository the dry run planned."),
+    template: str = typer.Option(
+        None, "--template",
+        help="The repository template to create it from (`owner/name`), when not empty."),
+    language: str = typer.Option(
+        None, "--language",
+        help="The programming language the repository is to hold, when no document in the "
+             "product's context says so (not the language its messages speak)."),
+    framework: str = typer.Option(
+        None, "--framework",
+        help="The framework the repository is to hold, when no document in the product's "
+             "context says so."),
+    build: str = typer.Option(
+        None, "--build",
+        help="How the repository builds, when no document in the product's context says so."),
 ) -> None:
     """Give a product that started before its code its code repository.
 
     One act: the repository becomes the first entry of `sources:` in the context and the
-    project's code repository in the registry, on the forge the context lives on. Breaking a
-    requirement into cards needs no other step afterwards; a board is attached the way it is for
-    any project (`beeverforge project init <name>`)."""
-    outcome = _perform("product_first_source", project=name, repo_path=repo_path,
-                       **({"token_env": token_env} if token_env else {}),
-                       **({"board_owner": board_owner} if board_owner else {}),
-                       **({"board_number": board_number} if board_number else {}))
+    project's code repository in the registry, on the forge the context lives on. With `--create`
+    `--dry-run` returns the plan — which repository, where, and from what — and makes nothing;
+    `--create --yes` creates the repository in the product's forge organisation when it does not
+    exist, empty or from the template named, and onboarding then runs on it — the breakdown
+    starts once its box is proven. What the repository is to hold (language, framework, build) is
+    read from a document in the product's context or named here; nothing is guessed. Breaking a
+    requirement into cards then needs no other step afterwards; a board is attached the way it is
+    for any project (`beeverforge project init <name>`)."""
+    from contextlib import ExitStack
+
+    from beeverforge.onboarding import onboard as _onboarding
+
+    def _stage(kind: str, text: str) -> None:
+        if kind == "said":
+            typer.echo(text)
+        elif kind == "start":
+            typer.echo(f"  … {text}", err=True)
+        elif kind == "line":
+            typer.echo(f"      {text.rstrip()}", err=True)
+
+    stack = ExitStack()
+    if create and not dry_run:
+        stack.enter_context(_onboarding.in_this_shell(_stage))
+    try:
+        outcome = _perform("product_first_source", project=name, repo_path=repo_path,
+                           **({"token_env": token_env} if token_env else {}),
+                           **({"board_owner": board_owner} if board_owner else {}),
+                           **({"board_number": board_number} if board_number else {}),
+                           **({"create": create} if create else {}),
+                           **({"dry_run": dry_run} if dry_run else {}),
+                           **({"yes": yes} if yes else {}),
+                           **({"template": template} if template else {}),
+                           **({"language": language} if language else {}),
+                           **({"framework": framework} if framework else {}),
+                           **({"build": build} if build else {}))
+    finally:
+        stack.close()
     typer.echo(outcome.message if outcome.ok else f"✗ {outcome.code}: {outcome.message}")
     if not outcome.ok:
         raise typer.Exit(1)
@@ -5595,6 +6066,24 @@ def product_name(name: str,
     _get_project(name)
     outcome = (_perform("product_name", project=name) if agent_name is None
                else _perform("product_name", project=name, agent_name=agent_name))
+    if not outcome.ok:
+        typer.echo(f"✗ {outcome.message}")
+        raise typer.Exit(2)
+    typer.echo(f"✓ {outcome.message}" if outcome.data["changed"] else outcome.message)
+
+
+@product_app.command("conversation")
+def product_conversation(name: str,
+                         conversation: str = typer.Argument(
+                             None, help="accepted and ignored: there is one way to converse"),
+                         why: str = _WHY_OPTION) -> None:
+    """Who answers a message to the product role: one continuing session per conversation.
+
+    There is one way, so there is nothing to choose; `product.conversation` is ignored."""
+    # A MAPPING ONTO THE `product_who_answers` ROW, as `product name` is onto its own.
+    if name not in ProjectRegistry().names():   # one refused for a word is put right here
+        _get_project(name)
+    outcome = _perform("product_who_answers", project=name, conversation=conversation, why=why)
     if not outcome.ok:
         typer.echo(f"✗ {outcome.message}")
         raise typer.Exit(2)

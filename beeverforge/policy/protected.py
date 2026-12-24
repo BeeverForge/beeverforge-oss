@@ -49,6 +49,7 @@ from functools import lru_cache
 from beeverforge.contracts.manifest import Manifest
 from beeverforge.policy.presets import (
     ORG_FLOOR_FILE,
+    clear_floor_caches,
     floor_document,
     register_floor_cache,
 )
@@ -100,6 +101,11 @@ def effective_protected_paths(manifest: Manifest) -> tuple[str, ...] | None:
     """The floor plus whatever this project added. None propagates — an unreadable floor is not a
     project with no protected paths, and the two must not arrive at the caller as one answer."""
     floor = floor_protected_paths()
+    if floor is None:
+        # READ ONCE MORE before everything waits for a person: the answer is kept for the life of
+        # the process, so one bad moment of the disk would hold every change until a restart
+        clear_floor_caches()
+        floor = floor_protected_paths()
     if floor is None:
         return None
     own = tuple(p.strip() for p in manifest.protected_paths if p.strip())
@@ -160,6 +166,11 @@ def reason(hits: tuple[str, ...], total: int | None = None, *,
     out means `hits` is all there was.
     """
     if unreadable_floor:
+        from beeverforge.policy import gate_overlay
+
+        if gate_overlay.refusal():
+            return ("this deployment's gate overlay is refused, so nothing can be cleared to "
+                    f"merge by itself — {gate_overlay.refusal()}")
         # BLAME THE RIGHT PARTY. `floor_reason` and `org_default_validation` already say this shape
         # of sentence for the same situation: nothing here is a finding about the client's code.
         return ("this deployment could not read its own protected-path floor, so nothing can be "

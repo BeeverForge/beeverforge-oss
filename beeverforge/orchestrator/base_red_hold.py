@@ -25,7 +25,7 @@ import json
 import logging
 import os
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 log = logging.getLogger("beeverforge.base_red_hold")
@@ -45,6 +45,8 @@ class Red:
     gate: str
     test: str
     base: str
+    #: when it was first seen red, for whoever reads of it. "" on a record from before the field.
+    since: str = ""
 
 
 @dataclass(frozen=True)
@@ -59,10 +61,19 @@ class Hold:
     #: cards parked for these failures before the hold existed — listed once, resumable
     earlier: tuple[str, ...] = ()
     raised_at: str = ""
+    #: the tests THIS call put on it, decided under the file's lock so that two cards at the same
+    #: moment do not both tell of them. Never written.
+    new: tuple[str, ...] = field(default=(), compare=False)
 
     @property
     def tests(self) -> tuple[str, ...]:
         return tuple(sorted({r.test for r in self.reds}))
+
+    def since(self, tests: Iterable[str]) -> str:
+        """Since when `tests` have been seen red: the first of them."""
+        asked = set(tests)
+        seen = [r.since or self.raised_at for r in self.reds if r.test in asked]
+        return min(seen, default=self.raised_at)
 
     def text(self) -> str:
         said = f"main is red in the box: {', '.join(self.tests)}"
@@ -72,16 +83,51 @@ class Hold:
         return said
 
 
+def key_of(project: object, ref: str) -> str:
+    """THE NAME A HOLD IS KEPT UNDER: the project's for a card of its own repository, and the
+    project's with the repository's for a card of another one of the product, whose main line is
+    another line (a card of one never clears, or names, what is red on the other's)."""
+    name = str(getattr(project, "name", "") or "")
+    try:
+        from beeverforge.registry import ProjectRegistry
+        from beeverforge.runtime.card_repo import _is_default_repo, _ref_repo
+
+        # THE REGISTRY'S PROJECT, NEVER A BOX'S VIEW OF IT: in the box the project's default
+        # repository is the card's own, and the hold would be written under the project's name
+        # while the job looks for it under the repository's
+        try:
+            project = ProjectRegistry().get(name)
+        except Exception as exc:  # noqa: BLE001 — not registered here: the one given
+            log.info("the project %s is not in the registry here (%s)", name, str(exc)[:80])
+        repo, _ = _ref_repo(project, ref)
+        if not name or not repo or _is_default_repo(project, repo):
+            return name
+    except Exception as exc:  # noqa: BLE001 — a repository nobody can name is the project's own
+        log.warning("BEEVERFORGE_HOLD_KEY the repository of %s could not be named (%s)", ref,
+                    str(exc)[:120])
+        return name
+    return f"{name}@{repo.replace('/', '_')}"
+
+
 def path_of(project: str, root: Path | None = None) -> Path:
     from beeverforge import box_prove
 
     return (root or box_prove._proof_dir()) / f"{project}.base-red-hold"
 
 
+def _lock(path: Path):
+    """The one lock of a hold's file: under the shared kind the KEY is the lock, so every writer
+    names the same one."""
+    from beeverforge.locks import lock_for
+
+    return lock_for(path.with_name(path.name + ".lock"), key=f"base-red-hold:{path}")
+
+
 def _document(hold: Hold) -> dict[str, object]:
     return {"version": VERSION, "raised_at": hold.raised_at, "cards": list(hold.cards),
             "earlier": list(hold.earlier),
-            "reds": [{"gate": r.gate, "test": r.test, "base": r.base} for r in hold.reds]}
+            "reds": [{"gate": r.gate, "test": r.test, "base": r.base,
+                      **({"since": r.since} if r.since else {})} for r in hold.reds]}
 
 
 def _strings(value: object) -> tuple[str, ...] | None:
@@ -101,7 +147,7 @@ def _reds(value: object) -> tuple[Red, ...] | None:
         if not (isinstance(gate, str) and isinstance(test, str) and isinstance(base, str)
                 and test):
             return None
-        got.append(Red(gate, test, base))
+        got.append(Red(gate, test, base, str(item.get("since") or "")))
     return tuple(got)
 
 
@@ -207,23 +253,20 @@ def raise_hold(project: str, *, base: str, seen: Iterable[tuple[str, str]], card
     or None when it could not be written — logged, and the card is not parked for it. THE FILE IS
     WRITTEN ONLY WHEN ITS CONTENT CHANGES: a card already listed, or one that adds no test, leaves
     it as it is. A test already on the hold keeps the commit it was first seen on."""
-    from beeverforge.util.filelock import FileLock
-
     pairs = sorted({(g, t) for g, t in seen if t})[:_MAX_TESTS]
     if not pairs:
         return None
     path = path_of(project, root)
-    lock = FileLock(path.with_name(path.name + ".lock"))
     try:
-        with lock.held(timeout=_LOCK_SECONDS):
-            before = load(project, root=root)
+        with _lock(path).held(timeout=_LOCK_SECONDS):
+            before, now = load(project, root=root), _now()
             if before is None:
-                hold = Hold(reds=tuple(Red(g, t, base) for g, t in pairs), cards=(card,),
+                hold = Hold(reds=tuple(Red(g, t, base, now) for g, t in pairs), cards=(card,),
                             earlier=parked_before(journal_dir, [t for _, t in pairs]),
-                            raised_at=_now())
+                            raised_at=now)
             else:
                 have = {(r.gate, r.test) for r in before.reds}
-                added = tuple(Red(g, t, base) for g, t in pairs if (g, t) not in have)
+                added = tuple(Red(g, t, base, now) for g, t in pairs if (g, t) not in have)
                 known = before.earlier + tuple(
                     c for c in parked_before(journal_dir, [r.test for r in added])
                     if c not in before.earlier)
@@ -233,11 +276,46 @@ def raise_hold(project: str, *, base: str, seen: Iterable[tuple[str, str]], card
                     earlier=known[:_MAX_EARLIER], raised_at=before.raised_at)
             if hold != before:
                 _write(path, hold)
-            return hold, before is None
+            known_tests = before.tests if before is not None else ()
+            return (replace(hold, new=tuple(t for t in hold.tests if t not in known_tests)),
+                    before is None)
     except Exception as exc:  # the card goes on: a hold is visibility, never a gate on the card
         log.warning("could not write the base-red hold of %s (%s) — the card is not parked for "
                     "it", project, str(exc)[:160])
         return None
+
+
+def measured(project: str, *, at: str, gate: str, red: Iterable[str],
+             root: Path | None = None) -> tuple[Hold | None, bool]:
+    """What one gate, run just now on the commit `at` of the base, says of the hold: its tests that
+    are green leave it, and the others stay, seen on `at`. Returns what stands, and whether the hold
+    went with this call.
+
+    UNLIKE A PROOF, AND ON PURPOSE, IT MAY CLEAR A TEST ON THE VERY COMMIT IT WAS SEEN RED ON: it is
+    asked later, of that gate, and a withdrawn advisory or a service that is back turns a test green
+    without a commit."""
+    path, still = path_of(project, root), set(red)
+    try:
+        if not path.exists():
+            return None, False
+        with _lock(path).held(timeout=_LOCK_SECONDS):
+            hold = load(project, root=root)
+            if hold is None:
+                return None, False
+            kept = tuple(r if r.gate != gate else replace(r, base=at) for r in hold.reds
+                         if r.gate != gate or r.test in still)
+            if not kept:
+                path.unlink(missing_ok=True)
+                return None, True
+            left = Hold(reds=kept, cards=hold.cards, earlier=hold.earlier,
+                        raised_at=hold.raised_at)
+            if left != hold:
+                _write(path, left)
+            return left, False
+    except Exception as exc:  # the hold stays up: unknown is never green
+        log.warning("could not write what was measured of the base on the hold of %s (%s)",
+                    project, str(exc)[:160])
+        return load(project, root=root), False
 
 
 def reconcile(project: str, proof: object, *, root: Path | None = None) -> Hold | None:
@@ -254,8 +332,6 @@ def reconcile(project: str, proof: object, *, root: Path | None = None) -> Hold 
     or ran a box with no gates stores no red set (`red_gates` is None), and then the hold stays
     exactly as it was. The proof is the one just run, never the file's: an earlier red set kept
     there by a run that measured nothing is not this run's."""
-    from beeverforge.util.filelock import FileLock
-
     path = path_of(project, root)
     try:
         if not path.exists():
@@ -264,7 +340,7 @@ def reconcile(project: str, proof: object, *, root: Path | None = None) -> Hold 
         at = str(getattr(proof, "red_commit", "") or "")
         if not isinstance(measured, dict) or not at:
             return load(project, root=root)
-        with FileLock(path.with_name(path.name + ".lock")).held(timeout=_LOCK_SECONDS):
+        with _lock(path).held(timeout=_LOCK_SECONDS):
             hold = load(project, root=root)
             if hold is None:
                 return None
@@ -273,7 +349,7 @@ def reconcile(project: str, proof: object, *, root: Path | None = None) -> Hold 
                 if r.base == at or r.gate not in measured:
                     kept.append(r)  # this proof says nothing of it
                 elif r.test in measured[r.gate]:
-                    kept.append(Red(r.gate, r.test, at))  # still red, and seen on the newer base
+                    kept.append(replace(r, base=at))  # still red, and seen on the newer base
             if tuple(kept) == hold.reds:
                 return hold
             if not kept:

@@ -64,6 +64,26 @@ can see where the release stands and pick it up from there.
 | **tracking issue** | The issue `Release x.y.z`: the checklist at the end of this page, with the result of every step. |
 | **ruleset** | A GitHub rule on branches or tags (`release/*`, `v*`) that enforces what this page says, whoever runs it. |
 
+## Read-only OSS comparison (#1496)
+
+Until 2026-12-30 23:10:29 UTC, [OSS nightly SemVer simulation](../.github/workflows/nightly-semver.yml)
+runs separately after the first successful attempt of a nightly publication. It checks the
+tag job and the bot's tracking issue for that run, then reads the matching section of the
+tagged changelog. It skips pushes, reruns, hotfixes, missing or ambiguous tracking records
+and nights without a publication. Nothing in the release waits for this workflow.
+
+Opus assesses the highest impact in the published notes and list of merges. The report
+is limited to that evidence. A compatible new capability in Highlights counts as a milestone.
+In beta, milestones and breaking changes suggest a minor. Other compatible additions and
+fixes suggest a patch. From 1.0, breaks suggest major and additions suggest minor. Internal
+changes alone suggest skipping a release. Uncertain assessments need review.
+
+The Actions summary records the comparison. The Teams Workflows URL for Nightly Releases
+is the repository secret `NIGHTLY_TEAMS_WEBHOOK`. The card shows the published and suggested
+versions only, flagging incompatibility when found. A delivery failure stays in the simulation
+run. The cutoff stops comparisons and notifications even if a run starts late. No rollout
+follows automatically.
+
 ## Roles
 
 | role | who, today | what they decide or do |
@@ -116,12 +136,14 @@ hand.
 - **The package declares exactly the tag without its `v`.** `pyproject.toml` and
   `beeverforge/__init__.py` say `0.6.0-rc.1` for the tag `v0.6.0-rc.1` (PyPI normalises it to
   `0.6.0rc1`). The release workflow refuses a tag whose version the package does not declare.
-- **Every change of the declared version regenerates the API's description in the same commit.**
-  `docs/reference/openapi.json` carries the version as `info.version`, so a bump that leaves it
-  behind fails `test_the_committed_document_is_the_one_the_app_generates`. Write it again with
-  `python -m beeverforge.api.openapi` after editing the version line, from an environment
-  `make install` built: `constraints.txt` pins the fastapi and pydantic the document is generated
-  with. Bumping either pin is a pull request of its own that writes the document again.
+- **Every change of the declared version regenerates the API's description and the integration
+  contract in the same commit.** `docs/reference/openapi.json` carries the version as
+  `info.version` and `docs/reference/integration-contract.json` carries it as `release`, so a bump
+  that leaves either behind fails its drift test and the release check. Write them again with
+  `python -m beeverforge.api.openapi` and `python -m beeverforge.api.contract` after editing the
+  version line, from an environment `make install` built: `constraints.txt` pins the fastapi and
+  pydantic the document is generated with. Bumping either pin is a pull request of its own that
+  writes the document again.
 - **Between releases, `main` declares the next night's patch as a development version**, so a build
   of `main` never claims to be a release it is not: `x.y.(z+1).dev0` after `vx.y.z` tagged from
   `main`, and `x.y.z-rc.(N+1).dev0` after a candidate. A patch tagged on a release branch leaves
@@ -301,15 +323,21 @@ What a run does, each step being the one [Making a release](#making-a-release) d
    - No fragment in `changes/`: the run ends green and says so. A candidate being tried: it waits
      for the final.
    - Otherwise the version is the next patch of the last final tag, for `nightly` and for `patch`.
-   - `main`'s CI has to be green on the commit the release starts from.
+   - `main`'s CI has to be green on the commit the release starts from. It runs the whole suite on
+     each Python the classifiers of `pyproject.toml` list, so a failure on any of them stops the
+     night, and the tracking text names the job with its Python (#1204).
    - A run a person started waits for its go here.
 2. **The version pull request**, from `version/x.y.z` to `main`, as the release App: the version
-   line, `docs/reference/openapi.json`, the assembled notes, the label `no-release-note`. Its
-   description names #881, what a release's pull request may contain, with a closing word.
+   line, `docs/reference/openapi.json`, `docs/reference/integration-contract.json`, the assembled
+   notes, the label `no-release-note`. Its description names #881, what a release's pull request
+   may contain, with a closing word. It is built from `main` as it is at the go, so its CI runs the
+   whole suite on each Python the classifiers list too: a fix merged after the plan's commit was
+   checked that breaks any of them turns this pull request red and nothing is tagged (#1204).
    **The review checks it against #881 by its contents, without the model** (#1225):
    `scripts/nightly_release.py own` reads its commits, and anything but the version lines,
-   `info.version`, one new section of notes carrying each fragment it removes, and those
-   fragments removed, is "changes requested", naming each file. It checks only a head GitHub
+   `info.version`, `release` in the integration contract, one new section of notes carrying each
+   fragment it removes, and those fragments removed, is "changes requested", naming each file. It
+   checks only a head GitHub
    records the release App as having pushed: `own` holds the shape of the notes, not their words,
    and the App's key deploys from `main` only. A head anybody else pushed to a `version/` branch,
    or one whose push cannot be read, is the model's to review. Asked of the model, that review
@@ -393,15 +421,14 @@ candidate, and for a night or a hotfix the workflow could not finish.
   `tests/test_what_a_release_removes_is_registered.py` fails once the version reaches that release:
   remove the old path and its entry first. Each version's "Upgrade notes" list every entry's `said`
   and the release that stops reading it. An entry's `paths` are the only shipped files besides the
-  compatibility layer allowed an `openfactory` name
-  (`tests/test_new_code_says_no_openfactory_name.py`).
+  compatibility layer allowed an `openfactory` name.
 
 ### 2. The version pull request
 
 A pull request on `main`, titled "The package declares x.y.z", with the label `no-release-note`:
 - the version line (the next patch for the nightly release and for a hotfix, the next minor for a
-  minor made by hand), and
-  `docs/reference/openapi.json` written again (see [Versions](#versions));
+  minor made by hand), and `docs/reference/openapi.json` and
+  `docs/reference/integration-contract.json` written again (see [Versions](#versions));
 - for a final, its notes, in the same commit:
   ```bash
   python3 scripts/release_notes.py assemble x.y.z --date <the release date>

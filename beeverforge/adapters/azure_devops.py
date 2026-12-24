@@ -117,6 +117,21 @@ def coordinates(project, *, ref) -> tuple[str, str]:
 SCOPE_CEILING = 1500
 
 
+def repo_for_area(area: str, *, project: str, areas: dict[str, str]) -> str:
+    """Which repository an area path names, PROJECT-QUALIFIED (`{project}/{repo}`), or `""` when it
+    names none — the card is then the default repository's. The ONE home of the rule: the board
+    mints the keys of its columns with it and the tracker the refs of its rows, so the two cannot
+    say one card in two ways.
+
+    The LEAF carries the meaning (the root is the project every card shares). An `areas` entry
+    (keys in lowercase) wins over the convention. Qualified because `split_repo_ref` only splits a
+    ref whose repository segment has a `/`."""
+    leaf = (area or "").replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].strip()
+    if not leaf or leaf.lower() == project.lower():
+        return ""
+    return f"{project}/{areas.get(leaf.lower(), leaf)}"
+
+
 def scope_epic_of(options: dict | None) -> str:
     """The `scope_epic` a tracker's options declare, stripped — `""` when the project declares none.
 
@@ -124,7 +139,8 @@ def scope_epic_of(options: dict | None) -> str:
     refuses, nor a scope that matches nothing. This is the one place the option is normalised: the
     board and the tracker both read it here, and a second strip would hide a mutation of the first
     (measured on `scope_jql`, #752)."""
-    return str((options or {}).get("scope_epic") or "").strip()
+    options = options or {}
+    return str(options.get("scope_epic") or "").strip()
 
 
 def epic_subtree(client, epic: str) -> frozenset[str]:

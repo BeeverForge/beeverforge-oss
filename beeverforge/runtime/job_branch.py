@@ -37,7 +37,7 @@ def recorded_prefix(project, card: str) -> str:
 
     if project is None:
         return ""
-    repo, bare = _where(project, card)
+    repo, bare = _named(project, card)
     # the project's own card may be spelled with its repository or without, and the record is
     # kept under the spelling its job had
     for spelled in dict.fromkeys((card, *(() if repo else (bare,)))):
@@ -95,19 +95,21 @@ def _is_open(project, card: str, prefix: str, forge) -> bool:
     return False
 
 
-def pull_request_of(project, card: str, forge, *, repo: str | None = None
+def pull_request_of(project, card: str, forge, *, repo: str | None = None, branch_id: str = ""
                     ) -> tuple[str | None, str]:
     """`(url, branch)` of the pull request `card`'s job opened, for whoever reads the card and not
     its job. The answer is `ForgeAdapter.pr_for_head`'s: "" when there is none, None when the forge
     could not say. A card of another repository is asked about in that one (C-18); `repo`, when
-    given, is where to ask, for a reader that always names it.
+    given, is where to ask, for a reader that always names it, and `branch_id` what names the
+    branch there (`card_repo.branch_id`), for one that knows it.
 
     Asked under the prefix the card's record names, then the configured one, then the product's
     own, and the first pull request found answers: one read, as ever, where nothing is
     configured."""
-    where, bare = _where(project, card)
     if repo is not None:
-        where, bare = {"repo": repo}, str(card).rpartition("#")[2]
+        where, bare = {"repo": repo}, branch_id or str(card).rpartition("#")[2]
+    else:
+        where, bare = _where(project, card)
     branches = [namespace.job_branch(bare, prefix=p) for p in _prefixes(project, card)]
     unread = False
     for branch in branches:
@@ -116,6 +118,26 @@ def pull_request_of(project, card: str, forge, *, repo: str | None = None
             return url, branch
         unread = unread or url is None
     return (None if unread else ""), branches[0]
+
+
+def open_change_of(project, card: str) -> str:
+    """The pull request a job of `card` opened that the forge says is still open, else "". The
+    forge is asked only when the card's record says one was opened. NEVER RAISES: one that cannot
+    be read is "", and the card is judged as any other."""
+    from beeverforge.runtime import endings
+
+    try:
+        history = endings.history_of(project, card)
+        if not endings.opened_a_change(history):
+            return ""
+        forge = _forge_of(project)
+        url, _branch = pull_request_of(project, card, forge)
+        if url and str(forge.pr_status(pr=url) or "") == "open":
+            return url
+    except Exception as exc:  # noqa: BLE001 — not known is not open
+        log.info("whether %s %s has an open pull request could not be read (%s)",
+                 getattr(project, "name", "?"), card, str(exc)[:160])
+    return ""
 
 
 def _prefixes(project, card: str) -> list[str]:
@@ -127,14 +149,31 @@ def _prefixes(project, card: str) -> list[str]:
     return list(dict.fromkeys(p for p in known if p))
 
 
-def _where(project, card: str) -> tuple[dict[str, str], str]:
-    """The repository to ask the forge about, named only where it is not the project's own, and
-    the card's number in it (C-18)."""
+def prefix_of(project, card: str) -> str:
+    """The prefix a branch of `card` is looked for under first: the one its record names, else the
+    configured one, else the product's own."""
+    return _prefixes(project, card)[0]
+
+
+def _named(project, card: str) -> tuple[dict[str, str], str]:
+    """The repository `card`'s own ref names, only where it is not the project's own, and the
+    card's number in it (C-18)."""
     from beeverforge.contracts.refs import split_repo_ref
     from beeverforge.runtime.card_repo import runs_elsewhere
 
     repo, bare = split_repo_ref(card)
     return ({"repo": repo} if repo and runs_elsewhere(project, repo) else {}), bare
+
+
+def _where(project, card: str) -> tuple[dict[str, str], str]:
+    """Where the forge is asked about `card`, and what names its branch there: a board whose refs
+    cannot say a card's repository keeps it beside the card (`card_repo.branch_id`, #1288)."""
+    from beeverforge.contracts.refs import split_repo_ref
+    from beeverforge.runtime.card_repo import asked_of_its_repository, branch_id
+
+    if project is None or split_repo_ref(card)[0]:
+        return _named(project, card)
+    return asked_of_its_repository(project, card), branch_id(project, card)
 
 
 def _forge_of(project):

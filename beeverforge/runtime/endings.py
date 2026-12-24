@@ -56,6 +56,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from beeverforge.contracts import refinement
+from beeverforge.contracts import stop as stops
+from beeverforge.lifecycle.table import LEFT_UNANSWERED as LEFT
 from beeverforge.lifecycle.table import TURNED_AWAY as _TABLE_TURNED_AWAY
 from beeverforge.util.bounded import BoundedDict
 
@@ -73,6 +75,29 @@ OUTCOMES = (REFINEMENT, SKIPPED, STOPPED)
 FORCED = "BEEVERFORGE_UNCHANGED_FORCED"
 #: What the log says when a card's history could not be read, by name.
 UNREAD = "BEEVERFORGE_ENDING_UNREAD"
+#: What the log says when the forge could not say whether what stopped a card is gone.
+CAUSE_UNREAD = "BEEVERFORGE_STOP_CAUSE_UNREAD"
+#: The stops the forge alone can see gone, with no new commit: a conflict, and a red check.
+_A_CONFLICT = frozenset({stops.CONFLICT, stops.CONFLICT_WHILE_IT_WAITED,
+                         stops.FORGE_WILL_NOT_MERGE})
+_A_RED_CHECK = frozenset({stops.CHECKS_RED, stops.CHECK_NO_PASS_SETTLES,
+                          stops.MERGE_HELD_BY_A_CHECK})
+#: The stops that say nothing against the change itself: the run, its limits, the forge or the time
+#: ended it. For any other, what was found (a red gate of the factory's, a secret, a check that was
+#: loosened, a document nobody proved) is not gone because the forge is green. `""` is a card set
+#: aside with no stop. A kind not named here holds.
+_NOT_OF_THE_CHANGE = _A_CONFLICT | _A_RED_CHECK | frozenset({
+    "", stops.SET_ASIDE, stops.USAGE_LIMIT, stops.LIMIT_OUTLASTED, stops.AGENT_REFUSED,
+    stops.AGENT_STOPPED, stops.AGENT_STILL_RUNNING, stops.EFFORT_SPENT, stops.COST_CEILING,
+    stops.PASS_OVER_TIME, stops.JOB_FAILED, stops.BOX_FAILED, stops.BOX_HOST_SILENT,
+    stops.WORKER_LOST, stops.WORKSPACE_UNPREPARED, stops.WORKSPACE_UNREAD, stops.BRANCH_HELD,
+    stops.DELIVERY_UNDECIDED, stops.PLANNER_OVER_TIME, stops.OPEN_CHANGE_UNREAD,
+    stops.CHECKS_UNREAD, stops.BRANCH_MOVED, stops.MERGE_SET_BY_SOMEBODY, stops.PUSH_HELD_BACK,
+    stops.REBASE_FAILED, stops.MERGE_REFUSED, stops.BEHIND_ITS_BASE, stops.NOT_MERGED_IN_TIME,
+    stops.MERGE_UNANSWERED, stops.NO_PLACE_IN_TIME})
+#: The forge's words for a pull request that conflicts with nothing (`behind` is not one: a forge
+#: may say it before it looked for a conflict).
+_NO_CONFLICT = frozenset({"clean", "unstable", "has_hooks", "blocked"})
 #: The longest reason a record keeps and a sentence quotes. A finding's parts are kept beside it
 #: at their own bounds (`refinement.parts_of`), whole.
 REASON_LIMIT = 400
@@ -148,7 +173,7 @@ def _when_it_stopped(at: str) -> str:
 
 def stamp(outcome: str, reason: str, the_digest: str, *, by: str = "", at: str = "",
           finding: object = None, cause: str = "", requirement: str = "",
-          found_by: str = "", commits: dict | None = None) -> dict:
+          found_by: str = "", commits: dict | None = None, stop: str = "") -> dict:
     """The `ENDED` fact of one ending, as the door's row carries it.
 
     A REFINEMENT'S FINDING IS KEPT PART BY PART, WORD FOR WORD (`refinement.parts_of`: what was
@@ -175,20 +200,22 @@ def stamp(outcome: str, reason: str, the_digest: str, *, by: str = "", at: str =
         said["requirement"] = str(requirement)
     if found_by:
         said["found_by"] = str(found_by)
+    if stop:
+        said["stop"] = str(stop)
     kept = {k: str(v) for k, v in (commits or {}).items() if k in ("code", "context") and v}
     if kept:
         said["commits"] = kept
     return said
 
 
-def requirement_now(project, ticket) -> str:
+def requirement_now(project, ticket, *, cache=None) -> str:
     """The digest of the requirement `ticket` executes, as its next run would be handed it
     (`product_material.requirement_digest`) — `""` when there is none to compare or it could not
     be read, which is never a change. NEVER RAISES."""
     try:
         from beeverforge.runtime import product_material
 
-        return product_material.requirement_digest(project, ticket)
+        return product_material.requirement_digest(project, ticket, cache=cache)
     except Exception as exc:  # noqa: BLE001 — not known is not a change
         log.info("BEEVERFORGE_PRODUCT_REQUIREMENT_UNREAD project=%s card=%s — could not be read "
                  "for its digest (%s)", getattr(project, "name", "?"), getattr(ticket, "id", "?"),
@@ -197,7 +224,8 @@ def requirement_now(project, ticket) -> str:
 
 
 def stamp_for(project, card: str, *, tracker, outcome: str, reason: str, by: str = "",
-              finding: object = None, cause: str = "", found_by: str = "") -> dict:
+              finding: object = None, cause: str = "", found_by: str = "",
+              stop: object = None) -> dict:
     """`stamp` for `card` as it reads now, and its requirement as the next run would be handed it.
     A card that cannot be read is stamped with no digest, said in the log by name: its ending is
     recorded, and a start door judges it as it always did."""
@@ -215,7 +243,7 @@ def stamp_for(project, card: str, *, tracker, outcome: str, reason: str, by: str
                     "door judges it as it always did", UNREAD, getattr(project, "name", "?"), card,
                     str(exc)[:160])
     return stamp(outcome, reason, the_digest, by=by, finding=finding, cause=cause,
-                 requirement=requirement, found_by=found_by)
+                 requirement=requirement, found_by=found_by, stop=stops.code_of(stop))
 
 
 @dataclass(frozen=True)
@@ -239,6 +267,8 @@ class Ending:
     #: the commits a start check's refusal was validated against (`{"code", "context"}`), `{}`
     #: for a run's ending or a row written before them
     commits: tuple = ()
+    #: the code of the stop a skip or a stop ended (`contracts/stop.py`), `""` when not said
+    stop: str = ""
 
     @property
     def date(self) -> str:
@@ -250,9 +280,10 @@ class Ending:
 #: other event after an ending LIFTS it — a change through the platform (`edited`: a correction,
 #: a split corrected, a waits decision), an answer landed, a resume, a pull request, a delivery.
 #: A COMMENT READ AS AN INSTRUCTION (`instructed`) lifts nothing by itself: it is what a comment
-#: lifts a hold by, and only while its author's word may (`_who_lifts`).
+#: lifts a hold by, and only while its author's word may (`_who_lifts`). A SIZING (`sized`) is a
+#: record-only fact on the card and lifts nothing either.
 _NEUTRAL = frozenset({"promoted", "reordered", "filed", "promised", "parked", "refused",
-                      "skipped", "stopped", "discarded", "question_asked", "picked_up",
+                      "sized", "skipped", "stopped", "discarded", "question_asked", "picked_up",
                       "instructed", "amended"})
 
 
@@ -271,12 +302,13 @@ def streak(history) -> list[Ending]:
                               finding=refinement.parts_of(said.get("finding")),
                               requirement=str(said.get("requirement") or ""),
                               found_by=str(said.get("found_by") or ""),
+                              stop=str(said.get("stop") or ""),
                               commits=tuple(sorted((said.get("commits") or {}).items()))
                               if isinstance(said.get("commits"), dict) else ()))
             continue
-        if row.event in _NEUTRAL:
+        if row.event in _NEUTRAL and not (row.facts or {}).get(LEFT):
             continue
-        break
+        break       # …and a job that ran since and ended with no answer is no ending of this kind
     return out
 
 
@@ -359,7 +391,8 @@ class Unread(Exception):
 
 
 def judge(card: str, history, ticket, thread, *, requirement: str = "",
-          commits_now=None, may_lift: Callable[[dict], bool] | None = None) -> Held | None:
+          commits_now=None, may_lift: Callable[[dict], bool] | None = None,
+          branch_tip=None, cause_gone: Callable[[str], bool] | None = None) -> Held | None:
     """PURE: whether `ticket` is held, from its record (`history`) and its thread (`thread`, the
     tracker's `comments`, read only by a caller that found it held so far: `None` means the thread
     was not read, and raises `Unread` when it is needed).
@@ -376,7 +409,23 @@ def judge(card: str, history, ticket, thread, *, requirement: str = "",
 
     A COMMENT SINCE LIFTS IT ONLY WHEN `may_lift` SAYS SO — the door's rule (`_who_lifts`): the
     Tech Lead read it as an instruction (`read_as_an_instruction`), never a question, and its author
-    may (K7). Handed in so this stays pure; None lets no comment lift it."""
+    may (K7). Handed in so this stays pure; None lets no comment lift it.
+
+    WHAT WAS CORRECTED ON THE CARD'S BRANCH IS A CHANGE (`branch_tip`): a card set aside, whose
+    change was then mended on its own branch, was turned away as "nothing changed" because only
+    its text was compared — and the mending was the whole change. `branch_tip` answers the commit
+    time of the tip of the card's branch (ISO, `""` when it has no branch, None when it could not
+    be read, which is never a change); a tip committed after the newest ending lifts the hold.
+    Asked last, since it reads the forge.
+
+    SO IS WHAT STOPPED IT BEING GONE (`cause_gone`, given the stop's code): a conflict somebody
+    else's merge removed, or a red check run again, leaves no commit. Asked after the branch, and
+    only for a card set aside at such a stop.
+
+    AND SO DOES A CHANGE LEFT OPEN AND READY (#1281): a start takes it to its merge gate and builds
+    nothing, so there is no loop to guard against. Only where the stop said nothing against the
+    change (`_NOT_OF_THE_CHANGE`), and not where the card waits for refinement: what it asks for is
+    not settled, so no change can be said to answer it."""
     endings = streak(history)
     if not endings:
         return None
@@ -398,6 +447,14 @@ def judge(card: str, history, ticket, thread, *, requirement: str = "",
     # lets no comment lift it
     if may_lift is not None and any(may_lift(said) for said in said_since(thread, held.since)):
         return None
+    if _the_branch_moved(endings, branch_tip):
+        return None
+    if cause_gone is not None and not held.refinement:
+        code = _stopped_at(history, endings[0])
+        of_the_forge = code in _A_CONFLICT | _A_RED_CHECK
+        if code in _NOT_OF_THE_CHANGE and (of_the_forge or opened_a_change(history)) \
+                and cause_gone(code):
+            return None
     return held
 
 
@@ -435,6 +492,41 @@ def _the_commits_moved(endings: list[Ending], commits_now) -> bool:
         return False
     return any(any(was.get(k) and now.get(k) and was[k] != now[k] for k in ("code", "context"))
                for was in pinned)
+
+
+def _the_branch_moved(endings: list[Ending], branch_tip) -> bool:
+    """Whether the card's own branch got a commit after its newest ending: the run that ended
+    without delivering left its commits BEFORE it ended, so a tip committed later is somebody's
+    mending. What cannot be read (`branch_tip` None, answering None, or a time that is not one) is
+    never a move: the rule exists so that a card that failed is not started again in a loop with
+    nothing new, and a guess would reopen the loop."""
+    if branch_tip is None or not endings:
+        return False
+    tip = _when(str((branch_tip() if callable(branch_tip) else branch_tip) or ""))
+    ended = _when(endings[0].at)
+    return tip is not None and ended is not None and tip > ended
+
+
+def opened_a_change(history) -> bool:
+    """Whether the card's record says a job of it opened a pull request."""
+    return any(getattr(row, "event", "") == "pr_opened"
+               for row in getattr(history, "rows", ()) or ())
+
+
+def _stopped_at(history, ending: Ending) -> str:
+    """The code of the stop `ending` ended: what it says itself, else what the last park of that
+    run wrote on the card, else `""`."""
+    if ending.stop and ending.stop != stops.SET_ASIDE:
+        return ending.stop
+    for row in reversed(getattr(history, "rows", ()) or ()):
+        if row.seq >= ending.seq:
+            continue
+        code = stops.code_of((row.facts or {}).get("stop"))
+        if code and code != stops.SET_ASIDE:
+            return code
+        if row.event in ("parked", "picked_up"):
+            break
+    return ""
 
 
 def said_since(thread, since: str) -> list[dict]:
@@ -803,7 +895,7 @@ def held_for(project, ticket, *, tracker, history=None) -> Held | None:
 
 
 def _the_doors_judgement(project, card: str, history, ticket, thread, *, tracker,
-                         quiet: bool = False) -> Held | None:
+                         quiet: bool = False, cache=None) -> Held | None:
     """THE START DOOR'S JUDGEMENT OF `ticket` (`judge`), with what the door reads beside the card
     — ONE FUNCTION for the door (`held_for`) and for the one reading of a card's state
     (`awaiting_of`), so the two never judge a hold apart (the live check of 2026-12-15: the door
@@ -816,10 +908,12 @@ def _the_doors_judgement(project, card: str, history, ticket, thread, *, tracker
     they move (ready-before-the-lane). `quiet`: a reading of the card's state asks the door's rule
     for who lifts a hold (`_who_lifts`) without saying each refusal again."""
     endings = streak(history)
-    requirement = (requirement_now(project, ticket) if any(e.requirement for e in endings)
-                   else "")
+    requirement = (requirement_now(project, ticket, cache=cache)
+                   if any(e.requirement for e in endings) else "")
     return judge(card, history, ticket, thread, requirement=requirement,
                  commits_now=lambda: _commits_now(project, ticket),
+                 branch_tip=lambda: _branch_tip(project, ticket),
+                 cause_gone=lambda code: _cause_gone(project, ticket, code),
                  may_lift=_who_lifts(project, tracker, card, thread, history, quiet=quiet))
 
 
@@ -966,6 +1060,55 @@ def _commits_now(project, ticket) -> dict | None:
         return None
 
 
+def _branch_tip(project, ticket) -> str | None:
+    """The commit time of the tip of `ticket`'s own branch — `""` when it has none, None when it
+    cannot be read (said in the log by the reader). NEVER RAISES."""
+    try:
+        from beeverforge.runtime import ready
+
+        return ready.branch_tip_time(project, ticket)
+    except Exception as exc:  # noqa: BLE001 — not known is not a move
+        log.info("BEEVERFORGE_COMMITS_UNREAD the branch of %s %s could not be read (%s)",
+                 getattr(project, "name", "?"), getattr(ticket, "id", "?"), str(exc)[:160])
+        return None
+
+
+def _cause_gone(project, ticket, code: str) -> bool:
+    """Whether the forge says the stop `code` has no cause any more, on the card's open pull
+    request: it conflicts with nothing, or its blocking checks are green; for any other stop, both.
+    No pull request, a forge with no checks asked about a red one, and an answer that cannot be
+    read change nothing. NEVER RAISES."""
+    from beeverforge.contracts.checks import declares_no_checks
+    from beeverforge.runtime import job_branch
+
+    name, card = getattr(project, "name", "?"), str(getattr(ticket, "id", "?"))
+    try:
+        forge = job_branch._forge_of(project)
+        if code in _A_RED_CHECK and declares_no_checks(forge):
+            return False
+        url, _branch = job_branch.pull_request_of(project, card, forge)
+        if url == "":
+            return False
+        if url is None or (status := str(forge.pr_status(pr=url) or "")) == "":
+            raise ValueError("its pull request could not be read")
+        if status != "open":
+            return False
+        if code in _A_RED_CHECK:
+            return forge.pr_ci_status(pr=url) == "success"
+        answer = str(forge.mergeable_state(pr=url) or "unknown")
+        if answer == "unknown":
+            raise ValueError("whether it can be merged is not known")
+        if answer not in _NO_CONFLICT:
+            return False
+        if code in _A_CONFLICT or declares_no_checks(forge):
+            return True
+        return forge.pr_ci_status(pr=url) not in ("failure", "pending")
+    except Exception as exc:  # noqa: BLE001 — not known is not gone
+        log.info("%s project=%s card=%s stop=%s — the forge could not say whether it is gone (%s)",
+                 CAUSE_UNREAD, name, card, code, str(exc)[:160])
+        return False
+
+
 def awaiting_refinement(history, ticket=None, thread=None, *,
                         may_lift: Callable[[dict], bool] | None = None) -> Ending | None:
     """The run's finding when the card is AWAITING REFINEMENT WITH THE PRODUCT OWNER — its latest
@@ -1006,7 +1149,7 @@ AS_RECORDED = "BEEVERFORGE_AWAITING_AS_RECORDED"
 
 
 def awaiting_of(project, card: str, history, *, ticket=None, thread=None,
-                tracker=None) -> Ending | None:
+                tracker=None, cache=None) -> Ending | None:
     """THE ONE READING OF WHETHER `card` AWAITS REFINEMENT NOW (the live check of 2026-12-15: a
     person's instruction lifted a card's hold, the Tech Lead queued it, and its state was still
     said to be awaiting refinement — read from the record alone). The record's refinement, while
@@ -1054,7 +1197,7 @@ def awaiting_of(project, card: str, history, *, ticket=None, thread=None,
                                                        quiet=True))
     try:
         held = _the_doors_judgement(project, card, history, ticket, thread, tracker=tracker,
-                                    quiet=True)
+                                    quiet=True, cache=cache)
     except Exception as exc:  # noqa: BLE001 — Unread above all: the record's word, held to its text
         # an ending recorded with no digest holds nothing at the door, and is no refinement awaited
         # here either; a thread that could not be read (said above) leaves the card as recorded
@@ -1087,7 +1230,10 @@ def awaiting_in(project, tickets: dict | None = None, *, tracker=None) -> dict[s
         histories = record.cards(sink, str(getattr(project, "name", "") or ""))
     except Exception as exc:  # noqa: BLE001 — the caller says it as unknown
         raise Unreadable(str(exc)[:160]) from exc
+    from beeverforge.runtime.repo_cache import OneRead
+
     out: dict[str, Ending] = {}
+    documents = OneRead()     # brought up once for the board, never once for each of its cards
     for card, history in histories.items():
         ref = str(card).lstrip("#")
         if awaiting_refinement(history) is None:
@@ -1100,7 +1246,7 @@ def awaiting_in(project, tickets: dict | None = None, *, tracker=None) -> dict[s
 
                 tracker = tracker_for(project)
             found = awaiting_of(project, ref, history, ticket=(tickets or {}).get(ref),
-                                tracker=tracker)
+                                tracker=tracker, cache=documents)
         if found is not None:
             out[ref] = found
     return out
@@ -1517,12 +1663,18 @@ _SAID = {
         "unchanged": "On {date} it {outcome}: “{reason}”.",
         "then": " Then it {outcome} on {date}.",
         "lets_it_run": "It starts again once the card changes (its title, objective, criteria, "
-                       "deliverable or what it waits for), once it is resumed with an "
-                       "instruction, or once a person says on it what the next run should do; a "
-                       "product admin can start it as it is with force=yes.",
+                       "deliverable or what it waits for), once its branch has a commit "
+                       "made after that run, once it is resumed with an instruction, or once "
+                       "a person says on it what the next run should do. If it stopped on a "
+                       "conflict or a red check, it also starts once its pull request no longer "
+                       "conflicts or that check is green. One whose pull request is open, with no "
+                       "conflict and no check failing or running, starts and goes to its merge, "
+                       "unless what stopped it was found in the change itself. "
+                       "A product admin can start it as it is with force=yes.",
         "refinement_lets_it_run": "The product owner takes it up with its requester. It starts "
-                                  "again once the card is corrected or a person says on it what "
-                                  "the next run should do; a product admin can start it as it is "
+                                  "again once the card is corrected, its branch has a commit made "
+                                  "after that run, or a person says on it what the next run "
+                                  "should do; a product admin can start it as it is "
                                   "with force=yes.",
         "refinement-ended": "needed refinement",
         "skipped": "was skipped",
@@ -1574,11 +1726,20 @@ _SAID = {
         "unchanged": "Em {date} ele {outcome}: “{reason}”.",
         "then": " Depois ele {outcome} em {date}.",
         "lets_it_run": "Ele começa de novo quando o cartão mudar (o título, o objetivo, os "
-                       "critérios, a entrega ou o que ele espera), quando for retomado com uma "
+                       "critérios, a entrega ou o que ele espera), quando a branch dele tiver um "
+                       "commit feito depois dessa execução, quando for retomado com uma "
                        "instrução, ou quando uma pessoa disser nele o que a próxima execução deve "
-                       "fazer; um administrador do produto pode iniciá-lo como está com force=yes.",
+                       "fazer. Se ele parou por um conflito ou um check vermelho, também "
+                       "começa quando o pull request já não tiver conflito ou esse check ficar "
+                       "verde. Se o pull request dele está aberto, sem conflito e sem check "
+                       "falhando ou rodando, ele começa e vai para o merge, a não ser que o que "
+                       "o parou tenha sido encontrado na própria mudança. "
+                       "Um administrador do produto pode iniciá-lo como está com "
+                       "force=yes.",
         "refinement_lets_it_run": "O PO leva isso ao solicitante. Ele começa de novo quando o "
-                                  "cartão for corrigido ou quando uma pessoa disser nele o que a "
+                                  "cartão for corrigido, quando a branch dele tiver um commit "
+                                  "feito depois dessa execução, ou quando uma pessoa disser "
+                                  "nele o que a "
                                   "próxima execução deve fazer; um administrador do produto pode "
                                   "iniciá-lo como está com force=yes.",
         "refinement-ended": "precisou de refinamento",

@@ -66,6 +66,7 @@ CREDENTIALS = {
     "BEEVERFORGE_PRODUCT_TOKENS": "the same, by name (`login_names.PRODUCT_PEOPLE_ENV`)",
     "BEEVERFORGE_BOARD_TOKEN": "admits a caller of the board (`login_names.BOARD_SHARED_ENV`)",
     "BEEVERFORGE_BOARD_TOKENS": "the same, by name (`login_names.BOARD_PEOPLE_ENV`)",
+    "BEEVERFORGE_PRODUCER_TOKENS": "admits a producer (`login_names.PRODUCER_PEOPLE_ENV`)",
     "BEEVERFORGE_OIDC_CLIENT_SECRET": "signs the panel in to the identity provider (`identity.oidc`)",
     "BEEVERFORGE_PREVIEW_SECRET": "signs the links of a preview (`preview`)",
 }
@@ -82,7 +83,7 @@ SETTINGS = frozenset("""
     BEEVERFORGE_PLATFORM_NAME BEEVERFORGE_PREVIEW_DOCKER_CONFIG BEEVERFORGE_PREVIEW_DOMAIN
     BEEVERFORGE_PREVIEW_MAX BEEVERFORGE_PREVIEW_PORTS BEEVERFORGE_PREVIEW_REACH
     BEEVERFORGE_PREVIEW_RUNTIME BEEVERFORGE_REGISTRY BEEVERFORGE_REPOS_DIR BEEVERFORGE_ROLE
-    BEEVERFORGE_VERSION BEEVERFORGE_WORK_DIR DEBIAN_MIRROR PANEL_BIND PANEL_PORT TEMPORAL_ADDRESS
+    BEEVERFORGE_VERSION BEEVERFORGE_WORK_DIR DEBIAN_MIRROR OCR PANEL_BIND PANEL_PORT TEMPORAL_ADDRESS
     TEMPORAL_NAMESPACE TEMPORAL_PORT TEMPORAL_UI_PORT TEMPORAL_UI_URL
 """.split())
 
@@ -187,6 +188,8 @@ def test_a_document_filed_from_the_panel_is_read_by_the_model_in_this_process(
     module = SimpleNamespace(context=lambda: SimpleNamespace(
         docs_path=str(tree), docs_commit="", reason="", domain=SimpleNamespace(live=list)))
     monkeypatch.setattr(catalog, "_product_module", lambda name, by=None: (module, product, None))
+    # the role's own line about it in the conversation is another model call, not this one
+    monkeypatch.setattr("beeverforge.roles.news.write", lambda *_a, **_k: None)
 
     out = asyncio.run(actions.perform(
         "product_ingest", by=actions.Actor(id="ana", display="Ana", via="panel", admin=True),

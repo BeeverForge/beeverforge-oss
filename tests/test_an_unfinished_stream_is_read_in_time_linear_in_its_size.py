@@ -28,7 +28,7 @@ from beeverforge.contracts import (
     parse_missing_material,
 )
 from beeverforge.contracts.run import AgentRunResult
-from tests import the_git_bed
+from tests import linear_growth, the_git_bed
 from tests.a_product_with_its_context import a_card, a_code_repository, a_runner
 from tests.linear_growth import linear
 
@@ -71,6 +71,22 @@ def test_a_stream_of_three_megabytes_is_read_linearly(read, shape):
     linear(read, make, 5_000)
     linear(read, make, THREE_MB // 4)
     assert read(make(THREE_MB)) is None
+
+
+@pytest.mark.parametrize("cost, refused", [
+    (lambda n: n * (1 if n <= 1_000 else 2.3), False),
+    (lambda n: n * n, True),
+    (lambda n: n + n * n / 2_000, True),
+], ids=["a cache's step", "quadratic", "quadratic past a size"])
+def test_a_step_met_once_is_linear_and_quadratic_work_is_not(monkeypatch, cost, refused):
+    """A runner's cache made a linear scan 8.9 times slower for 4 times the text."""
+    monkeypatch.setattr(linear_growth, "_seconds", lambda read, text, reps: reps * cost(len(text)))
+    if refused:
+        with pytest.raises(AssertionError, match="one size up"):
+            linear(len, _repeated("x"), 1_000)
+    else:
+        assert linear_growth.growth(len, _repeated("x"), 1_000) > linear_growth.LINEAR_AT_MOST
+        linear(len, _repeated("x"), 1_000)
 
 
 @pytest.mark.parametrize("asked", [ASKED, "So: " + json.dumps(QUESTION)], ids=["fenced", "bare"])

@@ -392,34 +392,6 @@ def test_the_worker_actually_REGISTERS_what_the_panel_dispatches_to():
     )
 
 
-def test_the_ASK_calls_the_verb_that_can_actually_answer():
-    """`draft` and `answer` are different verbs and only one of them speaks.
-
-    THE BUG THIS PINS, WHICH FAILED WITHOUT FAILING. The row called `ProductModule.draft`, whose
-    success path is `ProductAnswer(ok=True, draft=…, raw=…)` — no `text`. So `product_ask`
-    answered every question with an EMPTY SENTENCE, and its advertised `is_request`, `is_defect`,
-    `gesture` and `decisions` were structurally always false, because only `answer` fills them.
-    The row's own docstring described `answer`'s behaviour while the call underneath did something
-    else, and nothing anywhere raised.
-
-    THE TURN ENGINE SINCE #266 SLICE 2: the conversational call is the answer stage (`converse`),
-    and the draft is the staging stage's, only for a request (`staging` → `offer_draft`).
-
-    Read as CODE rather than by running it: the real call needs a corpus, a worktree and an agent
-    pass, and a test that mocked all three would be asserting against its own mock.
-    """
-    tree = parsed(ROOT / "beeverforge/product/engine.py")
-    fns = {n.name: ast.unparse(n) for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
-
-    assert ".answer(" in fns["converse"], (
-        "the turn no longer makes the conversational call — `draft` alone returns no text, "
-        "so the client is answered with an empty sentence"
-    )
-    # AND the draft still happens for a request, or nothing is staged for the yes to write.
-    assert "is_request" in fns["staging"] and "offer_draft(" in fns["staging"], fns["staging"]
-    assert ".draft(" in fns["offer_draft"], fns["offer_draft"][:600]
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "filed,expect",
@@ -506,16 +478,21 @@ async def test_releasing_RE_CHECKS_authorisation_because_nothing_else_will(monke
     A release that skipped it would put a client's software in front of their users on the say-so
     of whoever held a token.
     """
-    from beeverforge.actions import catalog
+    from beeverforge import actions
+    from beeverforge.identity.base import Subject
 
     fired = []
-    monkeypatch.setattr("beeverforge.product.module.may_act", lambda *_a, **_k: False)
     monkeypatch.setattr("beeverforge.product.release.release",
                         lambda *a, **k: (fired.append(a) or (True, "")))
+    requester = actions.Actor(
+        id="t", display="t", via="panel",
+        subject=Subject(id="t", display="t", via="local", groups=("product",),
+                        roles=("requester",)))
+    outcome = await actions.perform("product_release", project="acme", issue="41",
+                                    by=requester, yes=True)
 
-    outcome = await catalog._product_release(project="acme", issue="41", by=_actor(), yes=True)
-
-    assert not outcome.ok and outcome.code == catalog.DENIED, outcome
+    assert not outcome.ok and outcome.code == actions.DENIED, outcome
+    assert "product-owner" in outcome.message, outcome.message
     assert not fired, "an unauthorised caller reached the release itself"
 
 
@@ -848,21 +825,6 @@ def test_the_channel_and_the_platform_ask_the_SAME_authorization():
     assert may_act(project, "", via="panel") is False
 
 
-def test_the_staged_proposal_left_the_SLACK_package():
-    """The machine that decides whether a "sim" means it was never Slack-specific — its only
-    dependencies are `beeverforge.memory`, `beeverforge.product.voice` and `beeverforge.product.role` — and it was
-    already reached from a second surface before it moved (`api/app.py` calls `answer_staged`).
-
-    ADR-0038: no capability may live in `runtime/<channel>/`. This is the measurement of that rule
-    for the largest thing that was breaking it.
-    """
-    from beeverforge.product import staging
-
-    for name in ("remember", "consume", "pending_for", "find_waiting", "proposal_token",
-                 "is_yes", "is_no", "_PENDING"):
-        assert hasattr(staging, name), f"{name} is not in beeverforge/product/staging.py"
-
-
 def test_the_channel_still_reaches_the_SAME_staged_state():
     """THE RE-EXPORT IS NOT A COPY, and the difference already produced a defect twice.
 
@@ -887,60 +849,6 @@ def test_the_channel_still_reaches_the_SAME_staged_state():
         staging._PENDING = original
 
 
-def _engine_fn(name: str) -> str:
-    """One function of the turn engine, as code."""
-    tree = parsed(ROOT / "beeverforge/product/engine.py")
-    return ast.unparse(next(n for n in ast.walk(tree)
-                            if isinstance(n, ast.FunctionDef) and n.name == name))
-
-
-def test_the_conversational_turn_CARRIES_ITS_MEMORY():
-    """The turn is the reply that remembers — the half `product_say` held and `product_ask` did
-    not, and the whole of the one turn engine since #266 slice 2.
-
-    THREE THINGS A NAIVE PORT DROPS, and each was a defect the Slack path already paid for. The
-    person's turn is recorded ON ARRIVAL — before the model is asked, so a concurrent follow-up
-    sees it — and excluded from the history handed to the prompt, because it is already the
-    question. What is STILL WAITING travels as `pending`; its absence is what once let the role
-    announce five registered requirements it had only proposed. And a request it makes of a human
-    becomes a tracked loop, or it lives in a message and dies when that scrolls away.
-
-    Read as code: the real call needs a corpus, a worktree and an agent pass.
-    """
-    turn, converse = _engine_fn("turn"), _engine_fn("converse")
-    # THE HISTORY IS READ BY ONE HELPER SINCE #383, which the card loop's resumption shares
-    history = _engine_fn("_this_conversation")
-
-    assert ".answer(" in converse, "the turn does not hold a conversation — it drafts, like `ask`"
-    assert "_this_conversation(" in converse, "the answer no longer reads the conversation"
-    assert "transcript.record" in turn and "transcript.recent" in history, (
-        "the turn carries no memory, so every message is turn one")
-    assert "pending=" in converse and "_proposal_summary" in converse, (
-        "what is still staged does not reach the prompt — the role can describe a corpus that "
-        "does not include the draft it is holding")
-    # RECORDED WITH THE REPLY THAT IS SAID since 2026-12-13, no longer in `converse`: one that
-    # claimed an act not done is replaced, and its questions were put to nobody
-    assert "_record_the_decisions(" in _engine_fn("_acted") and (
-        "record_decisions(" in _engine_fn("_record_the_decisions")), (
-        "a request made of a human opens no loop, so nobody is ever reminded")
-
-
-def test_the_asking_turn_is_EXCLUDED_from_its_own_history():
-    """History is strictly what came BEFORE. The arrival row is already the question in the
-    prompt, and feeding it back makes the role answer a message it is being asked about twice."""
-    body = _engine_fn("_this_conversation")
-    assert "arrival_ts=arrival_ts" in _engine_fn("converse"), (
-        "the answer stopped handing the arriving turn to the history it reads")
-
-    # THE FILTER ITSELF, not the operator that happens to express it. The first version of this
-    # asserted `"!=" in body` and failed on `not (… == …)`, which is the same reading written the
-    # other way round — a guard that pins spelling instead of behaviour.
-    comprehension = body.split("transcript.recent_window(")[1].split(")")[0]
-    assert "arrival" in comprehension, (
-        "the history handed to the prompt is not filtered by the arriving turn, so the role is "
-        f"asked about a message that is already in its own conversation:\n{comprehension}")
-
-
 # ── the gap this file measured, and then closed ─────────────────────────────────────────────────
 
 #: Channels that match intents THEMSELVES rather than asking the core to. EMPTY since 2026-08-25:
@@ -949,38 +857,6 @@ def test_the_asking_turn_is_EXCLUDED_from_its_own_history():
 #: `_SAY_INTENTS` (E6) — are ONE since #266 slice 2: the turn engine's intents stage. A channel
 #: parsing on its own is the drift this set exists to name, and there is none left.
 _CHANNELS_STILL_DISPATCHING: set[str] = set()
-
-
-@pytest.mark.whole_tree
-def test_the_CORE_reads_a_typed_sentence_now_and_not_only_the_channel():
-    """The positive successor to a guard that measured this as a gap, and has outlived it.
-
-    THE GAP, AS MEASURED: `match_intent` had exactly ONE production caller, inside the Slack
-    handler. So "faz a triagem do board" typed into the panel got a conversational reply while the
-    same sentence in Slack ran the sweep — two surfaces doing different things with the same words,
-    which is what ADR-0038 rule 1 forbids.
-
-    The old test named the gap and told a reader to widen its allowlist when it closed, which would
-    have inverted its own claim while staying green. It is replaced rather than edited: a table
-    whose name says SLACK ONLY cannot be the guard for the core reaching it too."""
-    callers = set()
-    for path in (ROOT / "beeverforge").rglob("*.py"):
-        rel = str(path.relative_to(ROOT))
-        if rel == "beeverforge/product/intents.py":       # the definition, not a caller
-            continue
-        if re.search(r"\bmatch_intent\b", path.read_text()):
-            callers.add(rel)
-
-    core = {c for c in callers if not c.startswith("beeverforge/runtime/")}
-    assert core, (
-        "no core module reads a typed sentence — the intent matcher is reachable only from a "
-        "channel again, and a deployment without one cannot ask for a triage in its own words")
-
-    undocumented = callers - _CHANNELS_STILL_DISPATCHING - core
-    assert not undocumented, (
-        f"a second channel matches intents on its own: {sorted(undocumented)}. Two transports "
-        f"parsing a person's words independently is the drift ADR-0038 forbids — the words belong "
-        f"to the core, and a transport should be calling it rather than repeating it")
 
 
 def test_the_typed_sentence_is_ROUTED_through_perform_and_not_around_it():
@@ -1395,7 +1271,7 @@ def test_no_row_spends_an_agent_pass_in_the_CALLERS_process():
     So: a verb that reaches an agent may only be called from an ACTIVITY, never from a row. The
     row dispatches a workflow and waits."""
     verbs = _agent_spending_verbs((ROOT / "beeverforge/product/module.py").read_text())
-    assert {"review_needs_action", "baseline", "draft"} <= verbs, (
+    assert {"review_needs_action", "baseline"} <= verbs, (
         f"the derivation stopped finding known agent verbs ({sorted(verbs)}) — it has broken, and "
         f"a broken derivation reports an empty set, which reads as compliance")
 
@@ -1570,11 +1446,9 @@ async def test_product_baseline_asks_may_act_and_not_only_admin(monkeypatch):
     documentation with nobody on `product.admins` involved."""
     from beeverforge import actions
     from beeverforge.actions import catalog
-    from beeverforge.product import module as product_module
 
     project = type("_P", (), {"name": "acme", "language": "pt-BR", "product": None})()
     monkeypatch.setattr(catalog, "_product_module", lambda _n, **_k: (object(), project, None))
-    monkeypatch.setattr(product_module, "may_act", lambda *_a, **_k: False)
 
     dispatched = []
 
@@ -1587,9 +1461,16 @@ async def test_product_baseline_asks_may_act_and_not_only_admin(monkeypatch):
         return _Client(), None
 
     monkeypatch.setattr(catalog, "_connected", _connected)
-    outcome = await actions.perform("product_baseline", by=_actor(), project="acme", yes=True)
+    from beeverforge.identity.base import Subject
+
+    requester = actions.Actor(
+        id="t", display="t", via="panel",
+        subject=Subject(id="t", display="t", via="local", groups=("product",),
+                        roles=("requester",)))
+    outcome = await actions.perform("product_baseline", by=requester, project="acme", yes=True)
 
     assert not outcome.ok and outcome.code == actions.DENIED, outcome
+    assert "product-owner" in outcome.message, outcome.message
     assert not dispatched, "it dispatched the pass before finding out nobody authorised it"
 
 
@@ -1943,48 +1824,6 @@ async def test_a_HEALTHY_corpus_still_reports_what_it_sees(monkeypatch):
 _PRODUCT = type("_Product", (), {"enabled": True, "docs_repo": "acme/docs", "agent_name": ""})()
 
 
-class _Triaging:
-    """A product module that can read the board — and must never be asked to converse about it."""
-
-    def __init__(self, project=None, *, via=""):
-        self.answered: list[str] = []
-
-    def settle_acceptance(self, text):
-        return None
-
-    def triage_board(self, **_kw):
-        from beeverforge.product.triage import TriageReport
-
-        return TriageReport(), ""
-
-    def answer(self, question, **_kw):
-        self.answered.append(question)
-        raise AssertionError("it spent a conversational pass on a sentence it recognised")
-
-
-def test_a_typed_sentence_runs_the_triage_instead_of_talking_about_it(monkeypatch):
-    """The behaviour the gap was about, RUN on the worker's side of the one row. "faz a triagem do
-    board" typed into the panel used to come back as conversation while the same words in Slack
-    ran the sweep; the turn engine reads the intent before it converses, on every surface."""
-    from beeverforge.product import module as module_mod
-    from beeverforge.product.voice import triage_report
-    from beeverforge.runtime.temporal.activities import _conversation_turn
-    from beeverforge.runtime.temporal.io import TurnInput
-
-    module = _Triaging()
-    monkeypatch.setattr(module_mod, "ProductModule", lambda project, *, via="": module)
-    project = type("_P", (), {"name": "acme", "language": "pt-BR", "product": None})()
-
-    replies = _conversation_turn(project, TurnInput(product="project:acme", project="acme",
-                                                    conversation="acme", id="m1",
-                                                    text="faz a triagem do board"))
-
-    from beeverforge.product.triage import TriageReport
-
-    assert replies[-1].text == triage_report(TriageReport(), language="pt-BR", agent_name="")
-    assert module.answered == []
-
-
 @pytest.mark.asyncio
 async def test_an_unrecognised_sentence_still_reaches_the_CONVERSATION(monkeypatch):
     """The fallback, and it is the whole reason the table is small. A matcher that swallowed
@@ -2105,70 +1944,13 @@ def test_the_spend_scan_sees_the_TO_THREAD_shape_this_file_uses_three_lines_away
     for planted in (
         "async def _x():\n    r, e = await asyncio.to_thread(module.review_needs_action)\n",
         "async def _x():\n    r = await asyncio.to_thread(lambda: module.baseline(areas=None))\n",
-        "async def _x():\n    r = loop.run_in_executor(None, module.draft)\n",
+        "async def _x():\n    r = loop.run_in_executor(None, module.review_needs_action)\n",
     ):
         assert _spent_in_process(planted, verbs), f"the scan is blind to:\n{planted}"
 
     # …and the cheap verb in the same shape is still not accused
     assert not _spent_in_process(
         "async def _y():\n    r, e = await asyncio.to_thread(module.triage_board)\n", verbs)
-
-
-def test_a_typed_sentence_is_routed_from_the_door_the_PANEL_actually_opens():
-    """The gap was reopened by its own fix, and only a reachability question finds that.
-
-    `_say_as_an_intent` was wired into `product_say` — a row called by no panel button, no CLI
-    verb and no channel — while the panel's ONE free-text box called `product_ask`. So "faz a
-    triagem do board" still spent a drafting pass and came back as prose, while every guard stayed
-    green because they all drove `product_say` directly.
-
-    ONE ROW NOW (#266 slice 2), so the question is asked of it: the panel's box reaches
-    `product_say`, it dispatches the one turn, and the turn reads the typed sentence before it
-    converses. SINCE SLICE 5 the box is the product chat's socket, and what reaches the row is
-    the socket's server, performing it as the person who opened the socket."""
-    named = _rows_named_by_the_panel()
-    html = (ROOT / "beeverforge/api/panel.html").read_text()
-    chat = (ROOT / "beeverforge/api/product_chat.py").read_text()
-    assert "/api/product/stream" in html and '"product_say", by=actor' in chat, (
-        f"the panel's free-text box does not reach the one row — it offers {sorted(named)}")
-    assert "product_ask" not in named, "the panel still calls a row that no longer exists"
-    activities = parsed(ROOT / "beeverforge/runtime/temporal/activities.py")
-    turn_call = next(n for n in ast.walk(activities)
-                     if isinstance(n, ast.FunctionDef) and n.name == "_conversation_turn")
-    assert "turn(" in ast.unparse(turn_call), "the worker's side of the row skips the engine"
-    assert "match_intent(" in _engine_fn("intents"), "the engine no longer reads a typed intent"
-
-
-@pytest.mark.asyncio
-async def test_the_ASK_box_runs_the_triage_rather_than_drafting_about_it(monkeypatch):
-    """RUN through the row the panel really calls, end to end: the row, the door it sends
-    through, the read-only answer the worker gives it beside any turn (#266 slice 3 — a triage is
-    one of the engine's `FAST` intents), and the engine's intents stage — with the engine's client
-    standing in for Temporal and running the worker's own function in-process."""
-    from beeverforge import actions
-    from beeverforge.actions import catalog
-    from beeverforge.product import module as module_mod
-    from beeverforge.product.triage import TriageReport
-    from beeverforge.product.voice import triage_report
-    from tests.the_door_in_process import DoorInProcess
-
-    module = _Triaging()
-    project = type("_P", (), {"name": "acme", "language": "pt-BR", "product": _PRODUCT})()
-    monkeypatch.setattr(catalog, "_product_module", lambda _n, **_k: (module, project, None))
-    monkeypatch.setattr(module_mod, "ProductModule", lambda project, *, via="": module)
-    engine = DoorInProcess(project)
-
-    async def _connected():
-        return engine, None
-
-    monkeypatch.setattr(catalog, "_connected", _connected)
-    outcome = await actions.perform("product_say", by=_actor(), project="acme",
-                                    message="faz a triagem do board")
-
-    assert outcome.ok, outcome.message
-    assert [a.fast for a in engine.arrivals] == [True], "the triage waited for a turn"
-    assert outcome.message == triage_report(TriageReport(), language="pt-BR", agent_name="")
-    assert module.answered == [], "it spent a drafting pass on a sentence it recognised"
 
 
 def test_the_waiting_sentence_speaks_the_CLIENTS_language_and_no_slugs():

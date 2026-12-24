@@ -1240,7 +1240,7 @@ def _from_the_command_line(w, monkeypatch, *argv):
 
             return nothing_running()
 
-        async def start_workflow(self, run, params, *, id, task_queue):  # noqa: A002
+        async def start_workflow(self, run, params, *, id, task_queue, **_kw):  # noqa: A002
             started.append(id)
 
             async def result():
@@ -1252,6 +1252,8 @@ def _from_the_command_line(w, monkeypatch, *argv):
         return _Engine()
 
     monkeypatch.setattr(starter, "connect_at_birth", connect)
+    # this engine lists nothing, so the place of a card started a moment ago is not kept either
+    monkeypatch.setattr("beeverforge.runtime.lane_places.GIVEN_FOR", 0.0)
     monkeypatch.setattr(starter, "resolve_box_image", lambda project, sandbox: "")
     monkeypatch.setattr(sys, "argv", ["starter", w.project.name, *argv, "--sandbox", "worktree"])
     try:
@@ -1591,6 +1593,124 @@ async def test_the_poller_starts_only_what_its_door_verified(env):
     assert started == [["12"]] and result == {"acme": ["12"]}
 
 
+# ── what one check of a card may spend ──────────────────────────────────────────────────────────
+
+def _stopped(summary: str, *, turns=None):
+    """A model whose one check of a card ends at a limit."""
+    from beeverforge.contracts import AgentRunResult
+
+    return lambda **_kw: AgentRunResult(ok=False, summary=summary, num_turns=turns)
+
+
+def test_the_turns_of_a_check_are_a_setting_named_where_it_stops(monkeypatch):
+    from beeverforge.adapters.agent.base import REHEARSAL_TURNS_VARIABLE
+    from beeverforge.adapters.agent.claude_code import ClaudeCodeAdapter
+
+    adapter = ClaudeCodeAdapter(max_turns=200)
+
+    def turns() -> str:
+        said = adapter._cli("p", harness="/usr/bin/claude", tools=["Read"], model=None,
+                            phase="size")
+        return said.split("--max-turns", 1)[1].split()[0]
+
+    monkeypatch.setenv(REHEARSAL_TURNS_VARIABLE, "90")
+    assert turns() == "90"
+    monkeypatch.setenv(REHEARSAL_TURNS_VARIABLE, "900")
+    assert turns() == "200", "never past the pass's own"
+
+    ended = json.dumps({"type": "result", "subtype": "error_max_turns", "is_error": True,
+                        "num_turns": 90})
+
+    class Box:
+        def harness_path(self, name):
+            return name
+
+        def run(self, **_kw):
+            return 1, ended
+
+    def summary(phase: str) -> str:
+        return adapter._invoke_once(Box(), SimpleNamespace(path="."), "p", phase, tools=["Read"],
+                                    model=None, context=None).summary
+
+    monkeypatch.setattr(adapter, "_write_transcript", lambda *a: None)
+    assert summary("size") == ("it reached the 90-turn limit of one check of a card without "
+                               "finishing (`BEEVERFORGE_REHEARSAL_MAX_TURNS`)")
+    assert "BEEVERFORGE_MAX_TURNS" in summary("execute")
+
+
+def test_a_check_has_a_clock_of_its_own_whichever_harness_runs_it(monkeypatch, world):
+    from beeverforge.adapters.agent.base import REHEARSAL_TIMEOUT_VARIABLE
+    from beeverforge.adapters.sandbox.timeouts import timeout_result
+    from beeverforge.contracts import AgentRunResult
+    from beeverforge.observability import limits
+    from beeverforge.runtime import rehearsal
+    from beeverforge.runtime.temporal import poller
+
+    waited = []
+
+    class Box:
+        kept = "yes"
+
+        def run(self, *, timeout=None, **_kw):
+            waited.append(timeout)
+            return timeout_result("claude", timeout) if len(waited) < 3 else (0, "ok")
+
+    class Harness:
+        def size(self, *, sandbox, workspace, context):
+            assert sandbox.kept == "yes", "the box is the box"
+            sandbox.run(workspace=workspace, command="claude", timeout=4 * 3600)
+            return AgentRunResult(ok=False, summary="timed out")
+
+    monkeypatch.setattr("beeverforge.adapters.sandbox.registry.judging_worktree",
+                        lambda *a, **k: Box())
+    monkeypatch.setattr("beeverforge.adapters.agent.build_techlead", lambda p: Harness())
+    ref = queued(world)
+
+    def check():
+        ticket = _tracker(world).get_ticket(ref)
+        return rehearsal.ask(world.project, ticket, checkout=None, manifest=world_manifest())
+
+    assert check().summary.startswith("it was stopped after 18 minutes")
+    monkeypatch.setenv(REHEARSAL_TIMEOUT_VARIABLE, "7200")
+    said = check().summary
+    assert said.startswith("it was stopped after 40 minutes") and REHEARSAL_TIMEOUT_VARIABLE in said
+    assert check().summary == "timed out", "a run that ended by itself is not the clock's"
+    assert waited == [1080, 2400, 2400]
+    assert limits.counted("acme") == {"rehearsal.time": 2}
+    assert poller._READY_PER_CARD.total_seconds() > rehearsal.SECONDS_AT_MOST + 120
+
+
+def world_manifest():
+    from beeverforge.contracts import Manifest
+
+    return Manifest(validate={"test": "true"})
+
+
+def test_a_card_whose_check_reaches_its_limit_is_named_and_not_paid_for_at_every_poll(
+        world, monkeypatch):
+    from beeverforge.adapters.agent.base import REHEARSAL_TURNS_VARIABLE
+    from beeverforge.observability import limits
+
+    asked, now = [], [1000.0]
+    monkeypatch.setattr(ready.time, "time", lambda: now[0])
+    stopped = _stopped(f"it reached the 40-turn limit (`{REHEARSAL_TURNS_VARIABLE}`)")
+    monkeypatch.setattr(type(world.model), "ask", lambda self, **kw: asked.append(1) or stopped())
+    ref = queued(world)
+
+    answers = [door(world, ref) for _ in range(ready.TRIES + 3)]
+
+    assert not any(a.ok for a in answers)
+    assert all(REHEARSAL_TURNS_VARIABLE in a.could_not_run for a in answers)
+    assert len(asked) == ready.TRIES, "paid for at every poll, for ever"
+    [operators] = world.told
+    assert REHEARSAL_TURNS_VARIABLE in operators
+    assert limits.counted("acme")["rehearsal.turns"] == ready.TRIES
+
+    assert not ready.before_the_lane(world.project, ref, by="the Tech Lead").ok
+    assert len(asked) == ready.TRIES + 1, "somebody who starts it is not made to wait"
+    now[0] += ready.SPENT_AGAIN_S + 1
+    door(world, ref)
+    assert len(asked) == ready.TRIES + 2 and len(world.told) == 1
 def test_a_recorded_ready_verdict_is_not_judged_again_for_a_criterion_no_pass_can_produce(world):
     from beeverforge.runtime import endings, ready
 

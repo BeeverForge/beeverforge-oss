@@ -45,6 +45,9 @@ from beeverforge.product import shared
 log = logging.getLogger("beeverforge.product.action_sessions")
 
 NOW, SOON, GATE = "now", "soon", "gate"
+#: The trigger of a question about a card whose change waits for a person's merge
+#: (`runtime/temporal/asks.py::AT_THE_MERGE`): grouped as `gate`, whose answer moves no card.
+AT_THE_MERGE = "merge"
 GROUPS = (NOW, SOON, GATE)
 #: The four kinds of block the product owner is asked about, said as the page words them.
 DECISION, YES_NO, DOCUMENT, NOT_READY = "decision", "yes-no", "document", "not-ready"
@@ -83,13 +86,26 @@ def kind_of(question: str, *, group: str, trigger: str = "") -> str:
     start check's own question), a missing document (material the builder cannot open), a yes or a
     no, or a decision."""
     text = " ".join(str(question or "").split())
-    if group == GATE or trigger == "gate":
+    if (group == GATE and trigger != AT_THE_MERGE) or trigger == "gate":
         return NOT_READY
     if trigger == "material" or _MATERIAL.search(text):
         return DOCUMENT
     if text.endswith("?") and _YES_NO.match(text) and " or " not in text.lower():
         return YES_NO
     return DECISION
+
+
+def _where_it_stands(trigger: str, group: str) -> str:
+    """The group a question is worded by: a card at its merge has words of its own."""
+    return AT_THE_MERGE if trigger == AT_THE_MERGE else group
+
+
+def asked_at_its_merge(project, card: str) -> bool:
+    """Whether a person was asked something about `card` while its merge waited for one, and has
+    not answered: the Tech Lead has nothing to do about it until they do."""
+    item = find(_product(project), card=card)
+    return (item is not None and item.about.get("trigger") == AT_THE_MERGE
+            and not item.about.get("settled_at"))
 
 
 def _say(key: str, language, **params) -> str:
@@ -254,8 +270,12 @@ def open_session(project, *, ticket=None, to_person: list[str], found: str = "",
              "question": " / ".join(questions), "questions": questions,
              "requester": requester, "marker": marker,
              "trigger": trigger, "asked_at": asked_at, "blocks": _say(
-                 f"action.blocks.{'requirement' if not card else group}", language, card=subject),
+                 f"action.blocks.{'requirement' if not card else _where_it_stands(trigger, group)}",
+                 language, card=subject),
              "settled_at": "", "settled_by": "", "settled_where": "", "answer": "",
+             # …the check may have read the text before; the Tech Lead asks after what it writes
+             "text_changed_at": ("" if not card or trigger in ("techlead", AT_THE_MERGE)
+                                 else _corrected_lately(project, card)),
              "proposed": " ".join(str(proposed or "").split())[:MAX_ANSWER * 2]}
     item, reopened = shared.ensure_action(product, key, name=title or subject,
                                           by=requester or "techlead", about=about, at=asked_at)
@@ -387,50 +407,9 @@ def after_a_proposal(project, result, draft, *, asked_by: str, language=None) ->
 
 # ── composing the answer ───────────────────────────────────────────────────────────────────────
 
-_PROMPT = """You are the product role. The Tech Lead asked the person a question the record could \
-not settle, and the person is talking it through with you.
-
-Question: {question}
-
-Dialogue so far:
-{dialogue}
-
-Latest message: {latest}
-
-Decide whether the person has now settled the point. If so, write what you will pass on to the \
-Tech Lead: one or two plain sentences that use only what the person said, never what you assume. \
-Write it in {record} (the key "record") and the same text in {person} (the key "person").
-{open_questions}Reply with ONLY a JSON object: {shape}."""
-
-_SHAPE = '{"settled": true|false, "record": "...", "person": "..."}'
-
-#: WHICH OF THE OPEN QUESTIONS THE ANSWER SETTLES is said by the model that composes the answer, by
-#: INDEX — never found by comparing words, which settles a question the person never answered
-#: because it resembles one they did.
-_OPEN_QUESTIONS = """The requirement's open questions, numbered:
-{numbered}
-In the key "settles" list the numbers of the questions the person's answers settle: only those the \
-person answered, and an empty list when none. {spoken}
-"""
-_SHAPE_WITH_QUESTIONS = ('{{"settled": true|false, "record": "...", "person": "...", '
-                         '"settles": [numbers]{spoken_key}}}')
-_SPOKEN = ('In the key "spoken" write every one of the numbered questions in {person}, entry for '
-           "entry, in the same order.")
-
 
 def numbered(questions) -> str:
     return "\n".join(f"{n}. {q}" for n, q in enumerate(questions, 1))
-
-
-def open_questions_block(questions, *, person: str, record: str) -> tuple[str, str]:
-    """`(text, shape)` — the part of a prompt that asks which of `questions` the answer settles,
-    and the JSON shape that includes it. The questions are said in the person's language too when
-    it is not the record's."""
-    spoken = bool(person) and person != record
-    text = _OPEN_QUESTIONS.format(numbered=numbered(questions),
-                                  spoken=_SPOKEN.format(person=person) if spoken else "")
-    shape = _SHAPE_WITH_QUESTIONS.format(spoken_key=', "spoken": ["..."]' if spoken else "")
-    return text, shape
 
 
 def settled_questions(got: dict, questions) -> list[str]:
@@ -496,35 +475,6 @@ def _json_of(text: str) -> dict | None:
     except ValueError:
         return None
     return found if isinstance(found, dict) else None
-
-
-def compose_answer(project, module, *, question: str, dialogue: str, latest: str,
-                   record_language: str, person_language: str,
-                   questions=()) -> dict | None:
-    """What the PO will pass to the Tech Lead, composed from the WHOLE dialogue by one model call:
-    `{"record": …, "shown": …, "settles": […], "spoken": {…}}` in the record's language and the
-    person's — or None when the PO judges the point not yet settled. RAISES when the model could
-    not be asked.
-
-    `questions` are the open questions of the requirement the conversation is about (a gate
-    session): the same call says WHICH of them the answer settles, by index (`settles`, as the
-    questions' texts), and says them in the person's language (`spoken`)."""
-    record, person = record_language or "en", person_language or record_language or "en"
-    questions = [str(q) for q in questions or ()]
-    block, shape = (open_questions_block(questions, person=person, record=record)
-                    if questions else ("", _SHAPE))
-    prompt = _PROMPT.format(question=question, dialogue=dialogue.strip() or "(nothing yet)",
-                            latest=latest, record=record, person=person,
-                            open_questions=block, shape=shape)
-    got = _json_of(ask_the_model(project, module, prompt))
-    if not got or got.get("settled") is not True:
-        return None
-    said = " ".join(str(got.get("record") or "").split())[:MAX_ANSWER]
-    shown = " ".join(str(got.get("person") or "").split())[:MAX_ANSWER] or said
-    if not said:
-        return None
-    return {"record": said, "shown": shown, "settles": settled_questions(got, questions),
-            "spoken": spoken_questions(got, questions)}
 
 
 # ── the list ───────────────────────────────────────────────────────────────────────────────────
@@ -650,12 +600,67 @@ def after_the_card_moved(project, card: str, event, *, by: str, facts=None,
     return done
 
 
+def the_text_changed(project, card: str) -> None:
+    """The Tech Lead wrote a new text on `card`: each question still open about it was asked of the
+    text before. IT STAYS OPEN, because nobody here can tell that the new text answers it, and what
+    it holds it goes on holding; whoever reads it is told (`as_asked`). SEEN IN USE:
+    a card was put right, its question stood as it was, and the person was asked eight times in
+    eight for what they had decided, and told in three that the card still said the old rule. NEVER
+    RAISES: the card is written whatever this could do."""
+    ref = _bare(card)
+    try:
+        path = _corrected(project, ref)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+        for item in shared.listed(_product(project)):
+            about = item.about
+            if (item.kind == shared.KIND_ACTION and not about.get("settled_at")
+                    and ref in {str(about.get("card") or ""), *(about.get("cards") or [])}):
+                shared.update_action(_product(project), item.key, text_changed_at=_moment())
+    except Exception as exc:  # noqa: BLE001 — the card is written; its questions read as before
+        log.warning("BEEVERFORGE_NEEDS_ACTION_NOT_MARKED card=%s (%s) — a question open about it "
+                    "does not say that its text changed since", ref, str(exc)[:160])
+
+
+def _corrected(project, ref: str):
+    from beeverforge.roles import places
+
+    return places.shelf(project) / "cards" / ref / "corrected"
+
+
+def _corrected_lately(project, ref: str) -> str:
+    """When the text of `ref` was last written anew, if that was while a check that ends now may
+    have been reading the text before; "" when it was not, or cannot be told."""
+    try:
+        at = _corrected(project, ref).stat().st_mtime
+    except OSError:
+        return ""
+    return (datetime.fromtimestamp(at, UTC).isoformat(timespec="seconds")
+            if abs(datetime.now(UTC).timestamp() - at) < LATELY else "")
+
+
+def as_asked(about: dict, changed: str = "") -> str:
+    """The question of a conversation, and BEFORE it `changed`, when the card's text was written
+    anew since, or just before: whoever tells a long question cuts its end."""
+    asked = " ".join(str(about.get("question") or "").split())
+    return f"{changed or TEXT_CHANGED} {asked}" if about.get("text_changed_at") else asked
+
+
+#: The seconds a check of a card may take, reading it to asking about it.
+LATELY = 900
+#: Said to a role before a question whose card was corrected.
+TEXT_CHANGED = ("(The card was corrected since, or just before, and may say it already: read it "
+                "before you say that this is undecided.)")
+
+
 def settle_requirement(project, number, *, how: str, by: str, language=None) -> list[str]:
-    """THE REQUIREMENT WAS ACCEPTED OR DROPPED (K4): every OPEN needs-action conversation about
-    requirement `number` and no card is settled, with one line that says so. `how` is `accepted`
-    or `dropped`. NEVER RAISES, as `after_the_card_moved`."""
-    if how not in ("accepted", "dropped"):
-        raise ValueError(f"a requirement is settled as accepted or dropped, not {how!r}")
+    """THE REQUIREMENT WAS ACCEPTED, DROPPED OR REPLACED (K4): every OPEN needs-action conversation
+    about requirement `number` and no card is settled, with one line that says so. `how` is
+    `accepted`, `dropped`, `replaced`, or `revised` by a text that asks nothing. NEVER RAISES, as
+    `after_the_card_moved`."""
+    if how not in ("accepted", "dropped", "replaced", "revised"):
+        raise ValueError(f"a requirement is settled as accepted, dropped, replaced or revised, "
+                         f"not {how!r}")
     done: list[str] = []
     try:
         for item in shared.listed(_product(project)):
@@ -1163,8 +1168,16 @@ def give_answer(project, module, entry: dict, *, by: str) -> Given:
                    else "action.ack.requirement", language,
                    card=f"REQ-{int(number):04d}" if number.isdigit() else "the requirement")
     else:
-        ack = _say("action.ack.gate" if gate else "action.ack.conversation", language,
-                   card=_shown(card))
+        trigger = str(item.about.get("trigger") or "")
+        # THE TECH LEAD'S OWN QUESTION: the card is queued, by the start check, only when the
+        # role that understood the answer said it goes on; else it is written and nothing starts
+        from beeverforge.product import shared_files
+
+        queued = (gate and trigger == "techlead" and bool(entry.get("goes_on"))
+                  and shared_files.ask_to_queue(project, _bare(card), by=by).ok)
+        ack = _say("action.ack." + ("conversation" if queued else
+                                    _where_it_stands(trigger, GATE) if gate else "conversation"),
+                   language, card=_shown(card))
     _record(project, item.key, "techlead", ack, actor="techlead", offset=10)
     if not card and number.isdigit():
         # A REQUIREMENT'S GATE IS SETTLED WHEN NOTHING IS LEFT OPEN IN ITS DOCUMENT, not when an

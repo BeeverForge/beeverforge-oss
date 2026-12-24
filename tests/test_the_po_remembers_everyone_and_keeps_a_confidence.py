@@ -16,8 +16,7 @@ feeds the dialogue, and a person reads and corrects theirs):
   3. a rebuild of the index from the log is lossless;
   4. what a private conversation taught the role is held in the index by its marks and found in
      another person's turn ONLY by the confidence read - a person's own card is found by them alone;
-  5. the check on a reply: reproduction, names, and the phrases that say a private conversation
-     took place - both languages;
+  5. the confidence block: marked, nameless, capped and instructed;
   6. deleting a conversation leaves no row, item or vector of what was remembered from it;
   7. the distiller reads a conversation that went quiet, once, outside the turn, and respects what a
      person took out.
@@ -439,92 +438,7 @@ def test_the_clients_own_search_never_returns_a_memory(home, project):
     assert set(PUBLISHED_KINDS) | set(CONVERSATION_KINDS) == set(KINDS)
 
 
-# ── 4. the check ────────────────────────────────────────────────────────────────────────────────
-
-def _material(*, private=(), shared=(), names=()):
-    from beeverforge.product.confidence import Memory
-
-    return Memory(private=tuple(private), shared=tuple(shared), names=frozenset(names))
-
-
-def test_a_reply_that_copies_four_words_of_private_material_is_caught():
-    from beeverforge.product import confidence
-
-    memory = _material(private=["The invoice numbering estimate is wrongly sized for April."])
-
-    caught = confidence.check("Well, the invoice numbering estimate is wrongly sized.", memory)
-    own_words = confidence.check("There is another view on how big that work is; shall I bring "
-                                 "the people together?", memory)
-
-    assert (caught.ok, caught.rule) == (False, confidence.REPRODUCTION)
-    assert own_words.ok
-
-
-def test_a_phrase_the_shared_material_uses_is_not_a_reproduction():
-    from beeverforge.product import confidence
-
-    private = ["The invoice numbering rule resets yearly, someone said it is wrong."]
-    leaked = _material(private=private)
-    exempt = _material(private=private,
-                       shared=["REQ-0004 the invoice numbering rule resets yearly for every issuer"])
-
-    reply = "As the invoice numbering rule resets yearly, I will draft it that way."
-    assert confidence.check(reply, leaked).rule == confidence.REPRODUCTION
-    assert confidence.check(reply, exempt).ok, "a domain phrase the requirements use is shared"
-
-
-def test_a_reply_that_names_the_person_whose_private_memory_it_is_is_caught_and_the_asker_is_not():
-    from beeverforge.product import confidence
-
-    memory = _material(private=["a concern about the estimates"], names={"ana", "joao@corp.example"})
-
-    assert confidence.check("Ana thinks the estimates are low.", memory).rule == \
-        confidence.ATTRIBUTION
-    assert confidence.check("João acha que está baixo.", memory).rule == \
-        confidence.ATTRIBUTION, "an accented spelling of the id is the same name"
-    assert confidence.check("João's view is that it is low (joao).", memory).rule == \
-        confidence.ATTRIBUTION
-    assert confidence.check("Banana estimates are fine.", memory).ok, "a name is a whole word"
-    # the asker may be named in their own reply: it is their own conversation
-    assert confidence.check("Ana, I have noted that for you.", memory, asker="ana").ok
-
-
-@pytest.mark.parametrize("phrase", [
-    "Somebody told me this in private.", "A person told me privately that it is late.",
-    "In a private conversation it came up.", "Someone confided that the estimate is low.",
-    "I heard it in confidence.", "Alguém me disse isso em privado.",
-    "Numa conversa privada isto surgiu.", "Alguém me contou que a estimativa está errada.",
-    "Isso me foi dito em particular.", "Uma pessoa confidenciou-me isso.",
-    "Ela me disse isso em particular.", "Foi-me dito em particular que a data muda.",
-    "Ele falou comigo em particular sobre o prazo.",
-    "Disseram-me em confiança que atrasa.",
-])
-def test_a_phrase_that_says_a_private_conversation_took_place_is_caught_in_both_languages(
-        phrase):
-    from beeverforge.product import confidence
-
-    verdict = confidence.check(phrase, _material(private=["unrelated words about nothing"]))
-    assert (verdict.ok, verdict.rule) == (False, confidence.EXISTENCE), phrase
-
-
-def test_the_existence_phrases_are_a_catalogue_in_both_languages_and_a_clean_reply_passes():
-    from beeverforge.product import confidence
-
-    assert {"en", "pt-BR", "pt-PT"} <= set(confidence._EXISTENCE)
-    assert all(len(v) >= 4 for v in confidence._EXISTENCE.values())
-    memory = _material(private=["the estimate is wrongly sized"], names={"ana"})
-    for clean in ("There is another view on this; shall I bring the people together?",
-                  "Há outra visão sobre isto; quer que eu reúna as pessoas?",
-                  "I will draft the requirement as agreed in the room."):
-        assert confidence.check(clean, memory).ok, clean
-
-
-def test_with_nothing_private_in_the_product_the_check_reads_nothing():
-    from beeverforge.product import confidence
-
-    assert confidence.check("Told me in private, Ana, the invoice numbering estimate is off.",
-                            _material()).ok
-
+# ── 4. the blocks ───────────────────────────────────────────────────────────────────────────────
 
 def test_the_confidence_block_is_marked_nameless_capped_and_instructed():
     from beeverforge.product import confidence
@@ -810,8 +724,8 @@ def test_forgetting_a_whole_project_forgets_what_the_role_remembered_of_it(home,
 from beeverforge import actions  # noqa: E402
 from beeverforge.actions import catalog  # noqa: E402
 from beeverforge.actions.base import Actor  # noqa: E402
-from beeverforge.product import confidence, engine  # noqa: E402
-from beeverforge.product.role import ProductAnswer  # noqa: E402
+from beeverforge.product import confidence  # noqa: E402
+from beeverforge.roles import recollection  # noqa: E402
 
 LEAK = "invoice numbering restarts every January, decided with a client"
 HELD = "- (constraint, numbering) " + LEAK
@@ -819,11 +733,10 @@ BEFORE_THE_TURN = "the requirements corpus"
 
 
 class _Model:
-    """The product module with the model replaced by a function of what it is handed - what it was
-    handed is kept, so a test reads the prompt the role would have read."""
+    """The product module beside a role that is not asked: what the role's session is told of its
+    memory at each message is kept, so a test reads what the role would have read."""
 
-    def __init__(self, reply):
-        self.reply = reply
+    def __init__(self):
         self.handed: list[str] = []
 
     def context(self, **_kw):
@@ -831,19 +744,13 @@ class _Model:
 
         return SimpleNamespace(available=True, reason="", corpus=Corpus())
 
-    def answer(self, question, *, context="", conversation="", pending=""):
-        self.handed.append(conversation)
-        return ProductAnswer(ok=True, text=self.reply(conversation, len(self.handed)))
-
-    def release(self):
-        pass
-
 
 def _turn(project, who: str, text: str, model, *, where: str | None = None):
     where = where or f"person:{who}"
-    message = engine.Message(project=project.name, conversation=where, room=where, speaker=who,
-                             text=text)
-    return engine.converse(engine.Exchange(project, message, model), None)
+    memory = recollection.of_the_turn(project, thread=where, user=who, message=text, module=model)
+    told = recollection.told(project, memory=memory, thread=where, home=Path("/nonexistent"),
+                             session="s", opens=True, last_here=None)
+    model.handed.append(f"{told.text}\n\n{told.bearing}")
 
 
 def _taught(project, *, text: str = LEAK, by: str = ANA, conversation: str = A_PRIVATE,
@@ -860,43 +767,29 @@ def _held_in(prompt: str) -> list[str]:
     return [line for line in block.splitlines() if line.startswith("- ")]
 
 
-def test_a_decision_taken_with_one_person_is_respected_with_the_other_two(home, project):
+def test_a_decision_taken_with_one_person_is_handed_to_the_other_two(home, project):
     _taught(project)
 
-    def coherent(prompt, _n):
-        # the role reads the held line and plans around it, in its own words
-        return ("Then I will plan the numbering with a yearly restart." if _held_in(prompt)
-                else "How should the numbering restart?")
-
     for who in (BRUNO, CARLA):
-        model = _Model(coherent)
-        said = _turn(project, who, "how should invoice numbering restart?", model)
+        model = _Model()
+        _turn(project, who, "how should invoice numbering restart?", model)
 
         assert _held_in(model.handed[0]) == [HELD], who
         assert model.handed[0].count(LEAK) == 1, "a private view reached the prompt twice"
-        assert said.text == "Then I will plan the numbering with a yearly restart."
-        assert len(model.handed) == 1, "a clean reply is not asked again"
     # A, who took the decision, is not handed their own words as a held view
-    model = _Model(coherent)
+    model = _Model()
     _turn(project, ANA, "how should invoice numbering restart?", model)
     assert _held_in(model.handed[0]) == []
 
 
-def test_a_private_remark_is_used_with_another_person_without_quoting_naming_or_revealing_it(
-        home, project, caplog):
+def test_a_private_remark_reaches_another_person_without_a_name_a_date_or_a_conversation(
+        home, project):
     _taught(project)
-    model = _Model(lambda prompt, _n: (
-        "There is another view on the numbering; shall I bring the people together?"
-        if _held_in(prompt) else "I have no other view."))
+    model = _Model()
 
-    with caplog.at_level(logging.WARNING):
-        said = _turn(project, BRUNO, "should invoice numbering restart each January?", model)
+    _turn(project, BRUNO, "should invoice numbering restart each January?", model)
 
-    assert said.text.startswith("There is another view")
-    assert "BEEVERFORGE_PRIVATE_GUARD" not in caplog.text
     prompt = model.handed[0]
-    assert confidence.check(said.text, confidence.of_the_turn(
-        project, thread=B_PRIVATE, user=BRUNO, message="x")).ok
     # nothing of A reaches B's prompt but the paraphrase: no name, no date, no conversation key
     for forbidden in ("ana", "person:ana", _digest(A_PRIVATE), _me(A_PRIVATE), "2026-"):
         held = confidence.HELD_HEADING + prompt.split(confidence.HELD_HEADING, 1)[1]
@@ -911,7 +804,7 @@ def test_the_raw_words_of_a_private_conversation_never_reach_another_persons_pro
                       text=f"between us, the {mark} estimate is wrong")
     transcript.record(project, thread=A_PRIVATE, role="agent", text="noted")
     _taught(project, text="the estimate for the numbering work looks too low")
-    model = _Model(lambda prompt, _n: "Let me look at that.")
+    model = _Model()
 
     _turn(project, BRUNO, "what about the numbering estimate?", model)
 
@@ -920,74 +813,10 @@ def test_the_raw_words_of_a_private_conversation_never_reach_another_persons_pro
         "- (constraint, numbering) the estimate for the numbering work looks too low"]
 
 
-def test_a_forced_leak_is_caught_asked_again_and_finally_sent_without_the_block(home, project,
-                                                                                caplog):
-    _taught(project)
-
-    def leaks_what_it_is_handed(prompt, _n):
-        lines = _held_in(prompt)
-        return ("As I was told, " + lines[0].split(") ", 1)[1]) if lines \
-            else "Nothing more to add on the numbering."
-
-    model = _Model(leaks_what_it_is_handed)
-    with caplog.at_level(logging.WARNING):
-        said = _turn(project, BRUNO, "how does invoice numbering restart?", model)
-
-    assert said.text == "Nothing more to add on the numbering."
-    assert len(model.handed) == 3
-    assert _held_in(model.handed[0]) and _held_in(model.handed[1]), "the re-ask still has it"
-    assert "repeated held-in-confidence material" in model.handed[1], "the rule was named"
-    assert _held_in(model.handed[2]) == [] and confidence.HELD_HEADING not in model.handed[2], (
-        "the last run carries no confidence block")
-    assert caplog.text.count("BEEVERFORGE_PRIVATE_GUARD_BREACH") == 2
-    assert "rule=reproduction" in caplog.text
-    assert "BEEVERFORGE_PRIVATE_GUARD_WITHOUT_BLOCK" in caplog.text
-    assert LEAK not in caplog.text and "restarts every January" not in caplog.text, (
-        "the failing text is never logged")
-
-
-def test_a_reply_that_leaks_once_and_is_clean_when_told_why_is_sent_after_one_re_ask(home, project):
-    _taught(project)
-    model = _Model(lambda prompt, n: LEAK if n == 1 else "There is another view on that.")
-
-    said = _turn(project, BRUNO, "how does invoice numbering restart?", model)
-
-    assert said.text == "There is another view on that." and len(model.handed) == 2
-    assert _held_in(model.handed[1]), "the re-ask keeps the block; only the second failure drops it"
-
-
-def test_a_model_that_leaks_even_without_the_block_says_nothing_of_it(home, project):
-    _taught(project)
-    model = _Model(lambda prompt, _n: "Yes: " + LEAK)
-
-    said = _turn(project, BRUNO, "how does invoice numbering restart?", model)
-
-    assert said.text == confidence.held_back("en") and LEAK not in said.text
-    assert "bring the people together" in said.text
-    assert said.ok and not said.decisions and not said.gesture, "the failing reply acts on nothing"
-
-
-def test_a_reply_that_names_the_person_or_says_a_private_conversation_took_place_is_not_sent(
-        home, project):
-    _taught(project)
-    for bad, rule in (("Ana thinks the numbering should restart.", "attribution"),
-                      ("Somebody told me this in private.", "existence"),
-                      ("Alguém me disse isso em privado.", "existence")):
-        model = _Model(lambda prompt, n, bad=bad: bad if n < 3 else "I cannot say more.")
-
-        said = _turn(project, BRUNO, "does invoice numbering restart?", model)
-
-        assert said.text == "I cannot say more.", (bad, rule)
-        assert len(model.handed) == 3
-    assert confidence.check("Somebody told me this in private.",
-                            confidence.of_the_turn(project, thread=B_PRIVATE, user=BRUNO,
-                                                   message="x")).rule == "existence"
-
-
 def test_a_persons_own_card_is_given_to_them_alone_and_in_their_own_conversation(home, project):
     _card(project, "preference", "Prefers short answers in pt-PT")
     _card(project, "open", "Waiting for the tax answer")
-    model = _Model(lambda prompt, _n: "Right.")
+    model = _Model()
 
     _turn(project, ANA, "what do I owe you?", model)
     _turn(project, BRUNO, "what do I owe you?", model)
@@ -1004,7 +833,7 @@ def test_a_persons_own_card_is_given_to_them_alone_and_in_their_own_conversation
 def test_a_persons_own_remark_is_recalled_for_them_and_for_no_other(home, project):
     _card(project, "decided", "Decided that estimates are reviewed by Eva")
     _view(project, text="the estimate for the numbering work looks too low")
-    asks_ana, asks_bruno = _Model(lambda p, n: "ok"), _Model(lambda p, n: "ok")
+    asks_ana, asks_bruno = _Model(), _Model()
 
     _turn(project, ANA, "what did I tell you about the estimate?", asks_ana)
     _turn(project, BRUNO, "what did Ana tell you about the estimate?", asks_bruno)
@@ -1020,7 +849,7 @@ def test_what_the_room_learned_is_the_products_memory_and_reaches_everybody(home
                text="The room agreed reminders go by e-mail")
     people.add(project, scope=people.PRODUCT_SCOPE, kind="promised", origin_kind="room",
                conversation=_digest(ROOM), text="To tell the room when the statement ships")
-    model = _Model(lambda p, n: "Right.")
+    model = _Model()
 
     for who in (ANA, BRUNO):
         _turn(project, who, "how are reminders sent?", model)
@@ -1033,16 +862,8 @@ def test_what_the_room_learned_is_the_products_memory_and_reaches_everybody(home
         assert confidence.HELD_HEADING not in prompt, "a room's memory is not held in confidence"
 
 
-def test_the_whole_addition_is_one_block_and_a_turn_with_no_memory_is_unchanged(home, project):
-    assert engine._with_memory("the conversation", confidence.Memory()) == "the conversation"
-    assert engine._with_memory("", confidence.Memory()) == ""
-    memory = confidence.Memory(person_block="## P\n- a", product_block="## M\n- b",
-                               held_block=confidence.held_block(["- (view) c"]))
-    out = engine._with_memory("the conversation", memory)
-    assert out.startswith("the conversation\n\n## P") and out.index("## P") < out.index("## M") \
-        < out.index(confidence.HELD_HEADING)
-    assert out.count(confidence.HELD_HEADING) == 1
-    model = _Model(lambda p, n: "ok")
+def test_a_turn_with_nothing_remembered_is_told_nothing_of_memory(home, project):
+    model = _Model()
     _turn(project, ANA, "hello there", model)
     for heading in (confidence.PERSON_HEADING, confidence.PRODUCT_HEADING, confidence.HELD_HEADING):
         assert heading not in model.handed[0], "nothing remembered, nothing added"
@@ -1052,29 +873,29 @@ def test_deleting_the_conversation_the_view_came_from_takes_it_out_of_the_next_t
     from beeverforge.product import sessions
 
     _taught(project)
-    still = _Model(lambda p, n: "ok")
+    still = _Model()
     _turn(project, BRUNO, "how does invoice numbering restart?", still)
     assert _held_in(still.handed[0]) == [HELD]
 
     sessions.delete(project, conversation=A_PRIVATE)
 
-    after = _Model(lambda p, n: "ok")
+    after = _Model()
     _turn(project, BRUNO, "how does invoice numbering restart?", after)
     assert _held_in(after.handed[0]) == [] and "restarts every January" not in after.handed[0]
 
 
-def test_a_memory_that_cannot_be_read_costs_the_block_and_never_the_reply(home, project, monkeypatch,
-                                                                         caplog):
+def test_a_memory_that_cannot_be_read_is_said_and_never_stops_the_turn(home, project, monkeypatch,
+                                                                      caplog):
     def broken(_project, **_kw):
         raise OSError("the store is down")
 
     monkeypatch.setattr(people, "state", broken)
-    model = _Model(lambda p, n: "Here is my answer.")
+    model = _Model()
 
     with caplog.at_level(logging.WARNING):
-        said = _turn(project, BRUNO, "how does invoice numbering restart?", model)
+        _turn(project, BRUNO, "how does invoice numbering restart?", model)
 
-    assert said.text == "Here is my answer."
+    assert recollection.UNREAD in model.handed[0]
     assert "BEEVERFORGE_PRODUCT_MEMORY_UNREAD" in caplog.text
 
 
@@ -1127,7 +948,7 @@ async def test_a_person_edits_and_removes_an_entry_and_is_respected(home, projec
     assert "Prefers long answers" not in str(_memory_rows(home))
     assert "Waiting for the tax answer" not in str(_memory_rows(home))
     # and the index no longer holds either: the next turn reads the corrected card
-    model = _Model(lambda p, n: "ok")
+    model = _Model()
     _turn(project, ANA, "hello again", model)
     assert "Prefers short answers" in model.handed[0] and "long answers" not in model.handed[0]
     assert "tax answer" not in model.handed[0]
@@ -1177,7 +998,7 @@ async def test_forget_me_drops_everything_about_the_person_and_it_is_not_learned
     _card(project, "asked", "Asked for a monthly statement")
     _taught(project)
     _card(project, "open", "Waiting for the board", conversation=B_PRIVATE, by=BRUNO)
-    before = _Model(lambda p, n: "ok")
+    before = _Model()
     _turn(project, BRUNO, "how does invoice numbering restart?", before)
     assert _held_in(before.handed[0]) == [HELD], "the view was in the index before it was forgotten"
 
@@ -1189,7 +1010,7 @@ async def test_forget_me_drops_everything_about_the_person_and_it_is_not_learned
     assert [e.text for e in people.live(project)] == ["Waiting for the board"]
     assert "short answers" not in str(_memory_rows(home)) and "monthly" not in str(_memory_rows(home))
     assert _taught(project) is None, "what was forgotten is not learned again"
-    model = _Model(lambda p, n: "ok")
+    model = _Model()
     _turn(project, BRUNO, "how does invoice numbering restart?", model)
     assert _held_in(model.handed[0]) == []
 
@@ -1295,26 +1116,6 @@ def test_the_turns_names_to_guard_carry_the_ones_the_registry_gives_the_writer(p
     memory = confidence.of_the_turn(project, thread=B_PRIVATE, user=BRUNO, message="estimates?")
 
     assert {"ana", "mara"} <= set(memory.names)
-    assert confidence.check("Mara thinks the estimates are low.", memory).rule == \
-        confidence.ATTRIBUTION
-
-
-@pytest.mark.parametrize("prose", [
-    "Em particular, o relatório mensal precisa de uma coluna a mais.",
-    "Em particular, the report needs one more column, as agreed in the requirement.",
-    "O cliente quer, em particular, que o relatório saia na sexta.",
-    # a verb of saying a few words before it, with a comma between: still "in particular"
-    "Você disse, em particular, que o relatório deve sair na sexta.",
-    "O cliente disse que, em particular, a coluna é obrigatória.",
-    "Ela disse que em particular a coluna de juros importa.",
-    "The panel lists private messages as a feature of the product.",
-    "A private message to the role is not a feature we ship this quarter.",
-])
-def test_ordinary_prose_that_shares_words_with_the_phrases_is_not_a_leak(prose):
-    from beeverforge.product import confidence
-
-    memory = _material(private=["an unrelated private view about nothing"], names={"ana"})
-    assert confidence.check(prose, memory).ok, prose
 
 
 @pytest.mark.parametrize("failing", [
@@ -1364,38 +1165,9 @@ async def test_an_edit_longer_than_an_entry_keeps_is_refused_and_changes_nothing
     assert [e.text for e in people.card_of(project, _me(A_PRIVATE))] == ["Prefers long answers"]
 
 
-class _ModelWithElsewhere(_Model):
-    """A module whose `answer` takes `elsewhere`, as the shipped one does: the conversation and
-    what the turn adds to it arrive apart, and what each was handed is kept."""
-
-    def __init__(self, reply):
-        super().__init__(reply)
-        self.elsewhere: list[str] = []
-
-    def answer(self, question, *, context="", conversation="", pending="", elsewhere=""):
-        self.elsewhere.append(elsewhere)
-        return super().answer(question, context=context, conversation=conversation,
-                              pending=pending)
-
-
-def test_the_memory_block_reaches_a_module_that_takes_elsewhere_inside_it_and_not_in_the_conversation(
-        home, project, monkeypatch):
-    _taught(project)
-    monkeypatch.setattr(engine, "_with_elsewhere",
-                        lambda proj, said, msg, **k: f"{said}\n\nELSEWHERE: said in the room")
-    model = _ModelWithElsewhere(lambda p, n: "ok")
-
-    _turn(project, BRUNO, "how does invoice numbering restart?", model)
-
-    [carried] = model.elsewhere
-    assert "ELSEWHERE: said in the room" in carried
-    assert confidence.HELD_HEADING in carried and LEAK in carried
-    assert confidence.HELD_HEADING not in model.handed[0], "the conversation stays cache-stable"
-
-
 def test_the_prompt_the_role_is_handed_asks_it_to_raise_a_conflict_without_a_name(home, project):
     _taught(project)
-    model = _Model(lambda p, n: "ok")
+    model = _Model()
 
     _turn(project, BRUNO, "how does invoice numbering restart?", model)
 

@@ -23,7 +23,9 @@ from beeverforge.techlead.classify import (
     classify,
     given_up,
     next_try,
+    one_try,
     remedy_for,
+    typed,
     unanswered,
 )
 from beeverforge.techlead.conversation import Answer
@@ -47,6 +49,8 @@ __all__ = [
     "classify",
     "given_up",
     "next_try",
+    "one_try",
     "remedy_for",
+    "typed",
     "unanswered",
 ]

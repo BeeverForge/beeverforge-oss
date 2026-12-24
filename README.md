@@ -241,7 +241,8 @@ form:
 | [docs/reference/product-role.md](docs/reference/product-role.md) | switching on the product owner |
 | [docs/writing-an-addon.md](docs/writing-an-addon.md) | your deployment needs a provider the core does not ship — a row, end to end, editing nothing here |
 | [docs/reference/the-front-end-api.md](docs/reference/the-front-end-api.md) | screens of your own: what a front end may rely on, and the new panel, built on it alone |
-| [docs/adr/](docs/adr/) | why it is built this way (64 decision records) |
+| [docs/reference/building-a-front-end.md](docs/reference/building-a-front-end.md) | build your own screens, with a working example page |
+| [docs/adr/](docs/adr/) | why it is built this way (69 decision records) |
 
 ## Status
 

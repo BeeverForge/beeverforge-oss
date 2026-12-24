@@ -39,6 +39,11 @@ ATTENTION_STATES = {
     "needs_workflow_change",  # a person applies the dropped workflow patch, then Resumes (#1122)
 }
 
+#: The per-project standing schedules' id prefixes. Here because the panel reads them off the
+#: schedules answer and must serve without the engine's client.
+PRODUCT_SCHEDULE_PREFIX = "beeverforge-product-sweep"
+WATCH_SCHEDULE_PREFIX = "beeverforge-techlead-watch"
+
 #: The `action.kind` a job carries while its pull request waits for a person.
 #:
 #: THREE SURFACES READ THIS ONE STRING and they must never disagree about it: the panel paints the
@@ -47,6 +52,33 @@ ATTENTION_STATES = {
 #: produces it (`view.py`), because a second spelling would not fail — it would quietly mean
 #: "nothing is waiting", which is a sentence every one of those surfaces is willing to say.
 MERGE_WAIT = "merge_wait"
+
+#: WHERE A JOB'S PLACE IN ITS PROJECT'S LANE STANDS (ADR-0065, `JobWorkflow.place`): held while it
+#: works, given up while it waits for a person, asked for again once the person answered.
+HELD, WAITING, ASKED = "held", "waiting", "asked"
+#: The state, and the `action.kind`, of a job that was answered and waits for a place to go on: no
+#: person is waited for.
+ITS_TURN = "waiting_its_turn"
+#: WHO HAS A STOP WHERE THE PROJECT'S TECH LEAD IS A SESSION, as the job says it in what it waits
+#: for (`lead`, beside `acting`): the session, before any person; nobody but the person, because the
+#: merge is theirs to decide; a person the session asked; a person, because the session gave it up
+#: or, the last, said nothing of it in the time it has. Absent on every other project.
+LEAD_HAS_IT, LEAD_THEIRS, LEAD_ASKED, LEAD_GAVE_UP, LEAD_UNHEARD = (
+    "has_it", "theirs", "asked", "gave_up", "unheard")
+#: What the session says to the job of the stop it is in (`JobWorkflow.the_lead_says`): it began to
+#: look, it answered, its turn ended with no answer, it gives the stop up.
+LOOKING, LOOKED, SILENT, GIVES_UP = "looking", "looked", "silent", "gives_up"
+
+
+def the_lead_has_it(action: object) -> bool:
+    """Whether a job's wait is the Tech Lead's session's, so that no person is asked anything."""
+    return isinstance(action, dict) and action.get("lead") == LEAD_HAS_IT
+
+
+#: Why no other answer is taken about a pull request whose next pass waits for a place.
+TURN_IS_WAITED = ("the next pass on this pull request waits for a place in the project's lane, and "
+                  "begins by itself at the next one free — skip the card to set it aside instead")
+
 
 class EngineUnreachable(RuntimeError):
     """The engine did not answer inside the deadline, or did not a moment ago.
@@ -84,20 +116,28 @@ def pr_unverified_note(why: str) -> str:
             f"asked again every minute, and nothing is decided until it answers")
 
 
-def release_passes_spent_note(passes: int) -> str:
+def release_passes_spent_note(passes: int, factory: int = 0) -> str:
     """`adjusts_spent_note`, at the LAST gate (#448 slice 4): the change there is merged, so what a
     person decides between is releasing it as it is or leaving it — never a merge or a discard."""
-    return (f"the {passes} extra passes this project allows for one change are spent "
-            f"(`adjust_passes` in the registry) — a person decides now: release it as it is, or "
+    return (f"the {passes} extra passes this project allows a person to ask for one change are "
+            f"spent{_the_factorys_own(factory)} (`adjust_passes` in the registry) — a person "
+            f"decides now: release it as it is, or "
             f"leave it unreleased and start the card again")
 
 
-def adjusts_spent_note(passes: int) -> str:
+def _the_factorys_own(n: int) -> str:
+    """The factory's own corrections, said apart from the person's passes (none: nothing said)."""
+    return (f"; the factory made {n} correction{'s' if n != 1 else ''} of its own besides"
+            if n else "")
+
+
+def adjusts_spent_note(passes: int, factory: int = 0) -> str:
     """What a gate whose passes are spent says to the floor: WHAT HAPPENS NEXT, never only what is
     refused (#448). "2 adjust passes already spent" was the whole sentence, and it named a wall and
     no door. ONE definition: the job's standing note, its refusal of an answer that raced the seam,
     and the floor row's refusal at the seam read it. The requester hears their own version, in the
     project's language (`product/voice.py::adjust_said`)."""
-    return (f"the {passes} extra passes this project allows for one change are spent "
-            f"(`adjust_passes` in the registry) — a person decides now: merge it as it is, or "
-            f"discard it and the card goes back to the backlog")
+    return (f"the {passes} extra passes this project allows a person to ask for one change are "
+            f"spent{_the_factorys_own(factory)} (`adjust_passes` in the registry) — a person "
+            f"decides now: merge it as it is, or discard it and the card goes back to the "
+            f"backlog")

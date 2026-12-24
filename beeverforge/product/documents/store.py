@@ -49,6 +49,11 @@ DIRNAME = "documents"
 RECORDS = "records"
 INDEX = "index.json"
 
+#: The `path` prefix of a document read from a remote resource server (#274) — a HIDDEN namespace,
+#: which the file pass never reads or prunes (`ingest.documents_in` and `admitted` skip a hidden
+#: path), so a context repository's own `mcp/` folder can never collide with a remote record.
+MCP_PREFIX = ".mcp/"
+
 #: How long a pass waits for the index's lock — a merge and a write, never a model call.
 INDEX_WAIT_SECONDS = 30.0
 

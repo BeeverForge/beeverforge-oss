@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from beeverforge.contracts.refs import ref_label
 from beeverforge.contracts.waiting import as_titled, whole_title_in
@@ -37,13 +37,6 @@ def _titles(said: Iterable[str]) -> list[str]:
         if _A_WORD.search(title):
             out.setdefault(as_titled(title), title)
     return list(out.values())
-
-
-def in_the_marker(said: str) -> list[str]:
-    """The parts of `[[QUEBRAR: REQ-N; falta: <title> | <title>]]`, from what follows `falta:`."""
-    from beeverforge.product.role import _unquoted
-
-    return _titles(_unquoted(part) for part in (said or "").split("|"))
 
 
 def as_given(value: object) -> list[str] | None:
@@ -247,46 +240,6 @@ def order(module, requirement, tickets, missing, *, unread: bool = False) -> Ord
         there=there)
 
 
-@dataclass(frozen=True)
-class Chosen:
-    """The fronts of a decomposition a breakdown of named parts goes on with: `fronts`, with their
-    positions written again; the part each is, by its index (`part`); the ones that are no part
-    and that a part builds on, which are never filed (`beside`); and the parts no front is of."""
-
-    fronts: list = field(default_factory=list)
-    part: dict[int, str] = field(default_factory=dict)
-    beside: frozenset[int] = frozenset()
-    unwritten: tuple[str, ...] = ()
-
-
-def only_those(drafts, parts: Iterable[str]) -> Chosen:
-    """The fronts of `drafts` that are one of `parts`, one for each: by what a front says it
-    `completes`, or by its own title. A front that is no part is left out, and said in the log, but
-    for the ones a part builds on: dropping those would drop what the part waits for."""
-    drafts, left = list(drafts), {as_titled(t): t for t in parts}
-    part: dict[int, str] = {}
-    for named_by in ("completes", "title"):
-        for i, front in enumerate(drafts):
-            key = as_titled(getattr(front, named_by, ""))
-            if i not in part and key in left:
-                part[i] = left.pop(key)
-    needed = {base - 1 for i in part for base in getattr(drafts[i], "builds_on", None) or []
-              if 0 < base <= len(drafts)}
-    kept = sorted(needed | set(part))
-    at = {old + 1: new + 1 for new, old in enumerate(kept)}
-    for i, front in enumerate(drafts):
-        if i not in kept:
-            log.info("BEEVERFORGE_PRODUCT_NOT_A_PART_NAMED “%s” is none of the parts a person "
-                     "confirmed: it is not filed", str(getattr(front, "title", ""))[:80])
-    return Chosen(
-        fronts=[drafts[i].model_copy(update={
-            "builds_on": [at[b] for b in getattr(drafts[i], "builds_on", None) or [] if b in at]})
-            for i in kept],
-        part={at[i + 1] - 1: title for i, title in part.items()},
-        beside=frozenset(at[i + 1] - 1 for i in kept if i not in part),
-        unwritten=tuple(left.values()))
-
-
 def answers(drafts, parts: Iterable[str]) -> dict[int, str]:
     """`{the index of a front of `drafts`: the part of `parts` it answers for}`: by what the front
     says it `completes`, or by its own title, one front for each part — the matching `only_those`
@@ -356,16 +309,6 @@ def carded_by_title(module, requirement, tickets) -> list:
                                                          e["front"]),
                         detail=breakdown_said("title_exists", language=lang))
             for e in kept if e["front"] and as_titled(e["front"]) in there]
-
-
-def card_for(front, known, there: dict[str, str]) -> str:
-    """The card a front that is no part says it is, or that carries its title — "" for none the
-    board is known to hold. `known` are the refs the writer was shown, None when the board could
-    not be read."""
-    claimed = str(getattr(front, "already_on_board", "") or "")
-    if claimed and claimed in (known or ()):
-        return ref_label(claimed)
-    return there.get(as_titled(getattr(front, "title", "")), "")
 
 
 def each_part(result, parts: Iterable[str]) -> list:

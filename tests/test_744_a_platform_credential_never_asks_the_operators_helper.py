@@ -19,6 +19,8 @@ helper to `store` the token: the issue's own case, measured the same way. The am
 
 from __future__ import annotations
 
+import base64
+import contextlib
 import http.server
 import os
 import subprocess
@@ -53,7 +55,27 @@ def helper(tmp_path, monkeypatch) -> Path:
     monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
     monkeypatch.setenv("GIT_CONFIG_KEY_0", "credential.helper")
     monkeypatch.setenv("GIT_CONFIG_VALUE_0", f"!sh '{script}'")
-    return record
+    # …and every one of those git calls is handed its sign-in by its environment
+    with handed_by_its_environment(tmp_path / "started", monkeypatch):
+        yield record
+
+
+@contextlib.contextmanager
+def handed_by_its_environment(started: Path, monkeypatch):
+    """Every git call made meanwhile is handed its sign-in by its environment: read off git's own
+    trace, kept in `started`."""
+    monkeypatch.setenv("GIT_TRACE2_EVENT", str(started))
+    monkeypatch.setenv("GIT_TRACE2_REDACT", "0")
+    yield
+    said = started.read_text(encoding="utf-8") if started.exists() else ""
+    encoded = base64.b64encode(f"x-access-token:{SECRET}".encode()).decode()
+    assert SECRET not in said and encoded not in said, \
+        "git is handed its sign-in by its environment (`gitcredential.signed`)"
+
+
+def untraced() -> dict[str, str]:
+    """The environment of a control, which is not the platform's call."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_TRACE2")}
 
 
 def _pkt(line: str) -> bytes:
@@ -138,7 +160,7 @@ def _asked(record: Path) -> list[str]:
 
 def _git(where: Path, *args: str) -> str:
     done = subprocess.run(["git", "-C", str(where), *args], capture_output=True, text=True,
-                          check=False)
+                          check=False, env=untraced())
     assert done.returncode == 0, done.stdout + done.stderr
     return done.stdout
 
@@ -160,11 +182,8 @@ def test_a_deployments_own_config_entries_are_kept_beside_the_cleared_helper(mon
     # the environment the call runs in still holds the deployment's entry 0, as it was
     run = {**os.environ, **env}
     assert (run["GIT_CONFIG_KEY_0"], run["GIT_CONFIG_VALUE_0"]) == ("beeverforge.probe", "kept")
-    assert env["GIT_CONFIG_KEY_1"] == f"url.{url}.insteadOf"
-    assert env["GIT_CONFIG_VALUE_1"] == public
-    assert env.get("GIT_CONFIG_KEY_2") == "credential.helper"
-    assert env.get("GIT_CONFIG_VALUE_2") == ""
-    assert env["GIT_CONFIG_COUNT"] == "3"
+    assert (env["GIT_CONFIG_KEY_1"], env["GIT_CONFIG_VALUE_1"]) == ("credential.helper", "")
+    assert env["GIT_CONFIG_COUNT"] == "5"
     # and git reads them so: the deployment's key, and a helper list holding only the empty reset
     probe = subprocess.run(["git", "config", "--get", "beeverforge.probe"], cwd=tmp_path,
                            capture_output=True, text=True, env=run, check=False)
@@ -321,7 +340,25 @@ def test_the_container_boxs_rebase_fetch_never_asks_the_operators_helper(helper,
     assert _asked(helper) == []
 
 
-# ── the ambient push keeps the person's helper ──────────────────────────────────────────────────
+# ── the ambient push and the ambient rebase keep the person's helper ────────────────────────────
+
+def test_the_container_boxs_rebase_on_a_persons_origin_still_asks_their_own_helper(
+        helper, forge, tmp_path, git_bed):
+    """An address that names its user and nothing more, as a forge prints one to copy."""
+    from beeverforge.adapters.sandbox.base import Workspace
+    from beeverforge.adapters.sandbox.container import ContainerSandbox
+
+    clone = the_git_bed.a_card_repository(git_bed, tmp_path / "clone")
+    _git(clone, "remote", "add", "origin", f"https://someone@127.0.0.1:{forge}/o/r.git")
+    box = ContainerSandbox(image="img", project="p")
+    box._container, box._host_clone, box._repo_path = BOX_NAME, clone, clone
+
+    with (a_docker_that_runs_here(tmp_path, clone),
+          pytest.raises(RuntimeError, match="fetch failed")):
+        box.rebase_onto_base(workspace=Workspace(path=clone, branch=the_git_bed.CARD_BRANCH,
+                                                 base_branch="main"), base="main")
+    assert "get" in _asked(helper)
+
 
 def test_the_ambient_push_still_asks_the_persons_own_helper(helper, forge, tmp_path, git_bed):
     from beeverforge.adapters.sandbox.worktree import WorktreeSandbox

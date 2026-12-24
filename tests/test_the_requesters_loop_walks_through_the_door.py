@@ -88,6 +88,7 @@ from beeverforge.runtime.temporal.io import (
     MergeCheckInput,
     TicketRef,
 )
+from tests.what_the_platform_asked import asked_here
 
 LANG, AGENT, ROOM = "en", "Nina", "acme"
 ASKER, ADMIN = "ana-asked-77", "po-admin-12"
@@ -149,6 +150,7 @@ def deployment(tmp_path, monkeypatch):
 def told(monkeypatch) -> list[dict]:
     """Every telling the conversation's door took — `{"id", "conversation", "text"}`, in order."""
     from beeverforge.product import events
+    from beeverforge.roles import news
 
     said: list[dict] = []
 
@@ -157,6 +159,10 @@ def told(monkeypatch) -> list[dict]:
         return True
 
     monkeypatch.setattr(events, "_tell", _tell)
+    # the role tells each fact as it was handed; a pass's own notice it lets be
+    monkeypatch.setattr(news, "write", lambda project, *, event_id, facts, **_kw: (
+        "" if facts.kind != "event" or event_id.startswith(f"{events.CARD_MOVED}-")
+        else facts.asked))
     return said
 
 
@@ -445,20 +451,33 @@ def _tried(ref: str, pr: str, head: str) -> None:
             heads={pr: head}, pr_urls=(pr,), expires_at=int(time.time()) + 3600))
 
 
+STILL_BROKEN = "still broken: the date column is missing"
+
+
 def _module(project):
     from beeverforge.product.module import ProductModule
 
     return ProductModule(project, via="panel")
 
 
-def _settled(project, text: str):
-    """What the requester writes in their conversation, read by its real settling stage."""
-    from beeverforge.product import engine as turn
+def _settled(project, ref: str, text: str, *, worked: bool = False) -> str:
+    """What the requester answers about the release, performed by the executor the session's door
+    calls (`door_acts`)."""
+    from beeverforge.memory import store
+    from beeverforge.memory.ledger import ACCEPTANCE, waiting
+    from beeverforge.product import followup
+    from beeverforge.roles import door_acts
 
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(turn, "find_waiting", lambda *a, **k: (None, None))
-        return turn.settle(project, text=text, user=ASKER, thread=THEIRS,
-                           module=_module(project))
+    open_here = [x for x in waiting(store.read(project.name), kind=ACCEPTANCE)
+                 if followup.is_release(x) == ref
+                 and str((x.context or {}).get("conversation") or "") == THEIRS]
+    assert open_here, "no release question waits in their conversation"
+    loop = open_here[-1]
+    said, _rows_of_it = door_acts._do_release(
+        project, {"act": "release" if worked else "release_not", "number": ref, "text": text,
+         "loop": [str(loop.subject), loop.ts]},
+        module=_module(project), user=ASKER, lang=LANG)
+    return said
 
 
 def _filed(project) -> str:
@@ -472,7 +491,7 @@ def _filed(project) -> str:
     ref = tracker.create_ticket(title=TITLE, requester=ASKER, body=ticket_body(
         described="an export button on the list", reported_by=ASKER, source="chat"))
     module = _module(project)
-    placed, _ = module._filed_through_the_door(
+    placed, _, _ = module._filed_through_the_door(
         ref, by=ASKER, tracker=tracker, board=board,
         owed=module._track_ticket(ref, title=TITLE, conversation=THEIRS, requester=ASKER))
     assert placed, "the card was not placed where it is filed"
@@ -540,11 +559,8 @@ async def test_a_card_walks_the_requesters_whole_loop_through_its_door(
                 "resumed", "pr_opened", "adjusted"]
             assert _rows(project, ref)[-1][2] == "waiting_on_a_person"
             assert _column(project, ref) == "needs_review"
-            [(where, text)] = _new(told, said)
-            assert where == THEIRS, where
-            assert text == voice.card_moved("pass_ready", ref=ref, title=title, language=LANG,
-                                            agent_name=AGENT, pass_number=number,
-                                            link=events._where_to_try(project, ref)), text
+            # a pass is a step: kept for the role to tell, never put in line by the platform
+            assert _new(told, said) == []
             assert all(f"- {c}" in _body(project, ref) or c in _body(project, ref)
                        for c in bar), "the pass did not read the bar the person corrected"
             assert reading.step(_history(project, ref)).now == reading.PREVIEW_READY
@@ -571,8 +587,7 @@ async def test_a_card_walks_the_requesters_whole_loop_through_its_door(
         assert (merged.after, staged.before, staged.after) == ("merged", "merged", "staged")
         assert staged.facts.get("where") == QA and staged.facts.get("stage") == "staging"
         assert _column(project, ref) == "needs_action"
-        assert _new(told, said) == [(THEIRS, voice.merged_for_you(
-            ref=ref, title=title, stages_follow=True, language=LANG, agent_name=AGENT))]
+        assert _new(told, said) == []        # the merge is a step too
         assert reading.step(_history(project, ref)).now == reading.IN_STAGING
 
         # ── in staging: the round asks the room, then tells them where they asked ──
@@ -596,9 +611,9 @@ async def test_a_card_walks_the_requesters_whole_loop_through_its_door(
 
         # ── staging "not yet": in their conversation, then the pass it becomes ──
         said = len(told)
-        no = await asyncio.to_thread(_settled, project, "still broken: the date column is missing")
-        assert no.not_yet == ref, no
-        assert no.reply == f"{AGENT}: " + voice.engine_said("release_declined", language=LANG)
+        asked_here(project, f"release-{ref}", THEIRS)
+        no = await asyncio.to_thread(_settled, project, ref, STILL_BROKEN)
+        assert no == voice.engine_said("release_declined", language=LANG, card=f"#{ref}"), no
         assert _rows(project, ref)[-1] == ("stage_rejected", "staged", "staged")
         rejected = _history(project, ref).rows[-1]
         assert rejected.by == ASKER and "date column" in rejected.why, rejected
@@ -663,8 +678,6 @@ async def test_a_card_walks_the_requesters_whole_loop_through_its_door(
         assert _rows(project, ref)[-1] == ("staged", "staged", "staged")
         assert _releases(project, ref)[(THEIRS, run2)] == "open"
         assert _new(told, said) == [
-            (THEIRS, voice.merged_for_you(ref=ref, title=title, stages_follow=True,
-                                          language=LANG, agent_name=AGENT)),
             (events.room_of(project), followup.release_question(
                 requirement="", where=QA, agent_name=AGENT, language=LANG)),
             (THEIRS, voice.staged_for_you(ref=ref, title=title, where=QA, language=LANG,
@@ -672,8 +685,8 @@ async def test_a_card_walks_the_requesters_whole_loop_through_its_door(
 
         # ── production: their own "it worked" releases it (`release_by_requester`) ──
         said = len(told)
-        worked = await asyncio.to_thread(_settled, project, "it worked")
-        assert worked.reply == f"{AGENT}: " + voice.engine_said("releasing", language=LANG)
+        worked = await asyncio.to_thread(_settled, project, ref, "it worked", worked=True)
+        assert worked == voice.engine_said("releasing", language=LANG, card=f"#{ref}"), worked
         result = await h.result()
 
     assert result.state is JobState.DONE
@@ -684,7 +697,7 @@ async def test_a_card_walks_the_requesters_whole_loop_through_its_door(
     assert released.by == ASKER
     assert (delivered.event, delivered.after) == ("delivered", "delivered")
     assert _column(project, ref) == "done"
-    # ── delivered: announced in their conversation, with "did it work?", once ──
+    # ── delivered: announced in their conversation, once, with its question ──
     loop = next(x for x in _owed(project) if x.subject == f"cartao-{ref}")
     announced = (followup.delivered_text(loop, agent_name=AGENT, language=LANG)
                  + followup.acceptance_question(loop, agent_name=AGENT, language=LANG))
@@ -1047,7 +1060,7 @@ async def test_an_operators_approval_is_released_through_the_card_s_door(deploym
     from beeverforge.product import events
 
     ref, signals = _parked_at_the_last_gate(deployment, monkeypatch)
-    monkeypatch.setattr(catalog, "_prod_allowlist", lambda project: ["alice"])
+    monkeypatch.setattr(catalog, "_prod_allowlist", lambda project, card: ["alice"])
     monkeypatch.setattr("beeverforge.approvals.verify_approver", lambda *a, **kw: True)
 
     out = await actions.perform("approve_prod", by=actions.SYSTEM, project=ROOM, issue=ref,

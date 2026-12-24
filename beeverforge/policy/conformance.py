@@ -13,8 +13,9 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from beeverforge.contracts import Manifest
+from beeverforge.contracts.manifest import DEPLOYMENT_ROLE_PREFIX
 from beeverforge.contracts.state import RiskLevel
-from beeverforge.policy import floor
+from beeverforge.policy import floor, gate_overlay
 from beeverforge.policy.presets import available_stacks, load_preset, org_default_validation
 from beeverforge.policy.profiles import ResolvedProfile
 
@@ -144,7 +145,9 @@ def floor_reason(manifest: Manifest) -> str | None:
     roles = ", ".join(f"`{m}`" for m in missing)
     remedy = " ".join(_ROLE_REMEDY.get(m, _GENERIC_REMEDY.format(role=m)) for m in missing)
     remedy += " The next tick picks it up."
-    if "security" in missing and org_default_validation() is None:
+    if "security" in missing and gate_overlay.refusal():
+        remedy = gate_overlay.refusal()
+    elif "security" in missing and org_default_validation() is None:
         # A DIFFERENT FAULT WEARING THE SAME SENTENCE. Every project inherits a `security` gate
         # from `org_defaults/floor.yaml`, so this role can only be missing when that file could
         # not be read — which is a broken INSTALL, not a client who forgot a line. Blaming the
@@ -211,7 +214,10 @@ def check(manifest: Manifest, repo_root: Path) -> ConformanceReport:
     #    a missing `org_defaults/floor.yaml` makes the next check blame a client repository for a
     #    gate the platform failed to supply. An error, not a warning: it is the only issue in this
     #    report that no edit to `.beeverforge/project.yaml` can fix.
-    if org_default_validation() is None:
+    refused = gate_overlay.refusal()
+    if refused:
+        issues.append(ConformanceIssue(level="error", message=refused))
+    elif org_default_validation() is None:
         issues.append(
             ConformanceIssue(
                 level="error",
@@ -245,12 +251,15 @@ def check(manifest: Manifest, repo_root: Path) -> ConformanceReport:
     #     into something checkable, and names the one-line way to replace it.
     for role in sorted(inherited_floor_roles(manifest)):
         cmd = _command_of(manifest.validation[role])
+        # A GATE THE OPERATOR'S OVERLAY ADDED IS NOT REPLACEABLE: the manifest refuses its name
+        way = ("The deployment's operator added it; a project cannot replace it"
+               if role.startswith(DEPLOYMENT_ROLE_PREFIX)
+               else f"Declare `{role}:` under `validate:` to replace it with your own")
         issues.append(
             ConformanceIssue(
                 level="warning",
                 message=f"the '{role}' gate is the DEPLOYMENT's default, not this project's — it "
-                f"runs on every diff as `{cmd[:120]}{'…' if len(cmd) > 120 else ''}`. Declare "
-                f"`{role}:` under `validate:` to replace it with your own",
+                f"runs on every diff as `{cmd[:120]}{'…' if len(cmd) > 120 else ''}`. {way}",
             )
         )
 

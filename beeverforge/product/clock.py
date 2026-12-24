@@ -25,8 +25,6 @@ from datetime import UTC, datetime, tzinfo
 
 log = logging.getLogger(__name__)
 
-_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
-
 
 def current() -> datetime:
     """The moment a turn is answered — one function, so a test can say what day it is."""
@@ -64,39 +62,4 @@ def stamp(ts: str, zone: tzinfo = UTC) -> str:
     return when.astimezone(zone).strftime("%Y-%m-%d %H:%M") if when else ""
 
 
-def days_between(earlier: datetime, later: datetime, zone: tzinfo = UTC) -> int:
-    """Whole CALENDAR days from `earlier` to `later` in `zone` — 1 is yesterday, whatever the
-    hours: 23:50 and 00:10 are a day apart, and two moments of one afternoon are none."""
-    return (later.astimezone(zone).date() - earlier.astimezone(zone).date()).days
-
-
-def _ago(days: int) -> str:
-    if days <= 0:
-        return "earlier today"
-    if days == 1:
-        return "yesterday"
-    return f"{days} days ago"
-
-
-def _day(when: datetime) -> str:
-    return f"{_WEEKDAYS[when.weekday()]} {when.strftime('%Y-%m-%d %H:%M')}"
-
-
-def now_block(now: datetime, *, last_ts: str = "", zone: tzinfo = UTC,
-              zone_name: str = "UTC") -> str:
-    """The prompt block that says when this turn is — facts only, no instruction: the role's
-    task says what to do with them. `last_ts` is the previous line of this conversation, "" when
-    this message opens it."""
-    here = now.astimezone(zone)
-    lines = ["## When", f"Now: {_day(here)} ({zone_name})."]
-    last = _parse(last_ts)
-    if last is None:
-        lines.append("This message opens the conversation: nothing was said in it before.")
-    else:
-        days = days_between(last, now, zone)
-        lines.append(f"The previous message of this conversation: {_day(last.astimezone(zone))} — "
-                     f"{_ago(days)}.")
-    return "\n".join(lines)
-
-
-__all__ = ["current", "days_between", "now_block", "stamp", "zone_of"]
+__all__ = ["current", "stamp", "zone_of"]

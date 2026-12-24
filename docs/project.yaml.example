@@ -19,6 +19,15 @@ merge_policy: human
 #   # that commit passed), pinned to that commit; a pass on an older commit does not count. A rejected
 #   # blocking review, a hard suppression, a protected path or a high-risk component still go to a
 #   # person. Omit it and NOT VERIFIED always goes to a person.
+#   # ON AZURE DEVOPS it settles a merge only where the base requires a build (`merge_policy: auto`). The check is a
+#   # build of the branch, a status posted on the commit, or one posted on the pull request with the
+#   # update (`iterationId`) it is about: a status that names no update is about no commit.
+# WITH `merge_policy: auto` nothing is armed where the base requires a build: once the checks are
+#   # green, the factory asks the forge to merge the commit its review read, and after a correction a
+#   # NEW REVIEW reads the commit it left and, approved, that commit goes in with nobody asked.
+#   # High risk, protected files, loosened checks or tests, suppressions and a criterion verified by
+#   # hand still wait for a person. A base that requires no build, or a merge queue, keeps the merge
+#   # armed and a person after a correction; `beeverforge doctor` says which a project gets.
 # resolve_review_threads: { bots: true, people: false }
 #   # Whose review threads the factory resolves after a pass it ran has answered them, each with a
 #   # one-line reply (the commit that fixed it, or why it does not apply). `bots` is on, so a
@@ -99,6 +108,24 @@ setup:
   # - "npm ci"
   # - "cd web && npm ci && npm run build"
 
+# What those commands start from. Default: `image` — the Python the box image carries, with the
+# packages already in it. The platform is installed there, so `pip install fastapi>=0.1` keeps the
+# copy the image has while your pipeline installs the newest, and a gate can be red here on code
+# that is right there. `clean` starts `setup:` from a Python environment that holds no package, and
+# your gates and the agent run in it too. `beeverforge box prove` lists what the image carries when
+# your `setup:` installs into it. A lock file used on both sides is still the better answer.
+# setup_environment: clean
+
+# ── How long each step is waited for, in minutes (optional) ───────────────────
+# Only where your project needs other than these defaults. A step that reaches its time says so and
+# names the key that gives it more. A gate's own `timeout_minutes` comes before `gate_minutes`.
+# timeouts:
+#   setup_minutes: 30       # each command of `setup:` (1 to 120)
+#   gate_minutes: 30        # a gate of `validate:` with no `timeout_minutes` (1 to 120)
+#   inventory_minutes: 5    # `test_inventory:` (1 to 60)
+#   e2e_minutes: 25         # the run of `e2e_workflow` a card asks for (1 to 120)
+#   promotion_minutes: 120  # the deploys still running along `promote:`, all stages (1 to 1440)
+
 # ── Validation: the REAL quality floor ───────────────────────────────────────
 # The platform runs these itself and reads the exit codes — it does NOT trust the agent to have
 # run them (this is what makes advisory review safe). Map them to your repo's own commands;
@@ -114,9 +141,30 @@ validate:
   # security: "bandit -r . -q"
   # migrations: "alembic heads | grep -c '(head)' | grep -qx 1"
   # web: "cd web && npm test -- --run"
+  # TWO GATES WORTH HAVING HERE BECAUSE YOUR FORGE RUNS THEM AFTER THE REVIEW. The tool must be in
+  # the box: install it in `setup:` (a box runs no docker, so `docker run … gitleaks` cannot work).
+  # audit: "npm audit --audit-level=high"
+  #   # Red on an advisory the base has too: no repair is spent on the card, the pull request names
+  #   # it, and the project's hold for a red base lists it once. The card's own is repaired. Only an
+  #   # audit that reads a file can be asked of the base: write `pip-audit -r requirements.txt`, as
+  #   # `pip-audit` alone reads what is installed, and the card then answers for all it finds.
+  # secrets: "gitleaks git --redact ."
+  #   # Runs before every push of a card's branch. A repair rewrites the card's unpushed commits; a
+  #   # secret already on the forge goes to a person. `advisory: true` reports it and stops nothing.
   # A gate on a small box (few CPUs, little memory) can leave out the tests that read the whole
   # source tree — this project's own suite marks them `whole_tree` — by adding
   # `-m "not whole_tree"` to its `test:` command. CI still runs them before a human merges.
+
+# ── What only your forge runs ──
+# Default: none. Your required build may run steps the factory's box does not: those are met after
+# the review, when the pull request is already open. `beeverforge box prove` reads the pipelines a
+# pull request runs and names each step that no gate above runs. A dependency audit and a secret
+# scan belong in `validate:`, where they run before the first push. What a box cannot run is named
+# here by the step's own name, with one of: `needs-a-secret` (a service connection, a key vault, an
+# authenticated feed), `needs-containers`, `deploys`, `reports` (publishes, decides nothing) or
+# `reads-the-pull-request`. Nothing waits for this: it is what you and your reviewers are told.
+# forge_only:
+#   - {step: "Build the image", reason: needs-containers}
 
 # ── Checks: where a REQUIRED check's findings live ──
 # Default: none — a required check that fails with no failure log asks a person, as it always did.
@@ -126,7 +174,12 @@ validate:
 # `author` wrote it, and it names the pull request's current head commit (`Commit: <sha>`);
 # otherwise a person is asked, with the cause. `author` is required: anybody can comment on a pull
 # request, and the findings are what the repair agent is told to change. Accepted `findings`:
-# `comment` (GitHub).
+# `comment` (GitHub and Azure DevOps).
+# ON AZURE DEVOPS the check is a Status policy of the branch or a build of it, named as the pull
+# request's page names it (`genre/name`, or the policy's display name); the comment may be in any
+# thread; and `author` is the account's sign-in name, or its id for a service's own account. Its
+# display name is not accepted: two accounts may share one. A card that stops says which account
+# wrote the comment it found.
 # After a repair pushes, the watch waits (up to 45 minutes) for the comment to name the new head.
 # `inconclusive` lists the status descriptions that mean the review reached NO verdict: it is
 # re-run once, with `rerun_workflow` dispatched (`gh workflow run <file> -f <rerun_input>=<pr>`,
@@ -190,7 +243,7 @@ validate:
 # every run — compare it against what your runner reports, once, on the day you adopt this.
 # test_inventory: "pytest --collect-only -q -p no:warnings --no-header"
 #   vitest list --reporter=json | jq -r '.tests[].name'
-#   dotnet test -t --nologo | tail -n +2
+#   tests=$(dotnet test --list-tests --nologo -m:1) && printf "%s\n" "$tests" | sed -n "s/^    //p"
 #   go test -list . ./... | grep -E '^(Test|Example|Benchmark|Fuzz)'   # drops the `ok  pkg 0.0s`
 
 # ── Profile: what this project IS ────────────────────────────────────────────
@@ -300,6 +353,10 @@ components: {}
 # A ticket labelled `e2e` makes the platform DISPATCH this workflow, watch it, and report
 # pass/fail on the ticket — instead of running heavy e2e on every PR. Omit if not used.
 # e2e_workflow: e2e.yml
+# forecast_field: "Expected finish"
+#   # default none — the name of a DATE field on this project's GitHub Projects board that the
+#   # `card_forecast` action writes an expected date into. Absent, the action writes nothing and
+#   # says why; it never creates the field and never posts a comment.
 
 # ── Docs fed to the agent as context ─────────────────────────────────────────
 docs:

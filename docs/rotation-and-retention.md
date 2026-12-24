@@ -91,7 +91,8 @@ failure mode.
 similar ids stay distinguishable **without ever exposing the secret** — the credential is
 computed by the adapter (which holds the token); the core only surfaces the opaque dict. The
 tile updates at **phase boundaries** (plan/execute complete), not mid-phase. A paused job shows
-`⏸ paused (usage limit) — resumes after …` and holds the floor (single-line strict, ADR-0010).
+`⏸ paused (usage limit) — resumes after …` and holds its place: nothing is asked of a person
+(ADR-0065).
 
 ### One picture
 
@@ -248,6 +249,19 @@ nothing; a table with its own TTL deletes by itself) is said as `BEEVERFORGE_MET
 The worker creates the schedule at boot, with the others (`schedule.ensure_all`), and the
 durable engine's UI lists it beside the poller.
 
+### Audit records are kept for a year
+
+Every call to an action — allowed or refused — writes one append-only row of kind `audit` in the
+deployment's metrics store (`beeverforge/observability/audit.py`), under one deployment-wide
+partition. The row carries the actor, identity provider and transport, action, redacted
+parameters, outcome, reason, correlation id, deployment, project and product when there is one,
+and time. The local
+default is the shared sqlite file (`BEEVERFORGE_METRICS_SINK=sqlite` on compose), so `beeverforge
+audit` and `GET /api/v1/audit` read it without a shell; a deployment with no store configured
+drops the row and behaves as it did. **A row is kept for 365 days** (`audit.RETENTION_DAYS`):
+every read shows it until then, and the store's ordinary purge removes it after that. A backup
+taken while it is live carries it with the rest of the metrics store, for the same keep window.
+
 ### Product conversations are kept for good
 
 The rows of the product role's conversations (`kind="message"`) used to expire 180 days after they
@@ -370,6 +384,20 @@ in-box orchestrator, while the terminal state is decided by the workflow after t
 `#89`'s file stopped at `reviewing`, so a parked job read as still-reviewing for ever. Every exit
 of `JobWorkflow.run` now records its outcome (`record_outcome`), appended — the run's own states
 stay true, and what it became is added after them.
+
+### What a job that ended with no answer had done
+
+A card whose stop nobody answered keeps what its job had done (ADR-0065). Two small files in
+`BEEVERFORGE_STATE_DIR` belong to it and to the count of the places:
+
+| what | how long | where |
+|---|---|---|
+| the question, its options, the documents and the branch, for the card's next job | until a new job takes it up or a person sets the card aside | `kept/<project>/<card>.json`, readable by its owner only |
+| the places just given to a job, so that two doors do not give the same one | three minutes each | `lane-places.json` |
+
+The documents are also put on a branch of the product's context repository
+(`beeverforge/<card>-kept-<time>`), for a person to read. Nothing deletes that branch, nor the
+card's own branch on the forge: delete them when the card is done with.
 
 ### Where it lives
 

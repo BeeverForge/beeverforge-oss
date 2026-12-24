@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "BeeverForge",
-    "version": "0.3.16.dev0"
+    "version": "0.3.17.dev0"
   },
   "paths": {
     "/api/v1/preview/{project}/{unit}": {
@@ -107,7 +107,7 @@
     "/api/v1/floor/{project}": {
       "get": {
         "summary": "Floor State",
-        "description": "Is the factory working? — the platform's answer, for anybody who asks (#144).\n\nA THIN MAPPING ONTO A NEUTRAL MODULE, deliberately. The nine-rung ladder that produces this\nlived in `panel.html`'s JavaScript, so it was a capability of one screen: a Slack bot asked the\nsame question would have had to re-implement it, and the two would have drifted exactly as the\nfive computations inside the panel already had (#141). This route derives nothing — every word\nit returns was decided by `beeverforge.floor`.\n\nWHAT THIS ENDPOINT CANNOT ANSWER, and no server can: whether the CLIENT has gone blind. \"This\npage has heard nothing for three minutes\" is a fact about a socket in somebody's tab. A caller\nwraps that around this; see `beeverforge/floor/__init__.py`.\n\nScoped like every other floor read (`_scope_of_path` → `actions.FLOOR`), so a product-scoped\ncredential is refused here exactly as it is on `/api/projects`.",
+        "description": "Is the factory working? — the platform's answer, for anybody who asks (#144).\n\nA THIN MAPPING ONTO A NEUTRAL MODULE, deliberately. The nine-rung ladder that produces this\nlived in the default front end's JavaScript, so it was a capability of one screen: a Slack bot asked the\nsame question would have had to re-implement it, and the two would have drifted exactly as the\nfive computations inside the panel already had (#141). This route derives nothing — every word\nit returns was decided by `beeverforge.floor`.\n\nWHAT THIS ENDPOINT CANNOT ANSWER, and no server can: whether the CLIENT has gone blind. \"This\npage has heard nothing for three minutes\" is a fact about a socket in somebody's tab. A caller\nwraps that around this; see `beeverforge/floor/__init__.py`.\n\nScoped like every other floor read (`_scope_of_path` → `actions.FLOOR`), so a product-scoped\ncredential is refused here exactly as it is on `/api/projects`.",
         "operationId": "floor_state_api_v1_floor__project__get",
         "parameters": [
           {
@@ -147,7 +147,7 @@
     "/api/floor/{project}": {
       "get": {
         "summary": "Floor State",
-        "description": "Is the factory working? — the platform's answer, for anybody who asks (#144).\n\nA THIN MAPPING ONTO A NEUTRAL MODULE, deliberately. The nine-rung ladder that produces this\nlived in `panel.html`'s JavaScript, so it was a capability of one screen: a Slack bot asked the\nsame question would have had to re-implement it, and the two would have drifted exactly as the\nfive computations inside the panel already had (#141). This route derives nothing — every word\nit returns was decided by `beeverforge.floor`.\n\nWHAT THIS ENDPOINT CANNOT ANSWER, and no server can: whether the CLIENT has gone blind. \"This\npage has heard nothing for three minutes\" is a fact about a socket in somebody's tab. A caller\nwraps that around this; see `beeverforge/floor/__init__.py`.\n\nScoped like every other floor read (`_scope_of_path` → `actions.FLOOR`), so a product-scoped\ncredential is refused here exactly as it is on `/api/projects`.",
+        "description": "Is the factory working? — the platform's answer, for anybody who asks (#144).\n\nA THIN MAPPING ONTO A NEUTRAL MODULE, deliberately. The nine-rung ladder that produces this\nlived in the default front end's JavaScript, so it was a capability of one screen: a Slack bot asked the\nsame question would have had to re-implement it, and the two would have drifted exactly as the\nfive computations inside the panel already had (#141). This route derives nothing — every word\nit returns was decided by `beeverforge.floor`.\n\nWHAT THIS ENDPOINT CANNOT ANSWER, and no server can: whether the CLIENT has gone blind. \"This\npage has heard nothing for three minutes\" is a fact about a socket in somebody's tab. A caller\nwraps that around this; see `beeverforge/floor/__init__.py`.\n\nScoped like every other floor read (`_scope_of_path` → `actions.FLOOR`), so a product-scoped\ncredential is refused here exactly as it is on `/api/projects`.",
         "operationId": "floor_state_api_floor__project__get",
         "deprecated": true,
         "parameters": [
@@ -188,7 +188,7 @@
     "/api/v1/floor": {
       "get": {
         "summary": "Floor State",
-        "description": "Is the factory working? — the platform's answer, for anybody who asks (#144).\n\nA THIN MAPPING ONTO A NEUTRAL MODULE, deliberately. The nine-rung ladder that produces this\nlived in `panel.html`'s JavaScript, so it was a capability of one screen: a Slack bot asked the\nsame question would have had to re-implement it, and the two would have drifted exactly as the\nfive computations inside the panel already had (#141). This route derives nothing — every word\nit returns was decided by `beeverforge.floor`.\n\nWHAT THIS ENDPOINT CANNOT ANSWER, and no server can: whether the CLIENT has gone blind. \"This\npage has heard nothing for three minutes\" is a fact about a socket in somebody's tab. A caller\nwraps that around this; see `beeverforge/floor/__init__.py`.\n\nScoped like every other floor read (`_scope_of_path` → `actions.FLOOR`), so a product-scoped\ncredential is refused here exactly as it is on `/api/projects`.",
+        "description": "Is the factory working? — the platform's answer, for anybody who asks (#144).\n\nA THIN MAPPING ONTO A NEUTRAL MODULE, deliberately. The nine-rung ladder that produces this\nlived in the default front end's JavaScript, so it was a capability of one screen: a Slack bot asked the\nsame question would have had to re-implement it, and the two would have drifted exactly as the\nfive computations inside the panel already had (#141). This route derives nothing — every word\nit returns was decided by `beeverforge.floor`.\n\nWHAT THIS ENDPOINT CANNOT ANSWER, and no server can: whether the CLIENT has gone blind. \"This\npage has heard nothing for three minutes\" is a fact about a socket in somebody's tab. A caller\nwraps that around this; see `beeverforge/floor/__init__.py`.\n\nScoped like every other floor read (`_scope_of_path` → `actions.FLOOR`), so a product-scoped\ncredential is refused here exactly as it is on `/api/projects`.",
         "operationId": "floor_state_api_v1_floor_get",
         "parameters": [
           {
@@ -229,7 +229,7 @@
     "/api/floor": {
       "get": {
         "summary": "Floor State",
-        "description": "Is the factory working? — the platform's answer, for anybody who asks (#144).\n\nA THIN MAPPING ONTO A NEUTRAL MODULE, deliberately. The nine-rung ladder that produces this\nlived in `panel.html`'s JavaScript, so it was a capability of one screen: a Slack bot asked the\nsame question would have had to re-implement it, and the two would have drifted exactly as the\nfive computations inside the panel already had (#141). This route derives nothing — every word\nit returns was decided by `beeverforge.floor`.\n\nWHAT THIS ENDPOINT CANNOT ANSWER, and no server can: whether the CLIENT has gone blind. \"This\npage has heard nothing for three minutes\" is a fact about a socket in somebody's tab. A caller\nwraps that around this; see `beeverforge/floor/__init__.py`.\n\nScoped like every other floor read (`_scope_of_path` → `actions.FLOOR`), so a product-scoped\ncredential is refused here exactly as it is on `/api/projects`.",
+        "description": "Is the factory working? — the platform's answer, for anybody who asks (#144).\n\nA THIN MAPPING ONTO A NEUTRAL MODULE, deliberately. The nine-rung ladder that produces this\nlived in the default front end's JavaScript, so it was a capability of one screen: a Slack bot asked the\nsame question would have had to re-implement it, and the two would have drifted exactly as the\nfive computations inside the panel already had (#141). This route derives nothing — every word\nit returns was decided by `beeverforge.floor`.\n\nWHAT THIS ENDPOINT CANNOT ANSWER, and no server can: whether the CLIENT has gone blind. \"This\npage has heard nothing for three minutes\" is a fact about a socket in somebody's tab. A caller\nwraps that around this; see `beeverforge/floor/__init__.py`.\n\nScoped like every other floor read (`_scope_of_path` → `actions.FLOOR`), so a product-scoped\ncredential is refused here exactly as it is on `/api/projects`.",
         "operationId": "floor_state_api_floor_get",
         "deprecated": true,
         "parameters": [
@@ -569,6 +569,75 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/card/{project}/{issue}/requester": {
+      "get": {
+        "summary": "Card Requester Read",
+        "description": "Who asked for one card, from the record the core kept when it opened it — never from the\ncard's text, which anybody who can edit the card can change. A card with no record answers\n`recorded: false` with the three fields null: it was opened by hand, or before the record\nexisted.",
+        "operationId": "card_requester_read_api_v1_card__project___issue__requester_get",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Issue"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequesterRecordRead"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No project of that name is registered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The requester record could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
               }
             }
           },
@@ -1057,6 +1126,164 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BoardRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cards/{project}/{ref}/comments": {
+      "get": {
+        "summary": "Card Comments",
+        "description": "One page of a card's thread, oldest first — the separate read the card answer's\n`comments_count` points at. `cursor` is the `next_cursor` of the page before; an unknown\ncursor or a limit outside 1..200 is a 400. The card's reference is cleaned as the action layer\ncleans it, so this and an action on the card name one card.",
+        "operationId": "card_comments_api_v1_cards__project___ref__comments_get",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project"
+            }
+          },
+          {
+            "name": "ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ref"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Cursor"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardCommentsRead"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "the reference is not a ticket reference, or a cursor or limit this read did not give",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no project of that name in this deployment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cards/{project}/{ref}": {
+      "get": {
+        "summary": "Card Read",
+        "description": "One card, without its board — the read a drawer, a page that names who asked for a card and\na check before an action on it use. It answers what the board's drawer reads (the card's\n`ref`, `readable`, `state`, `title`, `body`, `opened_by_product` and controls), carries only\nthe count of its comments (`comments_count`, never the thread inline) and works on a project\nthat runs on tickets alone: the tracker is read whether or not the project has a board.",
+        "operationId": "card_read_api_v1_cards__project___ref__get",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project"
+            }
+          },
+          {
+            "name": "ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ref"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardRead"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "the reference is not a ticket reference, or a cursor or limit this read did not give",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no project of that name in this deployment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
                 }
               }
             }
@@ -1618,7 +1845,7 @@
     "/api/v1/metrics": {
       "get": {
         "summary": "Cost Metrics",
-        "description": "The PER-PROJECT cost dashboard payload — spend by period / model / harness / role + a\nper-task table, from the metrics table (observability.metrics). `project` scopes it (defaults\nto the first project). Best-effort: empty series when the table is unset/unreadable, so the\nCosts view renders 'no data yet' instead of erroring.\n\nAND THE PROJECT'S AUTONOMY (#85), under `autonomy`, its sentences in the project's language —\na block of this route rather than a route of its own: what it measures is the operator's, like\nthe spend beside it, and this route is already withheld from the product role whole\n(`product/model.py`, `EXCLUDED`).",
+        "description": "The PER-PROJECT cost dashboard payload — spend by period / model / harness / role + a\nper-task table, from the metrics table (observability.metrics). `project` scopes it (defaults\nto the first project). Best-effort: empty series when the table is unset/unreadable, so the\nCosts view renders 'no data yet' instead of erroring.\n\nAND THE PROJECT'S AUTONOMY (#85), under `autonomy`, its sentences in the project's language —\na block of this route rather than a route of its own: what it measures is the operator's, like\nthe spend beside it.",
         "operationId": "cost_metrics_api_v1_metrics_get",
         "parameters": [
           {
@@ -1665,7 +1892,7 @@
     "/api/metrics": {
       "get": {
         "summary": "Cost Metrics",
-        "description": "The PER-PROJECT cost dashboard payload — spend by period / model / harness / role + a\nper-task table, from the metrics table (observability.metrics). `project` scopes it (defaults\nto the first project). Best-effort: empty series when the table is unset/unreadable, so the\nCosts view renders 'no data yet' instead of erroring.\n\nAND THE PROJECT'S AUTONOMY (#85), under `autonomy`, its sentences in the project's language —\na block of this route rather than a route of its own: what it measures is the operator's, like\nthe spend beside it, and this route is already withheld from the product role whole\n(`product/model.py`, `EXCLUDED`).",
+        "description": "The PER-PROJECT cost dashboard payload — spend by period / model / harness / role + a\nper-task table, from the metrics table (observability.metrics). `project` scopes it (defaults\nto the first project). Best-effort: empty series when the table is unset/unreadable, so the\nCosts view renders 'no data yet' instead of erroring.\n\nAND THE PROJECT'S AUTONOMY (#85), under `autonomy`, its sentences in the project's language —\na block of this route rather than a route of its own: what it measures is the operator's, like\nthe spend beside it.",
         "operationId": "cost_metrics_api_metrics_get",
         "deprecated": true,
         "parameters": [
@@ -1813,7 +2040,7 @@
     "/api/v1/promote/{project}/{issue}": {
       "get": {
         "summary": "Promote Info",
-        "description": "Info for the prod-approval dialog: current version + suggested bumps + approvers.\n\nRead-only, and deliberately NOT an action (C-23): it does nothing, it only fetches what a\nform needs to populate itself with. `_forge_and_manifest` and `_env_prod_approvers` are\nimported from the action layer's catalog rather than duplicated here — they are the same\nlookups `approve_prod` and `promote` use to decide who may release, and a second copy is\nexactly the drift moving those two actions was meant to end.",
+        "description": "Info for the prod-approval dialog: current version + suggested bumps + approvers.\n\nRead-only, and deliberately NOT an action (C-23): it does nothing, it only fetches what a\nform needs to populate itself with. `_its_forge_and_manifest` and `_env_prod_approvers` are\nimported from the action layer's catalog rather than duplicated here — they are the same\nlookups `approve_prod` and `promote` use to decide who may release, and a second copy is\nexactly the drift moving those two actions was meant to end.",
         "operationId": "promote_info_api_v1_promote__project___issue__get",
         "parameters": [
           {
@@ -1872,7 +2099,7 @@
     "/api/promote/{project}/{issue}": {
       "get": {
         "summary": "Promote Info",
-        "description": "Info for the prod-approval dialog: current version + suggested bumps + approvers.\n\nRead-only, and deliberately NOT an action (C-23): it does nothing, it only fetches what a\nform needs to populate itself with. `_forge_and_manifest` and `_env_prod_approvers` are\nimported from the action layer's catalog rather than duplicated here — they are the same\nlookups `approve_prod` and `promote` use to decide who may release, and a second copy is\nexactly the drift moving those two actions was meant to end.",
+        "description": "Info for the prod-approval dialog: current version + suggested bumps + approvers.\n\nRead-only, and deliberately NOT an action (C-23): it does nothing, it only fetches what a\nform needs to populate itself with. `_its_forge_and_manifest` and `_env_prod_approvers` are\nimported from the action layer's catalog rather than duplicated here — they are the same\nlookups `approve_prod` and `promote` use to decide who may release, and a second copy is\nexactly the drift moving those two actions was meant to end.",
         "operationId": "promote_info_api_promote__project___issue__get",
         "deprecated": true,
         "parameters": [
@@ -2204,6 +2431,65 @@
         }
       }
     },
+    "/api/v1/events": {
+      "get": {
+        "summary": "Events Stream",
+        "description": "What the four streams push, on one typed, resumable stream.\n\nEach frame is the envelope of `docs/reference/events.schema.json` (`kind`, `id`, `at`,\n`project`, `product`, `data`), sent as an unnamed server-sent event with `id: <n>`; a client\nthat reconnects with `Last-Event-ID: <n>` (or `?cursor=<n>`) gets every event after it, in\norder, none lost and none repeated. Without an id it starts at the next event. `?product=<key>`\nnarrows to one product's events, its projects' floor, jobs and logs among them, and\n`?card=<project>/<ref>` to one card's run. No other stream has to be open. The existing four\nstreams keep working.",
+        "operationId": "events_stream_api_v1_events_get",
+        "parameters": [
+          {
+            "name": "product",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Product"
+            }
+          },
+          {
+            "name": "card",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Card"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project}/scan": {
       "post": {
         "summary": "Scan Now",
@@ -2505,7 +2791,7 @@
     "/api/temporal/act/{project}/{issue}": {
       "post": {
         "summary": "Temporal Act",
-        "description": "Single-line strict (ADR-0010): the operator's (or a bot's — same API) decision on a\nPARKED job — 'resume' (re-run / retry a rate-limit now / proceed with a chosen option) or\n'skip' (free the floor). `choice` is the DecisionRequest option key when the park asked a\nquestion.\n\nA MAPPING NOW, not an implementation (C-23). It keeps its URL and its response shape because\n`panel.html` and ADR-0010 both name them, and it forwards to the same `resume`/`skip` rows the\nSlack bot and `beeverforge act` reach. That is the whole point: this route and the Slack verb used to\nbe two independent pieces of code for one decision, and the panel's `choice` — the key of the\noption the job actually offered — existed on this side only.",
+        "description": "Single-line strict (ADR-0010): the operator's (or a bot's — same API) decision on a\nPARKED job — 'resume' (re-run / retry a rate-limit now / proceed with a chosen option) or\n'skip' (set the card aside). `choice` is the DecisionRequest option key when the park asked a\nquestion.\n\nA MAPPING NOW, not an implementation (C-23). It keeps its URL and its response shape because\nthe default front end and ADR-0010 both name them, and it forwards to the same `resume`/`skip` rows the\nSlack bot and `beeverforge act` reach. That is the whole point: this route and the Slack verb used to\nbe two independent pieces of code for one decision, and the panel's `choice` — the key of the\noption the job actually offered — existed on this side only.",
         "operationId": "temporal_act_api_temporal_act__project___issue__post",
         "parameters": [
           {
@@ -2772,6 +3058,93 @@
             "schema": {
               "type": "string",
               "title": "Project"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/product/handoff/check": {
+      "post": {
+        "summary": "Product Handoff Check",
+        "description": "The dry run: the .zip as the body, the verdict and its findings back. Keeps nothing.",
+        "operationId": "product_handoff_check_api_product_handoff_check_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/product/{project}/handoff": {
+      "post": {
+        "summary": "Product Handoff Submit",
+        "description": "The .zip as the body, into this product's import inbox; answers the reference.",
+        "operationId": "product_handoff_submit_api_product__project__handoff_post",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
             }
           }
         ],
@@ -3244,6 +3617,87 @@
         }
       }
     },
+    "/api/v1/may": {
+      "get": {
+        "summary": "What A Caller May Do",
+        "description": "`GET /api/v1/may?project=<p>[&card=<ref>]` — what this caller may do, from the one admission\nfunction `perform` asks (#1172, #1174).\n\n`roles` names every role the caller holds on that project, from every grant source; `actions`\nmaps every catalogued row to its decision, the reason and the policy's own sentence. Without\n`project`, only the rows that name no project answer, from the deployment-wide grants. A grant\nsource the policy cannot read refuses the whole read with 503, never a partial answer.",
+        "operationId": "what_a_caller_may_do_api_v1_may_get",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Project"
+            }
+          },
+          {
+            "name": "card",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Card"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MayRead"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The card reference is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoSuchProjectRead"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project or card.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoSuchProjectRead"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A grant source or the board could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoSuchProjectRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/whoami": {
       "get": {
         "summary": "Whoami",
@@ -3281,6 +3735,341 @@
           }
         },
         "deprecated": true
+      }
+    },
+    "/api/v1/audit": {
+      "get": {
+        "summary": "Audit Read",
+        "description": "The durable audit records: who asked the factory to do what, allowed or refused.\n\nThe same filters and bound as `beeverforge audit` (`observability/audit.py::records`): `actor`\nmatches an actor id or display, `action` one action, `project` one project, `outcome` is `ok`,\n`refused` or a refusal code or reason, `since` and `until` are inclusive ISO-8601 bounds, and\n`limit` is 1 to 1000 (default 100), the newest matching records in chronological order. A\nmalformed filter is a 400 in one sentence; a store that was named and cannot be read is a 503.\nThe route is a read of the floor: a credential scoped to another area is refused by the gate.\nIt takes the `operator` role held deployment-wide, which `admin` implies (ADR-0057 D3).\nA confined credential reads the records of its projects only.",
+        "operationId": "audit_read_api_v1_audit_get",
+        "parameters": [
+          {
+            "name": "actor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Actor"
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Action"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Outcome"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 100,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditRead"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "a filter was not a valid value — `since` or `until` not ISO-8601, an unknown `outcome`, or `limit` outside 1 to 1000",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "the credential does not reach the floor, or does not hold the operator role",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "the deployment's metrics store could not be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/audit": {
+      "get": {
+        "summary": "Audit Read",
+        "description": "The durable audit records: who asked the factory to do what, allowed or refused.\n\nThe same filters and bound as `beeverforge audit` (`observability/audit.py::records`): `actor`\nmatches an actor id or display, `action` one action, `project` one project, `outcome` is `ok`,\n`refused` or a refusal code or reason, `since` and `until` are inclusive ISO-8601 bounds, and\n`limit` is 1 to 1000 (default 100), the newest matching records in chronological order. A\nmalformed filter is a 400 in one sentence; a store that was named and cannot be read is a 503.\nThe route is a read of the floor: a credential scoped to another area is refused by the gate.\nIt takes the `operator` role held deployment-wide, which `admin` implies (ADR-0057 D3).\nA confined credential reads the records of its projects only.",
+        "operationId": "audit_read_api_audit_get",
+        "deprecated": true,
+        "parameters": [
+          {
+            "name": "actor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Actor"
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Action"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Outcome"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 100,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditRead"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "a filter was not a valid value — `since` or `until` not ISO-8601, an unknown `outcome`, or `limit` outside 1 to 1000",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "the credential does not reach the floor, or does not hold the operator role",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "the deployment's metrics store could not be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/actions": {
@@ -4690,7 +5479,7 @@
     "/api/v1/version": {
       "get": {
         "summary": "Deployment Version",
-        "description": "Which version this deployment runs: the package, the image, the kind of address the engine\nis reached at, and every add-on installed, with its distribution, version, axis and kind.",
+        "description": "Which version this deployment runs: the package, the image, the kind of address the engine\nis reached at, and every add-on installed, with its distribution, version, axis and kind.\n`reads` lists the typed reads this core serves, so a front end asks a new read only when it is\nlisted.",
         "operationId": "deployment_version_api_v1_version_get",
         "responses": {
           "200": {
@@ -4882,6 +5671,17 @@
               }
             ],
             "title": "Needs Admin"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
           },
           "installation": {
             "anyOf": [
@@ -5120,6 +5920,216 @@
         "title": "AttachmentLimitsRead",
         "description": "`/api/product/{project}/attachments` — what a message may carry, and, for a conversation the\npage names, the files sent in it."
       },
+      "AuditRead": {
+        "anyOf": [
+          {
+            "items": {
+              "$ref": "#/components/schemas/AuditRecordRow"
+            },
+            "type": "array"
+          },
+          {
+            "properties": {
+              "confined_to": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "title": "Confined To"
+              },
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/AuditRecordRow"
+                },
+                "type": "array",
+                "title": "Items"
+              }
+            },
+            "additionalProperties": true,
+            "type": "object",
+            "required": [
+              "items",
+              "confined_to"
+            ]
+          }
+        ],
+        "title": "AuditRead",
+        "description": "`/api/v1/audit` — audit records by actor, action, project, outcome and period, the same\nfilters and bound as `beeverforge audit`; `confined_to` when confined."
+      },
+      "AuditRecordRow": {
+        "properties": {
+          "ts": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ts"
+          },
+          "actor_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Id"
+          },
+          "actor_display": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Display"
+          },
+          "actor_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Label"
+          },
+          "identity_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identity Provider"
+          },
+          "via": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Via"
+          },
+          "action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "params": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Params"
+          },
+          "ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "correlation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correlation Id"
+          },
+          "deployment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
+          },
+          "product": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "AuditRecordRow",
+        "description": "One durable audit record of a call to an action (`observability/audit.py`): who asked,\nthrough which identity provider and transport, the action and its redacted parameters, the\noutcome (`ok`, `code`, `reason`), the correlation id, the deployment, the project and its\nproduct when there is one, and the time."
+      },
       "BoardCard": {
         "properties": {
           "ref": {
@@ -5213,6 +6223,17 @@
             ],
             "title": "Requester Read"
           },
+          "requirement": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requirement"
+          },
           "areas": {
             "anyOf": [
               {
@@ -5248,12 +6269,51 @@
               }
             ],
             "title": "Areas Said"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent"
+          },
+          "children": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Children"
+          },
+          "depends_on": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depends On"
           }
         },
         "additionalProperties": true,
         "type": "object",
         "title": "BoardCard",
-        "description": "One card of a board read.\n\n`requester` is who asked for the card, as the platform names people, and `requester_forge` the\nsame person as the tracker names them. Both are read from the card's text: its front matter,\nelse the labelled line an older card carries. `null` means the text names nobody, never an\nempty string. `requester_read` is `false` when there was no text to read them from, so who asked\ncannot be told, which is not the same as nobody.\n\nTHESE ARE THE CARD'S OWN TEXT: anybody who can write the card can change them. A rule about who\nmay do what holds them no higher than the card's body."
+        "description": "One card of a board read.\n\n`requester` is who asked for the card, as the platform names people, and `requester_forge` the\nsame person as the tracker names them. Both are read from the card's text: its front matter,\nelse the labelled line an older card carries. `null` means the text names nobody, never an\nempty string. `requester_read` is `false` when there was no text to read them from, so who asked\ncannot be told, which is not the same as nobody.\n\n`requirement` is the number of the requirement the card says it carries out, read by\n`_cited_requirement` from the card's own `## Source` section (or, for a defect, its heading).\n`null` when the card cites none, or when its text cannot be parsed (which is logged and never\nfails the read).\n\nTHESE ARE THE CARD'S OWN TEXT: anybody who can write the card can change them. A rule about who\nmay do what holds them no higher than the card's body."
       },
       "BoardRead": {
         "properties": {
@@ -5406,7 +6466,7 @@
         "additionalProperties": true,
         "type": "object",
         "title": "BoardRead",
-        "description": "`/api/board/{project}` — `columns`/`cards` are `None` when the board could not be read.\n\n`column_keys` is the stage of each of `columns`, in the same order: `backlog`, `todo`,\n`in_progress`, `in_review`, `needs_review`, `needs_action`, `done`, or `\"\"` for a column the\nproject maps to no stage. `pickup_column` is the column work is picked up from, which a\nmisconfigured board may not have. `backlog_column` is the column of a card nobody queued, and\n`None` on a board that has none. All three are `None` wherever `columns` is. `why` is the\nsentence of a board that was read and has no columns (#689), where `columns` is `None`."
+        "description": "`/api/board/{project}` — `columns`/`cards` are `None` when the board could not be read.\n\n`column_keys` is the stage of each of `columns`, in the same order: `backlog`, `todo`,\n`in_progress`, `in_review`, `needs_review`, `needs_action`, `done`, or `\"\"` for a column the\nproject maps to no stage. `pickup_column` is the column work is picked up from, which a\nmisconfigured board may not have. `backlog_column` is the column of a card nobody queued, and\n`None` on a board that has none. All three are `None` wherever `columns` is. `why` is the\nsentence of a board that was read and has no columns (#689), where `columns` is `None`, or of\none that was read in part, where they are there."
       },
       "BoardStageWord": {
         "properties": {
@@ -5474,12 +6534,26 @@
               }
             ],
             "title": "Rows"
+          },
+          "confined_to": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confined To"
           }
         },
         "additionalProperties": true,
         "type": "object",
         "title": "BudgetRead",
-        "description": "`/api/budget` — one row per credential, and the one row a single sentence renders."
+        "description": "`/api/budget` — one row per credential, and the one row a single sentence renders;\n`confined_to` when the caller is confined."
       },
       "BudgetRow": {
         "properties": {
@@ -5665,6 +6739,72 @@
         "type": "object",
         "title": "CardComment"
       },
+      "CardCommentsRead": {
+        "properties": {
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          },
+          "readable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readable"
+          },
+          "comments": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CardComment"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comments"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "CardCommentsRead",
+        "description": "`/api/v1/cards/{project}/{ref}/comments` — one page of a card's thread. `comments` is `null`\nwhen the thread could not be read and `[]` when nobody has commented; `total` counts the whole\nthread (also `null` when unreadable); `next_cursor` is the `cursor` of the page after this one,\n`\"\"` at the end."
+      },
       "CardDetail": {
         "properties": {
           "ref": {
@@ -5752,6 +6892,147 @@
         "type": "object",
         "title": "CardDetail",
         "description": "The card a person opened: `readable: false` when it could not be read, and `comments: None`\nwhen its thread could not be, which is not `[]`."
+      },
+      "CardRead": {
+        "properties": {
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          },
+          "readable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readable"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "opened_by_product": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opened By Product"
+          },
+          "started": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started"
+          },
+          "finished": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished"
+          },
+          "removes": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removes"
+          },
+          "open": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open"
+          },
+          "words": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Words"
+          },
+          "comments_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comments Count"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "CardRead",
+        "description": "`/api/v1/cards/{project}/{ref}` — one card's detail, as the board's drawer reads it, and no\npart of the board around it: no columns, no other card. `readable: false` when the tracker did\nnot answer the card; `comments_count` is how many comments it has, `null` when the thread could\nnot be read, and the comments themselves are paged by `CardCommentsRead`."
       },
       "CatalogActionRefusal": {
         "properties": {
@@ -6116,18 +7397,74 @@
         "description": "One narrated update from a tech-lead coordinator (pickup, merge, deploy)."
       },
       "CoordinatorMessagesRead": {
-        "items": {
-          "$ref": "#/components/schemas/CoordinatorMessage"
-        },
-        "type": "array",
+        "anyOf": [
+          {
+            "items": {
+              "$ref": "#/components/schemas/CoordinatorMessage"
+            },
+            "type": "array"
+          },
+          {
+            "properties": {
+              "confined_to": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "title": "Confined To"
+              },
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/CoordinatorMessage"
+                },
+                "type": "array",
+                "title": "Items"
+              }
+            },
+            "additionalProperties": true,
+            "type": "object",
+            "required": [
+              "items",
+              "confined_to"
+            ]
+          }
+        ],
         "title": "CoordinatorMessagesRead",
         "description": "`/api/coordinator/messages` — the coordinators' recent narrated updates."
       },
       "DecisionsRead": {
-        "items": {
-          "$ref": "#/components/schemas/ParkedDecision"
-        },
-        "type": "array",
+        "anyOf": [
+          {
+            "items": {
+              "$ref": "#/components/schemas/ParkedDecision"
+            },
+            "type": "array"
+          },
+          {
+            "properties": {
+              "confined_to": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "title": "Confined To"
+              },
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/ParkedDecision"
+                },
+                "type": "array",
+                "title": "Items"
+              }
+            },
+            "additionalProperties": true,
+            "type": "object",
+            "required": [
+              "items",
+              "confined_to"
+            ]
+          }
+        ],
         "title": "DecisionsRead",
         "description": "`/api/decisions` — every job parked on a person's decision, with its question and options."
       },
@@ -6558,6 +7895,20 @@
               }
             ],
             "title": "Intake"
+          },
+          "confined_to": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confined To"
           }
         },
         "additionalProperties": true,
@@ -6774,6 +8125,20 @@
               }
             ],
             "title": "Ok"
+          },
+          "confined_to": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confined To"
           }
         },
         "additionalProperties": true,
@@ -7302,10 +8667,38 @@
         "description": "One thing a person must answer, and exactly how to POST the answer.\n\nOf `kind` `unread`, a running job that did not answer, usually because its worker is gone:\nwhether it waits for a person is not known, and there is no `answer`."
       },
       "InboxRead": {
-        "items": {
-          "$ref": "#/components/schemas/InboxItem"
-        },
-        "type": "array",
+        "anyOf": [
+          {
+            "items": {
+              "$ref": "#/components/schemas/InboxItem"
+            },
+            "type": "array"
+          },
+          {
+            "properties": {
+              "confined_to": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "title": "Confined To"
+              },
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/InboxItem"
+                },
+                "type": "array",
+                "title": "Items"
+              }
+            },
+            "additionalProperties": true,
+            "type": "object",
+            "required": [
+              "items",
+              "confined_to"
+            ]
+          }
+        ],
         "title": "InboxRead",
         "description": "`/api/inbox` — what needs a person right now, in one shape for every channel."
       },
@@ -7439,10 +8832,38 @@
         "description": "One local job, read from its journal (`/api/jobs`, `/api/attention`)."
       },
       "JournalJobs": {
-        "items": {
-          "$ref": "#/components/schemas/JournalJob"
-        },
-        "type": "array",
+        "anyOf": [
+          {
+            "items": {
+              "$ref": "#/components/schemas/JournalJob"
+            },
+            "type": "array"
+          },
+          {
+            "properties": {
+              "confined_to": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "title": "Confined To"
+              },
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/JournalJob"
+                },
+                "type": "array",
+                "title": "Items"
+              }
+            },
+            "additionalProperties": true,
+            "type": "object",
+            "required": [
+              "items",
+              "confined_to"
+            ]
+          }
+        ],
         "title": "JournalJobs",
         "description": "The local jobs, the most recently updated first."
       },
@@ -7478,6 +8899,149 @@
         "type": "object",
         "title": "LoopsRead",
         "description": "`/api/loops/{project}` — everything the agents are still waiting on."
+      },
+      "MayAction": {
+        "properties": {
+          "allowed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "why": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Why"
+          },
+          "reads": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reads"
+          },
+          "per_card": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Card"
+          },
+          "per_param": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Param"
+          },
+          "step_up": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step Up"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "MayAction",
+        "description": "One catalogued row's decision for this caller on this project or card."
+      },
+      "MayRead": {
+        "properties": {
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
+          },
+          "card": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card"
+          },
+          "roles": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Roles"
+          },
+          "actions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/MayAction"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actions"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "MayRead",
+        "description": "`/api/v1/may` — what this caller may do on a project, or on one card of it. `card` is null\nfor the project's answer; `roles` is every role the caller holds there, from every grant\nsource; `actions` maps every catalogued row its decision."
       },
       "MergeWaitWords": {
         "properties": {
@@ -7751,6 +9315,20 @@
               }
             ],
             "title": "Readiness"
+          },
+          "confined_to": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confined To"
           }
         },
         "additionalProperties": true,
@@ -7944,6 +9522,20 @@
               }
             ],
             "title": "Board Number"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
           }
         },
         "type": "object",
@@ -7952,6 +9544,36 @@
           "repo_path"
         ],
         "title": "NewProject"
+      },
+      "NoSuchProjectRead": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "NoSuchProjectRead",
+        "description": "The 404 of `GET /api/v1/may` for a project this caller may not see."
       },
       "Option": {
         "properties": {
@@ -8674,10 +10296,38 @@
         "title": "ProductProject"
       },
       "ProductProjectsRead": {
-        "items": {
-          "$ref": "#/components/schemas/ProductProject"
-        },
-        "type": "array",
+        "anyOf": [
+          {
+            "items": {
+              "$ref": "#/components/schemas/ProductProject"
+            },
+            "type": "array"
+          },
+          {
+            "properties": {
+              "confined_to": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "title": "Confined To"
+              },
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/ProductProject"
+                },
+                "type": "array",
+                "title": "Items"
+              }
+            },
+            "additionalProperties": true,
+            "type": "object",
+            "required": [
+              "items",
+              "confined_to"
+            ]
+          }
+        ],
         "title": "ProductProjectsRead",
         "description": "`/api/product/projects` — the projects that have a product role, by name and nothing else."
       },
@@ -8991,15 +10641,43 @@
         "additionalProperties": true,
         "type": "object",
         "title": "ProjectRow",
-        "description": "One project this deployment runs: the kind of each axis, its board, whether pickup is on,\nthe labels it picks up first (`pickup_priority`, empty for board order) and its box's verdict\n(`box_prove.health`). `board` is the tracker's board option as the registry holds it, a number\nor a name."
+        "description": "One project this deployment runs: the kind of each axis, its board, whether pickup is on,\nthe labels it picks up first (`pickup_priority`, empty for board order) and its box's verdict\n(`box_prove.health`), whose `image_in_effect`, `digest_in_effect` (empty when only a tag is\nknown) and `image_said` name the image the next job runs. `board` is the tracker's board option\nas the registry holds it, a number or a name."
       },
       "ProjectsRead": {
-        "items": {
-          "$ref": "#/components/schemas/ProjectRow"
-        },
-        "type": "array",
+        "anyOf": [
+          {
+            "items": {
+              "$ref": "#/components/schemas/ProjectRow"
+            },
+            "type": "array"
+          },
+          {
+            "properties": {
+              "confined_to": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "title": "Confined To"
+              },
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/ProjectRow"
+                },
+                "type": "array",
+                "title": "Items"
+              }
+            },
+            "additionalProperties": true,
+            "type": "object",
+            "required": [
+              "items",
+              "confined_to"
+            ]
+          }
+        ],
         "title": "ProjectsRead",
-        "description": "`/api/projects` — the projects this deployment runs."
+        "description": "`/api/projects` — the projects this deployment runs; `confined_to` when confined."
       },
       "PromoteBody": {
         "properties": {
@@ -9090,12 +10768,34 @@
               }
             ],
             "title": "Tag Prefix"
+          },
+          "step_up_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step Up Seconds"
+          },
+          "step_up_problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step Up Problem"
           }
         },
         "additionalProperties": true,
         "type": "object",
         "title": "PromoteRead",
-        "description": "`/api/promote/{project}/{issue}` — what the production approval asks: the latest tag, the\nsuggested bumps of it, who may approve, and the prefix a release tag carries."
+        "description": "`/api/promote/{project}/{issue}` — what the production approval asks: the latest tag, the\nsuggested bumps of it, who may approve, the prefix a release tag carries, and the step-up\nwindow the dialog shows."
       },
       "PullRequestDetail": {
         "properties": {
@@ -9215,6 +10915,91 @@
         "type": "object",
         "title": "Refusal",
         "description": "What a read answers when it refuses: ONE SENTENCE in `detail` — the shape every refusal of\nthis API has (`docs/reference/the-front-end-api.md`, *Refusals*), declared for the statuses a\nread names (`app._read`'s `refusals`) so its description says them beside the body."
+      },
+      "RequesterRecordRead": {
+        "properties": {
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
+          },
+          "issue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue"
+          },
+          "card": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card"
+          },
+          "recorded": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded"
+          },
+          "requester": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requester"
+          },
+          "conversation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "RequesterRecordRead",
+        "description": "`/api/v1/card/{project}/{issue}/requester` — the record the core kept when it opened a card:\nthe card's reference, the requester's identity as the core knows it, the conversation the\nrequest came from and when. `recorded` is `false` for a card the core did not open (opened by\nhand, or before this record existed), and the three fields are `null` then — which is not the\nsame as nobody having asked."
       },
       "RequirementStatusWord": {
         "properties": {
@@ -11384,12 +13169,26 @@
               }
             ],
             "title": "Addons"
+          },
+          "reads": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reads"
           }
         },
         "additionalProperties": true,
         "type": "object",
         "title": "VersionRead",
-        "description": "`/api/v1/version` — which version this deployment runs, and what is installed into it.\n`image` is null outside an image; `address_kind` is null on an install with no engine client."
+        "description": "`/api/v1/version` — which version this deployment runs, and what is installed into it.\n`image` is null outside an image; `address_kind` is null on an install with no engine client.\n`reads` lists the typed reads this core serves — an older client ignores it, and a client\nagainst a core without it keeps its own behaviour."
       },
       "VocabularyRead": {
         "properties": {
@@ -11688,6 +13487,34 @@
             ],
             "title": "Scopes"
           },
+          "roles": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Roles"
+          },
+          "projects": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projects"
+          },
           "logout": {
             "anyOf": [
               {
@@ -11703,7 +13530,7 @@
         "additionalProperties": true,
         "type": "object",
         "title": "WhoamiRead",
-        "description": "`/api/whoami`. `scopes: None` is unscoped — not `[]`, which is no area at all."
+        "description": "`/api/whoami`. `scopes: None` is unscoped — not `[]`, which is no area at all.\n`projects: None` is unconfined — not `[]`, which reaches no project."
       }
     }
   }

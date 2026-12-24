@@ -13,15 +13,13 @@ Their "não funcionou" there:
     card back from (`adjust.gate_of`) read only the merge gate — "nothing is waiting on you".
 
 WHAT IS PROVEN HERE, on the real local board, the real ledger and acceptance store, the real
-staging and confirmation path, the real `ProductModule` and the real `JobWorkflow` on a
-time-skipping engine of its own — doubled only where something spends or leaves the machine: the
-model's draft (slice 1's `_Drafter`), the engine's client where a workflow is not the thing under
+`ProductModule` and the real `JobWorkflow` on a time-skipping engine of its own — doubled only
+where something leaves the machine: the engine's client where a workflow is not the thing under
 test, and the activities a job runs:
 
-  · "not yet" on the release question stages slice 1's proposal, drafted from the conversation and
-    worded for a change already in — "as a new change; what is live stays as it is" — and promises
-    nothing; where no pass can be sent it says why (spent, deaf, not theirs, nothing waiting);
-  · their yes corrects the card's bar first, then delivers the last gate's own answer, sealed;
+  · another pass asked for from the last gate corrects the card's bar first, then delivers the
+    gate's own answer, sealed; where no pass can be sent it says why (spent, deaf, not theirs,
+    nothing waiting), and the card stays as it was;
   · the seam refuses what the job would refuse, before any signal;
   · the job, on a sealed "not yet" with a pass left, continues as new: a NEW change of the card,
     from the base, on a branch of its own, with the words in its brief and the pass counted on the
@@ -68,22 +66,19 @@ from tests.test_the_requester_asks_for_another_pass import (
     ADMIN,
     ASKER,
     BAR,
-    GOOD,
     INSTRUCTION,
     KEY,
     STRANGER,
     _criteria,
-    _Drafter,
     _waiting_card,
 )
 from tests.the_tree_read_once import parsed
+from tests.what_the_platform_asked import asked_here
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 AGENT = "Nina"
 URL = "https://qa.acme.example"
 T0 = "2026-10-01T10:00:00+00:00"
-NOT_YET = "not yet, the export button is still under the menu"
-EARLIER = "I opened the list and looked for the export button on the toolbar"
 
 
 # ── the deployment ───────────────────────────────────────────────────────────────────────────────
@@ -228,10 +223,10 @@ def engine(monkeypatch) -> _Engine:
     standing._forget_the_standing_loop()
 
 
-def _module(project, *drafts):
+def _module(project):
     from beeverforge.product.module import ProductModule
 
-    return ProductModule(project, agent=_Drafter(*drafts), via="panel")
+    return ProductModule(project, via="panel")
 
 
 def _at_the_last_gate(deployment, tracker, board, engine, job: _Parked | None = None):
@@ -248,87 +243,38 @@ def _at_the_last_gate(deployment, tracker, board, engine, job: _Parked | None = 
         followup.release_of(card, channel=room, ts=T0, where=URL, run="run-1"),
         followup.release_of(card, channel=room, ts=T0, where=URL, conversation=KEY,
                             requester=sealed(ASKER), run="run-1")])
+    for where in (room, KEY):
+        asked_here(deployment, f"release-{card}", where)
     return card, parked
 
 
-def _say(deployment, module, text: str, *, who: str = ASKER, where: str = KEY) -> str:
-    from tests.the_chat_turn import chat_turn
+# ── 1. another pass from the last gate: the act every door performs ─────────────────────────────
 
-    return str(chat_turn(deployment, text=text, user=who, thread=where, module=module))
-
-
-def _questions(deployment) -> dict:
-    """Every release question's latest state, by where it was asked."""
-    from beeverforge.memory import store as loop_store
-    from beeverforge.memory.ledger import ACCEPTANCE, fold
-    from beeverforge.product import followup
-
-    return {x.about: x.outcome or x.state for x in fold(loop_store.read(deployment.name))
-            if x.kind == ACCEPTANCE and followup.is_release(x)}
+def _sent(deployment, card, *, who: str = ASKER):
+    return _module(deployment).send_back(card, actor=who, instruction=INSTRUCTION, criteria=BAR)
 
 
-def _head() -> str:
-    from beeverforge.product.voice import engine_said
-
-    return f"{AGENT}: " + engine_said("nothing_released", language="en") + "\n\n"
-
-
-# ── 1. "not yet" is another pass, staged from the conversation ──────────────────────────────────
-
-def test_the_requesters_not_yet_stages_another_pass_as_a_new_change_and_promises_nothing(
-        deployment, tracker, board, engine):
-    from beeverforge.memory import transcript
-    from beeverforge.product import events
-
-    card, job = _at_the_last_gate(deployment, tracker, board, engine)
-    transcript.record(deployment, thread=KEY, role="person", text=EARLIER, actor=ASKER)
-    module = _module(deployment, GOOD)
-
-    asked = _say(deployment, module, NOT_YET)
-
-    assert asked.startswith(_head()), asked
-    assert (f"I'll send *#{card}* back for another pass (pass 1 of the 2 this project allows), "
-            f"with these criteria as the bar:") in asked, asked
-    assert "as a new change — what is live stays as it is — and correct the card to match" in asked
-    assert all(f"- {c}" in asked for c in BAR) and INSTRUCTION in asked
-    assert asked.rstrip().endswith("Confirm?")
-    for promise in ("take this back to the team", "come back when"):
-        assert promise not in asked, f"the reply still promises: {promise!r}"
-    staged = pc.find_waiting(KEY, KEY, project=deployment, person=ASKER)[1]
-    assert (staged["kind"], staged["number"], staged["instruction"]) == ("adjust", card,
-                                                                        INSTRUCTION)
-    # DRAFTED FROM THE CONVERSATION, for a change already in (ADR-0054 D1)
-    [(phase, prompt)] = module._agent.prompts
-    assert phase == "product_adjust_draft" and NOT_YET in prompt and EARLIER in prompt
-    assert "NEW change of the card" in prompt and "SAME pull request" not in prompt
-    # THE QUESTION IS ANSWERED — both copies, the record that matters — and nothing moved yet
-    assert _questions(deployment) == {events.room_of(deployment): "did-not-work",
-                                      KEY: "did-not-work"}
-    assert job.signals == [] and _criteria(tracker, card) != BAR
-
-
-def test_their_yes_corrects_the_bar_then_sends_the_merged_change_back_sealed(
+def test_the_pass_corrects_the_bar_then_sends_the_merged_change_back_sealed(
         deployment, tracker, board, engine):
     from beeverforge import gate_seal
+    from beeverforge.product import adjust
     from beeverforge.runtime.temporal.view import job_id
 
     card, job = _at_the_last_gate(deployment, tracker, board, engine)
     job.reads = lambda: _criteria(tracker, card)
-    module = _module(deployment, GOOD)
-    _say(deployment, module, NOT_YET)
 
-    said = _say(deployment, module, "yes")
+    sent = _sent(deployment, card)
 
-    assert _criteria(tracker, card) == BAR, "the yes did not correct the card"
+    assert sent.ok, sent
+    assert _criteria(tracker, card) == BAR, "the card was not corrected"
     assert job.read_at_signal == [BAR], (
         "the job was told before the bar moved — the new change reads the card when it starts")
     [(signal, (instruction, by, seal))] = job.signals
     assert (signal, instruction, by) == ("not_yet", INSTRUCTION, ASKER)
     assert gate_seal.refusal(seal, gate_seal.NOT_YET, job_id("acme", card), instruction, by) == ""
-    assert said.startswith(f"sent #{card} back for pass 1 of 2, to change:"), said
+    said = adjust.headline(sent, instruction=INSTRUCTION, language="en")
     assert "It becomes a new change; what is live stays as it is" in said
     assert "same change" not in said
-    assert pc.find_waiting(KEY, KEY, project=deployment, person=ASKER)[1] is None
 
 
 @pytest.mark.parametrize("job,why", [
@@ -336,21 +282,19 @@ def test_their_yes_corrects_the_bar_then_sends_the_merged_change_back_sealed(
     (_Parked(hears=False), "deaf"),
     (_Parked(running=False), "not_waiting"),
 ])
-def test_where_no_pass_can_be_sent_the_reply_says_why_and_nothing_is_drafted(
+def test_where_no_pass_can_be_sent_it_says_why_and_the_card_stays_as_it_was(
         deployment, tracker, board, engine, job, why):
     from beeverforge.product.voice import adjust_said
 
     card, _ = _at_the_last_gate(deployment, tracker, board, engine, job)
-    module = _module(deployment, GOOD)
+    was = _criteria(tracker, card)
 
-    said = _say(deployment, module, NOT_YET)
+    sent = _sent(deployment, card)
 
-    reason = adjust_said(why, ref=card, passes=job.passes if why == "spent" else None,
-                         language="en")
-    assert said == _head() + reason[:1].upper() + reason[1:], said
-    assert module._agent.prompts == [], "a draft was paid for that could not be sent"
-    assert pc.find_waiting(KEY, KEY, project=deployment, person=ASKER)[1] is None
-    assert job.signals == []
+    assert not sent.ok
+    assert sent.detail == adjust_said(why, ref=card, passes=job.passes if why == "spent" else None,
+                                      language="en")
+    assert job.signals == [] and _criteria(tracker, card) == was
 
 
 def test_somebody_who_did_not_ask_for_the_card_hears_it_is_not_theirs(deployment, tracker,
@@ -358,13 +302,13 @@ def test_somebody_who_did_not_ask_for_the_card_hears_it_is_not_theirs(deployment
     from beeverforge.product.voice import adjust_said
 
     card, job = _at_the_last_gate(deployment, tracker, board, engine)
-    module = _module(deployment, GOOD)
+    was = _criteria(tracker, card)
 
-    said = _say(deployment, module, NOT_YET, who=STRANGER, where=f"person:{STRANGER}")
+    sent = _sent(deployment, card, who=STRANGER)
 
-    reason = adjust_said("not_yours", ref=card, language="en", approvers=[ADMIN])
-    assert said == _head() + reason[:1].upper() + reason[1:], said
-    assert module._agent.prompts == [] and job.signals == []
+    assert not sent.ok
+    assert sent.detail == adjust_said("not_yours", ref=card, language="en", approvers=[ADMIN])
+    assert job.signals == [] and _criteria(tracker, card) == was
 
 
 def test_the_card_offers_the_pass_at_the_last_gate_too(deployment, tracker, board, engine):
@@ -649,6 +593,42 @@ async def test_a_sealed_not_yet_continues_the_job_as_a_new_change_from_the_base(
     assert tl_voice.say(tl_voice.NARRATION, "prod.another-change", "", issue="10", n=1,
                         of=2) in _SAID
     assert result.state == JobState.DONE
+
+
+@pytest.mark.owns_its_engine
+async def test_every_new_change_starts_with_the_passes_the_card_already_spent(env):
+    """The count of the card's passes is carried whole into each run the job continues as: the
+    pass number a later pass is told and the pull request's description read it."""
+    from gate_answers import approve_prod
+    from temporalio.worker import Worker
+
+    from beeverforge.runtime.temporal.vocabulary import release_passes_spent_note
+
+    async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow],
+                      activities=_activities()):
+        h = await _start(env, _params(adjust_passes=2))
+        await _at_the_gate(h, runs=1)
+        await _not_yet(h, INSTRUCTION, ASKER)
+        await _at_the_gate(h, runs=2)
+        spent = [await _spent_by_the_run(h)]
+        await _not_yet(h, INSTRUCTION, ASKER)
+        last = await _at_the_gate(h, runs=3)
+        spent.append(await _spent_by_the_run(h))
+        await approve_prod(h, "1.0.0", "ana", "")
+        await h.result()
+
+    assert spent == [1, 2], spent
+    # the budget spent, the last gate says what happens next
+    assert last["adjusts_left"] == 0 and last["note"] == release_passes_spent_note(2, 0), last
+
+
+async def _spent_by_the_run(handle) -> int:
+    """`passes_spent` of the input the job's latest run started with."""
+    import json
+
+    history = await handle.fetch_history()
+    started = history.events[0].workflow_execution_started_event_attributes
+    return json.loads(started.input.payloads[0].data)["passes_spent"]
 
 
 @pytest.mark.owns_its_engine

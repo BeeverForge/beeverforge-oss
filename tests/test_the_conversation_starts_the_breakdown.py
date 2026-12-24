@@ -33,14 +33,12 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
-import beeverforge.product.channel as pc
 from beeverforge.product import breaking
 from beeverforge.product.authoring import WriteResult
 from beeverforge.runtime.temporal import TASK_QUEUE
 from beeverforge.runtime.temporal.io import ProductBreakdownInput, breakdown_workflow_id
 from beeverforge.runtime.temporal.workflow import ProductBreakdownWorkflow
 from tests.test_the_confirmation_executor import _actor, _returns
-from tests.the_chat_turn import chat_turn
 
 ROOT = Path(__file__).resolve().parents[1]
 FILED = [{"ok": True, "ref": "acme#41", "url": "", "detail": "", "existed": False,
@@ -215,17 +213,22 @@ def worker_side(monkeypatch):
     """The breakdown activity with its project, its module's act and the door's telling recorded:
     `told` is every announcement, `broke` every call into the module."""
     from beeverforge.product import door
+    from beeverforge.roles import breakdown, outbox
     from beeverforge.runtime.temporal import activities
 
+    monkeypatch.setattr(outbox, "stopped", lambda *a, **k: False)
+    monkeypatch.setattr(outbox, "let_go", lambda *a, **k: None)
     told, broke = [], []
     seen = SimpleNamespace(told=told, broke=broke, results=[WriteResult(ok=True, ref="#41")],
                            raises=None)
 
     class _Registry:
         def get(self, _name):
-            return SimpleNamespace(name="acme", language="pt-BR", product=None)
+            # the product role writes the cards here, so what is told is the list of what was filed
+            return SimpleNamespace(name="acme", language="pt-BR", product=None,
+                                   cards=SimpleNamespace(author="product"))
 
-    def _break(project, number, actor, asked_for, **where):
+    def _break(project, number, *, actor, asked_for, run="", handed="", **where):
         broke.append((number, actor, asked_for, where))
         if seen.raises:
             raise seen.raises
@@ -236,7 +239,7 @@ def worker_side(monkeypatch):
         return SimpleNamespace(accepted=True)
 
     monkeypatch.setattr(activities, "ProjectRegistry", _Registry)
-    monkeypatch.setattr(activities, "_product_break_down", _break)
+    monkeypatch.setattr(breakdown, "cards_of", _break)
     monkeypatch.setattr(door, "announce", _announce)
     monkeypatch.setattr("beeverforge.product.confirm.breakdown_told",
                         lambda project, number, results, *, asked_for, module=None, language=None:
@@ -260,10 +263,8 @@ async def test_the_conversation_that_started_it_is_told_what_it_filed(worker_sid
     assert [r["ref"] for r in rows] == ["#41"]
     assert worker_side.told == [{"id": "breakdown-acme-7", "conversation": "C1",
                                  "text": "told REQ-7: ['#41'] asked=True in=en", "room": "R1"}]
-    # …and the delivery loop is announced in the same conversation (#267 slice 3), the breakdown
-    # told how many rounds follow this one (`rounds_left`, set by the workflow: none here)
-    assert worker_side.broke == [(7, "bia", True, {"conversation": "C1", "requester": "bia",
-                                                   "rounds_left": 0})]
+    # …and the delivery loop is announced in the same conversation (#267 slice 3)
+    assert worker_side.broke == [(7, "bia", True, {"conversation": "C1", "requester": "bia"})]
 
 
 async def test_a_breakdown_no_conversation_started_is_told_to_nobody(worker_side):
@@ -383,13 +384,21 @@ def started(monkeypatch):
     return seen
 
 
+def _yes(entry: dict, module) -> str:
+    """The yes of `UADM` to what was shown to them, performed by the executor the session's door
+    calls (`confirm.confirm`)."""
+    from beeverforge.product import confirm, staging
+
+    key = staging.key_for("C1", "UADM")
+    staging.remember(key, {"channel": "R1", **entry}, person="UADM", project=_Project())
+    return str(confirm.confirm(_Project(), key=key,
+                               entry=staging.pending_for(key, project=_Project()),
+                               module=module, user="UADM", lang="pt-BR"))
+
+
 def _asked(module):
-    """The breakdown the role proposed (`[[QUEBRAR: REQ-0007]]`), staged as the engine stages it,
-    and the admin's yes (#565 slice c): the yes is the door that starts it now."""
-    pc.remember("C1", {"kind": "breakdown", "number": 7, "channel": "R1", "asked_by": "UADM"},
-                person="UADM")
-    return chat_turn(_Project(), text="sim", user="UADM", thread="C1", channel="R1",
-                     module=module)
+    """The breakdown the role proposed, and the admin's yes: the yes is the door that starts it."""
+    return _yes({"kind": "breakdown", "number": 7, "asked_by": "UADM"}, module)
 
 
 def test_asking_for_the_breakdown_starts_it_and_says_so(started):
@@ -424,10 +433,7 @@ def test_an_engine_that_does_not_answer_is_said(started, caplog):
 
 
 def _accept(module, **entry):
-    pc.remember("C1", {"kind": "accept", "number": 6, "channel": "R1", "asked_by": "<@UADM>",
-                       **entry}, person="UADM")
-    return chat_turn(_Project(), text="sim", user="UADM", thread="C1", channel="R1",
-                     module=module)
+    return _yes({"kind": "accept", "number": 6, "asked_by": "<@UADM>", **entry}, module)
 
 
 def test_the_acceptance_starts_its_breakdown_with_where_it_was_asked(started):

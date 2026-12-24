@@ -22,7 +22,7 @@ import itertools
 import logging
 import os
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 log = logging.getLogger("beeverforge.memory")
 
@@ -272,7 +272,8 @@ def ask(project: str, text: str, *, token: str, approve: str, reject: str, chann
 
     A question that could not be recorded must be reported as NOT asked: the caller's fallback is
     to say it some other way, and a False here is the only thing that triggers it."""
-    return write(project, [Message(kind=ASKED, text=text, ts=now or _stamp(), channel=channel,
+    now = now or _stamp()
+    return write(project, [Message(kind=ASKED, text=text, ts=now, channel=channel,
                                    token=token, approve=approve, reject=reject,
                                    payload=payload)],
                  sink=sink, now=now) == 1
@@ -285,8 +286,25 @@ def answer(project: str, *, token: str, answer: str, by: str = "", sink=None,
     THE TOKEN IS THE SUBJECT. It identifies what the person was SHOWN, so an answer cannot be
     applied to whatever happens to be staged when it arrives — the difference between approving a
     proposal and approving its replacement."""
-    return write(project, [Message(kind=ANSWERED, text="", ts=now or _stamp(), token=token,
+    now = now or _after_its_question(project, token)
+    return write(project, [Message(kind=ANSWERED, text="", ts=now, token=token,
                                    answer=answer, by=by)], sink=sink, now=now) == 1
+
+
+def _after_its_question(project: str, token: str) -> str:
+    """The moment an answer to `token` is written under: now, and never before the question.
+
+    THE RECORD IS READ IN THE ORDER OF ITS MOMENTS, and a machine's clock may step back by a little.
+    An answer written right after its question then came before it: the question read as open still,
+    and a click and a typed yes in the same moment both did the act."""
+    now = _stamp()
+    try:
+        asked = max((m.ts for m in read(project) if m.token == token), default="")
+        return now if asked < now else (
+            datetime.fromisoformat(asked) + timedelta(microseconds=1)).isoformat()
+    except Exception as exc:  # noqa: BLE001 — an answer is never lost for the order of two rows
+        log.warning("the question %s could not be read before its answer (%s)", token, exc)
+        return now
 
 
 def pending(project: str, *, scan=None) -> list[Pending]:

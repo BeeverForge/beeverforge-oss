@@ -31,6 +31,8 @@ import logging
 import re
 from dataclasses import dataclass, field
 
+from beeverforge.product import card_text
+
 log = logging.getLogger("beeverforge.product.shared_files")
 
 #: How many files one act files: a handful a person names in a sentence.
@@ -38,9 +40,6 @@ MAX_FILES = 10
 #: The audience words the act carries, in the role's languages, as the documents area spells them.
 AUDIENCES = {"cliente": "client", "client": "client", "interno": "internal",
              "internal": "internal", "interna": "internal"}
-#: The words in front of a card in the act's last part: "#134", "cartão #134", "card #134".
-_CARD_PART = re.compile(r"^(?:cart[aã]o|card|para|for)?\s*(?P<ref>(?:[\w.-]+/[\w.-]+)?#\d+|"
-                        r"[A-Z][A-Z0-9]+-\d+)$", re.IGNORECASE)
 #: The section a card's material is listed under, written by this platform.
 MATERIAL = "Material"
 #: How long an instruction may be: a person's words, bounded where they are written.
@@ -76,49 +75,6 @@ class Shared:
 
     found: list[dict] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
-
-
-# ── the act's words ────────────────────────────────────────────────────────────────────────────
-
-def _parts(args: dict) -> list[str]:
-    return [p.strip() for p in str((args or {}).get("files") or "").split(";") if p.strip()]
-
-
-def card_of(args: dict) -> str:
-    """The card the act files for — its number, bare — or "" for none."""
-    from beeverforge.contracts.refs import canonical_ref
-
-    for part in _parts(args):
-        found = _CARD_PART.match(part)
-        if found:
-            return canonical_ref(found.group("ref")).lstrip("#")
-    return ""
-
-
-def files_of(args: dict) -> list[tuple[str, str, str]]:
-    """`(name, title, audience)` for each file the act names — audience `client`, `internal`, or ""
-    when the role named none — at most `MAX_FILES`; the names beyond it are `left_out`."""
-    return _named(args)[:MAX_FILES]
-
-
-def left_out(args: dict) -> list[str]:
-    """The file names the act named beyond `MAX_FILES`, which `files_of` does not stage: said to
-    the person, so a file never goes unfiled and unmentioned."""
-    return [name for name, _t, _a in _named(args)[MAX_FILES:]]
-
-
-def _named(args: dict) -> list[tuple[str, str, str]]:
-    out: list[tuple[str, str, str]] = []
-    for part in _parts(args):
-        if _CARD_PART.match(part):
-            continue
-        name, _, rest = part.partition("|")
-        title, _, audience = rest.partition("|")
-        name = name.strip().strip("`'\"")
-        if name:
-            out.append((name, " ".join(title.split()),
-                        AUDIENCES.get(audience.strip().lower(), "")))
-    return out
 
 
 # ── what was shared here, and by whom ──────────────────────────────────────────────────────────
@@ -274,7 +230,8 @@ def _edited(project, card: str, *, by: str, rewrite, note: str) -> Written:
 
     def act():
         try:
-            tracker.update_body(ref, rewrite(getattr(before, "raw", "") or ""))
+            read = getattr(before, "raw", "") or ""
+            card_text.write(tracker, ref, read, rewrite(read))
         except Exception as exc:  # noqa: BLE001 — the door answers it, nothing is recorded
             log.warning("BEEVERFORGE_CARD_NOT_WRITTEN card=%s (%s)", ref, str(exc)[:160])
             return Written(ok=False, why=write_why("unwritten", card=ref, language=language))
@@ -343,7 +300,11 @@ def ask_to_queue(project, card: str, *, by: str) -> Written:
 
     language = getattr(project, "language", None)
     try:
-        got = _run(actions.perform("product_ask_queue", by=Actor(id=by, via="product"),
+        from beeverforge.policy.vocabulary import REQUESTER
+
+        got = _run(actions.perform("product_ask_queue",
+                                   by=Actor(id=by, via="product",
+                                            roles=frozenset({REQUESTER})),
                                    project=getattr(project, "name", ""), card=f"#{card}",
                                    language=str(language or "")))
     except Exception as exc:  # noqa: BLE001 — said
@@ -357,6 +318,7 @@ def ask_to_queue(project, card: str, *, by: str) -> Written:
     return Written(ok=queued, said=said, why="" if queued else said)
 
 
-__all__ = ["AUDIENCES", "MATERIAL", "MAX_FILES", "Written", "Filed", "Shared", "ask_to_queue",
-           "card_of", "cite_on_card", "file_them", "files_of", "instruct_card", "left_out",
-           "shared_here"]
+__all__ = [
+    "AUDIENCES", "MATERIAL", "MAX_FILES", "Written", "Filed", "Shared", "ask_to_queue",
+    "cite_on_card", "file_them", "instruct_card", "shared_here",
+]
