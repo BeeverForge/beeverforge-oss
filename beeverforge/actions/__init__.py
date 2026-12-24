@@ -358,6 +358,13 @@ def _policy_project(name: object):
         return None
 
 
+def operates_its_product(by: Actor, project_grants) -> bool:
+    """`authz.operates` for this actor (#489)."""
+    from beeverforge.policy import authz
+
+    return authz.operates(_policy_subject(by), project_grants)
+
+
 def _old_way_approval(found, by: Actor, params: dict[str, object]) -> bool:
     """ADR-0057 D5 release 1: an approval presented as a login and password from the approver store
     is authenticated by the row itself, even though the row's role gate refused the credential's
@@ -400,7 +407,12 @@ def admit(found: ActionSpec, *, by: Actor, project: str = "", project_grants=Non
     """
     from beeverforge.policy import authz
 
-    if not by.may_enter(found.scope):
+    # A PRODUCT ADMIN OPERATING THEIR OWN PRODUCT (#489) enters the floor for these rows, on the
+    # project that says so and no other; `authz.may` below decides the rest
+    if not by.may_enter(found.scope) and not (
+            found.name in authz.PRODUCT_OPERATOR_ROWS
+            and project and (by.projects is None or by.may_touch(project))
+            and operates_its_product(by, project_grants or _policy_project(project))):
         remedy = ("ask somebody who administers this deployment" if found.installation
                   else f"ask somebody whose credential covers the {found.scope}")
         return Admission(False, OUT_OF_SCOPE, (

@@ -11253,6 +11253,32 @@ def _product_owned_refusal(tracker, issue: str, *, act: str) -> str:
             f"Nothing was changed. Ask for it in the conversation with the product role.{then}")
 
 
+def _operates(by: Actor, proj) -> bool:
+    from beeverforge.actions import operates_its_product
+
+    return operates_its_product(by, proj)
+
+
+def _loses_its_source(tracker, issue: str, before: str, after: str) -> str:
+    """Why a correction of a card the product role opened may not be written, or `""`: the new
+    description must still say which writer opened it and which requirement it stands on, or the
+    card would stop being the product's and its requirement would no longer find it (#489). A card
+    that cannot be read refuses."""
+    from beeverforge.product.authoring import filed_by_the_product_role
+    from beeverforge.product.module import _cited_identity
+
+    kind, unreadable = _opened_by(tracker, issue)
+    if unreadable:
+        return unreadable
+    was, now = _cited_identity(before), _cited_identity(after)
+    if filed_by_the_product_role(after) == kind and (
+            was is None or (now is not None and (now.number, now.path) == (was.number, was.path))):
+        return ""
+    return (f"the new description of {issue} no longer says where the card came from — keep its "
+            f"source section (the requirement it stands on) as it is, and change the rest. "
+            f"Nothing was changed.")
+
+
 async def _card_edit(*, project: str, issue: str, by: Actor, title: str = "",
                      body: str = "") -> Outcome:
     """Correct a card's title or description, before the factory has taken it up."""
@@ -11275,8 +11301,11 @@ async def _card_edit(*, project: str, issue: str, by: Actor, title: str = "",
     # capability that would not have mattered (review of #153).
     stage = await asyncio.to_thread(_stage, proj, board, issue)
     issue = stage.ref or issue      # the board's own spelling (#108)
-    refusal = (await asyncio.to_thread(_product_owned_refusal, tracker, issue, act="changes")
-               or _stage_refusal(proj, board, issue, stage=stage))
+    owned = await asyncio.to_thread(_product_owned_refusal, tracker, issue, act="changes")
+    # WHERE THE PRODUCT'S ADMINS OPERATE ITS FACTORY (#489), ONE OF THEM CORRECTS SUCH A CARD
+    # HERE: it is theirs to change, and what ties it to its requirement is kept (below)
+    corrects_owned = bool(owned) and _operates(by, proj)
+    refusal = ("" if corrects_owned else owned) or _stage_refusal(proj, board, issue, stage=stage)
     if refusal:
         return refused(CONFLICT, refusal)
 
@@ -11309,6 +11338,10 @@ async def _card_edit(*, project: str, issue: str, by: Actor, title: str = "",
         renamed, sections, before, title = await asyncio.to_thread(_plan)
     except Exception as exc:  # noqa: BLE001 — the card could not be read, so nothing was written
         return refused(UNAVAILABLE, f"nothing was changed on {issue}: {exc}")
+    if corrects_owned and sections:
+        lost = await asyncio.to_thread(_loses_its_source, tracker, str(issue), before, wanted_body)
+        if lost:
+            return refused(CONFLICT, lost)
     if not renamed and not sections:
         line = (f"nothing to change on {issue} — its title and description already say what was "
                 f"sent ({by})")
