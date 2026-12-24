@@ -4,6 +4,7 @@ and a page that shows buttons hears that its proposal was answered through `prod
 from __future__ import annotations
 
 import asyncio
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -13,6 +14,7 @@ from beeverforge.api.product_chat import ProductChat, Subscriber, _Watch, staged
 from beeverforge.memory import messages
 from beeverforge.product import door, staging
 from beeverforge.product.authoring import render_requirement
+from beeverforge.product.conversation import session_key
 from beeverforge.product.module import ProductModule
 from beeverforge.product.role import RequirementDraft
 from beeverforge.roles import waiting
@@ -82,6 +84,8 @@ def test_each_person_is_listed_their_own_proposals_and_none_of_anothers(product)
     assert set(found) == {kept, staged}, found
     assert found[kept]["text"] == "Mine" and found[kept]["token"] == ""
     assert found[kept]["thread"] == MINE and found[kept]["since"]
+    assert (found[kept]["at"], found[kept]["session"]) == ("own", "")
+    assert (found[staged]["at"], found[staged]["session"]) == ("room", "")
     assert "say so in its conversation" in found[kept]["said"]
     assert found[staged]["token"] == staged and found[staged]["text"]
     drawn = staged_for(product, "acme", ADMIN)
@@ -99,10 +103,46 @@ def test_what_was_answered_is_not_listed(product):
     assert set(_proposals(_agenda())) == {live}
 
 
+def test_a_proposal_that_was_replaced_or_whose_time_ran_out_is_not_listed(product, monkeypatch):
+    first = _stage(product, MINE, ADMIN)
+    staging.remember(staging.key_for(MINE, ADMIN), {"kind": "drop", "number": 2}, project=product,
+                     person=ADMIN)
+    second = staging.waiting_in(product, MINE, ADMIN)["token"]
+    assert second != first and set(_proposals(_agenda())) == {second}
+
+    monkeypatch.setattr(staging, "PROPOSAL_TTL_SECONDS", -1)
+
+    assert _proposals(_agenda()) == {}
+
+
+def test_a_proposal_in_another_of_their_conversations_opens_that_one(product):
+    there = session_key(MINE, "k3f9a2")
+    kept = _keep(product, there, ADMIN, "Said there")
+
+    found = _proposals(_agenda())[kept]
+
+    assert (found["at"], found["session"], found["thread"]) == ("own", "k3f9a2", there)
+
+
+@pytest.mark.parametrize("held", ["{half", "null", "[]", '{"state": "waits"}'])
+def test_a_kept_proposal_that_cannot_be_read_is_said_beside_the_ones_that_were(product, held):
+    kept, lost = _keep(product, MINE, ADMIN, "Mine"), _keep(product, MINE, ADMIN, "Lost")
+    (waiting._dir(product) / f"{lost}.json").write_text(held, encoding="utf-8")
+
+    data = _agenda()
+
+    assert set(_proposals(data)) == {kept} and "proposals waiting for you" in data["unread"]
+    listed = asyncio.run(actions.perform("product_pending", by=_actor(ADMIN, MINE),
+                                         project="acme"))
+    assert [r["text"] for r in listed.data["pending"] if r["text"]] == ["Mine"]
+    assert "proposals waiting for you" in listed.data["unread"]
+    assert "proposals waiting for you" in listed.message
+
+
 def test_whoever_may_settle_a_requirement_is_listed_the_unsettled_ones(product):
     found = [i for i in _agenda()["items"] if i["kind"] == "requirement"]
-    assert [(i["number"], i["title"], i["status"]) for i in found] == [
-        (2, "Export the list", "proposed")], found
+    assert [(i["number"], i["title"], i["status"], i["came_from_the_code"]) for i in found] == [
+        (2, "Export the list", "proposed", False)], found
     assert [i for i in _agenda(OTHER, THEIRS)["items"] if i["kind"] == "requirement"] == []
 
 
@@ -147,12 +187,23 @@ def test_a_page_hears_that_its_proposal_was_answered_through_the_act(product, mo
     assert sub.staged["token"] == token
     hub._subs.add(sub)
 
+    watch = _Watch(hub, "p", MINE)
+
+    def staged_frames() -> list[dict]:
+        told = [sub.frames.get_nowait()[1] for _ in range(sub.frames.qsize())]
+        return [f for f in told if f["kind"] == "staged"]
+
     async def answered_elsewhere():
+        await watch._once()                                # it has read what is staged once
+        assert not staged_frames() and watch._staged_at > time.monotonic()
         out = await actions.perform("product_answer", by=_actor(ADMIN, MINE), project="acme",
                                     token=token, answer="reject", yes=True)
         assert out.ok, out.message
-        await _Watch(hub, "p", MINE)._once()
-        return [sub.frames.get_nowait()[1] for _ in range(sub.frames.qsize())]
+        await watch._once()
+        assert not staged_frames(), "read again before its time"
+        watch._staged_at = 0.0                             # STAGED_TICK later
+        await watch._once()
+        return staged_frames()
 
     frames = asyncio.run(answered_elsewhere())
 
