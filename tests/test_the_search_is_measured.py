@@ -40,11 +40,12 @@ def test_a_search_that_did_not_run_by_meaning_fails_by_name():
 
 
 def test_counts_under_the_floor_fail_and_say_which_questions_were_not_found():
-    measured = measure.measure(SameVector())
+    measured = measure.Measured(
+        total=28, top3=10, top8=13, missed3=("a", "b"), missed8=("b",), degraded="",
+        embedder="local:14b5eb39cb4ce566", seconds=1.0)
 
-    assert not measured.degraded
-    assert measured.failures()
-    assert all(miss in " ".join(measured.failures()) for miss in measured.missed3[:2])
+    assert measured.failures() == ["10 of 28 in the first 3 is under the floor of 11 — not found: "
+                                   "a, b"]
 
 
 def _line(why, measured):
