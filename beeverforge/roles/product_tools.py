@@ -160,9 +160,9 @@ def overview(desk: Desk) -> str:
 
     context = desk.module(fresh=True).context(refresh=True)
     out = [f"# Who is talking to you: {desk.person}" + ("" if desk.may_agree() else (
-        f" — may ASK: `requirement` `do: propose` and their yes record it as their request. NOT "
-        f"allowed to agree to what the product promises, hand over or queue (only: "
-        f"{desk.who_may()})"))]
+        f" — NOT allowed to change what the product promises, hand over or queue (only: "
+        f"{desk.who_may()}). They may ask all the same: `requirement` `do: propose` and their yes "
+        f"record it as their request"))]
     out += _handed_over(desk)
     out += _proposed_here(desk)
     requirements = list(context.corpus.requirements) if context.available else []
