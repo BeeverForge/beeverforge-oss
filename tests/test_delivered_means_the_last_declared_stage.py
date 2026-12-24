@@ -208,7 +208,8 @@ def _announced(project, ref: str) -> str:
     them (`loops.announce`)."""
     loop = open_loop(DELIVERY, f"cartao-{ref}", owner="product", ts="t",
                      context={"issues": ref, "ticket": "1", "title": TITLE})
-    return followup.delivered_text(loop, agent_name=AGENT, language=LANG)
+    return (followup.delivered_text(loop, agent_name=AGENT, language=LANG)
+            + followup.acceptance_question(loop, agent_name=AGENT, language=LANG))
 
 
 # ── 1. the job and the watch, on the real workflows ─────────────────────────────────────────────

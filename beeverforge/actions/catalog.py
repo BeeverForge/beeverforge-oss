@@ -3017,6 +3017,20 @@ def _named(gates: Sequence[str]) -> str:
     return ", ".join(f"`{g}`" for g in gates)
 
 
+def _a_start_would_turn_away(found, issue: str) -> bool:
+    """Whether the start door holds the card as it is (`endings.held_for`). A card that cannot be
+    read is not said to be held: the door judges it when it is started."""
+    from beeverforge.adapters.tracker.registry import build_tracker
+    from beeverforge.runtime import endings
+
+    try:
+        tracker = build_tracker(found)
+        return endings.held_for(found, tracker.get_ticket(issue), tracker=tracker) is not None
+    except Exception as exc:  # noqa: BLE001 — the door says it when the card is started
+        log.info("whether a start would take %s could not be read (%s)", issue, str(exc)[:160])
+        return False
+
+
 async def _open_with_no_job(client, found, issue: str) -> str:
     """What `merge` says of a card whose pull request is open with no job running (#1281), else
     "". A job that cannot be asked about is not said to be over."""
@@ -3034,6 +3048,10 @@ async def _open_with_no_job(client, found, issue: str) -> str:
             return ""
     if not await asyncio.to_thread(job_branch.open_change_of, found, issue):
         return ""
+    if await asyncio.to_thread(_a_start_would_turn_away, found, issue):
+        return (f"#{issue} has no job running, and its pull request is still open but not ready to "
+                f"merge, or what stopped the card still holds: `start` would turn it away as it "
+                f"is. Correct what stopped it, then start the card again.")
     return (f"#{issue} has no job running and its pull request is still open: start the card "
             f"again (`start`), and that takes the change to its merge.")
 
@@ -10026,7 +10044,7 @@ def _submission_outcome(record: dict, *, submitting: bool = False) -> Outcome:
     if state == handoff_door.LANDED:
         return done(f"{ref} landed as the import {values['import_id']}.", **values)
     if state == handoff_door.REFUSED:
-        said = f"{ref} was refused: {values['sentence']}"
+        said = f"{ref or 'the handoff'} was refused: {values['sentence']}"
         return refused(INVALID, said, **values) if submitting else done(said, **values)
     return done(f"{ref} is waiting for a person: nothing has landed. Somebody who may import into "
                 f"{record['project']} runs `product_import` with `source` `{ref}`.", **values)
@@ -12071,7 +12089,10 @@ async def _product_file_ticket(*, project: str, title: str, by: Actor, body: str
         proven = {"filing_key": proof} if proof else {}
         result = module.file_ticket(title=name, described=described, reported_by=by.id, **proven)
         if wanted and result.ok and not result.existed:
-            lost.extend(cards.label_card(module._tracker(), result.ref, wanted))
+            # NAMED AS THEY WERE ASKED FOR, which is how a repeat of this key names them
+            asked_as = {label_key(one): one for one in named}
+            lost.extend(asked_as.get(label_key(one), one) for one in
+                        cards.label_card(module._tracker(), result.ref, wanted))
             if lost:
                 result.detail = _with_lost_labels(result.detail, lost)
         return result

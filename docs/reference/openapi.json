@@ -213,16 +213,6 @@
               }
             }
           },
-          "403": {
-            "description": "`confined`: the credential is confined to some projects, and this read covers the whole deployment",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            }
-          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -261,16 +251,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FloorRead"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "`confined`: the credential is confined to some projects, and this read covers the whole deployment",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
                 }
               }
             }
@@ -5941,31 +5921,38 @@
         "description": "`/api/product/{project}/attachments` — what a message may carry, and, for a conversation the\npage names, the files sent in it."
       },
       "AuditRead": {
-        "properties": {
-          "confined_to": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Confined To"
-          },
-          "items": {
+        "anyOf": [
+          {
             "items": {
               "$ref": "#/components/schemas/AuditRecordRow"
             },
-            "type": "array",
-            "title": "Items"
+            "type": "array"
+          },
+          {
+            "properties": {
+              "confined_to": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "title": "Confined To"
+              },
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/AuditRecordRow"
+                },
+                "type": "array",
+                "title": "Items"
+              }
+            },
+            "additionalProperties": true,
+            "type": "object",
+            "required": [
+              "items",
+              "confined_to"
+            ]
           }
-        },
-        "additionalProperties": true,
-        "type": "object",
+        ],
         "title": "AuditRead",
         "description": "`/api/v1/audit` — audit records by actor, action, project, outcome and period, the same\nfilters and bound as `beeverforge audit`; `confined_to` when confined."
       },
@@ -7410,60 +7397,74 @@
         "description": "One narrated update from a tech-lead coordinator (pickup, merge, deploy)."
       },
       "CoordinatorMessagesRead": {
-        "properties": {
-          "confined_to": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Confined To"
-          },
-          "items": {
+        "anyOf": [
+          {
             "items": {
               "$ref": "#/components/schemas/CoordinatorMessage"
             },
-            "type": "array",
-            "title": "Items"
+            "type": "array"
+          },
+          {
+            "properties": {
+              "confined_to": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "title": "Confined To"
+              },
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/CoordinatorMessage"
+                },
+                "type": "array",
+                "title": "Items"
+              }
+            },
+            "additionalProperties": true,
+            "type": "object",
+            "required": [
+              "items",
+              "confined_to"
+            ]
           }
-        },
-        "additionalProperties": true,
-        "type": "object",
+        ],
         "title": "CoordinatorMessagesRead",
         "description": "`/api/coordinator/messages` — the coordinators' recent narrated updates."
       },
       "DecisionsRead": {
-        "properties": {
-          "confined_to": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Confined To"
-          },
-          "items": {
+        "anyOf": [
+          {
             "items": {
               "$ref": "#/components/schemas/ParkedDecision"
             },
-            "type": "array",
-            "title": "Items"
+            "type": "array"
+          },
+          {
+            "properties": {
+              "confined_to": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "title": "Confined To"
+              },
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/ParkedDecision"
+                },
+                "type": "array",
+                "title": "Items"
+              }
+            },
+            "additionalProperties": true,
+            "type": "object",
+            "required": [
+              "items",
+              "confined_to"
+            ]
           }
-        },
-        "additionalProperties": true,
-        "type": "object",
+        ],
         "title": "DecisionsRead",
         "description": "`/api/decisions` — every job parked on a person's decision, with its question and options."
       },
@@ -8666,31 +8667,38 @@
         "description": "One thing a person must answer, and exactly how to POST the answer.\n\nOf `kind` `unread`, a running job that did not answer, usually because its worker is gone:\nwhether it waits for a person is not known, and there is no `answer`."
       },
       "InboxRead": {
-        "properties": {
-          "confined_to": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Confined To"
-          },
-          "items": {
+        "anyOf": [
+          {
             "items": {
               "$ref": "#/components/schemas/InboxItem"
             },
-            "type": "array",
-            "title": "Items"
+            "type": "array"
+          },
+          {
+            "properties": {
+              "confined_to": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "title": "Confined To"
+              },
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/InboxItem"
+                },
+                "type": "array",
+                "title": "Items"
+              }
+            },
+            "additionalProperties": true,
+            "type": "object",
+            "required": [
+              "items",
+              "confined_to"
+            ]
           }
-        },
-        "additionalProperties": true,
-        "type": "object",
+        ],
         "title": "InboxRead",
         "description": "`/api/inbox` — what needs a person right now, in one shape for every channel."
       },
@@ -8824,31 +8832,38 @@
         "description": "One local job, read from its journal (`/api/jobs`, `/api/attention`)."
       },
       "JournalJobs": {
-        "properties": {
-          "confined_to": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Confined To"
-          },
-          "items": {
+        "anyOf": [
+          {
             "items": {
               "$ref": "#/components/schemas/JournalJob"
             },
-            "type": "array",
-            "title": "Items"
+            "type": "array"
+          },
+          {
+            "properties": {
+              "confined_to": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "title": "Confined To"
+              },
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/JournalJob"
+                },
+                "type": "array",
+                "title": "Items"
+              }
+            },
+            "additionalProperties": true,
+            "type": "object",
+            "required": [
+              "items",
+              "confined_to"
+            ]
           }
-        },
-        "additionalProperties": true,
-        "type": "object",
+        ],
         "title": "JournalJobs",
         "description": "The local jobs, the most recently updated first."
       },
@@ -10281,31 +10296,38 @@
         "title": "ProductProject"
       },
       "ProductProjectsRead": {
-        "properties": {
-          "confined_to": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Confined To"
-          },
-          "items": {
+        "anyOf": [
+          {
             "items": {
               "$ref": "#/components/schemas/ProductProject"
             },
-            "type": "array",
-            "title": "Items"
+            "type": "array"
+          },
+          {
+            "properties": {
+              "confined_to": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "title": "Confined To"
+              },
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/ProductProject"
+                },
+                "type": "array",
+                "title": "Items"
+              }
+            },
+            "additionalProperties": true,
+            "type": "object",
+            "required": [
+              "items",
+              "confined_to"
+            ]
           }
-        },
-        "additionalProperties": true,
-        "type": "object",
+        ],
         "title": "ProductProjectsRead",
         "description": "`/api/product/projects` — the projects that have a product role, by name and nothing else."
       },
@@ -10622,31 +10644,38 @@
         "description": "One project this deployment runs: the kind of each axis, its board, whether pickup is on,\nthe labels it picks up first (`pickup_priority`, empty for board order) and its box's verdict\n(`box_prove.health`), whose `image_in_effect`, `digest_in_effect` (empty when only a tag is\nknown) and `image_said` name the image the next job runs. `board` is the tracker's board option\nas the registry holds it, a number or a name."
       },
       "ProjectsRead": {
-        "properties": {
-          "confined_to": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Confined To"
-          },
-          "items": {
+        "anyOf": [
+          {
             "items": {
               "$ref": "#/components/schemas/ProjectRow"
             },
-            "type": "array",
-            "title": "Items"
+            "type": "array"
+          },
+          {
+            "properties": {
+              "confined_to": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "title": "Confined To"
+              },
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/ProjectRow"
+                },
+                "type": "array",
+                "title": "Items"
+              }
+            },
+            "additionalProperties": true,
+            "type": "object",
+            "required": [
+              "items",
+              "confined_to"
+            ]
           }
-        },
-        "additionalProperties": true,
-        "type": "object",
+        ],
         "title": "ProjectsRead",
         "description": "`/api/projects` — the projects this deployment runs; `confined_to` when confined."
       },

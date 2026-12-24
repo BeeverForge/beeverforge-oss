@@ -65,6 +65,22 @@ class ListRead(ReadModel):
             return {"items": data.get("items", []), "confined_to": data["confined_to"]}
         return data
 
+    @classmethod
+    def __get_pydantic_json_schema__(cls, core_schema, handler):
+        """BOTH SHAPES ARE DESCRIBED: a client generated from the description of an object alone
+        could not read the bare list an unconfined caller is answered."""
+        written = handler(core_schema)
+        confined = handler.resolve_ref_schema(written)
+        rows = dict(confined["properties"]["items"])
+        rows.pop("title", None)
+        described = {k: confined.pop(k) for k in ("title", "description") if k in confined}
+        names = {"type": "array", "items": {"type": "string"}, "title": "Confined To"}
+        whole = {**confined, "required": ["items", "confined_to"],
+                 "properties": {**confined["properties"], "confined_to": names}}
+        confined.clear()
+        confined.update({**described, "anyOf": [rows, whole]})
+        return written
+
 
 class Refusal(ReadModel):
     """What a read answers when it refuses: ONE SENTENCE in `detail` — the shape every refusal of
