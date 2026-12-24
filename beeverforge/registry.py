@@ -390,12 +390,12 @@ def _leave_unsaid_what_the_entry_did_not_say(raw: dict, dumped: dict) -> None:
     if (isinstance(knowledge, dict) and isinstance(before, dict)
             and "names_person" not in before):
         knowledge.pop("names_person", None)
-    if not dumped.get("roles"):
-        dumped.pop("roles", None)
     # …and `product.conversation` only where it is another than the default (ADR-0061): a project
     # nobody switched keeps its entry as it was, and a release before the key reads it as it did
     if isinstance(product, dict) and product.get("conversation") == "classic":
         product.pop("conversation")
+    if not dumped.get("roles"):
+        dumped.pop("roles", None)
 
 
 #: The registry file's last parse, by path: `(inode, modified-ns, size)` and what it said. One entry

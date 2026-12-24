@@ -217,6 +217,14 @@ class Actor:
     #: step-up reads the id_token's own `auth_time` from it. NEVER PRINTED: not in `repr`, not in
     #: `str`, not in an audit line.
     credential: str = field(default="", compare=False, repr=False)
+    #: WHICH IDENTITY PROVIDER named the caller (`local`, `oidc`, `anonymous`), apart from the
+    #: transport `via` above. The panel fills it from the Subject; a transport that resolves no
+    #: provider leaves it empty. Carried for the durable audit record (#43), never compared.
+    identity_provider: str = field(default="", compare=False)
+    #: THE CORRELATION ID THIS TRANSPORT PASSED: the panel takes it from `X-Correlation-Id`, the
+    #: CLI generates one, and `perform` puts it in the audit record and in the events of a job the
+    #: action starts (#43). Empty means the layer generates one; never compared.
+    correlation_id: str = field(default="", compare=False)
     #: The roles the policy granted this actor (ADR-0057 D3), resolved by `perform` from the
     #: credential's own row and the project's grants. Empty on a legacy actor: `has_role` falls
     #: back to its `admin` and `scopes` fields for those callers only.
@@ -248,6 +256,7 @@ class Actor:
 #: named constant rather than `Actor("")` at each site so a grep for it finds every place the
 #: platform acts on nobody's behalf, which is exactly the list C-26 will want.
 SYSTEM = Actor(id="system", display="the factory", via="internal", admin=True,
+               identity_provider="internal",
                roles=frozenset(ROLES))
 
 
@@ -518,6 +527,16 @@ class ActionSpec:
     #: runner remembers. Default False: work on the floor or the product is the ordinary case, and
     #: the rows that change the installation say so.
     installation: bool = False
+    #: WHETHER THIS ROW'S ANSWER DEPENDS ON ONE CARD (#1172, #1174). A card the caller asked
+    #: for, a vouched operator, or the project's release setting can change the answer; the
+    #: read answers for the role alone until asked with `card`.
+    per_card: bool = False
+    #: THE PARAMETER A ROW'S NEED DEPENDS ON, when it is not a card (#1174): the conversation a
+    #: file is in decides whether its need is the requester's or the product owner's.
+    per_param: str = ""
+    #: WHETHER THIS ROW IS ALLOWED ONLY AFTER THE IDENTITY PROVIDER STEPS THE PERSON UP (#42,
+    #: #1174): a production approval is the one act that needs a fresh proof of who asked.
+    step_up: bool = False
     #: WHEN A PROPOSER SHOULD PICK THIS ROW over its neighbours — the judgment, not the definition
     #: (#172). `summary` says what the row does; this says when it is the right answer, which is a
     #: different question and the one that actually decides. It lived in a private map inside

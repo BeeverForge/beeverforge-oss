@@ -217,7 +217,13 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     nobody vouched for would be a name in an audit line nobody stands behind. The people live in
     the metrics store the worker and the panel share (`BEEVERFORGE_METRICS_SINK=sqlite` on
     compose); a deployment whose sink keeps nothing is told so at the shell, before a link is
-    minted. **Once anybody is registered the panel is closed** — the same rule as setting a
+    minted. **An id the host grants `approver`** (a login in the legacy approver store, a name in
+    `BEEVERFORGE_PROD_APPROVERS`, an id under a project's `roles: approver`) **is invited at the
+    host only**, with `beeverforge people invite`: the `people_invite` action refuses it, and a link
+    the action issued before the grant no longer registers. No verb grants that role, and while the
+    store or the registry cannot be read the action invites nobody. Somebody already registered
+    keeps their registration, so look at `beeverforge people list` before granting a login
+    `approver`. **Once anybody is registered the panel is closed** — the same rule as setting a
     token variable. **And while that store cannot be read the panel is closed too**, answering
     `503 identity provider unavailable` rather than `401`: it cannot tell who is registered, and
     that is not the same as nobody being. The panel's log names the cause

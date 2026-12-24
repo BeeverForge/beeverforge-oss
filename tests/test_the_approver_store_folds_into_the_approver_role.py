@@ -12,6 +12,7 @@ The panel's approval dialog also says when the deployment turned the step-up off
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import html as html_lib
 import json
@@ -23,17 +24,20 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 from test_sso_is_a_row_the_core_ships import CLIENT, Issuer, flight_of
 from typer.testing import CliRunner
 
 from beeverforge import actions, approvals, former_names
+from beeverforge.actions import base
 from beeverforge.api.app import app as panel_app
 from beeverforge.cli import app as cli_app
 from beeverforge.contracts.manifest import Manifest
 from beeverforge.contracts.project import Project, ProviderRef
 from beeverforge.identity import oidc
 from beeverforge.identity.base import LOGIN_PATH, Subject
+from beeverforge.identity.people import PeopleStore
 from beeverforge.policy import authz
 from beeverforge.registry import ProjectRegistry
 from beeverforge.runtime import start_scope
@@ -56,6 +60,13 @@ def _file_store(tmp_path, monkeypatch, mapping: dict) -> Path:
     path.write_text(json.dumps(mapping))
     monkeypatch.setenv("BEEVERFORGE_APPROVERS_FILE", str(path))
     return path
+
+
+@pytest.fixture(autouse=True)
+def _a_home_of_this_tests_own(tmp_path, monkeypatch):
+    """The verbs write the default store under `HOME`: an entry left there grants `approver` to
+    whoever a later test registers under the same login."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
 
 
 # ── criterion 1: every legacy entry is an approver-role holder ──────────────────────────────────
@@ -105,6 +116,10 @@ def test_the_default_approvers_json_grants_the_approver_role(tmp_path, monkeypat
 
 
 def test_the_former_environment_names_carry_the_approver_role(tmp_path, monkeypatch):
+    # `carry_over` writes the environment itself: recorded here first, so the teardown removes what
+    # it wrote and no later test inherits ana's grant
+    for name in ("BEEVERFORGE_APPROVERS", "BEEVERFORGE_APPROVERS_FILE"):
+        monkeypatch.setenv(name, "")
     _no_env(monkeypatch)
     monkeypatch.setenv("OPENFACTORY_APPROVERS", json.dumps({
         "ana@acme.example": approvals.hash_password("new-password")}))
@@ -424,3 +439,123 @@ def test_the_dialog_offers_sign_in_again_on_an_old_sign_in_and_it_returns_to_the
     back = client.get(f"/auth/callback?code=c0de&state={flight['s']}", follow_redirects=False)
     assert back.status_code == 302, back.text
     assert back.headers["location"] == "/p/demo/card/7"
+
+
+# ── no verb creates an approver: an id the host grants is invited at the host only ────────────────
+
+GRANTED = "boss@acme.test"
+ADMIN = base.Actor(id="adm@acme.test", via="panel", admin=True, roles=frozenset({"admin"}))
+HOST = base.Actor(id="root", via="cli", admin=True, roles=frozenset({"admin"}))
+
+
+@pytest.fixture
+def people(tmp_path, monkeypatch):
+    """A local deployment that keeps who was invited, with nobody granted `approver` yet."""
+    _file_store(tmp_path, monkeypatch, {})
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
+    monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
+    registry = tmp_path / "registry.yaml"
+    monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(registry))
+    return PeopleStore()
+
+
+def _in_the_store(tmp_path, monkeypatch):
+    _file_store(tmp_path, monkeypatch, {GRANTED: approvals.hash_password("x" * 12)})
+
+
+def _in_the_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv(authz.PROD_APPROVERS_ENV, f"other@acme.test, {GRANTED}")
+
+
+def _in_a_project(tmp_path, monkeypatch):
+    (tmp_path / "registry.yaml").write_text(yaml.safe_dump({"projects": {"demo": {
+        "name": "demo", "repo_path": str(tmp_path), "roles": {"approver": [GRANTED]}}}}))
+
+
+GRANTS = [_in_the_store, _in_the_environment, _in_a_project]
+
+
+def _invite(person: str, by: base.Actor = ADMIN, **more):
+    return asyncio.run(actions.perform("people_invite", by=by, person=person, **more))
+
+
+@pytest.mark.parametrize("grant", GRANTS)
+@pytest.mark.parametrize("spelled", [GRANTED, f"  {GRANTED.upper()} "])
+def test_an_admin_cannot_invite_an_id_the_host_grants_approver(
+        people, tmp_path, monkeypatch, grant, spelled):
+    grant(tmp_path, monkeypatch)
+
+    said = _invite(spelled)
+
+    assert said.code == base.DENIED and "beeverforge people invite" in said.message
+    assert PeopleStore().pending() == []
+
+
+@pytest.mark.parametrize("grant", GRANTS)
+def test_the_host_still_invites_an_approver_and_the_link_registers(
+        people, tmp_path, monkeypatch, grant):
+    grant(tmp_path, monkeypatch)
+
+    said = _invite(GRANTED, by=HOST)
+
+    assert said.ok, said.message
+    [pending] = PeopleStore().pending()
+    assert pending.from_host is True
+
+
+def test_an_admin_still_invites_an_id_the_host_grants_nothing(people, tmp_path, monkeypatch):
+    _in_the_environment(tmp_path, monkeypatch)
+
+    assert _invite("colleague@acme.test").ok
+
+
+def test_a_project_that_names_an_area_as_approver_closes_invitations_to_it(
+        people, tmp_path, monkeypatch):
+    (tmp_path / "registry.yaml").write_text(yaml.safe_dump({"projects": {"demo": {
+        "name": "demo", "repo_path": str(tmp_path), "roles": {"approver": ["product"]}}}}))
+
+    assert _invite("anyone@acme.test", product=True).code == base.DENIED
+    assert _invite("anyone@acme.test").ok
+
+
+def test_somebody_already_registered_is_answered_as_before(people, tmp_path, monkeypatch):
+    token, _inv = people.invite(GRANTED, by="root", from_host=True)
+    people.register(token=token, display="Boss", password="a long enough password")
+    _in_the_environment(tmp_path, monkeypatch)
+
+    said = _invite(GRANTED)
+
+    assert said.code == base.INVALID and "already registered" in said.message
+
+
+@pytest.mark.parametrize("grant", GRANTS)
+def test_a_link_issued_before_the_grant_no_longer_registers(people, tmp_path, monkeypatch, grant):
+    assert _invite(GRANTED).ok
+    token, _inv = people.invite(GRANTED, by="adm@acme.test")
+    grant(tmp_path, monkeypatch)
+
+    said = PeopleStore().register(token=token, display="", password="a long enough password")
+
+    assert isinstance(said, str) and "beeverforge people invite" in said
+    assert PeopleStore().people() == []
+
+
+def _store_cut_short(tmp_path, monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_APPROVERS", "{not json")
+
+
+def _registry_cut_short(tmp_path, monkeypatch):
+    (tmp_path / "registry.yaml").write_text("projects: [unclosed")
+
+
+@pytest.mark.parametrize("broken", [_store_cut_short, _registry_cut_short])
+def test_a_grant_source_that_cannot_be_read_lets_nobody_through(
+        people, tmp_path, monkeypatch, broken):
+    token, _inv = people.invite("earlier@acme.test", by="adm@acme.test")
+    broken(tmp_path, monkeypatch)
+
+    said = _invite("colleague@acme.test")
+    registered = PeopleStore().register(token=token, display="", password="a long enough password")
+
+    assert said.code == base.UNAVAILABLE, said.message
+    assert isinstance(registered, str) and "could not be read" in registered

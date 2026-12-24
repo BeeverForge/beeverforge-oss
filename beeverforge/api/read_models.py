@@ -927,6 +927,34 @@ class ActionsRead(RootModel[list[ActionRow]]):
     """`/api/actions` — the catalogue of what this deployment can be asked to do."""
 
 
+class AuditRecordRow(ReadModel):
+    """One durable audit record of a call to an action (`observability/audit.py`): who asked,
+    through which identity provider and transport, the action and its redacted parameters, the
+    outcome (`ok`, `code`, `reason`), the correlation id, the deployment, the project and its
+    product when there is one, and the time."""
+
+    ts: str | None = None
+    actor_id: str | None = None
+    actor_display: str | None = None
+    actor_label: str | None = None
+    identity_provider: str | None = None
+    via: str | None = None
+    action: str | None = None
+    params: dict[str, Any] | None = None
+    ok: bool | None = None
+    code: str | None = None
+    reason: str | None = None
+    correlation_id: str | None = None
+    deployment: str | None = None
+    project: str | None = None
+    product: str | None = None
+
+
+class AuditRead(RootModel[list[AuditRecordRow]]):
+    """`/api/v1/audit` — audit records by actor, action, project, outcome and period, the same
+    filters and bound as `beeverforge audit`."""
+
+
 # ── the deployment ──────────────────────────────────────────────────────────────────────────────
 
 class ImageRead(ReadModel):
@@ -955,12 +983,45 @@ class AddonRow(ReadModel):
 
 class VersionRead(ReadModel):
     """`/api/v1/version` — which version this deployment runs, and what is installed into it.
-    `image` is null outside an image; `address_kind` is null on an install with no engine client."""
+    `image` is null outside an image; `address_kind` is null on an install with no engine client.
+    `reads` lists the typed reads this core serves — an older client ignores it, and a client
+    against a core without it keeps its own behaviour."""
 
     version: str | None = None
     image: ImageRead | None = None
     engine: EngineAddressRead | None = None
     addons: list[AddonRow] | None = None
+    reads: list[str] | None = None
+
+
+class MayAction(ReadModel):
+    """One catalogued row's decision for this caller on this project or card."""
+
+    allowed: bool | None = None
+    reason: str | None = None
+    why: str | None = None
+    reads: bool | None = None
+    per_card: bool | None = None
+    per_param: str | None = None
+    step_up: bool | None = None
+
+
+class MayRead(ReadModel):
+    """`/api/v1/may` — what this caller may do on a project, or on one card of it. `card` is null
+    for the project's answer; `roles` is every role the caller holds there, from every grant
+    source; `actions` maps every catalogued row its decision."""
+
+    project: str | None = None
+    card: str | None = None
+    roles: list[str] | None = None
+    actions: dict[str, MayAction] | None = None
+
+
+class NoSuchProjectRead(ReadModel):
+    """The 404 of `GET /api/v1/may` for a project this caller may not see."""
+
+    detail: str | None = None
+    code: str | None = None
 
 
 # ── the factory's health, for a monitor (`observability/factory_health.py`) ────────────────────
