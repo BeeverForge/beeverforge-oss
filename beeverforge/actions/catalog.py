@@ -6751,7 +6751,7 @@ async def _product_agenda(*, project: str, by: Actor) -> Outcome:
     from beeverforge.product.voice import agenda_unread
 
     proposals = await asyncio.to_thread(_proposals_of, proj, by)
-    unsettled = await asyncio.to_thread(_unsettled_for, module, proj, by)
+    unsettled = await asyncio.to_thread(module.unsettled_for, by.id)
     found += agenda.from_the_proposals(proposals or [], language=language)
     found += agenda.from_the_requirements(unsettled or [], language=language)
     unread = "\n".join(filter(None, (
@@ -6809,23 +6809,6 @@ def _proposals_of(proj, by: Actor) -> list[dict] | None:
         log.warning("could not read what waits for a person in %s", proj.name, exc_info=True)
         return None
     return list(found.values())
-
-
-def _unsettled_for(module, proj, by: Actor) -> list | None:
-    """The requirements written and not settled, for somebody whose yes settles them — [] for
-    anybody else, None when they could not be read."""
-    from beeverforge.product.module import may_act
-
-    if not may_act(proj, by.id, via=by.via):
-        return []
-    try:
-        ctx = module.context()
-        if not ctx.available:
-            return None
-        return [r for r in ctx.corpus.requirements if r.is_live and not r.is_promise]
-    except Exception:  # noqa: BLE001 — unread is said, never an empty list
-        log.warning("could not read the requirements of %s", proj.name, exc_info=True)
-        return None
 
 
 def _parked_for(proj, by: Actor):
