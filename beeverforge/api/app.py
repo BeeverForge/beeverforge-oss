@@ -1807,6 +1807,14 @@ def _visible(actor: actions.Actor | None, project: object) -> bool:
     return bool(name) and actor.may_touch(name)
 
 
+def _engines_cut(actor: actions.Actor | None) -> dict:
+    """What `view.list_jobs` is told of a confined reader, so its limit counts their jobs only;
+    nothing for an unconfined one."""
+    if actor is None or actor.projects is None:
+        return {}
+    return {"projects": frozenset(actor.projects)}
+
+
 def _kept(rows, actor: actions.Actor | None) -> list:
     return [row for row in rows if _visible(actor, row.get("project"))]
 
@@ -2069,7 +2077,7 @@ async def floor_state(project: str = "", request: Request = None) -> dict:
     from beeverforge import floor
 
     actor = _request_actor(request)
-    inputs = await floor.gather(want=floor.EVERYTHING)
+    inputs = await floor.gather(want=floor.EVERYTHING, **_engines_cut(actor))
     if actor is not None and actor.projects is not None:
         inputs = _confined_floor(inputs, actor.projects)
         inputs = await _with_the_confined_budget(inputs, actor.projects)
@@ -2619,7 +2627,8 @@ async def attention(request: Request = None) -> object:
     # picked up, so an install with no journal at all has none to find, and serving the page there
     # must not cost the engine's client (`test_the_pages_words_cost_no_engine_import`). A remote
     # box writes its journal elsewhere, so there the engine is always asked.
-    rows, complete = await _running_rows() if journal or _boxes_are_remote() else (None, True)
+    rows, complete = (await _running_rows(**_engines_cut(actor))
+                      if journal or _boxes_are_remote() else (None, True))
     waiting = [r for r in rows or []
                if waits_on_a_person(r) and _visible(actor, r.get("project"))]
     if not held and not waiting:
@@ -2666,14 +2675,14 @@ _RUNNING_PAGE = 200
 _INCOMPLETE = "the engine's list of live runs was too long to read whole — others may be missing"
 
 
-async def _running_rows() -> tuple[list[dict] | None, bool]:
+async def _running_rows(**cut) -> tuple[list[dict] | None, bool]:
     """`(rows, complete)`: the engine's live workflows, read ONCE; `rows` is `None` when it could
     not be asked, and `complete` is `False` when a full page may have left some out."""
     try:
         tv, _addr, ns = _temporal()
         client = await asyncio.wait_for(tv.connect(), timeout=5)
         rows = await asyncio.wait_for(
-            tv.list_jobs(client, ns, limit=_RUNNING_PAGE, query='ExecutionStatus = "Running"'),
+            tv.list_jobs(client, ns, limit=_RUNNING_PAGE, query='ExecutionStatus = "Running"', **cut),
             timeout=5)
     except Exception as exc:  # unknown is said on each entry, not hidden
         logging.getLogger("beeverforge.panel").info("attention: engine unreadable: %r", exc)
@@ -2777,7 +2786,7 @@ async def inbox(request: Request = None) -> object:
     out: list[dict] = []
     waiting: list[tuple[dict, dict]] = []  # (the job, its item's `review`), filled after the loop
     actor = _request_actor(request)
-    jobs = _kept(await tv.list_jobs(client, ns), actor)
+    jobs = _kept(await tv.list_jobs(client, ns, **_engines_cut(actor)), actor)
     await _stamp_the_acceptances(jobs)
     for j in jobs:
         # WHETHER IT ASKS AT ALL IS THE ENGINE'S ANSWER, read once (#339); the branches below
@@ -4438,7 +4447,7 @@ async def temporal_jobs(request: Request = None) -> dict:
     jobs: list[dict] | None = None
     try:
         client = await tv.connect()
-        jobs = _kept(await tv.list_jobs(client, ns), actor)
+        jobs = _kept(await tv.list_jobs(client, ns, **_engines_cut(actor)), actor)
         await _stamp_the_acceptances(jobs)
         intake = await _floor_reading.intake_cached(client)
         intake = _confined_intake(intake, actor.projects if actor is not None else None)
@@ -4511,7 +4520,7 @@ class _EngineFrames:
         """RAISES `RuntimeError` when this install cannot ask the engine (`_temporal`)."""
         self.tv, self.addr, self.ns = _temporal()
 
-    async def next(self) -> dict:
+    async def next(self, projects=None) -> dict:
         if self.tv is None:
             try:
                 self.configure()
@@ -4542,7 +4551,10 @@ class _EngineFrames:
                              "build": _build_report()}
                 self.slow_at = now
             frame = {"connected": True, "address": addr, **_engine_ui(tv),
-                     "jobs": await tv.list_jobs(self.client, ns), **self.slow}
+                     "jobs": await tv.list_jobs(
+                         self.client, ns,
+                         **({} if projects is None else {"projects": frozenset(projects)})),
+                     **self.slow}
         except Exception as exc:  # engine blip — emit a disconnected frame, retry
             logging.getLogger("beeverforge.panel").warning("temporal_stream: %r", exc)
             # THIS IS NO LONGER A RECONNECT, and it reads like one — so it says so here
@@ -4628,7 +4640,7 @@ async def temporal_stream(request: Request) -> StreamingResponse:
             return
         last = None
         while not await request.is_disconnected():
-            frame = await engine.next()
+            frame = await engine.next(watch.projects)
             frame = _confined_temporal(frame, watch.projects)
             payload = json.dumps(frame, sort_keys=True)
             if payload != last:
@@ -4912,7 +4924,7 @@ async def decisions(request: Request = None) -> object:
         ) from exc
     out: list[dict] = []
     actor = _request_actor(request)
-    jobs = _kept(await tv.list_jobs(client, ns), actor)
+    jobs = _kept(await tv.list_jobs(client, ns, **_engines_cut(actor)), actor)
     for j in jobs:
         act = j.get("action") or {}
         if act.get("decision"):

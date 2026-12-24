@@ -6,9 +6,9 @@ front end, on or off") and build screens of its own on the same API. This docume
 contract: the credentials, the refusals, every route, and the streams. To build a screen of your
 own, start with [building-a-front-end.md](building-a-front-end.md).
 
-It is pinned: `tests/test_the_front_end_api_is_a_contract.py` fails when a route exists that this
-document does not list, when a row here names a route that does not exist or sits in another area,
-and when the default front end calls anything not listed here.
+The routes a release answers are published with it in
+[integration-contract.json](integration-contract.json), which CI writes again from the code and
+compares. The tables below are kept by hand beside it.
 
 **A worked example.** [BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel)
 is a whole front end built on this contract and nothing else: the panel the compose stack opens,
@@ -299,7 +299,8 @@ means any credential the deployment issued.
 `{"items": [...], "confined_to": ["<project>", …]}`. The floor, the budget, the costs and each
 stream's first frame carry `confined_to` the same way; without it the server is too old to confine.
 A project outside is the unregistered 404; an unreadable registry refuses a confined caller's figures, streams, lists
-and paths with a 503.
+and paths with a 503. The engine's job list is cut to the confinement before its limit, so other
+projects' newer jobs never push a confined caller's out of a list, the floor or the engine stream.
 
 **The audit read.** `GET /api/v1/audit` (and its unversioned alias) lists the durable records
 `POST /api/act/{name}` writes on every call — including refusals — from the deployment's metrics
