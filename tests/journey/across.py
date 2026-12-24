@@ -34,11 +34,7 @@ EXPECTED: tuple[tuple[str, str], ...] = (
 
 #: AN OPEN DEFECT OF THE PLATFORM, NOT AN EXPECTED SENTENCE: the passage is set aside so that the
 #: rest of what a person was told is still read. Mend it, and take the entry out.
-KNOWN_DEFECTS: tuple[tuple[str, str], ...] = (
-    (r"job errored after retries: ActivityError\b",
-     "the card that says a stop has passed quotes the job's note, the engine's exception name "
-     "included (the `power` leg, once the worker is back)"),
-)
+KNOWN_DEFECTS: tuple[tuple[str, str], ...] = ()
 
 #: the output of the project's own checks, which a card's comment quotes as evidence: an indented
 #: block that holds the command line it came from. What it names is the project's, not the factory's.

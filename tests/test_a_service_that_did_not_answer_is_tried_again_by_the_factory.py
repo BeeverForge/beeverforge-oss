@@ -52,6 +52,7 @@ from beeverforge.runtime.temporal.io import (
     WhoActsInput,
 )
 from beeverforge.runtime.temporal.workflow import JobWorkflow
+from beeverforge.techlead import voice
 from beeverforge.techlead.classify import GATE, classify, next_try, unanswered
 
 pytestmark = pytest.mark.owns_its_engine
@@ -515,6 +516,41 @@ async def test_what_is_said_on_the_card_is_in_its_language_and_whole(monkeypatch
     assert (" the " in body.lower()) is (language == "en"), body
     if said in ("service.trying", "service.over"):
         assert "6" in body and ("2 min" in body or "15" in body), body
+
+
+@pytest.mark.parametrize(("note", "en", "pt"), [
+    ("job errored after retries: ActivityError: Activity task timed out",
+     "ran out of time", "passou do tempo"),
+    ("job errored after retries: HTTPError: HTTP 502: Bad Gateway", "a network", "falha de rede"),
+    ("job errored after retries: KeyError: 'x'", "a step of the job", "um passo do trabalho"),
+    ("the gate `test` did not start", "the gate `test`", "the gate `test`"),
+])
+def test_a_stop_that_passed_is_said_without_an_exceptions_name(note, en, pt):
+    """#1575"""
+    for language, words in (("en", en), ("pt-BR", pt)):
+        said = voice.why_it_stopped(note, language)
+        assert words in said and "Error" not in said and "errored" not in said
+
+
+async def test_the_card_hears_plain_words_and_the_workers_log_keeps_the_name(monkeypatch, caplog):
+    """#1575"""
+    from beeverforge.observability.logs import OURS
+
+    told: list[str] = []
+    project = SimpleNamespace(name="acme", language="en")
+    monkeypatch.setattr(acts.ProjectRegistry, "get", lambda self, name: project)
+    monkeypatch.setattr(acts, "_tracker_for", lambda p: None)
+    monkeypatch.setattr(acts, "_queued", lambda p, t: SimpleNamespace(
+        comment=lambda ref, body: told.append(body)))
+    with caplog.at_level("INFO", logger="beeverforge"):
+        assert await acts.say_who_acts(WhoActsInput(
+            project="acme", issue="9", said="park.passed",
+            why="job errored after retries: ActivityError: Activity task timed out"))
+    [body] = told
+    assert "ran out of time" in body and "Error" not in body
+    [kept] = [r for r in caplog.records if "BEEVERFORGE_STOP_PASSED" in r.getMessage()]
+    assert "ActivityError" in kept.getMessage()
+    assert kept.name.split(".")[0] in OURS, "the worker drops the INFO of any other logger"
 
 
 # ── which stops are a service's, and when the next try is: pure ─────────────────────────────────

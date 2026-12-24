@@ -234,7 +234,7 @@ def read(project: str, *, board_db, metrics_db, requirements: dict[str, str],
              if (last := _last(es, over | {"question_asked"})) and last["e"] == "question_asked"}
     owed = set()
     for item in ledger.fold(store.read(project, strict=True)):
-        if item.kind == ledger.CARD_QUESTION and item.state == getattr(ledger, "OPEN", "open"):
+        if item.kind == ledger.CARD_QUESTION and item.state in (ledger.OPEN, ledger.CHASED):
             said = str((item.context or {}).get("card") or item.subject)
             owed.add(bare(said.split("|")[0].split(":")[0]))
     broken = [(f"#{k}", "a question is owed on a card that "
@@ -253,8 +253,8 @@ def read(project: str, *, board_db, metrics_db, requirements: dict[str, str],
                if (last := _last(es, ends | {"pr_opened"})) and last["e"] == "pr_opened"}
     rule(RULES[5], len(changes), [
         (f"#{k}", "a change is open, no job, card in "
-         + (opened[k]["column_key"] if k in opened else "closed"))
-        for k in changes if k in cards and not live[k]
+         + (opened[k]["column_key"] if k in opened else "closed" if k in cards else "no list"))
+        for k in changes if not live[k]
         and (k not in opened or opened[k]["column_key"] not in PERSON)])
 
     # I12 every stop of the last fortnight says why

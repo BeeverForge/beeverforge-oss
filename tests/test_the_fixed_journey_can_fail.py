@@ -94,11 +94,22 @@ def test_a_board_in_order_breaks_no_rule(tmp_path, monkeypatch):
     ("I4", {"cards": [_card("1", "todo", state="closed")]}),
     ("I6", {"cards": [_card("1", "needs_action")], "events": [("1", "question_asked")]}),
     ("I11", {"cards": [_card("1", "todo")], "events": [("1", "pr_opened")]}),
+    ("I11", {"cards": [], "events": [("1", "pr_opened")]}),
     ("I12", {"cards": [_card("1", "needs_action")], "events": [("1", "stopped")]}),
     ("I15", {"cards": [_card("1", "todo", title="Same"), _card("2", "todo", title="same")]}),
 ])
 def test_each_rule_of_the_records_finds_what_breaks_it(tmp_path, monkeypatch, rule, given):
     assert rule in _read(tmp_path, monkeypatch, **given)
+
+
+def test_a_question_that_was_chased_still_waits(tmp_path, monkeypatch):
+    from beeverforge.memory import ledger
+
+    asked = ledger.Loop(kind=ledger.CARD_QUESTION, subject="1", state=ledger.CHASED)
+    monkeypatch.setattr(ledger, "fold", lambda events: [asked])
+
+    assert _read(tmp_path, monkeypatch, cards=[_card("1", "needs_action")],
+                 events=[("1", "question_asked")]) == {}
 
 
 def test_every_rule_is_shown_broken_above():
