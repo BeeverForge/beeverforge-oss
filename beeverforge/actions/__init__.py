@@ -523,6 +523,26 @@ def row_for_staged(entry: dict | None) -> str:
     return _STAGED_ROWS.get(kind, "product_say")
 
 
+#: The rows `read_unrecorded` runs: reads alone, each named here.
+_WATCHED_READS = frozenset({"product_sessions"})
+
+
+async def read_unrecorded(name: str, /, *, by: Actor, project: str) -> Outcome:
+    """A read row run on a clock while `by` watches, under the admission `perform` asks. NO LINE AND
+    NO AUDIT RECORD: nobody asked for it at that moment, and the trail says who asked for what."""
+    from beeverforge.policy import authz
+
+    if name not in _WATCHED_READS:
+        raise ValueError(f"{name} is run by `perform`, which records it")
+    found = _catalog()[name]
+    grants = await asyncio.to_thread(_policy_project, project)
+    got = admit(found, by=by, project=project, project_grants=grants)
+    if not got.allowed:
+        return refused(got.code, got.why, reason=got.reason)
+    roles = frozenset(authz.roles_of(_policy_subject(by), grants, env=os.environ))
+    return await found.run(by=replace(by, roles=roles), project=project)
+
+
 def _with_audit_record(call):
     """Wrap `perform` so every return path leaves one durable audit record (#43).
 

@@ -774,19 +774,37 @@ at the next event. A client that reconnects with `Last-Event-ID: <n>` (or `?curs
 event after it, in order, none lost and none repeated; a cursor older than the journal this process
 keeps (the last 4096 events), or one from before this process restarted, answers with the schema's
 `resync` frame rather than pretending nothing was lost (its `product` is the stream's `?product=`
-key, or `*` for an unfiltered stream; its `data.conversation` is `*`). `?product=<key>` narrows the stream to the events whose
-envelope names that
-product, and `?card=<project>/<ref>` to the events of that card's run (a `log` frame whose
-`ticket_id` is the cleaned reference, and any frame naming it in `ticket_id`, `issue` or `ref`).
-It is the floor's, authorized at the open and asked again about every ten seconds like the other
-streams, and the four streams above keep working unchanged.
+key, or `*` for an unfiltered stream; its `data.conversation` is `*`).
 
-**What it reads by itself, and what it only relays.** It reads the jobs' state, and with `?card=`
-that card's log (the last 1024 lines the first time). The floor's `update` frames, the logs of
-other cards and the product chat's frames arrive only while a connection to the stream that pushes
-them is open on the same process. A frame that answers or describes one person's chat socket
-(`ack`, `history`, `presence` and the like) reaches that person alone, and so does what is said in
-a conversation not every reader of the product may open.
+**Narrowing.** `?product=<key>` sends the envelopes that name that product, and the floor's, the
+jobs' and the logs' of that product's projects, cut to them: an `update`'s `projects` rows and
+`chat`, a `jobs` frame's `jobs` and the poller's `intake`. A change in another product alone sends
+nothing. The `id`s are those of the one journal, so a narrowed stream sees gaps between them.
+`?card=<project>/<ref>` sends the events of that card's run (a `log` frame whose `ticket_id` is
+the cleaned reference, and any frame naming it in `ticket_id`, `issue` or `ref`). The stream is the
+floor's, authorized at the open and asked again about every ten seconds like the other streams, and
+the four streams above keep working unchanged.
+
+**What it reads.** No other stream has to be open. While `/api/v1/events` has a reader on a
+process, that process reads each of these once, however many readers there are, and it reads none
+of them once the last has left:
+
+- the floor, every 2 seconds: the project list and every registered project's messages;
+- the durable jobs, every 2 seconds, as `/api/temporal/stream` sends them;
+- the logs of running jobs, at most 32 at once (a remote box's about every 4 seconds), the last 64
+  lines of one it had not read, and one last read when a job stops running; and, with `?card=`,
+  that card's log (the last 1024 lines the first time). The log of no other card is followed;
+- for a reader whose credential opens the product area, at most 8 product conversations per
+  project: the room, the reader's own first conversation, then the shared ones and the reader's
+  own that moved last. The list is read again about every 30 seconds, and a conversation followed
+  for the first time is told from then on. Any other conversation arrives while a socket of
+  `/api/product/stream` follows it.
+
+A stream that has just opened is told the jobs as they stand, and, when it resumes nothing, the
+floor too. Such a client is not sent the frames that answer one socket's own requests (`hello`,
+`subscribed`, `history`, `earlier`, `ack`, `refused`): it has no socket to ask. A frame that
+answers or describes one person's chat (`presence`, `staged` and the like) reaches that person
+alone, and so does what is said in a conversation not every reader of the product may open.
 
 ## 5. What is not here yet
 
