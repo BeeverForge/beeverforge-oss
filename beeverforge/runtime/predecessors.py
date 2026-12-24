@@ -181,6 +181,8 @@ def read(project, ref: str, *, tracker, not_found: Callable[[Exception], bool],
         return [*split, *gone] if split else []
 
     if _depth + 1 >= SPLIT_DEPTH:      # as far as a split is followed: the card's own close answers
+        log.warning("%s was split %d times in a row, as far as a split is followed (SPLIT_DEPTH): "
+                    "its own close answers", ref, SPLIT_DEPTH)
         return of(project, ref, card), card
     return of(project, ref, card, parts=parts, read=lambda part: read(
         project, part, tracker=tracker, not_found=not_found, card=held.get(part),

@@ -312,6 +312,9 @@ def _read(path: Path) -> tuple[str | None, bytes | None]:
         raw = path.read_bytes()
     except OSError:
         return None, None
+    if len(raw) > READ_CEILING:
+        log.warning("%s is %d bytes, over READ_CEILING (%d): it is classified by its name, and "
+                    "not searched for secrets", path.name, len(raw), READ_CEILING)
     if len(raw) > READ_CEILING or b"\0" in raw[:8000]:
         return None, raw
     return raw.decode("utf-8", errors="replace"), raw

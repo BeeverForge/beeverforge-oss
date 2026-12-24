@@ -139,7 +139,10 @@ def _with_its_own_words(detail: str, raw: str | None) -> str:
     from beeverforge.adapters.agent.base import prose_only
 
     said = [line.strip()[:300] for line in prose_only(raw or "").splitlines()]
-    said = [line for line in said if line and line not in detail][-_OWN_LINES:]
+    said = [line for line in said if line and line not in detail]
+    if len(said) > _OWN_LINES:
+        said = [f"[... {len(said) - _OWN_LINES} earlier lines of its own are not shown]",
+                *said[-_OWN_LINES:]]
     return "\n".join([detail, *said]).strip()
 
 

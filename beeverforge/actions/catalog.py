@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import sys
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
@@ -73,6 +74,7 @@ from beeverforge.actions.base import (
 from beeverforge.actions.base import step as _step
 from beeverforge.adapters.abilities import BOARD, TRACKER
 from beeverforge.product import card_text
+from beeverforge.util.cut import line_of
 from beeverforge.util.joined import Joined
 
 if TYPE_CHECKING:
@@ -3944,6 +3946,11 @@ async def _ask(*, project: str, question: str, by: Actor) -> Outcome:
 _THREAD_BUDGET = 2400
 
 
+def _refusal_why(why: str) -> str:
+    """Why an image was refused, as the refusal sentence quotes it."""
+    return line_of(" ".join(why.split()), _REFUSAL_WHY_CHARS, "this reason")
+
+
 def _thread_so_far(project: str, *, without: str = "") -> str:
     """The prior turns of this project's tech-lead conversation, rendered for the prompt (#168).
 
@@ -3956,9 +3963,10 @@ def _thread_so_far(project: str, *, without: str = "") -> str:
     from beeverforge.memory import transcript
 
     try:
-        turns = [t for t in transcript.of_messages(project, budget=_THREAD_BUDGET)
-                 if not (without and t.text == without)]
-        return transcript.render(turns, agent_name="tech-lead")
+        turns, left, chars = transcript._budgeted(
+            [t for t in transcript.of_messages(project, budget=sys.maxsize)
+             if not (without and t.text == without)], _THREAD_BUDGET)
+        return transcript.render(turns, agent_name="tech-lead", left_out=(left, chars))
     except Exception as exc:  # noqa: BLE001 — a thread we cannot read must not cost the answer
         log.warning("could not read the tech-lead thread for %s (%s) — answering without it",
                     project, str(exc)[:160])
@@ -5934,7 +5942,10 @@ async def _product_sessions(*, project: str, by: Actor) -> Outcome:
 
     own = str(getattr(by, "conversation", "") or "").strip()
     try:
-        found, _full = transcript.rows(proj, limit=SESSION_SCAN)
+        found, full = transcript.rows(proj, limit=SESSION_SCAN)
+        if full:
+            log.warning("[%s] only the newest %d rows were read (SESSION_SCAN): older "
+                        "conversations are not listed", proj.name, SESSION_SCAN)
     except Exception as exc:  # noqa: BLE001 — said, and the page keeps its room
         log.warning("[%s] could not read the conversations to list them (%s)", proj.name, exc)
         return refused(UNAVAILABLE, "I could not read your conversations just now — the room "
@@ -14845,7 +14856,7 @@ async def _project_set_box_image(*, project: str, by: Actor, image: str = "") ->
             why = str(exc)
     if why:
         return refused(INVALID, f"the image was not changed — "
-                                f"{' '.join(why.split())[:_REFUSAL_WHY_CHARS]}. "
+                                f"{_refusal_why(why)}. "
                                 f"Nothing was changed.", project=found.name)
     try:
         changed = ProjectRegistry().set_box_image(found.name, wanted)
@@ -16301,7 +16312,7 @@ async def _project_add(*, project: str, repo_path: str, by: Actor, provider: obj
                 why = image_refused(asked_image) or image_outside_namespaces(asked_image)
                 if why:
                     return refused(INVALID, f"{name} was not registered — "
-                                           f"{' '.join(why.split())[:_REFUSAL_WHY_CHARS]}. "
+                                           f"{_refusal_why(why)}. "
                                            f"Nothing was changed.", project=name)
             named = {_bare((getattr(fields.get(axis), "options", None) or {}).get("token_env"))
                      for axis in ("tracker", "forge")} - {""}

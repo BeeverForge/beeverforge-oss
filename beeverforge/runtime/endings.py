@@ -60,6 +60,7 @@ from beeverforge.contracts import stop as stops
 from beeverforge.lifecycle.table import LEFT_UNANSWERED as LEFT
 from beeverforge.lifecycle.table import TURNED_AWAY as _TABLE_TURNED_AWAY
 from beeverforge.util.bounded import BoundedDict
+from beeverforge.util.cut import line_of, line_within
 
 log = logging.getLogger("beeverforge.endings")
 
@@ -114,6 +115,14 @@ START_CHECK = "start-check"
 
 def _norm(value) -> str:
     return " ".join(str(value or "").split())
+
+
+def _reason(reason: object, most: int) -> str:
+    """`reason` on one line, at most `most` characters of it, and the cut said."""
+    said = _norm(reason)
+    # THE RECORD HOLDS `REASON_LIMIT` AND NO MORE; what a person reads takes the mark after it
+    cut = line_within if most == REASON_LIMIT else line_of
+    return cut(said, most, "this reason")
 
 
 def digest(ticket) -> str:
@@ -189,7 +198,7 @@ def stamp(outcome: str, reason: str, the_digest: str, *, by: str = "", at: str =
     (`judge`), with no comment and no force."""
     if outcome not in OUTCOMES:
         raise ValueError(f"{outcome!r} is no ending without delivery ({', '.join(OUTCOMES)})")
-    said = {"outcome": outcome, "reason": _norm(reason)[:REASON_LIMIT], "at": at or _now(),
+    said = {"outcome": outcome, "reason": _reason(reason, REASON_LIMIT), "at": at or _now(),
             "digest": the_digest, "by": str(by or "")}
     parts = refinement.parts_of(finding)
     if parts:
@@ -1348,7 +1357,7 @@ def refinement_end(project, card: str, *, reason: str, tracker, event_id: str,
                   commits=commits,
                   requirement=requirement, found_by=found_by, at=_when_it_stopped(at))
     facts: dict = {"job_state": JobState.NEEDS_REFINEMENT.value,
-                   "reason": _norm(reason)[:REASON_LIMIT], ENDED: ended}
+                   "reason": _reason(reason, REASON_LIMIT), ENDED: ended}
     # ONE COMMENT, AND WHAT WAS FOUND WHOLE IN IT: the box's own when it said it, else the door's
     # — worded here, so neither a finding's parts nor a start check's sentence is cut to the
     # length of the record's reason
@@ -1356,7 +1365,7 @@ def refinement_end(project, card: str, *, reason: str, tracker, event_id: str,
         facts["note"] = ""
     else:
         said = (_found(ended["finding"], reason, _words(language)) if ended.get("finding")
-                else _norm(reason)[:SAID_LIMIT])
+                else _reason(reason, SAID_LIMIT))
         facts["note"] = card_note("refused", who=by, language=language, why=said)
     try:
         moved = transition(project, card, CardEvent.REFUSED, by=by, why=_norm(reason)[:280],
@@ -1506,13 +1515,13 @@ def tell_the_operators_and_the_requester(project, card: str, reason: str, *, tra
     told = []
     try:
         telling.operators(words["operators"].format(card=_shown(card), project=name,
-                                                    found=_norm(reason)[:SAID_LIMIT]))
+                                                    found=_reason(reason, SAID_LIMIT)))
         told.append("operators")
     except Exception as exc:  # noqa: BLE001 — the requester is still told
         log.warning("BEEVERFORGE_OPERATORS_UNTOLD %s %s — %s", name, card, str(exc)[:160])
     requester = tracker_requester_of(ticket) if ticket is not None else ""
     note = words["cannot_yet"].format(
-        mention=f"@{requester} " if requester else "", found=_norm(reason)[:SAID_LIMIT])
+        mention=f"@{requester} " if requester else "", found=_reason(reason, SAID_LIMIT))
     first = bool(the_digest) and not _told_for(project, card, the_digest)
     moved = None
     if telling.move:
@@ -1627,11 +1636,11 @@ def question(card: str, reason: str, *, twice: bool = False, language=None,
     words = _words(language)
     parts = refinement.parts_of(finding)
     who = words["by_start_check" if found_by == START_CHECK else "by_run"]
-    said = _norm(reason)[:SAID_LIMIT] or words["no_reason"]
+    said = _reason(reason, SAID_LIMIT) or words["no_reason"]
     # A PROPOSED WORDING, WHEN ONE COULD BE DRAFTED (ready-before-the-lane §3): said after the
     # question, and written on the card through its door only after the person's yes
-    offer = (" " + words["proposal"].format(proposed=_norm(proposed)[:SAID_LIMIT])
-             if _norm(proposed) else "")
+    wording = line_of(_norm(proposed), SAID_LIMIT, "this wording")
+    offer = " " + words["proposal"].format(proposed=wording) if wording else ""
     if twice:
         return words["question_twice"].format(
             card=_shown(card), found=_found(parts, reason, words, limit=SAID_LIMIT)) + offer
@@ -1814,7 +1823,7 @@ def _found(finding: object, reason: str, words: dict[str, str], *,
     parts = refinement.parts_of(finding)
     if parts:
         return words["found_material"].format(parts=_parts_said(parts, words))
-    return words["found"].format(reason=_norm(reason)[:limit] or words["no_reason"])
+    return words["found"].format(reason=_reason(reason, limit) or words["no_reason"])
 
 
 def said(held: Held, *, language=None) -> str:

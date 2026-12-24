@@ -21,6 +21,7 @@ from collections.abc import Callable, Iterator
 from pydantic import BaseModel, Field
 
 from beeverforge.contracts.commands import normalize_command
+from beeverforge.util.cut import line_of
 
 #: THE QUESTION OF A CONFLICT NOTHING SETTLED (#1303, `techlead/conflict_question.py`): its stage,
 #: and the keys of its two answers. `resume` alone answers it on no surface.
@@ -119,8 +120,8 @@ def parse_decision(text: str) -> DecisionRequest | None:
             continue
         req = DecisionRequest(
             stage=str(d.get("stage", ""))[:40],
-            question=str(d["question"])[:600],
-            context=str(d.get("context", ""))[:4000],
+            question=line_of(str(d["question"]), 600, "this question"),
+            context=line_of(str(d.get("context", "")), 4000, "this context"),
             options=opts,
             default=str(d.get("default", "")),
         )
@@ -216,11 +217,11 @@ def parse_handoff(text: str, *, issue: str = "") -> HandOff | None:
             continue
         return HandOff(
             headline=str(d.get("headline", ""))[:200],
-            what_happened=str(d.get("what_happened", ""))[:800],
-            why=str(d.get("why", ""))[:1200],
-            correction=str(d.get("correction", ""))[:800],
-            recommendation=str(d.get("recommendation", ""))[:800],
-            alternatives=str(d.get("alternatives", ""))[:600],
+            what_happened=line_of(str(d.get("what_happened", "")), 800, "this account"),
+            why=line_of(str(d.get("why", "")), 1200, "this reason"),
+            correction=line_of(str(d.get("correction", "")), 800, "this correction"),
+            recommendation=line_of(str(d.get("recommendation", "")), 800, "this recommendation"),
+            alternatives=line_of(str(d.get("alternatives", "")), 600, "these alternatives"),
             suggested_command=normalize_command(
                 str(d.get("suggested_command", ""))[:60], issue=issue
             ),

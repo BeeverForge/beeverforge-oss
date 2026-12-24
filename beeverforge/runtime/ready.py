@@ -77,6 +77,7 @@ from datetime import UTC, datetime
 
 from beeverforge.product import card_text
 from beeverforge.util.bounded import BoundedDict
+from beeverforge.util.cut import line_of
 
 log = logging.getLogger("beeverforge.ready")
 
@@ -631,7 +632,8 @@ def _the_split_refused(exc: BaseException, error: type[BaseException]) -> str:
     while cur is not None and id(cur) not in seen:
         seen.add(id(cur))
         if isinstance(cur, error) and getattr(cur, "type", "") == "SplitRefused":
-            return str(getattr(cur, "message", ""))[:SPLIT_REFUSAL_MAX_CHARS]
+            return line_of(str(getattr(cur, "message", "")), SPLIT_REFUSAL_MAX_CHARS,
+                           "this refusal")
         cur = cur.__cause__
     return ""
 
@@ -652,7 +654,8 @@ def _split_refused_at_the_door(project, ref: str, card: str, refusal: str, acts)
     except Exception as exc:  # noqa: BLE001 — the door never raises; the refusal still holds it
         log.warning("BEEVERFORGE_SPLIT_REFUSED_AT_THE_DOOR %s %s — it could not be routed for "
                     "refinement (%s)", name, card, str(exc)[:160])
-    return Ready(ok=False, card=card, said=refusal[:SPLIT_REFUSAL_SAID_MAX_CHARS], kind="not_ready")
+    said = line_of(refusal, SPLIT_REFUSAL_SAID_MAX_CHARS, "this refusal")
+    return Ready(ok=False, card=card, said=said, kind="not_ready")
 
 
 def _split_failed(project, ref: str, children: list, why: str, *, by_hand) -> Ready:

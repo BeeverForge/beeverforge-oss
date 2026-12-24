@@ -297,11 +297,19 @@ class SetupRepair(BaseModel):
     exit_code: int = 0
     #: the paths the turn's commit changed, as git names them, at most `SETUP_REPAIR_FILES`
     changed: list[str] = Field(default_factory=list)
+    #: how many more it changed than are named here
+    more: int = 0
     head: str = ""
+
+    def _files(self) -> str:
+        files = ", ".join(f"`{p}`" for p in self.changed) or "no file git could name"
+        if self.more:
+            files += f" and {self.more} more (only {SETUP_REPAIR_FILES} are named)"
+        return files
 
     def said(self, *, pr_url: str = "") -> str:
         """The repair in one paragraph: what failed, what was changed, which pull request."""
-        files = ", ".join(f"`{p}`" for p in self.changed) or "no file git could name"
+        files = self._files()
         commit = f" (commit `{self.head[:12]}`)" if self.head else ""
         where = f"part of {pr_url}" if pr_url else "part of this pull request"
         return (f"The card's workspace could not be prepared: `{self.command}` failed (exit "
@@ -310,7 +318,7 @@ class SetupRepair(BaseModel):
 
     def said_undone(self, *, pr_url: str = "") -> str:
         """The same paragraph once a later pass put those files back as the base has them."""
-        files = ", ".join(f"`{p}`" for p in self.changed) or "no file git could name"
+        files = self._files()
         commit = f" (commit `{self.head[:12]}`)" if self.head else ""
         where = pr_url or "this pull request"
         return (f"The card's workspace could not be prepared: `{self.command}` failed (exit "

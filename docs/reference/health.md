@@ -221,7 +221,7 @@ yesterday's.
 | `review.records`, `review.guidelines` | a decision record or a guideline of the code repository reached a review cut, for want of room in `BEEVERFORGE_PROMPT_BUDGET`. |
 | `review.time` * | a review was stopped at `BEEVERFORGE_REVIEW_TIMEOUT`. |
 | `size.rule` | the project's size rule (`docs.size_rule`) is longer than 20,000 characters, and whoever sizes a card was told it was cut: name the rule, not the handbook. |
-| `rehearsal.steps`, `rehearsal.missing`, `rehearsal.notes` | a card's plan was longer than what is kept of one: the card is too large. |
+| `rehearsal.steps`, `rehearsal.missing`, `rehearsal.notes`, `rehearsal.files` | a card's plan was longer than what is kept of one: the card is too large. |
 | `rehearsal.turns` *, `rehearsal.time` * | the check of a card before its job was stopped at `BEEVERFORGE_REHEARSAL_MAX_TURNS` or `BEEVERFORGE_REHEARSAL_TIMEOUT`, so the card was not judged: raise it, or split the card. |
 | `conversation.turn` * | a turn of the product role reached its fifteen minutes and was ended: the person was told, with what it had already written. |
 | `project.inventory` | the command that lists the project's tests (`test_inventory`) was stopped at its time, so a card that lost tests is not seen by it: give it more with `timeouts.inventory_minutes`. |

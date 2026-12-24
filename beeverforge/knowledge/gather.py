@@ -21,6 +21,7 @@ THE RULES THE CRITIQUE LEFT (ADR-0048, "the refutations this design keeps"):
 from __future__ import annotations
 
 import hashlib
+import logging
 from pathlib import Path
 
 from beeverforge.knowledge.contracts import Concept, ConceptSource
@@ -53,6 +54,8 @@ def question_hash(paths: list[str]) -> str:
     joined = "\n".join(sorted({str(p).strip().replace("\\", "/") for p in paths if str(p).strip()}))
     return hashlib.sha256(joined.encode("utf-8")).hexdigest()[:12]
 
+
+log = logging.getLogger("beeverforge.knowledge.gather")
 
 def marker_for(qhash: str) -> str:
     return f"{MARKER} {qhash}"
@@ -91,6 +94,9 @@ def expand_touches(touches: list[str], repo: Path, *, inventory_paths: list[str]
             under = [p for p in inv if p.startswith(prefix)] if inv else sorted(
                 str(f.relative_to(repo)).replace("\\", "/") for f in here.rglob("*")
                 if f.is_file() and ".git" not in f.parts)
+            if len(under) > MAX_FILES_PER_TOUCH:
+                log.warning("%s holds %d files and %d are judged (MAX_FILES_PER_TOUCH): the "
+                            "rest are not", rel, len(under), MAX_FILES_PER_TOUCH)
             for p in under[:MAX_FILES_PER_TOUCH]:
                 add(p)
     return out

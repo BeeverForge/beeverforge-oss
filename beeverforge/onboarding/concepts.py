@@ -118,6 +118,9 @@ def rank_modules(survey: RepoSurvey, *, budget: int) -> list[SurveyedModule]:
         return (churn * radius * uncertainty, module.name)
 
     ranked = sorted(survey.modules, key=score, reverse=True)
+    if min(budget, len(ranked)) > MAX_CONCEPT_BUDGET:
+        log.warning("%d concepts were asked for and a pass writes %d (MAX_CONCEPT_BUDGET)",
+                    budget, MAX_CONCEPT_BUDGET)
     return ranked[:min(budget, MAX_CONCEPT_BUDGET)]
 
 
