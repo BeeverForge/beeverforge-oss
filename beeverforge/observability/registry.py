@@ -55,6 +55,12 @@ def _memory_event(**_kw):
     return InMemoryEventSink()
 
 
+def _otel_event(**_kw):
+    from beeverforge.observability.otel import OtelEventSink
+
+    return OtelEventSink.from_environment()
+
+
 def _stdout_only_if_pathless(kw: dict) -> bool:
     """A live feed with nowhere to write is legitimate: the sizing and split steps stream to the
     panel and have no Fargate task, so there is no per-job journal file to open."""
@@ -82,6 +88,7 @@ EVENT_SINKS: dict[str, Callable[..., object]] = {
     "stdout": _stdout_event,
     "tee": _tee_event,
     "memory": _memory_event,
+    "otel": _otel_event,
 }
 
 
@@ -103,6 +110,12 @@ def _memory_metrics(**_kw):
     return InMemoryMetricsSink()
 
 
+def _otel_metrics(**_kw):
+    from beeverforge.observability.otel import OtelMetricsSink
+
+    return OtelMetricsSink.from_environment()
+
+
 #: The built-in rows. THE VENDOR ROW IS NOT HERE ANY MORE: `dynamodb` registers through the
 #: `beeverforge.adapters` entry-point group (`metrics.dynamodb`, declared by the
 #: `beeverforge-aws` package — `addons/beeverforge-aws/pyproject.toml` in the private tree),
@@ -114,6 +127,7 @@ METRICS_SINKS: dict[str, Callable[..., object]] = {
     "null": _null_metrics,
     "sqlite": _sqlite_metrics,
     "memory": _memory_metrics,
+    "otel": _otel_metrics,
 }
 
 #: What each SHIPPED metrics sink is addressed by — and none of them is a table. A reader's or a
@@ -127,6 +141,7 @@ TABLELESS_METRICS_SINKS: dict[str, str] = {
     "null": "nothing — it declares no store at all",
     "sqlite": "a file, BEEVERFORGE_METRICS_DB",
     "memory": "this process's memory",
+    "otel": "an OTLP/HTTP collector, BEEVERFORGE_OTEL_ENDPOINT",
 }
 
 #: The entry-point axis names: `event.<kind>` and `metrics.<kind>`.
