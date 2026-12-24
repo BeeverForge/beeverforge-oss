@@ -9092,11 +9092,11 @@ class ProductModule:
                 "too_long", ref=number, length=len(said), limit=limit, language=lang))
         return None
 
-    def _the_park_hears_adjust(self, number: str) -> bool:
+    def _the_park(self, number: str):
+        """The park the card's job waits at, or None when there is none or it cannot be read."""
         from beeverforge.product import parked
 
-        found = (parked.read(self.project, only=number) or {}).get(number)
-        return found is not None and found.hears_adjust
+        return (parked.read(self.project, only=number) or {}).get(number)
 
     def _sent_to_the_builder(self, number: str, *, actor: str, said: str, bar: list[str],
                              vouched: bool) -> WriteResult:
@@ -9157,7 +9157,8 @@ class ProductModule:
         said = (instruction or "").strip()
         bar = [str(c).strip() for c in criteria or () if str(c).strip()]
         refused = self._resume_refused(number, actor=actor, said=said, bar=bar, vouched=vouched)
-        if refused is None and said and self._the_park_hears_adjust(number):
+        park = self._the_park(number) if refused is None and said else None
+        if park is not None and park.hears_adjust:
             # WORDS FOR THE BUILDER, AT A STOP THAT CAN HAND THEM OVER: a resume would only run
             # again the step that failed, and no builder would read them
             return self._sent_to_the_builder(number, actor=actor, said=said, bar=bar,
@@ -9169,8 +9170,15 @@ class ProductModule:
         refused = self._the_body_refused(number, body, bar)
         if refused is not None:
             return refused
-        return self._resumed_through_the_door(number, body or "", said=said, bar=bar,
+        sent = self._resumed_through_the_door(number, body or "", said=said, bar=bar,
                                               actor=actor)
+        if sent.ok and park is not None and park.builds_nothing:
+            from beeverforge.product.voice import parked_said
+
+            # NOTHING IS PROMISED that will not happen: no builder reads these words
+            sent = replace(sent, detail=parked_said(
+                "sent_unread", ref=number, language=getattr(self.project, "language", None)))
+        return sent
 
     def the_instruction_refused(self, number: str, *, actor: str, instruction: str = "",
                                 criteria: list[str] | tuple[str, ...] = (),

@@ -418,6 +418,13 @@ def _the_handle_a_park_resumes_with(parked: RunResult) -> str | None:
     return parked.resume_handle
 
 
+def _goes_on_with_no_builder(parked: RunResult) -> bool:
+    """Whether a resume of `parked` runs no builder: it files the documents again (T7), or runs
+    the end-to-end suite again."""
+    code = parked.stop.code if parked.stop else ""
+    return bool(parked.documents_unfiled) or code.startswith("end-to-end-")
+
+
 def _the_park_of_a_failed_run_job(exc: BaseException, params: JobParams) -> RunResult:
     """What a `run_job` that failed past its own retries parks as: a timed-out attempt's park
     (`_an_attempt_past_its_limit`), else the failure named, as it always was."""
@@ -838,6 +845,9 @@ _A_PLACE_IS_ASKED_FOR = "a-place-is-asked-for-again"
 #: THE MARKER OF A STOP NOBODY ANSWERED (ADR-0065), suffixed with the stop: said a day before its
 #: job ends, and again when it has. A job whose deadline passed before this replays it in silence.
 _A_STOP_ENDS_WITH_WORDS = "a-stop-ends-with-words"
+#: THE MARKER OF WORDS AT A STOP THE RUN ITSELF LEFT ON AN OPEN PULL REQUEST (#1279), where no
+#: watch holds a result to go back to: a job parked there before this keeps `resume` alone.
+_A_STOP_OF_THE_RUN_HEARS_ADJUST = "a-stop-the-run-left-on-a-pull-request-hears-adjust"
 #: …of a job that reads, as it watches its pull request, that its own time is nearly over.
 _ITS_TIME_IS_READ = "a-watch-reads-the-jobs-own-time"
 #: …and of a release that goes on waiting past its window, told once.
@@ -2499,6 +2509,9 @@ class JobWorkflow:
         # marker `a-tree-in-the-way-holds-the-pass`, so a history from before it never has one,
         # and consuming it needs no marker of its own.
         self._held_pass: dict | None = None
+        # WORDS GIVEN AT A STOP THE RUN LEFT ON AN OPEN PULL REQUEST (#1279), as `(pr_url,
+        # answer)`: handed to the gate once the run has found that pull request open again
+        self._words: tuple[str, dict] | None = None
         # WHAT A STEP DONE AGAIN TAKES UP (#1125, `_take_up_what_was_in_hand`). The answer the watch
         # is acting on, with the passes counted before it: a worker that goes away in the middle of
         # what a person asked for must not take the asking with it. The bounds of the watch (until
@@ -4029,6 +4042,8 @@ class JobWorkflow:
                         "failure": result.failure or "",
                         **({} if first or kind != "impediment" else self._lead_left),
                         **({"acting": dict(acting)} if acting else {}),
+                        # NO BUILDER RUNS WHEN THIS GOES ON: whoever answers with words is told
+                        **({"builds_nothing": True} if _goes_on_with_no_builder(result) else {}),
                         **hears}
         self._action = None
         self._choice = None
@@ -5016,15 +5031,31 @@ class JobWorkflow:
         with them; None, or of another pull request, and there is nothing to hand them to. Before
         this the only answer was `resume`, which ran again what had failed with nothing changed.
 
+        WITH NO SUCH RESULT, the run itself stopped on the pull request of its branch (a rebase,
+        a refused merge, a push): the words wait while the run finds it open again, and are the
+        watch's then. A stop with no `branch` names no pull request (the end-to-end run's url).
+
         PATCHED, at the park, for `_hears_adjust`'s reason, and asked only where the watch can
         read the answer (`the-gate-is-heard-on-every-path`)."""
-        if not (open_at is not None and parked.pr_url and open_at.pr_url == parked.pr_url
-                and not parked.documents_unfiled
-                and workflow.patched("a-stop-on-an-open-pull-request-hears-adjust")
+        if open_at is None:
+            of_the_change = bool(parked.branch)
+            marker = _A_STOP_OF_THE_RUN_HEARS_ADJUST
+        else:
+            of_the_change = open_at.pr_url == parked.pr_url
+            marker = "a-stop-on-an-open-pull-request-hears-adjust"
+        if not (parked.pr_url and of_the_change and not parked.documents_unfiled
+                and workflow.patched(marker)
                 and workflow.patched("the-gate-is-heard-on-every-path")):
             return _HEARS_NOTHING
         return {"hears_adjust": True, "pr_url": parked.pr_url,
                 **self._what_the_gate_says_of_passes(params)}
+
+    def _hand_over_the_words(self, pr_url: str) -> None:
+        """Words given at a stop of the run (#1279) become the gate's stored answer once the run
+        has found their pull request open: the watch checks its seal and makes the one pass. Kept
+        out of the gate until then, or the next stop would wake on them again and again."""
+        if self._words and self._words[0] == pr_url:
+            self._gate, self._words = self._words[1], None
 
     def _hears_merge(self, parked: RunResult) -> Mapping[str, object]:
         """What the park on a pull request whose last gates were red publishes (#574), or empty:
@@ -8483,6 +8514,7 @@ class JobWorkflow:
                     await self._say_it_passed(result)
                     if result.state == JobState.PR_OPEN and result.pr_url:
                         watched = result
+                        self._hand_over_the_words(result.pr_url)
                         result = await self._watch_to_merge(params, result)
                     # …AND FILE THE DOCUMENTS: now, for a card that delivers only documents; once
                     # its pull request merged, for one that also changes code
@@ -8976,6 +9008,10 @@ class JobWorkflow:
                         return await self._ends_unanswered(parked)
                     resume_into_merge, result = open_at, None
                     self._refused_merge = None
+                    if open_at is None:     # the run goes first, and finds the pull request open
+                        self._words, self._gate = (parked.pr_url, self._gate), None
+                        resume_handle = _the_handle_a_park_resumes_with(parked)
+                        pre_pending = (parked.note or "").startswith("pre-flight:")
                     continue
                 if act == "resume" and parked.documents_unfiled and self._unfiled is not None:
                     # THE PARK WAS THE FILING (T7): the resume files the documents again

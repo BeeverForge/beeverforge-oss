@@ -80,6 +80,8 @@ class Parked:
     asks: tuple[str, ...] = ()
     #: the park takes words for the builder: one pass on its open pull request (`adjust`)
     hears_adjust: bool = False
+    #: a resume of the park runs no builder, so no instruction is read by one
+    builds_nothing: bool = False
 
 
 def _line(text: str) -> str:
@@ -151,7 +153,8 @@ def parked_of(rows: Iterable[dict], project: str,
         out[ref] = Parked(ref=ref, title=str(row.get("title") or ""),
                           recommendation=_recommended(thread_of(ref)) if thread_of else "",
                           since=str(action.get("parked_at") or row.get("start_time") or ""),
-                          asks=_asks(action), hears_adjust=action.get("hears_adjust") is True)
+                          asks=_asks(action), hears_adjust=action.get("hears_adjust") is True,
+                          builds_nothing=action.get("builds_nothing") is True)
     return out
 
 
