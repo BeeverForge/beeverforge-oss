@@ -494,8 +494,16 @@ class MergeHold(BaseModel):
     #: how many of its criteria it is about, or passed (`by-hand`), and how many the card has
     n: int = 0
     total: int = 0
-    #: why a criterion the review says another card builds was not deferred to it (#965)
+    #: why a criterion the review says another card builds was not deferred to it (#965). Written
+    #: only when there is one: every other hold is written as it was before the field.
     undeferred: Deferred | None = None
+
+    @model_serializer(mode="wrap")
+    def _undeferred_only_when_said(self, handler: SerializerFunctionWrapHandler) -> dict:
+        said = handler(self)
+        if self.undeferred is None:
+            said.pop("undeferred", None)
+        return said
 
 
 #: What a look at the main line came to, for a card that waits for it (`MainLine.then`).
