@@ -33,6 +33,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
+from beeverforge.adapters.agent.base import private_home
 from beeverforge.paths import journal_stem
 from beeverforge.roles.tool import Act, Refused
 
@@ -411,8 +412,8 @@ class Shelf:
     process, where no message is being answered (`door_acts.py`)."""
 
     def __init__(self, where: Path) -> None:
-        self.where = Path(where)
-        self.where.mkdir(parents=True, exist_ok=True)
+        # a proposal holds what a person said: this user's alone, and so is all under it (#16)
+        self.where = private_home(Path(where))
 
     @property
     def _rows(self) -> Path:
@@ -493,7 +494,9 @@ def _acts_on(tool: str, given: dict) -> object:
                        if given.get(k) not in (None, "")),
                 None if waits is None else sorted(_number(w).upper() for w in waits
                                                   if _number(w))]
-    if tool in ("close_card", "withdraw_requirement", "send_card_on", "run_tests"):
+    if tool == "withdraw_requirement":
+        return [_number(given.get("number")), str(given.get("replaced") or "").strip().lower()]
+    if tool in ("close_card", "send_card_on", "run_tests"):
         return _number(given.get("number"))
     if tool == "start_work":
         return sorted(_number(c) for c in given.get("cards") or [])

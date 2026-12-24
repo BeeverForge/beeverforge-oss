@@ -228,6 +228,16 @@ EXCLUDED: tuple[Exclusion, ...] = (
             "card saying so would cost every turn's pack and tell the role nothing it lacks.",
         paths=("/api/board/{project}:cards[].requester_read",)),
     Exclusion(
+        what="the core's own requester record of a card — who it recorded as the requester, in "
+             "which conversation and when, and whether a record exists at all",
+        why="#69: the record lives beside the project's memory so the four-eyes check on "
+            "production compares an identity the tracker cannot edit; it is kept for that "
+            "decision and the floor's read, not rendered to the role. The role's files carry "
+            "who asked for each card from the card itself (`asked by`), said by relation and "
+            "never by name; the record's identity, conversation and time are kept to be "
+            "compared, not read out.",
+        paths=("/api/v1/card/{project}/{issue}/requester:*",)),
+    Exclusion(
         what="the areas of the repository a card is expected to touch, where they came from, and "
              "the sentence that says so (`areas`, `areas_source`, `areas_said`)",
         why="#1162: read from the card's own body (the person's `areas:` and the `areas_found` "
@@ -2137,6 +2147,7 @@ def _render_pull(member: str, url: str, pull: dict) -> str:
 
 def _render_requirements(model: ProductModel, names: Names) -> str:
     from beeverforge.product import known
+    from beeverforge.product.role import index_cell
 
     lines = ["# The requirements, with who asked", "",
              "Every requirement of the product, superseded ones too, with the person who asked "
@@ -2147,8 +2158,8 @@ def _render_requirements(model: ProductModel, names: Names) -> str:
         status = (known.status_said(r["status"], r.get("open_questions", 0))
                   if r.get("superseded_by") is None
                   else f"superseded-by {int(r['superseded_by']):04d}")
-        lines.append(f"| REQ-{int(r['number']):04d} | {status} | {r['title']} | "
-                     f"{', '.join(r.get('affects') or []) or '—'} | "
+        lines.append(f"| REQ-{int(r['number']):04d} | {status} | {index_cell(r['title'])} | "
+                     f"{index_cell(', '.join(r.get('affects') or []))} | "
                      f"{names.requester(r.get('asked_by'))} | `{r['path']}` |")
     if not model.requirements:
         lines.append("| — | — | (this product has no requirements written down yet) | — | — | — |")

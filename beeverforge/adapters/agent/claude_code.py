@@ -601,6 +601,9 @@ _SESSION_ENV = ("PATH", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR"
                 "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTP_PROXY", "HTTPS_PROXY",
                 "NO_PROXY", "http_proxy", "https_proxy", "no_proxy")
 
+#: The command line's switch for the one-hour prompt cache of a conversation.
+_LONG_CACHE = "ENABLE_PROMPT_CACHING_1H"
+
 #: How this CLI says it cannot go on with a session: it is not under this home, it is there under
 #: another directory, or what it holds no longer fits the model.
 _SESSION_GONE = re.compile(r"no conversation found|session id .{0,80}already in use|"
@@ -1401,15 +1404,18 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         ]
         reader = (live_mod.Reader(listened) if listened is not None
                   and (listened.text is not None or listened.tool is not None) else None)
-        with said.open(encoding="utf-8") as words:
-            proc = subprocess.Popen(
-                argv, cwd=workspace.path, stdin=words, stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1,
-                env=self._session_env(turn, sandbox, stop), **own_group(stop))
-        with adopted(stop, proc):
-            rc, out = run_and_stream(proc, command="claude: one turn of a session",
-                                     timeout=turn.seconds,
-                                     on_output=reader.feed if reader is not None else None)
+        try:
+            with said.open(encoding="utf-8") as words:
+                proc = subprocess.Popen(
+                    argv, cwd=workspace.path, stdin=words, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1,
+                    env=self._session_env(turn, sandbox, stop), **own_group(stop))
+            with adopted(stop, proc):
+                rc, out = run_and_stream(proc, command="claude: one turn of a session",
+                                         timeout=turn.seconds,
+                                         on_output=reader.feed if reader is not None else None)
+        finally:
+            said.unlink(missing_ok=True)   # the person's words: not left behind the run (#16)
         out = live_mod.without_partials(out)
         if timed_out(rc, out):
             return wall_result("session", self.planner_model, "claude_code", out,
@@ -1462,6 +1468,9 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         # names, and it loads no memory a session wrote, so what hostile text put there once does
         # not outlive the session it came in. The platform's own tools are found and called as ever
         # (measured with the CLI).
+        # THE LONGER PROMPT CACHE: people answer minutes apart, and a cache that lives five is
+        # written again, whole, at most answers. A deployment's own setting stays as it is
+        env[_LONG_CACHE] = os.environ.get(_LONG_CACHE) or "1"
         return {**env, **(stop.env() if stop is not None else {}), "HOME": str(turn.home),
                 "CLAUDE_CODE_DISABLE_ATTACHMENTS": "1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
                 "MCP_TIMEOUT": "60000", "MCP_TOOL_TIMEOUT": str(turn.seconds * 1000)}

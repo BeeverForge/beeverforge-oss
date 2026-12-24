@@ -144,6 +144,33 @@ _SAID = (
 )
 
 
+def declared_elsewhere(project, path) -> str:
+    """The base branch the manifest in the checkout at `path` declares, when that checkout is on
+    another one: where jobs start from, so what the product's code is read at (#1233). `""` when
+    the registry names a branch (it wins), when the manifest names none, or when it cannot be read,
+    which is said in the log."""
+    from beeverforge.loader import load_manifest, load_manifest_base_branch
+    from beeverforge.runtime.repo_cache import current_branch
+
+    if load_manifest_base_branch(project, default=""):
+        return ""
+    try:
+        declared = load_manifest(
+            project.model_copy(update={"repo_path": str(path)})).declared_base_branch
+    except FileNotFoundError:
+        return ""
+    except Exception as exc:  # noqa: BLE001 — the default branch is read, as before
+        log.warning("product: the manifest of %s could not be read for its base branch (%s)",
+                    getattr(project, "name", "?"), type(exc).__name__)
+        return ""
+    return declared if declared != current_branch(path) else ""
+
+
+def no_declared_branch(branch: str) -> str:
+    """What the prompt says when the branch the manifest declares is not on the forge."""
+    return f"the base branch its manifest declares, `{branch}`, could not be checked out"
+
+
 def why_not(said: str) -> str:
     """The sentence the prompt says about a source git could not bring up, from what git said."""
     text = (said or "").lower()

@@ -55,6 +55,15 @@ WITH_ITS_CHECK, WITH_A_FAILED_CHECK = "with-its-check", "with-a-failed-check"
 NOT_THERE = "not-there"
 #: A named test a run's results do not hold.
 NOT_IN_IT = "not-in-it"
+#: A test name more than one class of the results has, with none to say which is the file's.
+AMBIGUOUS = "ambiguous"
+#: The source files whose runners publish a test by its class, which need not be named as the file.
+#: A runner of any other language publishes the file or its module, so another one there is another
+#: test.
+_PUBLISHED_BY_CLASS = frozenset({".cs", ".fs", ".vb", ".java", ".kt", ".kts", ".scala", ".groovy",
+                                 ".php", ".swift"})
+#: What says a file and not a class: a `/`, or the file's ending. A `\\` alone separates namespaces.
+_SOURCE_PATH = re.compile(r"/|\.(?:cs|fs|vb|java|kt|kts|scala|groovy|php|swift)\b")
 
 
 @dataclass(frozen=True)
@@ -82,7 +91,7 @@ class Pipeline:
     status: str = ""                              # "success" | "failure" | "pending"
     #: (passed, failed, skipped) of everything it published; None: its results could not be read
     counts: tuple[int, int, int] | None = None
-    #: (the test asked about, PASSED | FAILED | SKIPPED | NOT_IN_IT)
+    #: (the test asked about, PASSED | FAILED | SKIPPED | NOT_IN_IT | AMBIGUOUS)
     tests: tuple[tuple[str, str], ...] = ()
     failed: tuple[str, ...] = ()                  # the tests that failed, whoever named them
 
@@ -104,7 +113,8 @@ class Evidence:
         """One run holds every named test's own result — or, for a card that names none, its
         counts."""
         return any(r.counts is not None and sum(r.counts) > 0
-                   and all(was != NOT_IN_IT for _t, was in r.tests) for r in self.runs)
+                   and all(was not in (NOT_IN_IT, AMBIGUOUS) for _t, was in r.tests)
+                   for r in self.runs)
 
     @property
     def offers(self) -> bool:
@@ -163,6 +173,28 @@ def holds(named: str, result: str) -> bool:
 def _says_a_file(result: str) -> bool:
     """Whether a published name carries more than the test's own: a path, a module or a class."""
     return len([p for p in re.split(r"[\\/:.]+", str(result)) if p]) > 1
+
+
+def _of_another_class(named: str, results: list[str]) -> dict[str, tuple[str, ...]]:
+    """For a proof none of `results` holds by its file: each result that has the test's own name
+    under a class named otherwise, with that class. Empty when the file's own class is in the
+    results (the test is not in it) and for a language whose runners publish the file."""
+    path, _sep, test = str(named).partition("::")
+    file = path.replace("\\", "/").rsplit("/", 1)[-1]
+    stem, dot, ending = file.rpartition(".")
+    asked = _pieces(test)
+    if not asked or f"{dot}{ending}".casefold() not in _PUBLISHED_BY_CLASS:
+        return {}
+    if any(set(_pieces(stem)) <= set(_pieces(result)) for result in results):
+        return {}
+    found: dict[str, tuple[str, ...]] = {}
+    for result in results:
+        for name in (result, _A_CASE.sub("", result)):
+            pieces = _pieces(name)
+            if pieces[-len(asked):] == asked and not _SOURCE_PATH.search(name):
+                found[result] = tuple(pieces[:-len(asked)])
+                break
+    return found
 
 
 # ── the job's own run ──────────────────────────────────────────────────────────────────────────
@@ -277,9 +309,19 @@ def _the_cards_page(project, card: str) -> str:
 
 # ── the project's pipeline ─────────────────────────────────────────────────────────────────────
 
-def read_run(forge, run: str, named: list[str], *, within: float = WITHIN) -> Pipeline | None:
+def _found_in_the_code(raw: dict | None) -> frozenset[str]:
+    """The named tests the job looked for in the repository and found."""
+    rows = [n if isinstance(n, dict) else n.model_dump()
+            for n in (raw or {}).get("named_tests") or []]
+    return frozenset(_test_named(n) for n in rows if n.get("found") is True)
+
+
+def read_run(forge, run: str, named: list[str], *, written: frozenset[str] = frozenset(),
+             within: float = WITHIN) -> Pipeline | None:
     """One run of the pipeline with what it came to for `named` — None when the forge cannot say
-    (it keeps no such read, or did not answer)."""
+    (it keeps no such read, or did not answer). `written`: the tests known to be in the code. Only
+    one of those is looked for under a class named otherwise than its file: a test nobody wrote
+    must not be proven by another class's of the same name."""
     from beeverforge.adapters.forge.base import test_run_of
 
     got = test_run_of(forge, run=run, timeout=within)
@@ -298,6 +340,11 @@ def read_run(forge, run: str, named: list[str], *, within: float = WITHIN) -> Pi
     def came_to(test: str) -> str:
         """The worst of what carries the name: one case of it that failed is a test that failed."""
         mine = {was for name, was in rows if holds(test, name)}
+        if not mine and test in written:
+            others = _of_another_class(test, [name for name, _was in rows])
+            if len(set(others.values())) > 1:
+                return AMBIGUOUS
+            mine = {was for name, was in rows if name in others}
         return next((w for w in (FAILED, PASSED, SKIPPED) if w in mine), NOT_IN_IT)
 
     return Pipeline(**said, counts=counts, tests=tuple((t, came_to(t)) for t in named),
@@ -397,7 +444,7 @@ def of_card(project, card: str) -> Evidence:
             mine = []
             could_not("checks", exc)
         for run in [*ids, *(i for i in mine if i not in ids)][:RUNS_OPENED]:
-            got = read_run(forge, run, named)
+            got = read_run(forge, run, named, written=_found_in_the_code(raw))
             if got is None:
                 could_not("pipeline", f"run {run} could not be read")
                 continue
@@ -443,7 +490,9 @@ _SAID = {
                                     "report each test's own result"),
                  "with-a-failed-check": "there, and the check that runs it failed",
                  "not-there": "not found among the repository's tests",
-                 "not-in-it": "not among the results this run published"},
+                 "not-in-it": "not among the results this run published",
+                 "ambiguous": ("not counted: more than one class has a test of this name, and the "
+                               "results do not say which is this file's")},
         "run": ("**The project's pipeline{name}**, run {id}{at}, on commit `{commit}` of "
                 "`{branch}`: {status}. {counts}{url}"),
         "status": {"success": "it passed", "failure": "it failed", "pending": "it is running",
@@ -504,7 +553,9 @@ _SAID = {
                                     "não informa o resultado de cada teste"),
                  "with-a-failed-check": "está lá, e a verificação que o executa falhou",
                  "not-there": "não encontrado entre os testes do repositório",
-                 "not-in-it": "não está entre os resultados que esta execução publicou"},
+                 "not-in-it": "não está entre os resultados que esta execução publicou",
+                 "ambiguous": ("não contado: mais de uma classe tem um teste com este nome, e os "
+                               "resultados não dizem qual é o deste arquivo")},
         "run": ("**O pipeline do projeto{name}**, execução {id}{at}, no commit `{commit}` de "
                 "`{branch}`: {status}. {counts}{url}"),
         "status": {"success": "passou", "failure": "falhou", "pending": "está em andamento",
@@ -710,7 +761,8 @@ def of_one_run(project, card: str, run: str, *, tracker, language: str | None = 
     raw = read("engine", lambda: _on_the_engine(project, canonical_ref(card))) or {}
     named = tests_of(ticket, raw.get("named_tests") or ())
     try:
-        got = read_run(_the_forge(project, canonical_ref(card))[0], run, named)
+        got = read_run(_the_forge(project, canonical_ref(card))[0], run, named,
+                       written=_found_in_the_code(raw))
     except Exception as exc:  # noqa: BLE001 — said
         log.warning("BEEVERFORGE_TEST_EVIDENCE_UNREAD project=%s card=%s run %s (%s)",
                     getattr(project, "name", "?"), card, run, str(exc)[:160])

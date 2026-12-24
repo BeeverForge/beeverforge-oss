@@ -172,6 +172,23 @@ def test_the_platform_writes_the_one_card_that_carries_the_part_and_says_why(pla
         assert PART in said
 
 
+def test_a_card_in_a_backlog_named_otherwise_is_told_to_be_queued(platform, monkeypatch):
+    """The round hands no board: the project's own is asked what its columns are."""
+    from beeverforge.product import board as product_board
+    from beeverforge.runtime import waits
+
+    live = platform(*_board(_card("70", PART)))
+    column = live.read()[0][0].column
+    for name, queued in (("backlog", False), ("todo", True)):
+        said: list = []
+        monkeypatch.setattr(product_board, "stages_for", lambda p, cards, n=name: {column: n})
+        monkeypatch.setattr(waits, "said_waits",
+                            lambda *a, queued=True, _s=said, **k: _s.append(queued) or "said")
+        live = platform(*_board(_card("70", PART)))
+        unfiled_waits.settle_by_the_platform(live.project)
+        assert said and set(said) == {queued}, name
+
+
 def test_the_platform_writes_nothing_when_two_cards_carry_the_part(platform):
     live = platform(*_board(_card("70", f"REQ-{NEW:04d}: {PART}"), _card("71", PART)))
 

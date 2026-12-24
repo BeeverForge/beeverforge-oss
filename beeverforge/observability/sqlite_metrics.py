@@ -38,6 +38,7 @@ from beeverforge.observability.metrics import MetricRecord
 from beeverforge.observability.publication import Publication, content_hash
 from beeverforge.util.private_file import LinkedPath as LinkedPath  # re-exported (#228's name)
 from beeverforge.util.private_file import create_private
+from beeverforge.util.sqlite_wal import open_wal
 
 log = logging.getLogger("beeverforge.metrics")
 
@@ -150,12 +151,14 @@ class SqliteMetricsSink:
                 log.info("metrics store %s: could not create it for a read — %s", self.path, exc)
         conn = sqlite3.connect(self.path, timeout=self.timeout)
         try:
-            conn.execute("PRAGMA journal_mode=WAL")  # readers do not block the writer
-            conn.execute("PRAGMA synchronous=NORMAL")  # telemetry does not deserve an fsync a row
-            if write:
-                conn.executescript(_SCHEMA)
-                _SCHEMA_ENSURED.add(key)
-            elif ensure:
+            def prepare(c: sqlite3.Connection) -> None:
+                c.execute("PRAGMA synchronous=NORMAL")  # telemetry does not deserve an fsync a row
+                if write:
+                    c.executescript(_SCHEMA)
+                    _SCHEMA_ENSURED.add(key)
+
+            open_wal(conn, prepare, seconds=self.timeout)  # WAL: readers do not block the writer
+            if ensure and not write:
                 try:
                     conn.executescript(_SCHEMA)
                     _SCHEMA_ENSURED.add(key)
