@@ -174,6 +174,9 @@ class ValidationResult(BaseModel):
     #: to fix, and no agent can install `ruff` — three paid attempts later the job parked as
     #: "validations failed after 3 repair attempt(s)", a sentence about code, for a missing tool.
     unrunnable: str = ""
+    #: How long it had and what gives it more, when it was stopped at its time (`gate_time`): it
+    #: says nothing of the code, neither good nor bad. `passed` stays false.
+    out_of_time: str = ""
     #: Which tests failed, for a gate whose tool says so above the lines that are kept. None for
     #: every other gate, whose `output_tail` is read.
     failing: FailingTests | None = None

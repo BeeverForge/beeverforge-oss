@@ -173,6 +173,7 @@ from beeverforge.orchestrator.validation import (
     could_not_run,
     gate_seconds,
     gate_stopped,
+    gate_time,
     scope_explosion,
 )
 from beeverforge.policy import census as census_policy
@@ -475,6 +476,30 @@ def _never_ran(validations: list[ValidationResult]) -> list[ValidationResult]:
     """The BLOCKING gates that never ran. Advisory ones are excluded for `_all_passed`'s reason:
     they report and never decide, so a missing licence scanner must not hold a job."""
     return [v for v in validations if v.unrunnable and not v.advisory]
+
+
+def _out_of_time(validations: list[ValidationResult]) -> list[ValidationResult]:
+    """The blocking gates stopped at their time, when nothing else is red; [] otherwise.
+
+    SUCH A GATE GETS ONE REPAIR, NOT THE JOB'S FIVE. It names no failure, so a pass has nothing to
+    mend unless the change itself never ends, and every round costs the gate's whole time again: a
+    suite that had grown past its thirty minutes was given to the builder until the attempt's own
+    limit of four and a half hours ended it, with nothing said of why. The base is not asked
+    either: a gate that named nothing cannot be held against what it says there."""
+    red = [v for v in validations if not v.passed and not v.advisory]
+    return red if red and all(v.out_of_time for v in red) else []
+
+
+def _out_of_time_reason(validations: list[ValidationResult], attempts: int) -> str:
+    """The hold's first sentence for those gates, with what gives each one more time, or ""."""
+    slow = _out_of_time(validations)
+    if not slow:
+        return ""
+    named = "; ".join(f"`{v.name}` was stopped after {v.out_of_time}" for v in slow[:_GATES_NAMED])
+    return (f"{named}. It did not say what it found"
+            + (", before and after a repair pass" if attempts else "")
+            + ", so it names no failure of this change: the project's checks may have outgrown "
+              "their time")
 
 
 def _red(validations: list[ValidationResult]) -> list[str]:
@@ -4234,7 +4259,7 @@ class JobRunner:
                 # whole repair budget — real model calls, on real money — asking an agent to fix
                 # code that is not what is wrong, and ends in a hold naming the wrong cause.
                 and not _never_ran(validations)
-                and attempts < self.manifest.repair_max_attempts
+                and attempts < self._repairs_for(validations)
                 and not self._over_cost_ceiling(total_cost)
                 and not self._over_effort()
                 and not self._a_secret_is_on_the_forge(ws, validations)
@@ -4310,6 +4335,7 @@ class JobRunner:
                 # attempt(s)" is true and useless: it describes the diff, and the diff is not what
                 # is wrong.
                 reason = (_never_ran_reason(validations) or self._leaked
+                          or _out_of_time_reason(validations, attempts)
                           or f"validations failed after {attempts} repair attempt(s)")
                 # A FAILING GATE BESIDE ONE THAT COULD NOT RUN IS STILL NAMED (#1250): its tests
                 # are what a person acts on, even when the hold declares the project's cause.
@@ -4333,7 +4359,8 @@ class JobRunner:
                 # A GATE THAT COULD NOT RUN IS THE PROJECT'S OWN COMMAND'S, declared: the
                 # shell's words are not read back as the cause (#11, #1250)
                 result.hold_cause = (PROJECT if _never_ran(validations)
-                                     else GATE if self._leaked else CODE)
+                                     else GATE if self._leaked
+                                     else PROJECT if _out_of_time(validations) else CODE)
                 # ADR-0013 D1, ON THIS PARK TOO (#11): the agent's commits are pushed, or they
                 # live only in a worktree `cleanup` removes. The latest pass's handle continues it.
                 result.resume_handle = self._preserve_for_hold(
@@ -6019,7 +6046,7 @@ class JobRunner:
             not _all_passed(validations)
             and not _never_ran(validations)
             and not (compared and compared.settled)
-            and attempts < self.manifest.repair_max_attempts
+            and attempts < self._repairs_for(validations)
             and not self._over_cost_ceiling(spent)
             and not self._over_effort()
             and not self._a_secret_is_on_the_forge(ws, validations)
@@ -6052,7 +6079,8 @@ class JobRunner:
         absent = _never_ran_reason(validations)
         costly = ("" if absent or self._leaked or not self._over_cost_ceiling(spent)
                   else self._cost_reason(spent))
-        reason = absent or self._leaked or costly or (
+        slow = _out_of_time_reason(validations, attempts)
+        reason = absent or self._leaked or costly or slow or (
             "the adjusted change fails the project's gates ("
             + ", ".join(f"`{v.name}` exit {v.exit_code}" for v in validations
                         if not v.passed and not v.advisory)
@@ -6068,7 +6096,8 @@ class JobRunner:
             # "503 Service Unavailable" made this a service to wait for, and a missing command says
             # "not found" under one shell and "command not found" under another
             JobState.ON_HOLD, hold_cause=(
-                PROJECT if absent else GATE if self._leaked else REQUIREMENT if costly else CODE),
+                PROJECT if absent else GATE if self._leaked else REQUIREMENT if costly
+                else PROJECT if slow else CODE),
             branch=branch, validations=validations, merge_refused=True,
             stop=self._stop_of_the_correction(validations, attempts, spent)), fixes, ()
 
@@ -6983,12 +7012,19 @@ class JobRunner:
                         command=_without_credentials(failed.command) if failed else "",
                         exit=failed.exit_code if failed else "")
 
+    def _repairs_for(self, validations: list[ValidationResult]) -> int:
+        """How many repair passes red gates get: the project's number, or one for gates that were
+        only stopped at their time (`_out_of_time`)."""
+        most = self.manifest.repair_max_attempts
+        return min(most, 1) if _out_of_time(validations) else most
+
     def _stop_of_the_gates(self, validations: list[ValidationResult], attempts: int,
                            reason: str) -> stops.Stop:
         """What gates that stay red stop the job on: a command that is not there, a secret already
         on the forge, or the change."""
         kind = (stops.GATE_DID_NOT_RUN if _never_ran(validations) else
-                stops.SECRET_ON_THE_FORGE if self._leaked else stops.GATES_RED)
+                stops.SECRET_ON_THE_FORGE if self._leaked else
+                stops.GATE_OUT_OF_TIME if _out_of_time(validations) else stops.GATES_RED)
         return typed(stops.of(kind, check=_red(validations), tried={"repair": attempts}), reason)
 
     def _stop_of_the_correction(self, validations: list[ValidationResult], attempts: int,
@@ -6996,7 +7032,9 @@ class JobRunner:
         """The same, of the correction a person asked for, which the cost may stop too."""
         if not _never_ran(validations) and not self._leaked:
             return self._stop_of_the_cost(spent, attempts) if self._over_cost_ceiling(spent) else \
-                stops.of(stops.CORRECTION_RED, check=_red(validations), tried={"repair": attempts})
+                stops.of(stops.GATE_OUT_OF_TIME if _out_of_time(validations)
+                         else stops.CORRECTION_RED, check=_red(validations),
+                         tried={"repair": attempts})
         return self._stop_of_the_gates(validations, attempts, _never_ran_reason(validations))
 
     def _stop_of_the_agent(self, passes: int) -> stops.Stop:
@@ -9907,7 +9945,8 @@ class JobRunner:
         (`base_red.stored_red_set`: absent, damaged or another commit's means rerun); the pull
         request body is written by `_pr_body`."""
         self._why_not_compared = ""
-        if _all_passed(validations) or _never_ran(validations) or needs_workflow:
+        if (_all_passed(validations) or _never_ran(validations) or needs_workflow
+                or _out_of_time(validations)):
             return None
         criteria = "\n".join(c.text for c in ticket.acceptance_criteria)
         # THE TIMEOUT EACH GATE WAS GIVEN, read as `_run_validations` reads it
@@ -10552,7 +10591,9 @@ class JobRunner:
                 output_tail=(gate_stopped(name, gate, self.manifest) if timed_out(rc, out) else "")
                 + "\n".join(out.splitlines()[-40:]),
                 failures=failures_said(out) if rc else "",
-                advisory=advisory, unrunnable=unrunnable,
+                advisory=advisory, unrunnable=unrunnable, out_of_time=(
+                    "{} minutes (`{}` in `.beeverforge/project.yaml` gives it more)".format(
+                        *gate_time(name, gate, self.manifest)) if timed_out(rc, out) else ""),
                 failing=dotnet_tests.of_a_gate(cmd, out) if rc != 0 and not unrunnable else None,
                 whole=out if rc != 0 else "",
             )
