@@ -123,6 +123,9 @@ def world(git_bed, tmp_path, monkeypatch):
     from beeverforge.contracts.project import Project, ProviderRef
     from beeverforge.product.board import forget_board
     from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime.temporal import activities as acts
+
+    acts._WAITS_SAID.clear()  # a note already said on another test's card #1 is not said again
 
     code = the_git_bed.a_served_tree(git_bed, FIXTURE / "code", tmp_path / "code-origin")
     docs = the_git_bed.a_served_tree(git_bed, FIXTURE / "context", tmp_path / "docs-origin")
@@ -1393,21 +1396,86 @@ def test_a_split_that_fails_is_tried_again_and_then_is_the_product_owners_to_spl
 
 # ── a rehearsal that cannot run: no start, tried again, the operators told ──────────────────────
 
-def test_the_rehearsal_down_starts_nothing_is_retried_and_then_the_operators_are_told(world,
-                                                                                    caplog):
+def test_a_check_that_cannot_run_holds_two_doors_and_the_third_starts_the_card(world, caplog):
     world.model.down = "the model is not answering"
     ref = queued(world)
 
     with caplog.at_level(logging.WARNING, logger="beeverforge.ready"):
-        answers = [door(world, ref) for _ in range(ready.TRIES + 1)]
+        held = [door(world, ref) for _ in range(ready.TRIES - 1)]
+        assert not any(a.ok for a in held) and all(a.could_not_run for a in held)
+        assert ready.latest(world.project, ref) is None and not comments(world, ref)[1:]
+        started = door(world, ref)
 
-    assert not any(a.ok for a in answers) and all(a.could_not_run for a in answers)
-    assert len(world.model.prompts) == ready.TRIES + 1, "each door tried again"
+    assert started.ok and started.kind == ready.NOT_REHEARSED and started.could_not_run
+    assert len(world.model.prompts) == ready.TRIES, "each door tried again"
+    assert ready.latest(world.project, ref).kind == ready.NOT_REHEARSED
+    assert ready.in_the_job("acme", ref).verdict == "fit"
+    [note] = [c for c in comments(world, ref) if "starts without its check" in c]
+    assert started.could_not_run[:60] in note
     [operators] = world.told
     assert f"#{ref}" in operators and f"{ready.TRIES} times" in operators
     said = [r for r in caplog.records if r.getMessage().startswith(ready.COULD_NOT_RUN)]
-    assert len(said) == ready.TRIES + 1, "each door says it, by name"
-    assert _column(world, ref) == "todo" and ready.latest(world.project, ref) is None
+    assert len(said) == ready.TRIES, "each door says it, by name"
+
+
+def test_a_door_that_ran_in_between_counts_the_failed_checks_from_one_again(world):
+    ref = queued(world)
+    world.model.down = "the model is not answering"
+    assert not any(door(world, ref).ok for _ in range(ready.TRIES - 1))
+    world.model.down = ""
+    assert door(world, ref).ok
+
+    world.model.down = "the model is not answering"
+    body = _tracker(world).get_ticket(ref).raw
+    _tracker(world).update_body(ref, body + "\n- And the footer is rounded too.\n")
+
+    assert not any(door(world, ref).ok for _ in range(ready.TRIES - 1)) and not world.told
+
+
+def test_a_wait_that_cannot_be_read_still_starts_nothing(world, monkeypatch):
+    from beeverforge.runtime import circles
+
+    monkeypatch.setattr(circles, "of_a_card", lambda *a, **kw: (None, "the board did not answer"))
+    ref = queued(world)
+
+    answers = [door(world, ref) for _ in range(ready.TRIES + 1)]
+
+    assert not any(a.ok for a in answers) and ready.latest(world.project, ref) is None
+    [operators] = world.told
+    assert "not started until it can" in operators
+
+
+def test_a_check_and_a_wait_that_fail_in_turns_still_reach_the_operators(world, monkeypatch):
+    from beeverforge.runtime import circles
+
+    unread = {"now": True}
+    monkeypatch.setattr(circles, "of_a_card", lambda *a, **kw: (
+        None, "the board did not answer" if unread["now"] else ""))
+    world.model.down = "the model is not answering"
+    ref = queued(world)
+
+    for n in range(2 * ready.TRIES):
+        unread["now"] = n % 2 == 0
+        assert not door(world, ref).ok, "never three failed checks in a row"
+
+    [operators] = world.told
+    assert f"#{ref}" in operators and "not started until it can" in operators
+
+
+def test_a_card_held_in_a_circle_in_between_needs_three_failed_checks_again(world, monkeypatch):
+    from beeverforge.runtime import circles
+
+    circle = {"now": ()}
+    monkeypatch.setattr(circles, "of_a_card", lambda *a, **kw: (circle["now"], ""))
+    world.model.down = "the model is not answering"
+    ref = queued(world)
+    assert not any(door(world, ref).ok for _ in range(ready.TRIES - 1))
+    circle["now"] = (ref, "77", ref)
+    assert door(world, ref).circle
+
+    circle["now"] = ()
+    assert not any(door(world, ref).ok for _ in range(ready.TRIES - 1))
+    assert door(world, ref).ok
 
 
 # ── the job reads its verdict and asks no model ─────────────────────────────────────────────────
@@ -1502,6 +1570,23 @@ def test_the_ask_to_queue_asks_the_same_door(world):
     world.model.answer = answer(step())
     fine = queued(world, "Show the totals per customer", ("The totals are grouped by customer.",))
     assert live.verdict(_tracker(world).get_ticket(fine)) is None
+
+
+def test_the_ask_to_queue_takes_the_card_the_third_door_starts_unchecked(world):
+    from beeverforge.actions.catalog import _LiveWorld
+    from beeverforge.product import techlead_asks
+
+    ref = queued(world)
+    card = _tracker(world).get_ticket(ref)
+    live = _LiveWorld(world.project, _tracker(world), _board(world),
+                      SimpleNamespace(id="ana", via="panel"))
+    world.model.down = "the model is not answering"
+
+    held = [live.verdict(card) for _ in range(ready.TRIES - 1)]
+
+    assert all(v is not None and v.kinds == (techlead_asks.UNCHECKED,) for v in held)
+    assert live.verdict(card) is None, "the third door starts it, and the Tech Lead queues it"
+    assert [c for c in comments(world, ref) if "starts without its check" in c]
 
 
 def test_the_attended_run_asks_the_same_door_and_runs_a_refused_card_only_when_forced(
@@ -1803,31 +1888,26 @@ def world_manifest():
     return Manifest(validate={"test": "true"})
 
 
-def test_a_card_whose_check_reaches_its_limit_is_named_and_not_paid_for_at_every_poll(
+def test_a_card_whose_check_reaches_its_limit_starts_at_the_third_door_and_is_named(
         world, monkeypatch):
     from beeverforge.adapters.agent.base import REHEARSAL_TURNS_VARIABLE
     from beeverforge.observability import limits
 
-    asked, now = [], [1000.0]
-    monkeypatch.setattr(ready.time, "time", lambda: now[0])
+    asked = []
     stopped = _stopped(f"it reached the 40-turn limit (`{REHEARSAL_TURNS_VARIABLE}`)")
     monkeypatch.setattr(type(world.model), "ask", lambda self, **kw: asked.append(1) or stopped())
     ref = queued(world)
 
-    answers = [door(world, ref) for _ in range(ready.TRIES + 3)]
+    answers = [door(world, ref) for _ in range(ready.TRIES)]
 
-    assert not any(a.ok for a in answers)
+    assert [a.ok for a in answers] == [False] * (ready.TRIES - 1) + [True]
     assert all(REHEARSAL_TURNS_VARIABLE in a.could_not_run for a in answers)
-    assert len(asked) == ready.TRIES, "paid for at every poll, for ever"
     [operators] = world.told
     assert REHEARSAL_TURNS_VARIABLE in operators
-    assert limits.counted("acme")["rehearsal.turns"] == ready.TRIES
+    assert limits.counted("acme")["rehearsal.turns"] == len(asked) == ready.TRIES
+    assert not ready.rests("acme", ref) and not ready._SPENT, "no hour of rest: it started"
 
-    assert not ready.before_the_lane(world.project, ref, by="the Tech Lead").ok
-    assert len(asked) == ready.TRIES + 1, "somebody who starts it is not made to wait"
-    now[0] += ready.SPENT_AGAIN_S + 1
-    door(world, ref)
-    assert len(asked) == ready.TRIES + 2 and len(world.told) == 1
+
 def test_a_recorded_ready_verdict_is_not_judged_again_for_a_criterion_no_pass_can_produce(world):
     from beeverforge.runtime import endings, ready
 

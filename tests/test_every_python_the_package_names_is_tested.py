@@ -84,8 +84,8 @@ def test_the_night_releases_from_a_commit_every_listed_python_passed_on():
     [waits] = [step["run"] for step in night["jobs"]["plan"]["steps"] if step.get("id") == "ci"]
     asked = [line.strip() for line in waits.splitlines() if "nightly_release.py" in line]
     # with one rerun of the failed jobs for the night, and none for any other kind
-    assert asked == ['python3 scripts/nightly_release.py ci "$SHA" --retry',
-                     'python3 scripts/nightly_release.py ci "$SHA"'], (
+    assert asked == ['url=$(python3 scripts/nightly_release.py ci "$SHA" --retry)',
+                     'url=$(python3 scripts/nightly_release.py ci "$SHA")'], (
         "the night no longer waits for this run")
 
 
