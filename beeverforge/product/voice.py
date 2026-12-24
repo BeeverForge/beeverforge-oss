@@ -593,39 +593,6 @@ def column_said(named: str, key: str) -> str:
     return str(named or "").strip() or name_for(key)
 
 
-_SHORT_COUNTS = {
-    "criteria": {"pt-BR": ("{n} critério", "{n} critérios"),
-                 "en": ("{n} criterion", "{n} criteria")},
-    "questions": {"pt-BR": ("{n} pergunta em aberto", "{n} perguntas em aberto"),
-                  "en": ("{n} open question", "{n} open questions")},
-}
-#: A language's name as a person who speaks another one is told it (the record's, when it is not
-#: theirs): keyed by the language NAMED, each name keyed by the language it is said in.
-_NAMED = {
-    "english": {"pt-BR": "inglês", "en": "English"},
-    "portuguese": {"pt-BR": "português", "en": "Portuguese"},
-    "spanish": {"pt-BR": "espanhol", "en": "Spanish"},
-    "french": {"pt-BR": "francês", "en": "French"},
-    "german": {"pt-BR": "alemão", "en": "German"},
-    "italian": {"pt-BR": "italiano", "en": "Italian"},
-}
-def _counted(kind: str, n: int, language: str | None) -> str:
-    one, many = _pick(_SHORT_COUNTS[kind], language)
-    return (one if n == 1 else many).format(n=n)
-
-
-#: A gist is ONE line: its first sentence, and never more than this many characters.
-_GIST_CHARS = 160
-_SENTENCE_END = re.compile(r"(?<=[.!?])\s")
-
-
-def _one_line(gist: str) -> str:
-    """The drafter's gist as the chat says it: whitespace folded, its first sentence, bounded."""
-    said = " ".join((gist or "").split())
-    said = _SENTENCE_END.split(said, maxsplit=1)[0].rstrip(".")
-    return said if len(said) <= _GIST_CHARS else said[:_GIST_CHARS - 1].rstrip() + "…"
-
-
 _CANNOT_WRITE_NONE = {
     "pt-BR": ("Posso conversar sobre isso e preparar uma proposta, mas ainda não há ninguém "
               "habilitado a aprovar o que eu registro. Peça essa permissão a quem me configurou."),
