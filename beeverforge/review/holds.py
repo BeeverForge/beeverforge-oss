@@ -29,6 +29,15 @@ THE_PEOPLES = frozenset({"policy", "by-hand", "risk", "protected", "class", "kno
 #: …and those of them that nothing pushed since can have changed.
 _WHATEVER_IS_PUSHED = frozenset({"policy", "by-hand", "look"})
 
+#: What releases each hold, by the voice line that says it; a hold not named here is released by a
+#: person who reads the change and merges it.
+_RELEASED_BY = {
+    "policy": "person", "checks": "checks", "checks-none": "checks", "rejected": "change",
+    "not-met": "change", "by-hand": "by-hand", "not-proven": "proof", "not-verified": "proof",
+    "review-unread": "review", "suppression": "give-back", "suppression-unread": "give-back",
+    "loosened": "give-back", "tests": "give-back", "look": "look",
+}
+
 #: How many paths or lines are named before they are counted.
 _SHOWN = 4
 
@@ -44,21 +53,30 @@ def a_persons(hold, *earlier) -> bool:
 
 
 def said(hold, language: str | None = None) -> str:
-    """The clause for `hold`, or "" for none and for a kind this module has no words for."""
+    """The clause for `hold` with what releases it, or "" for none and for a kind this module has
+    no words for."""
     if hold is None:
         return ""
     facts = hold if isinstance(hold, dict) else hold.model_dump()
     kind, what = str(facts.get("kind") or ""), [str(w) for w in facts.get("what") or []]
     if kind == AFTER_A_PASS:
-        return say(NARRATION, f"job.after-a-pass.because.{what[0]}", language,
-                   detail=what[1] if len(what) > 1 else "")
+        because = say(NARRATION, f"job.after-a-pass.because.{what[0]}", language,
+                      detail=what[1] if len(what) > 1 else "")
+        return _released(because, kind, language)
     if kind not in (*KINDS, *OF_A_SESSION, NOT_DECIDED_AGAIN):
         return ""
     if kind == "checks" and not what:
         kind = "checks-none"
     shown = ", ".join(what[:_SHOWN]) + (f" (+{len(what) - _SHOWN})" if len(what) > _SHOWN else "")
-    return say(NARRATION, f"merge.held.{kind}", language, what=shown or "-", n=facts.get("n"),
-               total=facts.get("total"))
+    line = "not-verified.which" if kind == "not-verified" and what else kind
+    clause = say(NARRATION, f"merge.held.{line}", language, what=shown or "-", n=facts.get("n"),
+                 total=facts.get("total"))
+    return _released(clause, kind, language)
+
+
+def _released(clause: str, kind: str, language: str | None) -> str:
+    how = say(NARRATION, f"merge.released.{_RELEASED_BY.get(kind, 'read')}", language)
+    return say(NARRATION, "merge.released", language, held=clause, how=how)
 
 
 __all__ = ["AFTER_A_PASS", "KINDS", "NOT_DECIDED_AGAIN", "OF_A_SESSION", "THE_PEOPLES", "a_persons",

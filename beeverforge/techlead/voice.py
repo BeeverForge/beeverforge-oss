@@ -1282,6 +1282,42 @@ NARRATION: dict[str, dict[str, str]] = {
         "en": "{n} of its {total} criteria were checked by nothing that ran",
         "pt-BR": "{n} dos seus {total} critérios não foram verificados por nada que tenha "
                  "corrido"},
+    "merge.held.not-verified.which": {
+        "en": "{n} of its {total} criteria were checked by nothing that ran ({what})",
+        "pt-BR": "{n} dos seus {total} critérios não foram verificados por nada que tenha "
+                     "corrido ({what})"},
+    "merge.released": {
+        "en": "{held}; to release it: {how}",
+        "pt-BR": "{held}; para liberar: {how}"},
+    "merge.released.person": {
+        "en": "a person merges it",
+        "pt-BR": "uma pessoa faz o merge"},
+    "merge.released.read": {
+        "en": "a person reads the change and merges it",
+        "pt-BR": "uma pessoa lê a mudança e faz o merge"},
+    "merge.released.checks": {
+        "en": "the project's checks run and pass, or a person merges it",
+        "pt-BR": "as verificações do projeto correm e passam, ou uma pessoa faz o merge"},
+    "merge.released.change": {
+        "en": "the change is corrected until the review finds it met, or a person merges it",
+        "pt-BR": "a mudança é corrigida até a revisão a dar como atendida, ou uma pessoa faz "
+                     "o merge"},
+    "merge.released.by-hand": {
+        "en": "a person verifies it and merges",
+        "pt-BR": "uma pessoa verifica e faz o merge"},
+    "merge.released.proof": {
+        "en": "a check the project runs executes what is unproven, or a person merges it",
+        "pt-BR": "uma verificação que o projeto corre executa o que falta provar, ou uma "
+                     "pessoa faz o merge"},
+    "merge.released.review": {
+        "en": "a review of it finishes, or a person merges it",
+        "pt-BR": "uma revisão dela termina, ou uma pessoa faz o merge"},
+    "merge.released.give-back": {
+        "en": "the change gives that back, or a person merges it",
+        "pt-BR": "a mudança devolve o que tirou, ou uma pessoa faz o merge"},
+    "merge.released.look": {
+        "en": "a person looks at it running and merges",
+        "pt-BR": "uma pessoa a vê a funcionar e faz o merge"},
     "merge.held.review-unread": {
         "en": "the independent review did not finish, so nobody has judged the change",
         "pt-BR": "a revisão independente não terminou, então ninguém julgou a mudança"},

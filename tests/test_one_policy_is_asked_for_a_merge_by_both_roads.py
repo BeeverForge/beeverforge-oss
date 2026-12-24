@@ -42,6 +42,7 @@ NOTHING_RAN = ReviewResult(decision="approved", score=90, summary="", evidence_c
 PLAN = {"criteria": ["the list names each rule", "a person sees the export"],
         "review": ReviewResult(decision="approved", score=90, summary="", acceptance=[
             AcceptanceCheck(criterion="1. the list names each rule", status="passed")])}
+BY_READING = "; to release it: a person reads the change and merges it"
 HIGH = {"components": {"billing": {"path": "billing/", "stack": "python", "risk": "high"}}}
 
 #: `(kind, the manifest's, the result's, what the sentence says)`: every hold of the policy
@@ -252,7 +253,8 @@ def _held(manifest: dict, result: dict) -> dict:
 def test_the_reply_on_a_held_card_names_what_holds_it():
     words = _pick(comments._SAID, "en")
     review = _held({}, {"protected_hits": ["ci.yml"]})
-    assert comments._the_reviews_reason(review, words, "en") == "it changes a protected file (ci.yml)"
+    assert comments._the_reviews_reason(review, words, "en") == (
+        "it changes a protected file (ci.yml)" + BY_READING)
     assert "arquivo protegido (ci.yml)" in comments._the_reviews_reason(
         review, _pick(comments._SAID, "pt-BR"), "pt-BR")
     # …and the criteria are counted, as they were, when they are what holds it
@@ -269,7 +271,7 @@ def test_the_reply_on_a_held_card_names_what_holds_it():
     # …a review that only informs is not what holds it, though it rejected
     advisory = _held({"review_mode": "advisory"}, {"review": REJECTED, "diff_unreadable": True})
     assert comments._the_reviews_reason(advisory, words, "en") == (
-        "which files it changes could not be read")
+        "which files it changes could not be read" + BY_READING)
 
 
 def test_a_hold_of_the_plan_its_review_does_not_count_is_still_named():
@@ -277,15 +279,16 @@ def test_a_hold_of_the_plan_its_review_does_not_count_is_still_named():
     review = _held({}, {"proofs": ["test"], "criteria": ["a"], "named_tests": []})
     assert review["held_by"]["kind"] == "not-proven"
     assert comments._the_reviews_reason(review, words, "en") == (
-        "1 of its 1 criteria have no proof that they work (1)")
+        "1 of its 1 criteria have no proof that they work (1); to release it: a check the project "
+        "runs executes what is unproven, or a person merges it")
 
 
 def test_the_jobs_page_names_what_holds_it():
     held = _held({}, {"floor_unreadable": True})
     assert view._why("pr_open", {"review": held}) == (
-        "Handed to a person: the list of protected files could not be read.")
+        f"Handed to a person: the list of protected files could not be read{BY_READING}.")
     assert view._why("pr_open", {"held_by": held["held_by"]}) == (
-        "Handed to a person: the list of protected files could not be read.")
+        f"Handed to a person: the list of protected files could not be read{BY_READING}.")
     # a suppression and a rejection keep the longer words the page has for them
     supp = _held({}, {"added_suppressions": ["noqa"]})
     assert "[noqa]" in view._why("pr_open", {"review": supp, "added_suppressions": ["noqa"]})
