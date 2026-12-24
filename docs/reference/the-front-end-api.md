@@ -659,7 +659,7 @@ at the next event. A client that reconnects with `Last-Event-ID: <n>` (or `?curs
 event after it, in order, none lost and none repeated; a cursor older than the journal this process
 keeps (the last 4096 events), or one from before this process restarted, answers with the schema's
 `resync` frame rather than pretending nothing was lost (its `product` is the stream's `?product=`
-key, or `*` for an unfiltered stream). `?product=<key>` narrows the stream to the events whose
+key, or `*` for an unfiltered stream; its `data.conversation` is `*`). `?product=<key>` narrows the stream to the events whose
 envelope names that
 product, and `?card=<project>/<ref>` to the events of that card's run (a `log` frame whose
 `ticket_id` is the cleaned reference, and any frame naming it in `ticket_id`, `issue` or `ref`).
