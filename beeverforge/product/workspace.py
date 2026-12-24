@@ -358,9 +358,16 @@ def compose(
     # requirement file removed upstream stayed in the view for ever.
     for leftover in base.glob(".docs-*"):     # a copy a crash left half made
         shutil.rmtree(leftover, ignore_errors=True)
-    if docs_src.is_dir():
-        fresh = base / f".docs-{uuid.uuid4().hex[:8]}"
-        shutil.copytree(docs_src, fresh, symlinks=True, ignore=_inside(docs_src))
+    #
+    # UNDER THE CACHE KEY'S LOCK, as the sources below: a sync that swaps the served checkout
+    # renames it away first, and a copy that met that moment found no documentation at all, so the
+    # turn answered from nothing and an impediment card was filed about it (#1336).
+    fresh = base / f".docs-{uuid.uuid4().hex[:8]}"
+    with _cache_key_held(docs_src):
+        found = docs_src.is_dir()
+        if found:
+            shutil.copytree(docs_src, fresh, symlinks=True, ignore=_inside(docs_src))
+    if found:
         if docs_dest.exists():
             old = base / f".docs-old-{uuid.uuid4().hex[:8]}"
             os.rename(docs_dest, old)
@@ -500,15 +507,19 @@ def turn_view(into: str | Path, *, docs: str | Path,
     directory — a pointer out of the view, and the way a read would reach the cache's objects — so
     it stays behind: the role reads files, not history. And no symbolic link that climbs out of the
     tree it came from is copied (`escaping_links`)."""
+    from beeverforge.adapters.sandbox.worktree import _cache_key_held
+
     base = Path(into)
     base.mkdir(parents=True, exist_ok=True)
     _sweep_turn_views(base)
     dest = base / f"{TURN_PREFIX}{uuid.uuid4().hex[:16]}"
-    ignore = _leaving_out(docs, withheld)
     try:
         if sources is None:
-            shutil.copytree(docs, dest, symlinks=True, ignore=ignore)
+            # the served checkout itself, which a sync may be swapping (see `compose`)
+            with _cache_key_held(Path(docs)):
+                shutil.copytree(docs, dest, symlinks=True, ignore=_leaving_out(docs, withheld))
             return dest
+        ignore = _leaving_out(docs, withheld)
         dest.mkdir()
         shutil.copytree(docs, dest / "docs", symlinks=True, ignore=ignore)
         (dest / "src").mkdir()
