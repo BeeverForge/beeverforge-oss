@@ -101,6 +101,13 @@ class EventData(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
+class ConversationData(EventData):
+    """A frame of the product chat's socket about one conversation: `conversation` is its key
+    (#239)."""
+
+    conversation: str | None = None
+
+
 # ── a stream's own life ─────────────────────────────────────────────────────────────────────────
 
 class HelloData(EventData):
@@ -351,7 +358,7 @@ class Audience(EventData):
     shared_at: str | None = None
 
 
-class SubscribedData(EventData):
+class SubscribedData(ConversationData):
     """The socket follows a conversation now: the room, or one of the person's own. Its own
     `kind` is `subscribed`; who reads the conversation is `audience`, nested."""
 
@@ -362,7 +369,7 @@ class SubscribedData(EventData):
     audience: Audience
 
 
-class HistoryData(EventData):
+class HistoryData(ConversationData):
     """The conversation's recent turns, handed on (re)subscribing. `staged` is what waits for the
     person's answer, `null` when nothing does; `earlier` is the cursor of the page before them,
     `""` when these are all of it."""
@@ -372,14 +379,14 @@ class HistoryData(EventData):
     earlier: str
 
 
-class EarlierData(EventData):
+class EarlierData(ConversationData):
     """The page of turns before the one shown, as the page asked."""
 
     turns: list[Turn]
     earlier: str
 
 
-class SaidData(EventData):
+class SaidData(ConversationData):
     """A person said something in the conversation."""
 
     seq: int
@@ -391,7 +398,7 @@ class SaidData(EventData):
     attachments: list[dict[str, Any]] | None = None
 
 
-class ReplyData(EventData):
+class ReplyData(ConversationData):
     """The role answered. `options` is its proposal's confirmation, or `null` without one;
     `proposal` is the requirement it stages, whole, or `null`."""
 
@@ -443,13 +450,13 @@ class StatusData(EventData):
     text: str
 
 
-class StagedData(EventData):
+class StagedData(ConversationData):
     """What waits for the person's answer changed; `null` when nothing does any more."""
 
     staged: Staged | None
 
 
-class PresenceData(EventData):
+class PresenceData(ConversationData):
     """What the role is doing, as this person may see it: `ahead` is how many turns come before
     theirs, `stage` what it is doing while it thinks."""
 
@@ -458,7 +465,7 @@ class PresenceData(EventData):
     stage: str | None = None
 
 
-class AckData(EventData):
+class AckData(ConversationData):
     """What became of a message the page sent, by the id the page gave it."""
 
     id: str
@@ -468,14 +475,14 @@ class AckData(EventData):
     ahead: int | None = None
 
 
-class RefusedData(EventData):
+class RefusedData(ConversationData):
     """What the page asked was refused, and why."""
 
     why: str
     id: str | None = None
 
 
-class ResyncData(EventData):
+class ResyncData(ConversationData):
     """The socket fell behind: read the conversation again from the transcript."""
 
 

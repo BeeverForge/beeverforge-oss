@@ -585,6 +585,75 @@
         }
       }
     },
+    "/api/v1/card/{project}/{issue}/requester": {
+      "get": {
+        "summary": "Card Requester Read",
+        "description": "Who asked for one card, from the record the core kept when it opened it — never from the\ncard's text, which anybody who can edit the card can change. A card with no record answers\n`recorded: false` with the three fields null: it was opened by hand, or before the record\nexisted.",
+        "operationId": "card_requester_read_api_v1_card__project___issue__requester_get",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Issue"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequesterRecordRead"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No project of that name is registered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The requester record could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/address": {
       "get": {
         "summary": "Read Address",
@@ -5710,6 +5779,17 @@
             ],
             "title": "Requester Read"
           },
+          "requirement": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requirement"
+          },
           "areas": {
             "anyOf": [
               {
@@ -5750,7 +5830,7 @@
         "additionalProperties": true,
         "type": "object",
         "title": "BoardCard",
-        "description": "One card of a board read.\n\n`requester` is who asked for the card, as the platform names people, and `requester_forge` the\nsame person as the tracker names them. Both are read from the card's text: its front matter,\nelse the labelled line an older card carries. `null` means the text names nobody, never an\nempty string. `requester_read` is `false` when there was no text to read them from, so who asked\ncannot be told, which is not the same as nobody.\n\nTHESE ARE THE CARD'S OWN TEXT: anybody who can write the card can change them. A rule about who\nmay do what holds them no higher than the card's body."
+        "description": "One card of a board read.\n\n`requester` is who asked for the card, as the platform names people, and `requester_forge` the\nsame person as the tracker names them. Both are read from the card's text: its front matter,\nelse the labelled line an older card carries. `null` means the text names nobody, never an\nempty string. `requester_read` is `false` when there was no text to read them from, so who asked\ncannot be told, which is not the same as nobody.\n\n`requirement` is the number of the requirement the card says it carries out, read by\n`_cited_requirement` from the card's own `## Source` section (or, for a defect, its heading).\n`null` when the card cites none, or when its text cannot be parsed (which is logged and never\nfails the read).\n\nTHESE ARE THE CARD'S OWN TEXT: anybody who can write the card can change them. A rule about who\nmay do what holds them no higher than the card's body."
       },
       "BoardRead": {
         "properties": {
@@ -8441,6 +8521,20 @@
               }
             ],
             "title": "Board Number"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
           }
         },
         "type": "object",
@@ -9712,6 +9806,91 @@
         "type": "object",
         "title": "Refusal",
         "description": "What a read answers when it refuses: ONE SENTENCE in `detail` — the shape every refusal of\nthis API has (`docs/reference/the-front-end-api.md`, *Refusals*), declared for the statuses a\nread names (`app._read`'s `refusals`) so its description says them beside the body."
+      },
+      "RequesterRecordRead": {
+        "properties": {
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
+          },
+          "issue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue"
+          },
+          "card": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card"
+          },
+          "recorded": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded"
+          },
+          "requester": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requester"
+          },
+          "conversation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "RequesterRecordRead",
+        "description": "`/api/v1/card/{project}/{issue}/requester` — the record the core kept when it opened a card:\nthe card's reference, the requester's identity as the core knows it, the conversation the\nrequest came from and when. `recorded` is `false` for a card the core did not open (opened by\nhand, or before this record existed), and the three fields are `null` then — which is not the\nsame as nobody having asked."
       },
       "RequirementStatusWord": {
         "properties": {

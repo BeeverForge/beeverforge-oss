@@ -121,7 +121,8 @@ class PollWorkflow:
                     continue
             started[p["project"]] = await workflow.execute_activity(
                 start_jobs,
-                StartJobsInput(project=p["project"], issues=take, sandbox=inp.sandbox),
+                StartJobsInput(project=p["project"], issues=take, sandbox=inp.sandbox,
+                               pickup_status=ScanInput(**p).pickup_status),
                 start_to_close_timeout=timedelta(minutes=2),
                 retry_policy=_RETRY,  # idempotent: AlreadyStarted is a skip
             )

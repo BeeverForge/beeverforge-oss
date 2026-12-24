@@ -86,6 +86,18 @@
       "additionalProperties": true,
       "description": "What became of a message the page sent, by the id the page gave it.",
       "properties": {
+        "conversation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Conversation"
+        },
         "id": {
           "title": "Id",
           "type": "string"
@@ -519,6 +531,18 @@
       "additionalProperties": true,
       "description": "The page of turns before the one shown, as the page asked.",
       "properties": {
+        "conversation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Conversation"
+        },
         "turns": {
           "items": {
             "$ref": "#/$defs/Turn"
@@ -1066,6 +1090,18 @@
       "additionalProperties": true,
       "description": "The conversation's recent turns, handed on (re)subscribing. `staged` is what waits for the\nperson's answer, `null` when nothing does; `earlier` is the cursor of the page before them,\n`\"\"` when these are all of it.",
       "properties": {
+        "conversation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Conversation"
+        },
         "turns": {
           "items": {
             "$ref": "#/$defs/Turn"
@@ -1645,6 +1681,18 @@
       "additionalProperties": true,
       "description": "What the role is doing, as this person may see it: `ahead` is how many turns come before\ntheirs, `stage` what it is doing while it thinks.",
       "properties": {
+        "conversation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Conversation"
+        },
         "state": {
           "enum": [
             "idle",
@@ -1937,6 +1985,18 @@
       "additionalProperties": true,
       "description": "What the page asked was refused, and why.",
       "properties": {
+        "conversation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Conversation"
+        },
         "why": {
           "title": "Why",
           "type": "string"
@@ -2077,6 +2137,18 @@
       "additionalProperties": true,
       "description": "The role answered. `options` is its proposal's confirmation, or `null` without one;\n`proposal` is the requirement it stages, whole, or `null`.",
       "properties": {
+        "conversation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Conversation"
+        },
         "seq": {
           "title": "Seq",
           "type": "integer"
@@ -2329,7 +2401,20 @@
     "ResyncData": {
       "additionalProperties": true,
       "description": "The socket fell behind: read the conversation again from the transcript.",
-      "properties": {},
+      "properties": {
+        "conversation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Conversation"
+        }
+      },
       "title": "ResyncData",
       "type": "object"
     },
@@ -2385,6 +2470,18 @@
       "additionalProperties": true,
       "description": "A person said something in the conversation.",
       "properties": {
+        "conversation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Conversation"
+        },
         "seq": {
           "title": "Seq",
           "type": "integer"
@@ -2602,6 +2699,18 @@
       "additionalProperties": true,
       "description": "What waits for the person's answer changed; `null` when nothing does any more.",
       "properties": {
+        "conversation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Conversation"
+        },
         "staged": {
           "anyOf": [
             {
@@ -2863,6 +2972,18 @@
       "additionalProperties": true,
       "description": "The socket follows a conversation now: the room, or one of the person's own. Its own\n`kind` is `subscribed`; who reads the conversation is `audience`, nested.",
       "properties": {
+        "conversation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Conversation"
+        },
         "project": {
           "title": "Project",
           "type": "string"

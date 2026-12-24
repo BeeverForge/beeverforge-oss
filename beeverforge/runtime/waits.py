@@ -351,6 +351,10 @@ _SAID = {
     "en": {
         "waits_one": "This card waits for {cards} and starts by itself once it is delivered.",
         "waits_many": "This card waits for {cards} and starts by itself once they are delivered.",
+        "unqueued_one": "This card waits for {cards}. It is not in the queue, so it does not "
+                        "start by itself: once that one is delivered, put it in the queue.",
+        "unqueued_many": "This card waits for {cards}. It is not in the queue, so it does not "
+                         "start by itself: once they are delivered, put it in the queue.",
         "none_one": "This card waits for no other card: it names {cards}, which does not have to "
                     "be delivered first.",
         "none_many": "This card waits for no other card: it names {cards}, none of which has to "
@@ -438,6 +442,10 @@ _SAID = {
                      "entregue.",
         "waits_many": "Este cartão espera por {cards} e começa sozinho quando todos estiverem "
                       "entregues.",
+        "unqueued_one": "Este cartão espera por {cards}. Ele não está na fila, por isso não "
+                        "começa sozinho: quando esse estiver entregue, coloque-o na fila.",
+        "unqueued_many": "Este cartão espera por {cards}. Ele não está na fila, por isso não "
+                         "começa sozinho: quando todos estiverem entregues, coloque-o na fila.",
         "none_one": "Este cartão não espera por nenhum outro: ele cita {cards}, que não precisa "
                     "ser entregue antes.",
         "none_many": "Este cartão não espera por nenhum outro: ele cita {cards}, e nenhum deles "
@@ -594,12 +602,14 @@ def cause(decision, *, card: str, waits_for, named=(), language=None, about: str
 
 
 def said_waits(cards: list[str], *, language=None, decision=None, card: str = "",
-               unread=()) -> str:
+               unread=(), queued: bool = True) -> str:
     """The sentence on a card that waits for `cards` — and, when the card says who decided it
     (`decision`), the cause: who, when, from which sentence, and how to change it. `unread`: its
-    waits that name no card, said beside them."""
+    waits that name no card, said beside them. `queued` False, a card left in the backlog: the
+    pickup reads only the queue, so it is not told that it starts by itself."""
     words = _words(language)
-    said = words["waits_many" if len(cards) > 1 else "waits_one"].format(cards=_listed(cards))
+    key = ("waits_" if queued else "unqueued_") + ("many" if len(cards) > 1 else "one")
+    said = words[key].format(cards=_listed(cards))
     if decision is None:
         return f"{said} {_said_unread(None, unread, words)}".rstrip()
     return f"{said} {cause(decision, card=card, waits_for=cards, language=language, unread=unread)}"

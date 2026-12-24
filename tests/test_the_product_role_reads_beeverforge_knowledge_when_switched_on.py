@@ -285,6 +285,9 @@ def _certificates(where: Path) -> SimpleNamespace:
               digital_signature=True, content_commitment=False, key_encipherment=False,
               data_encipherment=False, key_agreement=False, key_cert_sign=True, crl_sign=True,
               encipher_only=False, decipher_only=False), critical=True)
+          # the key identifiers: Python 3.13 verifies strictly, and refuses a chain without them
+          .add_extension(x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key()),
+                         critical=False)
           .sign(ca_key, hashes.SHA256()))
     server_key = ec.generate_private_key(ec.SECP256R1())
     server_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
@@ -297,6 +300,8 @@ def _certificates(where: Path) -> SimpleNamespace:
               .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
               .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]),
                              critical=False)
+              .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(
+                  ca_key.public_key()), critical=False)
               .sign(ca_key, hashes.SHA256()))
 
     def cert_pem(cert) -> bytes:

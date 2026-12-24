@@ -168,6 +168,12 @@ class JobParams(BaseModel):
     #: of those, the ones a person asked for; None when the run before counted them all together
     passes_asked: int | None = None
     change: int = 0
+    #: WHERE THE PICKUP PLACED THE CARD when a poller scan started it (#507): the row's
+    #: `queue_position`, its 1-based place among every card waiting in the pickup column when it
+    #: was picked up. None for a start by name, or a card no queue numbered — absent from the
+    #: forwarded row, never a made-up 0. Stamped by the activity that starts the job, as data, for
+    #: the replay reason `language` states: the workflow may not read the queue.
+    queue_position: int | None = None
     #: WHETHER THIS JOB CLAIMS ITS CARD before it moves or writes anything (#749): the project's
     #: `shared_board`, stamped by whoever starts the job, for `language`'s reason — the workflow may
     #: not read the registry. ONLY THE FLAG: the deployment the claim names is decided by the
@@ -301,6 +307,10 @@ class PreflightVerdict(BaseModel):
     #: sentence). `waits`: the Tech Lead decided the card waits for a card not delivered yet, and
     #: it stays in its queue; `undecided`: what it waits for could not be decided yet (#1025).
     verdict: str = "fit"
+    #: The sizer's size bucket (`xs`, `s`, `m`, `l`) and expected range of agent turns (`low`,
+    #: `high`), when it stated them validly; None when absent or refused (never defaulted).
+    size: str | None = None
+    expected_turns: dict[str, int] | None = None
     estimated_files: int | None = None
     reasons: str = ""
     children: list[dict] = []  # [{title, objective, criteria:[...]}] — only for split
@@ -1642,6 +1652,8 @@ class ScanInput(BaseModel):
 class StartJobsInput(BaseModel):
     project: str
     issues: list[str]
+    #: The column the cards wait in, read again as they start for each one's place in it (#507).
+    pickup_status: str = "TO-DO"
     sandbox: str = Field(default_factory=default_sandbox)
 
 
@@ -1699,6 +1711,13 @@ class JobMetricsInput(BaseModel):
     knowledge: str = ""
     # each: {role, model, harness, cost_usd, num_turns, input_tokens, output_tokens}
     agent_runs: list[dict] = []
+    #: THE JOB'S OWN NUMBERS (#507): its cumulative turns and the budget they are read against,
+    #: and the lane/queue context it ran in. Defaults keep a payload written before them valid;
+    #: an absent `spent_turns` stays None so the row sums the runs rather than reading 0.
+    spent_turns: int | None = None
+    effort_budget_turns: int | None = None
+    lanes: int | None = None
+    queue_position: int | None = None
 
 
 class KnowledgeRefreshInput(BaseModel):

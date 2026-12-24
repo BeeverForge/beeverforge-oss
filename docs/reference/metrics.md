@@ -25,6 +25,17 @@ again, and a job that ends `merged` and later `done` has one row for each.
 To count the jobs that ended past the merge, count the ending rows whose `state` is in
 `contracts/state.PAST_THE_MERGE`. To count attempts, skip the ending rows.
 
+A per-attempt `job` row also carries the numbers of what the attempt went through and the context
+it ran in, so no reader replays the journal for them: `repair_passes` (every `repair` and
+`*_repair` pass, never `recovery`), `review_rounds` (`review` passes), `recoveries` (`recovery`
+passes), `turns_total` (the ticket-wide turns used, carried across resumes),
+`effort_budget_turns` (the budget those turns are read against), `lanes` (the project's lane) and
+`queue_position` (the card's 1-based place among every card waiting in the pickup column when it
+was picked up). A count is always a number: a job that never had a repair pass records `0`, not an
+absent field. `queue_position` is the one that may be absent (`null`) for a start by name, or a
+card the pickup did not number. The fields are additive: a row written before them keeps working
+and readers take a default.
+
 ## `card_transition` rows
 
 A card's record (ADR-0055). Two sorts share the kind:
@@ -36,7 +47,54 @@ A card's record (ADR-0055). Two sorts share the kind:
 
 Count transitions by key — the rows with no `#effect#` in it — never by counting rows of the kind.
 
+A `sized` transition records what the pre-flight sizer judged, as numbers and codes only:
+`facts.verdict` (`fit`, `split` or `unclear`), `facts.touches_count` (how many paths it expected
+to touch), `facts.components` (the names of the manifest's `components` those paths fall in),
+`facts.criteria_count`, and `facts.from_parent` (the parent's ref for a split child, else null).
+When the sizer stated them validly, `facts.size` (`xs`, `s`, `m` or `l`) and
+`facts.expected_turns` (`low` and `high`, in agent turns) ride beside them. These keys are
+additive: a reader ignores a key it does not know, and a card never sized has no `sized` row and
+none of these keys.
+
 A `merged` transition is keyed by the pull request (`handed_back.merged_event`), so it is recorded
 once per pull request. It is recorded even when the forge closed the issue before the workflow saw
 the merge, as a pull request merged by hand does: that row has `facts.late: true`, and writes
 nothing to the card, which the forge already did.
+
+## Forwarded rows
+
+A deployment may forward `job` and `card_transition` rows to an external collector.
+`observability/forwarding.py::forward_rows` builds what crosses that boundary from an explicit
+allowlist of fields per kind (`JOB_FIELDS`, `CARD_RECORD_FIELDS`), never by copying the local row:
+a field added to a local row later is not forwarded until somebody adds it to the allowlist, and
+any other kind of row is not forwarded at all. The local store, the panel and the card record's
+readers are untouched: they still hold and show `title` and `why`.
+
+The forwarded `job` row carries `project`, `ticket`, `ts`, `kind`, `state`, `wall_s`,
+`total_cost_usd`, `knowledge`, `ending` (on an ending row only) and the seven numbers above. A
+number the row holds no value for is left out of the payload: an ending row has none of them, and
+`queue_position` is absent when it could not be read. The forwarded `card_transition` row carries `project`,
+`ticket`, `ts`, `kind`, `event`, `before`, `after` and `effects`. The job's `title`, the card
+record's `why`, the actor `by`, the effect outcome rows and the card's free-form `facts` (which
+include the ticket's title) are never forwarded; neither is `pr_url`.
+
+## Published read models
+
+A deployment whose metrics/event sink declares `takes(model)` publishes a read model through
+`publish(publication)`: one row per key, carrying the hash of its body, only when it changed. An
+unreadable source is the publication's `unreadable` marker with no rows, never an empty model; a
+sink that does not take the model is given nothing and the model is not read for it. The published
+models are `work_history`, `board`, `change_requests`, `releases` and `requirements`. A
+`work_history` item carries the release it is planned for in `release`, in the tracker's own
+spelling — a GitHub milestone title, a Jira fix version, an Azure Boards iteration path — and
+omits the field where the tracker keeps none.
+
+`requirements` has one row per requirement of a project, keyed by its number: `number`, `title`
+(cut to 200 characters), `status` verbatim, `live`, `superseded_by` and `filed`. `filed` carries
+`cards` — `ref`, `stage` and `closed` for each card citing the requirement — and `not_filed`, the
+count of breakdown fronts left out. The publication's `meta` holds the `accepted` and `observed`
+counts. The requirement's own text, its decisions, `evidence`, `asked_by`, `dropped_reason` and
+the fronts left out are withheld. A requirement lists at most 200 cards, with `more` naming how
+many follow; a row over 16 KiB is published without `cards` and with `more` as the total card
+count. A board that cannot be read publishes each requirement with `filed.cards: null`, never
+`[]`. A requirement that leaves the corpus is published once with `removed: true`.

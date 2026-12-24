@@ -60,6 +60,7 @@ from beeverforge.product.corpus import (
     _field_re,
     _status_of,
     _without_comments,
+    file_name,
     find_decisions_table,
     load_corpus,
     requester_identity,
@@ -317,8 +318,10 @@ def slugify(title: str, *, limit: int = 48) -> str:
 #: A heading line: `#`s after any indentation, then whitespace or nothing. The core's readers match
 #: `^##\s` at the margin; Markdown also takes an indented one, and a heading a person sees in the
 #: file is one they believe. Inside a code fence too: the readers do not know fences, so a shell
-#: comment `## setup` in a fenced block ends a section as surely as a heading does.
-_OPENS_A_HEADING = re.compile(r"^([ \t]*)(?=#+(?:\s|$))")
+#: comment `## setup` in a fenced block ends a section as surely as a heading does. A line that
+#: already opens with `\#` is escaped once more, so the reader's one removal (`corpus.as_written`)
+#: gives back exactly what was said (#241).
+_OPENS_A_HEADING = re.compile(r"^([ \t]*)(?=\\*#+(?:\s|$))")
 
 
 def _one_line(text: str) -> str:
@@ -1263,7 +1266,8 @@ def _requester_front_matter(who: str, forge: str = "", belongs_to: str = "",
                             deliverable: str = "", manual_verify: bool = False,
                             proves_with: tuple[str, ...] = (), waits_by: str = "",
                             waits_at: str = "", needs: tuple | list = (),
-                            deliverable_path: str = "", unread: list[str] | None = None
+                            deliverable_path: str = "", unread: list[str] | None = None,
+                            filing_key: str = ""
                             ) -> list[str]:
     """`requester:` (and `requester_forge:`) as YAML front matter — the machine-readable half of
     `Pedido por`.
@@ -1319,6 +1323,8 @@ def _requester_front_matter(who: str, forge: str = "", belongs_to: str = "",
         keys.append(f"needs: {json.dumps(declared, ensure_ascii=False)}")
     if (deliverable_path or "").strip():
         keys.append(f"deliverable_path: {json.dumps(deliverable_path.strip(), ensure_ascii=False)}")
+    if filing_key:
+        keys.append(f"filing_key: {json.dumps(filing_key)}")
     if not keys:
         return []
     return ["---\n" + "\n".join(keys) + "\n---"]
@@ -1510,6 +1516,12 @@ _WRITES = {
         "drop_not_found": "não encontrei o requisito {number} para dar como abandonado",
         "drop_already": "o requisito {number} já estava dado como abandonado",
         "drop_commit": "requisito {number:04d}: abandonado por {by}",
+        "drop_replaced_ask": (
+            "o requisito {number} tinha ficado no lugar de {named}. Antes de retirá-lo, me diga o "
+            "que acontece com {named}: voltar a valer (restore) ou ficar sem requisito, de "
+            "propósito (none). Não mexi em nada."),
+        "drop_restored": "{named} voltou a valer.",
+        "drop_left": "{named} fica sem requisito, por decisão registrada.",
         "accept_refused_dropped": (
             "o requisito {number} tinha sido dado como abandonado, então não há promessa a "
             "registrar — não mexi em nada. Se ele voltou a valer, me peça de novo e eu escrevo o "
@@ -1660,6 +1672,12 @@ _WRITES = {
         "drop_not_found": "I did not find requirement {number} to drop",
         "drop_already": "requirement {number} was already dropped",
         "drop_commit": "requirement {number:04d}: dropped by {by}",
+        "drop_replaced_ask": (
+            "requirement {number} had replaced {named}. Before it is dropped, tell me what becomes "
+            "of {named}: back in force (restore), or left with no requirement on purpose (none). I "
+            "changed nothing."),
+        "drop_restored": "{named} is in force again.",
+        "drop_left": "{named} is left with no requirement, and that is recorded.",
         "accept_refused_dropped": (
             "requirement {number} had been dropped, so there is no promise to record — I changed "
             "nothing. If it holds again, ask me and I will write the text again for you to "
@@ -2580,7 +2598,8 @@ def _delete_landed_branch(forge, docs_repo: str, branch: str) -> None:
 
 
 def ticket_body(*, described: str, reported_by: str, source: str, docs_repo: str = "",
-                requester_forge: str = "", card: str = "", language: str | None = None) -> str:
+                requester_forge: str = "", card: str = "", language: str | None = None,
+                filing_key: str = "") -> str:
     """The card a person asked for, as they described it — filed as described, not derived.
 
     NO REQUIREMENT IS CITED, BECAUSE NONE WAS ARGUED. `issue_body` cites the promise it executes and
@@ -2589,7 +2608,7 @@ def ticket_body(*, described: str, reported_by: str, source: str, docs_repo: str
     executor reads what the person said, attributed, and where; the criterion of done is theirs to
     confirm before the work starts."""
     said = _said(language)
-    lines = [*_requester_front_matter(reported_by, requester_forge),
+    lines = [*_requester_front_matter(reported_by, requester_forge, filing_key=filing_key),
              f"{_marker(_FROM_A_REQUEST, language)} — {said['request_kind']}",
              f"{said['requested_by']} {_named(reported_by, requester_forge, language)}"]
     if source:
@@ -2612,7 +2631,7 @@ def ticket_body(*, described: str, reported_by: str, source: str, docs_repo: str
 def defect_body(*, restated: str, reported_by: str, severity: str, source: str,
                 requirement, requirement_path: str, docs_repo: str, commit: str = "",
                 requester_forge: str = "", card: str = "", language: str | None = None,
-                linked: str = "") -> str:
+                linked: str = "", filing_key: str = "") -> str:
     """The issue body for a broken promise — classified, and citing what it breaks.
 
     The executor reads this cold, so everything it needs is HERE: what reality is doing, which
@@ -2628,7 +2647,7 @@ def defect_body(*, restated: str, reported_by: str, severity: str, source: str,
     # defect that cites none told the coding agent a requirement exists that nobody can find
     said = _said(language)
     kind = said["defect_breaks"] if requirement is not None else said["defect_broken"]
-    lines = [*_requester_front_matter(reported_by, requester_forge),
+    lines = [*_requester_front_matter(reported_by, requester_forge, filing_key=filing_key),
              f"{_marker(_FROM_A_DEFECT, language)} — {kind}"]
     if severity:
         # only when somebody actually judged one. The first version printed "Gravidade: média"
@@ -3669,7 +3688,8 @@ def accept_requirement(*, docs_repo: str, clone_url: str, path: str, number: int
 def drop_requirement(*, docs_repo: str, clone_url: str, path: str, number: int,
                      dropped_by: str, reason: str = "", base: str = "main",
                      today: str | None = None,
-                     language: str | None = None, as_read: str = "") -> WriteResult:
+                     language: str | None = None, as_read: str = "",
+                     replaced: str = "") -> WriteResult:
     """Mark one requirement as decided against — the act with no replacement.
 
     THE LIFECYCLE HAD NO WAY TO SAY "NOT THIS". A requirement could be written, agreed and replaced,
@@ -3690,6 +3710,10 @@ def drop_requirement(*, docs_repo: str, clone_url: str, path: str, number: int,
     the file rather than in somebody's memory of a chat.
 
     `as_read` is the text the person took off the table, as in `accept_requirement`.
+
+    `replaced` says what becomes of what this text had replaced (#1306): "restore" puts it back in
+    force, "none" records that nothing covers it, on purpose. A drop that would leave one behind is
+    refused without it. Said of a text dropped already, it settles what that drop left.
     """
     import datetime
 
@@ -3707,6 +3731,10 @@ def drop_requirement(*, docs_repo: str, clone_url: str, path: str, number: int,
         if refused:
             return refused
         updated, outcome = _set_status_dropped(text, dropped_by=dropped_by, day=day, reason=reason)
+        folder = Path(path).parent.as_posix()
+        behind = _left_behind(tmp / folder, number)
+        if behind and replaced in ("restore", "none") and outcome == "already":
+            updated, outcome = text, "flipped"      # an earlier drop left it: settled now
         if outcome == "already":
             return WriteResult(ok=True, ref=path, existed=True,
                                detail=_w(language, "drop_already", number=number))
@@ -3722,9 +3750,31 @@ def drop_requirement(*, docs_repo: str, clone_url: str, path: str, number: int,
                                detail=_drop_refusal(number, outcome, language))
         if changed := _not_the_text_read(text, as_read, path=path, language=language):
             return changed
+        named = ", ".join(f"REQ-{r.number:04d}" for r in behind)
+        if behind and replaced not in ("restore", "none"):
+            return WriteResult(ok=False, refusal=NOT_VALID, ref=path, detail=_w(
+                language, "drop_replaced_ask", number=number, named=named))
+        also, restored = "", []
+        if behind and replaced == "none":
+            line = f"- **Left without a requirement:** {named} by {dropped_by} on {day}"
+            updated = _under_the_status(updated, line + (f" — {reason}" if reason else ""))
+            also = _w(language, "drop_left", named=named)
+        elif behind:
+            for old in behind:
+                file = f"{folder}/{file_name(old.path)}"
+                stands = "accepted" if old.was_accepted else "proposed"
+                lines = (tmp / file).read_text(encoding="utf-8").split("\n")
+                at = next(i for i, line in enumerate(lines) if _STATUS_RE.match(line))
+                lines[at] = f"- **Status:** {stands}"
+                (tmp / file).write_text("\n".join(lines), encoding="utf-8")
+                restored.append(file)
+            line = f"- **Restored:** {named} by {dropped_by} on {day}"
+            updated = _under_the_status(updated, line)
+            also = _w(language, "drop_restored", named=named)
         target.write_text(updated, encoding="utf-8")
-        _git(["add", "--", path], cwd=tmp)
-        refused = _refused_staging(tmp, [path], docs_repo=docs_repo, writer="drop_requirement",
+        _git(["add", "--", path, *restored], cwd=tmp)
+        refused = _refused_staging(tmp, [path, *restored], docs_repo=docs_repo,
+                                   writer="drop_requirement",
                                    language=language)
         if refused:
             return refused
@@ -3737,11 +3787,23 @@ def drop_requirement(*, docs_repo: str, clone_url: str, path: str, number: int,
         if rc != 0:
             return WriteResult(ok=False, refusal=NOT_REFUSED,
                                detail=_w(language, "not_direct", out=_scrub(out)[-120:]))
-        return WriteResult(ok=True, ref=path)
+        return WriteResult(ok=True, ref=path, also=also)
     finally:
         import shutil
 
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _left_behind(folder: Path, number: int) -> list:
+    """The requirements that `number` had replaced, and still point at it."""
+    return [r for r in load_corpus(folder).requirements if r.superseded_by == number]
+
+
+def _under_the_status(text: str, line: str) -> str:
+    lines = text.split("\n")
+    at = next(i for i, one in enumerate(lines) if _STATUS_RE.match(one))
+    lines.insert(at + 1, line)
+    return "\n".join(lines)
 
 
 def replacement_refused(corpus, number: int, by: int, *,

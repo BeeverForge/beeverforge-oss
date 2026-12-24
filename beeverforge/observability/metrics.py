@@ -143,6 +143,17 @@ class MetricRecord(BaseModel):
     # dimension the Knowledge Layer's gate is measured on — without it the dashboard cannot tell
     # the arms apart and the experiment is unmeasurable. "" for pre-instrumentation rows.
     knowledge: str = ""
+    # What the JOB went through and the context it ran in (#507) — on `kind="job"` rows only, so a
+    # consumer counts them without replaying the journal. Every number is a count the job recorded,
+    # or 0 when it never had one: a missing repair pass is zero repair passes, not an absent field.
+    # `queue_position` is the one that may be absent (None), for a job no queue placed.
+    repair_passes: int | None = None
+    review_rounds: int | None = None
+    recoveries: int | None = None
+    turns_total: int | None = None
+    effort_budget_turns: int | None = None
+    lanes: int | None = None
+    queue_position: int | None = None
     #: Unix epoch SECONDS after which DynamoDB deletes this row (ADR-0024: client conversation is
     #: retained, not kept forever). Set ONLY on `kind="message"` — an operational-memory row that
     #: carried this would make the tech-lead forget what it learned. Rows without it never expire,

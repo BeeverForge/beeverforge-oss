@@ -3231,7 +3231,10 @@ class JobRunner:
         settled = self._settled(review_input.ticket, review,
                                 review_input.validations if ran is None else ran)
         self._count_what_a_limit_held(review_input, settled)
-        return settled
+        # WITHHELD HERE, on the raw words, before anything keeps or cuts them: the job's workflow
+        # narrates, records and projects this result, and cannot withhold (it has no environment to
+        # read). After `settle`, which matches the reviewer's words to the card's as written
+        return _review_withheld(settled)
 
     def _count_what_a_limit_held(self, review_input: ReviewInput, settled: ReviewResult) -> None:
         """The criteria this reading left for a person because a limit kept from it the document
@@ -6702,6 +6705,16 @@ class JobRunner:
         result.agent_runs = list(getattr(self, "_agent_runs", []))
         result.conflicts = list(getattr(self, "_conflicts", []))  # each, whatever way out it took
         result.total_cost_usd = self._reported_cost()
+        # the ticket-wide turns, on a park's result too (#507)
+        # its job row says what the attempt spent
+        turns = int(getattr(self, "_turns", 0) or 0)
+        if turns:
+            result.spent_turns = max(int(getattr(result, "spent_turns", 0) or 0), turns)
+        # the budget the ticket-wide turn count is read against, carried to its job row (#507);
+        # a runner built without a manifest (a test double, a parked result) leaves it None
+        manifest = getattr(self, "manifest", None)
+        if manifest is not None:
+            result.effort_budget_turns = int(manifest.effort_budget_turns)
         return result
 
     def _over_effort(self) -> bool:

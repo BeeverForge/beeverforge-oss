@@ -23,6 +23,7 @@ from beeverforge.adapters.agent.base import (
     _notice,
     _unread,
     delivery_section,
+    effort_budget_section,
     fit_documents,
     is_project_guideline,
     numbered_criterion,
@@ -166,6 +167,8 @@ def _rendered(context: AgentContext, kept: list[InlinedDocument],
     parts += published_section(context.published, _brief_nonce(context, ""))
     # …AND WHERE A CARD THAT DELIVERS DOCUMENTS WRITES THEM, as the builder's brief says it
     parts += delivery_section(context.delivery)
+    # …AND THE PROJECT'S EFFORT BUDGET, the base the size buckets are shares of (#509)
+    parts += effort_budget_section(context)
     # …AND THE PROJECT'S OWN GUIDELINES, as the brief carries them: the same words, the same notice
     declared = ["", "### Project guidelines", *(d.text for d in kept)] if kept else []
     declared += _notice(kept, left_out, context.prompt_budget)

@@ -4053,6 +4053,8 @@ _IMPORT_SAID = {
     "a_retired_fact": {"pt-BR": "é um fato aposentado", "en": "it is a retired fact"},
     "unreadable_manifest": {"pt-BR": "não consegui ler como YAML",
                             "en": "it could not be read as YAML"},
+    "unreadable_answers": {"pt-BR": "não consegui ler as respostas como o contrato pede",
+                           "en": "the answers could not be read under the handoff contract"},
     "no_register": {"pt-BR": ("o requisito não tem registro de decisões, então {rows} decisão(ões) "
                               "da pasta não foram escritas"),
                     "en": ("the requirement has no decision register, so {rows} decision(s) "
@@ -4284,15 +4286,20 @@ _BREAKDOWN_SAID = {
         "en": ("I could not record “{title}” just now. The team has been told and will sort it "
                "out.")},
     "unplaced": {
-        "pt-BR": ("criado, mas o quadro recusou a colocação — o cartão está sem coluna e o time "
-                  "foi avisado."),
-        "en": ("created, but the board refused to place it — the card has no column and the team "
-               "has been told.")},
+        "pt-BR": ("criado, mas o quadro recusou a colocação — o cartão está sem coluna, e tento "
+                  "de novo de hora em hora."),
+        "en": ("created, but the board refused to place it — the card has no column, and it is "
+               "tried again every hour.")},
+    "unplaced_by_hand": {
+        "pt-BR": ("criado, mas o quadro recusou a colocação — o cartão fica sem coluna até alguém "
+                  "o colocar lá."),
+        "en": ("created, but the board refused to place it — the card has no column until "
+               "somebody places it there.")},
     "unplaced_no_ref": {
-        "pt-BR": ("criado, mas o quadro não aceitou a colocação — o cartão está sem coluna e o "
-                  "time foi avisado."),
-        "en": ("created, but the board did not take the placement — the card has no column and "
-               "the team has been told.")},
+        "pt-BR": ("criado, mas o quadro não aceitou a colocação — o cartão fica sem coluna até "
+                  "alguém o colocar lá."),
+        "en": ("created, but the board did not take the placement — the card has no column until "
+               "somebody places it there.")},
     # NO "REPOSITORY" IN THE ENGLISH: it is delivery vocabulary the sanitiser hides, and this is
     # said under a card that WAS filed — swapped for "I couldn't record that", it would be a lie
     "outside_sources": {
@@ -5849,10 +5856,31 @@ _WRITTEN_BEFORE_CODE_HELD = {
 }
 
 
+#: A PRODUCT WHOSE CODE REPOSITORY WAS CREATED BUT NOT ONBOARDED YET (#260): the breakdown waits
+#: until its box is proven on this deployment, and says which onboarding step is still missing.
+_WAITS_FOR_ONBOARDING = {
+    "pt-BR": ("Quebrar o *requisito {number}* em tarefas espera o onboarding do repositório de "
+              "código do produto terminar: falta a etapa {step}. Quando o onboarding tiver "
+              "provado a caixa deste deployment, peça para quebrar o requisito {number} em "
+              "tarefas."),
+    "en": ("Breaking *requirement {number}* into tasks waits until the onboarding of the "
+           "product's code repository finishes: its {step} is still missing. Once onboarding has "
+           "proven the box on this deployment, ask for requirement {number} to be broken into "
+           "tasks."),
+}
+
+
 def breakdown_waits_for_code(*, number: int, language: str | None = None) -> str:
     """Why an agreed requirement got no cards on a product that started before its code, and the
     way through — see `_WAITS_FOR_CODE`."""
     return _pick(_WAITS_FOR_CODE, language).format(number=number)
+
+
+def breakdown_waits_for_onboarding(*, number: int, step: str,
+                                   language: str | None = None) -> str:
+    """Why an agreed requirement got no cards while a product created through its first source's
+    `create` path has not had its box proven, naming the missing step."""
+    return _pick(_WAITS_FOR_ONBOARDING, language).format(number=number, step=step)
 
 
 def written_before_code(*, number: int, language: str | None = None, held: str = "") -> str:
@@ -9106,6 +9134,22 @@ def card_outside_the_slice(*, ref: str, project: str, within: str = "",
     names none."""
     return _pick(_CARD_OUTSIDE_THE_SLICE, language).format(
         ref=ref_label(ref), project=project, within=f" ({within})" if within else "")
+
+
+#: The same gate's sentence when the board could not be read at all.
+_CARD_BOARD_UNREAD = {
+    "pt-BR": ("Não consegui ler o quadro de {project}, então não há como saber se a fábrica já "
+              "pegou o {ref}. Nada foi alterado — tente de novo e, se o quadro continuar ilegível, "
+              "diga isso no próprio card."),
+    "en": ("{project}'s board could not be read, so there is no way to tell whether the factory "
+           "has already taken {ref} up. Nothing was changed — try again, and if the board stays "
+           "unreadable, say it on the card instead."),
+}
+
+
+def card_board_unread(*, ref: str, project: str, language: str | None = None) -> str:
+    """Why card `ref` may not be edited, closed or removed while `project`'s board is unread."""
+    return _pick(_CARD_BOARD_UNREAD, language).format(ref=ref, project=project)
 
 
 #: WHAT THE PRODUCT ROLE OWES, AS ONE LINE ON THE CARD ITSELF (ADR-0055 D11). The person cannot act
