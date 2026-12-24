@@ -344,7 +344,13 @@ def _the_boards_process_state_starts_empty() -> None:
     """The board metadata cache and the GraphQL hold live for the process (#728): a test that
     filled one must not hand the next its columns, or its spent budget."""
     from beeverforge.adapters.tracker import github_project, parse
+    from beeverforge.runtime import ready
 
+    # …nor a card the door turned away: it is remembered by project and number, which the tests
+    # share, and the next test's pickup put its own card of that number last
+    ready._TURNED_AWAY.clear()
+    ready._TRIED.clear()
+    ready._SPENT.clear()
     parse._UNREAD.clear()               # …nor a fence the log has already named
     github_project._META_CACHE.clear()
     github_project._HOLD.clear()
