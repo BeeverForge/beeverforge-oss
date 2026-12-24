@@ -463,10 +463,11 @@ async def _back_to_the_queue(project: str, issue: str, *, by: Actor,
     return done(text, **data) if answer.get("ok") else refused(CONFLICT, text, **data)
 
 
-async def _what_a_skip_leaves(project: str, issue: str) -> dict[str, str]:
+async def _what_a_skip_leaves(project: str, issue: str) -> dict:
     """What the parked job on `issue` says a skip of it leaves (`JobWorkflow.awaiting_action`,
     `if_skipped`): the pull request it leaves open, and the id the job settles its own skip
-    under. `{}` for a job that could not be asked, which the signal asks again and refuses."""
+    under, with the stop the job is in. `{}` for a job that could not be asked, which the signal
+    asks again and refuses."""
     from beeverforge.runtime.temporal import view as tv
 
     client, bad = await _connected()
@@ -474,7 +475,10 @@ async def _what_a_skip_leaves(project: str, issue: str) -> dict[str, str]:
         return {}
     try:
         parked = await tv.job_handle(client, project, issue).query("awaiting_action")
-        return dict((parked or {}).get("if_skipped") or {})
+        leaves = dict((parked or {}).get("if_skipped") or {})
+        if stop := (parked or {}).get("stop"):
+            leaves["stop"] = stop
+        return leaves
     except Exception as exc:  # noqa: BLE001 — the card is then settled as one with no pull request
         log.info("BEEVERFORGE_SKIP_PR_UNREAD %s#%s — the job did not say what its skip leaves (%s)",
                  project, issue, str(exc)[:160])
@@ -553,9 +557,10 @@ async def _skip(*, project: str, issue: str, by: Actor, quiet: bool = False) -> 
 
     # AN ENDING WITHOUT DELIVERY, ON THE CARD'S RECORD (`runtime/endings.py`): a start door does
     # not start it again as it is
-    ended = await asyncio.to_thread(_ended, proj, issue, tracker, "skipped", by=by,
-                                    why=await asyncio.to_thread(_what_it_stood_at, proj, issue))
     left = await _what_a_skip_leaves(proj.name, issue)
+    ended = await asyncio.to_thread(_ended, proj, issue, tracker, "skipped", by=by,
+                                    why=await asyncio.to_thread(_what_it_stood_at, proj, issue),
+                                    stop=left.get("stop"))
     if left.get("pr_url"):
         from beeverforge.product.voice import card_note
 
@@ -769,14 +774,15 @@ async def _finish_a_merged_card(proj, ref: str, *, by: Actor) -> dict:
     return {"delivered": delivered, "started": not delivered, "said": done_.message}
 
 
-def _ended(proj, issue: str, tracker, outcome: str, *, by: Actor, why: str) -> dict:
+def _ended(proj, issue: str, tracker, outcome: str, *, by: Actor, why: str,
+           stop: object = None) -> dict:
     """The facts of a person's ending that delivered nothing — a skip or a stop — as the card's
     door records them (`runtime/endings.py`). Never raises: a card that cannot be read is stamped
     with no digest, which a start door judges as it always did."""
     from beeverforge.runtime import endings
 
     return {endings.ENDED: endings.stamp_for(proj, issue, tracker=tracker, outcome=outcome,
-                                             reason=why, by=str(by))}
+                                             reason=why, by=str(by), stop=stop)}
 
 
 def _what_it_stood_at(project, issue: str) -> str:

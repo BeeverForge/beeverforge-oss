@@ -7941,7 +7941,7 @@ async def settle_ticket(inp: HoldSyncInput) -> str:
 
         facts[endings.ENDED] = await asyncio.to_thread(
             endings.stamp_for, project, inp.issue, tracker=tracker, outcome=endings.SKIPPED,
-            reason=inp.note or "", by="the workflow")
+            reason=inp.note or "", by="the workflow", stop=inp.stop)
     by = "the workflow"
     if event is CardEvent.MERGED and inp.merged_by:
         by, facts["merged_by"] = inp.merged_by, inp.merged_by

@@ -8842,6 +8842,9 @@ class ProductModule:
         failed = correction_refused("failed", number=number, language=lang)
         landed = {"title_changed": title_changed, "residue": ""}
         also = also_on_it_said(also_on_it(before, after), lang)
+        # A CRITERION MOVED BETWEEN CARDS MAY BE LEFT ON NONE: said, never refused
+        if bar_changed and parts.get("criteria"):
+            also = " ".join(filter(None, [also, self._left_uncarried(card, tickets, before, bar)]))
 
         def write() -> WriteResult | None:
             """The text, then the title — TWO WRITES, TWO OUTCOMES. The act of a transition, always
@@ -8931,6 +8934,22 @@ class ProductModule:
         return WriteResult(ok=True, ref=f"#{number}",
                            detail=("" if removed is None
                                    else criteria_counted(removed, language=lang)), also=also)
+
+    def _left_uncarried(self, card, tickets, before: str, bar: list[str]) -> str:
+        """The sentence naming the criteria of `card`'s requirement that no card carries once its
+        criteria are `bar`, "" when every one is carried or the requirement cannot be read."""
+        from beeverforge.adapters.tracker.parse import parse_ticket_body
+        from beeverforge.product.voice import uncarried_said
+
+        number = requirement_a_card_executes(card.body or "")
+        ctx = self.context() if number else None
+        if not ctx or not ctx.available:
+            return ""
+        old = [c.text for c in parse_ticket_body(
+            id="", title="", body=before, repo="").acceptance_criteria]
+        found = _split_uncovers(ctx.corpus.by_number(number), tickets, card, bar, old)
+        return uncarried_said(found[1], getattr(self.project, "language", None)) \
+            if found and found[0] == "uncovered" else ""
 
     def _what_a_split_meets(self, number: str, *, only_the_waits: bool, ctx, language):
         """`(refusal, card, the requirement it executes, every card)` — what a correction of how the
