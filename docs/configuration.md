@@ -340,7 +340,9 @@ unsalted SHA-256 entry still accepted). The verb writes the legacy store, which 
 one release and prints that notice with the remedy: the role is granted in the registry's
 `roles:` or the identity provider's group map. Its entries — `~/.beeverforge/approvers.json`,
 `BEEVERFORGE_APPROVERS` or `BEEVERFORGE_APPROVERS_FILE` — are read as people holding the
-`approver` role; a corrupt or unreadable store refuses with its reason and grants nobody.
+`approver` role. While that store is there and cannot be read, nobody approves a production release
+with the `approver` role, whatever grants it to them, and the refusal says why; no store at all is
+not a problem.
 
 **Four eyes on production** is `BEEVERFORGE_PROD_FOUR_EYES=on` (off by default, so an upgrade
 behaves as before). When on, `approve_prod` and `promote` refuse an approval by the card's
