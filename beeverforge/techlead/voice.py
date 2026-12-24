@@ -96,6 +96,8 @@ def why_it_stopped(note: str, language: str | None) -> str:
         return note
     from beeverforge.techlead.classify import classify
 
+    if "activity task timed out" in note.lower():
+        return say(NARRATION, "park.passed.out-of-time", language)
     detail = classify(note).detail
     return say(DETAIL if detail in DETAIL else NARRATION,
                detail if detail in DETAIL else "park.passed.a-step", language)
@@ -680,6 +682,11 @@ NARRATION: dict[str, dict[str, str]] = {
               "cause)",
         "pt-BR": "um passo do trabalho que falhou em todas as tentativas (a causa está no log do "
                  "worker)"},
+    "park.passed.out-of-time": {
+        "en": "a step of the job that ran out of time (the machine under it was interrupted, or "
+              "did not answer)",
+        "pt-BR": "um passo do trabalho que passou do tempo (a máquina embaixo dele foi "
+                 "interrompida ou não respondeu)"},
     "park.passed.pr": {
         "en": "▶️ What stopped this has passed: the factory tried again by itself and it went "
               "through. It had stopped on: {why}. Left: its pull request has to pass its checks "

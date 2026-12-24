@@ -6623,8 +6623,9 @@ async def say_who_acts(inp: WhoActsInput) -> bool:
                    hours=inp.hours, tries=inp.tries,
                    why=why_it_stopped(inp.why, language))
         if inp.why:
-            activity.logger.info("BEEVERFORGE_STOP_PASSED %s#%s had stopped on: %s", inp.project,
-                                 inp.issue, " ".join(inp.why.split())[:400])
+            # the platform's own logger: the worker keeps its INFO, and not the engine library's
+            _log.info("BEEVERFORGE_STOP_PASSED %s#%s had stopped on: %s", inp.project, inp.issue,
+                      " ".join(inp.why.split())[:400])
         _queued(project, _tracker_for(project)).comment(inp.issue, text)
         return True
     try:
