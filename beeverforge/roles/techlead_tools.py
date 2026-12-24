@@ -129,10 +129,11 @@ def _forge(desk: Desk):
     return build_forge(desk.project)
 
 
-def _jobs(desk: Desk) -> list[dict]:
-    from beeverforge.techlead.conversation import gather_jobs
+def _jobs(desk: Desk) -> list[dict] | None:
+    """This project's jobs; None when they could not be read."""
+    from beeverforge.techlead.conversation import jobs_read
 
-    return gather_jobs(desk.project)
+    return jobs_read(desk.project)
 
 
 def _manifest(desk: Desk):
@@ -250,13 +251,13 @@ def _ref(desk: Desk, number: object, rows=None, *, may_be_none: bool = False) ->
 
 def _job(desk: Desk, ref: str) -> dict:
     """The card's latest job, ENDED OR NOT: what it came to is read from it."""
-    return next((j for j in _jobs(desk) if str(j.get("issue")) == ref), {})
+    return next((j for j in _jobs(desk) or [] if str(j.get("issue")) == ref), {})
 
 
 def _held_by(desk: Desk, ref: str) -> dict:
     """The job that holds the card NOW. One that ended holds nothing: read as one that did, the
     card of a red deploy could be neither finished nor its deploy run again."""
-    return next((j for j in _jobs(desk)
+    return next((j for j in _jobs(desk) or []
                  if str(j.get("issue")) == ref and j.get("status") == "running"), {})
 
 
@@ -383,17 +384,17 @@ def floor(desk: Desk) -> str:
                       if str(t.number) in merged else ""))
     out.append("\n# Jobs the factory is running or holding (a stopped one holds no place)")
     jobs = _jobs(desk)
-    for j in jobs:
+    for j in jobs or []:
         if j.get("status") == "running":
             out.append(f"- #{j['issue']} {j.get('state')} since {j.get('start_time')}; "
                        + (waiting_on(j) or ("STOPPED" if parked(j) else "working")))
     if not jobs:
-        out.append("- none could be read, or none exists")
-    else:      # …and no lane is counted from a list that may not have been read
-        lane = sight.lane_of(desk.project, jobs)
-        out.append("\n# The project's lane")
-        out += (lanes.told_lines(lane) if lane is not None else
-                ["It could not be read: never count the floor's slots as room for it."])
+        out.append("- none" if jobs is not None else "- they could not be read: this is not `none`")
+    # no lane is counted from jobs nobody could read
+    lane = sight.lane_of(desk.project, jobs) if jobs is not None else None
+    out.append("\n# The project's lane")
+    out += (lanes.told_lines(lane) if lane is not None else
+            ["It could not be read: never count the floor's slots as room for it."])
     mine = limits.rows(desk)[-12:]
     out.append("\n# What you did before (newest last)\n" + ("\n".join(
         f"- {r['at'][:16]} #{r['card']} {r['act']}: {r['why'][:200]}" for r in mine)
