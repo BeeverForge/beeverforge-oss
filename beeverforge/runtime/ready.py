@@ -507,6 +507,7 @@ def before_the_lane(project, ref: str, *, by: str = "the workflow") -> Ready:
     contract, else the rehearsal) and reads its answer. NEVER RAISES. A check that cannot run: at a
     gate it starts nothing, is tried again at the next door, and is said to the operators after
     `TRIES`; in shadow the card starts unjudged (`_unjudged_in_shadow`)."""
+    from beeverforge.runtime import job_branch
     from beeverforge.runtime.temporal import activities as acts
     from beeverforge.runtime.temporal.io import PreflightInput, SplitInput
 
@@ -520,6 +521,13 @@ def before_the_lane(project, ref: str, *, by: str = "the workflow") -> Ready:
     if by == "the workflow" and time.time() < again_at and (
             not shadow or spent.startswith(UNWRITTEN)):
         return Ready(ok=False, card=card, could_not_run=spent)
+    # A CARD WHOSE CHANGE IS OPEN HAS NOTHING LEFT TO BUILD (#1281): its job goes to the merge
+    # gate, so nothing is rehearsed, held or split
+    if job_branch.open_change_of(project, ref):
+        said = "its change is already open: the job takes it to its merge"
+        _admitted_without_a_rehearsal(project, ref, said, by=by)
+        _TRIED.pop((name, card), None)
+        return Ready(ok=True, card=card, kind=NOT_REHEARSED, said=said)
     try:
         v = acts._do_preflight(PreflightInput(project=name, issue=str(ref).lstrip("#")))
     except Exception as exc:  # noqa: BLE001 — a door that broke starts nothing, and says so
