@@ -280,7 +280,7 @@ def _decided_now(runner, ticket, ws: Workspace, base: str, back: RunResult,
                                                back.validations)
     read = {**decided, "validations": [v.model_dump(mode="json") for v in back.validations]}
     back.auto_merge = runner._merges_again(read, review=review, head=head, ticket=ticket)
-    back.held_by = runner._held_again
+    back.held_by, back.deferred = runner._held_again, runner._deferred_again
 
 
 def put_back(runner, ticket, ws: Workspace, tip: str, commit: str | None, *,

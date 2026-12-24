@@ -50,7 +50,7 @@ def defer(manifest, result: RunResult, ticket, tracker, *, project=None, profile
         if why:
             result.not_deferred = one.model_copy(update={"why": why})
             return
-    texts = [c.text for c in ticket.acceptance_criteria]
+    texts, written = [c.text for c in ticket.acceptance_criteria], []
     for one in wanted:
         try:
             _write_there(tracker, one.card, texts[one.criterion - 1])
@@ -60,8 +60,10 @@ def defer(manifest, result: RunResult, ticket, tracker, *, project=None, profile
             log.warning("criterion %s of #%s could not be deferred to #%s (%s)", one.criterion,
                         here, one.card, str(exc)[:160])
             result.not_deferred = one.model_copy(update={"why": "unwritten"})
-            return
-    result.deferred = wanted
+            break
+        written.append(one)
+    # WHAT IS WRITTEN IS SAID, although a later one held the merge: both cards already carry it
+    result.deferred = written
 
 
 def _started(project, card: str) -> str:

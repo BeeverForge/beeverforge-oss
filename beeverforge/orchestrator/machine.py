@@ -5079,6 +5079,8 @@ class JobRunner:
         if not result.proofs or not result.all_passed:
             return None
         plan = plan_of(result)
+        if self.manifest.merge_policy != "auto":    # nothing is deferred there (#965)
+            plan = replace(plan, elsewhere=())
         if not plan.repairable or self._over_cost_ceiling(total_cost):
             return None
         self._set_state(ticket, JobState.REPAIRING)

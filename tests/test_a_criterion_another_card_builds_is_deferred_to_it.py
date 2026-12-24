@@ -81,7 +81,7 @@ class _Reviewer:
                                 needs_card=self.needs_card)])
 
 
-def _walk(repo, tmp_path, *, needs_card, **tracker_more):
+def _walk(repo, tmp_path, *, needs_card, policy="auto", **tracker_more):
     forge = spine.FakeForge()
     ticket = Ticket(id="53", title="triage", objective="start triage", repo="o/app",
                     acceptance_criteria=[
@@ -92,7 +92,7 @@ def _walk(repo, tmp_path, *, needs_card, **tracker_more):
                       tracker=ProviderRef(kind="github", repo="testbed/app"))
 
     def card(issue):
-        manifest = Manifest(validate={"test": "true"}, merge_policy="auto")
+        manifest = Manifest(validate={"test": "true"}, merge_policy=policy)
         runner = spine._runner(repo, tracker, manifest, tmp_path,
                                reviewer=_Reviewer(needs_card), forge=forge)
         runner.project = project
@@ -153,6 +153,80 @@ def test_a_card_on_no_column_or_an_unknown_one_is_not_taken_for_queued(monkeypat
     monkeypatch.setattr("beeverforge.adapters.board.build_board",
                         lambda project: SimpleNamespace(columns=lambda: columns))
     assert deferred._started(object(), "51") == "unknown"
+
+
+@pytest.mark.parametrize(("policy", "passes"), [("auto", 0), ("human", 1)])
+def test_a_project_whose_merges_are_a_persons_keeps_its_repair_pass(
+        repo, tmp_path, queued, policy, passes):
+    result, _forge, tracker = _walk(repo, tmp_path, needs_card="#51", policy=policy)
+
+    assert [p.kind for p in result.agent_passes].count("proof repair") == passes
+    assert (tracker.body == THERE) is (policy == "human")
+
+
+def _read_again(repo, tmp_path):
+    """The runner of a card a review held, and what a new review of it decides from."""
+    held, _forge, tracker = _walk(repo, tmp_path, needs_card=None)
+    assert held.held_by.kind == "not-proven"
+    runner = spine._runner(repo, tracker, Manifest(validate={"test": "true"}, merge_policy="auto"),
+                           tmp_path, reviewer=_Reviewer("#51"), forge=spine.FakeForge())
+    runner.project = Project(name="testbed", repo_path=str(repo),
+                             tracker=ProviderRef(kind="github", repo="testbed/app"))
+    review = _Reviewer("#51").review(sandbox=None, workspace=None, review_input=None)
+    return runner, tracker, review, held.model_dump(mode="json")
+
+
+def test_a_new_review_of_the_change_defers_it_as_the_first_would(repo, tmp_path, queued):
+    runner, tracker, review, decided = _read_again(repo, tmp_path)
+
+    assert runner._merges_again(decided, review=review, head={}, ticket=tracker.ticket)
+    assert [(d.criterion, d.card) for d in runner._deferred_again] == [(2, "51")]
+    assert _criteria(tracker.body) == ["the queue lists them", ELSEWHERE]
+
+
+def test_a_card_that_waited_for_the_main_line_says_what_it_deferred(
+        repo, tmp_path, queued, monkeypatch):
+    from beeverforge.contracts.run import RunResult
+    from beeverforge.orchestrator import after_main
+
+    runner, tracker, review, decided = _read_again(repo, tmp_path)
+    for name, answer in {"_pr_diff": "diff", "_take_census": None, "_what_the_head_is": {},
+                         "_settled": review}.items():
+        monkeypatch.setattr(runner, name, lambda *_a, answer=answer, **_kw: answer, raising=False)
+    back = RunResult.model_validate(decided)
+    after_main._decided_now(runner, tracker.ticket, None, "main", back,
+                            {**decided, "review": review.model_dump(mode="json")})
+
+    assert back.auto_merge and back.held_by is None
+    assert [(d.criterion, d.card) for d in back.deferred] == [(2, "51")]
+
+
+def test_what_was_written_before_a_write_that_failed_is_still_said(queued, monkeypatch):
+    from beeverforge.contracts.run import RunResult
+    from beeverforge.contracts.state import JobState
+    from beeverforge.orchestrator import deferred
+
+    monkeypatch.setattr("beeverforge.orchestrator.merge_policy.should_auto_merge",
+                        lambda *_a, **_kw: True)
+    monkeypatch.setattr(deferred, "_record_here", lambda *_a: None)
+
+    def _write(_tracker, card, _text):
+        if card == "52":
+            raise RuntimeError("the board did not take it")
+    monkeypatch.setattr(deferred, "_write_there", _write)
+    result = RunResult(
+        ticket_id="53", state=JobState.PR_OPEN, branch="b", criteria=[HERE, ELSEWHERE],
+        proofs=["reading", "reading"], code_changed=True,
+        review=ReviewResult(decision="approved", score=90, summary="read", acceptance=[
+            AcceptanceCheck(criterion=f"1. {HERE}", status="unknown", needs_card="51"),
+            AcceptanceCheck(criterion=f"2. {ELSEWHERE}", status="unknown", needs_card="52")]))
+    ticket = Ticket(id="53", title="triage", objective="o", repo="o/app", acceptance_criteria=[
+        AcceptanceCriterion(text=HERE), AcceptanceCriterion(text=ELSEWHERE)])
+    tracker = SimpleNamespace(get_ticket=lambda ref: SimpleNamespace(state="open"))
+    deferred.defer(Manifest(validate={"test": "true"}, merge_policy="auto"), result, ticket, tracker)
+
+    assert [d.card for d in result.deferred] == ["51"]
+    assert (result.not_deferred.card, result.not_deferred.why) == ("52", "unwritten")
 
 
 def test_on_a_real_board_the_criterion_joins_the_others_once(deployment):  # noqa: F811
