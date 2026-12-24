@@ -27,7 +27,7 @@ import time
 import uuid
 from pathlib import Path
 
-from beeverforge.adapters.lock.base import Waited, _guard
+from beeverforge.adapters.lock.base import Waited, _claim, _drop, _found
 
 log = logging.getLogger("beeverforge.adapters.lock.store")
 
@@ -60,21 +60,25 @@ class SharedStoreLock:
         self._renewer: threading.Thread | None = None
 
     def held_here(self) -> bool:
-        return _guard(self._guard_key).owner == threading.get_ident()
+        guard = _found(self._guard_key)
+        return guard is not None and guard.owner == threading.get_ident()
 
     def acquire(self, *, timeout: float) -> None:
-        guard = _guard(self._guard_key)
+        guard = _claim(self._guard_key)
         me = threading.get_ident()
         if guard.owner == me:
             guard.depth += 1
+            _drop(self._guard_key, guard)  # the hold already claims it
             return
         started = time.monotonic()
         if not guard.mutex.acquire(timeout=max(0.0, timeout)):
+            _drop(self._guard_key, guard)
             raise Waited(self.path, time.monotonic() - started)
         try:
             self._take(started, timeout)
         except BaseException:
             guard.mutex.release()
+            _drop(self._guard_key, guard)
             raise
         guard.owner, guard.depth, guard.handle = me, 1, self._dir
 
@@ -211,8 +215,8 @@ class SharedStoreLock:
         thread.start()
 
     def release(self) -> None:
-        guard = _guard(self._guard_key)
-        if guard.owner != threading.get_ident():
+        guard = _found(self._guard_key)
+        if guard is None or guard.owner != threading.get_ident():
             raise RuntimeError(f"{self.path} released by a thread that does not hold it")
         guard.depth -= 1
         if guard.depth:
@@ -235,6 +239,7 @@ class SharedStoreLock:
             guard.handle = None
             guard.owner = None
             guard.mutex.release()
+            _drop(self._guard_key, guard)
             self._stop = None
             self._renewer = None
 

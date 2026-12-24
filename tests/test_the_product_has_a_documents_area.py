@@ -866,3 +866,19 @@ def test_the_module_asks_the_clone_to_check_the_audience_it_was_asked_for(
     out = _module().set_document_audience(PATHS["plan"], "client", actor=BOSS)
 
     assert out.ok and seen["audience"] == "client" and seen["new_path"] == "shared/notes/plan.pdf"
+
+
+def test_a_text_is_normalised_once_however_many_documents_are_held_against_it():
+    """Every document is compared with every card: the page of a large board took 37 seconds."""
+    from beeverforge.product import documents_view as view
+
+    view._norm.cache_clear()
+    quoted = "the total of an invoice is rounded to two decimals"
+    uses = view.Uses(cards=[(str(n), f"Card {n}", f"> {quoted}\n\nNumber {n}.")
+                            for n in range(60)])
+    for n in range(40):
+        used = view.usage(f"docs/{n}.md", f"Rule {n}", f"# Rule {n}\n\n{quoted.title()}.", uses)
+        assert len(used["cards"]) == min(60, view.MAX_USERS)
+        assert used["cards"][0]["passages"] == [quoted]
+
+    assert view._norm.cache_info().misses < 400, "60 cards and 40 documents, not their 2,400 pairs"

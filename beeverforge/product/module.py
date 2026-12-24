@@ -1526,10 +1526,16 @@ _FILING = {
                           "avisado e resolve."),
         "defect_failed": ("não consegui registrar esse problema agora. Nada foi escrito — o time "
                           "foi avisado e resolve."),
-        "ticket_unplaced": ("abri o cartão, mas ainda não consegui posicioná-lo no quadro — o "
-                            "time foi avisado e posiciona."),
+        "ticket_unplaced": ("abri o cartão, mas ainda não consegui posicioná-lo no quadro — "
+                            "tento de novo de hora em hora."),
         "defect_unplaced": ("registrei o problema, mas ainda não consegui posicionar o cartão no "
-                            "quadro — o time foi avisado e posiciona."),
+                            "quadro — tento de novo de hora em hora."),
+        "ticket_unplaced_by_hand": (
+            "abri o cartão, mas não consegui posicioná-lo no quadro — ele fica fora do quadro até "
+            "alguém o colocar lá."),
+        "defect_unplaced_by_hand": (
+            "registrei o problema, mas não consegui posicionar o cartão no quadro — ele fica fora "
+            "do quadro até alguém o colocar lá."),
         "queue_retried": ("não consegui colocar o {number} na fila agora — ficou anotado, e eu "
                           "tento de novo dentro de uma hora."),
         "queue_refused": ("não consegui colocar o {number} na fila agora. O time foi avisado e "
@@ -1547,10 +1553,16 @@ _FILING = {
                           "been told and will sort it out."),
         "defect_failed": ("I could not register that problem just now. Nothing was written — the "
                           "team has been told and will sort it out."),
-        "ticket_unplaced": ("I opened the card, but could not place it on the board yet — the "
-                            "team has been told and will place it."),
+        "ticket_unplaced": ("I opened the card, but could not place it on the board yet — I try "
+                            "again every hour."),
         "defect_unplaced": ("I registered the problem, but could not place the card on the board "
-                            "yet — the team has been told and will place it."),
+                            "yet — I try again every hour."),
+        "ticket_unplaced_by_hand": (
+            "I opened the card, but could not place it on the board — it stays off the board until "
+            "somebody places it there."),
+        "defect_unplaced_by_hand": (
+            "I registered the problem, but could not place the card on the board — it stays off "
+            "the board until somebody places it there."),
         "queue_retried": ("I could not put {number} in the queue just now — it is noted, and I "
                           "try again within the hour."),
         "queue_refused": ("I could not put {number} in the queue just now. The team has been "
@@ -3244,7 +3256,8 @@ class ProductModule:
         if withheld is None:
             return self._an_empty_view(turns, "its documents could not be judged", 0)
         try:
-            made = turn_view(turns, docs=docs, sources=sources, withheld=withheld)
+            made = turn_view(turns, docs=docs, sources=sources, withheld=withheld,
+                             copies=self._may_be_written_in())
         except Exception as exc:  # noqa: BLE001 — a view problem degrades, never raises
             fallback = shared if shared is not None else str(docs)
             log.warning("the view of %s could not be made from %s (%s)",
@@ -3256,6 +3269,15 @@ class ProductModule:
             return self._an_empty_view(turns, "the view could not be made", len(withheld))
         self._turn_view = str(made)
         return str(made)
+
+    def _may_be_written_in(self) -> bool:
+        """Whether a harness that reads this module's views is kept from writing by its
+        instructions alone, so that a view must hold copies and not links (#168)."""
+        from beeverforge.adapters.agent.base import PLANNERS_READ_ONLY_BY_INSTRUCTION
+        from beeverforge.adapters.agent.registry import harness_kind
+
+        return any(harness_kind(self.project, role) in PLANNERS_READ_ONLY_BY_INSTRUCTION
+                   for role in ("product", "techlead"))
 
     def _withheld_from_view(self, docs) -> list[str] | None:
         """The documentation's files this turn's view may not hold — its audience's reading
@@ -3357,8 +3379,9 @@ class ProductModule:
         sentence in the prompt, never the turn.
 
         `own` is the registry project's own repository: addressed by the registry's spelling and
-        read on the registry's declared base. Every other source is addressed as `sources:` spells
-        it and read on its own default branch, since the registry declares no branch for it.
+        read on the registry's declared base, else on the manifest's. Every other source is
+        addressed as `sources:` spells it and read on its own default branch, since the registry
+        declares no branch for it.
 
         A source brought up less than `BEEVERFORGE_SOURCES_FRESH_SECONDS` ago, for the same branch,
         is served as it was without asking its forge (#369): a commit pushed inside that window
@@ -3367,7 +3390,9 @@ class ProductModule:
             NOT_ADDRESSABLE,
             NOT_CHECKED_OUT,
             Checkout,
+            declared_elsewhere,
             fresh_for,
+            no_declared_branch,
             why_not,
         )
 
@@ -3391,6 +3416,15 @@ class ProductModule:
                               load_manifest_base_branch(self.project, default="") if own else "")
             if path is None:
                 return Checkout(why=why_not(cache.failure))
+            declared = declared_elsewhere(self.project, path) if own else ""
+            if declared:
+                # its own cache key, so that neither checkout is moved back and forth each turn
+                path = cache.sync(f"{self._source_key(repo)}--base", url, declared)
+                if path is None:
+                    log.warning("product: the base branch %s the manifest of %s declares could "
+                                "not be checked out (%s)", declared,
+                                getattr(self.project, "name", "?"), why_not(cache.failure))
+                    return Checkout(why=no_declared_branch(declared))
             if not cache.partial:
                 log.info("product: the source %s of %s was cloned WHOLE — its forge does not "
                          "serve partial clones", repo, getattr(self.project, "name", "?"))
@@ -4053,7 +4087,8 @@ class ProductModule:
             if filed is not None and filed.path and getattr(card, "delivered", False):
                 cited.setdefault((filed.number, filed.path), []).append(
                     ref_label(str(card.number)))
-        return [*ctx.corpus.findings, *removed_requirements(ctx.corpus, cited)]
+        return [*_with_their_cards(ctx.corpus, cards or []),
+                *removed_requirements(ctx.corpus, cited)]
 
     def _corpus_note(self) -> str:
         """Problems with the corpus travel WITH every operation (via `_role()`'s wrapper — the one
@@ -4599,7 +4634,7 @@ class ProductModule:
         return result
 
     def drop(self, number: int, *, actor: str, reason: str = "",
-             as_read: str = "", said_in: str = "") -> WriteResult:
+             as_read: str = "", said_in: str = "", replaced: str = "") -> WriteResult:
         """Record that a requirement will NOT be done — the act with no replacement.
 
         The lifecycle could write, agree and replace, and every one of those needs somebody to
@@ -4628,26 +4663,32 @@ class ProductModule:
                                                                       language=lang),
                                refusal=NOT_FOUND)
         cfg = getattr(self.project, "product", None)
+        # a second drop of a dropped text only settles what the first left behind
+        first = req.status != "dropped"
         try:
             dropped = self._corpus_changed(self._checked_write(
-                act=f"drop requirement {number}", kind="drop", text=f"REQ-{number:04d}",
+                act=f"drop requirement {number}", kind="drop",
+                text=f"REQ-{number:04d} {replaced}".strip(),
                 seen=None, against=(), found=lambda item: WriteResult(ok=True, existed=True),
                 write=lambda: drop_requirement(
                     docs_repo=ctx.link.docs_repo, clone_url=self._clone_url(ctx.link.docs_repo),
                     path=self._requirement_path(req),
                     number=number, dropped_by=actor, reason=reason, as_read=as_read,
+                    replaced=replaced,
                     base=getattr(cfg, "docs_branch", "main"), language=recorded(self.project)),
                 saved=_saved_in_the_repository))
             dropped = self._as_it_stands(dropped, number, "drop")
-            if dropped.ok:
+            if dropped.ok and first:
                 # WHAT THE REQUIREMENT WAS BLOCKED ON IS SETTLED (K4): it will not be done
                 from beeverforge.product import action_sessions, events
 
                 action_sessions.settle_requirement(self.project, number, how="dropped",
                                                    by=actor, language=lang)
                 events.requirement_gone(self.project, number, by=actor, said_in=said_in)
-                dropped = replace(dropped, also=self._its_cards_said(
-                    ctx.corpus, number, actor=actor, reason=reason, language=lang))
+                closed = self._its_cards_said(
+                    ctx.corpus, number, actor=actor, reason=reason, language=lang,
+                    **({"its_own": True} if replaced == "restore" else {}))
+                dropped = replace(dropped, also=f"{dropped.also} {closed}".strip())
             return dropped
         except Exception as exc:  # noqa: BLE001 — a chat listener must not see a traceback
             return _could_not(record_said("drop_failed", number=number, language=lang),
@@ -4666,7 +4707,7 @@ class ProductModule:
             return its_cards_are_closed([], [], unread=True, language=language)
 
     def _its_cards_go_too(self, corpus, number: int, *, actor: str, reason: str,
-                          language: str | None) -> str:
+                          language: str | None, its_own: bool = False) -> str:
         """The open cards that carried out dropped requirement `number`, or one it had replaced,
         closed in the name of whoever dropped it; what was closed, what could not be, and what has
         begun, in one sentence. A card left open was picked up and its change merged after the
@@ -4678,6 +4719,8 @@ class ProductModule:
         from beeverforge.product.voice import its_cards_are_closed
 
         def ends_at_it(cited: int | None) -> bool:
+            if its_own:     # what it had replaced is back in force, and so are its cards
+                return cited == number
             req = corpus.by_number(cited) if cited is not None else None
             end = corpus._chain_end(req) if req is not None else None
             return end is not None and end.number == number
@@ -5025,6 +5068,16 @@ class ProductModule:
             return [WriteResult(ok=False, refusal=NOT_WAITING, waits_for_code=True,
                                 detail=breakdown_waits_for_code(
                                     number=getattr(requirement, "number", 0), language=lang))]
+        from beeverforge.product.before_code import onboarding_missing_step
+
+        step = onboarding_missing_step(self.project)
+        if step:
+            from beeverforge.product.voice import breakdown_waits_for_onboarding
+
+            return [WriteResult(ok=False, refusal=NOT_WAITING, waits_for_code=True,
+                                detail=breakdown_waits_for_onboarding(
+                                    number=getattr(requirement, "number", 0), step=step,
+                                    language=lang))]
 
         # THE BOARD, READ ONCE AND USED TWICE. `_role()` puts it in the decomposition's prompt and
         # this set verifies every `already_on_board` the decomposition answers with. Priming
@@ -5635,14 +5688,14 @@ class ProductModule:
             # THE BOARD'S OWN NAME FOR THE KEY (#496) comes back with the answer — the one the
             # door placed it by, and the one the log says, because the person reading it looks
             # for that column on their board, not for the platform's word
-            placed, column = self._filed_through_the_door(str(ref), by=reported_by,
-                                                          tracker=tracker, board=board,
-                                                          owed=owed)
+            placed, column, retried = self._filed_through_the_door(
+                str(ref), by=reported_by, tracker=tracker, board=board, owed=owed,
+                just_filed=True)
             if not placed:
                 log.warning("BEEVERFORGE_PRODUCT_TICKET_NOT_PLACED ref=%s column=%s — the card "
                             "exists but has no column, so the queue cannot see it until a person "
                             "places it", ref, column)
-                detail = said["ticket_unplaced"]
+                detail = said["ticket_unplaced" if retried else "ticket_unplaced_by_hand"]
         return WriteResult(ok=True, ref=str(ref), url=url, detail=detail)
 
     def file_defect(self, *, restated: str, reported_by: str, violates: int | None,
@@ -5736,8 +5789,8 @@ class ProductModule:
         detail = ""
         if key:
             # THE DEFECT'S PROMISE GOES THROUGH THE DOOR WITH ITS FILING (#414)
-            placed, column = self._filed_through_the_door(
-                str(ref), by=reported_by, tracker=tracker, board=board,
+            placed, column, retried = self._filed_through_the_door(
+                str(ref), by=reported_by, tracker=tracker, board=board, just_filed=True,
                 owed=self._track_defect(key, conversation=conversation, requester=requester))
             if not placed:
                 # A `False` FROM THE BOARD IS THE INVISIBLE-CARD STATE, NOT A QUIETER SUCCESS.
@@ -5748,7 +5801,7 @@ class ProductModule:
                             "exists "
                             "but has no column, so the queue cannot see it until a person places "
                             "it", ref, column)
-                detail = said["defect_unplaced"]
+                detail = said["defect_unplaced" if retried else "defect_unplaced_by_hand"]
         if linked:
             self._said_on_the_delivered_cards(tracker, linked, ref, lang)
         return WriteResult(ok=True, ref=str(ref), detail=detail)
@@ -6427,6 +6480,16 @@ class ProductModule:
                                 load_manifest_base_branch(self.project, default=""))
         if path is None:
             return None, None
+        from beeverforge.product.sources import declared_elsewhere
+
+        declared = declared_elsewhere(self.project, path)
+        if declared:
+            path = RepoCache().sync(f"{self.project.name}-source--base", url, declared)
+            if path is None:
+                log.warning("product: the base branch %s the manifest of %s declares could not be "
+                            "checked out — the baseline has nothing to read", declared,
+                            self.project.name)
+                return None, None
         # THE WORKSPACE IS TOLD WHAT THE CHECKOUT ACTUALLY IS, not what this line hoped. Both
         # fields said `main` regardless, so on a `master` client every judgement the baseline
         # produced described its branch by a name that does not exist there.
@@ -6830,14 +6893,15 @@ class ProductModule:
                 return WriteResult(ok=True, ref=str(ref),
                                    detail=breakdown_said("unplaced_no_ref", language=lang),
                                    manual_verify=verified_by_a_person)
-        placed, column = self._filed_through_the_door(str(ref), by=filing.by, tracker=tracker,
-                                                      board=board)
+        placed, column, retried = self._filed_through_the_door(
+            str(ref), by=filing.by, tracker=tracker, board=board, just_filed=True)
         if board is not None and not placed:
             log.warning("BEEVERFORGE_PRODUCT_CARD_NOT_PLACED ref=%s column=%s — the card exists "
                         "but has no column, so the queue cannot see it until a person places it",
                         ref, column)
             return WriteResult(ok=True, ref=str(ref),
-                               detail=breakdown_said("unplaced", language=lang),
+                               detail=breakdown_said(
+                                   "unplaced" if retried else "unplaced_by_hand", language=lang),
                                manual_verify=verified_by_a_person)
         return WriteResult(ok=True, ref=str(ref), detail=elsewhere,
                            manual_verify=verified_by_a_person)
@@ -6917,7 +6981,8 @@ class ProductModule:
                 return
         elif stands != "":
             return
-        placed, column = self._filed_through_the_door(str(ref), by=by, tracker=tracker, board=board)
+        placed, column, _ = self._filed_through_the_door(str(ref), by=by, tracker=tracker,
+                                                         board=board)
         log.info("BEEVERFORGE_PRODUCT_FOUND_CARD_PLACED ref=%s column=%s placed=%s — a card an "
                  "earlier run of the breakdown wrote and never placed", ref, column, placed)
 
@@ -6990,11 +7055,14 @@ class ProductModule:
                           cause="the board could not say where a card filed now would start")
 
     def _filed_through_the_door(self, ref: str, *, by: str, tracker, board,
-                                owed: dict | None = None) -> tuple[bool, str]:
+                                owed: dict | None = None,
+                                just_filed: bool = False) -> tuple[bool, str, bool]:
         """THE CARD JUST WRITTEN GOES THROUGH ITS DOOR (ADR-0055, #414): `filed` puts it in the
         filing column — by the column's name, the board's own write it always was — and forgets
         the role's snapshot, recorded like every other change of a card. Returns whether it was
-        placed, and the board's own name for the column; `False` is the column-less card no queue
+        placed, the board's own name for the column, and whether the hourly round will place what
+        was not (`just_filed` says the card was written this moment, so it is recorded even while
+        the tracker cannot be read); `False` is the column-less card no queue
         can see (finding 56), which the caller says — naming the column as the board calls it. A
         placement the board refused is a failed effect of a RECORDED transition, so the hourly
         round places it again — "placement is repairable" used to be a comment.
@@ -7023,15 +7091,17 @@ class ProductModule:
                                by=str(by or "") or "the product role",
                                facts={"column": self.FILING_KEY if board is not None else "",
                                       "column_name": column,
+                                      **({"just_filed": True} if just_filed else {}),
                                       **({"owed": owed} if owed else {})},
                                tracker=tracker, board=board, columns={})
         except Exception as exc:  # noqa: BLE001 — the card exists; its placement is repairable
             log.info("card %s filed, and its door could not be gone through (%s)", ref, exc)
-            return False, column
+            return False, column, False
         if moved.refused:
             log.info("card %s filed, and its door refused it: %s", ref, moved.refused)
-            return False, column
-        return board is None or moved.outcome("place").startswith("placed"), column
+            return False, column, False
+        return (board is None or moved.outcome("place").startswith("placed"), column,
+                moved.recorded)
 
     def _in_repository_terms(self, value, home: str = "", *, product_wide: bool = False):
         """`_in_repository_terms(self, …)`, for a caller holding the module."""
@@ -7649,11 +7719,13 @@ class ProductModule:
                                                    project=getattr(self.project, "name", ""),
                                                    language=lang)))
                     else:
+                        why = getattr(board, "unasked", "")
                         out.append(WriteResult(
                             ok=False, refusal=NOT_REFUSED, ref=f"#{number}",
-                            detail=board_move_said("unreachable", ref=number,
-                                                   project=getattr(self.project, "name", ""),
-                                                   language=lang)))
+                            detail=" ".join(filter(None, [board_move_said(
+                                "unreachable", ref=number,
+                                project=getattr(self.project, "name", ""), language=lang),
+                                why if isinstance(why, str) else ""]))))
                     continue
             try:
                 # THROUGH THE CARD'S DOOR (ADR-0055, #414): placed in the queue by the board's own
@@ -7891,7 +7963,7 @@ class ProductModule:
         out: list[WriteResult] = []
         for number in numbers:
             try:
-                placed, column = self._filed_through_the_door(
+                placed, column, _ = self._filed_through_the_door(
                     f"#{number}", by=actor, tracker=tracker, board=board)
                 out.append(WriteResult(ok=placed, ref=f"#{number}", detail="" if placed else
                                        board_move_said("order_failed", language=lang, ref=number)))
@@ -10951,6 +11023,23 @@ def _delivered_as(loop, corpus) -> str:
     return (f"requirement {loop.subject}" + (f": {title}" if title else "")
             + (" (a reported defect)" if marks.get("defect") else "")
             + (f" ({cards})" if cards else ""))
+
+
+def _with_their_cards(corpus, cards) -> list:
+    """The corpus's findings, and on a requirement superseded by a dropped one the cards that cite
+    it, the delivered ones said as delivered."""
+    out = []
+    for f in corpus.findings:
+        if f.code == "superseded-by-dropped":
+            citing = [ref_label(str(c.number)) + (" (delivered)" if getattr(c, "delivered", False)
+                                                  else "")
+                      for c in cards
+                      if (req := corpus.by_number(_cited_requirement(
+                          getattr(c, "body", "") or "") or 0)) is not None and req.path == f.path]
+            if citing:
+                f = f.model_copy(update={"message": f"{f.message} Cited by {', '.join(citing)}."})
+        out.append(f)
+    return out
 
 
 def _errors_in(findings) -> list:

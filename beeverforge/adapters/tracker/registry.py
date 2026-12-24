@@ -291,7 +291,7 @@ _jira.settable_options = {  # type: ignore[attr-defined]
 #: writes.
 _azure_devops.settable_options = {  # type: ignore[attr-defined]
     "team": "text", "board": "text", "areas": "string_map",
-    "columns": "stage_map", "state_map": "stage_map",
+    "columns": "stage_map", "state_map": "stage_map", "scope_epic": "text",
     "identity": "identity", "identity_client_id": "text", "token_env": "credential",
 }
 

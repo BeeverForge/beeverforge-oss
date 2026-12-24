@@ -182,14 +182,14 @@ def stamp(outcome: str, reason: str, the_digest: str, *, by: str = "", at: str =
     return said
 
 
-def requirement_now(project, ticket) -> str:
+def requirement_now(project, ticket, *, cache=None) -> str:
     """The digest of the requirement `ticket` executes, as its next run would be handed it
     (`product_material.requirement_digest`) — `""` when there is none to compare or it could not
     be read, which is never a change. NEVER RAISES."""
     try:
         from beeverforge.runtime import product_material
 
-        return product_material.requirement_digest(project, ticket)
+        return product_material.requirement_digest(project, ticket, cache=cache)
     except Exception as exc:  # noqa: BLE001 — not known is not a change
         log.info("BEEVERFORGE_PRODUCT_REQUIREMENT_UNREAD project=%s card=%s — could not be read "
                  "for its digest (%s)", getattr(project, "name", "?"), getattr(ticket, "id", "?"),
@@ -251,9 +251,10 @@ class Ending:
 #: other event after an ending LIFTS it — a change through the platform (`edited`: a correction,
 #: a split corrected, a waits decision), an answer landed, a resume, a pull request, a delivery.
 #: A COMMENT READ AS AN INSTRUCTION (`instructed`) lifts nothing by itself: it is what a comment
-#: lifts a hold by, and only while its author's word may (`_who_lifts`).
+#: lifts a hold by, and only while its author's word may (`_who_lifts`). A SIZING (`sized`) is a
+#: record-only fact on the card and lifts nothing either.
 _NEUTRAL = frozenset({"promoted", "reordered", "filed", "promised", "parked", "refused",
-                      "skipped", "stopped", "discarded", "question_asked", "picked_up",
+                      "sized", "skipped", "stopped", "discarded", "question_asked", "picked_up",
                       "instructed", "amended"})
 
 
@@ -827,7 +828,7 @@ def held_for(project, ticket, *, tracker, history=None) -> Held | None:
 
 
 def _the_doors_judgement(project, card: str, history, ticket, thread, *, tracker,
-                         quiet: bool = False) -> Held | None:
+                         quiet: bool = False, cache=None) -> Held | None:
     """THE START DOOR'S JUDGEMENT OF `ticket` (`judge`), with what the door reads beside the card
     — ONE FUNCTION for the door (`held_for`) and for the one reading of a card's state
     (`awaiting_of`), so the two never judge a hold apart (the live check of 2026-12-15: the door
@@ -840,8 +841,8 @@ def _the_doors_judgement(project, card: str, history, ticket, thread, *, tracker
     they move (ready-before-the-lane). `quiet`: a reading of the card's state asks the door's rule
     for who lifts a hold (`_who_lifts`) without saying each refusal again."""
     endings = streak(history)
-    requirement = (requirement_now(project, ticket) if any(e.requirement for e in endings)
-                   else "")
+    requirement = (requirement_now(project, ticket, cache=cache)
+                   if any(e.requirement for e in endings) else "")
     return judge(card, history, ticket, thread, requirement=requirement,
                  commits_now=lambda: _commits_now(project, ticket),
                  branch_tip=lambda: _branch_tip(project, ticket),
@@ -1044,7 +1045,7 @@ AS_RECORDED = "BEEVERFORGE_AWAITING_AS_RECORDED"
 
 
 def awaiting_of(project, card: str, history, *, ticket=None, thread=None,
-                tracker=None) -> Ending | None:
+                tracker=None, cache=None) -> Ending | None:
     """THE ONE READING OF WHETHER `card` AWAITS REFINEMENT NOW (the live check of 2026-12-15: a
     person's instruction lifted a card's hold, the Tech Lead queued it, and its state was still
     said to be awaiting refinement — read from the record alone). The record's refinement, while
@@ -1092,7 +1093,7 @@ def awaiting_of(project, card: str, history, *, ticket=None, thread=None,
                                                        quiet=True))
     try:
         held = _the_doors_judgement(project, card, history, ticket, thread, tracker=tracker,
-                                    quiet=True)
+                                    quiet=True, cache=cache)
     except Exception as exc:  # noqa: BLE001 — Unread above all: the record's word, held to its text
         # an ending recorded with no digest holds nothing at the door, and is no refinement awaited
         # here either; a thread that could not be read (said above) leaves the card as recorded
@@ -1125,7 +1126,10 @@ def awaiting_in(project, tickets: dict | None = None, *, tracker=None) -> dict[s
         histories = record.cards(sink, str(getattr(project, "name", "") or ""))
     except Exception as exc:  # noqa: BLE001 — the caller says it as unknown
         raise Unreadable(str(exc)[:160]) from exc
+    from beeverforge.runtime.repo_cache import OneRead
+
     out: dict[str, Ending] = {}
+    documents = OneRead()     # brought up once for the board, never once for each of its cards
     for card, history in histories.items():
         ref = str(card).lstrip("#")
         if awaiting_refinement(history) is None:
@@ -1138,7 +1142,7 @@ def awaiting_in(project, tickets: dict | None = None, *, tracker=None) -> dict[s
 
                 tracker = tracker_for(project)
             found = awaiting_of(project, ref, history, ticket=(tickets or {}).get(ref),
-                                tracker=tracker)
+                                tracker=tracker, cache=documents)
         if found is not None:
             out[ref] = found
     return out

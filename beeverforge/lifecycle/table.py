@@ -38,6 +38,7 @@ class CardEvent(StrEnum):
     FILED = "filed"
     PROMOTED = "promoted"
     REORDERED = "reordered"
+    SIZED = "sized"
     PICKED_UP = "picked_up"
     REFUSED = "refused"
     QUESTION_ASKED = "question_asked"
@@ -221,6 +222,10 @@ ALLOWED: dict[CardEvent, frozenset[State]] = {
     # park it resumes. Never a card that is done or gone, which no job works on
     CardEvent.PICKED_UP: frozenset({State.BACKLOG, State.TODO, State.RUNNING,
                                     State.WAITING_ON_A_PERSON, State.MERGED, State.STAGED}),
+    # THE SIZER JUDGED THE CARD (2026-12-20): a fact about what the pre-flight judged, recorded
+    # on every open card before it takes the lane. It moves nothing (`MOVES_NOTHING`)
+    CardEvent.SIZED: frozenset({State.BACKLOG, State.TODO, State.RUNNING,
+                                State.WAITING_ON_A_PERSON, State.MERGED, State.STAGED}),
     # A PERSON'S COMMENT ON A HELD CARD, READ AS AN INSTRUCTION (2026-12-15): the order reader of
     # the Tech Lead's answer found that it supplies what was missing, corrects the card or tells
     # the factory to run it again — never a question. Where a held card is: no job holds it, so
@@ -277,8 +282,8 @@ WHERE_NO_BOARD_PLACES_IT: frozenset[CardEvent] = frozenset({
     CardEvent.DELIVERED, CardEvent.ADJUSTED, CardEvent.FILED, CardEvent.PROMOTED,
     CardEvent.REORDERED, CardEvent.EDITED, CardEvent.QUESTION_ASKED, CardEvent.REFUSED,
     CardEvent.PR_OPENED, CardEvent.MERGED, CardEvent.PROMISED, CardEvent.PICKED_UP,
-    CardEvent.INSTRUCTED, CardEvent.AMENDED, CardEvent.HELD_BEHIND, CardEvent.HOLD_LIFTED,
-    *READ_FROM_THE_RECORD})
+    CardEvent.SIZED, CardEvent.INSTRUCTED, CardEvent.AMENDED, CardEvent.HELD_BEHIND,
+    CardEvent.HOLD_LIFTED, *READ_FROM_THE_RECORD})
 
 #: THE EVENTS THAT MOVE NOTHING (#414): what they record is a fact about the card's promises, never
 #: where the card is — no column, no write to the card, no snapshot to forget, and the state after
@@ -295,8 +300,9 @@ WHERE_NO_BOARD_PLACES_IT: frozenset[CardEvent] = frozenset({
 #: A SENTENCE OF ITS BODY BROUGHT UP TO DATE (`amended`): the write is the caller's, the record
 #: says who made it and why, and the card stays where it was — delivered, closed or under a job.
 MOVES_NOTHING: frozenset[CardEvent] = frozenset({CardEvent.PROMISED, CardEvent.PICKED_UP,
-                                                 CardEvent.INSTRUCTED, CardEvent.AMENDED,
-                                                 CardEvent.HELD_BEHIND, CardEvent.HOLD_LIFTED})
+                                                 CardEvent.SIZED, CardEvent.INSTRUCTED,
+                                                 CardEvent.AMENDED, CardEvent.HELD_BEHIND,
+                                                 CardEvent.HOLD_LIFTED})
 
 #: THE ROWS THAT STOP AT A FAILED WRITE TO THE CARD — the one exception to "one effect failing
 #: does not stop the next" (`executor.apply`). A question waits only on a card that was parked for
@@ -686,6 +692,11 @@ def _row(event: CardEvent, facts: Mapping[str, object]) -> tuple[Effect, ...]:
     if event is CardEvent.PICKED_UP:
         # A JOB BEGAN: the fact is what the record was missing, and nothing follows it — the box
         # marks the column, and nobody is told a start
+        return ()
+    if event is CardEvent.SIZED:
+        # THE SIZER JUDGED THE CARD: the record carries what it judged as numbers and codes
+        # (`activities._sizer_facts`), and nothing follows it — the card stays where it is, and
+        # nobody is told a sizing
         return ()
     if event is CardEvent.INSTRUCTED:
         # A COMMENT READ AS AN INSTRUCTION (2026-12-15): the fact is what the start door lifts a

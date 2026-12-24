@@ -28,7 +28,7 @@ import threading
 import time
 from pathlib import Path
 
-from beeverforge.adapters.lock.base import Waited, _guard
+from beeverforge.adapters.lock.base import Waited, _claim, _drop, _found
 
 #: How often the thread at the head of the queue asks the file again. Short, because a hold is a
 #: comparison and a push — seconds — and the waiter should not add a noticeable fraction to it.
@@ -43,16 +43,19 @@ class FileLock:
 
     def held_here(self) -> bool:
         """Whether the CALLING thread holds it."""
-        return _guard(self.path).owner == threading.get_ident()
+        guard = _found(self.path)
+        return guard is not None and guard.owner == threading.get_ident()
 
     def acquire(self, *, timeout: float) -> None:
-        guard = _guard(self.path)
+        guard = _claim(self.path)
         me = threading.get_ident()
         if guard.owner == me:
             guard.depth += 1
+            _drop(self.path, guard)  # the hold already claims it
             return
         started = time.monotonic()
         if not guard.mutex.acquire(timeout=max(0.0, timeout)):
+            _drop(self.path, guard)
             raise Waited(self.path, time.monotonic() - started)
         try:
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
@@ -74,12 +77,13 @@ class FileLock:
                 raise
         except BaseException:
             guard.mutex.release()
+            _drop(self.path, guard)
             raise
         guard.owner, guard.depth, guard.handle = me, 1, handle
 
     def release(self) -> None:
-        guard = _guard(self.path)
-        if guard.owner != threading.get_ident():
+        guard = _found(self.path)
+        if guard is None or guard.owner != threading.get_ident():
             raise RuntimeError(f"{self.path} released by a thread that does not hold it")
         guard.depth -= 1
         if guard.depth:
@@ -90,6 +94,7 @@ class FileLock:
         finally:
             handle.close()
             guard.mutex.release()
+            _drop(self.path, guard)
 
     @contextlib.contextmanager
     def held(self, *, timeout: float):

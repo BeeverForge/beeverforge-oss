@@ -325,6 +325,8 @@ PARAMS: dict[str, str] = {
     "numbers": "the ticket numbers, comma-separated, e.g. `87,88,91`",
     "limit": "how many rows to return at most; the default is this deployment's",
     "force": "`true` to proceed past a check that would otherwise stop it — say why in `reason`",
+    "dry_run": "`true` to show the change and write nothing — the answer's `data.diff` names each "
+               "path's old and new value, and the registry is not touched",
     # words a human will read afterwards
     "reason": "one sentence a person will read later, saying WHY — it is stored and shown",
     "comment": "a sentence posted on the pull request as this platform's own voice",

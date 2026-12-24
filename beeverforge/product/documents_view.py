@@ -30,6 +30,7 @@ import hashlib
 import logging
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
 log = logging.getLogger("beeverforge.product.documents")
@@ -131,6 +132,9 @@ def audience_refusal(path: str, audience: str, record) -> tuple[str, str] | None
     return None
 
 
+#: KEPT BETWEEN READS: each document is held against every card, and the same few hundred texts were
+#: normalised again for each pair (on a board of 390 cards the page took 37 seconds, 7 with this).
+@lru_cache(maxsize=4096)
 def _norm(text: str) -> str:
     return " ".join(re.sub(r"[|>*_`#]", " ", str(text or "")).lower().split())
 

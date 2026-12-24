@@ -166,6 +166,11 @@ def reason(hits: tuple[str, ...], total: int | None = None, *,
     out means `hits` is all there was.
     """
     if unreadable_floor:
+        from beeverforge.policy import gate_overlay
+
+        if gate_overlay.refusal():
+            return ("this deployment's gate overlay is refused, so nothing can be cleared to "
+                    f"merge by itself — {gate_overlay.refusal()}")
         # BLAME THE RIGHT PARTY. `floor_reason` and `org_default_validation` already say this shape
         # of sentence for the same situation: nothing here is a finding about the client's code.
         return ("this deployment could not read its own protected-path floor, so nothing can be "

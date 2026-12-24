@@ -52,6 +52,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
+from beeverforge.contracts.labels import label_key, labels_of
 from beeverforge.language import variant
 from beeverforge.observability import limits
 from beeverforge.product import readiness
@@ -70,6 +71,39 @@ TITLE_LIMIT = 80
 TITLE_SHORTENED = "BEEVERFORGE_CARD_TITLE_SHORTENED"
 
 _ELLIPSIS = "…"
+
+
+def labels_in_use(project, tickets) -> list[str]:
+    """The labels a card of this project may be filed with: those its board's cards carry and those
+    its `pickup_priority` names, each in its first spelling; the platform's own marks left out."""
+    kept: dict[str, str] = {}
+    named = [*(getattr(project, "pickup_priority", None) or []),
+             *(label for t in tickets or () for label in getattr(t, "labels", None) or ())]
+    for label in named:
+        if not label_key(label).startswith("beeverforge"):
+            kept.setdefault(label_key(label), str(label).strip())
+    return list(kept.values())
+
+
+def spelled_labels(project, tickets, wanted) -> tuple[list[str], list[str]]:
+    """`(the labels as the board spells them, those it does not use)` of `wanted`."""
+    known = {label_key(label): label for label in labels_in_use(project, tickets)}
+    asked = labels_of(wanted)
+    return ([known[label_key(a)] for a in asked if label_key(a) in known],
+            [a for a in asked if label_key(a) not in known])
+
+
+def label_card(tracker, ref: str, labels) -> list[str]:
+    """Put `labels` on card `ref`; the ones the tracker did not take, said in the log."""
+    failed: list[str] = []
+    for label in labels:
+        try:
+            tracker.add_label(str(ref), label)
+        except Exception as exc:  # noqa: BLE001 — the card exists; the label is what is lost
+            log.warning("BEEVERFORGE_PRODUCT_LABEL_NOT_WRITTEN card=%s label=%s (%s)", ref, label,
+                        str(exc)[:160])
+            failed.append(label)
+    return failed
 
 
 def shortened(title: str, limit: int = TITLE_LIMIT) -> str:

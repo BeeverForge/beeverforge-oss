@@ -51,24 +51,43 @@ class Lock(Protocol):
 class _Guard:
     """One lock as THIS process holds it: which thread, how deeply, on which backend state."""
 
-    __slots__ = ("depth", "handle", "mutex", "owner")
+    __slots__ = ("depth", "handle", "mutex", "owner", "users")
 
     def __init__(self) -> None:
         self.mutex = threading.Lock()
         self.owner: int | None = None
         self.depth = 0
         self.handle = None
+        self.users = 0
 
 
-#: One guard per lock this process has taken — bounded by the products and the registry projects
-#: this deployment serves (a semaphore and two stores each), never by traffic.
+#: One guard per lock some thread of this process holds or waits for, and none otherwise: there is
+#: a lock per conversation, so a guard kept after its last user would grow with traffic.
 _GUARDS: dict[str, _Guard] = {}
 _GUARDS_LOCK = threading.Lock()
 
 
-def _guard(path: str) -> _Guard:
+def _claim(path: str) -> _Guard:
+    """The guard of `path`, kept until the matching `_drop`."""
     with _GUARDS_LOCK:
-        return _GUARDS.setdefault(path, _Guard())
+        guard = _GUARDS.get(path)
+        if guard is None:
+            guard = _GUARDS[path] = _Guard()
+        guard.users += 1
+        return guard
+
+
+def _drop(path: str, guard: _Guard) -> None:
+    with _GUARDS_LOCK:
+        guard.users -= 1
+        if not guard.users:
+            del _GUARDS[path]
+
+
+def _found(path: str) -> _Guard | None:
+    """The guard of `path` while somebody uses it, without claiming it."""
+    with _GUARDS_LOCK:
+        return _GUARDS.get(path)
 
 
 def held_context(lock: Lock, timeout: float):

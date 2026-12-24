@@ -71,6 +71,7 @@ from pathlib import Path
 from beeverforge import gitcredential, gitowner, gitpin
 from beeverforge.adapters import gitworktrees
 from beeverforge.locks import Lock, lock_for
+from beeverforge.util.joined import Joined
 
 #: WARNINGS, NOT `print`. These two lines are the cache degrading, and they used to go to
 #: stdout — so they landed ABOVE `beeverforge doctor`'s table, in the middle of a command
@@ -465,6 +466,23 @@ def _a_snapshot_holds_its_configuration(master: Path) -> bool:
     return shared
 
 
+#: Those who wait together for one checkout share the sync that began after they asked.
+_SYNCS: Joined[Path | None] = Joined(256)
+
+
+class OneRead:
+    """A cache that brings each checkout up ONCE, for one reading that asks it card after card."""
+
+    def __init__(self, cache: RepoCache | None = None) -> None:
+        self._cache, self._paths = cache or RepoCache(), {}
+
+    def sync(self, project: str, clone_url: str, base_branch: str = "") -> Path | None:
+        what = (project, clone_url, base_branch)
+        if what not in self._paths:
+            self._paths[what] = self._cache.sync(project, clone_url, base_branch)
+        return self._paths[what]
+
+
 class RepoCache:
     def __init__(self, root: Path | None = None) -> None:
         self.root = Path(root) if root else default_root()
@@ -489,6 +507,10 @@ class RepoCache:
 
         `project` is only a cache key, so one project may keep several checkouts under distinct
         keys (its code, its documentation repo) without them colliding."""
+        return _SYNCS.read((str(self.root), project, clone_url, base_branch),
+                           lambda: self._synced(project, clone_url, base_branch))
+
+    def _synced(self, project: str, clone_url: str, base_branch: str) -> Path | None:
         try:
             with _key_lock(self.root, project).held(timeout=_LOCK_WAIT_SECONDS):
                 try:

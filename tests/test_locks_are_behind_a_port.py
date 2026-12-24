@@ -451,3 +451,35 @@ def test_a_products_lock_is_the_same_from_two_journal_roots(tmp_path, monkeypatc
     finally:
         release.set()
         thread.join(5)
+
+
+@pytest.mark.parametrize("chosen", ["file", "shared"])
+def test_a_lock_nobody_holds_or_waits_for_keeps_nothing_in_the_process(
+        tmp_path, monkeypatch, chosen):
+    from beeverforge.adapters.lock import base
+    from beeverforge.locks import Waited, lock_for
+
+    monkeypatch.setenv("BEEVERFORGE_LOCK", chosen)
+    monkeypatch.setenv("BEEVERFORGE_LOCK_STORE", str(tmp_path / "store"))
+    before = set(base._GUARDS)
+    lock = lock_for(tmp_path / "one.lock")
+    with lock.held(timeout=1):
+        with lock.held(timeout=1):
+            refused = []
+
+            def contend() -> None:
+                try:
+                    lock.acquire(timeout=0)
+                except Waited:
+                    refused.append(True)
+
+            other = threading.Thread(target=contend)
+            other.start()
+            other.join(timeout=10)
+        assert refused == [True]
+        assert lock.held_here()
+
+    assert not lock.held_here()
+    assert set(base._GUARDS) == before
+    with pytest.raises(RuntimeError):
+        lock.release()

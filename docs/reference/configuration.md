@@ -118,13 +118,26 @@ projects:
       image: mycorp.azurecr.io/ci-base:2026.7 # what your CI already runs on
       pull_credential: file:acme-registry     # a REFERENCE to the registry's secret, never the secret
       pull_username: ci-bot                   # the registry user it belongs to
+      env: [ACME_PACKAGE_TOKEN]               # NAMES the box may receive, never their values
       network: beeverforge-egress                    # bound what agent code can reach
-      cache_volume: beeverforge_cache                # skip a full install per job
+      # cache_volume: beeverforge_cache              # not beside setup_identity_env below
       feeds: {identity: workload, identity_client_id: "…"}   # who reads the private NuGet feeds: never the identity a forge merges with (docs/setup/azure-devops.md)
       cpus: "4"
       memory: "8g"
       setup_identity_env: ACME_FEED_TOKEN     # what `setup:` alone reads a minted token from (unset: nothing)
 ```
+
+**Every option above is written through a verb; the file stays readable and is never edited by
+hand.** `beeverforge project set-box-options <name> <key=value>…` sets the box options besides
+`image` (an empty value or `null` clears one; `env` and `pull_credential` never name a factory,
+forge or tracker credential or the worker's own cloud keys, and `cache_volume` and `network` are docker names, not `host`); `beeverforge project set-forge-options <name>
+identity=workload [identity_client_id=<client-id>] [token_env=<NAME>]` sets the forge's workload
+identity and credential variable; `beeverforge project set-tracker-options <name> <key=value>…`
+sets the tracker's; and `project add --option axis.key=value` takes the same keys at registration.
+`set-box-options`, `set-forge-options` and `set-tracker-options` have `--dry-run` to print the old
+and new value of every changed option and write nothing; `null` clears an option, so a credential
+switches between a token and the workload identity without an edit. `beeverforge doctor <name>` names any key the model does
+not know and where each option in effect comes from.
 
 **`box.setup_identity_env` hands `setup:`, and nothing else in the box, a token minted from the
 machine's identity**, for a private package source on a deployment that stores no token. It names the
@@ -432,6 +445,8 @@ harnesses never touches an image — they are mounted, not baked ([ADR-0037](../
 **`box`** is only honoured by the container box. On a Fargate deployment `box.image` **raises**
 rather than being ignored, and the other four warn — a setting that looks configured and is not is
 this codebase's most expensive recurring defect, and refusing loudly is cheaper than a silent lie.
+The verbs above are the documented way to change every option; a registry that already holds a tag
+in `box.image` keeps resolving as it did until that project sets one by digest.
 
 **`preview`** — what the OPERATOR decides about a project's previews, written with `beeverforge
 project set-preview <name>` and read back with `beeverforge project show <name>`:
@@ -675,6 +690,8 @@ read or ignored, never their values; rename them to `BEEVERFORGE_*` before 1.1, 
 | `BEEVERFORGE_BACKUP_KEEP_DAYS` | how many days an archive is kept. Unset → `30`; a value that is not a positive whole number is said in the log and `30` is used. It is also the longest a deleted conversation can still exist in a backup |
 | `BEEVERFORGE_NOTIFIER_FALLBACK` | the deployment-wide fallback notifier, as a KIND on the notifier axis — where speech goes when a project's own channel cannot carry it, and where a project with no channel is spoken to. Unset → the panel. `telegram` is the row the `beeverforge-slack` package declares (it reads `BEEVERFORGE_TELEGRAM_BOT_TOKEN` and `BEEVERFORGE_TELEGRAM_CHAT_ID`; the core reads neither). A declared kind nobody installed, or a row that cannot post, is a warning naming what is missing — never silently the panel |
 | `BEEVERFORGE_GUIDELINES_DIR` | the DEPLOYMENT's own guidelines (#318): a directory whose `*.md` are inlined into every job **after** the framework baseline and **before** the project's own `docs.guidelines`, and whose `reference/*.md` are INDEXED and read on demand. An OPERATOR setting, read from the environment and nowhere else — never a manifest, never an add-on, because it decides what every job on the deployment reads. Paths are contained: a symlink leading out of it is ignored with a warning. On a box that ISOLATES, the directory is mounted read-only into the box and the index names that mount; on compose it must ALSO be visible to the worker **at the same absolute path as on the host** (like `BEEVERFORGE_WORK_DIR`), because the worker reads the documents and the host's daemon resolves the bind |
+| `BEEVERFORGE_GATE_OVERLAY` | the DEPLOYMENT's gate overlay: an operator-owned `gates.yaml` merged between the shipped `org_defaults/floor.yaml` and every project. It may only tighten the floor — add a `validate:` gate (filed as `deployment.<role>`, which no project, component or preset may name), add a `protected_paths:` glob, or promote a shipped advisory baseline role to blocking with `advisory: false`. Any other key, any attempt to replace, weaken or drop a baseline gate or path, is refused. Read from the environment only, never from a manifest or an add-on. Unset: installations are unchanged. Unreadable or refused: workers, the panel and the CLI stop before starting, `doctor` reports the `gate_overlay` line, and `explain` refuses; the stamp is in the log as `BEEVERFORGE_GATE_OVERLAY_APPLIED` |
+| `BEEVERFORGE_GATE_OVERLAY_KIND` | how `BEEVERFORGE_GATE_OVERLAY` is read: `dir` (unset means this) names a read-only mounted directory holding `gates.yaml` — group/other write bits are refused (`BEEVERFORGE_GATE_OVERLAY_WRITABLE`), a link outside the directory is refused (`BEEVERFORGE_GATE_OVERLAY_UNREADABLE`), and the stamp carries the file's SHA-256 and checkout commit — or `bundle` names a `.tar.gz` pinned as `<reference>#sha256=<64 hex>`: required and verified (`BEEVERFORGE_GATE_OVERLAY_UNVERIFIED`), unpacked without links or paths that leave its directory, cached by digest, and stamped with its `version` file and digest. An unknown kind refuses by name (`known: bundle, dir`) |
 | `BEEVERFORGE_PROMPT_BUDGET` | how many BYTES of the brief a pass is handed may take beside its role prompt — the card, the plan, the knowledge map, a repair's failure log, the reference index and every declared document together (ADR-0056). Unset → 160,000 bytes; `off` → no bound, every document inlined. The project's own guidelines are kept first, then the decision records newest first, then the operator's, and every document left out or cut is named in the prompt by the path the agent can open it at. An OPERATOR setting, read from the worker's environment and never from a manifest. Any other value is refused by name: `beeverforge doctor` fails its `documents` line and every job holds before a pass |
 | `BEEVERFORGE_ROLE` | what `beeverforge doctor` calls the container it runs in, on its `pid_headroom` line: the compose stack's file sets `worker` and `panel`. Unset → `container <hostname>` |
 | `BEEVERFORGE_LOG_DIR` | where the job journals are written and read — the panel's **Logs** button, and the free counterpart of a cloud log group. The worker and the panel must agree |
