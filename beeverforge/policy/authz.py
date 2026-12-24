@@ -130,7 +130,8 @@ def _host_approver_roles(subject: Subject, env=None) -> set[str]:
         log.error("BEEVERFORGE_APPROVER_STORE_UNREADABLE %s", stored.unreadable)
     if stored.malformed:
         log.warning("BEEVERFORGE_APPROVER_ENTRY_UNUSABLE %s", stored.unusable)
-    if any(str(login) in names for login in stored.logins):
+    # AN ENTRY IS A PERSON'S LOGIN, never a group: a directory chooses its own group names
+    if str(getattr(subject, "id", "") or "") in stored.logins:
         roles.add(APPROVER)
     return roles
 
@@ -148,7 +149,7 @@ def _approver_store_problem(subject: Subject, env=None) -> str:
         return f"the legacy approver store could not be read ({type(exc).__name__})"
     if stored.problem:
         return stored.unreadable
-    if any(name in stored.malformed for name in _names(subject)):
+    if _names(subject) and str(getattr(subject, "id", "") or "") in stored.malformed:
         return stored.unusable
     return ""
 

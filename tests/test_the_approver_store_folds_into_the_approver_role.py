@@ -69,8 +69,8 @@ def test_legacy_store_entries_are_approver_role_holders_with_scrypt_and_sha256(
     })
 
     for who in ("ana@acme.example", "old@acme.example"):
-        assert "approver" in authz.roles_of(Subject(id=who, via="local")), who
-    assert "approver" not in authz.roles_of(Subject(id="other@acme.example", via="local"))
+        assert "approver" in authz.roles_of(Subject(id=who, via="local"), env=os.environ), who
+    assert "approver" not in authz.roles_of(Subject(id="other@acme.example", via="local"), env=os.environ)
 
     monkeypatch.delenv("BEEVERFORGE_APPROVERS_FILE", raising=False)
     monkeypatch.setenv("BEEVERFORGE_APPROVERS", json.dumps({
@@ -78,7 +78,15 @@ def test_legacy_store_entries_are_approver_role_holders_with_scrypt_and_sha256(
         "old@acme.example": legacy,
     }))
     for who in ("ana@acme.example", "old@acme.example"):
-        assert "approver" in authz.roles_of(Subject(id=who, via="local")), who
+        assert "approver" in authz.roles_of(Subject(id=who, via="local"), env=os.environ), who
+
+
+def test_a_group_named_like_a_store_login_is_not_that_person(tmp_path, monkeypatch):
+    _file_store(tmp_path, monkeypatch, {"ana": approvals.hash_password("a-password")})
+
+    member = Subject(id="bia@acme.example", via="oidc", groups=("ana",))
+
+    assert "approver" not in authz.roles_of(member, env=os.environ)
 
 
 def test_the_default_approvers_json_grants_the_approver_role(tmp_path, monkeypatch):
@@ -93,7 +101,7 @@ def test_the_default_approvers_json_grants_the_approver_role(tmp_path, monkeypat
     monkeypatch.delenv("BEEVERFORGE_APPROVERS_FILE", raising=False)
 
     for who in ("ana@acme.example", "old@acme.example"):
-        assert "approver" in authz.roles_of(Subject(id=who, via="local")), who
+        assert "approver" in authz.roles_of(Subject(id=who, via="local"), env=os.environ), who
 
 
 def test_the_former_environment_names_carry_the_approver_role(tmp_path, monkeypatch):
@@ -101,7 +109,7 @@ def test_the_former_environment_names_carry_the_approver_role(tmp_path, monkeypa
     monkeypatch.setenv("OPENFACTORY_APPROVERS", json.dumps({
         "ana@acme.example": approvals.hash_password("new-password")}))
     former_names.carry_over()
-    assert "approver" in authz.roles_of(Subject(id="ana@acme.example", via="local"))
+    assert "approver" in authz.roles_of(Subject(id="ana@acme.example", via="local"), env=os.environ)
 
     monkeypatch.delenv("BEEVERFORGE_APPROVERS", raising=False)
     path = tmp_path / "legacy-approvers.json"
@@ -109,7 +117,7 @@ def test_the_former_environment_names_carry_the_approver_role(tmp_path, monkeypa
         "old@acme.example": hashlib.sha256(b"old-password").hexdigest()}))
     monkeypatch.setenv("OPENFACTORY_APPROVERS_FILE", str(path))
     former_names.carry_over()
-    assert "approver" in authz.roles_of(Subject(id="old@acme.example", via="local"))
+    assert "approver" in authz.roles_of(Subject(id="old@acme.example", via="local"), env=os.environ)
 
 
 def test_a_malformed_legacy_entry_is_never_granted_and_is_said(tmp_path, monkeypatch, caplog):
@@ -119,8 +127,8 @@ def test_a_malformed_legacy_entry_is_never_granted_and_is_said(tmp_path, monkeyp
     })
     caplog.set_level(logging.DEBUG, logger="beeverforge.policy")
 
-    assert "approver" not in authz.roles_of(Subject(id="bad@acme.example", via="local"))
-    assert "approver" in authz.roles_of(Subject(id="good@acme.example", via="local"))
+    assert "approver" not in authz.roles_of(Subject(id="bad@acme.example", via="local"), env=os.environ)
+    assert "approver" in authz.roles_of(Subject(id="good@acme.example", via="local"), env=os.environ)
     assert "BEEVERFORGE_APPROVER_ENTRY_UNUSABLE" in caplog.text
     assert "bad@acme.example" in caplog.text
 
@@ -137,24 +145,24 @@ def test_the_approver_verbs_grant_and_revoke_the_role_with_a_deprecation_notice(
     assert added.exit_code == 0, added.output
     assert "deprecated" in added.output.lower()
     assert "roles:" in added.output and "group map" in added.output
-    assert "approver" in authz.roles_of(Subject(id="ana@acme.example", via="local"))
+    assert "approver" in authz.roles_of(Subject(id="ana@acme.example", via="local"), env=os.environ)
 
     again = runner.invoke(cli_app, ["approver", "add", "ana@acme.example"],
                           input="pw-654321\npw-654321\n")
     assert again.exit_code == 0, again.output
     assert "deprecated" in again.output.lower()
     assert sorted(json.loads(path.read_text())) == ["ana@acme.example"]
-    assert "approver" in authz.roles_of(Subject(id="ana@acme.example", via="local"))
+    assert "approver" in authz.roles_of(Subject(id="ana@acme.example", via="local"), env=os.environ)
 
     removed = runner.invoke(cli_app, ["approver", "remove", "ana@acme.example"])
     assert removed.exit_code == 0, removed.output
     assert "deprecated" in removed.output.lower()
-    assert "approver" not in authz.roles_of(Subject(id="ana@acme.example", via="local"))
+    assert "approver" not in authz.roles_of(Subject(id="ana@acme.example", via="local"), env=os.environ)
 
     repeat = runner.invoke(cli_app, ["approver", "remove", "ana@acme.example"])
     assert "Traceback" not in repeat.output
     assert json.loads(path.read_text()) == {}
-    assert "approver" not in authz.roles_of(Subject(id="ana@acme.example", via="local"))
+    assert "approver" not in authz.roles_of(Subject(id="ana@acme.example", via="local"), env=os.environ)
 
 
 # ── criterion 3: a corrupt store says why, and a stopped step leaves nothing half done ──────────
@@ -187,14 +195,14 @@ def test_a_corrupt_store_is_a_visible_reason_and_is_not_granted(tmp_path, monkey
     (tmp_path / "approvers.json").write_text("{not json")
     caplog.set_level(logging.DEBUG, logger="beeverforge.policy")
 
-    assert "approver" not in authz.roles_of(Subject(id="ana@acme.example", via="local"))
+    assert "approver" not in authz.roles_of(Subject(id="ana@acme.example", via="local"), env=os.environ)
     assert "BEEVERFORGE_APPROVER_STORE_UNREADABLE" in caplog.text
     assert "not JSON" in caplog.text
 
     caplog.clear()
     monkeypatch.delenv("BEEVERFORGE_APPROVERS_FILE", raising=False)
     monkeypatch.setenv("BEEVERFORGE_APPROVERS", "{not json")
-    assert "approver" not in authz.roles_of(Subject(id="ana@acme.example", via="local"))
+    assert "approver" not in authz.roles_of(Subject(id="ana@acme.example", via="local"), env=os.environ)
     assert "BEEVERFORGE_APPROVER_STORE_UNREADABLE" in caplog.text
     assert "not JSON" in caplog.text
 
