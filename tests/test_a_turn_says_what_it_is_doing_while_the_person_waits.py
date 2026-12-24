@@ -43,6 +43,7 @@ from beeverforge.runtime.temporal import TASK_QUEUE
 from beeverforge.runtime.temporal import activities as acts
 from beeverforge.runtime.temporal.activities import conversation_report, conversation_turn
 from beeverforge.runtime.temporal.conversation import ConversationWorkflow
+from tests.what_the_engine_holds import said_back
 
 LANG, AGENT = "pt-BR", "Nina"
 
@@ -377,7 +378,7 @@ async def test_the_stages_reach_the_presence_in_order_PAST_the_bound_and_go_with
         done = await _presence_until(handle, lambda p: p["working"] == 0)
         assert done["presence"]["stage"] == ""
         stands = await handle.query("where", ack.id)
-        assert [r["text"] for r in stands["replies"]] == ["resposta a: abre um cartão"]
+        assert said_back(ack.product, "sala", stands["replies"]) == ["resposta a: abre um cartão"]
 
         published = json.dumps([e for e in done["entries"] if e.get("type") == "replies"],
                                ensure_ascii=False)

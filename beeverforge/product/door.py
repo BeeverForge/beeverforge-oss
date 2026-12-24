@@ -328,6 +328,17 @@ async def _admit(message: Message, *, project=None, client=None,
     arrival = _arrival(message, project,
                        agent_name=getattr(cfg, "agent_name", "") or "", took_part=took_part,
                        kind=kind if event else "", asked=asked)
+    from beeverforge.memory import sealed
+
+    try:
+        arrival = await asyncio.to_thread(_sealed_words, arrival, key)
+    except (sealed.SealError, OSError) as exc:
+        log.error("BEEVERFORGE_PRODUCT_UNSEALABLE a message on %s could not be sealed (%s)", wid,
+                  exc)
+        return Ack(accepted=False, id=message.id, product=key, conversation=message.conversation,
+                   workflow_id=wid,
+                   reason=f"the message could not be sealed ({str(exc)[:200]}) — nothing was "
+                          f"enqueued, so this is safe to repeat.")
     try:
         from beeverforge.runtime.temporal import TASK_QUEUE
         from beeverforge.runtime.temporal.io import ConversationInput
@@ -416,6 +427,18 @@ def _arrival(message: Message, project, *, agent_name: str,
                    attachments=[dict(a) for a in message.attachments],
                    mentions_role=bool(message.mentions_role), took_part=bool(took_part),
                    kind=kind, at=message.at, asked=bool(asked))
+
+
+def _sealed_words(arrival, product: str):
+    """`arrival` as it enters the engine: what it says sealed with its conversation's key
+    (ADR-0070, `product/engine_words.py`)."""
+    from beeverforge.product import engine_words
+
+    conversation = arrival.conversation
+    return arrival.model_copy(update={
+        "text": engine_words.seal_text(product, conversation, arrival.text),
+        "attachments": engine_words.seal_attachments(product, conversation, arrival.attachments),
+        "replies": engine_words.seal_replies(product, conversation, arrival.replies)})
 
 
 def _only_kept(arrival) -> bool:
@@ -553,6 +576,9 @@ async def wait(ack: Ack, *, client=None, bound: float | None = None) -> list[Rep
     is enqueued and its answer will be published; the caller says so and moves on."""
     if not ack.accepted:
         return None
+    from beeverforge.memory import sealed
+    from beeverforge.product import engine_words
+
     client = client or await _engine()
     loop = asyncio.get_running_loop()
     deadline = loop.time() + (bound if bound is not None
@@ -561,7 +587,10 @@ async def wait(ack: Ack, *, client=None, bound: float | None = None) -> list[Rep
     while True:
         stands = await _where(client, ack.workflow_id, ack.id)
         if stands and stands.get("state") in _SETTLED:
-            return [Reply.model_validate(r) for r in stands.get("replies") or []]
+            opener = sealed.Opener(ack.product, ack.conversation)
+            opened = await asyncio.to_thread(engine_words.open_replies, opener,
+                                             stands.get("replies"))
+            return [Reply.model_validate(r) for r in opened]
         left = deadline - loop.time()
         if left <= 0:
             return None

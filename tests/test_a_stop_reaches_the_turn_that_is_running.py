@@ -32,12 +32,14 @@ from temporalio.worker import Worker
 
 from beeverforge.contracts.product import ProductConfig
 from beeverforge.contracts.project import Project
-from beeverforge.product import door, stop, voice
+from beeverforge.product import door, engine_words, stop, voice
 from beeverforge.product.engine import Message, Reply
+from beeverforge.product.key import product_key
 from beeverforge.runtime.temporal import TASK_QUEUE
 from beeverforge.runtime.temporal import activities as acts
 from beeverforge.runtime.temporal.activities import conversation_report, conversation_turn
 from beeverforge.runtime.temporal.conversation import ConversationWorkflow
+from tests.what_the_engine_holds import said_back
 
 LANG, AGENT = "pt-BR", "Nina"
 ANA, BRUNO, ADMIN = "U0ANA", "U0BRUNO", "U0ADMIN"
@@ -113,7 +115,8 @@ async def _say(env, registry, text, *, speaker=ANA, id=None):
 async def _until(handle, wanted, *, within: float = 15.0) -> dict:
     deadline = time.monotonic() + within
     while True:
-        got = await handle.query("watch", 0)
+        got = engine_words.open_watched(await handle.query("watch", 0), product_key(_project()),
+                                        "sala")
         if wanted(got):
             return got
         if time.monotonic() > deadline:
@@ -141,7 +144,7 @@ async def test_the_text_the_turn_writes_reaches_the_presence_and_goes_with_the_a
         done = await _until(handle, lambda g: g["presence"]["working"] == 0)
         assert not done["presence"].get("partial"), "the partial outlived the answer"
         stands = await handle.query("where", ack.id)
-        assert [r["text"] for r in stands["replies"]] == ["resposta a: lenta, a primeira"]
+        assert said_back(ack.product, "sala", stands["replies"]) == ["resposta a: lenta, a primeira"]
 
 
 async def test_stop_ends_the_running_turn_and_the_queued_message_starts_at_once(

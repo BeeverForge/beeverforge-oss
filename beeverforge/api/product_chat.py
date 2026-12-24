@@ -347,11 +347,13 @@ class _Watch:
             self.poke.clear()
 
     async def _once(self) -> float:
-        from beeverforge.product import door
+        from beeverforge.product import door, engine_words
 
         try:
             client = await self.hub.engine()
             got = await door.watch(client, self.wid, self.cursor)
+            got = await asyncio.to_thread(engine_words.open_watched, got, self.product,
+                                          self.conversation)
         except door.NotStarted:
             self._present({"running": False, "fast": 0, "waiting": []})
             return IDLE_TICK
@@ -520,14 +522,15 @@ class ProductChat:
 
     async def said_since(self, product: str, conversation: str, cursor: int) -> list[dict]:
         """What this conversation published after `cursor`; its reader's own place is not moved."""
-        from beeverforge.product import door
+        from beeverforge.product import door, engine_words
 
         try:
             got = await door.watch(await self.engine(), door.workflow_id(product, conversation),
                                    cursor)
         except door.NotStarted:
             return []
-        return list(got.get("entries") or [])
+        got = await asyncio.to_thread(engine_words.open_watched, got, product, conversation)
+        return list(got["entries"])
 
     def poke(self, product: str, conversation: str) -> None:
         """Something was just sent into this conversation: read it now, not at the next tick."""
