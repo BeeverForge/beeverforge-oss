@@ -322,6 +322,22 @@ def test_a_link_anywhere_is_refused(tmp_path, shape):
     _one_sentence(result)
 
 
+def test_a_directory_entry_marked_as_a_link_is_refused(tmp_path):
+    source = tmp_path / "h.zip"
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr(".beeverforge/handoff.yaml", _manifest_text())
+        info = zipfile.ZipInfo("docs/link/")
+        info.external_attr = (stat.S_IFLNK | 0o777) << 16
+        archive.writestr(info, "")
+
+    result = handoff.check(source)
+
+    assert result.verdict == "refuse", result.as_dict()
+    assert [f.file for f in result.findings if "is a link" in f.sentence] == ["docs/link"], (
+        result.as_dict())
+    _one_sentence(result)
+
+
 @pytest.mark.parametrize("name", ["../climbs.yaml", "/absolute.yaml", "a/../../out.yaml",
                                   "C:/drive.yaml"])
 def test_a_path_that_climbs_out_is_refused(tmp_path, name):

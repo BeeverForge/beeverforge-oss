@@ -105,6 +105,21 @@ validate:
                                               validate={"deployment.secret-scan": "true"})})
 
 
+def test_conformance_never_asks_a_project_to_declare_a_deployment_gate(monkeypatch, tmp_path):
+    _use(monkeypatch, _write_overlay(tmp_path / "overlay", """
+validate:
+  secret-scan:
+    command: "secret-tool --check"
+"""))
+
+    said = [i.message for i in conformance.check(Manifest(validate={"test": "pytest -q"}),
+                                                  tmp_path).issues
+            if f"'{gate_overlay.PREFIX}secret-scan'" in i.message]
+
+    assert len(said) == 1 and "secret-tool --check" in said[0], said
+    assert "Declare `" not in said[0] and "operator" in said[0], said
+
+
 def test_the_apply_log_names_the_kind_reference_stamp_and_entries(monkeypatch, tmp_path, caplog):
     root = _use(monkeypatch, _write_overlay(tmp_path / "overlay", """
 validate:

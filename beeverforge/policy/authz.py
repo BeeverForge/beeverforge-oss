@@ -39,6 +39,7 @@ from beeverforge.policy.vocabulary import (
     OPERATOR,
     PRODUCT,
     PRODUCT_OWNER,
+    REQUESTER,
     ROLE_AREAS,
     ROLES,
     SCOPES,
@@ -326,7 +327,10 @@ def may(subject: Subject, *, action=None, project=None, scope: str | None = None
                     return Decision(True)
                 return _denied_role(subject, PRODUCT_OWNER, name)
             if name == "product_release":
-                if owner or (mine and getattr(project, "release_by_requester", False) is True):
+                # the row's own test (`_product_release`): the requester role, where any is granted
+                asks = not held or any(satisfies(h, REQUESTER) for h in held)
+                if owner or (mine and asks
+                             and getattr(project, "release_by_requester", False) is True):
                     return Decision(True)
                 return _denied_role(subject, PRODUCT_OWNER, name)
         if getattr(action, "per_param", "") and isinstance(on, dict) and "conversation" in on:

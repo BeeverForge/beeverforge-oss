@@ -9984,8 +9984,13 @@ def _filing_outcome(module, proj, *, did: str, card: str, repeat: bool,
     return outcome
 
 
+def _with_lost_labels(detail: str, lost: list[str]) -> str:
+    return f"{detail} Labels not written: {', '.join(lost)}.".strip()
+
+
 async def _filed_with_key(*, project, module, by: Actor, key: str, digest: str, did: str,
-                          kind: str, file_it) -> Outcome:
+                          kind: str, file_it, check=None, labels: list[str] | None = None,
+                          lost: list[str] | None = None) -> Outcome:
     """One keyed filing: reserve, settle a stale pending record by the board, file, record."""
     import asyncio
 
@@ -10030,9 +10035,13 @@ async def _filed_with_key(*, project, module, by: Actor, key: str, digest: str, 
         except filing_keys.Unavailable as exc:
             return refused(UNAVAILABLE, exc.sentence, project=project.name)
     if decision.kind == "repeat":
+        detail = unplaced.get(decision.unplaced, "")
+        gone = [labels[i] for i in decision.lost if labels and 0 <= i < len(labels)]
+        if gone:
+            detail = _with_lost_labels(detail, gone)
         return await asyncio.to_thread(
             _filing_outcome, module, project, did=did, card=decision.card, repeat=True,
-            detail=unplaced.get(decision.unplaced, ""))
+            detail=detail)
     if decision.kind == "reused":
         return refused(
             CONFLICT,
@@ -10058,6 +10067,15 @@ async def _filed_with_key(*, project, module, by: Actor, key: str, digest: str, 
             "call without a key, or wait until then.",
             reason=KEY_STORE_FULL, project=project.name)
     try:
+        refusal = await check() if check else None
+        if refusal:
+            try:
+                await asyncio.to_thread(
+                    filing_keys.dropped, project, subject=subject, key=key, digest=digest)
+            except filing_keys.Unavailable as exc:
+                log.warning("could not drop the pending filing key after a refusal: %s",
+                            exc.sentence)
+            return refusal
         result = await asyncio.to_thread(file_it, proof)
     except Exception:
         try:
@@ -10073,7 +10091,9 @@ async def _filed_with_key(*, project, module, by: Actor, key: str, digest: str, 
                 filing_keys.settled, project, subject=subject, key=key,
                 card=str(getattr(result, "ref", "") or ""),
                 unplaced=next((how for how, words in unplaced.items()
-                               if str(getattr(result, "detail", "") or "").startswith(words)), ""))
+                               if str(getattr(result, "detail", "") or "").startswith(words)), ""),
+                lost=tuple(i for i, one in enumerate(labels or ())
+                           if one.casefold() in {gone.casefold() for gone in lost or ()}))
         except filing_keys.Unavailable as exc:
             log.error("BEEVERFORGE_FILING_KEY_NOT_SETTLED project=%s (%s) — the card was filed; "
                       "a retry settles it from the card's proof after the write bound",
@@ -11916,41 +11936,54 @@ async def _product_file_ticket(*, project: str, title: str, by: Actor, body: str
     if not _said_yes(yes):
         return refused(INVALID, "nothing was opened: this puts a card on the client's board and "
                                 "needs `yes`.")
+    from beeverforge.contracts.labels import label_key, labels_of
     from beeverforge.product import cards
 
     described = (body or "").strip()
+    try:
+        named = sorted(labels_of(labels) if labels else [], key=label_key)
+    except ValueError:
+        return refused(INVALID, "nothing was opened: `labels` is a list of label names.")
     wanted: list[str] = []
-    if labels:
+    lost: list[str] = []
+
+    async def check() -> Outcome | None:
+        # ONLY FOR A CALL THAT WILL FILE: a repeat answers its card whatever the board says now
+        if not named:
+            return None
         tickets, error = await asyncio.to_thread(module._read_board, whole=True)
-        try:
-            wanted, strange = cards.spelled_labels(proj, tickets, labels)
-        except ValueError:
-            return refused(INVALID, "nothing was opened: `labels` is a list of label names.")
+        spelled, strange = cards.spelled_labels(proj, tickets, named)
         if strange:
             used = ", ".join(cards.labels_in_use(proj, tickets)) or "none"
             return refused(INVALID, f"nothing was opened: the board does not use the labels "
                                     f"{', '.join(strange)}{' (it could not be read)' * bool(error)}"
                                     f". It uses: {used}.")
+        wanted.extend(spelled)
+        return None
 
     def file_it(proof: str = ""):
         proven = {"filing_key": proof} if proof else {}
         result = module.file_ticket(title=name, described=described, reported_by=by.id, **proven)
         if wanted and result.ok and not result.existed:
-            lost = cards.label_card(module._tracker(), result.ref, wanted)
+            lost.extend(cards.label_card(module._tracker(), result.ref, wanted))
             if lost:
-                result.detail = f"{result.detail} Labels not written: {', '.join(lost)}.".strip()
+                result.detail = _with_lost_labels(result.detail, lost)
         return result
 
     if key_text:
         from beeverforge.product import filing_keys
 
         # THE LABELS ARE PART OF WHAT WAS ASKED: the same key with others is another filing
-        asked = {"labels": sorted(one.casefold() for one in wanted)} if wanted else {}
+        asked = {"labels": [label_key(one) for one in named]} if named else {}
         digest = filing_keys.content_digest("product_file_ticket", title=name, body=described,
                                             **asked)
         return await _filed_with_key(
             project=proj, module=module, by=by, key=key_text, digest=digest,
-            did="opened the card", kind="ticket", file_it=file_it)
+            did="opened the card", kind="ticket", file_it=file_it, check=check, labels=named,
+            lost=lost)
+    refusal = await check()
+    if refusal:
+        return refusal
     result = await asyncio.to_thread(file_it)
     return _write_outcome(result, did="opened the card", project=proj.name)
 

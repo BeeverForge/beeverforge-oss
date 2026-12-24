@@ -303,14 +303,10 @@ def _link(project) -> tuple[bool, str, str]:
 
 # ── the first source ───────────────────────────────────────────────────────────────────────────
 
-def first_source(name: str, repo_path: str, *, token_env: str = "", board_owner: str = "",
-                 board_number: str = "", awaiting_box_proof: bool = False) -> Sourced:
-    """Give `name`, a product that started before its code, its code repository at `repo_path`.
-
-    THE SAME AXES `project add` WRITES (`doors.axes_for`), on the forge the context lives on: the
-    context repository is read through the project's forge (`product.onboard.context_forge`), so a
-    code repository on another vendor would leave the requirements unreadable. RAISES `Refused`,
-    and `KeyError` for a name nobody registered."""
+def _first_source_row(name: str, repo_path: str, *, token_env: str = "", board_owner: str = "",
+                      board_number: str = "", awaiting_box_proof: bool = False) -> tuple:
+    """Everything `first_source` refuses before it reads or writes the context, and the row it
+    would register: `(registry, project, would_be, entry, docs_repo, ref)`. Writes nothing."""
     from beeverforge import doors
     from beeverforge.contracts.project import Project, before_its_code
     from beeverforge.product.config import _source_repo, normalize_repo
@@ -369,6 +365,20 @@ def first_source(name: str, repo_path: str, *, token_env: str = "", board_owner:
         registry.check_code(name, would_be)
     except ValueError as exc:
         raise Refused(CONFLICT, f"{exc} — nothing was written") from None
+    return registry, project, would_be, entry, docs_repo, ref
+
+
+def first_source(name: str, repo_path: str, *, token_env: str = "", board_owner: str = "",
+                 board_number: str = "", awaiting_box_proof: bool = False) -> Sourced:
+    """Give `name`, a product that started before its code, its code repository at `repo_path`.
+
+    THE SAME AXES `project add` WRITES (`doors.axes_for`), on the forge the context lives on: the
+    context repository is read through the project's forge (`product.onboard.context_forge`), so a
+    code repository on another vendor would leave the requirements unreadable. RAISES `Refused`,
+    and `KeyError` for a name nobody registered."""
+    registry, project, would_be, entry, docs_repo, ref = _first_source_row(
+        name, repo_path, token_env=token_env, board_owner=board_owner,
+        board_number=board_number, awaiting_box_proof=awaiting_box_proof)
     listed_now = _list_in_context(project, would_be, entry)
     try:
         registry.set_code(name, would_be)
@@ -395,16 +405,17 @@ def _same_organisation(project, axes: dict, docs_repo: str) -> str:
     return f"{theirs.get('project')}/{docs_repo}"
 
 
-def _list_in_context(project, would_be, entry: str) -> bool:
+def _list_in_context(project, would_be, entry: str, *, write: bool = True) -> bool:
     """Add `entry` to `sources:` in the context's `.beeverforge/product.yaml`, under the product's
     semaphore. True when it was written now, False when the context already listed it; RAISES
     `Refused` when the context lists other repositories and not this one.
 
     THE FILE IS WRITTEN BY `onboard.plan`, the function `product init` writes it with: everything
     the client had in it survives, `sources:` gains the entry, and a context that does not name
-    this product is refused rather than renamed. PUSHED ONTO THE CONTEXT'S BRANCH, NOT PROPOSED:
-    the breakdown is meant to start with no other step, and a write the platform makes into the
-    context — a requirement, a decision, a fact — lands there under this same semaphore."""
+    this product is refused rather than renamed. `write=False` asks for the refusals alone.
+    PUSHED ONTO THE CONTEXT'S BRANCH, NOT PROPOSED: the breakdown is meant to start with no other
+    step, and a write the platform makes into the context — a requirement, a decision, a fact —
+    lands there under this same semaphore."""
     from beeverforge import namespace
     from beeverforge.credentials import bot_identity
     from beeverforge.onboarding.propose_manifest import scrub
@@ -466,7 +477,7 @@ def _list_in_context(project, would_be, entry: str) -> bool:
             result = plan(would_be, root, sources=[entry])
             if result.refusal:
                 raise Refused(CONFLICT, result.refusal)
-            if result.already_correct:
+            if result.already_correct or not write:
                 return False
             target = namespace.resolve(root, PRODUCT_YAML, project=project.name)
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -932,6 +943,9 @@ def _plan_first_source(name: str, ref: str, *, template: str = "", language: str
         "sources": dict(hold_sources), "missing": [], "language": holds["language"],
         "framework": holds["framework"], "build": holds["build"], "existing": False,
     }
+    # WHAT `first_source` WOULD REFUSE IS REFUSED NOW: after the repository exists is too late
+    _, _, would_be, entry, _, _ = _first_source_row(name, where, awaiting_box_proof=True)
+    _list_in_context(project, would_be, entry, write=False)
     return _Planned(plan=plan, project=project, kind=kind, docs_repo=docs_repo, leaf=leaf,
                     label=label, template=template, holds=dict(holds),
                     hold_sources=dict(hold_sources), forge=forge)

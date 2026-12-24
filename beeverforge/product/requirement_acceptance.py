@@ -176,6 +176,17 @@ def snapshot(product: str) -> tuple[dict[int, Acceptance], bool]:
     return _fold(records_of_kind(product, KIND, limit=READ_LIMIT, must_answer=True))
 
 
+def last_agreement(product: str, number: int) -> Acceptance | None:
+    """The newest ACCEPTED record of `number`, though a later one replaced it: who had agreed and
+    when. RAISES `StoreUnreadable` when the store will not answer."""
+    from beeverforge.observability.query import records_of_kind
+
+    rows = records_of_kind(product, KIND, limit=READ_LIMIT, must_answer=True)
+    agreed = [r for r in rows or () if isinstance(r, dict) and isinstance(r.get("extra"), dict)
+              and r["extra"].get("status") == ACCEPTED]
+    return _fold(agreed)[0].get(int(number))
+
+
 def settle(product: str, files: Mapping[str, str]) -> None:
     """Record the changes that were waiting for a proposal to land. `files` are the requirement
     files of the base, by name. A pending row applies once the file it awaits is there with the

@@ -13,6 +13,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from beeverforge.contracts import Manifest
+from beeverforge.contracts.manifest import DEPLOYMENT_ROLE_PREFIX
 from beeverforge.contracts.state import RiskLevel
 from beeverforge.policy import floor, gate_overlay
 from beeverforge.policy.presets import available_stacks, load_preset, org_default_validation
@@ -250,12 +251,15 @@ def check(manifest: Manifest, repo_root: Path) -> ConformanceReport:
     #     into something checkable, and names the one-line way to replace it.
     for role in sorted(inherited_floor_roles(manifest)):
         cmd = _command_of(manifest.validation[role])
+        # A GATE THE OPERATOR'S OVERLAY ADDED IS NOT REPLACEABLE: the manifest refuses its name
+        way = ("The deployment's operator added it; a project cannot replace it"
+               if role.startswith(DEPLOYMENT_ROLE_PREFIX)
+               else f"Declare `{role}:` under `validate:` to replace it with your own")
         issues.append(
             ConformanceIssue(
                 level="warning",
                 message=f"the '{role}' gate is the DEPLOYMENT's default, not this project's — it "
-                f"runs on every diff as `{cmd[:120]}{'…' if len(cmd) > 120 else ''}`. Declare "
-                f"`{role}:` under `validate:` to replace it with your own",
+                f"runs on every diff as `{cmd[:120]}{'…' if len(cmd) > 120 else ''}`. {way}",
             )
         )
 

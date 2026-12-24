@@ -221,6 +221,10 @@ class DeferringTracker:
                 log.error("the queue lock for %s could not be taken (%s) — working on this "
                           "process's copy", self._path, exc)
                 lock = None
+            except BaseException:
+                if lock is not None and lock.held_here():
+                    lock.release()
+                raise
             try:
                 self._depth += 1
                 try:

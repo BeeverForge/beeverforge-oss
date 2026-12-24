@@ -220,7 +220,8 @@ def test_only_the_latest_refused_submissions_are_remembered(door, monkeypatch):
     kept = sorted(p.name for p in (door.inbox / ".submissions").glob("sub-*.json"))
     assert kept == sorted(f"{ref}.json" for ref in (
         waits, refused[2]["reference"], refused[3]["reference"]))
-    assert len(list((door.inbox / ".submissions").iterdir())) <= 2 * len(kept)
+    assert sorted(p.name for p in (door.inbox / ".submissions").iterdir()) == kept, (
+        "nothing outlives a record that was forgotten")
 
 
 def test_two_submissions_at_once_are_one(door, tmp_path, monkeypatch):
@@ -564,3 +565,25 @@ def test_a_producer_confined_to_projects_stays_within_them(door, monkeypatch):
         assert actions.no_project_sentence("other") in said.text
         assert "product_start" not in said.text
     oidc.reset_cache()
+
+
+def test_a_record_another_call_trimmed_does_not_fail_the_trim(
+        tmp_path, monkeypatch):
+    records = tmp_path / handoff_door._RECORDS
+    records.mkdir()
+    for name in ("sub-a", "sub-b"):
+        (records / f"{name}.json").write_text(json.dumps({"state": handoff_door.REFUSED}))
+    read = handoff_door._read_record
+
+    def trimmed_by_another(path):
+        held = read(path)
+        if path.name == "sub-a.json":
+            path.unlink(missing_ok=True)  # gone between the read and the stat
+        return held
+
+    monkeypatch.setattr(handoff_door, "_read_record", trimmed_by_another)
+    monkeypatch.setattr(handoff_door, "MAX_REFUSED", 0)
+
+    handoff_door._forget_old_refusals(tmp_path)
+
+    assert not (records / "sub-b.json").exists()
