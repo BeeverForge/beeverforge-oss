@@ -50,8 +50,9 @@ class Answer:
 
 def roles_on_this_worker(project) -> list[tuple[str, ...]]:
     """The roles that judge on this worker, grouped by the harness and the model they run: one
-    question answers for every role of a group. The product role, and the judge of its cards (which
-    runs as the reviewer, `product/cards.py::JUDGE_ROLE`), only where the project has a product."""
+    question answers for every role of a group. The product role, and what sums up its
+    conversations (which runs as the reviewer, `product/cards.py::JUDGE_ROLE`), only where the
+    project has a product."""
     from beeverforge.adapters.agent.registry import harness_kind, model_for
 
     judging = [SIZER]

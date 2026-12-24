@@ -3,7 +3,7 @@
  "tests/test_a_board_that_maps_a_review_column_gets_its_pull_requests_there.py": 0.2,
  "tests/test_a_board_that_maps_no_review_column_keeps_todays_board.py": 2.2,
  "tests/test_a_box_the_daemon_is_slow_to_remove_is_named.py": 0.8,
- "tests/test_a_card_is_drafted_and_judged_before_the_yes.py": 2.2,
+ "tests/test_a_card_is_checked_before_it_is_filed.py": 2.2,
  "tests/test_a_card_nobody_started_can_be_closed_and_removed.py": 4.0,
  "tests/test_a_codex_run_with_no_last_message_publishes_no_stream.py": 0.9,
  "tests/test_a_concept_is_earned_not_declared.py": 0.2,
