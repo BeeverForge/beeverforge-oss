@@ -1,4 +1,4 @@
-"""#41 — the six roles of the decision record, declared on every row and mapped by every provider."""
+"""#41 — the roles of the decision record, declared on every row and mapped by every provider."""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def _fresh_oidc_cache():
     oidc.reset_cache()
 
 
-def test_the_roles_are_the_six_the_decision_record_names():
+def test_the_roles_are_those_the_decision_record_names():
     assert tuple(vocabulary.ROLES) == ("viewer", "requester", "product-owner", "operator",
                                        "approver", "admin",
                                        "producer")  # the seventh is #263's, accepted in D3

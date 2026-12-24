@@ -1392,6 +1392,19 @@ class Review:
                 "answers": [a.as_dict() for a in self.answers]}
 
 
+def _unwrapped(block: str) -> str:
+    """`block` with each line that goes on from the one above joined to it, so a question written
+    over several lines is read whole: the answers file writes it on one."""
+    lines: list[str] = []
+    for line in block.splitlines():
+        s = line.strip()
+        if s and lines and lines[-1] and not s.startswith(("-", "*")):
+            lines[-1] += f" {s}"
+        else:
+            lines.append(s)
+    return "\n".join(lines)
+
+
 def review(record: dict, corpus, *, decisions=None) -> Review:
     """What `record` — an import's — leaves open against `corpus`, the product's requirements as
     they are now. `decisions(path)` answers the decisions a document the import landed raises, as
@@ -1437,7 +1450,7 @@ def review(record: dict, corpus, *, decisions=None) -> Review:
 
     out: list[Open] = []
     for n in proposed:
-        for asked in _bullets(_section(by_number[n].body, "Open questions")):
+        for asked in _bullets(_unwrapped(_section(by_number[n].body, "Open questions"))):
             out.append(question(asked, requirement=n))
     for row in rows:
         if row.get("kind") != BESIDE:

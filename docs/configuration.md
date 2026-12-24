@@ -271,8 +271,8 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     they may reach. `BEEVERFORGE_OIDC_GROUPS` maps a provider group to the platform's word for
     it — `product` grants its members the `requester` role, as `BEEVERFORGE_PRODUCT_TOKENS`
     does, `floor` the `operator` role, as `BEEVERFORGE_BOARD_TOKENS` does, and a role name
-    (`viewer`, `requester`, `product-owner`, `operator`, `approver`, `admin`) that role — and a
-    group not named passes through unchanged (and grants no role unless it is literally `product`
+    (`viewer`, `requester`, `product-owner`, `operator`, `approver`, `admin`, `producer`) that
+    role — and a group not named passes through unchanged (and grants no role unless it is literally `product`
     or `floor`), so a project's `admins` may name it
     directly — **which means a group name the provider emits can match an allowlist entry on its
     own**: the map is not the only thing that decides, so read `admins` and `product.admins` as

@@ -54,7 +54,9 @@ def test_the_approver_stores_end_is_registered_and_announced():
     sys.modules[spec.name] = release_notes
     spec.loader.exec_module(release_notes)
 
-    entry = next(e for e in deprecations.REMOVALS if e.key == "approver-store")
-    assert entry.removed_in == "1.1"
-    notes = release_notes._still_read_item([(entry.said, entry.removed_in)])
-    assert "the approver store" in notes and "until 1.1" in notes and "OpenFactory" not in notes
+    assert deprecations.removed_in("approver-store") == "1.1"
+    entries, unread = release_notes.still_read(script.parents[1] / release_notes.REGISTER)
+    assert unread is None
+    [row] = [e for e in entries if "the approver store" in e[0]]
+    notes = release_notes._still_read_item([row])
+    assert "until 1.1" in notes and "OpenFactory" not in notes
