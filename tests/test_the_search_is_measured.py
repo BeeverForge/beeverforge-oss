@@ -39,13 +39,23 @@ def test_a_search_that_did_not_run_by_meaning_fails_by_name():
     assert measured.failures() == ["search did NOT run by meaning: the model is gone"]
 
 
-def test_counts_under_the_floor_fail_and_say_which_questions_were_not_found():
-    measured = measure.Measured(
-        total=28, top3=10, top8=13, missed3=("a", "b"), missed8=("b",), degraded="",
-        embedder="local:14b5eb39cb4ce566", seconds=1.0)
+def _measured(*, source: int, place: int):
+    def count(found):
+        missed = tuple(f"q{n}" for n in range(28 - found))
+        return measure.Count(28, missed, missed)
 
-    assert measured.failures() == ["10 of 28 in the first 3 is under the floor of 11 — not found: "
-                                   "a, b"]
+    return measure.Measured(source=count(source), place=count(place), degraded="",
+                            embedder="local:14b5eb39cb4ce566", seconds=2.0)
+
+
+def test_a_failed_floor_says_which_count_fell_and_the_questions():
+    floors = measure.FLOORS["local:14b5eb39cb4ce566"]
+    low = floors[measure.AT_THE_PLACE][0] - 1
+
+    failures = _measured(source=28, place=low).failures()
+
+    assert failures[0].startswith(f"at the place: {low} of 28 in the first 3 is under")
+    assert "q0, q1" in failures[0] and not any(f.startswith("by source") for f in failures)
 
 
 def _line(why, measured):
@@ -64,11 +74,10 @@ def test_the_doctor_fails_a_model_that_is_configured_and_cannot_be_used():
     assert not line.ok and line.remedy
 
 
-@pytest.mark.parametrize("found, ok", [(20, True), (3, False)])
-def test_the_doctor_says_the_two_counts_against_their_floors(found, ok):
-    line = _line("runs", measure.Measured(
-        total=28, top3=found, top8=found, missed3=("a",), missed8=("a",), degraded="",
-        embedder="local:14b5eb39cb4ce566", seconds=2.0))
+@pytest.mark.parametrize("found, ok", [(28, True), (3, False)])
+def test_the_doctor_says_both_counts_against_their_floors(found, ok):
+    line = _line("runs", _measured(source=found, place=found))
 
     assert line.ok is ok
     assert f"{found} of 28 in the first 3" in line.message and "floor" in line.message
+    assert "opens at the right section" in line.message or not ok

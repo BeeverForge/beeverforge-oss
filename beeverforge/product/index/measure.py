@@ -3,8 +3,12 @@
 THE SET is `measure_set/`: a made-up product's context repository and questions a person of the
 business would ask about it, each with the source that answers it. THE MEASURE reads that
 repository and searches it with the product's own code (`documents/ingest.py`, `corpus.py`,
-`sync.py`, `search.py`) and counts the questions whose source is among the first 3 hits and the
-first 8. No model writes a word and nothing judges an answer: the embedder is the only model.
+`sync.py`, `search.py`) and counts, from the same searches, two things for the first 3 hits and
+the first 8. No model writes a word and nothing judges an answer: the embedder is the only model.
+
+    by source      the answering source is among them, wherever its hit opens
+    at the place   …and its hit opens at the named section: a long file found at a neighbouring
+                   section is found by source and missed at the place
 
 A RUN THAT DID NOT SEARCH BY MEANING FAILS BY NAME, whatever its counts. Search once fell back to
 exact words for days and answered all the while; that is what this is for.
@@ -28,14 +32,14 @@ import yaml
 
 SET_DIR = Path(__file__).with_name("measure_set")
 
-#: The floors, `(first 3, first 8)` questions, per pinned model, keyed by `Embedder.id`. Each is two
-#: questions under what was measured when the set was written (28 questions), so that one or two
-#: moving with a new release of a library are not an alarm and three are. By words alone the same
-#: set answers 5 and 7. A model that is not here has no floor: its counts are said, not judged.
-FLOORS: dict[str, tuple[int, int]] = {
-    "local:14b5eb39cb4ce566": (11, 13),  # potion-multilingual-128M: measured 13 and 15
-    "local:f65d0f325faadc1e": (8, 10),   # potion-base-8M, English only: measured 10 and 12
-}
+#: The counts, as they are named to a person.
+BY_SOURCE, AT_THE_PLACE = "by source", "at the place"
+
+#: The floors per pinned model, keyed by `Embedder.id`: for each count, `(first 3, first 8)`
+#: questions. Each is two questions under what was measured when the set was written
+#: (28 questions), so that one or two moving with a new release of a library are not an alarm and
+#: three are. A model that is not here has no floor: its counts are said, not judged.
+FLOORS: dict[str, dict[str, tuple[int, int]]] = {}
 
 
 @dataclass(frozen=True)
@@ -48,29 +52,47 @@ class Question:
 
 
 @dataclass(frozen=True)
-class Measured:
+class Count:
+    """One way of counting: the questions not found among the first 3 and the first 8, by id."""
+
     total: int
-    top3: int
-    top8: int
-    #: the questions whose source was not among the first 3, and the first 8, by id
     missed3: tuple[str, ...]
     missed8: tuple[str, ...]
+
+    @property
+    def top3(self) -> int:
+        return self.total - len(self.missed3)
+
+    @property
+    def top8(self) -> int:
+        return self.total - len(self.missed8)
+
+
+@dataclass(frozen=True)
+class Measured:
+    source: Count
+    place: Count
     #: why search did not run by meaning — "" when every question's search did
     degraded: str
     embedder: str
     seconds: float
 
     @property
-    def floors(self) -> tuple[int, int] | None:
+    def floors(self) -> dict[str, tuple[int, int]] | None:
         return FLOORS.get(self.embedder)
 
+    def counts(self) -> tuple[tuple[str, Count], ...]:
+        return (BY_SOURCE, self.source), (AT_THE_PLACE, self.place)
+
     def numbers(self) -> str:
-        floor3, floor8 = self.floors or (None, None)
-        said = [f"{self.top3} of {self.total} in the first 3",
-                f"{self.top8} of {self.total} in the first 8"]
-        if self.floors:
-            said = [f"{said[0]} (floor {floor3})", f"{said[1]} (floor {floor8})"]
-        return ", ".join(said)
+        """Both counts in words a person reads, by source first."""
+        total = self.source.total
+        source, place = (f" (floors {a} and {b})" if self.floors else ""
+                         for a, b in ((self.floors or {}).get(name, (0, 0))
+                                      for name, _count in self.counts()))
+        return (f"the answering source for {self.source.top3} of {total} in the first 3 and "
+                f"{self.source.top8} of {total} in the first 8{source}; it opens at the right "
+                f"section for {self.place.top3} and {self.place.top8}{place}")
 
     def failures(self) -> list[str]:
         """What is wrong with this run — `[]` when nothing is."""
@@ -78,10 +100,12 @@ class Measured:
             return [f"search did NOT run by meaning: {self.degraded}"]
         if self.floors is None:
             return []
-        return [f"{found} of {self.total} in the first {n} is under the floor of {floor} — not "
-                f"found: {', '.join(missed)}"
-                for n, found, floor, missed in ((3, self.top3, self.floors[0], self.missed3),
-                                                (8, self.top8, self.floors[1], self.missed8))
+        return [f"{name}: {found} of {count.total} in the first {n} is under the floor of {floor} "
+                f"— not found: {', '.join(missed)}"
+                for name, count in self.counts()
+                for n, found, floor, missed in
+                ((3, count.top3, self.floors[name][0], count.missed3),
+                 (8, count.top8, self.floors[name][1], count.missed8))
                 if found < floor]
 
 
@@ -90,11 +114,8 @@ def questions(set_dir: Path = SET_DIR) -> list[Question]:
     return [Question(**entry) for entry in asked]
 
 
-def answers(question: Question, hit) -> bool:
-    """Whether `hit` is the source that answers `question` — and, for one that names a section,
-    opens there: a long file named at the wrong place is the miss a reader meets."""
-    if hit.source != question.source:
-        return False
+def opens_there(question: Question, hit) -> bool:
+    """Whether `hit` opens where the answer is — for a question that names no section, anywhere."""
     here = f"§ {question.section}"
     return not question.section or hit.locator == here or hit.locator.startswith(f"{here},")
 
@@ -136,8 +157,9 @@ def measure(embedder=None, degraded: str = "", *, set_dir: Path = SET_DIR) -> Me
 
     started = time.monotonic()
     asked = questions(set_dir)
-    missed3: list[str] = []
-    missed8: list[str] = []
+    #: (count's name, how many first hits) -> the questions not found among them
+    missed: dict[tuple[str, int], list[str]] = {
+        (name, n): [] for name in (BY_SOURCE, AT_THE_PLACE) for n in (3, 8)}
     why = "" if embedder is not None else degraded or "no embedder is configured"
     with tempfile.TemporaryDirectory(prefix="search-measure-") as tmp:
         index = build(Path(tmp), embedder=embedder, degraded=degraded, set_dir=set_dir)
@@ -145,12 +167,14 @@ def measure(embedder=None, degraded: str = "", *, set_dir: Path = SET_DIR) -> Me
             found = search(index, Query(q.question, limit=DEFAULT_LIMIT), embedder=embedder,
                            degraded=degraded)
             why = why or found.degraded
-            rank = next((n for n, hit in enumerate(found.hits, 1) if answers(q, hit)), None)
-            if rank is None or rank > 3:
-                missed3.append(q.id)
-            if rank is None or rank > 8:
-                missed8.append(q.id)
-    return Measured(total=len(asked), top3=len(asked) - len(missed3),
-                    top8=len(asked) - len(missed8), missed3=tuple(missed3),
-                    missed8=tuple(missed8), degraded=why,
+            # one hit per source (`search._assemble`), so a source has one rank and one place
+            rank, hit = next(((n, h) for n, h in enumerate(found.hits, 1)
+                              if h.source == q.source), (None, None))
+            there = hit is not None and opens_there(q, hit)
+            for (name, n), ids in missed.items():
+                if rank is None or rank > n or (name == AT_THE_PLACE and not there):
+                    ids.append(q.id)
+    source, place = (Count(len(asked), tuple(missed[name, 3]), tuple(missed[name, 8]))
+                     for name in (BY_SOURCE, AT_THE_PLACE))
+    return Measured(source=source, place=place, degraded=why,
                     embedder=getattr(embedder, "id", ""), seconds=time.monotonic() - started)

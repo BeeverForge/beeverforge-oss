@@ -1021,7 +1021,7 @@ def _search_measure(p: Probes) -> Finding:
                        "library or the search itself (docs/reference/health.md)")
     judged = "" if measured.floors else " — this model has no floor, so nothing is judged"
     return Finding("search_measure", True,
-                   f"search finds the answering source for {measured.numbers()}, {took}{judged}")
+                   f"search finds {measured.numbers()}, {took}{judged}")
 
 
 def _product_reading(state: ReadingState) -> Finding:

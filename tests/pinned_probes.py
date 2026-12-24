@@ -36,7 +36,7 @@ import dataclasses
 from typing import Any
 
 from beeverforge import doctor
-from beeverforge.product.index.measure import Measured
+from beeverforge.product.index.measure import Count, Measured
 
 
 def _a_manifest_that_meets_the_floor():
@@ -169,7 +169,7 @@ GREEN_ANSWERS: dict[str, Any] = {
         ocr_detail="languages: por+eng"),
     # The search's own set measured with that model, every question found (#1302).
     "search_measure": lambda: ("runs", Measured(
-        total=28, top3=28, top8=28, missed3=(), missed8=(), degraded="",
+        source=Count(28, (), ()), place=Count(28, (), ()), degraded="",
         embedder="local:14b5eb39cb4ce566", seconds=3.0)),
     "processes": lambda: {"engine": (True, "localhost:7233"),
                           "engine UI": (True, "http://localhost:8080"),

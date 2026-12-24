@@ -18,8 +18,9 @@ def main() -> int:
     measured = measure(embedder, why)
     print(f"search measure ({measured.embedder or 'no model'}, {measured.seconds:.1f} s): "
           f"{measured.numbers()}")
-    print(f"not in the first 3: {', '.join(measured.missed3) or 'none'}")
-    print(f"not in the first 8: {', '.join(measured.missed8) or 'none'}")
+    for name, count in measured.counts():
+        print(f"{name}, not in the first 3: {', '.join(count.missed3) or 'none'}")
+        print(f"{name}, not in the first 8: {', '.join(count.missed8) or 'none'}")
     wrong = measured.failures()
     if not wrong and measured.floors is None:
         wrong = [f"no floor is written for the model {measured.embedder}"]

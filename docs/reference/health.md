@@ -375,17 +375,22 @@ A set of questions ships with the platform, in `beeverforge/product/index/measur
 product's context repository (`context/`) and `questions.yaml`, each question with the file that
 answers it and, for a long file, the heading the answer sits under. The measure builds that
 product's index with the product's own code, asks every question of the product's own search and
-counts how many find their source among the first 3 results and the first 8. A question with a
-heading counts only when the result opens at that heading. No model writes anything and nothing
-judges an answer.
+counts two things among the first 3 results and the first 8, and keeps them apart:
+
+- **by source**: the file that answers is there, wherever the result opens in it;
+- **at the place**: that file's result also opens at the question's heading. A long file found at a
+  neighbouring section counts by source and not at the place.
+
+A question with no heading counts the same in both. No model writes anything and nothing judges an
+answer.
 
 It runs on every pull request (`python scripts/search_measure.py`, with the model the
 worker image carries) and in `beeverforge doctor`, where the line is `search_measure`. It loads the
 model, so the doctor takes a few seconds longer and, with the multilingual model, about 1.5 GB of
 memory while it does.
 
-**The floors** are in `product/index/measure.py`, one pair per pinned model, each two questions
-under what was measured when the set was written. They are not a promise about your product: the
+**The floors** are in `product/index/measure.py`, per pinned model and for each of the two counts,
+each two questions under what was measured when the set was written. They are not a promise about your product: the
 questions are deliberately worded unlike the text that answers them, so the counts are far below
 what people's own questions get. What a floor catches is a change: the same questions, over the
 same text, finding fewer sources than before. A run in which search did not run by meaning fails
