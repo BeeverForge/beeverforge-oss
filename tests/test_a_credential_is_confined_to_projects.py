@@ -258,6 +258,7 @@ def test_a_project_less_row_and_an_installation_row_are_refused_to_a_confined_ca
     assert projectless == {
         "env_context", "env_read", "preview_proposal", "people_invite", "people_name",
         "people_revoke", "poller_pause", "poller_resume",
+        "product_handoff_discover", "product_handoff_check",
     }
 
 
@@ -440,7 +441,10 @@ def test_may_refuses_every_row_without_a_project_and_answers_an_outside_one_as_u
     no_project = {name for name, spec in actions.CATALOG.items()
                   if "project" not in spec.parameters}
     assert set(rows) == no_project
-    assert {row["reason"] for row in rows.values() if not row["allowed"]} == {"no_such_project"}
+    # a row that answers about no project's data (#263) is the role's to refuse, not confinement's
+    assert {name: row["reason"] for name, row in rows.items() if row["reason"] != "no_such_project"
+            } == {name: "not_role" for name, spec in actions.CATALOG.items()
+                  if spec.no_project_data}
     assert not any(row["allowed"] for row in rows.values()), rows
 
     for card in ("", "&card=1"):

@@ -38,9 +38,11 @@ def _fresh_oidc_cache():
 
 def test_the_roles_are_the_six_the_decision_record_names():
     assert tuple(vocabulary.ROLES) == ("viewer", "requester", "product-owner", "operator",
-                                       "approver", "admin")
+                                       "approver", "admin",
+                                       "producer")  # the seventh is #263's, proposed in D3
     assert not vocabulary.satisfies(vocabulary.ADMIN, vocabulary.PRODUCT_OWNER)
     assert not vocabulary.satisfies(vocabulary.ADMIN, vocabulary.APPROVER)
+    assert not vocabulary.satisfies(vocabulary.ADMIN, vocabulary.PRODUCER)
 
 
 def test_every_rows_role_belongs_to_its_scope():

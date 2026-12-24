@@ -66,6 +66,7 @@ CREDENTIALS = {
     "BEEVERFORGE_PRODUCT_TOKENS": "the same, by name (`login_names.PRODUCT_PEOPLE_ENV`)",
     "BEEVERFORGE_BOARD_TOKEN": "admits a caller of the board (`login_names.BOARD_SHARED_ENV`)",
     "BEEVERFORGE_BOARD_TOKENS": "the same, by name (`login_names.BOARD_PEOPLE_ENV`)",
+    "BEEVERFORGE_PRODUCER_TOKENS": "admits a producer (`login_names.PRODUCER_PEOPLE_ENV`)",
     "BEEVERFORGE_OIDC_CLIENT_SECRET": "signs the panel in to the identity provider (`identity.oidc`)",
     "BEEVERFORGE_PREVIEW_SECRET": "signs the links of a preview (`preview`)",
 }

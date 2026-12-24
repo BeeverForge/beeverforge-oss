@@ -84,7 +84,14 @@ from beeverforge.identity.base import (
     refused,
 )
 from beeverforge.identity.local import PRODUCT_GROUP as PRODUCT_GROUP
-from beeverforge.policy.vocabulary import ADMIN, PRODUCT, ROLE_AREAS, SCOPES, roles_from_group
+from beeverforge.policy.vocabulary import (
+    ADMIN,
+    PRODUCER,
+    PRODUCT,
+    ROLE_AREAS,
+    SCOPES,
+    roles_from_group,
+)
 
 log = logging.getLogger("beeverforge.identity")
 
@@ -244,7 +251,8 @@ def _is_loopback(url: str) -> bool:
 def product_group_is_mapped(env: dict[str, str]) -> bool:
     """Whether this deployment's map hands anybody the product surface — the SSO answer to "is a
     product credential issued", which `onboarding/readiness.py` asks of the local token rows."""
-    return any(PRODUCT in ROLE_AREAS.get(role, ())
+    # a producer is in the product area and reaches no product page, so it is no product credential
+    return any(role != PRODUCER and PRODUCT in ROLE_AREAS.get(role, ())
                for values in Settings.from_env(env).group_map.values()
                for value in values
                for role in roles_from_group(value))

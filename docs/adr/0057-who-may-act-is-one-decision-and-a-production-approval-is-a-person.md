@@ -4,6 +4,10 @@
 - **Note (2026-11-06, #1):** D1 has since been implemented as `policy/authz.py::may`; the action layer and the role vocabulary are built on it.
 - **Note (2026-12-19, #204):** of D3, `people invite --by` is gone: the option is refused and the CLI
   vouches as its shell login.
+- **Note (2026-12-24, #263) — proposed, not yet accepted:** D3 gains a seventh role, `producer`,
+  for a machine that hands a product to a deployment and does nothing else (see "The producer"
+  under D3), and a confined holder may run a row that answers about no project's data. The six
+  roles keep every power they had and gain none.
 - **Note (2026-12-24, #203): proposed, awaiting a maintainer's acceptance.** D3 named no role for
   reading the audit; the proposed rule is D3's *The audit read takes `operator`*.
 - **Date:** 2026-10-13
@@ -246,6 +250,21 @@ deployment grants roles; it cannot invent one, for the same reason it cannot inv
   is a narrowing D6 names. It does not hold `approver` (D4); its old-way approval lasts through D5
   release 1, like the panel's.
 
+**The producer** *(proposed, #263)*. None of the six roles fits a producer on another machine: the
+narrowest that may write in `product`, `requester`, talks to the product role, files tickets and
+reads every page a viewer does. So the set gains one role:
+
+| role | area | may |
+|---|---|---|
+| `producer` | `product` | `product_handoff_discover`, `product_handoff_check`, `product_handoff_submit`, `product_handoff_status` — and nothing else: no page, no list, no stream |
+
+It implies no role and no role implies it. A deployment grants it where it grants the others: a
+token row (`BEEVERFORGE_PRODUCER_TOKENS`, per person, with no shared form), the OIDC group map
+(`intake=producer`) or a project's `roles:`. A credential whose only role is `producer` is refused
+every other path at the panel's gate, so the area it is in gives it no read. It lands nothing: the
+import is still `product_import`, on a `product-owner`'s yes. It cannot start a product, which
+changes the installation and stays `admin`'s.
+
 **Confinement to projects.** A deployment may confine a credential to named projects with
 `project:<name>` groups: several confine to their union and none is unconfined. Only the deployment
 confines: an OIDC map row may map one provider group to several platform groups, including
@@ -254,7 +273,9 @@ confines: an OIDC map row may map one provider group to several platform groups,
 unchanged. Confinement only narrows, never granting a role, area or project; a confined holder's
 actions, roles and reads of a project stay within its projects. A project outside the confinement
 has exactly the status, body and sentence of one nobody registered; a row outside it, naming no
-project, or installation row is refused before any role decides; lists, the floor, the budget,
+project, or installation row is refused before any role decides (but for a row that answers about
+no project's data, `ActionSpec.no_project_data`: what a deployment accepts of a handoff, and its
+dry run over what the caller sent — *proposed, #263*); lists, the floor, the budget,
 the costs, the live streams and the sockets answer only its projects, and the health read fails
 closed with 403 `confined`. A socket or frame naming a project outside the confinement is refused
 as for a project nobody registered, and a socket whose project leaves the confinement at a

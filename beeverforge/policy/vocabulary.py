@@ -12,8 +12,10 @@ PRODUCT_OWNER = "product-owner"
 OPERATOR = "operator"
 APPROVER = "approver"
 ADMIN = "admin"
+#: A machine that hands a product to the deployment and nothing else (#263).
+PRODUCER = "producer"
 
-ROLES = (VIEWER, REQUESTER, PRODUCT_OWNER, OPERATOR, APPROVER, ADMIN)
+ROLES = (VIEWER, REQUESTER, PRODUCT_OWNER, OPERATOR, APPROVER, ADMIN, PRODUCER)
 
 ROLE_AREAS = {
     VIEWER: frozenset(SCOPES),
@@ -22,6 +24,7 @@ ROLE_AREAS = {
     OPERATOR: frozenset({FLOOR}),
     APPROVER: frozenset({FLOOR}),
     ADMIN: frozenset(SCOPES),
+    PRODUCER: frozenset({PRODUCT}),
 }
 
 ROLE_IMPLIES = {
@@ -31,6 +34,7 @@ ROLE_IMPLIES = {
     OPERATOR: frozenset({OPERATOR, VIEWER}),
     APPROVER: frozenset({APPROVER}),
     ADMIN: frozenset({ADMIN, OPERATOR, REQUESTER, VIEWER}),
+    PRODUCER: frozenset({PRODUCER}),
 }
 
 
