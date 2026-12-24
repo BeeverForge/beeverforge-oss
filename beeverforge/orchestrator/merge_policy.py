@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from beeverforge.adapters.abilities import FORGE
 from beeverforge.adapters.forge.base import GatesNotListed, ReviewEvent, merge_gates_of
@@ -191,6 +191,8 @@ PART_OF_ANOTHER_FACT: dict[str, str] = {
                    "review blocks at all (ADR-0014: advisory is informational, blocking gates) — "
                    "the reader is told the review's verdict, and that selection is not a second "
                    "thing owed separately from the verdict itself.",
+    "deferred": "qualifies `proofs`, not a fact of its own. It only takes out of the plan the "
+                "criteria another card now carries, which the body lists among the proofs.",
     "check_settles": "qualifies `review`, not a fact of its own. It is the caller's statement that "
                      "the check the manifest names (`merge_verified_by`) passed on the head "
                      "commit, and it only lifts the NOT VERIFIED half of that verdict; the "
@@ -369,7 +371,8 @@ def hold_of(manifest: Manifest, result: RunResult, *,
     if not kind:
         return None
     if kind == "plan":
-        return _what_the_plan_holds_on(result)
+        return _what_the_plan_holds_on(result).model_copy(
+            update={"undeferred": result.not_deferred})
     if kind in ("rejected", "not-verified"):
         from beeverforge.review.verdict import criteria
 
@@ -494,9 +497,16 @@ def plan_of(result: RunResult):
     change adds or changes a test."""
     from beeverforge.review.plan import verify
 
-    return verify(result.proofs, criteria=result.criteria, review=result.review,
+    plan = verify(result.proofs, criteria=result.criteria, review=result.review,
                   validations=result.validations, tests_changed=result.tests_changed,
                   named=result.named_tests, files_limited=result.files_limited)
+    # ANOTHER CARD VERIFIES WHAT WAS DEFERRED TO IT (#965): it is no longer this one's to prove
+    there = {d.criterion - 1 for d in result.deferred}
+    if not there:
+        return plan
+    return replace(plan, not_proven=tuple(x for x in plan.not_proven if x[0] not in there),
+                   undecided=tuple(i for i in plan.undecided if i not in there),
+                   unread=tuple(i for i in plan.unread if i not in there))
 
 
 def the_plan_holds(result: RunResult) -> bool:

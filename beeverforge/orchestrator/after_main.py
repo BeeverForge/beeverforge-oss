@@ -279,7 +279,7 @@ def _decided_now(runner, ticket, ws: Workspace, base: str, back: RunResult,
         back.review = review = runner._settled(ticket, ReviewResult.model_validate(review),
                                                back.validations)
     read = {**decided, "validations": [v.model_dump(mode="json") for v in back.validations]}
-    back.auto_merge = runner._merges_again(read, review=review, head=head)
+    back.auto_merge = runner._merges_again(read, review=review, head=head, ticket=ticket)
     back.held_by = runner._held_again
 
 

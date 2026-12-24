@@ -1298,6 +1298,26 @@ NARRATION: dict[str, dict[str, str]] = {
         "en": "{n} of its {total} criteria were checked by nothing that ran ({what})",
         "pt-BR": "{n} dos seus {total} critérios não foram verificados por nada que tenha "
                      "corrido ({what})"},
+    "merge.undeferred.same": {
+        "en": "criterion {criterion} was not deferred: the card named, #{card}, is this one",
+        "pt-BR": "o critério {criterion} não foi adiado: o cartão indicado, #{card}, é este"},
+    "merge.undeferred.closed": {
+        "en": "criterion {criterion} was not deferred: card #{card} is closed",
+        "pt-BR": "o critério {criterion} não foi adiado: o cartão #{card} está fechado"},
+    "merge.undeferred.missing": {
+        "en": "criterion {criterion} was not deferred: card #{card} could not be found or read",
+        "pt-BR": "o critério {criterion} não foi adiado: o cartão #{card} não foi encontrado ou "
+                 "não pôde ser lido"},
+    "merge.undeferred.unwritten": {
+        "en": "criterion {criterion} was not deferred: it could not be written on card #{card} "
+              "and recorded here",
+        "pt-BR": "o critério {criterion} não foi adiado: não foi possível escrevê-lo no cartão "
+                 "#{card} e registrá-lo aqui"},
+    "job.deferred": {
+        "en": "Criterion {criterion} is deferred to card #{card}, which builds what it needs; it "
+              "was added to that card's acceptance criteria and that card verifies it.",
+        "pt-BR": "O critério {criterion} foi adiado para o cartão #{card}, que constrói o que ele "
+                 "precisa; entrou nos critérios de aceite desse cartão, que o verifica."},
     "merge.released": {
         "en": "{held}; to release it: {how}",
         "pt-BR": "{held}; para liberar: {how}"},
