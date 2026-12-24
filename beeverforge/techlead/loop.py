@@ -809,9 +809,10 @@ def tech_lead_actor():
     what the Tech Lead did. Scoped to the FLOOR, so the action layer itself refuses it every row
     that changes the deployment or belongs to the product area — it cannot grant itself anything."""
     from beeverforge.actions.base import FLOOR, Actor
+    from beeverforge.policy.vocabulary import OPERATOR
 
     return Actor(id="techlead", display="the Tech Lead", via="techlead", admin=True,
-                 scopes=frozenset({FLOOR}))
+                 roles=frozenset({OPERATOR}), scopes=frozenset({FLOOR}))
 
 
 def catalogue_acts() -> Acts:

@@ -236,11 +236,13 @@ def _what_holds_the_work(desk: Desk) -> list[str]:
     """WHAT WAITS, AND ON WHOM, read from the facts every time (`product/blockers.py`): the list the
     page shows, with the open questions this person answers here by their id."""
     from beeverforge.actions.base import PRODUCT, Actor
+    from beeverforge.policy.vocabulary import REQUESTER
     from beeverforge.product import blockers
     from beeverforge.roles import open_questions
 
     found = blockers.now(desk.project, language="en", repositories={},
-                         by=Actor(id=desk.person, via=desk.via, scopes=frozenset({PRODUCT})))
+                         by=Actor(id=desk.person, via=desk.via, roles=frozenset({REQUESTER}),
+                                  scopes=frozenset({PRODUCT})))
     asked = open_questions.open_now(desk, later=True)
     out = [*_the_lane(desk), "",
            "# What waits, and on whom (answer an open question with `questions` `do: answer`)",
