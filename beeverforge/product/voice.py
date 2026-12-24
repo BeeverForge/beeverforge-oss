@@ -3600,6 +3600,11 @@ _QUEUED_OUT_OF_ORDER = {
 _BOARD_MOVE_SAID = {
     "unreachable": {"pt-BR": "não consegui acessar o quadro",
                     "en": "I could not reach the board"},
+    "wrong_pair": {
+        "pt-BR": ("não consegui acessar o quadro: o e-mail {email} e o token de API dele são de "
+                  "contas diferentes, ou o token foi revogado."),
+        "en": ("I could not reach the board: the email {email} and its API token belong to "
+               "different accounts, or the token was revoked.")},
     "queue_failed": {"pt-BR": ("não consegui mover o {ref} para a fila agora. O time foi avisado e "
                                "resolve."),
                      "en": ("I could not move {ref} into the queue just now. The team has been "
@@ -3644,12 +3649,12 @@ _BOARD_MOVE_SAID = {
 
 
 def board_move_said(reason: str, *, ref: object = "", project: str = "",
-                    language: str | None = None, column: str = "") -> str:
+                    language: str | None = None, column: str = "", email: str = "") -> str:
     """What `promote` and `reorder` answer for a card that did not move, in the conversation's
     language and naming the card as its tracker does (#497) — and, for a card outside the
     project's slice of a shared board, the project whose slice it is not in (#752)."""
     return _pick(_BOARD_MOVE_SAID[reason], language).format(ref=ref_label(ref), project=project,
-                                                            column=column)
+                                                            column=column, email=email)
 
 
 #: Why the product role filed nothing on a board where a new card is born in the queue (#536). The
@@ -4053,6 +4058,8 @@ _IMPORT_SAID = {
     "a_retired_fact": {"pt-BR": "é um fato aposentado", "en": "it is a retired fact"},
     "unreadable_manifest": {"pt-BR": "não consegui ler como YAML",
                             "en": "it could not be read as YAML"},
+    "unreadable_answers": {"pt-BR": "não consegui ler as respostas como o contrato pede",
+                           "en": "the answers could not be read under the handoff contract"},
     "no_register": {"pt-BR": ("o requisito não tem registro de decisões, então {rows} decisão(ões) "
                               "da pasta não foram escritas"),
                     "en": ("the requirement has no decision register, so {rows} decision(s) "

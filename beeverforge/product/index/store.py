@@ -228,7 +228,11 @@ class Index:
         create_private(self.path, what="product index", remedy=_LINK_REMEDY, tighten=True)
         con = sqlite3.connect(str(self.path), timeout=BUSY_SECONDS)
         con.row_factory = sqlite3.Row
-        open_wal(con, lambda c: c.executescript(_SCHEMA), seconds=BUSY_SECONDS)
+        try:
+            open_wal(con, lambda c: c.executescript(_SCHEMA), seconds=BUSY_SECONDS)
+        except BaseException:
+            con.close()
+            raise
         return con
 
     def drop(self) -> None:

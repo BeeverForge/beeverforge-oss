@@ -641,6 +641,19 @@ def _worktree_box(b: Bench, name: str) -> None:
     assert name not in env and FALLBACK not in env.values()
 
 
+def _filing_key(b: Bench, name: str) -> None:
+    from types import SimpleNamespace
+
+    from beeverforge.product import filing_keys
+
+    b.monkeypatch.setenv(name, FALLBACK)
+    generated = b.tmp_path / filing_keys.FILENAME
+    b.monkeypatch.setattr(filing_keys, "secret_path", lambda: generated)
+    with pytest.raises(filing_keys.Unavailable, match=name):
+        filing_keys.proof(SimpleNamespace(name="acme"), "ana", "a-key-of-eight")
+    assert not generated.exists(), "a refused secret made a generated key in its place"
+
+
 def _gate_key(b: Bench, name: str) -> None:
     from beeverforge import gate_seal
 
@@ -1230,6 +1243,12 @@ def _gate_names() -> tuple[str, ...]:
     return (VARIABLE,)
 
 
+def _filing_key_names() -> tuple[str, ...]:
+    from beeverforge.product.filing_keys import VARIABLE
+
+    return (VARIABLE,)
+
+
 @dataclass(frozen=True)
 class Consumer:
     #: the module it reads the store in, for the completeness guard
@@ -1263,6 +1282,8 @@ CONSUMERS = {
     "the worktree box": Consumer("beeverforge/adapters/sandbox/worktree.py", _box_names,
                                  _worktree_box),
     "the gate key": Consumer("beeverforge/gate_seal.py", _gate_names, _gate_key),
+    "the filing key's secret": Consumer("beeverforge/product/filing_keys.py",
+                                        _filing_key_names, _filing_key),
     "the preview key": Consumer("beeverforge/preview/__init__.py",
                                 lambda: ("BEEVERFORGE_PREVIEW_SECRET",), _preview_key),
     "the engine's credential": Consumer("beeverforge/runtime/temporal/connection.py",
