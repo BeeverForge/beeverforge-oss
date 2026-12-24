@@ -73,6 +73,9 @@ _NOTED_MAX = 20
 #: and each bucket is itself capped at `_MAX_CASES`.
 _CASES: BoundedDict[str, dict[str, Case]] = BoundedDict(64)
 _LOADED: BoundedDict[str, bool] = BoundedDict(64)
+#: the project itself, by name: whose key a case is sealed with is its product's, which the name
+#: alone does not say
+_PROJECTS: BoundedDict[str, object] = BoundedDict(64)
 #: which project a conversation key belongs to — `forget(thread)` knows no project, and a thread
 #: key names one conversation; bounded because a worker's live conversations are, too
 _THREAD_PROJECT: BoundedDict[str, str] = BoundedDict(512)
@@ -130,18 +133,21 @@ def _bucket(project, *, now: float) -> dict[str, Case]:
     if name not in _CASES:
         _CASES[name] = {}
     cases = _CASES[name]
+    if not isinstance(project, SimpleNamespace):
+        _PROJECTS[name] = project
+    path = _path(project)
     if name not in _LOADED:
-        _LOADED[name] = True
-        path = _path(project)
         if path is not None and path.is_file():
             if sealed.sealing_on():
-                _words_removed(project, path)
-            try:
-                for raw in json.loads(path.read_text(encoding="utf-8")).get("cases", []):
-                    case = Case.model_validate(raw)
-                    cases.setdefault(case.id, case)
-            except (OSError, ValueError) as exc:
-                log.info("could not read the cases of %s (%s)", name, exc)
+                _seal_what_is_readable(project, path)
+            for theirs in _on_disk(path)[0]:
+                cases.setdefault(theirs.id, _opened_case(project, theirs))
+        # only once it was read: with no installation key it is tried again, never taken for empty
+        _LOADED[name] = True
+    elif path is not None and any(_words_of(case) for case in cases.values()):
+        for theirs in _on_disk(path)[0]:
+            if theirs.id in cases:
+                cases[theirs.id] = _take_words(cases[theirs.id], _opened_case(project, theirs))
     for cid in [c for c, case in cases.items()
                 if case.open and now - case.updated_ts > CASE_TTL_SECONDS]:
         cases[cid] = cases[cid].model_copy(update={"state": DROPPED, "note": "expired"})
@@ -151,41 +157,117 @@ def _bucket(project, *, now: float) -> dict[str, Case]:
     return cases
 
 
-def _wordless(case: Case) -> Case:
-    """The case without what was said. The file holds every conversation's cases at once, so
-    while what a person says rests sealed it keeps none of their words (ADR-0070): what was asked
-    for, its state and where it was filed stay."""
-    if not _holds_words(case):
-        return case
+# ── the words of a case, sealed where they rest (ADR-0070) ─────────────────────────────────────
+#
+# Each case is one conversation's (`Case.thread`, the key its lines are recorded and sealed under),
+# so what was said in it rests sealed with that conversation's key. In memory it is readable.
+
+def _each_word(case: Case, change) -> Case:
+    """`case` with `change(text, place)` made to every text in it that somebody said."""
+    result = dict(case.result)
+    if "said" in result:
+        result["said"] = change(result["said"], "case.said")
+        if not result["said"]:
+            del result["said"]
     return case.model_copy(update={
-        "facts": [], "asked": [],
-        "result": {k: v for k, v in case.result.items() if k != "said"}})
+        "facts": [out for t in case.facts if (out := change(t, "case.facts"))],
+        "asked": [out for t in case.asked if (out := change(t, "case.asked"))],
+        "result": result})
 
 
-def _holds_words(case: Case) -> bool:
-    return bool(case.facts or case.asked or "said" in case.result)
+def _sealed_case(project, case: Case) -> Case:
+    """A case of this process's memory, as the file keeps it. With no conversation there is no key
+    to seal with, and the words are not written at all."""
+    def one(text: str, place: str) -> str:
+        if not case.thread and sealed.sealing_on():
+            return ""
+        return sealed.seal(project, case.thread, text, place=place)
+
+    return _each_word(case, one)
 
 
-def _words_removed(project, path: Path) -> None:
-    """A file written before the words stopped being kept is rewritten without them when it is
-    first read."""
+def _as_stored(project, case: Case) -> Case:
+    """A case as the file holds it, to be written again: what is sealed stays the bytes it is,
+    whether or not its key can be had here, and what an earlier version wrote readable is sealed."""
+    def one(text: str, place: str) -> str:
+        if sealed.is_sealed(text) or not sealed.sealing_on():
+            return text
+        if not case.thread:
+            return ""
+        return sealed.seal(project, case.thread,
+                           sealed.unseal(project, case.thread, text, place=place), place=place)
+
+    return _each_word(case, one)
+
+
+def _opened_case(project, case: Case) -> Case:
+    """A case of the file, as it is read. Words whose key is gone are not there. RAISES
+    `sealed.NoInstallationKey`: a key that cannot be had is not a case nobody said anything in."""
+    opener = sealed.Opener(project, case.thread)
+
+    def one(text: str, place: str) -> str:
+        try:
+            return opener.text(text, place=place)
+        except sealed.Unopenable:
+            return ""
+
+    return _each_word(case, one)
+
+
+def _words_of(case: Case) -> list[str]:
+    said = [case.result["said"]] if case.result.get("said") else []
+    return [*case.facts, *case.asked, *said]
+
+
+def _take_words(mine: Case, theirs: Case) -> Case:
+    """`mine` with the words the file has for it: what a deleted conversation's key sealed is gone
+    from a process that had read it, too."""
+    result = {k: v for k, v in mine.result.items() if k != "said"}
+    if "said" in theirs.result:
+        result["said"] = theirs.result["said"]
+    return mine.model_copy(update={"facts": theirs.facts, "asked": theirs.asked, "result": result})
+
+
+def _seal_what_is_readable(project, path: Path) -> None:
+    """A file written with its words readable is sealed when it is first read."""
     from beeverforge.util.filelock import Waited, lock_beside, replace_atomically
 
     try:
         with lock_beside(path).held(timeout=_STORE_WAIT_SECONDS):
             raw = json.loads(path.read_text(encoding="utf-8"))
             held = [Case.model_validate(one) for one in raw.get("cases", [])]
-            count = sum(1 for case in held if _holds_words(case))
+            count = sum(1 for case in held
+                        if any(not sealed.is_sealed(word) for word in _words_of(case)))
             if not count:
                 return
             replace_atomically(path, json.dumps(
-                {**raw, "cases": [_wordless(c).model_dump() for c in held]}, ensure_ascii=False))
-    except (Waited, OSError, ValueError) as exc:
-        log.warning("BEEVERFORGE_PRODUCT_CASE_WORDS_NOT_REMOVED project=%s (%s)", _name(project),
+                {**raw, "cases": [_as_stored(project, c).model_dump() for c in held]},
+                ensure_ascii=False))
+    except sealed.NoInstallationKey:
+        raise
+    except (Waited, OSError, ValueError, sealed.SealError) as exc:
+        log.warning("BEEVERFORGE_PRODUCT_CASE_WORDS_NOT_SEALED project=%s (%s)", _name(project),
                     exc)
         return
-    log.warning("BEEVERFORGE_PRODUCT_CASE_WORDS_REMOVED project=%s cases=%d - the cases keep what "
-                "was asked for, not what was said", _name(project), count)
+    log.warning("BEEVERFORGE_PRODUCT_CASE_WORDS_SEALED project=%s cases=%d - what was said in "
+                "them rests sealed with its conversation's key", _name(project), count)
+
+
+def carried(project, raw: dict) -> dict:
+    """The file's content as an archive takes it to another deployment: readable, as the lines of
+    the conversations leave, because this installation's keys do not travel."""
+    return _each_stored(raw, lambda case: _opened_case(project, case))
+
+
+def arriving(project, raw: dict) -> dict:
+    """An archive's content as this deployment writes it: sealed with its own keys."""
+    return _each_stored(raw, lambda case: _as_stored(project, case))
+
+
+def _each_stored(raw: dict, change) -> dict:
+    if "cases" not in raw:
+        return raw
+    return {**raw, "cases": [change(Case.model_validate(one)).model_dump() for one in raw["cases"]]}
 
 
 def _save(project, cases: dict[str, Case], *, changed: str) -> None:
@@ -209,9 +291,9 @@ def _save(project, cases: dict[str, Case], *, changed: str) -> None:
     try:
         with lock_beside(path).held(timeout=_STORE_WAIT_SECONDS):
             on_disk, forgotten = _on_disk(path)
-            for theirs in on_disk:
-                if theirs.id != changed:
-                    cases[theirs.id] = theirs
+            stored = {theirs.id: theirs for theirs in on_disk if theirs.id != changed}
+            for theirs in stored.values():
+                cases[theirs.id] = _opened_case(project, theirs)
             # A PROCESS THAT WAS NOT RESTARTED CANNOT WRITE BACK WHAT WAS FORGOTTEN (#453). This
             # save merges the file into the bucket and writes the whole bucket, so a worker still
             # holding the cases it loaded before `forget_project` emptied the file put every one of
@@ -229,11 +311,10 @@ def _save(project, cases: dict[str, Case], *, changed: str) -> None:
                 oldest = min((c for c in cases.values() if c.id != changed),
                              key=lambda c: c.updated_ts)
                 del cases[oldest.id]
-            if sealed.sealing_on():
-                for cid, case in list(cases.items()):
-                    cases[cid] = _wordless(case)
+            written = [_as_stored(project, stored[cid]) if cid in stored
+                       else _sealed_case(project, case) for cid, case in cases.items()]
             replace_atomically(path, json.dumps(
-                {"cases": [c.model_dump() for c in cases.values()],
+                {"cases": [c.model_dump() for c in written],
                  **({FORGOTTEN: forgotten} if forgotten else {})}, ensure_ascii=False))
         # A WRITE OF THE RUNNING TURN'S (#1016): a case moved, a yes or a no recorded on it
         from beeverforge.product import stop
@@ -334,11 +415,10 @@ def note_turn(project, thread: str, user: str, text: str, answer, *,
         case = max(mine, key=lambda c: c.updated_ts) if mine else Case(
             id=f"{thread}|{user}|{now:.3f}|{secrets.token_hex(4)}", thread=thread,
             opened_by=user, opened_ts=now, updated_ts=now)
-        keep_words = not sealed.sealing_on()
-        facts = [*case.facts, (text or "").strip()[:_FACT_MAX]] \
-            if keep_words and (text or "").strip() else list(case.facts)
+        facts = [*case.facts, (text or "").strip()[:_FACT_MAX]] if (text or "").strip() \
+            else list(case.facts)
         asked = list(case.asked)
-        reply = str(getattr(answer, "text", "") or "").strip() if keep_words else ""
+        reply = str(getattr(answer, "text", "") or "").strip()
         if reply:
             last = reply.splitlines()[-1].strip()
             if last.endswith("?"):
@@ -448,7 +528,7 @@ def filed(project, thread: str, entry: dict, said: str, *, now: float | None = N
             return None
         url = _URL.search(said or "")
         ref = _REF.search(said or "")
-        result = {} if sealed.sealing_on() else {"said": (said or "")[:300]}
+        result = {"said": (said or "")[:300]}
         if url:
             result["url"] = url.group(0).rstrip(".,)")
         if ref:
@@ -467,7 +547,7 @@ def dropped(project, thread: str, reason: str, *, entry: dict | None = None,
             name = _THREAD_PROJECT.get(thread)
             if name is None:
                 return None
-            project = SimpleNamespace(name=name)
+            project = _PROJECTS.get(name) or SimpleNamespace(name=name)
         cases = _bucket(project, now=now)
         case = (_matching(cases, thread, entry, states=frozenset({PROPOSED, CONFIRMED}),
                           person=person)
@@ -569,6 +649,7 @@ def _reset_for_tests() -> None:
         _CASES.clear()
         _LOADED.clear()
         _THREAD_PROJECT.clear()
+        _PROJECTS.clear()
 
 
 __all__ = [

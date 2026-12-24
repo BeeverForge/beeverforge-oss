@@ -648,12 +648,11 @@ stay readable. The engine and the harness's session files are not sealed yet.
 
 **The words are kept in no other file of the search.** The lines of a conversation are not items of
 the product's search index and have no vectors; `searches.jsonl` keeps what a search found, not
-what was searched for; there is no `recall-index.json`; and `cases.json` keeps what was asked for,
-not what was said. Looking inside a conversation opens its record and searches it in memory, by
+what was searched for; there is no `recall-index.json`. What was said in an intake case
+(`product_cases`) rests in `cases.json` sealed with its conversation's key. Looking inside a conversation opens its record and searches it in memory, by
 words. **What this gives up:** a line is no longer found by its meaning, only by words it holds
-(distillates and what the role remembers are still found by meaning); the search record no longer
-says what was searched for; and the intake cases (`product_cases`) no longer show what the person
-said or what was asked back. Each look reads the whole record, so it takes longer as the record
+(distillates and what the role remembers are still found by meaning); and the search record no
+longer says what was searched for. Each look reads the whole record, so it takes longer as the record
 grows. Files an earlier version wrote are cleaned at their next use.
 
 Each conversation has a key of its own, kept wrapped by the installation's key in the keys folder.

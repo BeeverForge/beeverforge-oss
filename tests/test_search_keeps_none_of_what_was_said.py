@@ -8,6 +8,8 @@ from __future__ import annotations
 import logging
 from types import SimpleNamespace
 
+import pytest
+
 from beeverforge.memory import recall, said_before, sealed, transcript
 from beeverforge.paths import project_memory_dir
 from beeverforge.product import case
@@ -104,10 +106,10 @@ def test_what_an_earlier_version_left_in_its_files_is_removed(books, tmp_path, m
         kept = case.open_cases(books, ANA)
 
     assert not (memory / recall.INDEX_FILE).exists()
-    assert len(kept) == 1 and kept[0].facts == []
+    assert len(kept) == 1 and kept[0].facts == [PHRASE]
     assert [("query" in one) for one in retrieval.recorded(product_key(books))] == [False, False]
     assert _on_disk(tmp_path / "logs", WORD) == []
-    for named in ("RECALL_INDEX_REMOVED", "SEARCH_WORDS_REMOVED", "CASE_WORDS_REMOVED"):
+    for named in ("RECALL_INDEX_REMOVED", "SEARCH_WORDS_REMOVED", "CASE_WORDS_SEALED"):
         assert named in caplog.text
 
 
@@ -122,3 +124,68 @@ def test_with_sealing_off_the_search_keeps_what_it_kept(books, tmp_path, monkeyp
     assert retrieval.recorded(product_key(books))[-1]["query"] == PHRASE
     assert (project_memory_dir(books) / recall.INDEX_FILE).is_file()
     assert case.open_cases(books, ANA)[0].facts == [PHRASE]
+
+
+def _intake(project) -> None:
+    case._reset_for_tests()
+    case.note_turn(project, ANA, "ana", PHRASE, SimpleNamespace(text=f"is it {PHRASE}?"))
+    case.hook("proposed", project, ANA, {"kind": "request", "title": "a date"})
+    case.hook("filed", project, ANA, {"kind": "request", "title": "a date"}, said=PHRASE)
+
+
+def _listed(project) -> str:
+    """What `product_cases` renders, of every case of the conversation, filed ones too."""
+    case.open_cases(project, ANA)
+    return "\n".join(case.render_case(c) + str(c.result)
+                     for c in case._CASES[project.name].values())
+
+
+def test_a_case_rests_sealed_and_is_shown_as_it_was(books, tmp_path):  # noqa: F811
+    _intake(books)
+
+    assert _on_disk(tmp_path, WORD) == []
+    case._reset_for_tests()  # another process
+    shown = _listed(books)
+    assert f"- {PHRASE}" in shown and f"- is it {PHRASE}?" in shown and "'said'" in shown
+
+
+def test_a_case_of_a_deleted_conversation_stays_without_its_words(books):  # noqa: F811
+    _intake(books)
+    case.note_turn(books, "person:bruno", "bruno", "the other one", SimpleNamespace(text=""))
+    assert PHRASE in _listed(books)  # this process has read them
+
+    sealed.forget(product_key(books), ANA)
+
+    for _ in ("the process that had them", "another one"):
+        shown = _listed(books)
+        assert "filed" in shown and WORD not in shown and "the other one" in shown
+        case._reset_for_tests()
+
+
+def test_a_key_that_does_not_answer_is_said_and_no_case_is_taken_for_empty(books,  # noqa: F811
+                                                                          tmp_path,
+                                                                          monkeypatch):
+    _intake(books)
+    case._reset_for_tests()
+    before = (project_memory_dir(books) / case.CASES_FILE).read_bytes()
+    monkeypatch.setenv(sealed.VAULT_ENV, "https://not-a-vault.example/secrets/x")
+
+    with pytest.raises(sealed.NoInstallationKey):
+        case.open_cases(books, ANA)
+
+    monkeypatch.delenv(sealed.VAULT_ENV)
+    assert PHRASE in _listed(books)
+    assert (project_memory_dir(books) / case.CASES_FILE).read_bytes() == before
+
+
+def test_a_case_file_written_readable_is_sealed_at_its_first_read(books, tmp_path,  # noqa: F811
+                                                                 monkeypatch):
+    monkeypatch.setenv(sealed.SWITCH_ENV, "off")
+    _intake(books)
+    assert "cases.json" in _on_disk(tmp_path, WORD)
+    monkeypatch.delenv(sealed.SWITCH_ENV)
+    case._reset_for_tests()
+
+    assert PHRASE in _listed(books)
+
+    assert "cases.json" not in _on_disk(tmp_path, WORD)
