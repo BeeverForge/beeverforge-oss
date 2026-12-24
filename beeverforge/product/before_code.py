@@ -412,9 +412,10 @@ def _list_in_context(project, would_be, entry: str, *, write: bool = True) -> bo
 
     THE FILE IS WRITTEN BY `onboard.plan`, the function `product init` writes it with: everything
     the client had in it survives, `sources:` gains the entry, and a context that does not name
-    this product is refused rather than renamed. `write=False` asks for the refusals alone. PUSHED ONTO THE CONTEXT'S BRANCH, NOT PROPOSED:
-    the breakdown is meant to start with no other step, and a write the platform makes into the
-    context — a requirement, a decision, a fact — lands there under this same semaphore."""
+    this product is refused rather than renamed. `write=False` asks for the refusals alone.
+    PUSHED ONTO THE CONTEXT'S BRANCH, NOT PROPOSED: the breakdown is meant to start with no other
+    step, and a write the platform makes into the context — a requirement, a decision, a fact —
+    lands there under this same semaphore."""
     from beeverforge import namespace
     from beeverforge.credentials import bot_identity
     from beeverforge.onboarding.propose_manifest import scrub
