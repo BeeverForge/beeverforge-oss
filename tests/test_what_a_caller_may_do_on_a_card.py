@@ -118,6 +118,53 @@ def test_a_board_that_cannot_be_read_is_503_naming_the_board_never_an_answer_wit
     assert said.json()["code"] == "unavailable"
 
 
+@pytest.mark.parametrize("said,status,code", [
+    ("gh issue view failed: GraphQL: Could not resolve to an Issue", 404, "no_such_card"),
+    ("jira GET issue/999 failed: 404 Issue does not exist", 404, "no_such_card"),
+    ("gh issue view failed: connection reset", 503, "unavailable")])
+def test_a_hosted_trackers_missing_card_is_told_from_a_board_that_cannot_be_read(
+        board, monkeypatch, said, status, code):
+    client, _project, tokens, _own, _other = board
+
+    class _Hosted:
+        def get_ticket(self, _ref):
+            raise RuntimeError(said)
+
+    monkeypatch.setattr("beeverforge.adapters.tracker.registry.build_tracker",
+                        lambda *_a, **_k: _Hosted())
+    got = _may(client, tokens[PO], card="999")
+    assert (got.status_code, got.json()["code"]) == (status, code), got.text
+
+
+def test_every_control_of_the_card_view_is_the_admissions_answer(board, monkeypatch):
+    """Each control the module offers to everybody comes back as the read answers that card."""
+    from beeverforge.adapters.board import build_board
+    from beeverforge.product.module import ProductModule
+
+    client, project, tokens, own, _other = board
+    local = build_board(project)
+    started = next(n for n in local.column_names() if "progress" in n.lower())
+    assert local.set_column(issue=own, issue_url="", name=started)
+    offered = {"offered": True, "words": {}}
+    monkeypatch.setattr(ProductModule, "adjust_view", lambda self, *_a, **_k: dict(offered))
+    monkeypatch.setattr(ProductModule, "accept_view", lambda self, *_a, **_k: dict(offered))
+    monkeypatch.setattr(catalog, "_with_its_park",
+                        lambda module, proj, shown, by: {**shown, "parked": dict(offered)})
+    rows = {"adjust": "product_adjust", "accept": "product_accept_change",
+            "parked": "product_resume_parked"}
+    seen = set()
+    for who in (PO, ASKER, OTHER, VOUCHED, VIEW):
+        read = _may(client, tokens[who], card=own).json()["actions"]
+        answer = client.post("/api/act/product_board", headers=_as(tokens[who]),
+                             json={"params": {"project": "acme", "card": own}})
+        assert answer.status_code == 200, answer.text
+        card = answer.json()["data"]["card"]
+        for control, row in rows.items():
+            assert card[control]["offered"] is read[row]["allowed"], (who, control, card)
+            seen.add((control, read[row]["allowed"]))
+    assert seen == {(c, yes) for c in rows for yes in (True, False)}
+
+
 def test_a_card_read_costs_one_read_of_that_card(board, monkeypatch):
     client, _project, tokens, own, _other = board
     from beeverforge.adapters.tracker.local import LocalTracker

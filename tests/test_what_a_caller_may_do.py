@@ -198,6 +198,14 @@ def test_a_viewer_holds_every_row_marked_reads_through_the_read_and_the_act(benc
             id="view@acme.test", display="View", via="panel", admin=False,
             roles=frozenset({"viewer"})), project="demo"))
         assert out.ok or out.code != actions.DENIED, (name, out.message)
+    # …and over HTTP, the product area's reads by name
+    named = {"product_board", "product_requirements", "product_sessions", "product_agenda",
+             "product_triage", "product_pending"}
+    assert named <= set(read_rows)
+    for name in sorted(named):
+        said = client.post(f"/api/act/{name}", headers=headers,
+                           json={"params": {"project": "demo"}})
+        assert said.status_code != 403, (name, said.text)
 
 
 def test_without_a_project_only_the_seven_deployment_rows_answer(bench):
@@ -225,6 +233,9 @@ def test_an_unknown_project_and_one_the_caller_may_not_see_are_byte_for_byte_the
     assert unknown.json()["code"] == "no_such_project"
     # another route keeps its {"detail"} body alone
     plain = client.get("/api/v1/board/no-such-project",
+                       headers=_headers(_oidc(issuer, "adm@acme.test", ("admin",))))
+    assert plain.status_code == 404 and set(plain.json()) == {"detail"}
+    plain = client.get("/api/projects/no-such-project",
                        headers=_headers(_oidc(issuer, "adm@acme.test", ("admin",))))
     assert plain.status_code == 404 and set(plain.json()) == {"detail"}
 

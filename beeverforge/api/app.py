@@ -3047,10 +3047,15 @@ def answer_channel_message(project: str, body: dict, request: Request) -> dict:
     # THE READ COMES FIRST AND IT MAY FAIL OUT LOUD (#126). This `if` used to read an unreadable
     # store as an EMPTY pending list, so an outage answered a person's click with "it was answered
     # already" — the platform inventing a decision, in a sentence that blames them for it.
-    with _readable_store("check that question"):
-        questions = channel.pending(project)
-    open_now = [q.token for q in questions]
     actor = _actor(request)
+    try:
+        with _readable_store("check that question"):
+            questions = channel.pending(project)
+    except HTTPException as exc:
+        actions.audit("product_answer" if "|" in token else "ask", by=actor, project=project,
+                      outcome=actions.refused(actions.UNAVAILABLE, str(exc.detail)))
+        raise
+    open_now = [q.token for q in questions]
     # WHICH ROW'S DECISION THIS ANSWER TAKES (#1173): the staged product proposal's own row, or
     # `ask` for a plain question that stages nothing. The policy is asked before anything is
     # recorded or run, and one audit line in `perform`'s format leaves for either outcome.
@@ -4837,15 +4842,18 @@ async def _may_card(project, ref: str) -> tuple[dict | None, JSONResponse | None
 
     from beeverforge.adapters.tracker.registry import build_tracker
     from beeverforge.credentials import deployment_tracker_token, tracker_token_for
+    from beeverforge.runtime import predecessors
 
     try:
         token = tracker_token_for(project) or deployment_tracker_token(project)
         tracker = build_tracker(project, token=token)
         ticket = await asyncio.to_thread(tracker.get_ticket, ref.lstrip("#"))
-    except KeyError:
-        return None, JSONResponse({"detail": f"there is no card {ref!r} on this board",
-                                   "code": "no_such_card"}, status_code=404)
     except Exception as exc:  # noqa: BLE001 — a board that cannot be read is a 503
+        # A HOSTED TRACKER SAYS "NO SUCH CARD" IN ITS OWN WORDS, not with a `KeyError`; a missing
+        # program or file is the read failing, never the card missing
+        if not isinstance(exc, FileNotFoundError) and predecessors.not_found(exc):
+            return None, JSONResponse({"detail": f"there is no card {ref!r} on this board",
+                                       "code": "no_such_card"}, status_code=404)
         log.warning("the board of %s could not be read for a card: %s", project.name,
                     str(exc)[:160])
         return None, JSONResponse({"detail": f"the board of {project.name} could not be read "
