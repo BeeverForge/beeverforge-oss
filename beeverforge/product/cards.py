@@ -136,12 +136,12 @@ def floor(draft: CardDraft, body: str, *, request: str, conversation: str,
           product_reach: Callable[[str], bool] | None = None,
           requirement: str | None = None, records=None,
           deliverable_path: str = "", reach=None, waits: bool = False) -> list[str]:
-    """What is wrong with `draft` before any model looks at it — `[]` when nothing is.
+    """What is wrong with `draft`, read with no model: `[]` when nothing is.
 
     `records` IS WHERE THE PROJECT KEEPS ITS DESIGN RECORDS (`design_records.Home`): a draft that
     puts one elsewhere is sent back here, with the right place, before a person reads it.
 
-    Written for the drafting model to read on its redraft, so each problem says what to change.
+    Written for the role that wrote the draft to read, so each problem says what to change.
 
     `ready` ASKS THE READINESS QUESTION TOO (S1, `product/readiness.py`): material the builder
     cannot open, a criterion no gate can execute, a deliverable that is not code. Asked for the
@@ -312,8 +312,10 @@ def in_a_room(project, harness, phase: str) -> Judge:
         stop.checkpoint()
         if getattr(res, "ok", False):
             return final_text(res)
-        # SCRUBBED, THEN CUT: a harness's words may echo a credential
-        why = scrub_credentials(str(getattr(res, "summary", "") or "").strip())[:400]
+        # SCRUBBED, THEN CUT: a harness's words may echo a credential. A refused harness can leave
+        # only the kind of its refusal (`auth`, `rate_limit`) and no words
+        words = scrub_credentials(str(getattr(res, "summary", "") or "").strip())[:400]
+        why = ": ".join(w for w in (getattr(res, "pause_reason", None), words) if w)
         log.warning("BEEVERFORGE_MODEL_CALL_FAILED project=%s phase=%s — %s",
                     getattr(project, "name", "?"), phase, why or "no cause declared")
         return None
@@ -398,11 +400,11 @@ def held_question(key: str, *, project=None) -> OpenQuestion | None:
 def close_question(key: str, *, project=None) -> None:
     """The question held under `key`, closed: answered, or declined.
 
-    CLOSED WITH THE REDRAFT IN HAND, NOT WHEN IT IS READ (#452). The redraft is a draft and a
-    judgement — one to four minutes of model calls — and a worker that dies in them has its turn
-    run again on another (`conversation.TURN_RETRY`). A question closed on read was gone for that
-    retry, and the person's answer reached it as a new message: the restart this record exists
-    for, inside one turn."""
+    CLOSED WITH THE REDRAFT IN HAND, NOT WHEN IT IS READ (#452). The redraft is minutes of
+    model calls, and a worker that dies in them has its turn run again on another
+    (`conversation.TURN_RETRY`). A question closed on read was gone for that retry, and the
+    person's answer reached it as a new message: the restart this record exists for, inside one
+    turn."""
     _OPEN.pop(key, None)
     if project is None:
         return
