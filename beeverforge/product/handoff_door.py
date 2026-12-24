@@ -246,7 +246,7 @@ def _read_record(path: Path) -> dict | None:
 def _write_record(path: Path, record: dict) -> dict:
     """`record` kept, and returned — unless a landed one is there, which nothing replaces."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with lock_beside(path).held(timeout=_WAIT_SECONDS):
+    with lock_beside(path.parent).held(timeout=_WAIT_SECONDS):
         held = _read_record(path)
         if held and held.get("state") == LANDED:
             return held
@@ -264,9 +264,9 @@ def _forget_old_refusals(box: Path) -> None:
             refused.append((path.stat().st_mtime_ns, path))
         except FileNotFoundError:
             continue  # another call trimmed it meanwhile
-    # THE LOCK FILE STAYS: removed while held, the next call would lock a different file
+    # one lock for the product's records: a file of its own each would outlive its record
     for _at, path in sorted(refused)[:max(0, len(refused) - MAX_REFUSED)]:
-        with lock_beside(path).held(timeout=_WAIT_SECONDS):
+        with lock_beside(path.parent).held(timeout=_WAIT_SECONDS):
             held = _read_record(path)
             if held and held.get("state") == REFUSED:  # not sent again and taken meanwhile
                 path.unlink(missing_ok=True)

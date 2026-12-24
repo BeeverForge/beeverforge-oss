@@ -220,6 +220,8 @@ def test_only_the_latest_refused_submissions_are_remembered(door, monkeypatch):
     kept = sorted(p.name for p in (door.inbox / ".submissions").glob("sub-*.json"))
     assert kept == sorted(f"{ref}.json" for ref in (
         waits, refused[2]["reference"], refused[3]["reference"]))
+    assert sorted(p.name for p in (door.inbox / ".submissions").iterdir()) == kept, (
+        "nothing outlives a record that was forgotten")
 
 
 def test_two_submissions_at_once_are_one(door, tmp_path, monkeypatch):
@@ -565,7 +567,7 @@ def test_a_producer_confined_to_projects_stays_within_them(door, monkeypatch):
     oidc.reset_cache()
 
 
-def test_a_record_another_call_trimmed_does_not_fail_the_trim_and_its_lock_stays(
+def test_a_record_another_call_trimmed_does_not_fail_the_trim(
         tmp_path, monkeypatch):
     records = tmp_path / handoff_door._RECORDS
     records.mkdir()
@@ -585,5 +587,3 @@ def test_a_record_another_call_trimmed_does_not_fail_the_trim_and_its_lock_stays
     handoff_door._forget_old_refusals(tmp_path)
 
     assert not (records / "sub-b.json").exists()
-    # a lock file removed while held lets the next call lock a different file
-    assert (records / "sub-b.json.lock").exists()
