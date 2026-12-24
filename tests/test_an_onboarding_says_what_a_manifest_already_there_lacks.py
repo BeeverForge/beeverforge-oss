@@ -81,6 +81,16 @@ def test_a_deployment_that_cannot_hand_down_its_own_gate_is_not_the_repositorys_
 
     assert not out.lacks and "already declares everything" not in out.detail
     assert "could not read its own default gates" in out.detail
+    document = {"project": "acme", "changed": False, "context": None,
+                "repos": [ob._repo_document(out, ob.steps_of(out))]}
+    said = ob.sentence(document)
+    assert "already as an onboarding" not in said and "nothing changed" not in said
+    closing = "\n".join(cli._handover_lines("acme", proposed=False,
+                                            unchecked=[("svc", out.unchecked)]))
+    assert "nothing to merge" not in closing
+    manifest = next(s["said"] for s in ob.steps_of(out) if s["step"] == ob.MANIFEST)
+    for text in (said, closing, manifest):
+        assert "could not be checked" in text and "could not read its own default gates" in text
 
 
 @pytest.mark.parametrize("line", [

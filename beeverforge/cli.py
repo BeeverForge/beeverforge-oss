@@ -2635,7 +2635,8 @@ def conformance(name: str) -> None:
 
 
 def _handover_lines(name: str, *, proposed: bool,
-                    lacking: Sequence[tuple[str, str]] = ()) -> list[str]:
+                    lacking: Sequence[tuple[str, str]] = (),
+                    unchecked: Sequence[tuple[str, str]] = ()) -> list[str]:
     """THE HANDOVER, said as an instruction rather than as a closing pleasantry — when there is
     one. Everything the onboarding writes is a PROPOSAL; the factory does not merge its own
     declaration of what it will run against somebody's repository, so that step is deliberately
@@ -2649,11 +2650,14 @@ def _handover_lines(name: str, *, proposed: bool,
     printed above it as the thing to do before the factory could work. Nothing waits on them.
 
     `lacking` are the repositories whose own manifest misses what the floor requires, each with
-    what it misses: that is a step of the operator's though no pull request carries it."""
+    what it misses: that is a step of the operator's though no pull request carries it. So is a
+    fault of this installation that kept a manifest from being checked (`unchecked`)."""
     owed = [f"── YOUR STEP: {repo}'s manifest declares no {what} validation. Nothing was proposed, "
             f"because a manifest a repository already has is its own: declare the gate under "
             f"`validate:` in it, or remove the file and onboard again to have one proposed."
             for repo, what in lacking]
+    owed += [f"── YOUR STEP: whether {repo}'s manifest declares everything could not be checked. "
+             f"{fault}" for repo, fault in unchecked]
     if not proposed and owed:
         return ["", *owed, f"   `beeverforge doctor {name}` says when a ticket can run."]
     if not proposed:
@@ -2822,8 +2826,9 @@ def onboard_cmd(
 
         typer.echo(f"  in total: {summed(outcome.data['spend'])}")
     lacking = [(o["repo"], o["lacks"]) for o in outcomes if o.get("lacks")]
+    unchecked = [(o["repo"], o["unchecked"]) for o in outcomes if o.get("unchecked")]
     for line in _handover_lines(name, proposed=bool(outcome.data.get("proposed")),
-                                lacking=lacking):
+                                lacking=lacking, unchecked=unchecked):
         typer.echo(line)
     if failed:
         raise typer.Exit(1)

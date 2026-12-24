@@ -127,6 +127,8 @@ class RepoOutcome:
     claim: str | None = None
     #: the validations a manifest already there lacks of the floor, as said to a person
     lacks: str = ""
+    #: this installation's own fault that kept that manifest from being checked, "" for none
+    unchecked: str = ""
     #: one sentence when not ok
     detail: str = ""
 
@@ -432,7 +434,7 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
             out.ok = True
             missing = missing_floor_roles(manifest)
             # a gate this deployment failed to hand down is not the repository's to declare
-            fault = deployment_fault(missing)
+            fault = out.unchecked = deployment_fault(missing)
             out.lacks = " and no ".join(f"`{r}`" for r in missing
                                         if not (fault and r == "security"))
             out.detail = (
@@ -1642,9 +1644,12 @@ def steps_of(out) -> list[dict]:
     # open, and never as this run's change
     if declared:
         lacks = str(getattr(out, "lacks", "") or "")
+        unchecked = str(getattr(out, "unchecked", "") or "")
         steps.append(step(MANIFEST, STEP_ALREADY,
                           "the repository already declares it — proven as-is"
-                          + (f"; it declares no {lacks} validation" if lacks else "")))
+                          + (f"; it declares no {lacks} validation" if lacks else "")
+                          + (f"; whether it declares everything could not be checked. {unchecked}"
+                             if unchecked else "")))
     elif pr and getattr(out, "existed", False):
         steps.append(step(MANIFEST, STEP_SKIPPED, f"proposed in {pr}, not merged yet — once it "
                                                   f"merges the next run proves it as declared",
@@ -1764,6 +1769,7 @@ def _repo_document(outcome, steps: list[dict]) -> dict:
             "proof_failures": [str(f) for f in (getattr(outcome, "proof_failures", None) or [])],
             "detail": str(getattr(outcome, "detail", "") or ""),
             "lacks": str(getattr(outcome, "lacks", "") or ""),
+            "unchecked": str(getattr(outcome, "unchecked", "") or ""),
             "questions": list(getattr(outcome, "questions", None) or []),
             # WHAT THIS RUN CHANGED: a pull request or a preview proposal it opened, or a proof
             # on record that now says something it did not
@@ -2165,11 +2171,17 @@ def sentence(document: dict) -> str:
         if r.get("lacks"):
             said += (f" — {r['repo']} declares no {r['lacks']} validation, so the factory will "
                      f"not work on its cards until its manifest does")
+    unchecked = [r for r in repos if r.get("unchecked")]
+    if unchecked:
+        said += (f" — whether {', '.join(r['repo'] for r in unchecked)} "
+                 f"{'declares' if len(unchecked) == 1 else 'declare'} everything could not be "
+                 f"checked. {unchecked[0]['unchecked'].rstrip('.')}")
     # NOTHING CHANGED IS TWO DIFFERENT RUNS: one that found everything there, and one whose
     # repositories failed. Only the first may say that all was already as an onboarding leaves it
     if not document.get("changed") and failed:
         return said + "; nothing else changed"
-    if not document.get("changed") and not any(r.get("lacks") for r in repos):
+    if not document.get("changed") and not any(r.get("lacks") or r.get("unchecked")
+                                               for r in repos):
         return (said + "; nothing changed — every repository and the context were already as "
                        "an onboarding leaves them")
     if document.get("proposed"):
