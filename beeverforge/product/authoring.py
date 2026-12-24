@@ -3990,11 +3990,9 @@ def drop_requirement(*, docs_repo: str, clone_url: str, path: str, number: int,
         folder = Path(path).parent.as_posix()
         here = load_corpus(tmp / folder)
         # WHAT WAS LEFT WITHOUT A REQUIREMENT IS SETTLED (#1306), unless it is asked back by name
-        settled = set() if replaced == "restore" else {
-            r.number for r in here.requirements if r.superseded_by == number
-        } - {r.number for r in here.left_behind(number)}
-        behind = [r for r in here.requirements
-                  if r.superseded_by == number and r.number not in settled]
+        behind = here.left_behind(number, restoring=replaced == "restore")
+        settled = {r.number for r in here.requirements
+                   if r.superseded_by == number} - {b.number for b in behind}
         # THE KEPT RECORD SAYS WHAT STILL POINTS AT THIS ONE TOO: a file already restored whose
         # record did not land, or a status line edited by hand, is behind it all the same
         on_record = _retired_by(product, number) if active else {}

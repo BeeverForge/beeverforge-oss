@@ -407,7 +407,7 @@ def _factory_with(monkeypatch, cards, module):
     monkeypatch.setattr(sight, "_readiness_module", lambda: module)
     monkeypatch.setattr(conversation, "tracker_for", lambda project: None)
     monkeypatch.setattr(sight, "product_record_for", lambda project: (None, []))
-    sees, _record, _gaps = conversation._whole_factory(None, [])
+    sees, _record, _gaps = conversation._whole_factory(None, [], every=[])
     return sees["queue.md"]
 
 

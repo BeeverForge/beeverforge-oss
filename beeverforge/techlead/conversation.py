@@ -280,14 +280,13 @@ def _answer(project, question: str, *, cap: int | None, can: tuple[str, ...] = (
     from beeverforge.adapters.sandbox.base import Workspace
     from beeverforge.adapters.sandbox.registry import judging_worktree
 
-    jobs = gather_jobs(project)
+    read = jobs_read(project)
+    jobs = read or []
     if about_card:
         jobs = jobs_about(project, jobs, about_card)
     snapshot = state_snapshot(jobs)
-    if not jobs:
-        # Distinguish "no jobs" from "could not reach Temporal": the snapshot already reads as the
-        # former, so the latter has to be said out loud or the agent asserts an idle factory.
-        snapshot += "\n(Note: live job state may be incomplete if Temporal was unreachable.)"
+    if read is None:      # said out loud, or the snapshot reads as an idle factory
+        snapshot += "\n(The live jobs could not be read: this is NOT an idle factory.)"
     # SILENCE IS NOT EVIDENCE OF SILENCE, and this is where that used to be an apology. The last
     # few comments on each parked ticket were read here — through `gh`, so on one provider only —
     # and reading them is how the tech-lead explained a re-scope, a hand-off, or a fix somebody
@@ -327,7 +326,7 @@ def _answer(project, question: str, *, cap: int | None, can: tuple[str, ...] = (
     # THE WHOLE FACTORY AND THE PRODUCT'S RECORD (#1026): the queue with each card's start
     # verdict, what waits for what, what each stop holds, and what the product recorded. Each is a
     # file in the pack or a named gap in its manifest; none can cost the answer.
-    sees, record, sight_gaps = (_whole_factory(project, jobs)
+    sees, record, sight_gaps = (_whole_factory(project, jobs, every=read)
                                 if cloned and not about_card else ({}, None, []))
     try:
         facts = pack.write_pack(tmp, floor=snapshot, board=_board_block(jobs), thread=thread,
@@ -507,9 +506,12 @@ def write_what_is_outside(project, text: str, *, language: str | None = None
     return _OUTSIDE_LEFT.sub("", rest).strip(), lines
 
 
-def _whole_factory(project, jobs: list[dict]) -> tuple[dict[str, str], Path | None, list[str]]:
+def _whole_factory(project, jobs: list[dict], *, every: list[dict] | None
+                   ) -> tuple[dict[str, str], Path | None, list[str]]:
     """`(files for the pack, the product's record, gaps)` -- what the Tech Lead sees of the factory
-    beyond the stopped card (#1026). NEVER RAISES: every read here degrades to a named gap."""
+    beyond the stopped card (#1026). NEVER RAISES: every read here degrades to a named gap.
+    `jobs` are those the question is about; `every` one, None when unread, is what the lane is
+    counted from."""
     from beeverforge.techlead import sight
 
     gaps: list[str] = []
@@ -529,11 +531,13 @@ def _whole_factory(project, jobs: list[dict]) -> tuple[dict[str, str], Path | No
                                                places=queue.places, unread=unread,
                                                judged=judged),
                 "dependencies.md": sight.render_edges(cards, unread=unread),
-                "holds.md": sight.render_holds(parked_rows,
-                                               why="" if cards is not None else
-                                               "the queue could not be read, so what is held is "
-                                               "not known", lane=sight.lane_of(project, jobs),
-                                               awaiting=sight.awaiting_refinement(project))}
+                "holds.md": sight.render_holds(parked_rows, why="; ".join(filter(None, (
+                    "" if every is not None else
+                    "the jobs could not be read, so what is stopped is not known",
+                    "" if cards is not None else
+                    "the queue could not be read, so what is held is not known"))),
+                    lane=None if every is None else sight.lane_of(project, every),
+                    awaiting=sight.awaiting_refinement(project))}
         if cards is None:
             gaps.append(f"the TO-DO queue could not be read ({why}) -- this is NOT an empty queue")
         # WHAT HAPPENED TO EVERY CARD, FROM ITS RECORD (T5): the Tech Lead answers "was #N
