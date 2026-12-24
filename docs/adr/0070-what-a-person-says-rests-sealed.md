@@ -40,7 +40,7 @@ left it in others.
    | The search index | The lines of a conversation are no longer items of the index, and neither are their vectors. Looking inside a conversation opens its record and searches it then. Distillates and what the role remembers stay in the index. |
    | The record of searches | Keeps what was found, not the words that were searched for. |
    | The harness's session | Between two messages its files rest packed and sealed with the conversation's key. They are open only while the role answers, and then in memory. |
-   | Files written while a turn is answered | In memory only. |
+   | Files written while a turn is answered | In memory only, except the record of what the role's tools already did in that turn: it rests on disk, sealed line by line, so that a turn run again after a crash does not act twice. |
    | Files people send | Sealed with the conversation's key. The same file sent in two conversations is kept twice. |
    | Distillates in the context repository, and what the role remembers of people | Accepted as they are: paraphrase, with names withheld. Deleting a private conversation removes its distillate from the repository; the repository's history keeps it, and the person is told so. |
    | What is already written | One command seals it and removes the readable copies, with a count before and after. |
