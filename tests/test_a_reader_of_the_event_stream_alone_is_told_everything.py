@@ -9,6 +9,7 @@ by the event stream's own follower."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import time
 from dataclasses import replace
@@ -99,6 +100,13 @@ async def _quiet(stream: Stream, ticks: int = 8) -> list[dict]:
     return got
 
 
+async def _nobody_follows() -> None:
+    deadline = time.monotonic() + 8
+    while event_follow.follower()._task is not None:
+        assert time.monotonic() < deadline
+        await asyncio.sleep(0.01)
+
+
 def _messages(got: list[dict]) -> list[str]:
     return [e["data"]["message"] for e in got if e["kind"] == "log"]
 
@@ -157,7 +165,8 @@ async def test_one_follower_reads_for_every_reader_and_stops_with_the_last(floor
             assert follower._task is task and len(follower._readers) == 2
         assert follower._task is task and not task.done(), "one reader left: still followed"
 
-    for _ in range(20):
+    deadline = time.monotonic() + 8
+    while not task.done() and time.monotonic() < deadline:
         await asyncio.sleep(0.01)
     assert task.done() and follower._task is None and not follower._readers
     read = floor.reads["jobs"]
@@ -170,19 +179,37 @@ async def test_one_follower_reads_for_every_reader_and_stops_with_the_last(floor
         "with no follower, what a stream reads is kept again")
 
 
+async def test_a_follower_that_missed_its_cancel_stops_at_the_next_tick(floor, monkeypatch):
+    reading = asyncio.Event()
+
+    async def swallows():
+        if not reading.is_set():
+            reading.set()
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.sleep(60)
+        return [{"kind": "update", "projects": []}]
+
+    monkeypatch.setattr(event_follow, "read_floor", swallows)
+    follower = event_follow.Follower()
+    follower.join("one", None, None)
+    task = follower._task
+    await reading.wait()
+    follower.leave("one")
+    await asyncio.wait_for(asyncio.wait([task]), 8)
+    assert task.done()
+    assert not any(event_feed.feed()._sources.values()), "a source nobody reads is still claimed"
+
+
 async def test_what_happened_while_nobody_listened_is_told_on_the_reconnect_once(floor):
     async with _stream() as stream:
         got = await _until(stream, lambda got: "books began" in _messages(got))
         await _say("antes")
         await _until(stream, _replies, got=got)
     last = got[-1]["id"]
-    for _ in range(20):
-        await asyncio.sleep(0.01)
+    await _nobody_follows()
 
     _write("books", "7", "while away")
     await _say("entretanto")
-    for _ in range(50):
-        await asyncio.sleep(0.01)
 
     async with _stream(last=last) as stream:
         resumed = await _until(stream, lambda got: "while away" in _messages(got)
@@ -193,6 +220,36 @@ async def test_what_happened_while_nobody_listened_is_told_on_the_reconnect_once
     assert len(_replies(resumed)) == 1, resumed
     ids = [int(e["id"]) for e in resumed]
     assert ids == sorted(set(ids)) and ids[0] > int(last)
+
+
+async def test_what_was_said_while_only_a_chat_socket_listened_is_told_on_the_reconnect(floor):
+    """The socket's reader is past it by then, and the stream's own place is what counts."""
+    from beeverforge.api import product_chat
+
+    async with _stream(BRUNO) as stream:
+        got = await _until(stream, lambda got: got)
+        await _say("antes", thread="person:bruno")
+        await _until(stream, _replies, got=got)
+    await _nobody_follows()
+    await _say("entretanto", thread="person:bruno")
+
+    hub, product = product_chat.hub(), next(e["product"] for e in got if e["kind"] == "reply")
+    left_at = event_feed.feed().chat_cursor(product, "person:bruno")
+    socket = product_chat.Subscriber(
+        person="bruno", own="person:bruno", product=product, project="books",
+        conversation="person:bruno", may_read_room=True, held=None, frames=asyncio.Queue())
+    deadline = time.monotonic() + 8
+    await hub.subscribe(socket)
+    while hub.cursor(product, "person:bruno") <= left_at:
+        assert time.monotonic() < deadline, (product, left_at)
+        await asyncio.sleep(0.01)
+    async with _stream(BRUNO, last=got[-1]["id"]) as stream:
+        resumed = await _until(stream, lambda got: any("entretanto" in t for t in _replies(got)))
+        resumed += await _quiet(stream)
+    hub.unsubscribe(socket)
+
+    assert sum("entretanto" in t for t in _replies(resumed)) == 1, resumed
+    assert not any("antes" in t for t in _replies(resumed)), resumed
 
 
 async def test_a_second_reader_is_told_how_the_floor_stands_and_a_resuming_one_is_not(floor):

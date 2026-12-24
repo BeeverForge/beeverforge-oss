@@ -211,6 +211,18 @@ def test_only_so_many_submissions_wait_at_once_and_one_that_waits_is_still_found
     assert _submit(door, other).json()["data"]["state"] == "waiting"
 
 
+def test_only_the_latest_refused_submissions_are_remembered(door, monkeypatch):
+    monkeypatch.setattr(handoff_door, "MAX_REFUSED", 2)
+    waits = _submit(door, _zip()).json()["data"]["reference"]
+    refused = [_submit(door, _zip({"notes.md": f"{n}\n"})).json()["data"] for n in range(4)]
+
+    assert {one["state"] for one in refused} == {"refused"}
+    kept = sorted(p.name for p in (door.inbox / ".submissions").glob("sub-*.json"))
+    assert kept == sorted(f"{ref}.json" for ref in (
+        waits, refused[2]["reference"], refused[3]["reference"]))
+    assert len(list((door.inbox / ".submissions").iterdir())) <= 2 * len(kept)
+
+
 def test_two_submissions_at_once_are_one(door, tmp_path, monkeypatch):
     import threading
 

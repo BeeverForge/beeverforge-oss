@@ -54,6 +54,8 @@ MAX_DIRECTORY_BYTES = 8 * 1024 * 1024
 #: How many submissions of one product may wait for a person at once: a credential that only
 #: produces must not be able to fill the disk of the deployment.
 MAX_WAITING = 20
+#: How many refused ones are remembered: past it the oldest is forgotten, for the same reason.
+MAX_REFUSED = 100
 #: Beside the submissions in the inbox, hidden: their records, and where one is unpacked.
 _RECORDS, _STAGING = ".submissions", ".staging"
 _REFERENCE = re.compile(r"sub-[0-9a-f]{32}")
@@ -252,6 +254,18 @@ def _write_record(path: Path, record: dict) -> dict:
     return record
 
 
+def _forget_old_refusals(box: Path) -> None:
+    refused = sorted((path.stat().st_mtime_ns, path)
+                     for path in (box / _RECORDS).glob("sub-*.json")
+                     if (one := _read_record(path)) and one.get("state") == REFUSED)
+    for _at, path in refused[:-MAX_REFUSED]:
+        with lock_beside(path).held(timeout=_WAIT_SECONDS):
+            held = _read_record(path)
+            if held and held.get("state") == REFUSED:  # not sent again and taken meanwhile
+                path.unlink(missing_ok=True)
+                Path(f"{path}.lock").unlink(missing_ok=True)
+
+
 def _waiting(box: Path) -> int:
     held = (_read_record(path) for path in (box / _RECORDS).glob("sub-*.json"))
     return sum(1 for one in held if one and one.get("state") == WAITING
@@ -283,7 +297,9 @@ def submit(project, archive: Path) -> dict:
             brought, _notes = examine(archive, staging,
                                       language=getattr(project, "language", None))
         except Refused as exc:
-            return _write_record(path, {**record, "state": REFUSED, "sentence": exc.sentence})
+            kept = _write_record(path, {**record, "state": REFUSED, "sentence": exc.sentence})
+            _forget_old_refusals(box)
+            return kept
         try:
             os.rename(staging, box / ref)
         except OSError:

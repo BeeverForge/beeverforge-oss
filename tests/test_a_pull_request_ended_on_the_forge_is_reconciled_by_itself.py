@@ -20,6 +20,7 @@ import pytest
 from temporalio import activity
 from temporalio.client import WorkflowExecutionStatus
 from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.service import RPCError
 from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
@@ -215,9 +216,16 @@ async def _start(env, issue: str = "10"):
 
 async def _hours(env, hours: int) -> None:
     """`hours` of the engine's clock, a quarter at a time: the engine answers one long sleep only
-    when everything in it ran, which on a busy machine outlives the call that asked."""
+    when everything in it ran, which on a busy machine outlives the call that asked. A quarter that
+    did is asked again: a task a stopped worker held keeps the clock still until it times out."""
     for _ in range(hours * 4):
-        await env.sleep(timedelta(minutes=15))
+        for left in (2, 1, 0):
+            try:
+                await env.sleep(timedelta(minutes=15))
+                break
+            except RPCError as exc:
+                if not left or "Timeout expired" not in str(exc):
+                    raise
 
 
 async def _until(said, what: str) -> None:

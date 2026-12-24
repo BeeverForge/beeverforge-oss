@@ -654,7 +654,8 @@ class OidcIdentity:
     def _groups(self, claims: dict) -> tuple[str, ...]:
         out: list[str] = []
         for name in self._names(claims):
-            if name.startswith(PROJECT_GROUP_PREFIX):
+            # one the map names is the deployment's own word, and `_subject` reads its roles too
+            if name.startswith(PROJECT_GROUP_PREFIX) and name not in self.settings.group_map:
                 log.warning("BEEVERFORGE_OIDC_PROJECT_GROUP_DROPPED provider group %r starts "
                             "with %r and is dropped — only this deployment's map may confine "
                             "a person to projects", name, PROJECT_GROUP_PREFIX)

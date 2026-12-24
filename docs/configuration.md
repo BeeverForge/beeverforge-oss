@@ -153,7 +153,8 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     read beside its `admins` and `product.admins` aliases.
     **Confinement to projects (ADR-0057 D3).** A `project:<name>` group confines its holder to that
     project (several union; none unconfined). Only the deployment confines: `BEEVERFORGE_OIDC_GROUPS`
-    may repeat a group for several platform groups, a provider group named `project:…` is dropped,
+    may repeat a group for several platform groups, a provider group named `project:…` is dropped
+    unless the map names it,
     `beeverforge people invite --projects alpha,beta` confines an invitation, and local token rows
     are unchanged. It only narrows: acts stay on its projects, a project outside answers as
     unregistered, project-less and installation rows are refused, lists, the floor, the budget,
@@ -277,7 +278,8 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
     lists of *ids or group names* and pick names your directory does not already use by accident.
     A provider group may be mapped more than once, to several platform groups, and a right-hand
     `project:<name>` confines its holders to that project (several are their union); a provider
-    group whose own name starts with `project:` is dropped and logged, because only the
+    group whose own name starts with `project:` and that the map does not name is dropped and
+    logged, because only the
     deployment's map confines anyone.
     A person's id is their `email` claim (`BEEVERFORGE_OIDC_ID_CLAIM` names another;
     `BEEVERFORGE_OIDC_GROUPS_CLAIM` names the groups claim, default `groups`;
