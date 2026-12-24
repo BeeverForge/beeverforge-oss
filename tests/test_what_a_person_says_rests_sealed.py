@@ -246,6 +246,38 @@ def test_a_line_that_looks_sealed_is_read_as_written(books, monkeypatch, switch,
     assert _texts(books, ANA) == [text]
 
 
+def test_what_an_earlier_version_wrote_in_the_shape_of_a_sealed_text_is_still_read(books,
+                                                                                  monkeypatch):
+    """Its shape alone made it a line whose key is gone: a line that is no longer there."""
+    with monkeypatch.context() as earlier:      # the text itself, as it was written then
+        earlier.setattr(sealed, "seal", lambda project, conversation, text, *, place: text)
+        _said(books, ANA, LOOKS_SEALED)
+        assert thread.write(books, ANA, thread.Cut(
+            summary=LOOKS_SEALED, notes="", through="2026-01-01T00:00:00+00:00", turns=2))
+    _said(books, ANA, PHRASE)                   # and the installation has sealed since
+
+    assert _texts(books, ANA) == [LOOKS_SEALED, PHRASE]
+    assert thread.read(books, ANA).summary == LOOKS_SEALED
+    assert sealed.unseal_bytes(books, ANA, sealed.MAGIC + b"x" * 40, place="file") \
+        == sealed.MAGIC + b"x" * 40
+
+    # what WAS sealed here and lost its key is still a line that is no longer there
+    assert sealed.forget(books, ANA)
+    assert _texts(books, ANA) == [LOOKS_SEALED]
+
+
+def test_a_summary_whose_key_cannot_be_had_is_an_error_and_not_no_summary(books, monkeypatch):
+    assert thread.write(books, ANA, thread.Cut(summary=PHRASE, notes="",
+                                               through="2026-01-01T00:00:00+00:00", turns=2))
+
+    def lost(*, make):
+        raise sealed.NoInstallationKey("the vault did not answer")
+
+    monkeypatch.setattr(sealed, "_installation", lost)
+    with pytest.raises(sealed.NoInstallationKey):
+        thread.read(books, ANA)
+
+
 @pytest.mark.parametrize("data", [sealed.MAGIC + b"x" * 40, sealed.ESCAPE_BYTES + b"x"])
 def test_a_file_that_looks_sealed_is_read_as_written_through_a_move(books, monkeypatch, data):
     key = product_key(books)
@@ -282,6 +314,52 @@ def test_each_process_says_which_key_and_which_keys_folder_it_holds(books, monke
     lines()
     other = sealed.state()
     assert other.key_id == now.key_id and other.folder_id != now.folder_id
+
+
+def _says_sealing(caplog, logger: str) -> list[str]:
+    return [r.getMessage() for r in caplog.records
+            if r.name == logger and r.getMessage().startswith("BEEVERFORGE_SEALING")]
+
+
+def test_the_worker_says_it_when_it_starts(books, monkeypatch, caplog):
+    import asyncio
+
+    from beeverforge.runtime.temporal import schedule
+    from tests.test_an_openfactory_0_7_deployments_temporal_work_is_picked_up import (
+        _boot_faked,
+        _decided_upgrade,
+    )
+
+    worker = _boot_faked(monkeypatch)
+    monkeypatch.setattr(schedule, "decide_former", _decided_upgrade, raising=False)
+    with caplog.at_level("INFO"):
+        asyncio.run(asyncio.wait_for(worker.main(), timeout=10))
+
+    [said] = _says_sealing(caplog, worker.log.name)
+    assert "sealing is on" in said
+
+
+def test_the_panel_says_it_when_it_starts(books, caplog):
+    from fastapi.testclient import TestClient
+
+    from beeverforge.api import app as api
+
+    with caplog.at_level("INFO"), TestClient(api.app):
+        pass
+
+    [said] = _says_sealing(caplog, "beeverforge.panel")
+    assert "sealing is on" in said
+
+
+def test_the_doctor_of_a_project_has_the_sealing_line(books, monkeypatch):
+    from beeverforge import doctor
+    from tests.test_doctor import _probes
+
+    monkeypatch.setenv("BEEVERFORGE_SEAL_KEY", "0" * 64)
+    report = doctor.diagnose(_probes(sealing=doctor.probes_for(books).sealing))
+
+    [line] = [f for f in report.findings if f.check == "sealing"]
+    assert line.ok and f"key id {sealed.state().key_id}" in line.message
 
 
 # ── the installation's key ──────────────────────────────────────────────────────────────────────
