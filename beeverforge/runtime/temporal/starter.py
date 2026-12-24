@@ -16,8 +16,10 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from beeverforge import former_names
-from beeverforge.contracts.tech_lead import is_a_session
+from beeverforge import former_names, plugins
+from beeverforge.adapters.sandbox.registry import AXIS as BOX_AXIS
+from beeverforge.adapters.sandbox.registry import BOXES
+from beeverforge.contracts.tech_lead import deadline_skips, is_a_session
 from beeverforge.factory import resolve_box_image
 from beeverforge.namespace import operator_path
 from beeverforge.registry import ProjectRegistry
@@ -31,6 +33,7 @@ from beeverforge.runtime.temporal.connection import (
 )
 from beeverforge.runtime.temporal.io import JobParams
 from beeverforge.runtime.temporal.job_life import job_ends_by
+from beeverforge.runtime.temporal.stamp import image_the_registry_names, stamped_at_the_start
 from beeverforge.runtime.temporal.workflow import JobWorkflow
 
 log = logging.getLogger("beeverforge.starter")
@@ -40,7 +43,8 @@ async def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("project")
     ap.add_argument("issue")
-    ap.add_argument("--sandbox", default="container", choices=["worktree", "container", "fargate"])
+    ap.add_argument("--sandbox", default="container",
+                    choices=plugins.known(BOX_AXIS, BOXES))    # an add-on's box too (#1435)
     ap.add_argument("--promote", action="store_true")
     ap.add_argument("--force", action="store_true",
                     help="start beyond the project's lane, a card unchanged since it last ended "
@@ -139,6 +143,7 @@ async def main() -> None:
     except (BadJobBranchPrefix, job_branch.PullRequestUnread) as exc:
         raise logs.exiting(log, "starter: " + str(exc)) from None
 
+    resolve_box_image(project, sandbox=args.sandbox)     # a `box.image` it cannot honour
     wf_id = f"beeverforge-{args.project}-{args.issue}"
     # ITS PLACE, COUNTED AGAIN AND WRITTEN DOWN AS IT STARTS: the checks above can take minutes, and
     # another door may have given the place away meanwhile. `--force` passes the lane, never the
@@ -156,12 +161,12 @@ async def main() -> None:
             JobWorkflow.run,
             JobParams(
                 project=args.project, issue=args.issue, sandbox=args.sandbox, promote=args.promote,
-                # Resolved at launch like every other entry point, or this one quietly runs the
-                # framework image for a project that declares its own (ADR-0037 D4).
-                image=resolve_box_image(ProjectRegistry().get(args.project), sandbox=args.sandbox),
+                image=image_the_registry_names(project),
+                **stamped_at_the_start(project, args.sandbox),  # #1435
                 adjust_passes=ProjectRegistry().get(args.project).adjust_passes,  # #448
                 shared_board=shared_board(ProjectRegistry().get(args.project)),  # #749
                 lead_is_a_session=is_a_session(ProjectRegistry().get(args.project)),
+                deadline_skips=deadline_skips(project),
                 stops_have_codes=True,
                 impediment_deadline_days=stopped_days(project),
                 branch_id=branch_id_of_a_job(ProjectRegistry().get(args.project), args.issue),

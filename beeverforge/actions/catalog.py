@@ -1211,6 +1211,7 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
     from beeverforge.runtime.claims import shared_board
     from beeverforge.runtime.temporal import TASK_QUEUE, max_concurrent_jobs
     from beeverforge.runtime.temporal.io import JobParams, default_sandbox
+    from beeverforge.runtime.temporal.stamp import image_the_registry_names, stamped_at_the_start
 
     proj, bad = _project(project)
     if bad:
@@ -1339,11 +1340,12 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
     if why := durable_refusal(scan_sandbox):
         return refused(INVALID, why, started=[], skipped=todo, todo=todo, running=running)
     try:
-        scan_image = resolve_box_image(proj, sandbox=scan_sandbox)
+        resolve_box_image(proj, sandbox=scan_sandbox)     # a `box.image` it cannot honour
         # …and the prefix this deployment asks for its job branches is one (#742), before any card
         namespace.job_branch_prefix()
     except ValueError as exc:
         return refused(INVALID, str(exc), started=[], skipped=todo, todo=todo, running=running)
+    stamps = stamped_at_the_start(proj, scan_sandbox)
 
     # Start only as many as the floor can take (in board order); the rest wait in TO-DO. `claimed`
     # counts BOTH fresh starts AND AlreadyStarted skips against the floor.
@@ -1417,7 +1419,8 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
                 await client.start_workflow(
                     "JobWorkflow",
                     JobParams(project=proj.name, issue=issue, sandbox=scan_sandbox,
-                              image=scan_image, adjust_passes=proj.adjust_passes,
+                              image=image_the_registry_names(proj), **stamps,  # #1435
+                              adjust_passes=proj.adjust_passes,
                               branch_prefix=prefix,  # #742
                               shared_board=shared_board(proj),  # #749
                               queue_position=position,  # #507
@@ -1795,6 +1798,7 @@ async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote:
     from beeverforge.runtime.card_repo import branch_id_of_a_job
     from beeverforge.runtime.claims import shared_board
     from beeverforge.runtime.temporal.io import JobParams
+    from beeverforge.runtime.temporal.stamp import image_the_registry_names, stamped_at_the_start
 
     # A DURABLE JOB RUNS ON THE WORKER, so its box must bound more than the code state — the
     # agent's arbitrary code would otherwise execute in the worker's own filesystem, beside the
@@ -1817,8 +1821,10 @@ async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote:
 
     try:
         branch = await asyncio.to_thread(branch_id_of_a_job, found, issue)
+        resolve_box_image(found, sandbox=sandbox)     # a `box.image` it cannot honour
         params = JobParams(project=found.name, issue=issue, sandbox=sandbox, promote=promote,
-                           image=resolve_box_image(found, sandbox=sandbox),
+                           image=image_the_registry_names(found),
+                           **stamped_at_the_start(found, sandbox),  # #1435
                            branch_prefix=await asyncio.to_thread(  # #742
                                job_branch.for_a_new_job, found, issue),
                            adjust_passes=found.adjust_passes,
@@ -8241,10 +8247,10 @@ def _breakdown_said(proj, number: int, filed: list[dict]) -> str:
 
     backlog = ""
     try:
-        from beeverforge.adapters.board import build_board
+        from beeverforge.adapters.board import build_polled_board
         from beeverforge.adapters.board.base import stage_column
 
-        board = build_board(proj)
+        board = build_polled_board(proj)
         backlog = stage_column(board, "backlog") if board is not None else ""
     except Exception as exc:  # noqa: BLE001 — a column's name is a courtesy; the outcome is not
         log.info("could not ask %s's board what it calls its backlog (%s) — the platform's word "
