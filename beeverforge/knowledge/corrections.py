@@ -32,7 +32,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from collections.abc import Iterable, Sequence
+from collections.abc import Container, Iterable, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
@@ -69,7 +69,7 @@ def _read(store: Path) -> list[dict]:
     except (OSError, ValueError, AttributeError, TypeError) as exc:
         raise CorrectionsUnreadable(f"the corrections people recorded, at {store}, cannot be read "
                                     f"({str(exc)[:160]}). Mend or restore that file; until then "
-                                    f"nothing is refreshed, so no concept loses what a person "
+                                    f"no concept is refreshed, so none loses what a person "
                                     f"corrected") from exc
 
 
@@ -201,16 +201,19 @@ def standing(project, source: Path, *, at: str,
     return ([r for r in rows if not r.get("changed")], [r for r in rows if r.get("changed")])
 
 
-def targets(row: dict, concept: Concept) -> bool:
-    """Whether `concept` is what `row` is about. A module's description keeps its identity when a
-    pass gives it a new title; a confirmation is of one text, and of no other."""
+def targets(row: dict, concept: Concept, files: Container[str]) -> bool:
+    """Whether `concept` is what `row` is about, in a bundle that holds `files`. A record is of the
+    concept it names. When a pass gave that one a new title its file is gone, and the record is of
+    the module's description, which is a pass's: never of another text about the same module. A
+    confirmation is of one text, and of no other."""
     same_file = concept._file == row.get("concept")
     if not row.get("statement"):
         return same_file and concept.generated_at == row.get("generated_at", "")
+    if same_file or row.get("concept") in files:
+        return same_file
     module = row.get("module") or ""
-    if module and concept.module:
-        return concept.module == module
-    return same_file
+    return (bool(module) and concept.module == module
+            and (concept.generated_by or "").startswith(identity.MACHINE))
 
 
 def of_module(rows: Iterable[dict], module: str, modules: Sequence[str]) -> list[dict]:
@@ -282,6 +285,7 @@ def apply(project, bundle_dir: Path, source: Path, concepts: Sequence[Concept],
 
     holding, again = standing(project, source, at=at)
     by_id = {r["id"]: r for r in holding}
+    files = {c._file for c in concepts}
     bound: dict[str, dict] = {}
     for row in holding:
         if not row.get("module"):
@@ -291,7 +295,7 @@ def apply(project, bundle_dir: Path, source: Path, concepts: Sequence[Concept],
                     row["module"] = found
                     bound[row["id"]] = {"module": found}
     gone = [r for r in holding if not r.get("statement")
-            and not any(targets(r, c) for c in concepts)]
+            and not any(targets(r, c, files) for c in concepts)]
     for row in gone:                                  # the text confirmed was rewritten
         bound[row["id"]] = {"changed": at}
         again.append({**row, "changed": at})
@@ -303,7 +307,7 @@ def apply(project, bundle_dir: Path, source: Path, concepts: Sequence[Concept],
     owed: list[str] = []
     for concept in concepts:
         path = Path(bundle_dir) / concept._file
-        mine = [r for r in by_id.values() if targets(r, concept)]
+        mine = [r for r in by_id.values() if targets(r, concept, files)]
         status, ids, notes = concept.status, list(concept.corrections), []
         lost = any(i not in by_id for i in ids)
         if status != "draft" and ids and (lost or verdicts.get(concept._file)

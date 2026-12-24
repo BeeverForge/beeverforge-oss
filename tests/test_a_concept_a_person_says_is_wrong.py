@@ -330,7 +330,8 @@ def _corrects(monkeypatch, **given):
     monkeypatch.setattr(catalog, "_product_module", lambda name, by=None: (None, project, None))
     monkeypatch.setattr(catalog, "_needs_product_owner", lambda by, proj, doing: None)
     return asyncio.run(catalog._product_correct(project="p", by=SimpleNamespace(id="ana"),
-                                                concept="The queue", statement=WRONG, **given))
+                                                concept="The queue",
+                                                **{"statement": WRONG, **given}))
 
 
 def test_a_context_repository_that_cannot_be_read_is_not_a_concept_that_is_not_there(monkeypatch):
@@ -352,3 +353,41 @@ def test_a_correction_of_another_repository_says_when_it_is_applied(monkeypatch)
 
     assert "next knowledge refresh" in said("owner/repo")
     assert "next knowledge refresh" not in said("owner/web") and "owner/web" in said("owner/web")
+
+
+def test_a_concept_of_another_repository_is_not_confirmed_since_nothing_would_mark_it(monkeypatch):
+    kept: list = []
+    monkeypatch.setattr(corrections, "say", lambda *_a, **k: kept.append(k["repo"]) or (
+        {"id": "x", "title": "The queue", "concept": "c.md", "repo": "owner/repo"}, ""))
+
+    no = _corrects(monkeypatch, statement="", confirm=True, repo="owner/web")
+    assert not no.ok and "owner/web" in no.message and kept == []
+    for own in ("", "owner/repo"):
+        assert _corrects(monkeypatch, statement="", confirm=True, repo=own).ok
+    assert kept == ["", "owner/repo"]
+
+
+def test_another_text_about_the_same_module_is_not_what_was_corrected(tmp_path, monkeypatch):
+    from beeverforge.onboarding import onboard
+
+    code, bundle = _world(tmp_path, monkeypatch, [])
+    of_a_person = Concept(type="policy", title="Who drains the queue", module="queue",
+                          status="stable", generated_by="human:rui", generated_at=AT,
+                          what_it_does="Rui drains it.",
+                          sources=read_concepts(bundle)[0].sources)
+    write_okf(bundle, manifest=read_manifest(bundle), concepts=[of_a_person])
+    [mine] = [c for c in read_concepts(bundle) if c.title == "The queue"]
+    corrections.record(corrections.inbox_for(_project()), repo="owner/repo", concept=mine,
+                       statement=WRONG, corrected=RIGHT, who="ana", at=AT)
+
+    def theirs() -> Concept:
+        return next(c for c in read_concepts(bundle) if c.title == "Who drains the queue")
+
+    as_written = (bundle / theirs()._file).read_text(encoding="utf-8")
+    can = onboard.semantic_pass_for
+    monkeypatch.setattr(onboard, "semantic_pass_for", lambda p, s: (None, "no agent here"))
+    for reads in (onboard.semantic_pass_for, can, can):   # before the pass, and after its new title
+        monkeypatch.setattr(onboard, "semantic_pass_for", reads)
+        _renew(code, bundle)
+        assert (bundle / theirs()._file).read_text(encoding="utf-8") == as_written
+    assert "The queue worker" in {c.title for c in read_concepts(bundle)}
