@@ -100,6 +100,13 @@ criterion from the trees — even by building something the card did not spell o
 how to read a loose word — it is a step, and the choice it will make is a `decision`. A card whose
 wording could be better is not a card that cannot be built. In doubt, plan.
 
+**A criterion the card itself excludes.** Read each criterion against the card's own "Out of
+scope", by what both mean, not by their words. When what a criterion needs is what the card says it
+does not do, the card contradicts itself and nothing this card delivers can show the criterion is
+met: never plan it, and never leave it to another card in `notes`. It is `missing`, kind
+`unprovable`, `who` `product-owner`, and `needed` names the criterion and quotes the sentence of the
+exclusion as it is written. An exclusion that only limits how a criterion is met is not this.
+
 One thing only you can see: **a criterion that contradicts a decision this repository records** —
 it gives this card what a decision record or a guideline gives to another mechanism or another
 piece of work — when the card does not say it changes that decision. Say it as a `decision`, naming

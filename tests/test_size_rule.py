@@ -105,8 +105,8 @@ def test_the_sizer_prompt_is_unchanged_without_a_rule_and_drops_the_conflict_wit
 #: with no word about rules (#1146). Re-pinned when the sizer's own instructions change, last
 #: for what the rehearsal may call missing (#1241): material, a dependency, a criterion nothing
 #: can prove — and a detail the builder settles, which is a decision — and for the sizes and turns
-#: the sizer now states (#508).
-_SIZER_BEFORE = "052a9db81ff610590d025f5051632fa8c61e87e639b33e91eae4bc42c23d0b52"
+#: the sizer now states (#508); and for a criterion the card's own "Out of scope" excludes (#965).
+_SIZER_BEFORE = "2030f3a8c408671eef657fccb8ce9727920498b30f4ff2abe4364e4874198347"
 
 
 def test_the_sizer_prompt_is_byte_identical_with_no_rule():
