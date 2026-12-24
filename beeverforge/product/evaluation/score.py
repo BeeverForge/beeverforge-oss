@@ -295,6 +295,23 @@ def score(question: Question, answer: str, *, judge: Judge | None = None) -> Sco
                   abstained=abstained)
 
 
+def unanswered(question: Question, why: str) -> Scored:
+    """The verdicts on a question the role could not answer: nothing was decided."""
+    nothing = Verdict(passed=None, decided_by=UNDECIDED,
+                      why=f"the role's harness gave no answer: {why}")
+    cited = score(question, "").cited
+    return Scored(correct=nothing, abstained_correctly=nothing, abstained=None,
+                  cited=cited if cited.decided_by == NOT_APPLICABLE else nothing)
+
+
+def silent(question: Question) -> Scored:
+    """The verdicts on a role that worked and said nothing. The person was shown the platform's
+    apology, and a judge may take it for "I do not know": it is not the role's answer to score."""
+    nothing = Verdict(passed=False, decided_by=DETERMINISTIC, why="the role said nothing")
+    return score(question, "").model_copy(
+        update={"correct": nothing, "abstained_correctly": nothing})
+
+
 class Tally(BaseModel):
     """One verdict, counted over the battery."""
 

@@ -13,12 +13,14 @@ the role through its one door, each answer judged three ways —
 — and a dated record of the run, carrying the commit and the model, beside the ones before it.
 
 WHO WRITES WHAT is decision 9: the questions are the product owner's, the expected answers and
-this automation the implementer's. The question file ships empty, and a run over it refuses with
-the sentence that says whose move it is.
+this automation the implementer's. A run over an empty question file refuses with the sentence
+that says whose move it is.
 
     battery.py    the question file: its format, and its validation against the fixture
     score.py      the three verdicts on one answer, each saying who decided it, and the totals
     run.py        the battery through `engine.turn` over the fixture, and the record it writes
+    observe.py    what the role's session was handed, and what its harness reported
+    compare.py    two records, case by case; no model
     __main__.py   `make eval-product`
 
 A LIVE MODEL ANSWERS IT, so it spends tokens and never runs inside `make test`; the suite drives the

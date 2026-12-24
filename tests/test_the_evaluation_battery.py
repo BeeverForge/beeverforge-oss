@@ -1,9 +1,9 @@
 """The product role's evaluation battery — #266 slice 0, ADR-0051 decision 9.
 
 WHAT IS PINNED HERE is the instrument, never a score: the score needs a live model and the
-product owner's questions, and neither belongs in `make test`. So every question in this file is
-TEST DATA, written to exercise the machinery — the shipped question file is empty, and the first
-test below says so.
+product owner's questions, and neither belongs in `make test`. So the machinery is
+exercised with TEST DATA, and the shipped suite (tidewater, #17) is only held to load, to point at
+files that exist and to run.
 
   - the question file's format: every shape it accepts, every entry it refuses, and a refusal that
     names the question and says whose move it is;
@@ -12,11 +12,13 @@ test below says so.
   - the runner, with the model scripted at the harness boundary, through `engine.turn` over the
     real fixture — and the dated record it writes;
   - the fixture, loaded as a product the module accepts;
-  - the two refusals: an empty battery, and a live run where none may happen.
+  - the two refusals: an empty battery, and a live run where none may happen;
+  - the record's identity, cost and unanswered questions, and two records compared.
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 from pathlib import Path
@@ -25,6 +27,7 @@ import pytest
 
 from beeverforge.contracts import AgentRunResult
 from beeverforge.product.evaluation import __main__ as cli
+from beeverforge.product.evaluation import compare as comparison
 from beeverforge.product.evaluation.battery import (
     NO_QUESTIONS,
     Battery,
@@ -36,8 +39,10 @@ from beeverforge.product.evaluation.battery import (
 )
 from beeverforge.product.evaluation.run import (
     DEFAULT_FIXTURE,
+    FIXTURES,
     SPEAKERS,
     LiveRunRefused,
+    files_sha256,
     isolated,
     load_fixture,
     run,
@@ -55,7 +60,8 @@ from beeverforge.product.evaluation.score import (
 from tests.a_scripted_session import Scripted
 
 ROOT = Path(__file__).resolve().parent.parent
-SHIPPED = DEFAULT_FIXTURE / "questions.yaml"
+LARKLEDGER = FIXTURES / "larkledger"
+SHIPPED = LARKLEDGER / "questions.yaml"
 REMINDERS = "context/requirements/0002-payment-reminders.md"
 
 
@@ -90,7 +96,7 @@ class _Judge:
 def test_the_shipped_question_file_is_valid_and_holds_NO_question():
     """Decision 9: the questions are the product owner's. The file ships with its format and
     nothing in it — a question here written by the implementer would be the split undone."""
-    battery = load_battery(SHIPPED, fixture=DEFAULT_FIXTURE)
+    battery = load_battery(SHIPPED, fixture=LARKLEDGER)
 
     assert battery.questions == []
 
@@ -129,7 +135,7 @@ def test_a_whole_question_loads_with_every_shape_of_fact(tmp_path):
         "    expect_unknown: true\n"
         "    must_not: ['yes', 50]\n")
 
-    one, two = load_battery(f, fixture=DEFAULT_FIXTURE).questions
+    one, two = load_battery(f, fixture=LARKLEDGER).questions
 
     assert one.audience == "client", "an audience left out is the client (decision 8)"
     assert one.facts == [Spellings(any=["7 days"]), Spellings(any=["due date", "overdue", "30"]),
@@ -207,7 +213,7 @@ def test_an_expected_source_the_fixture_does_not_hold_is_refused(tmp_path):
 
     load_battery(f)                                         # the format alone accepts it
     with pytest.raises(BatteryRefused, match="0009-nothing.md"):
-        load_battery(f, fixture=DEFAULT_FIXTURE)
+        load_battery(f, fixture=LARKLEDGER)
 
 
 def test_a_file_that_is_not_yaml_or_not_a_mapping_is_refused_with_its_path(tmp_path):
@@ -444,7 +450,7 @@ def test_the_fixture_loads_as_a_product_the_module_accepts(tmp_path):
     from beeverforge.product.module import ProductModule
 
     with isolated(tmp_path):
-        project, ctx = load_fixture(DEFAULT_FIXTURE, tmp_path)
+        project, ctx = load_fixture(LARKLEDGER, tmp_path)
         module = ProductModule(project, context=ctx)
         mounted = module.mounted()
         readable = (Path(module._combined) / mounted["code"] / "larkledger" / "reminders.py")\
@@ -532,7 +538,7 @@ def test_the_runner_asks_every_question_through_the_engine_and_records_the_verdi
     monkeypatch.setattr(engine, "turn", door)
     role, judge = _a_role(), _Harness(lambda p: '{"abstains": true}')
 
-    record = run(_BATTERY, fixture=DEFAULT_FIXTURE, workdir=tmp_path, agent=role, judge=judge)
+    record = run(_BATTERY, fixture=LARKLEDGER, workdir=tmp_path, agent=role, judge=judge)
 
     # through the one door, one conversation per question, spoken by the audience's person
     assert [m.text for m in doors] == [q.question for q in _BATTERY.questions]
@@ -560,7 +566,7 @@ def test_the_runner_asks_every_question_through_the_engine_and_records_the_verdi
 
 def test_the_record_is_written_dated_as_json_and_a_short_summary(tmp_path):
     role, judge = _a_role(), _Harness(lambda p: '{"abstains": true}')
-    record = run(_BATTERY, fixture=DEFAULT_FIXTURE, workdir=tmp_path / "run", agent=role,
+    record = run(_BATTERY, fixture=LARKLEDGER, workdir=tmp_path / "run", agent=role,
                  judge=judge, questions_file=SHIPPED)
 
     as_json, as_md = write_record(record, tmp_path / "results")
@@ -582,8 +588,8 @@ def test_the_record_is_written_dated_as_json_and_a_short_summary(tmp_path):
 # ══ 5. the two refusals ════════════════════════════════════════════════════════════════════════
 
 def test_an_EMPTY_battery_refuses_with_the_sentence_and_writes_nothing(tmp_path, capsys):
-    """The shipped file, run as `make eval-product` runs it."""
-    code = cli.main(["--results", str(tmp_path / "results")])
+    """A shipped file that holds no question, run as `make eval-product` runs one."""
+    code = cli.main(["--fixture", str(LARKLEDGER), "--results", str(tmp_path / "results")])
 
     assert code != 0
     assert NO_QUESTIONS in capsys.readouterr().err
@@ -594,7 +600,7 @@ def test_an_EMPTY_battery_refuses_with_the_sentence_and_writes_nothing(tmp_path,
 
 def test_the_runner_itself_refuses_an_empty_battery(tmp_path):
     with pytest.raises(BatteryRefused, match=re.escape(NO_QUESTIONS)):
-        run(Battery(), fixture=DEFAULT_FIXTURE, workdir=tmp_path,
+        run(Battery(), fixture=LARKLEDGER, workdir=tmp_path,
             agent=_Harness(_role_answers), judge=_Harness(lambda p: "{}"))
 
 
@@ -616,7 +622,7 @@ def test_a_LIVE_run_inside_the_suite_is_refused_by_name(tmp_path, scripted):
     judge = _Harness(lambda p: "{}") if scripted == "only-the-judge" else None
 
     with pytest.raises(LiveRunRefused, match="never runs inside the test suite"):
-        run(_BATTERY, fixture=DEFAULT_FIXTURE, workdir=tmp_path, agent=role, judge=judge)
+        run(_BATTERY, fixture=LARKLEDGER, workdir=tmp_path, agent=role, judge=judge)
 
 
 def _rules() -> dict[str, tuple[list[str], list[str]]]:
@@ -659,6 +665,8 @@ def test_the_battery_runs_from_make():
 
     assert "eval-product" in rules
     assert rules["eval-product"][1] == ["python -m beeverforge.product.evaluation"]
+    assert rules["eval-compare"][1] == \
+        ['python -m beeverforge.product.evaluation compare "$(A)" "$(B)"']
 
 
 def test_the_cli_refuses_a_fixture_that_is_not_there(tmp_path, capsys):
@@ -667,3 +675,285 @@ def test_the_cli_refuses_a_fixture_that_is_not_there(tmp_path, capsys):
 
     assert code != 0
     assert "runs from a checkout" in capsys.readouterr().err
+
+
+# ══ 6. the suite that ships (#17) ══════════════════════════════════════════════════════════════
+
+def _suite() -> Battery:
+    return load_battery(DEFAULT_FIXTURE / "questions.yaml", fixture=DEFAULT_FIXTURE)
+
+
+def test_the_shipped_suite_loads_and_every_case_is_listed_for_review():
+    cases = _suite().questions
+    listed = (ROOT / "docs" / "reference" / "product-role-evaluation-cases.md").read_text()
+
+    assert DEFAULT_FIXTURE.name == "tidewater" and len(cases) == 10
+    assert sum(q.expect_unknown for q in cases) == 2
+    assert not [q.id for q in cases if f"`{q.id}`" not in listed]
+
+
+def test_the_shipped_suite_runs_through_a_session_with_a_scripted_harness(tmp_path):
+    role = Scripted(*("I do not know." for _ in _suite().questions))
+
+    record = run(_suite(), fixture=DEFAULT_FIXTURE, workdir=tmp_path, agent=role,
+                 judge=_Harness(lambda p: "{}"))
+
+    assert len(role.runs) == 10 and not [a.id for a in record.answers if a.failed]
+
+
+# ══ 7. what a later comparison needs ═══════════════════════════════════════════════════════════
+
+def _costing(cost: float | None):
+    def plan(turn, call):
+        text = "7 days (REQ-0002)."
+        return AgentRunResult(ok=True, summary=text, raw_output=text, cost_usd=cost)
+    return plan
+
+
+def _one(tmp_path, *plans, judge=None, battery=None):
+    return run(battery or Battery(questions=[_q()]), fixture=LARKLEDGER, workdir=tmp_path,
+               agent=Scripted(*plans), judge=judge or _Harness(lambda p: "{}"))
+
+
+def test_the_instructions_are_identified_by_what_the_session_was_handed(tmp_path, monkeypatch):
+    from beeverforge.roles import session, who_writes_cards
+
+    role = Scripted("7 days (REQ-0002).")
+    first = run(Battery(questions=[_q()]), fixture=LARKLEDGER, workdir=tmp_path / "a",
+                agent=role, judge=_Harness(lambda p: "{}"))
+    page = tmp_path / "page.md"
+    page.write_text(who_writes_cards.TECH_LEAD_WRITES.read_text() + "Answer the business.\n")
+    monkeypatch.setattr(session, "page_of", lambda project: page)
+    second = _one(tmp_path / "b", "7 days (REQ-0002).")
+
+    assert first.instructions.tools == sorted(role.runs[0].tools)
+    assert first.instructions.page_sha256 == hashlib.sha256(
+        role.runs[0].instructions.read_bytes()).hexdigest()
+    assert first.instructions.sha256 != second.instructions.sha256
+    assert first.answers[0].instructions_sha256 == first.instructions.sha256
+    assert (first.instructions.tools, first.instructions.tool_texts_sha256) == \
+        (second.instructions.tools, second.instructions.tool_texts_sha256)
+
+
+def test_cost_is_recorded_where_the_harness_says_it_and_is_unknown_elsewhere(tmp_path):
+    said = _one(tmp_path / "a", _costing(0.25))
+    silent = _one(tmp_path / "b", _costing(None))
+
+    assert (said.cost_usd, said.answers[0].cost_usd) == (0.25, 0.25)
+    assert (silent.cost_usd, silent.answers[0].cost_usd) == (None, None)
+    assert said.judge_cost_usd == 0, "no judge was asked: nothing was spent on one"
+    assert said.fixture_sha256 == files_sha256(LARKLEDGER, ("context", "source"))
+    assert said.judging_sha256
+
+
+def test_a_role_that_could_not_answer_is_undecided_and_never_a_wrong_answer(tmp_path):
+    judge = _Harness(lambda p: '{"abstains": true}')
+    record = _one(tmp_path, lambda turn, call: AgentRunResult(ok=False, summary="not signed in"),
+                  judge=judge, battery=Battery(questions=[_unknown()]))
+
+    (answer,) = record.answers
+    assert "not signed in" in answer.failed and judge.prompts == []
+    assert (answer.correct.passed, answer.abstained_correctly.passed) == (None, None)
+    assert record.totals["abstained_correctly"].undecided == 1
+    assert record.totals["cited"].not_applicable == 1, "it cites nothing, answered or not"
+
+
+def test_a_question_with_an_answer_that_got_none_has_no_verdict_decided(tmp_path):
+    record = _one(tmp_path, lambda turn, call: AgentRunResult(ok=False, summary="not signed in"))
+
+    assert {name: t.undecided for name, t in record.totals.items()} == dict.fromkeys(
+        ("correct", "cited", "abstained_correctly"), 1)
+
+
+def test_the_command_ends_with_2_when_a_question_got_no_answer(tmp_path, monkeypatch):
+    down = _one(tmp_path / "run", lambda turn, call: AgentRunResult(ok=False, summary="not signed in"))
+    monkeypatch.setattr(cli, "run", lambda *a, **k: down)
+
+    assert cli.main(["--results", str(tmp_path / "results")]) == 2
+    assert len(list((tmp_path / "results").glob("*.json"))) == 1, "the record is written all the same"
+
+
+def test_a_role_that_worked_and_said_nothing_is_scored_and_compares_as_worse(tmp_path):
+    before = _one(tmp_path / "a", "7 days (REQ-0002).")
+    after = _one(tmp_path / "b", "")
+
+    assert after.answers[0].failed == "" and after.answers[0].correct.passed is False
+    assert not any(t.passed for t in after.totals.values()), "saying nothing passes nothing"
+    assert [c.change for c in comparison.compare(before, after).cases] == ["worse"]
+
+
+def test_a_role_that_said_nothing_does_not_pass_a_question_with_no_answer(tmp_path):
+    judge = _Harness(lambda p: '{"abstains": true}')
+    record = _one(tmp_path, "", judge=judge, battery=Battery(questions=[_unknown()]))
+
+    (answer,) = record.answers
+    assert (answer.correct.passed, answer.abstained_correctly.passed) == (False, False)
+    assert judge.prompts == [], "the platform's apology is not the role's answer"
+
+
+def test_what_the_judge_reports_it_cost_is_recorded(tmp_path):
+    class Paid(_Harness):
+        def ask(self, **named):
+            return super().ask(**named).model_copy(update={"cost_usd": 0.5})
+
+    record = _one(tmp_path, "Nothing here says so.", battery=Battery(questions=[_unknown()]),
+                  judge=Paid(lambda p: '{"abstains": true}'))
+
+    assert record.judge_cost_usd == record.answers[0].judge_cost_usd == 0.5
+
+
+def test_a_tool_that_says_something_else_of_itself_is_another_instruction(tmp_path):
+    from beeverforge.product.evaluation.observe import identity_of
+
+    one = identity_of("page.md", b"page", [{"name": "look", "description": "Look inside."}])
+    two = identity_of("page.md", b"page", [{"name": "look", "description": "Look outside."}])
+
+    assert one.sha256 == two.sha256 and one.tool_texts_sha256 != two.tool_texts_sha256
+
+
+def test_two_records_that_do_not_name_the_judges_model_are_not_ranked(tmp_path):
+    before, after = (_one(tmp_path / n, "7 days (REQ-0002).") for n in "ab")
+    unnamed = before.judge.model_copy(update={"model": None})
+
+    result = comparison.compare(before.model_copy(update={"judge": unnamed}),
+                                after.model_copy(update={"judge": unnamed}))
+
+    assert [c.change for c in result.cases] == ["not compared"]
+
+
+def test_a_judge_that_raised_cost_an_unknown_sum_and_never_nothing(tmp_path):
+    def breaks(prompt):
+        raise RuntimeError("the judge is down")
+
+    record = _one(tmp_path, "7 days (REQ-0002).", judge=_Harness(breaks),
+                  battery=Battery(questions=[_unknown()]))
+
+    assert record.judge_cost_usd is None and record.answers[0].judge_cost_usd is None
+
+
+def test_a_file_s_digest_changes_with_its_text_and_its_name(tmp_path):
+    (tmp_path / "context").mkdir()
+    page, seen = tmp_path / "context" / "a.md", []
+    for text in ("one", "two"):
+        page.write_text(text)
+        seen.append(files_sha256(tmp_path, ("context",)))
+    page.rename(page.with_name("b.md"))
+    seen.append(files_sha256(tmp_path, ("context",)))
+    assert len(set(seen)) == 3
+
+
+def test_the_judging_rules_are_known_by_the_text_of_the_format_and_of_the_scorer(
+        tmp_path, monkeypatch):
+    from beeverforge.product.evaluation import run as running
+
+    seen = [running.judging_sha256()]
+    for module in (running.battery_module, running.score_module):
+        copy = tmp_path / Path(module.__file__).name
+        copy.write_bytes(Path(module.__file__).read_bytes())
+        monkeypatch.setattr(module, "__file__", str(copy))
+    assert running.judging_sha256() == seen[0]
+    for copy in sorted(tmp_path.glob("*.py")):
+        copy.write_text(copy.read_text() + "# changed")
+        seen.append(running.judging_sha256())
+    assert len(set(seen)) == 3
+
+
+# ══ 8. two records compared ════════════════════════════════════════════════════════════════════
+
+@pytest.fixture(scope="module")
+def _baseline(tmp_path_factory):
+    battery = Battery(questions=[_q(), _q(id="again"), _q(id="third")])
+    return _one(tmp_path_factory.mktemp("baseline"), "7 days (REQ-0002).", "14 days (REQ-0002).",
+                "7 days (REQ-0002).", battery=battery)
+
+
+def _with(record, **answers):
+    """`record` with these answers scored anew: `id="text"`."""
+    out = record.model_copy(deep=True)
+    for answer in out.answers:
+        if answer.id in answers:
+            new = score(_q(id=answer.id), answers[answer.id])
+            answer.correct, answer.cited = new.correct, new.cited
+    out.totals = totals(out.answers)
+    return out
+
+
+def test_a_case_that_lost_one_verdict_is_worse_whatever_else_it_gained(_baseline):
+    after = _baseline.model_copy(deep=True)
+    lost, gained = after.answers[0], after.answers[1]
+    lost.correct = lost.correct.model_copy(update={"passed": False})
+    assert gained.correct.passed is False and gained.cited.passed is True
+    gained.correct = gained.correct.model_copy(update={"passed": True})
+    gained.cited = gained.cited.model_copy(update={"passed": False})
+
+    assert [c.change for c in comparison.compare(_baseline, after).cases] == [
+        "worse", "worse", "same"]
+
+
+def test_the_comparison_says_per_case_what_moved_and_counts_it(_baseline):
+    after = _with(_baseline, **{"first-reminder": "14 days.", "again": "7 days (REQ-0002)."})
+    after.answers[2].cited = after.answers[2].cited.model_copy(
+        update={"passed": None, "decided_by": UNDECIDED})
+    timed = _baseline.model_copy(deep=True)
+    for record, seconds in ((timed, 1.5), (after, 2.5)):
+        for answer in record.answers:
+            answer.seconds = seconds
+
+    c = comparison.compare(timed, after)
+
+    assert c.comparable and [x.change for x in c.cases] == ["worse", "better", "inconclusive"]
+    assert c.counts == {"better": 1, "worse": 1, "same": 0, "inconclusive": 1}
+    assert c.totals["before"]["correct"].model_dump() == {"passed": 2, "of": 3, "undecided": 0}
+    assert c.cost_usd == {"before": None, "after": None}
+    assert c.seconds == {"before": 4.5, "after": 7.5}
+    text = comparison.markdown(c)
+    assert "worse: 1 of 3" in text and "| role cost | unknown | unknown |" in text
+
+
+def test_a_verdict_that_does_not_apply_is_in_no_ratio(tmp_path):
+    record = _one(tmp_path, "7 days (REQ-0002).", "7 days (REQ-0002).",
+                  battery=Battery(questions=[_q(), _unknown()]))
+
+    before = comparison.compare(record, record).totals["before"]
+
+    assert (before["cited"].of, before["correct"].of) == (1, 2)
+
+
+@pytest.mark.parametrize("field, value, says", [
+    ("questions_sha256", "other", "the questions differ"),
+    ("fixture_sha256", "other", "the fixture differ"),
+    ("judging_sha256", "", "the judging rules: unknown in one record"),
+    ("judge", {"harness": "other"}, "the judge differs"),
+])
+def test_records_that_measure_other_things_are_flagged_and_not_ranked(_baseline, field, value,
+                                                                      says):
+    data = _baseline.model_dump()
+    data[field] = value
+
+    c = comparison.compare(_baseline, type(_baseline).model_validate(data))
+
+    assert not c.comparable and c.counts == {}
+    assert any(says in f for f in c.flags), c.flags
+    assert {x.change for x in c.cases} == {"not compared"}
+    assert "NOT COMPARABLE" in comparison.markdown(c)
+
+
+def test_the_compare_command_writes_markdown_and_json_and_needs_no_model(_baseline, tmp_path,
+                                                                          capsys):
+    import json
+
+    before, _ = write_record(_baseline, tmp_path / "a")
+    after, _ = write_record(_with(_baseline), tmp_path / "b")
+    bad = tmp_path / "bad.json"
+    bad.write_text("{}")
+
+    assert cli.main(["compare", str(before), str(after), "--out", str(tmp_path / "out")]) == 0
+    (written,) = (tmp_path / "out").glob("*.json")
+    assert json.loads(written.read_text())["counts"]["same"] == 3
+    (page,) = (tmp_path / "out").glob("*.md")
+    assert "same: 3 of 3" in page.read_text()
+    assert "no difference in instructions" in capsys.readouterr().out
+    assert cli.main(["compare", str(before), str(bad)]) == 1
+    other, _ = write_record(_baseline.model_copy(update={"fixture_sha256": "other"}),
+                            tmp_path / "c")
+    assert cli.main(["compare", str(before), str(other), "--out", str(tmp_path / "out")]) == 3

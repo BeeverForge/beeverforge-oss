@@ -20,6 +20,11 @@ loader takes its checkouts from the `cache` it is handed, and the run hands it o
 the context repository's key with the fixture's own. The source repository needs no such help:
 on the local row the project's own repository IS its `repo_path`.
 
+A ROLE THAT COULD NOT ANSWER IS NOT A WRONG ANSWER. A harness that is not signed in, out of its
+usage limit or broken gets the person the platform's own "I could not answer" line; scoring that
+line would count an outage as the role's mistake, or as its abstention. Such a question is recorded
+with why, and every verdict on it is `undecided`.
+
 A LIVE RUN NEVER HAPPENS INSIDE THE SUITE. With no `agent` or no `judge` handed in, this builds
 the deployment's own harnesses and spends tokens — refused by name when pytest is running, so a
 test that forgot its doubles fails instead of paying.
@@ -43,8 +48,19 @@ import yaml
 from pydantic import BaseModel, Field
 
 from beeverforge import namespace
+from beeverforge.product.evaluation import battery as battery_module
+from beeverforge.product.evaluation import score as score_module
 from beeverforge.product.evaluation.battery import NO_QUESTIONS, Battery, BatteryRefused, Question
-from beeverforge.product.evaluation.score import Judge, Tally, Verdict, score, totals
+from beeverforge.product.evaluation.observe import Instructions, Watched
+from beeverforge.product.evaluation.score import (
+    Judge,
+    Tally,
+    Verdict,
+    score,
+    silent,
+    totals,
+    unanswered,
+)
 from beeverforge.util import utf8, yaml_io
 
 log = logging.getLogger("beeverforge.product.evaluation")
@@ -53,7 +69,7 @@ log = logging.getLogger("beeverforge.product.evaluation")
 #: the suite's tree, which a wheel does not carry, and the CLI says so when it is absent.
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = ROOT / "tests" / "fixtures" / "evaluation"
-DEFAULT_FIXTURE = FIXTURES / "larkledger"
+DEFAULT_FIXTURE = FIXTURES / "tidewater"
 DEFAULT_RESULTS = FIXTURES / "results"
 QUESTIONS_FILE = "questions.yaml"
 
@@ -222,6 +238,13 @@ class Answer(BaseModel):
     abstained_correctly: Verdict
     abstained: bool | None
     seconds: float
+    #: why the role gave no answer of its own; "" when it did
+    failed: str = ""
+    #: what the harness reported, in USD; None is unknown, never zero
+    cost_usd: float | None = None
+    judge_cost_usd: float | None = None
+    #: the identity of the instructions this question's session was handed; "" is unknown
+    instructions_sha256: str = ""
 
 
 class Record(BaseModel):
@@ -237,6 +260,15 @@ class Record(BaseModel):
     dirty: bool | None
     role: Harness
     judge: Harness
+    #: what the role was instructed with; None is unknown, or not the same for every question
+    #: (each answer carries its own)
+    instructions: Instructions | None = None
+    #: the fixture's two repositories, and the code that judges; "" is unknown
+    fixture_sha256: str = ""
+    judging_sha256: str = ""
+    #: the sum over the questions, in USD; None when any of them is unknown
+    cost_usd: float | None = None
+    judge_cost_usd: float | None = None
     totals: dict[str, Tally]
     answers: list[Answer]
 
@@ -265,10 +297,32 @@ def _described(harness, *, project, role: str, built: bool) -> Harness:
                    model=getattr(harness, "model", None))
 
 
-def bind_judge(harness, project, room: Path) -> Judge:
+def files_sha256(root: Path, names: tuple[str, ...]) -> str:
+    """One digest over every file under `names` of `root`: its path and its bytes."""
+    digest = hashlib.sha256()
+    for name in names:
+        top = root / name
+        found = [top] if top.is_file() else sorted(p for p in top.rglob("*") if p.is_file())
+        for path in found:
+            if "__pycache__" in path.parts:
+                continue
+            body = path.read_bytes()
+            digest.update(f"{path.relative_to(root).as_posix()}\0{len(body)}\0".encode())
+            digest.update(body)
+    return digest.hexdigest()
+
+
+def judging_sha256() -> str:
+    """The identity of the judging rules: the question format and the scorer, as they are."""
+    here = Path(score_module.__file__).parent
+    return files_sha256(here, (Path(battery_module.__file__).name,
+                               Path(score_module.__file__).name))
+
+
+def bind_judge(harness, project, room: Path, spent: list | None = None) -> Judge:
     """The judge as the scorer takes it — a prompt in, the text out — over any harness that can
     `ask`. It stands in an empty directory: the answer key is in the prompt, and there is nothing
-    for it to open."""
+    for it to open. What each call reports it cost is added to `spent`."""
     from beeverforge.adapters.agent.base import final_text
     from beeverforge.adapters.sandbox.base import Workspace
     from beeverforge.adapters.sandbox.registry import judging_worktree
@@ -278,7 +332,10 @@ def bind_judge(harness, project, room: Path) -> Judge:
     workspace = Workspace(path=room, branch="main", base_branch="main")
 
     def ask(prompt: str) -> str | None:
+        costs = spent if spent is not None else []
+        costs.append(None)  # unknown until the call says: one that raises was not free
         res = harness.ask(sandbox=sandbox, workspace=workspace, prompt=prompt, phase=JUDGE_PHASE)
+        costs[-1] = getattr(res, "cost_usd", None)
         return final_text(res) if getattr(res, "ok", False) else None
 
     return ask
@@ -326,9 +383,14 @@ def run(battery: Battery, *, fixture: str | Path, workdir: Path, questions_file:
             from beeverforge.adapters.agent.registry import build_asker
 
             judge = build_asker(project, role=JUDGE_ROLE)
-        ask_judge = bind_judge(judge, project, workdir / "judge")
+        spent: list[float | None] = []
+        ask_judge = bind_judge(judge, project, workdir / "judge", spent)
+        handed: list[Instructions | None] = []
         for n, q in enumerate(battery.questions, 1):
-            answer = _ask(engine, ProductModule, project, ctx, agent, q, judge=ask_judge)
+            watched = Watched(agent)
+            answer = _ask(engine, ProductModule, project, ctx, watched, q, judge=ask_judge,
+                          spent=spent)
+            handed.append(watched.instructions())
             answers.append(answer)
             if on_answer is not None:
                 on_answer(n, len(battery.questions), answer)
@@ -337,10 +399,21 @@ def run(battery: Battery, *, fixture: str | Path, workdir: Path, questions_file:
     return Record(fixture=fixture_name(fixture), questions_file=_shown(source),
                   questions_sha256=digest, started_at=_stamp(started),
                   finished_at=_stamp(datetime.now(UTC)), commit=commit, dirty=dirty,
-                  role=role, judge=judged_by, totals=totals(answers), answers=answers)
+                  role=role, judge=judged_by, totals=totals(answers), answers=answers,
+                  instructions=handed[0] if all(h == handed[0] for h in handed) else None,
+                  fixture_sha256=files_sha256(Path(fixture), ("context", "source")),
+                  judging_sha256=judging_sha256(),
+                  cost_usd=_sum([a.cost_usd for a in answers]),
+                  judge_cost_usd=_sum([a.judge_cost_usd for a in answers]))
 
 
-def _ask(engine, module_type, project, ctx, agent, q: Question, *, judge: Judge) -> Answer:
+def _sum(costs: list[float | None]) -> float | None:
+    """The total, or None when any part is unknown: a partial sum would read as the whole."""
+    return None if any(c is None for c in costs) else round(sum(costs), 6)
+
+
+def _ask(engine, module_type, project, ctx, agent: Watched, q: Question, *, judge: Judge,
+         spent: list) -> Answer:
     """One question, in a conversation of its own, through the turn engine — and its verdicts.
 
     The module is built fresh for the message, as every surface builds it: one conversation must
@@ -350,15 +423,20 @@ def _ask(engine, module_type, project, ctx, agent, q: Question, *, judge: Judge)
                              speaker=SPEAKERS[q.audience], text=q.question, via=VIA)
     began = time.monotonic()
     replies = engine.turn(project, message, module=module)
-    seconds = round(time.monotonic() - began, 2)
+    seconds = round(max(0.0, time.monotonic() - began - agent.listing), 2)
     # what the person reads: the receipt ("I am on it") carries no answer and is not scored
     said = "\n\n".join(r.text for r in replies if r.kind == "answer").strip()
-    verdicts = score(q, said, judge=judge)
+    failed, before = agent.failure(), len(spent)
+    verdicts = (unanswered(q, failed) if failed else silent(q) if agent.silent()
+                else score(q, said, judge=judge))
+    handed = agent.instructions()
     return Answer(id=q.id, audience=q.audience, question=q.question, answer=said,
                   replies=[{"kind": r.kind, "text": r.text} for r in replies],
                   correct=verdicts.correct, cited=verdicts.cited,
                   abstained_correctly=verdicts.abstained_correctly,
-                  abstained=verdicts.abstained, seconds=seconds)
+                  abstained=verdicts.abstained, seconds=seconds, failed=failed,
+                  cost_usd=agent.cost(), judge_cost_usd=_sum(spent[before:]),
+                  instructions_sha256=handed.sha256 if handed else "")
 
 
 def _stamp(when: datetime) -> str:
@@ -384,6 +462,10 @@ def _cell(v: Verdict) -> str:
     return f"{'yes' if v.passed else 'no'} · {v.decided_by}"
 
 
+def money(cost: float | None) -> str:
+    return "unknown" if cost is None else f"{cost:.4f} USD"
+
+
 def _model(h: Harness) -> str:
     return f"{h.harness}, model {h.model or 'the harness default'}"
 
@@ -398,6 +480,10 @@ def summary(record: Record) -> str:
         f"- **commit:** {record.commit}{state[record.dirty]}",
         f"- **role:** {_model(record.role)}",
         f"- **judge:** {_model(record.judge)}",
+        f"- **instructions:** {_instructed(record.instructions)}",
+        f"- **cost:** role {money(record.cost_usd)}, judge {money(record.judge_cost_usd)}",
+        f"- **unanswered:** {sum(bool(a.failed) for a in record.answers)} of "
+        f"{len(record.answers)}",
         f"- **questions:** {len(record.answers)}, from {record.questions_file} "
         f"(sha256 {record.questions_sha256[:12]})",
         "",
@@ -415,6 +501,13 @@ def summary(record: Record) -> str:
     lines += ["", "Why each verdict went the way it did, and every answer in full, are in the "
                   "JSON record beside this file."]
     return "\n".join(lines) + "\n"
+
+
+def _instructed(handed: Instructions | None) -> str:
+    if handed is None:
+        return "unknown, or not the same for every question (each answer carries its own)"
+    return (f"{handed.sha256[:12]} (page {handed.page} {handed.page_sha256[:12]}; "
+            f"{len(handed.tools)} tools: {', '.join(handed.tools)})")
 
 
 def write_record(record: Record, results: str | Path) -> tuple[Path, Path]:
