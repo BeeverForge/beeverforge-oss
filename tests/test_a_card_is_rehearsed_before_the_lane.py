@@ -123,6 +123,9 @@ def world(git_bed, tmp_path, monkeypatch):
     from beeverforge.contracts.project import Project, ProviderRef
     from beeverforge.product.board import forget_board
     from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime.temporal import activities as acts
+
+    acts._WAITS_SAID.clear()  # a note already said on another test's card #1 is not said again
 
     code = the_git_bed.a_served_tree(git_bed, FIXTURE / "code", tmp_path / "code-origin")
     docs = the_git_bed.a_served_tree(git_bed, FIXTURE / "context", tmp_path / "docs-origin")
