@@ -658,6 +658,9 @@ class Probes:
     #: Whether a job can clone the code from where the project is registered (#937). None = an
     #: older Probes; the line is not printed.
     repo_path: Callable[[], Finding] | None = None
+    #: `(ok, message, remedy)`: telemetry forwarding, off or on, whether the collector answers and
+    #: how many rows wait or were lost, never the credential (#507). None = an older Probes.
+    forwarding: Callable[[], tuple[bool, str, str]] | None = None
 
 
 #: The lines `diagnose` does not ask of a project whose product started before its code (#992):
@@ -828,6 +831,9 @@ def diagnose(probes: Probes) -> Report:
         findings.extend(_tech_lead_session_findings(probes))
     if probes.inlined_documents:
         findings.append(_guarded("documents", lambda: _documents(probes)))
+    if probes.forwarding:
+        findings.append(_guarded("forwarding",
+                                 lambda: Finding("forwarding", *probes.forwarding())))
     name, said = probes.before_its_code
     if said:
         # ONE LINE FOR THE STATE, NOT ONE RED LINE PER READER OF THE CODE (#992): a product that
@@ -4404,7 +4410,14 @@ def probes_for(project) -> Probes:
         abilities=lambda: _abilities_probe(project),
         held_claims=lambda: _held_claims_probe(project),
         repo_path=lambda: repo_path_line(project),
+        forwarding=_forwarding_probe,
     )
+
+
+def _forwarding_probe() -> tuple[bool, str, str]:
+    from beeverforge.observability import forward_sender
+
+    return forward_sender.doctor_line()
 
 
 def _pickup_held_probe(project) -> int | None:

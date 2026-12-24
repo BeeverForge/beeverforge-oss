@@ -740,6 +740,20 @@ def _otel_headers(b: Bench, name: str) -> None:
         assert name in str(refused.value) and FALLBACK not in str(refused.value)
 
 
+def _forward_token(b: Bench, name: str) -> None:
+    """The telemetry collector's credential: refused, nothing is posted, and the variable of the
+    same name is never sent in its place."""
+    from beeverforge.observability import forward_sender
+
+    posted = []
+    b.monkeypatch.setenv(forward_sender.ENDPOINT_ENV, "http://127.0.0.1:4318/rows")
+    b.monkeypatch.setenv(forward_sender.OUTBOX_ENV, str(b.tmp_path / "outbox.db"))
+    b.monkeypatch.setattr(forward_sender, "post_json", lambda *a, **k: posted.append(a))
+    b.monkeypatch.setenv(name, FALLBACK)
+    _, said, _ = forward_sender.doctor_line()
+    assert not posted and "refused" in said and name in said and FALLBACK not in said
+
+
 def _mcp_source(b: Bench, name: str) -> None:
     """The MCP source's credential: refused, the client asks nothing and the variable of the same
     name is never sent in its place."""
@@ -1341,6 +1355,9 @@ CONSUMERS = {
                                               _trigger_names, _http_trigger),
     "the OTel export's header credentials": Consumer("beeverforge/observability/otel.py",
                                                      lambda: (OTEL_NAME,), _otel_headers),
+    "the telemetry collector's credential": Consumer(
+        "beeverforge/observability/forward_sender.py", lambda: ("BEEVERFORGE_FORWARD_TOKEN",),
+        _forward_token),
     "the MCP source's credential": Consumer("beeverforge/product/documents/mcp.py",
                                             lambda: (PROJECT_NAME,), _mcp_source),
 }

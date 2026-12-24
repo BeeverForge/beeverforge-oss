@@ -15,7 +15,9 @@ from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 from beeverforge import __version__
+from beeverforge.lifecycle.record import KIND as CARD_TRANSITION
 from beeverforge.observability.events import _never_raises
+from beeverforge.observability.forwarding import CARD_RECORD_FIELDS, JOB_FIELDS
 
 log = logging.getLogger("beeverforge.otel")
 
@@ -47,19 +49,29 @@ def _loopback(host: str) -> bool:
         return False
 
 
+def checked_endpoint(variable: str, said: str) -> str:
+    """`said` as a collector's address: https, or http to loopback alone, carrying no credential.
+    A refusal names `variable`, never the value."""
+    try:
+        parts = urlsplit(said)
+        host = parts.hostname or ""
+        parts.port  # noqa: B018 — reading it refuses a port that is not a number
+    except ValueError:
+        raise ValueError(f"{variable} is not an http(s) address") from None
+    if parts.scheme not in ("https", "http") or not host:
+        raise ValueError(f"{variable} is not an http(s) address")
+    if parts.username is not None or parts.password is not None or parts.query or parts.fragment:
+        raise ValueError(f"{variable} carries userinfo, a query or a fragment")
+    if parts.scheme == "http" and not _loopback(host):
+        raise ValueError(f"{variable} is plain http to another machine — give its https")
+    return said
+
+
 def _endpoint() -> str:
     said = (os.environ.get(ENDPOINT_ENV) or "").strip()
     if not said:
         raise ValueError(f"{ENDPOINT_ENV} is not set: it names the OTLP/HTTP collector endpoint")
-    parts = urlsplit(said)
-    host = parts.hostname or ""
-    if parts.scheme not in ("https", "http") or not host:
-        raise ValueError(f"{ENDPOINT_ENV} is not an http(s) address")
-    if parts.username is not None or parts.password is not None or parts.query or parts.fragment:
-        raise ValueError(f"{ENDPOINT_ENV} carries userinfo, a query or a fragment")
-    if parts.scheme == "http" and not _loopback(host):
-        raise ValueError(f"{ENDPOINT_ENV} is plain http to another machine — give its https")
-    return said.rstrip("/")
+    return checked_endpoint(ENDPOINT_ENV, said).rstrip("/")
 
 
 def _signal_url(endpoint: str, signal: str) -> str:
@@ -98,7 +110,7 @@ def _headers() -> dict[str, str]:
     return out
 
 
-def _post(url: str, payload: dict, headers: dict[str, str], timeout: float) -> None:
+def post_json(url: str, payload: dict, headers: dict[str, str], timeout: float) -> None:
     parts = urlsplit(url)
     connection_cls = (http.client.HTTPSConnection if parts.scheme == "https"
                       else http.client.HTTPConnection)
@@ -162,14 +174,18 @@ def event_payload(event) -> dict:
 
 def _metric_attributes(rec) -> list[dict]:
     out = []
-    for field in ("project", "ticket", "kind", "role", "model", "harness", "state", "title",
-                  "pr_url", "knowledge"):
+    # never `title`: a ticket's text does not leave the deployment (#507)
+    for field in ("project", "ticket", "kind", "role", "model", "harness", "state", "pr_url",
+                  "knowledge"):
         value = getattr(rec, field, "")
         if value:
             out.append({"key": f"beeverforge.{field}", "value": {"stringValue": str(value)}})
-    if rec.extra:
+    # nor a card record's `why` and facts, which live in `extra`: what leaves is what is forwarded
+    listed = {"job": JOB_FIELDS, CARD_TRANSITION: CARD_RECORD_FIELDS}.get(rec.kind)
+    extra = {k: v for k, v in (rec.extra or {}).items() if listed is None or k in listed}
+    if extra:
         out.append({"key": "beeverforge.extra",
-                    "value": {"stringValue": json.dumps(rec.extra, sort_keys=True, default=str)}})
+                    "value": {"stringValue": json.dumps(extra, sort_keys=True, default=str)}})
     return out
 
 
@@ -215,7 +231,7 @@ class OtelEventSink:
     @_never_raises
     def emit(self, event) -> None:
         try:
-            _post(self._url, event_payload(event), self._headers, self._timeout)
+            post_json(self._url, event_payload(event), self._headers, self._timeout)
         except Exception as exc:  # noqa: BLE001 — telemetry is additive
             log.warning("OTEL log export to %s failed for job %s ticket %s: %s", self._where,
                         event.job_id, event.ticket_id, str(exc)[:200])
@@ -239,7 +255,7 @@ class OtelMetricsSink:
 
     def record(self, rec) -> bool:
         try:
-            _post(self._url, metrics_payload(rec), self._headers, self._timeout)
+            post_json(self._url, metrics_payload(rec), self._headers, self._timeout)
             return True
         except Exception as exc:  # noqa: BLE001 — telemetry is additive
             log.warning("OTEL export to %s failed for %s#%s: %s", self._where, rec.project,

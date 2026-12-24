@@ -565,6 +565,10 @@ async def main() -> None:
                   "only the panel will listen until it is fixed", str(exc)[:200])
         projects = []
     _channels = start_channel_listeners(projects)  # noqa: F841 — held: they own the listeners
+    # rows that waited through a restart are sent without waiting for the next job (#507)
+    from beeverforge.observability import forward_sender
+
+    forward_sender.start()
     # WHETHER THIS WORKER IS ALIVE AND CAN WORK, asked without a credential (#681). It serves no
     # HTTP of its own, so `BEEVERFORGE_HEALTH_PORT` makes it answer `/healthz` and `/readyz` — on
     # THIS loop, so a worker whose loop is stuck does not answer. OPENED HERE, AFTER THE STEPS
