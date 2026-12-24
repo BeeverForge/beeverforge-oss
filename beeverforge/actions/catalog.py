@@ -2981,6 +2981,8 @@ async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
             f"`resume` runs them again and goes on if they pass. To merge it as it is, send "
             f"`merge` with `override=yes`: it is recorded, with who asked.", red_gates=exc.gates)
     except RuntimeError as exc:  # the engine answered: this job is not at the merge gate
+        if answer == "merge" and (why := await _open_with_no_job(client, found, issue)):
+            return None, refused(CONFLICT, why)
         # WAITING ON SOMETHING ELSE IS SAID, WITH ITS VERBS (#660). In journey 0 a job parked for a
         # person held the deployment's only slot; the operator tried `discard` and read that it
         # "may have merged already, been closed, or never opened a PR" — three guesses, none true,
@@ -3003,6 +3005,8 @@ async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
             f"never opened a PR. ({first_message(exc, limit=120)})")
     except Exception as exc:  # noqa: BLE001
         if _looks_missing(exc):
+            if answer == "merge" and (why := await _open_with_no_job(client, found, issue)):
+                return None, refused(CONFLICT, why)
             return None, refused(
                 NOT_FOUND, f"no job has ever run for #{issue} on {found.name}.")
         raise
@@ -3011,6 +3015,27 @@ async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
 
 def _named(gates: Sequence[str]) -> str:
     return ", ".join(f"`{g}`" for g in gates)
+
+
+async def _open_with_no_job(client, found, issue: str) -> str:
+    """What `merge` says of a card whose pull request is open with no job running (#1281), else
+    "". A job that cannot be asked about is not said to be over."""
+    import asyncio
+
+    from beeverforge.runtime import job_branch
+    from beeverforge.runtime.temporal import view as tv
+
+    try:
+        described = await tv.job_handle(client, found.name, issue).describe()
+        if getattr(described.status, "name", "RUNNING") == "RUNNING":
+            return ""
+    except Exception as exc:  # noqa: BLE001 — no such job is the other way there is none
+        if not _looks_missing(exc):
+            return ""
+    if not await asyncio.to_thread(job_branch.open_change_of, found, issue):
+        return ""
+    return (f"#{issue} has no job running and its pull request is still open: start the card "
+            f"again (`start`), and that takes the change to its merge.")
 
 
 async def _merge(*, project: str, issue: str, by: Actor, comment: str = "",

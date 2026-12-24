@@ -82,6 +82,9 @@ _A_CONFLICT = frozenset({stops.CONFLICT, stops.CONFLICT_WHILE_IT_WAITED,
                          stops.FORGE_WILL_NOT_MERGE})
 _A_RED_CHECK = frozenset({stops.CHECKS_RED, stops.CHECK_NO_PASS_SETTLES,
                           stops.MERGE_HELD_BY_A_CHECK})
+#: The stops where the factory's own gates were red: the forge cannot say that is gone.
+_ITS_OWN_GATES_RED = frozenset({stops.GATES_RED, stops.PASS_BROKE_A_GATE, stops.CORRECTION_RED,
+                                stops.RED_ON_THE_NEW_BASE})
 #: The forge's words for a pull request that conflicts with nothing (`behind` is not one: a forge
 #: may say it before it looked for a conflict).
 _NO_CONFLICT = frozenset({"clean", "unstable", "has_hooks", "blocked"})
@@ -407,7 +410,11 @@ def judge(card: str, history, ticket, thread, *, requirement: str = "",
 
     SO IS WHAT STOPPED IT BEING GONE (`cause_gone`, given the stop's code): a conflict somebody
     else's merge removed, or a red check run again, leaves no commit. Asked after the branch, and
-    only for a card set aside at such a stop."""
+    only for a card set aside at such a stop.
+
+    AND SO DOES A CHANGE LEFT OPEN AND READY, whatever stopped it (#1281): a start takes it to its
+    merge gate and builds nothing, so there is no loop to guard against. Not where the factory's
+    own gates were red (`_ITS_OWN_GATES_RED`)."""
     endings = streak(history)
     if not endings:
         return None
@@ -433,7 +440,9 @@ def judge(card: str, history, ticket, thread, *, requirement: str = "",
         return None
     if cause_gone is not None and not held.refinement:
         code = _stopped_at(history, endings[0])
-        if code in _A_CONFLICT | _A_RED_CHECK and cause_gone(code):
+        of_the_forge = code in _A_CONFLICT | _A_RED_CHECK
+        if code not in _ITS_OWN_GATES_RED and (of_the_forge or opened_a_change(history)) \
+                and cause_gone(code):
             return None
     return held
 
@@ -485,6 +494,12 @@ def _the_branch_moved(endings: list[Ending], branch_tip) -> bool:
     tip = _when(str((branch_tip() if callable(branch_tip) else branch_tip) or ""))
     ended = _when(endings[0].at)
     return tip is not None and ended is not None and tip > ended
+
+
+def opened_a_change(history) -> bool:
+    """Whether the card's record says a job of it opened a pull request."""
+    return any(getattr(row, "event", "") == "pr_opened"
+               for row in getattr(history, "rows", ()) or ())
 
 
 def _stopped_at(history, ending: Ending) -> str:
@@ -1049,8 +1064,9 @@ def _branch_tip(project, ticket) -> str | None:
 
 def _cause_gone(project, ticket, code: str) -> bool:
     """Whether the forge says the stop `code` has no cause any more, on the card's open pull
-    request: it conflicts with nothing, or its blocking checks are green. No pull request, a forge
-    with no checks and an answer that cannot be read change nothing. NEVER RAISES."""
+    request: it conflicts with nothing, or its blocking checks are green; for any other stop, both.
+    No pull request, a forge with no checks asked about a red one, and an answer that cannot be
+    read change nothing. NEVER RAISES."""
     from beeverforge.contracts.checks import declares_no_checks
     from beeverforge.runtime import job_branch
 
@@ -1066,12 +1082,16 @@ def _cause_gone(project, ticket, code: str) -> bool:
             raise ValueError("its pull request could not be read")
         if status != "open":
             return False
-        if code in _A_CONFLICT:
-            answer = str(forge.mergeable_state(pr=url) or "unknown")
-            if answer == "unknown":
-                raise ValueError("whether it can be merged is not known")
-            return answer in _NO_CONFLICT
-        return forge.pr_ci_status(pr=url) == "success"
+        if code in _A_RED_CHECK:
+            return forge.pr_ci_status(pr=url) == "success"
+        answer = str(forge.mergeable_state(pr=url) or "unknown")
+        if answer == "unknown":
+            raise ValueError("whether it can be merged is not known")
+        if answer not in _NO_CONFLICT:
+            return False
+        if code in _A_CONFLICT or declares_no_checks(forge):
+            return True
+        return forge.pr_ci_status(pr=url) not in ("failure", "pending")
     except Exception as exc:  # noqa: BLE001 — not known is not gone
         log.info("%s project=%s card=%s stop=%s — the forge could not say whether it is gone (%s)",
                  CAUSE_UNREAD, name, card, code, str(exc)[:160])
@@ -1636,8 +1656,9 @@ _SAID = {
                        "made after that run, once it is resumed with an instruction, or once "
                        "a person says on it what the next run should do. If it stopped on a "
                        "conflict or a red check, it also starts once its pull request no longer "
-                       "conflicts or that check is green. A product admin can start it as it is "
-                       "with force=yes.",
+                       "conflicts or that check is green. One whose pull request is open, with no "
+                       "conflict and no check failing or running, starts and goes to its merge. "
+                       "A product admin can start it as it is with force=yes.",
         "refinement_lets_it_run": "The product owner takes it up with its requester. It starts "
                                   "again once the card is corrected, its branch has a commit made "
                                   "after that run, or a person says on it what the next run "
@@ -1698,7 +1719,9 @@ _SAID = {
                        "instrução, ou quando uma pessoa disser nele o que a próxima execução deve "
                        "fazer. Se ele parou por um conflito ou um check vermelho, também "
                        "começa quando o pull request já não tiver conflito ou esse check ficar "
-                       "verde. Um administrador do produto pode iniciá-lo como está com "
+                       "verde. Se o pull request dele está aberto, sem conflito e sem check "
+                       "falhando ou rodando, ele começa e vai para o merge. "
+                       "Um administrador do produto pode iniciá-lo como está com "
                        "force=yes.",
         "refinement_lets_it_run": "O PO leva isso ao solicitante. Ele começa de novo quando o "
                                   "cartão for corrigido, quando a branch dele tiver um commit "
