@@ -123,6 +123,17 @@ def test_a_job_on_the_second_place_holds_it_and_takes_the_keys_lock(
     assert _git_dir(lane.jobs[2].path)[0] == 0
 
 
+def test_the_box_takes_the_keys_lock_when_every_host_shares_it(lane, monkeypatch, tmp_path):
+    """The `shared` kind keeps its lease elsewhere, so the cache itself leaves the file that says
+    the checkout is served."""
+    monkeypatch.setenv("BEEVERFORGE_LOCK", "shared")
+    monkeypatch.setenv("BEEVERFORGE_LOCK_STORE", str(tmp_path / "every-host"))
+    served = lane.sync()
+
+    with _cache_key_held(served):
+        assert repo_cache._key_lock(lane.cache.root, "p").held_here()
+
+
 def test_a_checkout_at_either_place_is_known_for_its_projects(lane, monkeypatch):
     from beeverforge.orchestrator import explain
 

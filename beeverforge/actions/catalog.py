@@ -7673,6 +7673,8 @@ async def _product_start(*, project: str, docs_repo: str, by: Actor, provider: o
 
     from beeverforge.product import before_code
 
+    if why := await asyncio.to_thread(_a_box_is_handed, token_env):
+        return refused(INVALID, f"{project} was not started: {why}. Nothing was changed.")
     try:
         got = await asyncio.to_thread(
             before_code.start_before_code, project, docs_repo, provider=str(provider or ""),
@@ -7748,6 +7750,9 @@ async def _product_first_source(*, project: str, repo_path: str, by: Actor,
     making = _said_yes(create)
     planning = _said_yes(dry_run)
     consented = _said_yes(yes)
+    if why := await asyncio.to_thread(_a_box_is_handed, token_env):
+        return refused(INVALID, f"{found.name} was given no code repository: {why}. Nothing was "
+                                f"changed.", project=found.name)
     if planning and not making:
         return refused(INVALID, "`dry_run` shows the plan of a creation — pass `create` with it. "
                                 "Nothing was done", project=found.name)
@@ -15308,6 +15313,9 @@ def _axis_options_write(kind: str, axis: str, asked: dict[str, object],
             cleared.append(key)
             continue
         write[key] = _option_value(key, accepted[key], value, held)
+        if key == "token_env" and write[key] != held.get(key):
+            if why := _a_box_is_handed(write[key]):
+                raise ValueError(why)
     return write, cleared
 
 
@@ -15360,6 +15368,41 @@ def _registry_token_names() -> set[str]:
     from beeverforge.registry import ProjectRegistry, token_envs
 
     return set().union(set(), *(token_envs(p) for p in ProjectRegistry().list()))
+
+
+def _a_box_is_handed(name: object) -> str:
+    """Why `name` may not become a factory, forge or tracker credential: a project's box or its
+    image pull already names it (`_box_options_write` refuses the same pair asked the other way
+    round). `""` when none does."""
+    from beeverforge.registry import ProjectRegistry
+
+    said = str(name or "").strip()
+    for project in ProjectRegistry().list() if said else ():
+        box = getattr(project, "box", None)
+        pull = str(getattr(box, "pull_credential", None) or "").split(":", 1)[-1]
+        if said in (getattr(box, "env", None) or ()) or said == pull:
+            return (f"`token_env` names {said}, which the box of {project.name} is handed (`env` "
+                    f"or `pull_credential`): code an agent wrote would read the credential. Name "
+                    f"another variable, or take it off that box first")
+    return ""
+
+
+#: This deployment's own volumes, as `docker-compose.yml` keys them: its registry, its people and
+#: its engine's history. Compose puts the project's name in front, whatever that name is.
+_THE_DEPLOYMENTS_VOLUME = re.compile(
+    r"(?:.*[_-])?(?:temporal_db|(?:beeverforge|openfactory)_(?:state|toolbox|repos|logs))",
+    re.IGNORECASE)
+
+
+def _is_the_deployments(key: str, name: str) -> bool:
+    """Whether the docker volume or network `name` is the deployment's own. On its network a box
+    reaches the engine and its database, which ask nobody who they are."""
+    import os
+
+    if key == "cache_volume":
+        return bool(_THE_DEPLOYMENTS_VOLUME.fullmatch(name))
+    stacks = {"beeverforge", "openfactory", os.environ.get("COMPOSE_PROJECT_NAME", "").strip()}
+    return name.lower() in {f"{stack.lower()}_default" for stack in stacks if stack}
 
 
 def _not_the_boxs(name: str, tokens: set[str]) -> bool:
@@ -15451,6 +15494,10 @@ def _box_options_write(held: object, asked: dict[str, object], *, allow_image: b
             what = "network" if key == "network" else "volume"
             raise ValueError(f"`{key}` names a docker {what} — never a path, the host's own "
                              f"network or another container's")
+        if key in ("network", "cache_volume") and _is_the_deployments(key, text):
+            raise ValueError(f"`{key}` names {text}, which is this deployment's own: a box runs "
+                             f"code an agent wrote, and would reach the factory's records or its "
+                             f"engine. Name one made for the boxes")
         if key == "setup_identity_env":
             if not _A_VARIABLE.fullmatch(text):
                 raise ValueError("`setup_identity_env` must be an environment variable NAME")
@@ -16094,6 +16141,10 @@ async def _project_add(*, project: str, repo_path: str, by: Actor, provider: obj
                     resolve_box_image(Project(name=name, repo_path=where, box=box_config),
                                       sandbox=default_sandbox())
                 fields["box"] = box_config
+        for axis in ("tracker", "forge"):
+            options_of = getattr(fields.get(axis), "options", None) or {}
+            if why := _a_box_is_handed(options_of.get("token_env")):
+                raise ValueError(why)
     except ValueError as exc:
         return refused(INVALID, f"{name} was not registered — "
                                 f"{' '.join(str(exc).split())[:300]}", project=name)

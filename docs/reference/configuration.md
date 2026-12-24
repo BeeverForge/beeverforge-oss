@@ -130,7 +130,7 @@ projects:
 **Every option above is written through a verb; the file stays readable and is never edited by
 hand.** `beeverforge project set-box-options <name> <key=value>…` sets the box options besides
 `image` (an empty value or `null` clears one; `env` and `pull_credential` never name a factory,
-forge or tracker credential or the worker's own cloud keys, and `cache_volume` and `network` are docker names, not `host`); `beeverforge project set-forge-options <name>
+forge or tracker credential or the worker's own cloud keys, and `cache_volume` and `network` are docker names, not `host` nor the deployment's own); `beeverforge project set-forge-options <name>
 identity=workload [identity_client_id=<client-id>] [token_env=<NAME>]` sets the forge's workload
 identity and credential variable; `beeverforge project set-tracker-options <name> <key=value>…`
 sets the tracker's; and `project add --option axis.key=value` takes the same keys at registration.
