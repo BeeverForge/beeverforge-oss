@@ -4435,7 +4435,7 @@ def serve(
     if (os.environ.get("BEEVERFORGE_ROLE") or "").strip() == PANEL_ROLE:
         from beeverforge import way_back
 
-        why = way_back.refusal(os.environ)
+        why = way_back.refusal_in_the_core(os.environ)
         if why:
             log.error("BEEVERFORGE_WAY_BACK_REFUSED .env.compose: %s, then run `docker compose "
                       "--env-file .env.compose up -d` again", why)

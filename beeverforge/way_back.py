@@ -120,6 +120,8 @@ def refusal(rows: Mapping[str, str]) -> str:
     # the one it had before the switch: told to write `on`, it would complete the four rows and get
     # the old page (reviews of #1504).
     goal, finish = "the way back to the core's own page", "to go back"
+    if not page:
+        finish += f" (with `{PAGE}=off`, to serve no page)"
     if page in OFF or not page and _said(rows, FRONT_END).lower() in OFF:
         whole[PAGE], asks[PAGE] = "off", page in OFF
         goal, finish = "a stack that serves no page", "to serve none"
@@ -128,3 +130,12 @@ def refusal(rows: Mapping[str, str]) -> str:
     return (f"the file asks for part of {goal}: it has {has} and not {lacks}. The four rows go "
             f"together: write what is missing {finish}, or delete "
             f"{', '.join(f'`{name}`' for name in asks if asks[name])} to run the panel")
+
+
+def refusal_in_the_core(environ: Mapping[str, str]) -> str:
+    """`refusal`, asked of what the compose file hands the core's container.
+
+    THERE `BEEVERFORGE_DEFAULT_FRONT_END` IS COMPOSE'S AND NOT THE FILE'S: `environment:` writes it
+    from PAGE, `off` where PAGE is missing, over whatever the file says. Read as a person's answer
+    it told everybody who had forgotten PAGE to serve no page (reviews of #1504)."""
+    return refusal({name: value for name, value in environ.items() if name != FRONT_END})

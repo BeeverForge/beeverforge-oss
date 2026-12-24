@@ -309,8 +309,25 @@ def test_init_tells_a_deployment_that_had_no_page_and_keeps_its_row(monkeypatch,
     assert envfile.parse(after)["BEEVERFORGE_DEFAULT_FRONT_END"] == "off"
 
 
-def _serve(monkeypatch, rows: dict[str, str]):
-    """`beeverforge serve` as the core's container runs it, with the server itself captured."""
+def _in_the_container(rows: dict[str, str]) -> dict[str, str]:
+    """What the core's container is handed for a `.env.compose` of `rows`: the file, by `env_file:`,
+    and the service's `environment:` over it."""
+    return {**rows, **{name: dockerfiles.interpolate(str(value), rows)
+                       for name, value in SERVICES["core"]["environment"].items()}}
+
+
+@pytest.mark.parametrize("rows", [*_PARTS, WAY_BACK, {}, {**WAY_BACK, "BEEVERFORGE_CORE_PAGE": "off"}],
+                         ids=lambda rows: "+".join(rows) or "nothing")
+def test_the_core_says_what_init_and_preflight_say_of_the_same_file(rows):
+    """Compose hands the core `BEEVERFORGE_DEFAULT_FRONT_END=off` where the file has no
+    `BEEVERFORGE_CORE_PAGE`, and it was read as somebody asking for no page (reviews of #1504)."""
+    handed = _in_the_container(rows)
+    assert handed["BEEVERFORGE_DEFAULT_FRONT_END"] == (rows.get("BEEVERFORGE_CORE_PAGE") or "off")
+    assert way_back.refusal_in_the_core(handed) == way_back.refusal(rows)
+
+
+def _serve(monkeypatch, environ: dict[str, str]):
+    """`beeverforge serve` in a process that holds `environ`, with the server itself captured."""
     import uvicorn
 
     from beeverforge import cli, namespace
@@ -322,7 +339,7 @@ def _serve(monkeypatch, rows: dict[str, str]):
     monkeypatch.setattr(logs, "configure", lambda: None)
     for name in WAY_BACK:
         monkeypatch.delenv(name, raising=False)
-    for name, value in rows.items():
+    for name, value in environ.items():
         monkeypatch.setenv(name, value)
     return CliRunner().invoke(cli.app, ["serve"]).exit_code, started
 
@@ -331,20 +348,20 @@ def test_the_core_does_not_start_on_part_of_it_and_its_log_says_why(monkeypatch,
     """THE ONLY CHECK A PERSON MEETS who edits the file and runs `docker compose up -d`: Compose
     exits 0 on it, and nothing answers on the panel's port."""
     with caplog.at_level(logging.ERROR):
-        code, started = _serve(monkeypatch, {**PART, "BEEVERFORGE_ROLE": "panel"})
+        code, started = _serve(monkeypatch, _in_the_container(PART))
 
     assert (code, started) == (2, [])
-    assert re.search(r"BEEVERFORGE_WAY_BACK_REFUSED .*`BEEVERFORGE_CORE_PAGE=on`", caplog.text)
+    assert re.search(r"BEEVERFORGE_WAY_BACK_REFUSED .* and not `BEEVERFORGE_CORE_PAGE=on`", caplog.text)
 
 
-@pytest.mark.parametrize("rows", [
-    {"BEEVERFORGE_ROLE": "panel"},
-    {"BEEVERFORGE_ROLE": "panel", **WAY_BACK},
+@pytest.mark.parametrize("environ", [
+    _in_the_container({}),
+    _in_the_container(WAY_BACK),
     # `beeverforge up` is not the compose stack: its panel is the core, on whatever port it was given
     {"PANEL_PORT": "8786"},
 ], ids=["as shipped", "on the way back", "outside the compose stack"])
-def test_the_core_starts_on_every_whole_answer(monkeypatch, rows):
-    code, started = _serve(monkeypatch, rows)
+def test_the_core_starts_on_every_whole_answer(monkeypatch, environ):
+    code, started = _serve(monkeypatch, environ)
     assert (code, len(started)) == (0, 1)
 
 

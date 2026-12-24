@@ -24,13 +24,14 @@ TWO HALVES.
      (ADR-0059 D4), and they hold only if this file wires it to the core the way the image expects:
      by the core's service name, over the compose network's DNS, with the core's preview domain.
 
-A STAND-IN FOR THE CORE, under the core's own service name `core`. The core runs from the worker
-image, several gigabytes that a pull request does not build, and what is under test here is the
-panel's image and this file's wiring of it. The stand-in answers every request with what reached
-it: the path, the Host and the X-Forwarded-Proto, and with the front-end setting it was started
-with. It runs on `python:3.12-slim`, which the suite's
-other Docker tests already need. The core's own answers through the image are
-BeeverForge/beeverforge-panel's browser suite, run against a core in its CI.
+THE CORE ITSELF TAKES THE WAY BACK, from the worker image CI builds of this tree and names in
+`TEST_WORKER_IMAGE`: as shipped, on part of the rows, gone back and returned. Without that variable
+its test skips, because the image is several gigabytes.
+
+A STAND-IN FOR THE CORE says what the core cannot: what reached it. Under the core's own service
+name it answers every request with the path, the Host and the X-Forwarded-Proto it was asked with,
+and with the front-end setting it was started with. It runs on `python:3.12-slim`, which the suite's
+other Docker tests already need, so the rest of this module runs on any machine with a daemon.
 
 Needs a Docker daemon and is skipped without one; where `TEST_REQUIRE_DOCKER` is set (CI's
 integration job) it runs regardless, and fails rather than skipping.
@@ -58,6 +59,8 @@ SERVICES: dict[str, dict] = yaml.safe_load(COMPOSE.read_text())["services"]
 
 #: The new panel's service, and the core's: the name the image finds the core by.
 NEW_PANEL, CORE = "panel", "core"
+#: The worker image of this tree, which the core runs from, where CI built one.
+WORKER_IMAGE = os.environ.get("TEST_WORKER_IMAGE", "")
 #: What the stand-in core runs on.
 STAND_IN_IMAGE = "python:3.12-slim"
 #: How long one image may take to pull, where this machine does not hold it yet.
@@ -66,6 +69,9 @@ PULL_WITHIN_S = 600.0
 READY_WITHIN_S = 60.0
 #: A host under the preview domain the compose file gives both services, as a browser sends it.
 PREVIEW_HOST = "web--acme--7.preview.localhost"
+
+#: A line of `panel.html` no other page has.
+_THE_CORES_OWN_PAGE = "const VOCAB={"
 
 #: The stand-in core: every request answered with what reached it, as JSON. No `$` in it, because
 #: Compose interpolates the override file this is written into.
@@ -344,6 +350,21 @@ def stack(tmp_path_factory):
              timeout=120)
 
 
+def _two_free_ports() -> tuple[int, int]:
+    """Two ports Docker gave a container and took back: free where Docker binds, not only here."""
+    name = f"bf-ports-{uuid.uuid4().hex[:8]}"
+    _pulled(STAND_IN_IMAGE)
+    done = _run("docker", "run", "-d", "--rm", "--name", name, "-p", "127.0.0.1:0:1", "-p",
+                "127.0.0.1:0:2", STAND_IN_IMAGE, "sleep", "60")
+    assert done.returncode == 0, done.stderr
+    try:
+        first, second = (int(_run("docker", "port", name, port).stdout.strip().rsplit(":", 1)[1])
+                         for port in ("1", "2"))
+    finally:
+        _run("docker", "rm", "-f", name)
+    return first, second
+
+
 def _ready(port: int, path: str, *, want_core: bool) -> Answer:
     """The first answer on `port` from the one that should give it: the core, or the new panel."""
     deadline = time.monotonic() + READY_WITHIN_S
@@ -380,6 +401,78 @@ def test_on_the_way_back_the_core_alone_answers_with_its_page_on_and_no_panel_is
     assert seen.on_the_panels_port.stand_in() is not None
     assert seen.on_the_panels_port.headers["x-core-page"] == "on"
     assert seen.on_the_cores_port is None, "the core still publishes the port it left"
+
+
+@pytest.mark.skipif(not WORKER_IMAGE, reason="TEST_WORKER_IMAGE names no worker image of this tree")
+def test_the_core_itself_goes_back_with_its_own_page_and_refuses_part_of_the_rows(tmp_path):
+    """AN INSTALLATION'S FOLDER, with the shipped file in it and one `.env.compose` edited in place,
+    as a person edits it: the core reads its rows from there (`env_file:`), and what Compose writes
+    over them is what made it name the wrong row (reviews of #1504). No worker and no engine: the
+    core answers without them."""
+    _pulled(SERVICES[NEW_PANEL]["image"])
+    (tmp_path / "docker-compose.yml").write_text(COMPOSE.read_text())
+    (tmp_path / "core.yml").write_text(
+        f"services:\n  {CORE}:\n    image: {WORKER_IMAGE}\n    pull_policy: never\n"
+        f"    build: !reset null\n    container_name: !reset null\n    depends_on: !reset []\n")
+    (tmp_path / "repos").mkdir()
+    example = (ROOT / ".env.compose.example").read_text()
+    panel, core = _two_free_ports()
+
+    def compose(*argv: str) -> str:
+        done = _run("docker", "compose", "-p", f"bf-panel20-{panel}", "--project-directory",
+                    str(tmp_path), "-f", str(tmp_path / "docker-compose.yml"), "-f",
+                    str(tmp_path / "core.yml"), "--env-file", str(tmp_path / ".env.compose"), *argv,
+                    timeout=180)
+        assert done.returncode == 0, f"docker compose {argv[0]}: {done.stderr.strip()[-1500:]}"
+        return done.stdout
+
+    def up(**rows: object) -> None:
+        rows = {"BEEVERFORGE_REPOS_DIR": tmp_path / "repos", "PANEL_PORT": panel,
+                "BEEVERFORGE_CORE_PORT": core, **rows}
+        (tmp_path / ".env.compose").write_text(
+            example + "\n" + "".join(f"{name}={value}\n" for name, value in rows.items()))
+        compose("up", "-d", NEW_PANEL, CORE)
+
+    def answers(port: int, path: str, what: str, status: int = 200) -> None:
+        """`path` on `port` comes to answer `status` with `what` in it."""
+        said: object = None
+        deadline = time.monotonic() + READY_WITHIN_S
+        while time.monotonic() < deadline:
+            try:
+                answer = _ask(port, path)
+                if answer.status == status and what in answer.body.decode(errors="replace"):
+                    return
+                said = answer.status, answer.body[:200]
+            except (OSError, http.client.HTTPException) as exc:
+                said = exc
+            time.sleep(0.5)
+        raise AssertionError(f"{path} on {port}: {said}\n{compose('logs', '--tail', '40', CORE)}")
+
+    def the_new_panel() -> None:
+        answers(panel, "/", '<div id="root">')
+        answers(panel, "/healthz", "")
+        answers(core, "/", "serves no page", status=404)
+
+    way_back = {"BEEVERFORGE_PANEL_REPLICAS": 0, "BEEVERFORGE_PANEL_PULL": "never"}
+    try:
+        up()
+        the_new_panel()
+
+        up(**way_back)
+        refused = "and not `BEEVERFORGE_CORE_PAGE=on`"
+        deadline = time.monotonic() + READY_WITHIN_S
+        while refused not in (log := compose("logs", "--no-log-prefix", CORE)):
+            assert time.monotonic() < deadline, f"the core did not refuse part of the rows:\n{log}"
+            time.sleep(0.5)
+
+        up(**way_back, BEEVERFORGE_CORE_PAGE="on", BEEVERFORGE_CORE_PORT=panel)
+        answers(panel, "/", _THE_CORES_OWN_PAGE)
+        assert compose("ps", "-a", "-q", NEW_PANEL).split() == []
+
+        up()
+        the_new_panel()
+    finally:
+        compose("down", "-v", "--remove-orphans", "--timeout", "2")
 
 
 def test_what_the_installer_waits_on_is_the_cores_answer_passed_on_by_the_panel(stack):
