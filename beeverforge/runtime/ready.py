@@ -775,10 +775,8 @@ def in_the_job(project_name: str, issue: str):
                                                              why=str(exc)[:160])
         log.warning("%s %s %s — %s", NOT_VERIFIED, project_name, issue, said)
         return PreflightVerdict(verdict="unverified", reasons=said)
-    if str(getattr(ticket, "state", None) or "open").lower() == "closed":
+    if said := closed_before_its_pass(project, ticket):
         # CLOSED SINCE ITS DOOR: the text is the one verified, and nobody wants the work
-        said = _words(language)["closed_in_the_job"].format(card=_shown(issue))
-        log.warning("%s %s %s — %s", NOT_VERIFIED, project_name, issue, said)
         return PreflightVerdict(verdict="unverified", reasons=said)
     verdict = latest(project, str(ticket.id))
     if verdict is not None and verdict.ready and verdict.digest == now:
@@ -795,6 +793,18 @@ def in_the_job(project_name: str, issue: str):
     log.warning("%s %s %s — %s", NOT_VERIFIED, project_name, issue,
                 "its verdict is for another text" if verdict is not None else "it has no verdict")
     return PreflightVerdict(verdict="unverified", reasons=said)
+
+
+def closed_before_its_pass(project, ticket) -> str:
+    """The sentence a job ends with when its card is closed and no pass of it has run, or `""`
+    while the card is open."""
+    if str(getattr(ticket, "state", None) or "open").lower() != "closed":
+        return ""
+    said = _words(getattr(project, "language", None))["closed_in_the_job"].format(
+        card=_shown(ticket.id))
+    log.warning("BEEVERFORGE_CARD_CLOSED_BEFORE_ITS_PASS %s %s — %s",
+                getattr(project, "name", "?"), ticket.id, said)
+    return said
 
 
 def handed(project, plan: str) -> str:

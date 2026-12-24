@@ -370,9 +370,10 @@ class GatherVerdict(BaseModel):
     """What the gather did. `proceed` is every path that ends in the job running as before — the
     gather was off, nothing was dark, everything was established, nobody the tracker knows could
     be asked, or the gather itself failed (`degraded` says why, never silently). `asked` means the
-    question is on the card, the card is parked and a loop is open: the job ends `skipped`."""
+    question is on the card, the card is parked and a loop is open: the job ends `skipped`.
+    `closed` means the card was closed while the gather ran: the job ends `skipped`, no pass run."""
 
-    verdict: str = "proceed"  # proceed | asked
+    verdict: str = "proceed"  # proceed | asked | closed
     note: str = ""            # one line for the journal and the operator
     authored: int = 0         # concepts written and published before the plan
     established: int = 0      # questions the product role settled from the context
