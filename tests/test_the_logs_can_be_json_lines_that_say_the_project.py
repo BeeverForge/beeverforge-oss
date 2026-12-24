@@ -46,6 +46,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -218,6 +219,9 @@ OUTSIDE_THE_LOG = {
         "main": "`python -m beeverforge.api.contract`, which writes or checks the integration "
                 "contract from a checkout",
         "_answer": "`--has-action`, answered to a terminal by the same command"},
+    "beeverforge/conformance/front_end.py": {
+        "main": "`python -m beeverforge.conformance.front_end`, which prints the default front "
+                "end's manifest to a terminal"},
     "beeverforge/adapters/extract/pdf.py": {
         "main": "the extraction's child process, whose stdout is the pipe its parent reads"},
     "beeverforge/product/evaluation/__main__.py": {
@@ -1517,15 +1521,16 @@ def refusing() -> str:
 class _ClosingAddress(str):
     """The `closing` server's address, carrying the facts the #425 watchdog dumps."""
 
-    def __new__(cls, value: str, server, accepted: list[int]):
+    def __new__(cls, value: str, server, accepted: list[int], errors: list[str]):
         made = super().__new__(cls, value)
-        made.server, made.accepted = server, accepted
+        made.server, made.accepted, made.errors = server, accepted, errors
         return made
 
     def snapshot(self) -> str:
         sockets = getattr(self.server, "sockets", None) or []
         return (f"closing server: serving={self.server.is_serving()} "
-                f"sockets={len(sockets)} accepted={len(self.accepted)}")
+                f"sockets={len(sockets)} accepted={len(self.accepted)} "
+                f"last error={self.errors[-1] if self.errors else None}")
 
 
 @pytest.fixture
@@ -1541,6 +1546,17 @@ async def closing():
     import asyncio
 
     accepted: list[int] = []
+    errors: list[str] = []
+    # asyncio tells the loop's handler, and nobody else, of an accept or a close that failed
+    loop = asyncio.get_running_loop()
+    handler = loop.get_exception_handler()
+
+    def _kept(loop, context):
+        errors.append(f"{context.get('message')}: {context.get('exception')!r}")
+        if handler is None:
+            loop.default_exception_handler(context)
+        else:
+            handler(loop, context)
 
     async def close_each(reader, writer):
         accepted.append(1)
@@ -1550,11 +1566,15 @@ async def closing():
 
     server = await asyncio.start_server(close_each, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
+    loop.set_exception_handler(_kept)
     try:
-        yield _ClosingAddress(f"127.0.0.1:{port}", server, accepted)
+        yield _ClosingAddress(f"127.0.0.1:{port}", server, accepted, errors)
     finally:
-        server.close()
-        await server.wait_closed()
+        try:
+            server.close()
+            await server.wait_closed()
+        finally:
+            loop.set_exception_handler(handler)
 
 
 async def test_the_closing_fixture_closes_what_it_took_at_once(closing):
@@ -2073,13 +2093,19 @@ REFUSED_CONNECT_WATCHDOG_S = 10.0
 
 
 def _socket_table(port: int) -> str:
-    """`ss -tnoip` rows for `port` (or why the tool could not answer), for the #425 watchdog."""
-    try:
-        done = subprocess.run(["ss", "-tnoip"], capture_output=True, text=True, timeout=2)
-    except (OSError, subprocess.SubprocessError) as exc:
-        return f"ss -tnoip unavailable ({type(exc).__name__}: {exc})"
-    rows = [line for line in done.stdout.splitlines() if f":{port}" in line]
-    return f"ss -tnoip for :{port} (rc={done.returncode}):\n" + "\n".join(rows or ["(no rows)"])
+    """Who holds `port`, for the #425 watchdog: `ss`, else `lsof`, else why neither said. `ss`
+    filters by itself, so the line of TCP facts it writes under each socket is kept."""
+    why = []
+    for asked in (["ss", "-tanoip", f"( sport = :{port} or dport = :{port} )"],
+                  ["lsof", "-nP", f"-iTCP:{port}"]):
+        try:
+            done = subprocess.run(asked, capture_output=True, text=True, timeout=2)
+        except (OSError, subprocess.SubprocessError) as exc:
+            why.append(f"{asked[0]} unavailable ({type(exc).__name__}: {exc})")
+            continue
+        return (f"{' '.join(asked)} (rc={done.returncode}):\n"
+                f"{done.stdout.rstrip() or done.stderr.rstrip() or '(no rows)'}")
+    return "\n".join(why)
 
 
 def _thread_dump() -> str:
@@ -2103,35 +2129,43 @@ def _diagnose_slow_refusal(address, seconds: float) -> str:
 @contextlib.contextmanager
 def _watched(address, seconds: float):
     """THE #425 WATCHDOG: a connect that is still waiting after `seconds` writes what it waits on
-    to stderr — the closing server's state, `ss -tnoip` for the port and every thread's stack —
-    and yields the event that says it did.
+    to stderr — the closing server's state, who holds the port and every thread's stack — and
+    yields the event that says it did. A connect that then fails carries it in its message too.
 
     WRITTEN WHEN IT IS TAKEN, not kept for the end: the hang this was added for ends in the
     connect's own `TimeoutError`, which leaves the case before anything kept could be reported,
     and pytest shows what a failed case wrote to stderr. And it only RECORDS: a refusal that
     arrives after `seconds` and within the bound passes, as it always did."""
     stop, fired = threading.Event(), threading.Event()
+    said: list[str] = []
 
     def _watch() -> None:
         if not stop.wait(seconds):
-            print(_diagnose_slow_refusal(address, seconds), file=sys.stderr, flush=True)
+            said.append(_diagnose_slow_refusal(address, seconds))
+            print(said[0], file=sys.stderr, flush=True)
             fired.set()
 
     watcher = threading.Thread(target=_watch, name="closing-watchdog", daemon=True)
     watcher.start()
+    failed: BaseException | None = None
     try:
         yield fired
+    except BaseException as exc:
+        failed = exc
+        raise
     finally:
         stop.set()
-        # the dump may be on its way (`ss` is given 2 s): wait for it, so a case that ends now
-        # does not end before what it was waiting on is said
+        # the dump may be on its way (`ss` and `lsof` are given 2 s each): wait for it, so a
+        # case that ends now does not end before what it was waiting on is said
         watcher.join(10)
+        if failed is not None and said:
+            failed.add_note(said[0])
 
 
 async def test_a_watchdog_says_what_a_connect_waits_on_when_it_waits_out_its_bound(
         closing, capsys):
     """#425, review F1: the dump is on stderr when the connect raises, not kept for after it."""
-    with pytest.raises(TimeoutError):
+    with pytest.raises(TimeoutError) as raised:
         with _watched(closing, 0.05) as fired:
             assert await asyncio.to_thread(fired.wait, 30), "the watchdog never said anything"
             raise TimeoutError("the durable engine did not take a connection within 30s")
@@ -2139,7 +2173,37 @@ async def test_a_watchdog_says_what_a_connect_waits_on_when_it_waits_out_its_bou
     said = capsys.readouterr().err
     assert "a refused connect passed 0.05s without a refusal" in said, said
     assert "closing server: serving=True" in said and "accepted=0" in said, said
-    assert "ss -tnoip" in said and "threads:" in said and "closing-watchdog" in said, said
+    assert "last error=None" in said and "threads:" in said and "closing-watchdog" in said, said
+    port = closing.rsplit(":", 1)[1]
+    if shutil.which("ss") or shutil.which("lsof"):
+        # the real tool, on the real listener: a row of its answer, which the command's echo is not
+        assert any(f":{port}" in line and "LISTEN" in line for line in said.splitlines()), said
+    assert "a refused connect passed" in "\n".join(raised.value.__notes__)
+
+
+@pytest.mark.parametrize("there", [("ss", "lsof"), ("lsof",), ()])
+def test_the_watchdog_asks_lsof_where_there_is_no_ss_and_does_without_both(monkeypatch, there):
+    def _run(asked, **_kwargs):
+        if asked[0] not in there:
+            raise FileNotFoundError(asked[0])
+        assert asked[0] != "ss" or "-tanoip" in asked, "without -a, ss lists no listener"
+        return subprocess.CompletedProcess(asked, 0, f"rows of {asked[0]}", "")
+
+    monkeypatch.setattr(subprocess, "run", _run)
+
+    said = _socket_table(4321)
+
+    if there:
+        assert f"rows of {there[0]}" in said and "4321" in said, said
+    else:
+        assert "ss unavailable" in said and "lsof unavailable" in said, said
+
+
+async def test_the_watchdog_says_the_closing_servers_last_error(closing):
+    asyncio.get_running_loop().call_exception_handler(
+        {"message": "socket.accept() failed", "exception": OSError("no more")})
+
+    assert "last error=socket.accept() failed: OSError('no more')" in closing.snapshot()
 
 
 async def test_a_watchdog_that_did_not_fire_says_nothing_and_a_late_refusal_still_passes(

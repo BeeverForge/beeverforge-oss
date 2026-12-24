@@ -251,12 +251,27 @@ runs a night then had, and that night released nothing, in silence (#906). So th
 for a run nine times a night, at minute 17 of every hour from 01:00 to 09:00 UTC
 (`17 1-9 * * *`; its cron has no time zone, and 02:00 in Lisbon is among those hours all year).
 `scripts/nightly_release.py due` lets through the first run that starts after 02:00 in Lisbon,
-however late, and every later run of that night stops there: it counts the runs of the workflow
-that went past it, not the clock's hour. A run GitHub dropped does not lose the night. The run
+however late, and later runs stop there unless the first allowed recovery before merge. It counts
+the runs that went past the plan step. A run GitHub dropped does not lose the night. The run
 that takes a night also looks at the night before, and when no run went past `due` then, it says
 so in the issue `The nightly release did not start`. A maintainer starts the same workflow by
 hand, from Actions → nightly release → Run workflow, on `main`: `nightly` is tonight's release now,
 and `patch` is [a hotfix](#a-hotfix). Both are the next patch.
+
+**One automatic recovery before merge.** If the version checks time out or `main` moves
+twice, the failed version job records permission for the next automatic run to plan again
+from current `main`. It must be the night's only automatic plan, on its first attempt,
+with the tag job skipped. A second plan uses up the recovery. A refusal, a second red
+check, an incomplete job listing or a failure after merge gives no permission. The
+existing concurrency group serializes these runs. Recovery waits for GitHub to start
+another scheduled run, which can be late.
+
+**Teams alerts.** Set the repository secret `NIGHTLY_TEAMS_WEBHOOK` to the Nightly
+Releases webhook used for the SemVer report. The independent `nightly-alert.yml`
+reports failed, timed-out or cancelled automatic runs and checks for a published final
+release between 02:00 and 06:00 Lisbon time, including on nights with no changes.
+A delayed check still reports a missed deadline. GitHub may delay or drop a scheduled
+check. An alert delivery failure affects only the alert workflow.
 
 **The night's trigger starts it at 02:05 in Lisbon** (#1136, #1155). Nine runs a night did not
 help: GitHub created one a day, 7 to 14 hours late, and on 2026-12-12 none by 13:18 UTC, so v0.3.1
@@ -324,8 +339,9 @@ What a run does, each step being the one [Making a release](#making-a-release) d
      for the final.
    - Otherwise the version is the next patch of the last final tag, for `nightly` and for `patch`.
    - `main`'s CI has to be green on the commit the release starts from. It runs the whole suite on
-     each Python the classifiers of `pyproject.toml` list, so a failure on any of them stops the
-     night, and the tracking text names the job with its Python (#1204).
+     each Python the classifiers of `pyproject.toml` list. For a nightly, the plan job uses
+     `actions: write` to rerun failed jobs once on the same push to `main`. Each attempt
+     has 30 minutes. A second failure stops the night and names the jobs (#1204).
    - A run a person started waits for its go here.
 2. **The version pull request**, from `version/x.y.z` to `main`, as the release App: the version
    line, `docs/reference/openapi.json`, `docs/reference/integration-contract.json`, the assembled
@@ -350,7 +366,9 @@ What a run does, each step being the one [Making a release](#making-a-release) d
      green, the review is asked again, by hand as a person would (`workflow_dispatch` with the
      pull request's number), and the release waits for that answer (#1142). The rerun's green end
      starts a review by itself too, unless the commit has its verdict (#1423). It is asked again
-     once;
+     once. The checks, one retry and fresh review share 55 minutes per head. On #1508
+     the two CI attempts took 46 minutes together. Each rebuild gets a fresh one-hour App
+     token, with five minutes reserved for work outside the wait.
    - the review refusing it stops the release, except that one answer given before the rerun's
      checks were green. A refusal is read once every check has finished;
    - `main` moving while it is checked stops the merge. The branch is built again from `main`,

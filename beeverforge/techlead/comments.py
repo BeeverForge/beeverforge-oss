@@ -245,7 +245,7 @@ def people_said(card: str, thread, *, answered: set[str], since: datetime) -> li
     first. PURE. The platform's own is nobody's to answer, nor is one with no author — unless the
     platform's door admitted whoever wrote it as an operator, on a credential that names nobody. One
     whose reply is on the card already is answered whatever `answered` holds."""
-    from beeverforge.product.board import by_the_platform
+    from beeverforge.product.board import comment_by_the_platform
 
     answered = answered | _marked(thread, _ANSWERED)
     out: list[Pending] = []
@@ -255,7 +255,7 @@ def people_said(card: str, thread, *, answered: set[str], since: datetime) -> li
         body = str(getattr(c, "body", "") or "")
         if not (author or operator):
             continue
-        if not body.strip() or is_a_reply(body) or by_the_platform(author, body):
+        if not body.strip() or is_a_reply(body) or comment_by_the_platform(c):
             continue
         at = str(getattr(c, "created_at", "") or "")
         when = _when(at)

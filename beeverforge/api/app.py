@@ -112,11 +112,14 @@ async def _the_panel_publishes(_app: FastAPI):
     """While this process serves, the floor, jobs, attention and decisions are published through
     the deployment's sink on the board's cadence (#641) — see `_publish_the_panel_models`."""
     global _panel_loop
+    from beeverforge.observability import forward_sender
+
     _panel_loop = asyncio.get_running_loop()
     task = asyncio.create_task(_publish_the_panel_models())
     # TOLD WHILE THIS PROCESS SERVES, not when the module is imported: a process that only imports
     # the app (a test, a script) publishes nothing to a sink it never chose
     actions.on_performed(_publish_after)
+    forward_sender.start()  # sends what waits for the telemetry collector, when one is set (#507)
     try:
         yield
     finally:
@@ -1513,6 +1516,10 @@ def _read(path: str, model: type[BaseModel], *, refusals: dict[int, str] | None 
     return register
 
 
+#: The 404 of a read that answers `_project_or_404`, as the description says it: a client branching
+#: on the statuses the description names had none to branch on.
+_NO_SUCH_PROJECT = "no project of that name in this deployment"
+
 #: The addresses `_read` served under `/api/v1`, as the router matches them.
 _VERSIONED_READS: list[re.Pattern] = []
 
@@ -1803,6 +1810,14 @@ def _visible(actor: actions.Actor | None, project: object) -> bool:
     return bool(name) and actor.may_touch(name)
 
 
+def _engines_cut(actor: actions.Actor | None) -> dict:
+    """What `view.list_jobs` is told of a confined reader, so its limit counts their jobs only;
+    nothing for an unconfined one."""
+    if actor is None or actor.projects is None:
+        return {}
+    return {"projects": frozenset(actor.projects)}
+
+
 def _kept(rows, actor: actions.Actor | None) -> list:
     return [row for row in rows if _visible(actor, row.get("project"))]
 
@@ -2065,7 +2080,7 @@ async def floor_state(project: str = "", request: Request = None) -> dict:
     from beeverforge import floor
 
     actor = _request_actor(request)
-    inputs = await floor.gather(want=floor.EVERYTHING)
+    inputs = await floor.gather(want=floor.EVERYTHING, **_engines_cut(actor))
     if actor is not None and actor.projects is not None:
         inputs = _confined_floor(inputs, actor.projects)
         inputs = await _with_the_confined_budget(inputs, actor.projects)
@@ -2615,7 +2630,8 @@ async def attention(request: Request = None) -> object:
     # picked up, so an install with no journal at all has none to find, and serving the page there
     # must not cost the engine's client (`test_the_pages_words_cost_no_engine_import`). A remote
     # box writes its journal elsewhere, so there the engine is always asked.
-    rows, complete = await _running_rows() if journal or _boxes_are_remote() else (None, True)
+    rows, complete = (await _running_rows(**_engines_cut(actor))
+                      if journal or _boxes_are_remote() else (None, True))
     waiting = [r for r in rows or []
                if waits_on_a_person(r) and _visible(actor, r.get("project"))]
     if not held and not waiting:
@@ -2662,14 +2678,14 @@ _RUNNING_PAGE = 200
 _INCOMPLETE = "the engine's list of live runs was too long to read whole — others may be missing"
 
 
-async def _running_rows() -> tuple[list[dict] | None, bool]:
+async def _running_rows(**cut) -> tuple[list[dict] | None, bool]:
     """`(rows, complete)`: the engine's live workflows, read ONCE; `rows` is `None` when it could
     not be asked, and `complete` is `False` when a full page may have left some out."""
     try:
         tv, _addr, ns = _temporal()
         client = await asyncio.wait_for(tv.connect(), timeout=5)
         rows = await asyncio.wait_for(
-            tv.list_jobs(client, ns, limit=_RUNNING_PAGE, query='ExecutionStatus = "Running"'),
+            tv.list_jobs(client, ns, limit=_RUNNING_PAGE, query='ExecutionStatus = "Running"', **cut),
             timeout=5)
     except Exception as exc:  # unknown is said on each entry, not hidden
         logging.getLogger("beeverforge.panel").info("attention: engine unreadable: %r", exc)
@@ -2773,7 +2789,7 @@ async def inbox(request: Request = None) -> object:
     out: list[dict] = []
     waiting: list[tuple[dict, dict]] = []  # (the job, its item's `review`), filled after the loop
     actor = _request_actor(request)
-    jobs = _kept(await tv.list_jobs(client, ns), actor)
+    jobs = _kept(await tv.list_jobs(client, ns, **_engines_cut(actor)), actor)
     await _stamp_the_acceptances(jobs)
     for j in jobs:
         # WHETHER IT ASKS AT ALL IS THE ENGINE'S ANSWER, read once (#339); the branches below
@@ -2967,7 +2983,7 @@ from beeverforge.floor.delivered import (  # noqa: E402, F401 — re-exported wh
 )
 
 
-@_read("/api/board/{project}", read_models.BoardRead)
+@_read("/api/board/{project}", read_models.BoardRead, refusals={404: _NO_SUCH_PROJECT})
 def board_view(project: str, card: str = "", pr: str = "", done: str = "",
                done_offset: int = 0) -> dict:
     """This project's board, through the ports — one read, for every kind (ADR-0049 D6).
@@ -3069,6 +3085,7 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
                                     offset=offset)
         cards += delivered
         windows = {} if window is None else {"done": window}
+        _with_relations(cards, tracker)
 
     detail = None if reading is None else reading.result()
 
@@ -3092,6 +3109,43 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
                    f"`beeverforge project init {proj.name}` creates them"} if columnless
            else {"why": f"this is a part of {proj.name}'s board: {part}"} if part else {}),
     }
+
+
+#: The children one card of a board read names; `children_more` says there are others.
+CHILDREN_SHOWN_AT_MOST = 100
+
+
+def _with_relations(cards: list[dict], tracker) -> None:
+    """Complete each card's relations from the tracker's one bulk relation read (#510), where its
+    row has one (`ReadsRelations`). `relations_read: false` says the tracker could not answer for
+    the card: what the list did not carry is then `null`, unknown, never "none"."""
+    from beeverforge.adapters.abilities import TRACKER
+    from beeverforge.contracts.refs import canonical_ref
+
+    ask = TRACKER.ask(tracker, "relations_of")
+    found: dict | None = {}
+    if callable(ask) and cards:
+        try:
+            found = ask([card["ref"] for card in cards])
+        except Exception:  # noqa: BLE001 — the port promises not to raise; the cards stand
+            log.warning("a tracker raised reading its cards' relations", exc_info=True)
+            found = None
+    for card in cards:
+        more = (found or {}).get(card["ref"])
+        card["relations_read"] = not callable(ask) or more is not None
+        if more is not None:
+            # the relation read names the repository, the list may give a bare number
+            card["parent"] = canonical_ref(more.parent) or card["parent"] or None
+            for name in ("children", "depends_on"):
+                card[name] = list(dict.fromkeys(
+                    [*card[name], *filter(None, map(canonical_ref, getattr(more, name)))]))
+        card["children_more"] = (bool(more and more.children_more)
+                                 or len(card["children"]) > CHILDREN_SHOWN_AT_MOST)
+        card["children"] = card["children"][:CHILDREN_SHOWN_AT_MOST]
+        if not card["relations_read"]:
+            card["children"] = card["children"] or None
+            card["depends_on"] = card["depends_on"] or None
+            card["children_more"] = None
 
 
 def _relations_of(summary) -> dict:
@@ -4396,7 +4450,7 @@ async def temporal_jobs(request: Request = None) -> dict:
     jobs: list[dict] | None = None
     try:
         client = await tv.connect()
-        jobs = _kept(await tv.list_jobs(client, ns), actor)
+        jobs = _kept(await tv.list_jobs(client, ns, **_engines_cut(actor)), actor)
         await _stamp_the_acceptances(jobs)
         intake = await _floor_reading.intake_cached(client)
         intake = _confined_intake(intake, actor.projects if actor is not None else None)
@@ -4469,7 +4523,7 @@ class _EngineFrames:
         """RAISES `RuntimeError` when this install cannot ask the engine (`_temporal`)."""
         self.tv, self.addr, self.ns = _temporal()
 
-    async def next(self) -> dict:
+    async def next(self, projects=None) -> dict:
         if self.tv is None:
             try:
                 self.configure()
@@ -4500,7 +4554,10 @@ class _EngineFrames:
                              "build": _build_report()}
                 self.slow_at = now
             frame = {"connected": True, "address": addr, **_engine_ui(tv),
-                     "jobs": await tv.list_jobs(self.client, ns), **self.slow}
+                     "jobs": await tv.list_jobs(
+                         self.client, ns,
+                         **({} if projects is None else {"projects": frozenset(projects)})),
+                     **self.slow}
         except Exception as exc:  # engine blip — emit a disconnected frame, retry
             logging.getLogger("beeverforge.panel").warning("temporal_stream: %r", exc)
             # THIS IS NO LONGER A RECONNECT, and it reads like one — so it says so here
@@ -4586,7 +4643,7 @@ async def temporal_stream(request: Request) -> StreamingResponse:
             return
         last = None
         while not await request.is_disconnected():
-            frame = await engine.next()
+            frame = await engine.next(watch.projects)
             frame = _confined_temporal(frame, watch.projects)
             payload = json.dumps(frame, sort_keys=True)
             if payload != last:
@@ -4870,7 +4927,7 @@ async def decisions(request: Request = None) -> object:
         ) from exc
     out: list[dict] = []
     actor = _request_actor(request)
-    jobs = _kept(await tv.list_jobs(client, ns), actor)
+    jobs = _kept(await tv.list_jobs(client, ns, **_engines_cut(actor)), actor)
     for j in jobs:
         act = j.get("action") or {}
         if act.get("decision"):
@@ -5136,7 +5193,8 @@ def _attachment_conversation(request: Request, proj) -> tuple[str, str]:
     return product_chat.conversation_for(_actor(request), proj, asked)
 
 
-@_read("/api/product/{project}/attachments", read_models.AttachmentLimitsRead)
+@_read("/api/product/{project}/attachments", read_models.AttachmentLimitsRead,
+       refusals={404: _NO_SUCH_PROJECT})
 def product_attachment_limits(project: str, request: Request) -> dict:
     """What a message may carry, said BEFORE a file is sent — the types the rows read, the largest
     file and how many at once — and, for a conversation the page names (`room`, `session`), the
@@ -5401,7 +5459,8 @@ def product_system(project: str) -> dict:
     return out
 
 
-@_read("/api/product/{project}/documents", read_models.DocumentsRead)
+@_read("/api/product/{project}/documents", read_models.DocumentsRead,
+       refusals={404: _NO_SUCH_PROJECT})
 def product_documents(project: str, request: Request) -> dict:
     """The product's context repository as its ingestion found it (#269 slice 1): how many
     documents were read, and EVERY ONE THAT COULD NOT BE, with its type, its audience and why.

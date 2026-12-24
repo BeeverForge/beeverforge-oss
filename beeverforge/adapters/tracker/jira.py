@@ -70,7 +70,7 @@ from datetime import UTC, datetime
 
 from beeverforge.adapters.credential.registry import SHIPPED_ENV
 from beeverforge.adapters.tracker.scope_options import scope_labels as _scope_labels
-from beeverforge.contracts import JobState, Ticket
+from beeverforge.contracts import JobState, Ticket, platform_mark
 from beeverforge.contracts.in_part import WHOLE_BOARD_MAX, list_of, stopped_at
 
 log = logging.getLogger("beeverforge.tracker.jira")
@@ -131,6 +131,7 @@ def every_page(ask, *, limit: int = 0) -> tuple[list[dict], str]:
 from beeverforge.adapters.tracker.base import (  # noqa: E402
     NOT_REPORTED,
     BudgetAnswer,
+    CardRelations,
     TicketComment,
     TicketSummary,
     WorkItem,
@@ -429,6 +430,15 @@ def unbalanced_at(scope: str) -> tuple[str, int] | None:
 _A_SAFE_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 
 
+def _blockers(fields: dict) -> list[str]:
+    """The issues that block this one. `inwardIssue` on a link means this issue reads the type's
+    inward words, "is blocked by"."""
+    keys = (str((link.get("inwardIssue") or {}).get("key") or "")
+            for link in (fields.get("issuelinks") or [])
+            if str((link.get("type") or {}).get("name") or "").casefold() == "blocks")
+    return list(dict.fromkeys(k for k in keys if k))
+
+
 def _address_refused(address: str) -> str:
     """Why the credential may not be sent to `address`, or `""` — a scheme other than https, or
     user-info. Never repeats the address, which may hold the user-info it refuses."""
@@ -441,6 +451,7 @@ def _address_refused(address: str) -> str:
     if "@" in parts.netloc:
         return "carries user-info in its address"
     return ""
+
 
 class JiraTracker:
     """Jira Cloud REST v3. Satisfies `TrackerAdapter`."""
@@ -470,6 +481,7 @@ class JiraTracker:
                  scope_jql: str = "", scope_labels: list[str] | str | None = None,
                  scope_component: str = "", refused: str = "", api_base: str = "") -> None:
         self.site = site.rstrip("/")
+        self._me = ""  # `_my_id`
         #: WHERE THE REST CALLS GO, when it is not the site (#1010). A scoped API token of an
         #: Atlassian service account is honoured only through Atlassian's gateway,
         #: `https://api.atlassian.com/ex/jira/<cloudId>`, and refused at the site's own URL. Every
@@ -902,7 +914,7 @@ class JiraTracker:
     signs_with_a_display_name = True
 
     def comment(self, ref: str, body: str) -> None:
-        self._call("POST", f"issue/{ref}/comment", {"body": self._adf(body)})
+        self._call("POST", f"issue/{ref}/comment", {"body": self._adf(platform_mark.signed(body))})
 
     def comments(self, ref: str, *, limit: int = 0) -> list[TicketComment] | None:
         """`GET issue/{key}/comment`, which answers OLDEST FIRST and — unlike `search/jql` — still
@@ -925,17 +937,32 @@ class JiraTracker:
             log.warning("could not read the comments of %s (%s) — the caller is being told "
                         "UNREADABLE, not empty", ref, str(exc)[:200])
             return None
+        texts = [(c, self._text(c.get("body"))) for c in rows]
+        me = self._my_id() if any(platform_mark.carries(text) for _c, text in texts) else ""
         return [
             TicketComment(
                 # `displayName`, deliberately — see `TicketComment.author`. Jira's writable
                 # identity is an opaque accountId, and this field is read by a model deciding
                 # whether a human already told it something.
                 author=str((c.get("author") or {}).get("displayName") or ""),
-                body=self._text(c.get("body")),
+                body=platform_mark.unsigned(text),
                 created_at=str(c.get("created") or ""),
+                marked=platform_mark.carries(text),
+                mine=bool(me) and (c.get("author") or {}).get("accountId") == me,
             )
-            for c in rows
+            for c, text in texts
         ]
+
+    def _my_id(self) -> str:
+        """The account this credential is, read once; "" when Jira did not say. Asked only of a
+        thread that carries the platform's mark: it says whether the credential wrote it (#1471)."""
+        if not self._me:
+            try:
+                self._me = str(self._call("GET", "myself").get("accountId") or "")
+            except Exception as exc:  # noqa: BLE001 — the thread stands, its marks unproven
+                log.warning("could not read which Jira account this credential is (%s): its own "
+                            "comments are known by BEEVERFORGE_BOT_LOGIN alone", str(exc)[:200])
+        return self._me
 
     def _all_comments(self, ref: str) -> list[dict]:
         """Every comment, paged. `total` is authoritative on this endpoint; the page-count cap is
@@ -1310,6 +1337,46 @@ class JiraTracker:
             parent=str(parent),
             depends_on=depends_on_fields(body, ref)["depends_on"],
         )
+
+    def relations_of(self, refs: list[str]) -> dict[str, CardRelations] | None:
+        """The children and the blocking issues of `refs` (`ReadsRelations`, #510): one search per
+        `_PAGE` cards, answered with the cards themselves, for their links, and what they parent.
+
+        NOT ON THE LIST (`_summary`): what waits there orders the product role's queue, which has
+        to be the pickup's own order, and the pickup reads the waits a card's text holds.
+
+        Unscoped by `scope_jql`, as `children_of` is: a child outside the slice is still one."""
+        keys = list(dict.fromkeys(str(r) for r in refs))
+        out: dict[str, CardRelations] = {}
+        for start in range(0, len(keys), _PAGE):
+            chunk = keys[start:start + _PAGE]
+            named = ", ".join(f'"{key}"' for key in chunk)
+
+            def page(token: str | None, jql: str = f"parent in ({named}) OR key in ({named}) "
+                                                   f"ORDER BY key") -> dict:
+                payload: dict = {"jql": jql, "fields": ["parent", "issuelinks"],
+                                 "maxResults": _PAGE}
+                if token:
+                    payload["nextPageToken"] = token
+                return self._call("POST", "search/jql", payload)
+
+            try:
+                rows, why = every_page(page)
+            except Exception as exc:  # noqa: BLE001 — unread children are unknown, never none
+                log.warning("could not read the relations of %s cards of %s (%s)", len(chunk),
+                            self.project_key, str(exc)[:200])
+                return None
+            # A CARD WHOSE OWN ROW DID NOT COME IS LEFT OUT: its links are unknown, not none
+            own = {str(row.get("key")): row for row in rows}
+            for key in chunk:
+                if key in own:
+                    out[key] = CardRelations(children_more=bool(why),
+                                             depends_on=_blockers(own[key].get("fields") or {}))
+            for row in rows:
+                parent = str((((row.get("fields") or {}).get("parent")) or {}).get("key") or "")
+                if parent in out and row.get("key"):
+                    out[parent].children.append(str(row["key"]))
+        return out
 
     def _closed_reason(self, fields: dict) -> str:
         """`"not_planned"` when the card carries the resolution, or sits in the status, THIS

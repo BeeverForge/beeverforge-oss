@@ -81,6 +81,7 @@ from beeverforge.adapters.forge.base import (
     stage_path,
 )
 from beeverforge.adapters.forge.base import truncated as _truncated
+from beeverforge.contracts import platform_mark
 from beeverforge.observability.limits import ci_log_max
 
 log = logging.getLogger("beeverforge.forge.azure_devops")
@@ -1225,7 +1226,8 @@ class AzureReposForge(ForgeAdapter):
         pr_id = int(pr_data["pullRequestId"])
         client.call(
             "POST", f"git/repositories/{repo}/pullrequests/{pr_id}/threads",
-            body={"comments": [{"parentCommentId": 0, "content": body, "commentType": "text"}],
+            body={"comments": [{"parentCommentId": 0, "content": platform_mark.signed(body),
+                                "commentType": "text"}],
                   "status": "active" if event == "request-changes" else "closed"},
         )
         vote = {"approve": VOTE_APPROVE, "request-changes": VOTE_REJECT}.get(event)
@@ -1245,8 +1247,9 @@ class AzureReposForge(ForgeAdapter):
 
         EVERY COMMENT IN A THREAD THAT IS STILL ACTIVE OR PENDING. A vote here is a number with no
         prose, so the prose of a request for changes is a thread like any other. Never a system
-        comment (the vendor's own notes on pushes and votes), and never what this credential wrote:
-        the platform's own review is fed back by the blocking review loop."""
+        comment (the vendor's own notes on pushes and votes), and never what the platform wrote
+        (this credential's, signed or older than the mark, `contracts/platform_mark.py`): its own
+        review is fed back by the blocking review loop."""
         try:
             client = self._client()
             pr_data = self._pr(pr)
@@ -1272,7 +1275,10 @@ class AzureReposForge(ForgeAdapter):
             for c in thread.get("comments") or []:
                 author = c.get("author") or {}
                 if (c.get("isDeleted") or c.get("commentType") == "system"
-                        or (me and author.get("id") == me)
+                        or (me and author.get("id") == me and (
+                            platform_mark.carries(str(c.get("content") or ""))
+                            or platform_mark.older_than_the_mark(
+                                str(c.get("publishedDate") or ""))))
                         or not str(c.get("content") or "").strip()):
                     continue
                 out.append(ReviewComment(
@@ -1599,7 +1605,8 @@ class AzureReposForge(ForgeAdapter):
         if reason.strip():
             client.call(
                 "POST", f"git/repositories/{repo}/pullrequests/{pr_id}/threads",
-                body={"comments": [{"parentCommentId": 0, "content": reason.strip()[:500],
+                body={"comments": [{"parentCommentId": 0,
+                                    "content": platform_mark.signed(reason.strip()[:500]),
                                     "commentType": "text"}], "status": "closed"})
         client.call("PATCH", f"git/repositories/{repo}/pullrequests/{pr_id}",
                     body={"status": "abandoned"})
@@ -2316,6 +2323,20 @@ class AzureReposForge(ForgeAdapter):
             log.info("could not list the commits of %s (%s)", pr, str(exc)[:160])
             return None
         return [c for _date, c in sorted(rows, key=lambda r: r[0])]
+
+    def user_account(self) -> str:
+        """The sign-in address of the person this credential is (`doctor`, #1471): a personal
+        access token is always one's. `""` for an app's identity, whose account is an id, and when
+        Azure DevOps did not say."""
+        try:
+            data = self._client().call("GET", "connectionData", project_scoped=False,
+                                       api_version=POLICY_API_VERSION)
+        except AzureDevOpsError as exc:
+            log.info("could not read whose credential this is (%s)", str(exc)[:160])
+            return ""
+        properties = (data.get("authenticatedUser") or {}).get("properties") or {}
+        account = str((properties.get("Account") or {}).get("$value") or "")
+        return account if "@" in account else ""
 
     def whoami(self) -> str | None:
         """`base.whoami_of` (#1303, F2): the identity id this credential pushes as — the one

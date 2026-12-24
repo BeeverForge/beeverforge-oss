@@ -243,12 +243,18 @@ def gate_seconds(value, manifest) -> int:
     return gate_timeout(value, manifest.timeouts.gate_minutes * 60)
 
 
+def gate_time(name: str, value, manifest) -> tuple[int, str]:
+    """The minutes gate `name` is given, and the key of the manifest that gives it more."""
+    own = as_gate(value).timeout_minutes
+    return (gate_seconds(value, manifest) // 60,
+            f"validate.{name}.timeout_minutes" if own else "timeouts.gate_minutes")
+
+
 def gate_stopped(name: str, value, manifest) -> str:
     """The line a gate that reached its time opens its output with: how long it had, and what gives
     it more."""
-    seconds, own = gate_seconds(value, manifest), as_gate(value).timeout_minutes
-    key = "timeouts.gate_minutes" if not own else f"validate.{name}.timeout_minutes"
-    return (f"[stopped after {seconds // 60} minutes, the longest this gate may take: it did not "
+    minutes, key = gate_time(name, value, manifest)
+    return (f"[stopped after {minutes} minutes, the longest this gate may take: it did not "
             f"say what it found. `{key}` in `.beeverforge/project.yaml` gives it more]\n")
 
 

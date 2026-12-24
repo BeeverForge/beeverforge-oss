@@ -360,10 +360,15 @@ class BoardCard(ReadModel):
     areas_said: str | None = None
     #: The card's place in its epic and what it waits for (#510), as refs alone: `parent` is the
     #: parent card's ref or `None`, `children` its linked children, `depends_on` the cards its
-    #: `depends_on` front matter names. Empty when the card has none or its bulk read cannot know.
+    #: `depends_on` front matter and the tracker's own blocking links name. Empty when the card has
+    #: none. `relations_read` is `false` when the tracker could not answer for this card: then
+    #: `null` means unknown, and what is listed may not be all. `children_more` is `true` when the
+    #: card has children that `children` does not list.
     parent: str | None = None
     children: list[str] | None = None
     depends_on: list[str] | None = None
+    children_more: bool | None = None
+    relations_read: bool | None = None
 
 
 class CardComment(ReadModel):

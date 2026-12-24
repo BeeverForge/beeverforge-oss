@@ -28,6 +28,7 @@ from beeverforge.adapters.github_cli import (
 from beeverforge.adapters.rate_limit import RateLimited, rate_limited
 from beeverforge.adapters.tracker.base import (
     Budget,
+    CardRelations,
     TicketComment,
     TicketSummary,
     TrackerAdapter,
@@ -42,7 +43,7 @@ from beeverforge.adapters.tracker.github_project import (
     note_refusal,
 )
 from beeverforge.adapters.tracker.parse import depends_on_fields, parse_ticket_body
-from beeverforge.contracts import JobState, Ticket
+from beeverforge.contracts import JobState, Ticket, platform_mark
 from beeverforge.contracts.in_part import WHOLE_BOARD_MAX, list_of, stopped_at
 from beeverforge.contracts.refs import canonical_ref, split_repo_ref
 
@@ -117,6 +118,19 @@ def _history_query(*, boards: bool) -> str:
             " parent { number repository { nameWithOwner } }"
             + items + " } } } }")
 
+
+#: The cards one relation query asks for (#510). Each is two connections (`subIssues`,
+#: `blockedBy`), so a full query is 200 requests: two points, and 15,000 of the 500,000 nodes.
+_RELATIONS_PAGE = 100
+
+_A_LINKED_ISSUE = "number repository { nameWithOwner }"
+
+#: GitHub holds at most 100 sub-issues under one issue, so `first: 100` is all of them today; a
+#: page that says there is more is passed on as `children_more`. `blockedBy` holds at most 50.
+_RELATIONS_OF_ONE = (
+    f"parent {{ {_A_LINKED_ISSUE} }}"
+    f" subIssues(first: 100) {{ pageInfo {{ hasNextPage }} nodes {{ {_A_LINKED_ISSUE} }} }}"
+    f" blockedBy(first: 50) {{ nodes {{ {_A_LINKED_ISSUE} }} }}")
 
 #: What GitHub answers a query that names a field the token's scopes do not reach.
 _SCOPE_REFUSED = ("INSUFFICIENT_SCOPES", "read:project")
@@ -411,6 +425,7 @@ class GitHubIssuesTracker(TrackerAdapter):
         GitHub's limit is refused by name before `gh` runs, never cut, and a lone surrogate is
         marked U+FFFD (`github_cli.marked`): the forge's rules for a pull-request text (#127).
         Through `_write`, so a refusal raises and `_gh`'s guards still apply."""
+        text = platform_mark.signed(text)
         why = body_too_long(text, what)
         if why:
             raise RuntimeError(why)
@@ -449,8 +464,10 @@ class GitHubIssuesTracker(TrackerAdapter):
                 # accounts, and a bot posts under `<app>[bot]`, which is the one spelling that lets
                 # a reader tell the platform's own note from a person's.
                 author=str((c.get("author") or {}).get("login") or ""),
-                body=str(c.get("body") or ""),
+                body=platform_mark.unsigned(str(c.get("body") or "")),
                 created_at=str(c.get("createdAt") or ""),
+                marked=platform_mark.carries(str(c.get("body") or "")),
+                mine=c.get("viewerDidAuthor") is True,
             )
             for c in raw
         ]
@@ -655,6 +672,70 @@ class GitHubIssuesTracker(TrackerAdapter):
             release=((node.get("milestone") or {}).get("title") or None),
             updated_at=str(node.get("updatedAt") or ""),
         )
+
+    def relations_of(self, refs: list[str]) -> dict[str, CardRelations] | None:
+        """Parent, sub-issues and blocking issues of `refs` (`ReadsRelations`, #510): one GraphQL
+        query per repository and per `_RELATIONS_PAGE` cards, each card asked by an alias, so the
+        cost follows the board read and not every issue the repository ever had.
+
+        An answer with errors is read for the cards it does carry: one number that is not an issue
+        any more must not hide the others, and a card whose connections did not come is left out."""
+        by_repo: dict[str, list[tuple[str, int]]] = {}
+        for ref in dict.fromkeys(str(r) for r in refs):
+            repo, num = self._locate(ref)
+            if num.isascii() and num.isdigit():
+                by_repo.setdefault(repo, []).append((ref, int(num)))
+        out: dict[str, CardRelations] = {}
+        for repo, cards in by_repo.items():
+            for start in range(0, len(cards), _RELATIONS_PAGE):
+                found = self._relations_page(repo, cards[start:start + _RELATIONS_PAGE])
+                if found is None:
+                    return None
+                out.update(found)
+        return out
+
+    def _relations_page(self, repo: str,
+                        cards: list[tuple[str, int]]) -> dict[str, CardRelations] | None:
+        owner, _, name = repo.partition("/")
+        asked = " ".join(f"i{num}: issue(number: {num}) {{ {_RELATIONS_OF_ONE} }}"
+                         for _ref, num in cards)
+        query = ("query($owner: String!, $name: String!) "
+                 f"{{ repository(owner: $owner, name: $name) {{ {asked} }} }}")
+        try:
+            p = self._gh(["api", "graphql", "-f", f"query={query}", "-f", f"owner={owner}",
+                          "-f", f"name={name}"])
+            found = ((json.loads(p.stdout or "{}") or {}).get("data") or {}).get("repository")
+        except Exception as exc:  # noqa: BLE001 — unread relations are None, never "none"
+            log.warning("could not read the relations of %s (%s)", repo, str(exc)[:200])
+            return None
+        if not isinstance(found, dict):
+            log.warning("could not read the relations of %s (%s) — the caller is told they are "
+                        "unknown", repo, (p.stderr or "")[-200:])
+            return None
+        out: dict[str, CardRelations] = {}
+        for ref, num in cards:
+            node = found.get(f"i{num}") or {}
+            subs, blockers = node.get("subIssues"), node.get("blockedBy")
+            if not isinstance(subs, dict) or not isinstance(blockers, dict):
+                continue
+            listed = subs.get("nodes") or []
+            children = self._linked(listed)
+            out[ref] = CardRelations(
+                parent=next(iter(self._linked([node.get("parent")])), ""),
+                children=children,
+                # a child the token may not see comes as a null node: there are more than named
+                children_more=(bool((subs.get("pageInfo") or {}).get("hasNextPage"))
+                               or len(children) < len(listed)),
+                depends_on=self._linked(blockers.get("nodes") or []))
+        return out
+
+    def _linked(self, nodes: list) -> list[str]:
+        """The refs of linked issues, qualified when they live in another repository (C-18)."""
+        from beeverforge.contracts.refs import qualify_ref
+
+        return [qualify_ref(str((n.get("repository") or {}).get("nameWithOwner") or ""),
+                            n["number"], self.repo)
+                for n in nodes if n and n.get("number")]
 
     def ticket_summary(self, ref: str) -> TicketSummary | None:
         """ONE card as `list_tickets` answers it — the same fields, folded the same way — read by

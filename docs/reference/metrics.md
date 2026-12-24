@@ -89,7 +89,8 @@ metrics store, and reports a file whose status line disagrees with the record.
 
 ## Forwarded rows
 
-A deployment may forward `job` and `card_transition` rows to an external collector.
+A deployment may forward `job` and `card_transition` rows to an external collector. It is off
+until `BEEVERFORGE_FORWARD_ENDPOINT` names one ([the settings](configuration.md#the-environment)).
 `observability/forwarding.py::forward_rows` builds what crosses that boundary from an explicit
 allowlist of fields per kind (`JOB_FIELDS`, `CARD_RECORD_FIELDS`), never by copying the local row:
 a field added to a local row later is not forwarded until somebody adds it to the allowlist, and
@@ -103,6 +104,32 @@ number the row holds no value for is left out of the payload: an ending row has 
 `ticket`, `ts`, `kind`, `event`, `before`, `after` and `effects`. The job's `title`, the card
 record's `why`, the actor `by`, the effect outcome rows and the card's free-form `facts` (which
 include the ticket's title) are never forwarded; neither is `pr_url`.
+
+The `otel` metrics sink is a separate export (`BEEVERFORGE_METRICS_SINK=otel`); it does not send
+a job's `title` either.
+
+### The wire format
+
+```
+POST <BEEVERFORGE_FORWARD_ENDPOINT>
+Authorization: Bearer <BEEVERFORGE_FORWARD_TOKEN>
+Content-Type: application/json
+
+{"version": 1,
+ "rows": [{"id": "0f4b…32 hex characters", "row": {"project": "acme", "ticket": "7",
+           "ts": "2026-01-02T03:04:05+00:00", "kind": "job", "state": "merged", …}}]}
+```
+
+- A batch holds at most 100 rows, oldest first. `doctor` posts an empty `rows` list to ask whether
+  the collector answers; accept it with a `2xx`.
+- Any `2xx` takes the whole batch. Anything else keeps all of it, to be sent again after 5 s,
+  doubling to 300 s. A redirect is not followed. Each request has a 5 s timeout.
+- Delivery is **at least once**: the worker and the panel may both send a waiting row, and a reply
+  lost on the way repeats a batch. A row keeps its `id` every time, so drop duplicates by it.
+- Only a row the deployment's metrics store accepted is forwarded, so with the `null` sink nothing
+  is. Rows recorded before forwarding was switched on are not sent.
+- A command that exits (`run`, `poll`) sends what waits when its work is done; what is still
+  waiting after a failure is sent by the next process that runs.
 
 ## Published read models
 

@@ -184,10 +184,10 @@ jobs:
     # THE RUN A MERGE MAKES, which only decides whether to dispatch a hotfix (#982).
     if: github.repository == 'BeeverForge/beeverforge-oss' && github.event_name != 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     permissions:
       contents: read
-      actions: read
+      actions: write  # rerun failed jobs of the push to main once
       issues: write
       pull-requests: read
     outputs:
@@ -213,6 +213,7 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+          persist-credentials: false
 
       # WHAT THIS RUN RELEASES IS THE SCRIPT'S TO SAY, not the inputs' (#1136): the night's
       # trigger's run is `nightly` whatever they say, a run a merge started is a hotfix (#982), and
@@ -225,7 +226,7 @@ jobs:
         run: python3 scripts/nightly_release.py kind --event "$GITHUB_EVENT_NAME" --attempt "$GITHUB_RUN_ATTEMPT" --actor "$GITHUB_TRIGGERING_ACTOR" --trigger "$NIGHTLY_TRIGGER" --kind "$INPUT_KIND" --merge "$INPUT_MERGE" | tee -a "$GITHUB_OUTPUT"
 
       # `due` HOLDS A SCHEDULED RUN AND THE NIGHT'S TRIGGER'S TO THEIR NIGHT: it reads this
-      # workflow's runs since the night before (`actions: read`), and one that ran the plan step
+      # workflow's runs since the night before, and one that ran the plan step
       # took its night. Any other run, a person's or a merge's, is always due, and checks no night.
       - id: due
         name: is tonight's release still to make
@@ -272,7 +273,13 @@ jobs:
         if: steps.plan.outputs.release == 'true'
         env:
           SHA: ${{ steps.plan.outputs.sha }}
-        run: python3 scripts/nightly_release.py ci "$SHA"
+          KIND: ${{ steps.kind.outputs.kind }}
+        run: |
+          if [ "$KIND" = nightly ]; then
+            python3 scripts/nightly_release.py ci "$SHA" --retry
+          else
+            python3 scripts/nightly_release.py ci "$SHA"
+          fi
 
       - id: go
         name: whose go this release has
@@ -450,11 +457,17 @@ jobs:
           code=0
           sha=$(python scripts/nightly_release.py pull-request "$VERSION" --issue "$ISSUE" --as "$AUTHOR") || code=$?
           if [ "$code" -eq 3 ]; then
+            echo "retryable=true" >> "$GITHUB_OUTPUT"
             echo "stopped=main moved twice while the version pull request was checked, so nothing merged and nothing is released tonight" | tee -a "$GITHUB_OUTPUT"
             exit 1
           fi
           if [ "$code" -ne 0 ]; then exit "$code"; fi
           echo "sha=$sha" | tee -a "$GITHUB_OUTPUT"
+
+      # Only a timeout before merge or two moves of main permit another scheduled plan.
+      - name: allow one scheduled recovery before merge
+        if: failure() && (steps.first.outputs.retryable == 'true' || steps.second.outputs.retryable == 'true')
+        run: echo "The next automatic run can rebuild the unmerged version once."
 
       - id: left
         name: no fragment is left at the commit to be tagged

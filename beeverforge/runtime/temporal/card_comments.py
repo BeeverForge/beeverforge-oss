@@ -410,15 +410,20 @@ class CardCommentWorkflow:
 
     async def _worked_out_in_turn(self, inp: CardComment) -> dict | None:
         """The answer, or None when `MAX_ATTEMPTS` tries did not give one or its turn did not
-        come for `ROOM_LIMIT`. The line gives the turns by arrival, project by project in turn, at
-        the deployment's pace; a person whose answer is delayed is told ONCE, and by how many —
-        by the acknowledgement when it was delayed from the start, and here otherwise (the note
-        is one per comment, by its mark: `comments.say_it_is_delayed`)."""
+        come after `ROOM_LIMIT` of waiting. The line gives the turns by arrival, project by
+        project in turn, at the deployment's pace; a person whose answer is delayed is told ONCE,
+        and by how many — by the acknowledgement when it was delayed from the start, and here
+        otherwise (the note is one per comment, by its mark: `comments.say_it_is_delayed`)."""
         tries = 0
         pause = TRY_PAUSE
         room_pause = ROOM_PAUSE
         told = False
         gave_up_at = workflow.now() + ROOM_LIMIT
+        # ONLY WAITING THAT WAS SERVED COUNTS (#1470): the engine's clock runs while the worker is
+        # stopped, and a comment waiting then was given up at the first busy answer after, never
+        # worked out. A pause is counted once a worker has come back from it
+        by_waiting = workflow.patched("comment-room-waited-1")
+        waited = timedelta()
         while True:
             try:
                 got = await workflow.execute_activity(
@@ -429,7 +434,7 @@ class CardCommentWorkflow:
             if got["state"] in (comments.DONE, comments.NOTHING):
                 return got
             if got["state"] == comments.BUSY:
-                if workflow.now() >= gave_up_at:
+                if waited >= ROOM_LIMIT if by_waiting else workflow.now() >= gave_up_at:
                     return None
                 if not told and got.get("ahead", 0) > 0:
                     told = True
@@ -443,6 +448,7 @@ class CardCommentWorkflow:
                                                 "delayed — it waits all the same", inp.project,
                                                 inp.card)
                 await workflow.sleep(room_pause)
+                waited += room_pause
                 room_pause = min(room_pause * 2, ROOM_PAUSE_LONGEST)
                 continue
             tries += 1

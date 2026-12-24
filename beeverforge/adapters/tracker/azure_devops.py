@@ -101,6 +101,7 @@ from beeverforge.adapters.azure_devops import (
 from beeverforge.adapters.tracker.base import (
     NOT_REPORTED,
     BudgetAnswer,
+    CardRelations,
     TicketComment,
     TicketSummary,
     WorkItem,
@@ -108,7 +109,7 @@ from beeverforge.adapters.tracker.base import (
     list_state,
 )
 from beeverforge.adapters.tracker.base import column_keys as _column_keys
-from beeverforge.contracts import JobState, Ticket
+from beeverforge.contracts import JobState, Ticket, platform_mark
 from beeverforge.contracts.in_part import WHOLE_BOARD_MAX, ListInPart, stopped_at
 from beeverforge.contracts.refs import qualify_ref, ref_number, split_repo_ref
 
@@ -119,6 +120,8 @@ JSON_PATCH = "application/json-patch+json"
 
 #: The comments resource is still preview under 7.1 and says so in the 400 it answers otherwise.
 COMMENTS_API_VERSION = "7.1-preview.4"
+#: `connectionData` is preview-only at 7.1.
+CONNECTION_API_VERSION = "7.1-preview.1"
 
 #: The fields one board row is built from. Named explicitly so the batch read does not drag every
 #: process field (and every custom one a client added) across the wire for three hundred cards.
@@ -129,6 +132,10 @@ _LIST_FIELDS = ("System.Id,System.Title,System.Description,System.State,System.W
 _HISTORY_FIELDS = ("System.Id,System.WorkItemType,System.State,System.Tags,System.Parent,"
                    "System.BoardColumn,System.CreatedDate,Microsoft.VSTS.Common.ClosedDate,"
                    "System.ChangedDate,System.IterationPath")
+
+#: A card's parent, children and predecessors, in that order, among a work item's `relations`.
+_RELATION_TYPES = ("System.LinkTypes.Hierarchy-Reverse", "System.LinkTypes.Hierarchy-Forward",
+                   "System.LinkTypes.Dependency-Reverse")
 
 #: How many ids one query of a board read asks for. The service answers 20,000 at most and refuses
 #: a query that would name more; half of it is one request for nearly every project, and the next
@@ -211,6 +218,7 @@ class AzureBoardsTracker:
         #: exactly the deployments this is sold to.
         self.work_item_type = (work_item_type or "Issue").strip() or "Issue"
         self.state_map = {str(k): str(v) for k, v in (state_map or {}).items() if v}
+        self._me = ""  # `_my_id`
         self.ado = client or AzureDevOpsClient(
             organization=organization, project=project, token=token, options=options)
         #: area → repository, the board's own `areas` option (a JSON map, like `state_map`) — read
@@ -455,7 +463,8 @@ class AzureBoardsTracker:
         cards closed as duplicates reading downstream as delivered work is the incident behind that
         sentence; here the vendor was quietly reproducing it."""
         self.ado.call("POST", f"wit/workItems/{self.work_item_id(ref)}/comments",
-                      body={"text": for_storage(body)}, params={"format": "markdown"},
+                      body={"text": for_storage(platform_mark.signed(body))},
+                      params={"format": "markdown"},
                       api_version=COMMENTS_API_VERSION)
 
     def comments(self, ref: str, *, limit: int = 0) -> list[TicketComment] | None:
@@ -498,17 +507,36 @@ class AzureBoardsTracker:
             return None
         if rows is None:
             return None
+        texts = [(c, description_text((c or {}).get("text"),
+                                      str((c or {}).get("format") or "html"))) for c in rows]
+        me = self._my_id() if any(platform_mark.carries(text) for _c, text in texts) else ""
         return [
             TicketComment(
                 # `uniqueName` — the sign-in address. Same half `_identity` takes everywhere else
                 # here, and unlike Jira's accountId it is legible to the person or model reading it.
                 author=_identity((c or {}).get("createdBy")) or "",
-                body=description_text((c or {}).get("text"),
-                                      str((c or {}).get("format") or "html")),
+                body=platform_mark.unsigned(text),
                 created_at=str((c or {}).get("createdDate") or ""),
+                marked=platform_mark.carries(text),
+                mine=bool(me) and ((c or {}).get("createdBy") or {}).get("id") == me,
             )
-            for c in rows
+            for c, text in texts
         ]
+
+    def _my_id(self) -> str:
+        """The identity this credential is, read once; "" when Azure DevOps did not say. Asked only
+        of a thread that carries the platform's mark: it says whether the credential wrote it
+        (#1471)."""
+        if not self._me:
+            try:
+                data = self.ado.call("GET", "connectionData", project_scoped=False,
+                                     api_version=CONNECTION_API_VERSION)
+                self._me = str((data.get("authenticatedUser") or {}).get("id") or "")
+            except Exception as exc:  # noqa: BLE001 — the thread stands, its marks unproven
+                log.warning("could not read which Azure DevOps identity this credential is (%s): "
+                            "its own comments are known by BEEVERFORGE_BOT_LOGIN alone",
+                            str(exc)[:200])
+        return self._me
 
     def _comment_page(self, ref: str, path: str,
                       params: dict) -> tuple[list[dict], dict] | None:
@@ -850,6 +878,55 @@ class AzureBoardsTracker:
                 if 0 < limit <= len(out):
                     return out, key
         return out, key
+
+    def relations_of(self, refs: list[str]) -> dict[str, CardRelations] | None:
+        """Parent, children and predecessors of `refs` (`ReadsRelations`, #510): the batch read
+        of work items with `$expand=relations`, `_BATCH_LIMIT` ids a request. With several
+        repositories, one more such batch read says where the linked items outside `refs` are.
+
+        A link to another organisation (`System.LinkTypes.Remote.*`) is left out: its id would be
+        read as a card of this one."""
+        try:
+            wanted = {self.work_item_id(ref): str(ref) for ref in refs}
+            rows = self._batch(list(wanted), {"$expand": "relations"})
+            linked: dict[str, dict[str, list[str]]] = {}
+            for number, row in rows.items():
+                ends: dict[str, list[str]] = {}
+                for rel in row.get("relations") or []:
+                    end = ref_number(str(rel.get("url") or "").rstrip("/").rsplit("/", 1)[-1])
+                    if end is not None:
+                        ends.setdefault(str(rel.get("rel") or ""), []).append(str(end))
+                linked[number] = ends
+            known = dict(rows)
+            if self._default_repo:
+                unread = dict.fromkeys(
+                    end for ends in linked.values() for rel, found in ends.items()
+                    if rel in _RELATION_TYPES for end in found if end not in known)
+                known.update(self._batch(list(unread), {"fields": "System.Id,System.AreaPath"}))
+        except Exception as exc:  # noqa: BLE001 — unread relations are None, never "none"
+            log.warning("could not read the relations of the work items of %s (%s) — the caller "
+                        "is told they are unknown", self.project, str(exc)[:200])
+            return None
+
+        def named(numbers: list[str]) -> list[str]:
+            return [self._ref_of(known.get(n) or {"id": n}) for n in numbers]
+
+        out: dict[str, CardRelations] = {}
+        for number, ends in linked.items():
+            parent, children, predecessors = (named(ends.get(rel, [])) for rel in _RELATION_TYPES)
+            out[wanted[number]] = CardRelations(
+                parent=parent[0] if parent else "", children=children, depends_on=predecessors)
+        return out
+
+    def _batch(self, ids: list[str], params: dict[str, str]) -> dict[str, dict]:
+        """`id → row` of the work items `ids`; one the token cannot read is absent, not a failure
+        of the whole read (`errorPolicy=omit`)."""
+        out: dict[str, dict] = {}
+        for start in range(0, len(ids), _BATCH_LIMIT):
+            rows = self.ado.values("wit/workitems", params={
+                "ids": ",".join(ids[start:start + _BATCH_LIMIT]), "errorPolicy": "omit", **params})
+            out.update({str(row.get("id")): row for row in rows if row})
+        return out
 
     def _list_fields(self) -> str:
         """`_LIST_FIELDS`, with the area path when the product has several repositories."""

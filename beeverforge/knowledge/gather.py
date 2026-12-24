@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+from beeverforge.contracts import platform_mark
 from beeverforge.knowledge.contracts import Concept, ConceptSource
 
 #: How many questions one card may carry to a person. Three is the most a comment can ask and
@@ -128,7 +129,12 @@ def answer_after(comments, *, asked_at: str, requester: str, poster: str):
     for c in comments or ():
         author = (getattr(c, "author", "") or "").strip()
         when = getattr(c, "created_at", "") or ""
-        if author != who or (own and author == own):
+        if author != who:
+            continue
+        # the poster's login is the requester's too where the credential is their own token:
+        # there, only what the platform signed (or wrote before it signed) is its own
+        if own and author == own and (getattr(c, "marked", False) is True
+                                      or platform_mark.older_than_the_mark(when)):
             continue
         if asked_at and when and when <= asked_at:
             continue

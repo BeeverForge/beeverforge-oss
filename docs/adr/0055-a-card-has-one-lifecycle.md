@@ -802,3 +802,9 @@ What does not change: an existing project's records stay where its manifest decl
 person runs `records move`; a context repository that already exists is not given the folder
 unasked.
 
+**Amended (2026-12-24, #1468): a card the forge closed at the merge is delivered, and a refused
+settle is on the record.** A pull request's closing word closes the card before the job settles it,
+so `delivered` is allowed on a card closed as finished whose delivery the platform never wrote (its
+last recorded move is neither `delivered` nor a `closed` made through the platform). A settle the
+door refuses on a card that is not already where the ending leaves it writes `move_refused`, with
+the event and the reason. It moves nothing, like `picked_up`, and the door is never asked for it.

@@ -246,11 +246,14 @@ def deployment_metrics_sink():
     agent passes on a client's repository and the cost dashboard, the one instrument every other
     decision here is measured on, showed a day with no spend. This function was the worker's
     private `_metrics_sink`; it moved here so a second spender could not build a second sink."""
-    return build_metrics_sink(
+    from beeverforge.observability import forward_sender
+
+    # every job and card-record row is written through this door, so the forwarder watches here
+    return forward_sender.tap(build_metrics_sink(
         metrics_sink_kind(),
         table=os.environ.get("BEEVERFORGE_METRICS_TABLE"),
         path=metrics_db_path(),
-    )
+    ))
 
 
 def configured_metrics_sink(**kw):

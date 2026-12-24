@@ -66,6 +66,7 @@ class CardEvent(StrEnum):
     AMENDED = "amended"
     HELD_BEHIND = "held_behind"
     HOLD_LIFTED = "hold_lifted"
+    MOVE_REFUSED = "move_refused"
 
 
 class State(StrEnum):
@@ -302,7 +303,9 @@ WHERE_NO_BOARD_PLACES_IT: frozenset[CardEvent] = frozenset({
 MOVES_NOTHING: frozenset[CardEvent] = frozenset({CardEvent.PROMISED, CardEvent.PICKED_UP,
                                                  CardEvent.SIZED, CardEvent.INSTRUCTED,
                                                  CardEvent.AMENDED, CardEvent.HELD_BEHIND,
-                                                 CardEvent.HOLD_LIFTED})
+                                                 CardEvent.HOLD_LIFTED,
+                                                 # and a move the door refused (#1468)
+                                                 CardEvent.MOVE_REFUSED})
 
 #: THE ROWS THAT STOP AT A FAILED WRITE TO THE CARD — the one exception to "one effect failing
 #: does not stop the next" (`executor.apply`). A question waits only on a card that was parked for

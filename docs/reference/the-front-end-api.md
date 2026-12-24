@@ -6,9 +6,9 @@ front end, on or off") and build screens of its own on the same API. This docume
 contract: the credentials, the refusals, every route, and the streams. To build a screen of your
 own, start with [building-a-front-end.md](building-a-front-end.md).
 
-It is pinned: `tests/test_the_front_end_api_is_a_contract.py` fails when a route exists that this
-document does not list, when a row here names a route that does not exist or sits in another area,
-and when the default front end calls anything not listed here.
+The routes a release answers are published with it in
+[integration-contract.json](integration-contract.json), which CI writes again from the code and
+compares. The tables below are kept by hand beside it.
 
 **A worked example.** [BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel)
 is a whole front end built on this contract and nothing else: the panel the compose stack opens,
@@ -21,6 +21,12 @@ its own and served by an image of its own in front of the core. It copies
 section 4, and calls nothing section 3 does not list. A read or a word it needs and this API does
 not publish is added here first, for any front end to read (ADR-0059 D5). Its README and its
 `contract/README.md` say how it is built and how it moves to a newer core.
+
+What the routes **answer** is checked by the client contract suite, which ships in the package:
+`beeverforge conformance-client <address>` holds a client's manifest (the routes, fields and event
+kinds it uses) against a running API, and reads the event stream. The core's own tests hold the
+default front end to it. [The client contract suite](the-client-contract-suite.md) is the guide for
+a screen of one's own.
 
 ## 1. Credentials
 
@@ -58,6 +64,20 @@ note. The health read and `/api/v1/events` answer 403 `confined`, and `GET /api/
 project answers every row refused. A socket or frame naming a project outside the confinement is
 refused as one naming a project that does not exist, and a socket whose project leaves it at a
 re-check closes `not_allowed`.
+
+**A card's relations on the board read.** Each card of `GET /api/v1/board/{project}` carries
+`parent`, `children` and `depends_on`: refs only, `owner/name#3` for a card of another repository.
+`depends_on` joins what the card's front matter names with the tracker's own blocking links.
+`relations_read: false` means the tracker (or its token) could not answer for that card: `null` is
+then unknown, not "none", and a list may be partial. `children_more: true` means there are more
+children than listed (at most 100). The tracker is asked in bulk, never once per card:
+
+| Tracker | Where the relations come from | Cost of a board read |
+|---|---|---|
+| GitHub Issues | `parent`, `subIssues` and `blockedBy` of each issue | one GraphQL query (2 points) per 100 cards and repository |
+| Jira | the list's `parent`, `subtasks` and `issuelinks` (`Blocks`, "is blocked by"); a `parent in (…)` search for children | one search per 100 cards, more when the answer has more than one page |
+| Azure DevOps | `Parent`, `Child` and `Predecessor` links of the work items | one batch read per 200 cards; with several repositories, one more per 200 linked items outside the board |
+| local board | its own links and the card's front matter | none |
 
 **A dashboard on another origin** is admitted by `BEEVERFORGE_PANEL_ORIGINS`, which names the
 origins explicitly; a CORS preflight is answered without a credential, and the request after it is
@@ -279,7 +299,8 @@ means any credential the deployment issued.
 `{"items": [...], "confined_to": ["<project>", …]}`. The floor, the budget, the costs and each
 stream's first frame carry `confined_to` the same way; without it the server is too old to confine.
 A project outside is the unregistered 404; an unreadable registry refuses a confined caller's figures, streams, lists
-and paths with a 503.
+and paths with a 503. The engine's job list is cut to the confinement before its limit, so other
+projects' newer jobs never push a confined caller's out of a list, the floor or the engine stream.
 
 **The audit read.** `GET /api/v1/audit` (and its unversioned alias) lists the durable records
 `POST /api/act/{name}` writes on every call — including refusals — from the deployment's metrics
