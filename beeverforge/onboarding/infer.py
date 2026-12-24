@@ -617,8 +617,10 @@ def _cmds_from_script(
                     full, joined[:at], line[:max(line.find(cut), 0)])
                 if put:
                     command = new
-                    said = (f"the script sets what this command reads on the lines above it, which "
-                            f"were followed as written: {', '.join(put)}")
+                    on = ", ".join(f"`{path}:{_line_of(script, i) or '?'}`"
+                                   for i in script_lines.set_on(full, joined[:at]))
+                    said = (f"the script sets what this command reads above it, at {on}, and those "
+                            f"lines were followed as written: {', '.join(put)}")
                 elif problem:
                     name, unread, why = problem
                     if unread is not None:

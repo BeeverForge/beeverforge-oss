@@ -159,6 +159,11 @@ def whole(command: str, above: list[tuple[int, str]], before: str = "",
     return out + command[end:], list(said.values()), None
 
 
+def set_on(command: str, above: list[tuple[int, str]]) -> list[int]:
+    """The index of each line above that sets a variable the command reads."""
+    return [at for at, text in above if any(_sets(n, text) for n in _reads(command))]
+
+
 def without_its_value(line: str) -> str:
     """A line that may hold a secret, as it is shown to people: the name it sets, or its first word,
     and nothing after it."""
