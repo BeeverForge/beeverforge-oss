@@ -143,3 +143,29 @@ def test_their_floor_is_read_only_where_the_project_says_so(projects, monkeypatc
     assert client.get("/api/factory/acme").status_code == 403
     skipped = client.post("/api/act/skip", json={"params": {"project": "zeta", "issue": "1"}})
     assert skipped.status_code == 403
+
+
+def test_through_the_panels_door_their_act_runs_on_their_own_product_alone(projects, monkeypatch):
+    from beeverforge.actions import catalog
+    from beeverforge.actions.base import done
+
+    projects(product_admins_operate=True)
+    ran: list[tuple[str, str, str]] = []
+
+    async def _signalled(*, project, issue, by, action, **_given):
+        ran.append((action, project, by.id))
+        return done("Sent.")
+
+    async def _held(*_a, **_k):
+        return None                     # a job holds the card, so the act is a signal to it
+
+    monkeypatch.setattr(catalog, "_signal_parked", _signalled)
+    monkeypatch.setattr(catalog, "_back_to_the_queue", _held)
+    client = _client(monkeypatch)
+
+    own = client.post("/api/act/resume", json={"params": {"project": "acme", "issue": "1"}})
+    other = client.post("/api/act/resume", json={"params": {"project": "zeta", "issue": "1"}})
+    never = client.post("/api/act/merge", json={"params": {"project": "acme", "issue": "1"}})
+
+    assert own.status_code == 200 and ran == [("resume", "acme", ANA)], own.text
+    assert (other.status_code, never.status_code) == (403, 403)
