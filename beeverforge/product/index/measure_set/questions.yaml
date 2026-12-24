@@ -1,0 +1,112 @@
+# Questions a person of the business would ask about the made-up product in `context/`, each with
+# the source that answers it. `source` is the file's path under `context/`; `section` is the heading
+# the answer sits under, given when the source is long: the hit must open there, not only name the
+# file. A question shares no telling word with that heading (docs/reference/product-role.md says how
+# to add one). `id` is how a miss is reported.
+
+- id: late-booking
+  question: If a client phones at 5pm, can the truck still go today?
+  source: docs/depot-handbook.md
+  section: Booking a collection
+- id: no-weight
+  question: O cliente não disse quanto pesa a carga. Mandamos o camião na mesma?
+  source: docs/depot-handbook.md
+  section: Booking a collection
+- id: torn-film
+  question: What do we do when a load shows up with the wrapping ripped?
+  source: docs/depot-handbook.md
+  section: Receiving goods at the dock
+- id: free-days
+  question: How long can something sit in our warehouse before we bill for it?
+  source: docs/depot-handbook.md
+  section: Storage we charge for
+- id: absent-receiver
+  question: Não estava ninguém na morada. O motorista pode deixar a encomenda com o vizinho?
+  source: docs/depot-handbook.md
+  section: When nobody is there to receive
+- id: dead-handset
+  question: The device ran out of battery at the door, how do we show the parcel was handed over?
+  source: docs/depot-handbook.md
+  section: Proof of delivery
+- id: when-lost
+  question: After how many days do we give up looking for a missing shipment?
+  source: docs/depot-handbook.md
+  section: Damaged and lost goods
+- id: batteries
+  question: Can any driver take a pallet of spray cans and paint?
+  source: docs/depot-handbook.md
+  section: Dangerous goods
+- id: fridge
+  question: Qual é a temperatura que o frio tem de manter durante o transporte?
+  source: docs/depot-handbook.md
+  section: Cold chain
+- id: discount-limit
+  question: Is a dispatcher allowed to knock a bit off what a client pays?
+  source: docs/depot-handbook.md
+  section: Who may change a price
+- id: forgot-password
+  question: I'm locked out, can someone send me a new password by email?
+  source: docs/depot-handbook.md
+  section: Signing in
+- id: outage
+  question: E se o sistema estiver em baixo de manhã, como é que se carregam os camiões?
+  source: docs/depot-handbook.md
+  section: When the computers are down
+- id: max-payout
+  question: What is the most we would ever pay out if a shipment is destroyed?
+  source: docs/carriage-terms.md
+  section: Our liability for loss or damage
+- id: jewellery
+  question: Somebody wants us to move a box of gold rings, do we accept it?
+  source: docs/carriage-terms.md
+  section: What we refuse to carry
+- id: cancel-fee
+  question: A customer called off this morning's pickup after the van had already set out. What do they owe?
+  source: docs/carriage-terms.md
+  section: Cancelling
+- id: interest
+  question: Quanto se cobra a mais quando um cliente paga fora do prazo?
+  source: docs/carriage-terms.md
+  section: Late payment
+- id: keep-the-goods
+  question: May we hang on to a client's cargo until they settle what they owe us?
+  source: docs/carriage-terms.md
+  section: Right to hold the goods
+- id: court
+  question: If we end up in front of a judge over a sender's complaint, in what country is that?
+  source: docs/carriage-terms.md
+  section: Which law applies
+- id: chasing-stops
+  question: Do we keep sending overdue notices on a bill the client says is wrong?
+  source: requirements/0011-disputing-an-invoice.md
+  section: While it is open
+- id: complaint-window
+  question: Até quando é que um cliente pode reclamar de uma fatura?
+  source: requirements/0011-disputing-an-invoice.md
+  section: Opening a contest
+- id: self-judging
+  question: Can the person who logged a complaint also rule on it?
+  source: requirements/0011-disputing-an-invoice.md
+  section: Who decides
+- id: second-look
+  question: If we turn a customer down, is there any way for them to have it reviewed again?
+  source: requirements/0011-disputing-an-invoice.md
+  section: Closing
+- id: due-date
+  question: How long does a client have to pay once we bill them?
+  source: requirements/0003-payment-terms.md
+- id: numbering-now
+  question: Os números das faturas voltam a começar do um em janeiro?
+  source: requirements/0009-one-invoice-sequence.md
+- id: how-chased
+  question: Como é que avisamos agora um cliente que está em atraso?
+  source: requirements/0010-reminders-by-email.md
+- id: monthly-summary
+  question: What does Nordwind get at the start of every month?
+  source: requirements/0006-monthly-statements-pdf.md
+- id: margin
+  question: Are we going to keep giving Nordwind their price reduction next year?
+  source: internal/2023-02-20-margin-review.md
+- id: speeding
+  question: If a driver is caught going too fast, who pays the fine?
+  source: docs/registo-de-avarias.md
