@@ -2423,7 +2423,7 @@ def _proof_repair_brief(plan, result: RunResult) -> _Brief:
             words="")
     missing = []
     for i, why in plan.not_proven:
-        if why not in _NO_PROOF_YET:
+        if why not in _NO_PROOF_YET or i in dict(plan.elsewhere):
             continue
         tests = " and ".join(f"`{' '.join(n.test.split())}`" for n in result.named_tests or ()
                              if n.criterion == i + 1 and (n.found is not True
@@ -2621,6 +2621,8 @@ def _plan_lines(result) -> list[str]:
         said[i] = _PLAN_SAID["undecided"]
     for i in plan.unread:
         said[i] = _PLAN_SAID["unread"]
+    for d in result.deferred:
+        said[d.criterion - 1] = f"DEFERRED to card #{d.card}, which now carries it and verifies it"
     lines = ["", "## How each criterion is proven",
              "", "_Fixed before the card started; verified here, not judged._", ""]
     for i, proof in enumerate(result.proofs):
@@ -3048,6 +3050,8 @@ class JobRunner:
     _read_at: str = field(default="", init=False, repr=False)
     #: What holds the merge on the verdict a re-review brought (`_merges_again`); None: nothing.
     _held_again: MergeHold | None = field(default=None, init=False, repr=False)
+    #: …and the criteria that reading deferred to other cards.
+    _deferred_again: list = field(default_factory=list, init=False, repr=False)
     # The workflow paths the criteria named at spec validation (set there, reset each run).
     _workflow_named: list[str] = field(default_factory=list, init=False, repr=False)
     #: WHICH CHANGE OF ITS CARD THIS RUNNER BUILDS (#448 slice 4): 0 the first, one more for each
@@ -4640,6 +4644,8 @@ class JobRunner:
             # READ BEFORE THE BODY IS WRITTEN: the body says why a person must merge (D9).
             result.preview_required = bool(getattr(getattr(self.project, "preview", None),
                                                    "required", False))
+            # …AND WHAT ANOTHER CARD VERIFIES IS WRITTEN THERE (#965), before anybody merges
+            self._defer(ticket, result)
             # …AND WHETHER IT IS THE ONLY HOLD (#448 slice 3): `should_auto_merge` with the look
             # taken out, so every other reason a merge goes to a person still holds it. Read here,
             # before the body, because the body says who merges.
@@ -5079,6 +5085,8 @@ class JobRunner:
         if not result.proofs or not result.all_passed:
             return None
         plan = plan_of(result)
+        if self.manifest.merge_policy != "auto":    # nothing is deferred there (#965)
+            plan = replace(plan, elsewhere=())
         if not plan.repairable or self._over_cost_ceiling(total_cost):
             return None
         self._set_state(ticket, JobState.REPAIRING)
@@ -6258,13 +6266,13 @@ class JobRunner:
             # pull request, so the gate they are standing at does not close — it re-opens with a
             # reading of the code in hand.
             # THE MERGE DECIDED AGAIN ON THIS READING OF THE HEAD (K8), and what holds it now
-            merges = self._merges_again(decided_from, review=review, head=head)
+            merges = self._merges_again(decided_from, review=review, head=head, ticket=ticket)
             self._set_state(ticket, JobState.PR_OPEN, needs_person=True)
             # CHARGED (#310): the total was here, the row the total is made of was not.
             return self._charged(RunResult(
                 ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch, review=review,
                 code_changed=False, auto_merge=merges, read_commit=self._read_commit, **head,
-                read_at=self._read_at, held_by=self._held_again,
+                read_at=self._read_at, held_by=self._held_again, deferred=self._deferred_again,
                 validations=gates,
             ))
         except AgentStillRunning as exc:
@@ -6293,6 +6301,8 @@ class JobRunner:
                                           False)), **head, **whole.census)
         if not whole.left and self.manifest.okf_gate == "enforce":
             self._knowledge_gate(ticket, ws, base, back)
+        if not whole.left:
+            self._defer(ticket, back)
         back.auto_merge = read_again.decided(self.manifest, whole, back, self._read_commit,
                                              getattr(self, "_profile", None))
         back.left_to_a_person = whole.left
@@ -6347,14 +6357,23 @@ class JobRunner:
                 "tests_changed": _tests_changed(changed),
                 "named_tests": self._named}
 
+    def _defer(self, ticket: Ticket, result: RunResult) -> None:
+        """The criteria the review says another card builds, deferred to it where that is all that
+        holds the merge (`orchestrator/deferred.py`)."""
+        from beeverforge.orchestrator.deferred import defer
+
+        defer(self.manifest, result, ticket, self.tracker, project=self.project,
+              profile=getattr(self, "_profile", None),
+              language=getattr(self.project, "language", None))
+
     def _merges_again(self, decided_from: dict | None, *, review: ReviewResult,
-                      head: dict) -> bool:
+                      head: dict, ticket: Ticket) -> bool:
         """`should_auto_merge`, ASKED AGAIN ON A NEW VERDICT (K8): what the decision reads that no
         head can say — the gates, the census, the knowledge stance, the look — from `decided_from`,
         everything it reads of a head from THIS head (`_what_the_head_is`), and the new review in
         place of the old one, with the project's manifest and profile, as the run asks it. No
         inputs, inputs that do not read, or a class that does not resolve: no merge."""
-        self._held_again = None
+        self._held_again, self._deferred_again = None, []
         if not decided_from:
             return False
         if decided_from.get("left_out"):        # more than a box is handed (`_the_decided_env`)
@@ -6372,6 +6391,8 @@ class JobRunner:
                         "person (%s)", str(exc)[:200])
             return False
         again = first.model_copy(update={**head, "review": review})
+        self._defer(ticket, again)
+        self._deferred_again = again.deferred
         self._held_again = hold_of(self.manifest, again, profile=profile)
         return should_auto_merge(self.manifest, again, profile=profile)
 

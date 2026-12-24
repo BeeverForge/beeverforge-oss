@@ -763,7 +763,7 @@ _A_READING_ENDS_THE_MERGE_BEFORE = "a-reading-that-does-not-merge-ends-the-merge
 _WHAT_A_HEAD_IS = ("touched_components", "undeclared_paths", "undeclared_count", "protected_hits",
                    "protected_count", "floor_unreadable", "added_suppressions", "checks_loosened",
                    "diff_unreadable", "document", "prose_only", "reading_criteria",
-                   "tests_changed", "named_tests", "read_at")
+                   "tests_changed", "named_tests", "read_at", "deferred")
 #: THE MARKER OF A WATCH THAT LOOKS INSIDE ITS GREEN RUN for what the card's criteria name (proof
 #: at the source) — asked only where a card names something, so any other watch records none.
 _LOOKS_INSIDE_THE_RUN = "the-watch-looks-inside-its-green-run"

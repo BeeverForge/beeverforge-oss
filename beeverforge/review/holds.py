@@ -71,7 +71,11 @@ def said(hold, language: str | None = None) -> str:
     line = "not-verified.which" if kind == "not-verified" and what else kind
     clause = say(NARRATION, f"merge.held.{line}", language, what=shown or "-", n=facts.get("n"),
                  total=facts.get("total"))
-    return _released(clause, kind, language)
+    out = _released(clause, kind, language)
+    if waits := facts.get("undeferred"):
+        out += " — " + say(NARRATION, f"merge.undeferred.{waits.get('why')}", language,
+                           criterion=waits.get("criterion"), card=waits.get("card"))
+    return out
 
 
 def _released(clause: str, kind: str, language: str | None) -> str:

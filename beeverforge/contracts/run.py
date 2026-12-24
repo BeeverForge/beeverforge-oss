@@ -486,6 +486,16 @@ class LeftToAPerson(BaseModel):
     n: int = 0
 
 
+class Deferred(BaseModel):
+    """A CRITERION ANOTHER CARD VERIFIES (#965): its number on this card (from 1) and that card's.
+    `why` is empty once it was written there and recorded here; else why it could not be: `same`,
+    `closed`, `started`, `unknown` (whether it started), `missing` or `unwritten`."""
+
+    criterion: int
+    card: str
+    why: str = ""
+
+
 class MergeHold(BaseModel):
     """WHAT HOLDS A MERGE FOR A PERSON, named where it was decided
     (`orchestrator/merge_policy.py::hold_of`) and worded in one place (`review/holds.py::said`)."""
@@ -496,6 +506,16 @@ class MergeHold(BaseModel):
     #: how many of its criteria it is about, or passed (`by-hand`), and how many the card has
     n: int = 0
     total: int = 0
+    #: why a criterion the review says another card builds was not deferred to it (#965). Written
+    #: only when there is one: every other hold is written as it was before the field.
+    undeferred: Deferred | None = None
+
+    @model_serializer(mode="wrap")
+    def _undeferred_only_when_said(self, handler: SerializerFunctionWrapHandler) -> dict:
+        said = handler(self)
+        if self.undeferred is None:
+            said.pop("undeferred", None)
+        return said
 
 
 #: What a look at the main line came to, for a card that waits for it (`MainLine.then`).
@@ -821,6 +841,10 @@ class RunResult(BaseModel):
     #: WHAT HOLDS ITS MERGE FOR A PERSON, when the policy left it to one. None when nothing does,
     #: and on a result written before the field.
     held_by: MergeHold | None = None
+    #: THE CRITERIA DEFERRED TO THE CARDS THAT BUILD WHAT THEY NEED (`orchestrator/deferred.py`):
+    #: the plan holds no merge for them. And why one could not be, which holds it.
+    deferred: list[Deferred] = Field(default_factory=list)
+    not_deferred: Deferred | None = None
     #: WHAT A NEW REVIEW OF A CORRECTED CHANGE LEAVES TO A PERSON (`orchestrator/read_again.py`):
     #: `[]` when it measured everything and nothing does. None on every other result, and on one of
     #: a worker or a box from before the field: that reading decides nothing.
@@ -1010,7 +1034,7 @@ class RunResult(BaseModel):
         change is. Enough to make a `RunResult` of."""
         return {**self.decision_inputs(), **self.model_dump(mode="json", include={
             "state", "review", "proofs", "criteria", "reading_criteria", "tests_changed",
-            "files_limited", "read_commit"})}
+            "files_limited", "read_commit", "deferred", "not_deferred"})}
 
     @property
     def all_passed(self) -> bool:

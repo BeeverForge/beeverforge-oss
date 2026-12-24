@@ -56,7 +56,12 @@ EVIDENCE_RULE = (
     "`pass` when one more pass on this change can (a missing test, a missing row, a statement the "
     "change does not meet yet), `decision` when a person must decide first (the card disagrees "
     "with itself or with a record, it would widen what the card asks, or it needs a change to "
-    "the project's manifest or another protected path)."
+    "the project's manifest or another protected path). When a criterion cannot be executed in "
+    "THIS card because what it needs is built by ANOTHER card, and the card's own text says which "
+    "(its Out of scope, its context, the criterion itself), mark it `unknown`, put that card's "
+    "number in `needs_card` and raise no finding for it. Leave `needs_card` null for every other "
+    "criterion: one that could be executed here and was not, a missing test included, is not "
+    "another card's."
 )
 
 #: WHERE A WRITTEN ANSWER IS, said to every reviewer the same way (#627). A criterion that asks the
@@ -77,7 +82,7 @@ WRITTEN_ANSWER_RULE = (
 #: The acceptance entry every reviewer returns, with the field the rule above asks for.
 ACCEPTANCE_SHAPE = ('  "acceptance": [{"criterion": str, "status": "passed"|"failed"|"unknown", '
                     '"evidence": str|null, "would_verify": str|null, '
-                    '"settled_by": "pass"|"decision"|null}],')
+                    '"settled_by": "pass"|"decision"|null, "needs_card": str|null}],')
 
 
 def criteria_for_the_reviewer(t: Ticket, kinds: list[str] | None = None) -> str:

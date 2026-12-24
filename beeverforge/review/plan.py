@@ -77,6 +77,9 @@ class Verified:
     #: a reading the review did not answer (left out, or `unknown`): NOT READ — one more review
     #: pass reads it, and it never passes
     unread: tuple[int, ...] = ()
+    #: the review says another card builds what it needs, and nothing here executed it (#965):
+    #: `(index, that card)`
+    elsewhere: tuple[tuple[int, str], ...] = ()
 
     @property
     def holds(self) -> bool:
@@ -87,7 +90,8 @@ class Verified:
     @property
     def repairable(self) -> tuple[int, ...]:
         """The criteria a builder's pass can prove: a `test` proof with no test (`REPAIRABLE`)."""
-        return tuple(i for i, why in self.not_proven if why in REPAIRABLE)
+        waits = {i for i, _card in self.elsewhere}
+        return tuple(i for i, why in self.not_proven if why in REPAIRABLE and i not in waits)
 
 
 #: How much of a criterion's text matches the review's check to it: a result keeps the text
@@ -199,7 +203,7 @@ def verify(proofs: Sequence[str], *, criteria: Sequence[str] = (), review=None,
                     if not getattr(v, "advisory", False) and ran.get(str(v.name).lower())]
     tested = criteria_test_gates(passed_gates)
     out: dict[str, list] = {k: [] for k in ("proven", "not_met", "not_proven", "after_merge",
-                                            "by_hand", "undecided", "unread")}
+                                            "by_hand", "undecided", "unread", "elsewhere")}
     # A FINDING THE REVIEW DID NOT TIE TO A CRITERION STILL HOLDS: it found something not met, and
     # not knowing which criterion is no reason to merge (index -1)
     mapped = {id(c) for c in by_index.values()}
@@ -213,6 +217,9 @@ def verify(proofs: Sequence[str], *, criteria: Sequence[str] = (), review=None,
         check = by_index.get(i)
         status = str(getattr(check, "status", "") or "")
         where = str(getattr(check, "evidence", "") or "")
+        if (getattr(check, "needs_card", None) and status != "failed"
+                and not getattr(check, "executed_by", None)):
+            out["elsewhere"].append((i, check.needs_card))
         if proof is None:
             out["undecided"].append(i)
         elif proof.kind == MANUAL_VERIFY:

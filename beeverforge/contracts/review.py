@@ -38,6 +38,15 @@ class AcceptanceCheck(BaseModel):
     #: the review found names nothing a pass could open.
     settled_by: Literal["pass", "decision"] | None = None
 
+    #: ANOTHER CARD BUILDS WHAT IT NEEDS (#965): that card's number, as the reviewer read it on this
+    #: card, when the criterion cannot be executed here. None when it could have been.
+    needs_card: str | None = None
+
+    @field_validator("needs_card", mode="before")
+    @classmethod
+    def _a_number_or_nothing(cls, v: object) -> object:
+        return (str(v).strip().lstrip("#").strip() or None) if isinstance(v, str | int) else None
+
     @field_validator("settled_by", mode="before")
     @classmethod
     def _only_a_known_word(cls, v: object) -> object:
