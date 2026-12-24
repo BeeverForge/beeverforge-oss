@@ -350,10 +350,9 @@ def _installation(*, make: bool) -> bytes | None:
     None only when the factory's own was never made and `make` is False."""
     source, key, _where = _from_source()
     if key is None:
-        if _mark():
-            raise _lost()
-        if not make:
+        if not make and not _mark():
             return None
+        # asked again under the lock: another process may be making it right now
         with _locked():
             if not _own_file().exists():
                 if _mark():
@@ -487,9 +486,12 @@ def state() -> State:
         source, key, where = _from_source()
         mark = _mark()
         if key is None:
-            if mark:
-                raise _lost()
-            return State(on=on, source=source, where=where, made=False)
+            # the mark is written after the file, so a mark with no key is read once more
+            key = _own_key() if mark else None
+            if key is None:
+                if mark:
+                    raise _lost()
+                return State(on=on, source=source, where=where, made=False)
         if mark and mark != _print(key):
             own = None if source == FACTORY else _own_key()
             if own is None or _print(own) != mark:

@@ -14,9 +14,9 @@ from io import BytesIO
 import pytest
 
 from beeverforge.adapters.credential import foundry
-from beeverforge.memory import sealed, thread, transcript
 from beeverforge.contracts.product import ProductConfig
 from beeverforge.contracts.project import Project, ProviderRef
+from beeverforge.memory import sealed, thread, transcript
 from beeverforge.product import attachments, sessions
 from beeverforge.product.key import product_key
 

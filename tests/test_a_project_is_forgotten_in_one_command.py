@@ -20,6 +20,7 @@ all still there.
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -30,7 +31,7 @@ from typer.testing import CliRunner
 
 from beeverforge.contracts.product import ProductConfig
 from beeverforge.contracts.project import Project, ProviderRef
-from beeverforge.memory import transcript
+from beeverforge.memory import sealed, transcript
 from beeverforge.product import forget
 from beeverforge.product.key import product_key
 
@@ -131,7 +132,8 @@ def _what_is_remembered(project: Project, *, thread: str = "sala") -> dict:
 def _bytes_kept(project: Project) -> list[Path]:
     from beeverforge.paths import product_state_dir
 
-    return list((product_state_dir(product_key(project)) / "attachments" / "blobs").glob("*"))
+    root = product_state_dir(product_key(project)) / "attachments"
+    return [p for p in root.rglob("*") if p.is_file() and p.suffix not in (".json", ".lock")]
 
 
 def _people() -> list[str]:
@@ -561,9 +563,11 @@ def test_the_backup_is_taken_first_and_holds_what_was_forgotten(remembered, tmp_
     assert str(folder) in done.output
     assert "not answered while it exists" in done.output, "the backup's own risk is not said"
     kept = SqliteMetricsSink(folder / "metrics.db")
-    assert [r["extra"]["text"] for r in kept.records_of_kind(product_key(remembered["books"]),
-                                                             transcript.TRANSCRIPT_KIND)] == [
-        "books: o saldo"]
+    # its keys are beside it, and put back they open what it holds
+    shutil.copytree(folder / "keys", sealed.keys_dir() / "conversations", dirs_exist_ok=True)
+    key = product_key(remembered["books"])
+    held = transcript.opened(kept.records_of_kind(key, transcript.TRANSCRIPT_KIND), key)
+    assert [r["extra"]["text"] for r in held] == ["books: o saldo"]
     assert kept.records_of_kind("books", "agent_loop"), "the ledger is not in the backup"
     old_board = LocalTracker("books", db_path=folder / "board.db")
     assert [t.title for t in old_board.list_tickets(state="closed")] == ["books: done long ago"]
