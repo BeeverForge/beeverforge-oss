@@ -4,6 +4,8 @@
 - **Note (2026-11-06, #1):** D1 has since been implemented as `policy/authz.py::may`; the action layer and the role vocabulary are built on it.
 - **Note (2026-12-19, #204):** of D3, `people invite --by` is gone: the option is refused and the CLI
   vouches as its shell login.
+- **Note (2026-12-24, #203): proposed, awaiting a maintainer's acceptance.** D3 named no role for
+  reading the audit; the proposed rule is D3's *The audit read takes `operator`*.
 - **Date:** 2026-10-13
 - **Implements:** #690. Finishes C-26 (#55), which moved *who is asking* into the core and left
   *may they* half-moved.
@@ -147,7 +149,7 @@ deployment grants roles; it cannot invent one, for the same reason it cannot inv
 
 | role | area | may | today's nearest equivalent |
 |---|---|---|---|
-| `viewer` | both, read only | read every page and stream its area serves; act on nothing | the reads ADR-0016 leaves open to a channel |
+| `viewer` | both, read only | read every page and stream its area serves, except the audit read (below); act on nothing | the reads ADR-0016 leaves open to a channel |
 | `requester` | `product` | every read a viewer has in `product`, plus talk to the product role, file a ticket or a defect, note a fact (`product_file_ticket`, `product_file_defect`, `product_note_fact`), start, stop and rebuild previews (`preview_start`, `preview_stop`, `preview_rebuild`); and, **on a card they asked for**, send it back (`product_adjust`), withdraw it, correct it at the gate and accept its change; and discard an attachment in their own conversation — as today | a product token / product invitation whose holder is not on `product.admins` |
 | `product-owner` | `product` | everything a requester may, on every card, plus every product row that re-checks `may_act` today — accept, drop, close, queue, reorder, break down, propose, baseline, confirm a capability, record a decision, file or discard an attachment for the room, promote, release a card the client has said works (ADR-0025) — and let a preview run its change's own shape (`preview_own_shape`) | `project.product.admins` |
 | `operator` | `floor` | resume, skip, ack, merge, adjust, discard, enable, scan, diagnose | `project.admins` (Slack), a board token / `people invite --board` |
@@ -194,6 +196,12 @@ deployment grants roles; it cannot invent one, for the same reason it cannot inv
 - **`approver` is never implied.** Not by `admin`, not by `operator`. Releasing production is the
   one act whose blast radius the floor cannot bound (ADR-0016), and separation of duties is the
   first question an enterprise security review asks.
+- **The audit read takes `operator`** *(proposed, #203)*. `GET /api/v1/audit` answers a credential
+  that holds `operator`, or `admin` which implies it, deployment-wide: the trail says who was
+  allowed and refused what across the deployment, so it is not one of the pages a `viewer` reads,
+  and `approver` is for releasing production and nothing else. A grant on single projects does not
+  open it. A confined holder reads the records of its projects only (below). `beeverforge audit`
+  needs a shell on the host and is unchanged.
 - **No grant is self-issued, for any role, and none comes from an anonymous subject.** A grant
   whose grantee is the granter's own `Subject.id` is refused with a sentence naming the rule;
   an anonymous subject never grants (D1). The CLI is not an exception: its granter is its shell

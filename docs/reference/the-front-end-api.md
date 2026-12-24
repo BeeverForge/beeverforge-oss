@@ -271,7 +271,10 @@ store, oldest first, at most `limit` (1 to 1000; default 100) newest matches. `a
 actor id or display, `action` one action, `project` one project, `outcome` is `ok`, `refused` or a
 refusal code or reason, and `since`/`until` are inclusive ISO-8601 bounds; a malformed filter is a
 400 in one sentence, and a store that cannot be read is a 503. A credential scoped away from the
-floor is refused there by name. `beeverforge audit` reads the same function with the same options.
+floor is refused there by name, and so is one that does not hold `operator` (or `admin`, which
+implies it) deployment-wide: a `viewer`, an `approver`, or a person granted `operator` on single
+projects only ([ADR-0057](../adr/0057-who-may-act-is-one-decision-and-a-production-approval-is-a-person.md) D3).
+`beeverforge audit`, on the host, reads the same function with the same options.
 A confined credential reads the records of its projects only, with `confined_to`. A refusal for a
 project outside a confinement is recorded without the project's name.
 
