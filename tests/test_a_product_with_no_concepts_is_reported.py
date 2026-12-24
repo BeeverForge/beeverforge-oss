@@ -27,6 +27,7 @@ import logging
 from pathlib import Path
 from types import SimpleNamespace
 
+from beeverforge.onboarding import renew  # noqa: F401 — loaded before a test stands in for what it reads
 from tests.test_knowledge_pipeline import _client_repo, _context_repo, _patch_activity
 
 BUNDLE_AT = "2026-11-20T08:00:00+00:00"
@@ -152,7 +153,6 @@ def test_a_count_of_concepts_that_raised_leaves_a_published_refresh_published(
     """Counting the concepts comes after the push: a count that fails is logged, and the round it
     follows stays `published`, never `failed`."""
     from beeverforge.knowledge import okf
-    from beeverforge.onboarding import renew
     from beeverforge.runtime.temporal.io import KnowledgeRefreshInput
 
     remote, _ = _client_repo(tmp_path)

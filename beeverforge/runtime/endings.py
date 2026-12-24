@@ -82,9 +82,19 @@ _A_CONFLICT = frozenset({stops.CONFLICT, stops.CONFLICT_WHILE_IT_WAITED,
                          stops.FORGE_WILL_NOT_MERGE})
 _A_RED_CHECK = frozenset({stops.CHECKS_RED, stops.CHECK_NO_PASS_SETTLES,
                           stops.MERGE_HELD_BY_A_CHECK})
-#: The stops where the factory's own gates were red: the forge cannot say that is gone.
-_ITS_OWN_GATES_RED = frozenset({stops.GATES_RED, stops.PASS_BROKE_A_GATE, stops.CORRECTION_RED,
-                                stops.RED_ON_THE_NEW_BASE})
+#: The stops that say nothing against the change itself: the run, its limits, the forge or the time
+#: ended it. For any other, what was found (a red gate of the factory's, a secret, a check that was
+#: loosened, a document nobody proved) is not gone because the forge is green. `""` is a card set
+#: aside with no stop. A kind not named here holds.
+_NOT_OF_THE_CHANGE = _A_CONFLICT | _A_RED_CHECK | frozenset({
+    "", stops.SET_ASIDE, stops.USAGE_LIMIT, stops.LIMIT_OUTLASTED, stops.AGENT_REFUSED,
+    stops.AGENT_STOPPED, stops.AGENT_STILL_RUNNING, stops.EFFORT_SPENT, stops.COST_CEILING,
+    stops.PASS_OVER_TIME, stops.JOB_FAILED, stops.BOX_FAILED, stops.BOX_HOST_SILENT,
+    stops.WORKER_LOST, stops.WORKSPACE_UNPREPARED, stops.WORKSPACE_UNREAD, stops.BRANCH_HELD,
+    stops.DELIVERY_UNDECIDED, stops.PLANNER_OVER_TIME, stops.OPEN_CHANGE_UNREAD,
+    stops.CHECKS_UNREAD, stops.BRANCH_MOVED, stops.MERGE_SET_BY_SOMEBODY, stops.PUSH_HELD_BACK,
+    stops.REBASE_FAILED, stops.MERGE_REFUSED, stops.BEHIND_ITS_BASE, stops.NOT_MERGED_IN_TIME,
+    stops.MERGE_UNANSWERED, stops.NO_PLACE_IN_TIME})
 #: The forge's words for a pull request that conflicts with nothing (`behind` is not one: a forge
 #: may say it before it looked for a conflict).
 _NO_CONFLICT = frozenset({"clean", "unstable", "has_hooks", "blocked"})
@@ -412,9 +422,10 @@ def judge(card: str, history, ticket, thread, *, requirement: str = "",
     else's merge removed, or a red check run again, leaves no commit. Asked after the branch, and
     only for a card set aside at such a stop.
 
-    AND SO DOES A CHANGE LEFT OPEN AND READY, whatever stopped it (#1281): a start takes it to its
-    merge gate and builds nothing, so there is no loop to guard against. Not where the factory's
-    own gates were red (`_ITS_OWN_GATES_RED`)."""
+    AND SO DOES A CHANGE LEFT OPEN AND READY (#1281): a start takes it to its merge gate and builds
+    nothing, so there is no loop to guard against. Only where the stop said nothing against the
+    change (`_NOT_OF_THE_CHANGE`), and not where the card waits for refinement: what it asks for is
+    not settled, so no change can be said to answer it."""
     endings = streak(history)
     if not endings:
         return None
@@ -441,7 +452,7 @@ def judge(card: str, history, ticket, thread, *, requirement: str = "",
     if cause_gone is not None and not held.refinement:
         code = _stopped_at(history, endings[0])
         of_the_forge = code in _A_CONFLICT | _A_RED_CHECK
-        if code not in _ITS_OWN_GATES_RED and (of_the_forge or opened_a_change(history)) \
+        if code in _NOT_OF_THE_CHANGE and (of_the_forge or opened_a_change(history)) \
                 and cause_gone(code):
             return None
     return held
@@ -1657,7 +1668,8 @@ _SAID = {
                        "a person says on it what the next run should do. If it stopped on a "
                        "conflict or a red check, it also starts once its pull request no longer "
                        "conflicts or that check is green. One whose pull request is open, with no "
-                       "conflict and no check failing or running, starts and goes to its merge. "
+                       "conflict and no check failing or running, starts and goes to its merge, "
+                       "unless what stopped it was found in the change itself. "
                        "A product admin can start it as it is with force=yes.",
         "refinement_lets_it_run": "The product owner takes it up with its requester. It starts "
                                   "again once the card is corrected, its branch has a commit made "
@@ -1720,7 +1732,8 @@ _SAID = {
                        "fazer. Se ele parou por um conflito ou um check vermelho, também "
                        "começa quando o pull request já não tiver conflito ou esse check ficar "
                        "verde. Se o pull request dele está aberto, sem conflito e sem check "
-                       "falhando ou rodando, ele começa e vai para o merge. "
+                       "falhando ou rodando, ele começa e vai para o merge, a não ser que o que "
+                       "o parou tenha sido encontrado na própria mudança. "
                        "Um administrador do produto pode iniciá-lo como está com "
                        "force=yes.",
         "refinement_lets_it_run": "O PO leva isso ao solicitante. Ele começa de novo quando o "
