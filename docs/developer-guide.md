@@ -238,7 +238,7 @@ deployment. The `.md` files directly in it are inlined; the ones under
 
 **How a change is shown to work.** By what the platform left on record, never by a comparison with
 a sentence or with its own source. `tests/journey/` plays a card's whole life with scripted models
-on a real engine, board and repository (`python -m tests.journey.run`, about a minute and a half):
+on a real engine, board and repository (`make journey`, about two minutes; CI runs it on every pull request and on `main`):
 a power cut, a refused change, a conflict, a divided card, a red main line. What the platform DOES
 gets one step there, or a small test on a real bed when the journey cannot reach it; what a role
 SAYS is mended on its page. When you change a prompt or a guideline, run

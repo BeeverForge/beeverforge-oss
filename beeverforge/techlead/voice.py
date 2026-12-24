@@ -1802,12 +1802,13 @@ NARRATION: dict[str, dict[str, str]] = {
     # ── the pre-flight, on the client's own ticket ───────────────────────────────────────────────
     "preflight.unsized": {
         "en": "⚠️ the pre-flight did **not** run ({why}) — this card is NOT started: nothing "
-              "verified it can be built as written. It is checked again at the next pickup, and "
-              "the operators are told if it keeps failing (see the worker logs).",
+              "verified it can be built as written. It is checked again at the next pickup; if the "
+              "check still cannot run, it starts without it and the operators are told (see the "
+              "worker logs).",
         "pt-BR": "⚠️ o pré-voo **não** rodou ({why}) — este cartão NÃO é iniciado: nada verificou "
                  "que ele pode ser construído como está escrito. Ele é verificado de novo na "
-                 "próxima coleta, e quem opera a fábrica é avisado se continuar falhando (veja os "
-                 "logs do worker)."},
+                 "próxima coleta; se a verificação continuar sem rodar, ele começa sem ela e quem "
+                 "opera a fábrica é avisado (veja os logs do worker)."},
     "preflight.unwritten": {
         "en": "⚠️ this card is NOT started: the factory could not write its proof plan on the "
               "card ({why}). Nothing was built. Whoever can edit the card can remove the cause — "
