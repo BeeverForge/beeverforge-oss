@@ -52,7 +52,7 @@ def project_routes() -> list[APIRoute]:
 
 
 def _unfilled(route: APIRoute) -> set[str]:
-    return set(re.findall(r"{(\w+)(?::\w+)?}", route.path)) - {"project", "issue"}
+    return set(re.findall(r"{(\w+)(?::\w+)?}", route.path)) - {"project", "issue", "ref"}
 
 
 def _passed_over(route: APIRoute) -> bool:
@@ -95,11 +95,15 @@ def _fill(name: str, member: str) -> list[str]:
         # THE AUDIT READ'S FILTERS (#203): each is optional, and the empty value asks for every
         # record — the bed plants no audit row, so the route answers its empty list and is walked.
         return [""]
+    if name == "cursor":
+        # THE CARD'S THREAD: the first page; its next page has the same shape
+        return [""]
     raise LookupError(f"the bed cannot fill the query parameter {name!r}")
 
 
 def _calls(route: APIRoute, member: str) -> list[tuple[str, dict]]:
     issues = [i for p, i, *_ in bed.JOBS if p == member] if "{issue}" in route.path else [""]
+    refs = [r for r, *_ in bed.CARDS[member]] if "{ref}" in route.path else [""]
     names = [q.name for q in route.dependant.query_params]
     combos: list[dict] = [{}]
     for name in names:
@@ -107,12 +111,14 @@ def _calls(route: APIRoute, member: str) -> list[tuple[str, dict]]:
     # ONE CALL PER CARD, NOT PER CARD AND PULL REQUEST: the drawer opens one of each at a time.
     seen, out = set(), []
     for issue in issues:
-        path = route.path.replace("{project}", member).replace("{issue}", issue)
-        for params in combos:
-            key = (path, tuple(sorted(params.items())))
-            if key not in seen:
-                seen.add(key)
-                out.append((path, params))
+        for ref in refs:
+            path = (route.path.replace("{project}", member)
+                    .replace("{issue}", issue).replace("{ref}", ref))
+            for params in combos:
+                key = (path, tuple(sorted(params.items())))
+                if key not in seen:
+                    seen.add(key)
+                    out.append((path, params))
     return out
 
 

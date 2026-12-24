@@ -116,6 +116,12 @@ EXCLUDED: tuple[Exclusion, ...] = (
         paths=("/api/metrics:*",),
         keys=SPEND_KEYS),
     Exclusion(
+        what="the audit trail — who called which action, with what parameters, and how it ended",
+        why="#203: the floor's record of its callers. A product credential is refused this read "
+            "by name, and the role reads what the factory did from the jobs, the board and the "
+            "loops, not from who pressed what.",
+        paths=("/api/audit:*",)),
+    Exclusion(
         what="a run's raw log — every tool the agent called, every validation's output, which "
              "credential of the pool it ran on",
         why="the tech-lead's evidence, not the product's facts: the tech-lead diagnoses the "
@@ -161,7 +167,12 @@ EXCLUDED: tuple[Exclusion, ...] = (
                "/api/board/{project}:poll_seconds", "/api/board/{project}:pr.can_merge_here",
                "/api/board/{project}:card.words*", "/api/board/{project}:card.started",
                "/api/board/{project}:card.finished", "/api/board/{project}:card.removes",
-               "/api/board/{project}:card.open")),
+               "/api/board/{project}:card.open",
+               "/api/v1/cards/{project}/{ref}:words*",
+               "/api/v1/cards/{project}/{ref}:started",
+               "/api/v1/cards/{project}/{ref}:finished",
+               "/api/v1/cards/{project}/{ref}:removes",
+               "/api/v1/cards/{project}/{ref}:open")),
     Exclusion(
         what="how much of a column the board shows — its window, its page, how many there are in "
              "all — and the sentence its header says about it",

@@ -105,6 +105,13 @@ class ConversationData(EventData):
     """A frame of the product chat's socket about one conversation: `conversation` is its key
     (#239)."""
 
+    conversation: str
+
+
+class AnswerData(EventData):
+    """An answer to what the page sent: `conversation` is the key of the conversation it was about,
+    absent when it was about none - before any subscription."""
+
     conversation: str | None = None
 
 
@@ -465,7 +472,7 @@ class PresenceData(ConversationData):
     stage: str | None = None
 
 
-class AckData(ConversationData):
+class AckData(AnswerData):
     """What became of a message the page sent, by the id the page gave it."""
 
     id: str
@@ -475,7 +482,7 @@ class AckData(ConversationData):
     ahead: int | None = None
 
 
-class RefusedData(ConversationData):
+class RefusedData(AnswerData):
     """What the page asked was refused, and why."""
 
     why: str
