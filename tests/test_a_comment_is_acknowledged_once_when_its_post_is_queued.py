@@ -12,7 +12,7 @@ again, by any caller of this process or another.
 
 from __future__ import annotations
 
-import pytest
+import threading
 
 from beeverforge.adapters.rate_limit import RateLimited
 from beeverforge.factory import deferring_tracker
@@ -59,5 +59,48 @@ def test_a_comment_is_acknowledged_once_when_its_post_is_queued(deployment, monk
         replies = _replies(tracker, card)
         assert len(replies) == 1, replies
         assert comments.read_mark(one.id) in replies[0]
+    finally:
+        comment_watch.forget()
+
+
+def test_two_processes_that_acknowledge_a_comment_at_the_same_time_write_one_reply(
+        deployment, monkeypatch):
+    """Two processes share no claim, so it is taken out here: only the lock on disk is between
+    them. The first is held inside its post until the second has started."""
+    comment_watch.forget()
+    try:
+        tracker = _tracker(deployment)
+        card = _card(deployment)
+        tracker.say(card, "Pode começar o cartão, por favor.", author=ASKER)
+        one = _only(comment_watch.new(deployment, tracker))
+        monkeypatch.setattr(comments, "_claim_to_tell", lambda key: True)
+        posting, second_read = threading.Event(), threading.Event()
+        real_post, real_find = comments._post, comments._find
+
+        def find(*a):
+            if posting.is_set():
+                second_read.set()
+            return real_find(*a)
+
+        def post(*a):
+            posting.set()
+            second_read.wait(0.5)       # without the lock, the other reads the thread here
+            real_post(*a)
+
+        monkeypatch.setattr(comments, "_find", find)
+        monkeypatch.setattr(comments, "_post", post)
+        said: list[bool] = []
+
+        def tell():
+            said.append(comments.acknowledge(deployment, tracker, card, one.id))
+
+        first, second = threading.Thread(target=tell), threading.Thread(target=tell)
+        first.start()
+        assert posting.wait(10)
+        second.start()
+        first.join(20)
+        second.join(20)
+
+        assert sorted(said) == [False, True] and len(_replies(tracker, card)) == 1
     finally:
         comment_watch.forget()

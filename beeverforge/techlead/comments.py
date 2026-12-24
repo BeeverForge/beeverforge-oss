@@ -62,6 +62,7 @@ the queue that waits out the forge's rate limit (`factory.deferring_tracker`).
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import hashlib
 import logging
@@ -1602,9 +1603,36 @@ def acknowledge(project, tracker, card: str, ident: str) -> bool:
     if not _claim_to_tell(f"{name}/{ident}"):
         return False
     try:
-        return _acknowledge_claimed(project, tracker, card, ident, name)
+        with _one_process_tells(project, name):
+            return _acknowledge_claimed(project, tracker, card, ident, name)
     finally:
         _let_go_of_telling(f"{name}/{ident}")
+
+
+#: How long one process waits for another to finish telling a comment of the same project: one read
+#: of a thread and one post, each with its own deadline.
+_TELLING_WAIT_SECONDS = 30.0
+
+
+@contextlib.contextmanager
+def _one_process_tells(project, name: str):
+    """The claim across processes (#1469: the panel's process and a worker told one comment twice in
+    the same second). Whoever comes second reads the queue and the thread after the first posted.
+    A lock that cannot be had costs only that: a comment told twice is better than one never told."""
+    from beeverforge.locks import lock_beside
+    from beeverforge.paths import project_log_dir
+
+    held = lock_beside(project_log_dir(project) / "comments-told", key=f"comments-told:{name}")
+    try:
+        held.acquire(timeout=_TELLING_WAIT_SECONDS)
+    except OSError as exc:      # `Waited` is one
+        log.warning("BEEVERFORGE_COMMENT_TOLD_UNLOCKED project=%s (%s)", name, str(exc)[:160])
+        yield
+        return
+    try:
+        yield
+    finally:
+        held.release()
 
 
 #: The comments one of this process's threads is telling right now (`acknowledge`), by project and
@@ -1629,8 +1657,8 @@ def _let_go_of_telling(key: str) -> None:
 
 
 def _acknowledge_claimed(project, tracker, card: str, ident: str, name: str) -> bool:
-    """`acknowledge`, with the claim held: the queue is read first, then the thread, so a mark another
-    process posted a moment ago is seen. A post leaves the queue only once it is on the card, so a
+    """`acknowledge`, with the claim held: the queue is read first, then the thread, so a mark
+    another process posted a moment ago is seen. A post leaves the queue only once it is on the card, so a
     post that is no longer queued is in the thread by the time the thread is read."""
     queued = _queued_marks(project, tracker)
     if any((kind, ident) in queued for kind in (_READ, _ANSWERED)):
