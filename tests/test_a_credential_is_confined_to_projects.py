@@ -198,6 +198,17 @@ def test_people_invite_takes_projects_and_confines_the_invitee(deployment):
     assert app_module._projects_of(who) is None
 
 
+def test_a_group_nobody_knows_gives_no_role_beside_a_confinement_or_alone(deployment):
+    for ident, groups in (("odd@acme.example", ("somewhere",)),
+                          ("both@acme.example", ("project:alpha", "somewhere"))):
+        token, _ = PeopleStore().invite(ident, groups=groups, by="ana")
+        assert not isinstance(PeopleStore().register(token=token, display="", password=GOOD),
+                              str)
+        session = PeopleStore().login(ident, GOOD)
+        who = LocalIdentity(env={}, store=PeopleStore()).identify(credential=session)
+        assert (who.groups, who.roles) == (groups, ())
+
+
 def test_whoami_answers_projects_the_projects_a_credential_is_confined_to(deployment):
     client = deployment.client
     confined = client.get("/api/v1/whoami", headers=_headers(deployment.confined))
