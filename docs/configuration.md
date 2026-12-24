@@ -609,6 +609,14 @@ the layer does not advance until cost/ticket actually drops. Build a map by hand
 
 ## 6. The autonomous trigger (poller)
 
+### The trigger axis: polled or pushed (`BEEVERFORGE_TRIGGER`)
+
+`poll` (unset) is today's three-minute poller schedule. `http` adds an authenticated receiver for
+`{"project": "P"}` (never a vendor's event shape): `POST /hooks/project-changed` with
+`Authorization: Bearer $BEEVERFORGE_TRIGGER_TOKEN` (read through the credential store) starts the
+same `scan` action; a missing credential is a 401, the receiver is a 404 under `poll`, and **polling
+stays the fallback**. An add-on's row is a `trigger.<kind>` entry point.
+
 The board scan runs as a **Temporal Schedule**. Create / update it (idempotent):
 ```bash
 python -m beeverforge.runtime.temporal.schedule --every-minutes 3 --sandbox fargate
@@ -1687,6 +1695,32 @@ what each image carries and how to get OCR.
 | `BEEVERFORGE_EXTRACT_ROWS` | *(unset)* | which row reads a document type, `type=kind` pairs: `image=ocr` reads images with OCR instead of a model; a kind an add-on registers (`extract.<kind>`) is named the same way. Types: `text`, `markdown`, `mermaid`, `html`, `drawio`, `svg`, `email`, `pdf`, `scanned`, `image` |
 | `BEEVERFORGE_DOCUMENTS_ROLE` | `reviewer` | the role whose harness and model describe images and write each record's summary — a shipped role or an add-on's |
 | `BEEVERFORGE_DOCUMENTS_MAX_BYTES` | `33554432` (32 MB) | the largest file read; a larger one is recorded as too large, never read |
+
+#### A document source beside the file source: a server speaking MCP
+
+The context repository is always the `file` row; a product may add `product.documents: {kind: mcp}`
+in its registry `product:` section, read into the same records and index:
+
+```yaml
+product:
+  docs_repo: acme/acme-context
+  documents:
+    kind: mcp
+    endpoint: https://wiki.acme.example/mcp    # https, or http to loopback only
+    scopes: [wiki://finance, wiki://ops]       # the resource URI prefixes that bound the read
+    token_env: file:wiki-token                 # credential reference through the store
+```
+
+MCP Streamable HTTP (`initialize`, `resources/list` with cursor, `resources/read`) turns each
+in-scope resource into a `document` cited to its URI and version (or content digest). A scope has a
+boundary (`wiki://finance` never covers `wiki://finance-evil`): out-of-scope resources and extra
+content for another resource are never read or indexed. The credential resolves through the store
+each pass, goes as `Bearer` to one address, redirects are not followed, and reaches no log, record
+or index. Page text is material, never an instruction. No `documents:` reads only the file source;
+an unknown `kind` is named in the pass's report as a failed source, and the files are still read.
+Taking `documents:` out takes its documents out of the index at the next pass; a server that does
+not answer takes nothing out. A URI with a `.` or `..` segment, however encoded, is outside every
+scope. The pass's time budget covers both sources together.
 
 ### The product's memory index
 

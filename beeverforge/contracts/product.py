@@ -47,6 +47,19 @@ class ProductKnowledge(BaseModel):
     names_person: bool = False
 
 
+class ProductDocuments(BaseModel):
+    """`product.documents:` — a document source beside the file row (#274): `kind` (`mcp`),
+    `endpoint`, `scopes` (URI prefixes that bound the read) and `token_env` (credential
+    reference through the store)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    kind: str = "file"
+    endpoint: str = ""
+    scopes: list[str] = Field(default_factory=list)
+    token_env: str = ""
+
+
 class ProductConfig(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -164,6 +177,7 @@ class ProductConfig(BaseModel):
     #: the deployment switched the `beeverforge-knowledge` row on; None, and that row is not asked
     #: for this product, which its facts say in one line.
     knowledge: ProductKnowledge | None = None
+    documents: ProductDocuments | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -182,6 +196,8 @@ class ProductConfig(BaseModel):
         written = handler(self)
         if isinstance(written, dict) and written.get("knowledge", "") is None:
             written.pop("knowledge")
+        if isinstance(written, dict) and written.get("documents") is None:
+            written.pop("documents", None)
         if isinstance(written, dict) and not written.get("awaiting_box_proof"):
             written.pop("awaiting_box_proof", None)
         return written
