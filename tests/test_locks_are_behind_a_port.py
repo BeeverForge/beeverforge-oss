@@ -485,3 +485,24 @@ def test_a_lock_nobody_holds_or_waits_for_keeps_nothing_in_the_process(
     assert set(base._GUARDS) == before
     with pytest.raises(RuntimeError):
         lock.release()
+
+
+def test_a_queue_reload_that_raises_leaves_the_queue_unlocked(tmp_path, monkeypatch):
+    queue = DeferringTracker(SimpleNamespace(), path=tmp_path / "deferred.json")
+    made = []
+
+    def recorded(path, *, key="", kind=None):
+        made.append(locks.build_lock(path, key=key, kind=kind))
+        return made[-1]
+
+    def broken():
+        raise RuntimeError("the queue file says nothing readable")
+
+    monkeypatch.setattr(locks, "lock_for", recorded)
+    monkeypatch.setattr(deferred, "lock_for", recorded, raising=False)
+    monkeypatch.setattr(queue, "_reload", broken)
+
+    with pytest.raises(RuntimeError), queue._held():
+        pass
+
+    assert len(made) == 1 and not made[0].held_here()

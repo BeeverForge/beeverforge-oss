@@ -115,6 +115,14 @@ def path_of(project: str, root: Path | None = None) -> Path:
     return (root or box_prove._proof_dir()) / f"{project}.base-red-hold"
 
 
+def _lock(path: Path):
+    """The one lock of a hold's file: under the shared kind the KEY is the lock, so every writer
+    names the same one."""
+    from beeverforge.locks import lock_for
+
+    return lock_for(path.with_name(path.name + ".lock"), key=f"base-red-hold:{path}")
+
+
 def _document(hold: Hold) -> dict[str, object]:
     return {"version": VERSION, "raised_at": hold.raised_at, "cards": list(hold.cards),
             "earlier": list(hold.earlier),
@@ -245,15 +253,12 @@ def raise_hold(project: str, *, base: str, seen: Iterable[tuple[str, str]], card
     or None when it could not be written — logged, and the card is not parked for it. THE FILE IS
     WRITTEN ONLY WHEN ITS CONTENT CHANGES: a card already listed, or one that adds no test, leaves
     it as it is. A test already on the hold keeps the commit it was first seen on."""
-    from beeverforge.locks import lock_for
-
     pairs = sorted({(g, t) for g, t in seen if t})[:_MAX_TESTS]
     if not pairs:
         return None
     path = path_of(project, root)
-    lock = lock_for(path.with_name(path.name + ".lock"), key=f"base-red-hold:{path}")
     try:
-        with lock.held(timeout=_LOCK_SECONDS):
+        with _lock(path).held(timeout=_LOCK_SECONDS):
             before, now = load(project, root=root), _now()
             if before is None:
                 hold = Hold(reds=tuple(Red(g, t, base, now) for g, t in pairs), cards=(card,),
@@ -289,13 +294,11 @@ def measured(project: str, *, at: str, gate: str, red: Iterable[str],
     UNLIKE A PROOF, AND ON PURPOSE, IT MAY CLEAR A TEST ON THE VERY COMMIT IT WAS SEEN RED ON: it is
     asked later, of that gate, and a withdrawn advisory or a service that is back turns a test green
     without a commit."""
-    from beeverforge.locks import lock_beside
-
     path, still = path_of(project, root), set(red)
     try:
         if not path.exists():
             return None, False
-        with lock_beside(path).held(timeout=_LOCK_SECONDS):
+        with _lock(path).held(timeout=_LOCK_SECONDS):
             hold = load(project, root=root)
             if hold is None:
                 return None, False
@@ -329,8 +332,6 @@ def reconcile(project: str, proof: object, *, root: Path | None = None) -> Hold 
     or ran a box with no gates stores no red set (`red_gates` is None), and then the hold stays
     exactly as it was. The proof is the one just run, never the file's: an earlier red set kept
     there by a run that measured nothing is not this run's."""
-    from beeverforge.locks import lock_for
-
     path = path_of(project, root)
     try:
         if not path.exists():
@@ -339,8 +340,7 @@ def reconcile(project: str, proof: object, *, root: Path | None = None) -> Hold 
         at = str(getattr(proof, "red_commit", "") or "")
         if not isinstance(measured, dict) or not at:
             return load(project, root=root)
-        with lock_for(path.with_name(path.name + ".lock"),
-                      key=f"base-red-hold:{path}").held(timeout=_LOCK_SECONDS):
+        with _lock(path).held(timeout=_LOCK_SECONDS):
             hold = load(project, root=root)
             if hold is None:
                 return None
