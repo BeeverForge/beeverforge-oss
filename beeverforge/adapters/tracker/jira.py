@@ -131,6 +131,7 @@ def every_page(ask, *, limit: int = 0) -> tuple[list[dict], str]:
 from beeverforge.adapters.tracker.base import (  # noqa: E402
     NOT_REPORTED,
     BudgetAnswer,
+    CardRelations,
     TicketComment,
     TicketSummary,
     WorkItem,
@@ -1101,7 +1102,7 @@ class JiraTracker:
     #: `resolution` is here for `_closed_reason` and for nothing else: a field that is not asked
     #: for is not answered, and a withdrawn card would read as delivered for want of one word.
     _LIST_FIELDS = ["summary", "description", "status", "resolution", "labels", "assignee",
-                    "updated", "parent"]
+                    "updated", "parent", "subtasks", "issuelinks"]
 
     def list_tickets(self, *, state: str = "all", updated_since: str = "",
                      limit: int = 0) -> list[TicketSummary] | None:
@@ -1298,6 +1299,11 @@ class JiraTracker:
         body = self._text(fields.get("description"))
         ref = str(issue.get("key") or "")
         parent = ((fields.get("parent") or {}).get("key")) or ""
+        # `inwardIssue` on a link means this issue reads the type's inward words, "is blocked by"
+        blockers = [str((link.get("inwardIssue") or {}).get("key") or "")
+                    for link in (fields.get("issuelinks") or [])
+                    if str((link.get("type") or {}).get("name") or "").casefold() == "blocks"]
+        written = depends_on_fields(body, ref)["depends_on"]
         return TicketSummary(
             ref=ref,
             title=str(fields.get("summary") or ""),
@@ -1308,8 +1314,40 @@ class JiraTracker:
             assignees=[str(assignee)] if assignee else [],
             updated_at=str(fields.get("updated") or ""),
             parent=str(parent),
-            depends_on=depends_on_fields(body, ref)["depends_on"],
+            children=[str(s["key"]) for s in (fields.get("subtasks") or []) if s.get("key")],
+            depends_on=list(dict.fromkeys([*written, *(k for k in blockers if k)])),
         )
+
+    def relations_of(self, refs: list[str]) -> dict[str, CardRelations] | None:
+        """The children of `refs` (`ReadsRelations`, #510): one `parent in (…)` search per
+        `_PAGE` cards. The list already carries each card's parent, sub-tasks and links, but an
+        epic's children are not among its sub-tasks, and the older closed ones are on no list.
+
+        Unscoped by `scope_jql`, as `children_of` is: a child outside the slice is still one."""
+        keys = list(dict.fromkeys(str(r) for r in refs))
+        out: dict[str, CardRelations] = {}
+        for start in range(0, len(keys), _PAGE):
+            chunk = keys[start:start + _PAGE]
+            named = ", ".join(f'"{key}"' for key in chunk)
+
+            def page(token: str | None, jql: str = f"parent in ({named}) ORDER BY key") -> dict:
+                payload: dict = {"jql": jql, "fields": ["parent"], "maxResults": _PAGE}
+                if token:
+                    payload["nextPageToken"] = token
+                return self._call("POST", "search/jql", payload)
+
+            try:
+                rows, why = every_page(page)
+            except Exception as exc:  # noqa: BLE001 — unread children are unknown, never none
+                log.warning("could not read the children of %s cards of %s (%s)", len(chunk),
+                            self.project_key, str(exc)[:200])
+                return None
+            out.update({key: CardRelations(children_more=bool(why)) for key in chunk})
+            for row in rows:
+                parent = str((((row.get("fields") or {}).get("parent")) or {}).get("key") or "")
+                if parent in out and row.get("key"):
+                    out[parent].children.append(str(row["key"]))
+        return out
 
     def _closed_reason(self, fields: dict) -> str:
         """`"not_planned"` when the card carries the resolution, or sits in the status, THIS

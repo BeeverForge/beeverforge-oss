@@ -6308,6 +6308,28 @@
               }
             ],
             "title": "Depends On"
+          },
+          "children_more": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Children More"
+          },
+          "relations_read": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Relations Read"
           }
         },
         "additionalProperties": true,
