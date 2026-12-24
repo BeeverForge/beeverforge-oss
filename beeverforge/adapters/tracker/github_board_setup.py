@@ -18,7 +18,7 @@ import logging
 import re
 import subprocess
 
-from beeverforge.adapters import github_host
+from beeverforge.adapters import github_host, github_spend
 from beeverforge.adapters.board.columns import column_names
 
 #: The neutral error every board-setup act raises, re-exported under the name this module's
@@ -74,6 +74,7 @@ def _gh_graphql(query: str, token: str | None, **variables: str) -> dict:
         raise BoardSetupError(
             "the `gh` CLI is not installed — board creation speaks through it. Install it "
             "(https://cli.github.com) and run `gh auth login`.") from None
+    github_spend.SPEND.note(token, cmd[1:], p)
     if p.returncode != 0:
         stderr = p.stderr.strip()
         low = stderr.lower()
