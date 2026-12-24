@@ -56,14 +56,15 @@ class GoPlugin:
 
 @dataclass(frozen=True)
 class NpmDependency:
-    """The latest release of each package accepting a fixed major of a dependency."""
+    """npm's latest release, and what it bundles, accepting a fixed major of a dependency."""
 
     key: str
     title: str
     priority: str
-    packages: tuple[str, ...]
+    package: str
+    bundled: tuple[str, ...]   # the packages of its `dependencies` that ask for it too
     dependency: str
-    arg: str          # the variable of `TAR_SCRIPT` that pins it
+    arg: str                   # the variable of `TAR_SCRIPT` that pins it
     fixed: str
 
 
@@ -83,9 +84,10 @@ WAITS: tuple[GoPlugin | NpmDependency, ...] = (
         key="tar",
         title="The images' bundled tar can move to tar 8: npm and what it bundles accept it",
         priority="p2",
-        # npm bundles its consumers of tar, each with a range of its own, so npm accepting tar 8
-        # says nothing of them: read from npm 12.2.3's tarball, they are these three
-        packages=("npm", "node-gyp", "pacote", "libnpmdiff"),
+        # npm bundles its consumers of tar, so what matters is what npm may carry and not their
+        # latest: each is read at the lowest version npm's range allows. These three are the ones
+        # npm 12.2.3's tarball has. The images install no node-gyp of their own.
+        package="npm", bundled=("node-gyp", "pacote", "libnpmdiff"),
         dependency="tar", arg="TAR_VERSION", fixed="8.0.2"),
 )
 
@@ -226,8 +228,9 @@ def _term(operator: str, numbers: list[int]) -> tuple[Version, Version]:
     return this, _after(numbers, last)
 
 
-def allows_at_least(spec: str, floor: str) -> bool:
-    """Whether an npm range allows some version that is `floor` or later."""
+def intervals(spec: str) -> list[tuple[Version, Version]]:
+    """What an npm range allows, as half-open intervals."""
+    found = []
     for alternative in spec.split("||"):
         low, high = _ANY
         hyphen = re.fullmatch(r"\s*(\S+)\s+-\s+(\S+)\s*", alternative)
@@ -236,13 +239,30 @@ def allows_at_least(spec: str, floor: str) -> bool:
             terms = [_term(">=", _partial(hyphen[1])), _term("<=", upper)]
         else:
             words = re.sub(r"([<>=~^]+)\s+", r"\1", alternative).split()
-            terms = [_term(found[1], _partial(found[2])) for found in
+            terms = [_term(match[1], _partial(match[2])) for match in
                      (re.fullmatch(r"(>=|<=|>|<|=|~|\^)?(.*)", word) for word in words)]
         for start, end in terms:
             low, high = max(low, start), min(high, end)
-        if max(low, final(floor)) < high:
-            return True
-    return False
+        if low < high:
+            found.append((low, high))
+    return found
+
+
+def share_a_version(specs: list[str], floor: str) -> bool:
+    """Whether some version that is `floor` or later is in every one of the ranges."""
+    common = [(final(floor), _ANY[1])]
+    for spec in specs:
+        common = [(max(a, c), min(b, d)) for a, b in common for c, d in intervals(spec)
+                  if max(a, c) < min(b, d)]
+    return bool(common)
+
+
+def lowest(spec: str) -> str:
+    """The lowest version a range allows: the oldest copy a release built with it may carry."""
+    starts = [low for low, _ in intervals(spec)]
+    if not starts:
+        raise Unreadable(f"the range `{spec}` allows no version")
+    return ".".join(map(str, min(starts)))
 
 
 # ── the decisions ───────────────────────────────────────────────────────────────────────────────
@@ -267,20 +287,19 @@ def decide_plugin(wait: GoPlugin, pin: str, releases: list[dict],
         version = module_version(text, wait.module)
         carried = (f"`{wait.module}` {version}" if version else
                    f"no `{wait.module}` at all") + f" (fixed in {wait.fixed})"
-        more = ""
+        more = note = ""
         if wait.key == "compose":
-            more = ("- `docker/cli.Dockerfile` copies the same Compose version and a test "
-                    "holds the two together: move it too. Record the preview fixtures again, as "
-                    "the comment above the plugin stage says.\n")
+            more = ("- `docker/cli.Dockerfile` copies the same Compose version and moves too; "
+                    "`tests/test_a_deployment_can_run_a_preview.py` holds the two together.\n")
+            note = (" Record the preview fixtures again, as the comment above the plugin stage "
+                    "says.")
         body = (
             f"{wait.repo} {tag} is out and carries {carried}. Move `{wait.arg}` in `{WORKER}` "
-            f"from {pin} to {tag}.\n\n"
+            f"from {pin} to {tag}.{note}\n\n"
             f"## Acceptance criteria\n"
-            f"- `{wait.arg}` and the SHA-256 digests of both platforms move to {tag}, and the "
-            f"version-check tests pass.\n{more}"
-            f"- The pull request states which HIGH or CRITICAL findings remain in the worker "
-            f"image under `/usr/local/lib/docker/cli-plugins/`, and which of them have no "
-            f"released fix. None with a released fix remains.\n"
+            f"- `{wait.arg}` and the SHA-256 digests of both platforms move to {tag}, and CI "
+            f"builds the worker image, which refuses a wrong digest and a plugin that does not "
+            f"answer the pinned version.\n{more}"
             f"- `changes/<this issue>.security.md` describes the bump.\n"
             f"- The `{wait.key}` entry is removed from `WAITS` in `scripts/pins_watch.py`.\n\n"
             f"{_FOOT}\n")
@@ -289,30 +308,30 @@ def decide_plugin(wait: GoPlugin, pin: str, releases: list[dict],
                               f"{wait.module} {wait.fixed} or later ({len(newer)} newer)")
 
 
-def decide_dependency(wait: NpmDependency, pin: str, manifests: dict[str, dict],
-                      latest: Callable[[], str]) -> Verdict:
-    """`manifests` holds each package's latest; `latest` gives the dependency's latest version."""
+def decide_dependency(wait: NpmDependency, pin: str,
+                      manifest: Callable[[str, str], dict]) -> Verdict:
+    """`manifest` gives the registry's document of a package at a version or a tag."""
     if final(pin) >= final(wait.fixed):
         return Verdict("done", f"{wait.key}: the pinned {pin} is {wait.fixed} or later: "
                                f"remove this entry from scripts/pins_watch.py")
-    seen, refused = [], False
-    for name in wait.packages:
-        manifest = manifests[name]
-        spec = manifest.get("dependencies", {}).get(wait.dependency)
-        version = manifest.get("version")
-        # a package that no longer depends on it asks for no old one
-        seen.append(f"{name} {version} ({f'`{spec}`' if spec is not None else 'no dependency'})")
-        refused |= spec is not None and not allows_at_least(spec, wait.fixed)
-    if refused:
-        return Verdict("waiting", f"{wait.key}: nothing to do: not every one accepts "
-                                  f"{wait.dependency} {wait.fixed} or later: {', '.join(seen)}")
-    target = latest()
-    accepted = " and ".join(seen)
+    top = manifest(wait.package, "latest")
+    declared = top.get("dependencies", {})
+    copies = [(wait.package, top)] + [
+        (name, manifest(name, lowest(declared[name])))
+        for name in wait.bundled if name in declared]     # one it dropped asks for nothing
+    asking = [(f"{name} {found['version']}", found.get("dependencies", {}).get(wait.dependency))
+              for name, found in copies]
+    ranges = ", ".join(f"{who} (`{spec}`)" for who, spec in asking if spec is not None)
+    if not share_a_version([spec for _, spec in asking if spec is not None], wait.fixed):
+        return Verdict("waiting", f"{wait.key}: nothing to do: no {wait.dependency} {wait.fixed} "
+                                  f"or later is accepted by all of: {ranges}")
+    accepted = ranges or f"{wait.package} {top['version']}, which no longer asks for it"
     body = (
-        f"{accepted} accept {wait.dependency} {wait.fixed} or later. Move `{wait.arg}` in "
-        f"`{TAR_SCRIPT}` from {pin} to {target}, the latest, with its SHA-256; or remove the "
-        f"script if the npm the images install already bundles {wait.dependency} {wait.fixed} "
-        f"or later.\n\n"
+        f"The latest {wait.package}, with the oldest copies it may bundle, accepts "
+        f"{wait.dependency} {wait.fixed} or later: {accepted}. Move `{wait.arg}` in "
+        f"`{TAR_SCRIPT}` from {pin} to a version all these ranges accept, at least "
+        f"{wait.fixed}, with its SHA-256; or remove the script if the npm the images install "
+        f"already bundles {wait.dependency} {wait.fixed} or later.\n\n"
         f"The images' npm is the one their pinned Node release brings, and pnpm bundles its own "
         f"copy: check both. A Node or pnpm release that takes the new major may be needed first, "
         f"and the script replaces only copies of the pin's own major.\n\n"
@@ -321,14 +340,11 @@ def decide_dependency(wait: NpmDependency, pin: str, manifests: dict[str, dict],
         f"`tests/test_the_images_bundle_no_tar_below_its_fix.py` passes in CI, including its "
         f"run of the built worker and sandbox images, which packs and installs with the "
         f"replaced copies.\n"
-        f"- The pull request states which HIGH or CRITICAL findings remain in a "
-        f"`node_modules/{wait.dependency}` of those images, and which of them have no released "
-        f"fix. None with a released fix remains.\n"
         f"- `changes/<this issue>.security.md` describes the bump.\n"
         f"- The `{wait.key}` entry is removed from `WAITS` in `scripts/pins_watch.py`.\n\n"
         f"{_FOOT}\n")
-    return Verdict("due", f"{wait.key}: {accepted} accept {wait.dependency} {wait.fixed} or later: "
-                          f"{pin} can move to {target}", body)
+    return Verdict("due", f"{wait.key}: {accepted} accept {wait.dependency} {wait.fixed} or "
+                          f"later: {pin} can move", body)
 
 
 # ── GitHub and the registry ─────────────────────────────────────────────────────────────────────
@@ -363,9 +379,9 @@ def _gomod(repo: str, tag: str) -> str:
                f"repos/{repo}/contents/go.mod?ref={tag}")
 
 
-def _manifest(package: str) -> dict:
-    """The registry's document of a package's `latest`."""
-    url = f"{REGISTRY}/{package}/latest"
+def _manifest(package: str, version: str) -> dict:
+    """The registry's document of a package at a version, or at a tag such as `latest`."""
+    url = f"{REGISTRY}/{package}/{version}"
     try:
         with urllib.request.urlopen(url, timeout=60) as answer:
             found = json.load(answer)
@@ -385,8 +401,7 @@ def decide(wait: GoPlugin | NpmDependency, root: Path = ROOT) -> Verdict:
     pin = pin_of(wait, root)
     if isinstance(wait, GoPlugin):
         return decide_plugin(wait, pin, _releases(wait.repo), lambda tag: _gomod(wait.repo, tag))
-    return decide_dependency(wait, pin, {name: _manifest(name) for name in wait.packages},
-                             lambda: _manifest(wait.dependency)["version"])
+    return decide_dependency(wait, pin, _manifest)
 
 
 def open_issue(repo: str, title: str, body: str, label: str) -> str:
@@ -402,7 +417,7 @@ def open_issue(repo: str, title: str, body: str, label: str) -> str:
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="pins_watch.py", 
+    parser = argparse.ArgumentParser(prog="pins_watch.py",
                                      description="Say what each pinned tool waits for, and open "
                                                  "the issue of one that can move.")
     parser.add_argument("--open", action="store_true", help="open the issues that are due")

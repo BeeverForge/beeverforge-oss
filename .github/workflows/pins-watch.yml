@@ -2,7 +2,7 @@
 #
 # Some pins carry a flaw that only another project's next release removes. An issue kept open to
 # wait for it is one a person has to re-read and can do nothing about, so this workflow does the
-# waiting: every week `scripts/pins_watch.py` reads the pins from the tree and the releases of the
+# waiting: every Tuesday `scripts/pins_watch.py` reads the pins from the tree and the releases of the
 # tools, and an issue exists only once there is something to do. What is waited for is the list in
 # the script.
 #

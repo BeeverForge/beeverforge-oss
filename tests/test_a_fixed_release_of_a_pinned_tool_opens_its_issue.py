@@ -1,7 +1,7 @@
 """A fixed release of a pinned tool opens its own issue, and nothing waits by hand (#770).
 
 WHAT WAS WRONG. #770 stayed open for releases of other projects' tools: a Compose and a buildx
-with two fixed Go modules, and an npm, with what it bundles, that accepts tar 8. Nobody could act until they
+with two fixed Go modules, and an npm that, with what it bundles, accepts tar 8. Nobody could act until they
 existed, and only a person reading the issue would have noticed that they did.
 
 `scripts/pins_watch.py` decides from data it is given, so these ask it with no network; the layer
@@ -61,10 +61,14 @@ def test_a_newer_release_with_the_fix_says_what_to_do():
                       {"v0.39.1": gomod("v0.2.0"), "v0.100.0": gomod("v0.3.0")})
     assert verdict.state == "due"
     for said in ("from v0.39.1 to v0.100.0", "`github.com/moby/go-archive` v0.3.0",
-                 "SHA-256 digests of both platforms", "pull request states which HIGH or CRITICAL findings remain",
-                 "/usr/local/lib/docker/cli-plugins/", "have no released fix",
+                 "SHA-256 digests of both platforms", "CI builds the worker image",
                  "changes/<this issue>.security.md", "`buildx` entry is removed"):
         assert said in verdict.body, said
+    assert "findings" not in verdict.body
+
+
+def test_the_modules_waited_for_are_the_two_with_the_finding():
+    assert [BUILDX.module, COMPOSE.module] == ["github.com/moby/go-archive", "golang.org/x/net"]
 
 
 def test_the_module_is_compared_as_numbers():
@@ -137,39 +141,64 @@ def test_the_compose_issue_names_the_cli_image_too():
     (">= 7.0.0", True), ("*", True), ("8", True), ("~8.0.0", True), ("7 - 8", True),
 ])
 def test_a_range_is_read_for_whether_it_allows_the_fixed_tar(spec, allows):
-    assert watch.allows_at_least(spec, "8.0.2") is allows
+    assert watch.share_a_version([spec], "8.0.2") is allows
 
 
-def manifests(**ranges: str) -> dict[str, dict]:
-    """Each watched package's latest, on tar 8 unless a range is given for it."""
-    return {name: {"version": "14.0.0",
-                   "dependencies": {"tar": ranges.get(name.replace("-", "_"), "^8.0.2")}}
-            for name in TAR.packages}
+def registry(npm: str = "^8.0.2", declares: dict | None = None, **floors: str):
+    """npm's latest and the copies at the floors it declares; tar 8 unless a range says other."""
+    declared = {"node-gyp": "^13.1.0", "pacote": ">=22.0.1 <24", "libnpmdiff": "^9.0.5"}
+    declared = declared if declares is None else declares
+    asked = []
+
+    def manifest(name: str, version: str) -> dict:
+        asked.append((name, version))
+        spec = npm if name == "npm" else floors.get(name.replace("-", "_"), "^8.0.2")
+        dependencies = {"tar": spec, **(declared if name == "npm" else {})}
+        return {"version": "14.0.0" if version == "latest" else version,
+                "dependencies": dependencies}
+
+    return manifest, asked
 
 
-def test_every_consumer_of_tar_that_npm_bundles_is_watched():
-    assert set(TAR.packages) == {"npm", "node-gyp", "pacote", "libnpmdiff"}
+@pytest.mark.parametrize("behind", ["node_gyp", "pacote", "libnpmdiff", "npm"])
+def test_tar_waits_while_a_copy_npm_may_carry_asks_for_7(behind):
+    manifest, _ = registry(**{behind: "^7.5.4"})
+    assert watch.decide_dependency(TAR, "7.5.24", manifest).state == "waiting"
 
 
-@pytest.mark.parametrize("behind", ["npm", "node_gyp", "pacote", "libnpmdiff"])
-def test_tar_waits_while_any_one_of_them_asks_for_7(behind):
-    verdict = watch.decide_dependency(TAR, "7.5.24", manifests(**{behind: "^7.5.4"}),
-                                      lambda: pytest.fail("asked for tar before it was due"))
-    assert verdict.state == "waiting"
-
-
-def test_tar_is_due_once_all_accept_8():
-    verdict = watch.decide_dependency(TAR, "7.5.24", manifests(node_gyp="^7 || ^8"),
-                                      lambda: "8.1.0")
+def test_tar_is_due_once_the_floor_of_each_accepts_8():
+    manifest, asked = registry(node_gyp="~8.0.2")
+    verdict = watch.decide_dependency(TAR, "7.5.24", manifest)
+    assert asked == [("npm", "latest"), ("node-gyp", "13.1.0"), ("pacote", "22.0.1"),
+                     ("libnpmdiff", "9.0.5")]
     assert verdict.state == "due"
-    for said in ("from 7.5.24 to 8.1.0", "npm 14.0.0", "pacote 14.0.0", "TAR_SHA256",
+    for said in ("from 7.5.24 to a version all these ranges accept, at least 8.0.2",
+                 "node-gyp 13.1.0 (`~8.0.2`)", "npm 14.0.0 (`^8.0.2`)", "TAR_SHA256",
                  "passes in CI", "changes/<this issue>.security.md", "`tar` entry is removed"):
         assert said in verdict.body, said
-    assert "Trivy" not in verdict.body
+    assert "findings" not in verdict.body
+
+
+def test_ranges_with_no_version_in_common_are_nothing_to_do_yet():
+    manifest, _ = registry(npm="^9.0.0", pacote="~8.0.2")
+    assert watch.decide_dependency(TAR, "7.5.24", manifest).state == "waiting"
+
+
+def test_a_package_npm_no_longer_declares_is_not_read():
+    manifest, asked = registry(declares={"pacote": "^22.0.1"})
+    assert watch.decide_dependency(TAR, "7.5.24", manifest).state == "due"
+    assert [name for name, _ in asked] == ["npm", "pacote"]
+
+
+@pytest.mark.parametrize("spec", ["workspace:*", "<0.0.0"])
+def test_a_range_of_npm_s_that_cannot_be_read_is_an_error(spec):
+    manifest, _ = registry(declares={"pacote": spec})
+    with pytest.raises(watch.Unreadable):
+        watch.decide_dependency(TAR, "7.5.24", manifest)
 
 
 def test_a_tar_pin_already_on_8_is_done():
-    assert watch.decide_dependency(TAR, "8.0.2", {}, lambda: "").state == "done"
+    assert watch.decide_dependency(TAR, "8.0.2", registry()[0]).state == "done"
 
 
 # ── the pins, the fetches and the issues ────────────────────────────────────────────────────────
@@ -216,9 +245,11 @@ class World:
             for tag, version in ((old, "v0.0.1"), ("v999.0.0", "v999.0.0")):
                 self.answers[f"repos/{wait.repo}/contents/go.mod?ref={tag}"] = gomod(
                     version, module=wait.module)
-        for name in (*TAR.packages, "tar"):
-            self.answers[f"{watch.REGISTRY}/{name}/latest"] = {
-                "version": "8.1.0", "dependencies": {"tar": "^8.0.2"}}
+        declared = {name: "^9.0.0" for name in TAR.bundled}
+        for address, extra in (("npm/latest", declared),
+                               *((f"{name}/9.0.0", {}) for name in TAR.bundled)):
+            self.answers[f"{watch.REGISTRY}/{address}"] = {
+                "version": "9.0.0", "dependencies": {"tar": "^8.0.2", **extra}}
         monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
         monkeypatch.setattr(watch.subprocess, "run", self.run)
         monkeypatch.setattr(watch.urllib.request, "urlopen", self.urlopen)
@@ -256,7 +287,8 @@ def world(monkeypatch):
 def test_each_entry_reads_its_own_repository_tags_and_packages(world, wait):
     assert watch.decide(wait).state == "due"
     if wait is TAR:
-        expected = [f"{watch.REGISTRY}/{name}/latest" for name in (*TAR.packages, "tar")]
+        expected = [f"{watch.REGISTRY}/npm/latest",
+                    *(f"{watch.REGISTRY}/{name}/9.0.0" for name in TAR.bundled)]
     else:
         repo = {"buildx": "docker/buildx", "compose": "docker/compose"}[wait.key]
         old = watch.pin_of(wait)
@@ -271,7 +303,7 @@ def test_open_creates_each_issue_in_the_configured_repository_with_its_priority(
     assert [(made["title"], made["labels[]"]) for made in world.created] == [
         (wait.title, "p2") for wait in watch.WAITS]
     assert "to v999.0.0" in world.created[0]["body"]
-    assert f"from {watch.pin_of(TAR)} to 8.1.0" in world.created[2]["body"]
+    assert f"from {watch.pin_of(TAR)} to a version" in world.created[2]["body"]
 
 
 def test_no_issue_is_created_while_an_open_one_has_its_title(world):
@@ -282,7 +314,7 @@ def test_no_issue_is_created_while_an_open_one_has_its_title(world):
 
 @pytest.mark.parametrize("broken,key", [
     ("repos/docker/buildx/releases?per_page=100", "buildx"),
-    (f"{watch.REGISTRY}/pacote/latest", "tar"),
+    (f"{watch.REGISTRY}/pacote/9.0.0", "tar"),
 ])
 def test_a_failed_fetch_is_a_named_error_and_the_other_entries_go_on(world, capsys, broken, key):
     world.broken.add(broken)
@@ -331,7 +363,8 @@ def test_the_workflow_runs_weekly_and_on_demand_and_writes_only_issues():
     on = workflow[True]                             # YAML reads a bare `on` as a boolean
     assert set(on) == {"schedule", "workflow_dispatch"}
     (schedule,) = on["schedule"]
-    assert schedule["cron"].split()[2:4] == ["*", "*"] and schedule["cron"].split()[4].isdigit()
+    assert schedule["cron"] == "41 5 * * 2"         # weekly, on the documented Tuesday
+    assert "every Tuesday" in (ROOT / "docs" / "operations.md").read_text(encoding="utf-8")
     assert workflow["permissions"] == {"contents": "read"}
     assert workflow["concurrency"] == {"group": "pins-watch", "cancel-in-progress": False}
     (job,) = workflow["jobs"].values()

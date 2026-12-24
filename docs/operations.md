@@ -731,8 +731,9 @@ document ingestion runs — the sandbox image carries none. To get OCR back on a
 
 **Pins that wait for somebody else's release.** Some pinned tools (the Compose and buildx plugins,
 the `tar` that replaces npm's and pnpm's bundled copies) keep a finding until another project
-releases a fix. No issue waits for that: every week the `pins-watch` workflow runs
-`scripts/pins_watch.py`, which opens an issue only when such a release is out. The list of what is
+releases a fix (for `tar`, until npm and what it bundles accept tar 8). No issue waits for that:
+every Tuesday the `pins-watch` workflow runs `scripts/pins_watch.py`, which opens an issue only
+when such a release is out. The list of what is
 waited for is in that script, and `python3 -m scripts.pins_watch` prints where each one stands.
 
 ## Base images (container path)
