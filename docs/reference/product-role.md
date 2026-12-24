@@ -109,7 +109,7 @@ platform itself wrote is left out — the triage, the job's hold comment with it
 the door's notes — known by its posting identity (the local board's, an app's `…[bot]`, or
 `BEEVERFORGE_BOT_LOGIN` and the credential itself **with the mark the platform signs what it writes
 with**, `<!-- beeverforge:platform -->`: either may be a person's own token, so the login alone is
-enough only for what is dated before 2026-12-24) or by its own marks, each by its catalogued wording (a person's comment that
+enough only for what is dated before 2026-12-25) or by its own marks, each by its catalogued wording (a person's comment that
 opens with emphasis is still a person's). The drawer also says what the viewer may do about it — a product admin acts
 on the card on the product page, anybody else is told whom to ask — and links to that card. On a parked card a product admin may send it back with an instruction for
 the next attempt, or narrow what it must meet on a card the role opened from a request or a defect
