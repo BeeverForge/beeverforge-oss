@@ -285,6 +285,18 @@ panel's board page and the factory health read). A read that decides a write alw
 and any write by the process drops the shared copy. The budget probe is kept for 5 minutes while
 more than 800 points are left.
 
+**When the budget falls fast, the log says so (#1472).** `BEEVERFORGE_GITHUB_BUDGET_FALLING` is a
+warning that the budget fell faster than 1,500 points an hour between two reads at least 4 minutes
+apart. It lists the `gh` calls that process made in between, by kind, with their points (the stated
+cost where the answer carries one, else 1, which may be too little), and how many points they do not
+account for. The worker and the panel server each judge their own reads and count only their own
+calls, so read both logs for the same minutes and add what they list. What is left after that was
+spent by something else using the same credential: an agent's own `gh` inside a job (the job's
+transcript shows its commands), another tool, workflow or deployment on the same account or App
+installation, or a much larger board than the table assumes. It is said once per credential per
+hourly window, and again while the next read still shows a fast fall. A fall that ends in GitHub
+refusing the call is reported by `BEEVERFORGE_GITHUB_GRAPHQL_HELD`, not by this warning.
+
 ## Bot identity & credentials (provider-agnostic)
 
 The agent acts as a **distinct bot identity**, not as you. Two separate pieces:

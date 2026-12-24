@@ -17,7 +17,7 @@ import time
 from collections.abc import Callable
 from datetime import datetime
 
-from beeverforge.adapters import github_host
+from beeverforge.adapters import github_host, github_spend
 from beeverforge.adapters.board.columns import CANONICAL_COLUMNS, legacy_spellings
 from beeverforge.adapters.github_cli import LoginRefused, credential_of, nothing_named, refused
 from beeverforge.adapters.rate_limit import RateLimited, rate_limited
@@ -321,6 +321,7 @@ def _run_gh(args: list[str], token: str | None):
     held = held_call(args, token)
     if held is not None:
         return held
+    p = None
     try:
         p = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=60,
                            env=github_host.gh_env(token))
@@ -330,12 +331,14 @@ def _run_gh(args: list[str], token: str | None):
             "(https://cli.github.com) and run `gh auth login`.") from None
     finally:
         drop_shared_board_after(args)  # a write that timed out may still have landed
+        github_spend.SPEND.note(token, args, p)
     note_refusal(args, p, token)
     if p.returncode != 0 and _UNKNOWN_OWNER in (p.stderr or "").lower():
         retry = _as_me(args)
         if retry is not None:
             log.info("gh could not type the owner of this board — retrying as `@me` (a personal "
                      "account's board needs no organisation scope)")
+            second = None
             try:
                 second = subprocess.run(["gh", *retry], capture_output=True, text=True,
                                         timeout=60, env=github_host.gh_env(token))
@@ -343,6 +346,7 @@ def _run_gh(args: list[str], token: str | None):
                 return p
             finally:
                 drop_shared_board_after(retry)
+                github_spend.SPEND.note(token, retry, second)
             if second.returncode == 0:
                 return second
     return p
@@ -409,10 +413,14 @@ def _graphql_budget(token: str | None) -> Budget | None:
     rate = data.get("rateLimit") or {}
     if "remaining" not in rate:
         return None
-    return Budget(resource="graphql", remaining=int(rate["remaining"]),
+    seen = Budget(resource="graphql", remaining=int(rate["remaining"]),
                   limit=int(rate.get("limit", 0)),
                   reset_epoch=int(_epoch_of(rate.get("resetAt")) or 0),
                   floor=BUDGET_FLOOR, vendor="GitHub")
+    # only what GitHub just said: a shared copy and a refusal are not a second reading
+    github_spend.SPEND.read(token, remaining=seen.remaining, limit=seen.limit,
+                            reset=seen.reset_epoch)
+    return seen
 
 
 def _witnessed_budget(token: str | None) -> Budget | None:
@@ -486,6 +494,7 @@ def _owner_kind(owner: str, credential: Callable[[], str | None] = lambda: None)
         out = subprocess.run(["gh", "api", f"users/{owner}", "--jq", ".type"],
                              capture_output=True, text=True, timeout=15, check=False,
                              env=github_host.gh_env(token))
+        github_spend.SPEND.note(token, ["api", "users"], out)
         if out.returncode == 0 and (out.stdout or "").strip().lower() == "organization":
             kind = "orgs"
     except Exception as exc:  # noqa: BLE001 — a link is never worth failing a page over

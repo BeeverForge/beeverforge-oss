@@ -359,6 +359,7 @@ def _the_boards_process_state_starts_empty() -> None:
     github_project._HOLD.clear()
     github_project._SHARED_BOARD.drop()
     github_project._SHARED_RATE.drop()
+    github_project.github_spend.SPEND.clear()
 
 
 @pytest.fixture(autouse=True)

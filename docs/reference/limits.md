@@ -285,6 +285,8 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `adapters/environment/azure_pipelines.py::RECORD_WINDOW` | `100` | deployments scanned | the answer is "unknown" | `said` | — |
 | `adapters/github_cli.py::BODY_LIMIT` | `65536` | a body GitHub accepts | the write is refused, never cut | `refused` | — |
 | `adapters/github_cli.py::TITLE_LIMIT` | `256` | a title GitHub accepts | the write is refused, never cut | `refused` | — |
+| `adapters/github_spend.py::MAX_KINDS` | `32` | kinds of `gh` call one tally names, for the fast-fall warning | the rest are counted as `other` | `said` | — |
+| `adapters/github_spend.py::MAX_CREDENTIALS` | `32` | credentials whose budget reads and calls are remembered | the least recently used is forgotten, and no fall of it is judged until it is read twice again | `silent` | — |
 | `adapters/credential_store/file.py::MAX_BYTES` | `64 * 1024` | a credential's file | it is refused, with the bound | `refused` | — |
 | `adapters/embed/local.py::MAX_CHARS` | `4000` | one text given to the embedding model | it is found by its opening only | `logged` | — |
 | `adapters/extract/markup.py::MAX_DEPTH` | `256` | a document's nesting | it is refused, with the bound | `refused` | — |

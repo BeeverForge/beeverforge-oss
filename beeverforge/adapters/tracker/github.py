@@ -15,7 +15,7 @@ import subprocess
 import time
 from collections.abc import Callable
 
-from beeverforge.adapters import github_host
+from beeverforge.adapters import github_host, github_spend
 from beeverforge.adapters.github_cli import (
     BODY_LIMIT,
     argv_too_long,
@@ -217,6 +217,7 @@ class GitHubIssuesTracker(TrackerAdapter):
         held = held_call(args, token)
         if held is not None:
             return held
+        p = None
         try:
             p = subprocess.run(
                 ["gh", *args], input=stdin, capture_output=True, text=True, timeout=timeout,
@@ -233,6 +234,7 @@ class GitHubIssuesTracker(TrackerAdapter):
             return argv_too_long(args, exc, log)
         finally:
             drop_shared_board_after(args)
+            github_spend.SPEND.note(token, args, p)
         # RESILIENCE: GitHub's SECONDARY / abuse-detection limits clear in seconds — one brief
         # backoff + retry rides them out instead of failing the whole ticket. (A primary limit,
         # minutes away, still fails here and the caller degrades; the poller's own budget check
@@ -244,6 +246,7 @@ class GitHubIssuesTracker(TrackerAdapter):
             return p  # a primary limit minutes away: waiting eight seconds would not clear it
         try:
             time.sleep(8)
+            p = None
             p = subprocess.run(
                 ["gh", *args], input=stdin, capture_output=True, text=True, timeout=timeout,
                 env=self._env(),
@@ -252,6 +255,7 @@ class GitHubIssuesTracker(TrackerAdapter):
             return argv_too_long(args, exc, log)
         finally:
             drop_shared_board_after(args)
+            github_spend.SPEND.note(token, args, p)
         note_refusal(args, p, token)
         return p
 
@@ -961,6 +965,7 @@ class GitHubIssuesTracker(TrackerAdapter):
             input=body, text=True, capture_output=True, timeout=60, check=False, env=self._env(),
         )
         drop_shared_board_after(["issue", "edit"])
+        github_spend.SPEND.note(self.token, ["issue", "edit"], p)
         if p.returncode != 0:
             # The only write here that replaces rather than appends: reporting it as landed when it
             # did not is how a card keeps criteria written against a retired requirement while
