@@ -1291,6 +1291,7 @@ def init_deployment(
             raise typer.Exit(2)
         work_dir = written
 
+    told = ""
     if answers.runtime == "compose":
         # PART OF THE WAY BACK IS REFUSED BEFORE IT REPLACES A FILE THAT RAN
         # (BeeverForge/beeverforge-panel#20). The rows are only ever a person's, kept from the file
@@ -1301,6 +1302,7 @@ def init_deployment(
         if why:
             typer.echo(f"✗ {_shown(dest)}: {why}, and re-run. Nothing was changed.")
             raise typer.Exit(2)
+        told = way_back.a_page_comes_back(envfile.parse(text))
 
     # CREATED HERE RATHER THAN LEFT TO DOCKER, and that is the whole point of moving it out of
     # /var/lib. An absent bind source is not an error to Docker: the daemon creates it, owned by
@@ -1338,6 +1340,8 @@ def init_deployment(
         # NAMES, NEVER VALUES. Echoing a secret puts it in a scrollback buffer, a screen recording
         # and a CI log — three places nobody remembers to clear.
         typer.echo(f"  filled without asking: {', '.join(obtained)}")
+    if told:
+        typer.echo(f"  ! {told}")
     if remaining:
         typer.echo("\nwhat is still yours to do:")
         for i, line in enumerate(remaining, 1):

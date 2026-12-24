@@ -306,7 +306,9 @@ def _way_back(p: Probes) -> Finding:
         return _fail("way_back", why,
                      "the four rows are in .env.compose.example, under THE WAY BACK: write them "
                      "all in .env.compose, or none of them", on=LOCAL)
-    return _ok("way_back", f"{PANEL.port_var} answers with {way_back.serves(rows)}", on=LOCAL)
+    told = way_back.a_page_comes_back(rows)
+    return _ok("way_back", f"{PANEL.port_var} answers with {way_back.serves(rows)}"
+               + (f". {told}" if told else ""), on=LOCAL)
 
 
 def _disk(p: Probes) -> Finding:

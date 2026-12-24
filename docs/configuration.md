@@ -282,7 +282,8 @@ an earlier `beeverforge init` wrote changes nothing. Four rows, together, say ot
 
 `BEEVERFORGE_CORE_PORT` alone, set to any other free port, only moves the port the core answers on
 behind the panel. That port is on `PANEL_BIND` like the panel's: where that address is reached by
-other machines, keep it closed to them, because it is the same API without TLS.
+other machines, close it to them, because it is the same API without TLS. Close it in front of this
+machine: Docker's rules come before those of a host firewall such as ufw.
 
 ## 4. Prod-release approvers (panel)
 

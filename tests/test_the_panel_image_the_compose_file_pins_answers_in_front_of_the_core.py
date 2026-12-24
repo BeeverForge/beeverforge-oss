@@ -224,6 +224,8 @@ class Seen:
     on_the_panels_port: Answer
     #: None when nothing listens there.
     on_the_cores_port: Answer | None
+    #: `/healthz` on the panel's port: what `install.sh` waits on.
+    healthz: Answer
 
 
 @dataclass
@@ -233,6 +235,8 @@ class Stack:
     core_port: int = 0
     #: As shipped, on the way back, and returned from it.
     states: dict[str, Seen] = field(default_factory=dict)
+    #: `/` and `/healthz` on the panel's port while the panel runs and the core is stopped.
+    core_stopped: dict[str, Answer] = field(default_factory=dict)
 
 
 def _override(where: Path) -> Path:
@@ -305,12 +309,16 @@ def stack(tmp_path_factory):
     def reach(state: str, env_file: Path, *, want_core: bool, more: tuple[str, ...] = ()) -> None:
         # EVERY SERVICE THE STACK HAS HERE, by one `up -d` and nothing else: what a person runs.
         compose(env_file, "up", "-d", NEW_PANEL, CORE, more=more)
-        answer = _ready(held.panel_port, want_core=want_core)
+        answer = _ready(held.panel_port, "/", want_core=want_core)
         try:
-            beside = _ask(held.core_port, "/a/path")
+            # THE CORE IS UP BEFORE ANYTHING IS ASKED THROUGH THE PANEL, by its own port, so that a
+            # `/healthz` the panel does not pass on is said by its test and not by a wait here.
+            beside = (_ask(held.core_port, "/a/path") if want_core
+                      else _ready(held.core_port, "/a/path", want_core=True))
         except OSError:
             beside = None
-        held.states[state] = Seen(containers(env_file), answer, beside)
+        held.states[state] = Seen(containers(env_file), answer, beside,
+                                  _ask(held.panel_port, "/healthz"))
 
     try:
         compose(any_ports, "up", "-d", NEW_PANEL, CORE)
@@ -321,6 +329,8 @@ def stack(tmp_path_factory):
                    BEEVERFORGE_PANEL_PULL="never", BEEVERFORGE_CORE_PAGE="on",
                    BEEVERFORGE_CORE_PORT=held.panel_port)
         reach("shipped", shipped, want_core=False)
+        compose(shipped, "stop", "--timeout", "2", CORE)
+        held.core_stopped = {path: _ask(held.panel_port, path) for path in ("/", "/healthz")}
         reach("back", back, want_core=True, more=unpullable)
         reach("returned", shipped, want_core=False)
         yield held
@@ -334,13 +344,13 @@ def stack(tmp_path_factory):
              timeout=120)
 
 
-def _ready(port: int, *, want_core: bool) -> Answer:
-    """The first answer on `port` from the one that should hold it: the core, or the new panel."""
+def _ready(port: int, path: str, *, want_core: bool) -> Answer:
+    """The first answer on `port` from the one that should give it: the core, or the new panel."""
     deadline = time.monotonic() + READY_WITHIN_S
     said: object = None
     while time.monotonic() < deadline:
         try:
-            answer = _ask(port, "/")
+            answer = _ask(port, path)
             if (answer.stand_in() is not None) == want_core:
                 return answer
             said = f"{answer.status} from the {'new panel' if want_core else 'core'}"
@@ -370,6 +380,23 @@ def test_on_the_way_back_the_core_alone_answers_with_its_page_on_and_no_panel_is
     assert seen.on_the_panels_port.stand_in() is not None
     assert seen.on_the_panels_port.headers["x-core-page"] == "on"
     assert seen.on_the_cores_port is None, "the core still publishes the port it left"
+
+
+def test_what_the_installer_waits_on_is_the_cores_answer_passed_on_by_the_panel(stack):
+    """`install.sh` says the panel is up when `/healthz` answers on its port (the path is read from
+    the script by `test_the_new_panel_is_what_a_deployment_opens.py`). ASKED OF THE PINNED IMAGE,
+    because a server of files may answer such a path itself. With the core stopped the panel still
+    serves its page, which is why the installer cannot wait on that, and `/healthz` is an error,
+    which is what `curl -f` keeps waiting on."""
+    assert set(stack.states) == {"shipped", "back", "returned"}
+    for state, seen in stack.states.items():
+        reached = seen.healthz.stand_in()
+        assert seen.healthz.status == 200 and reached is not None, (state, seen.healthz)
+        assert reached["path"] == "/healthz", (state, reached)
+
+    page, healthz = stack.core_stopped["/"], stack.core_stopped["/healthz"]
+    assert page.status == 200 and b'<div id="root">' in page.body, page
+    assert healthz.status >= 500 and healthz.stand_in() is None, healthz
 
 
 def _the_cores_pages() -> list[str]:

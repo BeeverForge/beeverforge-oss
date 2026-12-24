@@ -140,6 +140,22 @@ def test_no_page_at_all_is_a_choice_once_it_is_written():
     assert "`BEEVERFORGE_CORE_PAGE=on`" in way_back.refusal(rows)
 
 
+def test_a_file_that_had_turned_the_page_off_is_told_what_serves_none_now():
+    """And what it is told to write is accepted, serves no page, and ends the telling."""
+    rows = {"BEEVERFORGE_DEFAULT_FRONT_END": "off", "PANEL_PORT": "9000"}
+    assert way_back.refusal(rows) == "" and _runs(rows)["replicas"] == 1
+    told = way_back.a_page_comes_back(rows)
+    written = dict(re.findall(r"`(BEEVERFORGE_\w+)=(\w+)`", told.split("To serve no page")[1]))
+
+    assert set(written) == set(WAY_BACK)
+    assert way_back.refusal({**rows, **written}) == way_back.a_page_comes_back({**rows, **written}) == ""
+    assert way_back.serves({**rows, **written}) == "the core alone, with no page"
+    assert _runs({**rows, **written}) == {"replicas": 0, "pull": "never", "page": "off",
+                                          "panel": 9000, "core": 9000}
+    for said_nothing in ({}, {"BEEVERFORGE_DEFAULT_FRONT_END": "on"}, WAY_BACK):
+        assert way_back.a_page_comes_back(said_nothing) == ""
+
+
 def test_a_panel_moved_onto_the_cores_default_port_is_told_which_row_to_write():
     why = way_back.refusal({"PANEL_PORT": str(CORE.default_port)})
     assert "set `BEEVERFORGE_CORE_PORT` to a free port" in why and "way back" not in why
@@ -179,6 +195,8 @@ def test_preflight_refuses_part_of_it_and_says_what_answers_otherwise(monkeypatc
 
     assert "the panel, in front of the core" in _finding(monkeypatch, tmp_path, {}, "way_back").message
     assert "by the way back" in _finding(monkeypatch, tmp_path, WAY_BACK, "way_back").message
+    no_page = _finding(monkeypatch, tmp_path, {"BEEVERFORGE_DEFAULT_FRONT_END": "off"}, "way_back")
+    assert no_page.ok and "`BEEVERFORGE_CORE_PAGE=off`" in no_page.message
 
 
 def test_preflight_checks_that_the_cores_port_is_free(monkeypatch, tmp_path):
@@ -243,6 +261,14 @@ def test_init_keeps_a_whole_answer(monkeypatch, tmp_path, rows):
     assert "BEEVERFORGE_DEFAULT_FRONT_END" not in written
 
 
+def test_init_tells_a_deployment_that_had_no_page_and_keeps_its_row(monkeypatch, tmp_path):
+    done, _, after = _init_over(monkeypatch, tmp_path, {"BEEVERFORGE_DEFAULT_FRONT_END": "off"})
+
+    assert done.exit_code == 0, done.output
+    assert "`BEEVERFORGE_CORE_PAGE=off`" in " ".join(done.output.split())
+    assert envfile.parse(after)["BEEVERFORGE_DEFAULT_FRONT_END"] == "off"
+
+
 def _serve(monkeypatch, rows: dict[str, str]):
     """`beeverforge serve` as the core's container runs it, with the server itself captured."""
     import uvicorn
@@ -285,10 +311,19 @@ def test_the_core_starts_on_every_whole_answer(monkeypatch, rows):
 # ── what waits for it ────────────────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("script", ["install.sh", "scripts/e2e-verify.sh"])
-def test_the_installer_waits_for_the_core_and_not_for_the_panels_files(script):
+def test_the_installer_waits_for_the_core_and_not_for_the_panels_files(monkeypatch, script):
     """The panel's image serves `/` from the moment it starts, with no core behind it: asked for
-    that, the installer said "installed" about a panel that could show nothing. `/healthz` is the
-    core's, passed on, and a 502 until the core answers."""
+    that, the installer said "installed" about a panel that could show nothing. THE PATH IS THE
+    CORE'S, answered here by the core itself with its page off, as the compose stack runs it. That
+    the pinned image passes it on, and answers an error while there is no core, is asked of the
+    image in `test_the_panel_image_the_compose_file_pins_answers_in_front_of_the_core.py`."""
+    from fastapi.testclient import TestClient
+
+    from beeverforge.api import app
+
     asked = re.findall(r'curl -fsS "http://localhost:\$\{(?:port|PORT)\}(/\S*)"',
                        (dockerfiles.ROOT / script).read_text(encoding="utf-8"))
     assert asked == ["/healthz"]
+    monkeypatch.setenv("BEEVERFORGE_DEFAULT_FRONT_END", "off")
+    core = TestClient(app.app)
+    assert core.get(asked[0]).status_code == 200 and core.get("/").status_code == 404

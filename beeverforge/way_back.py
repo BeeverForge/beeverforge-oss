@@ -34,6 +34,8 @@ REPLICAS = "BEEVERFORGE_PANEL_REPLICAS"
 PULL = "BEEVERFORGE_PANEL_PULL"
 PAGE = "BEEVERFORGE_CORE_PAGE"
 PORT = CORE.port_var
+#: How a deployment with screens of its own turned the page off before the switch (#561).
+FRONT_END = "BEEVERFORGE_DEFAULT_FRONT_END"
 
 #: How the core reads `on` and `off` (`api/app.py::default_front_end_on`, whose setting PAGE feeds).
 #: Written here because this is read where the API is not installed; a test holds the two equal.
@@ -71,6 +73,16 @@ def serves(rows: Mapping[str, str]) -> str:
     if asks[REPLICAS]:
         return "the core alone, with no page"
     return "the panel, in front of the core"
+
+
+def a_page_comes_back(rows: Mapping[str, str]) -> str:
+    """What a file that had turned the page off is told, or `""`. NOT A REFUSAL: the stack runs, and
+    a deployment that serves no page is not harmed by one, but nobody there asked for it."""
+    if _said(rows, FRONT_END).lower() not in OFF or _asks(rows)[REPLICAS]:
+        return ""
+    none = ", ".join(f"`{name}={value}`" for name, value in {**_whole(rows), PAGE: "off"}.items())
+    return (f"`{FRONT_END}=off` turns off the core's page alone, and the panel is an image of its "
+            f"own that this stack starts. To serve no page, write {none}")
 
 
 def refusal(rows: Mapping[str, str]) -> str:
