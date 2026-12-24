@@ -89,7 +89,8 @@ class Bed:
             # the box is a worktree and the builder is a script of this folder: the platform's own
             # word for a factory that runs on the machine of whoever started it
             "BEEVERFORGE_SANDBOX": "worktree", "BEEVERFORGE_OWN_WORK": "1",
-            "BEEVERFORGE_LOG_LEVEL": "INFO", "BEEVERFORGE_PRODUCT_DEBOUNCE_SECONDS": "0",
+            "BEEVERFORGE_LOG_LEVEL": "INFO", "BEEVERFORGE_LOG_FORMAT": "text",
+            "BEEVERFORGE_PRODUCT_DEBOUNCE_SECONDS": "0",
             **{f"BEEVERFORGE_HARNESS_{role}": "scripted"
                for role in ("EXECUTOR", "REVIEWER", "TECHLEAD", "PRODUCT")},
             "TEMPORAL_ADDRESS": f"127.0.0.1:{self.port}",
