@@ -279,9 +279,8 @@ def _the_lane(desk: Desk) -> list[str]:
 
 
 def _asked_by_this_person_here(desk: Desk) -> set[str]:
-    """What somebody outside has to do, and what the operators were told, as THIS conversation
-    wrote it: only its own conversation reads it, the rest is for the people who act on it."""
-    from beeverforge.ops import notice
+    """What somebody outside has to do, as THIS conversation wrote it: only its own conversation
+    reads it, the rest is for the people who act on it."""
     from beeverforge.product import outside
 
     keys: set[str] = set()
@@ -289,8 +288,6 @@ def _asked_by_this_person_here(desk: Desk) -> set[str]:
         keys |= {f"outside:{o.id}" for o in outside.waiting(desk.project)
                  if outside.is_theirs(o, person=desk.person, conversation=desk.conversation,
                                       admin=desk.module().may_resume_parked(desk.person))}
-        keys |= {f"notice:{n['id']}" for n in notice.unanswered(desk.project)
-                 if n.get("conversation") == desk.conversation}
     except Exception as exc:  # noqa: BLE001 — what cannot be read is not told
         log.warning("BEEVERFORGE_ROLE_HOLDS_UNREAD project=%s (%s)",
                     getattr(desk.project, "name", "?"), str(exc)[:160])

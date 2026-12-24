@@ -8,15 +8,11 @@ from beeverforge.roles.tool import NUMBER, TEXT, TEXTS, YES_OR_NO, Tool, argumen
 
 PARTS = (
     Tool("ask_others",
-         "What neither you nor the person can do: tell the people who run the factory what only "
-         "they can mend (`operators`), or write down what somebody outside must do before work "
-         "goes on (`outside`), which stays listed until it is done.",
-         arguments({"who": said(TEXT, "operators or outside"), "what": TEXT, "card": TEXT,
-                    "where": said(TEXT, "outside: where it is done"),
-                    "text": said(TEXT, "outside: the text to send them"),
-                    "notice_id": said(TEXT, "operators: the notice you raised (N-…) that this "
-                                            "goes under, instead of a new one")},
-                   ["who", "what"]),
+         "Write down what somebody outside the product must do before work goes on (an access, a "
+         "server, a supplier's answer). It stays listed until it is done. Nobody who runs the "
+         "factory reads it: what does not work there is said to the person as it is.",
+         arguments({"what": TEXT, "card": TEXT, "where": said(TEXT, "where it is done"),
+                    "text": said(TEXT, "the text to send them")}, ["what"]),
          ask_others, writes=True),
 )
 

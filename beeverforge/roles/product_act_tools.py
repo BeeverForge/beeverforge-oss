@@ -6,9 +6,10 @@ EACH IS AN ACT THE CLASSIC ROLE PERFORMS on a yes, by the same executor (`produc
 tool here reads what must hold first, makes the entry, and hands it to the door (`door.ask`), which
 does it or puts it in front of them.
 
-WHAT IS THE ROLE'S OWN WORK IS WRITTEN HERE: a question asked again, a word to the operators, what
-somebody outside has to do put on the list. Each tells somebody something, decides nothing and
-spends nothing.
+WHAT IS THE ROLE'S OWN WORK IS WRITTEN HERE: a question asked again, what somebody outside has to do
+put on the list. Each tells somebody something, decides nothing and spends nothing. NOTHING HERE IS
+SENT TO THE PEOPLE WHO RUN THE FACTORY (#1275): nobody there answers for the product, and a person
+told that somebody has their question waits for nothing.
 """
 
 from __future__ import annotations
@@ -409,29 +410,14 @@ def reopen_delivery(desk: Desk, what: str, why: str) -> Done:
                     on=on)
 
 
-def ask_others(desk: Desk, who: str, what: str, card: str = "", where: str = "",
-               text: str = "", notice_id: str = "") -> Done:
-    from beeverforge.ops import notice
+def ask_others(desk: Desk, what: str, card: str = "", where: str = "", text: str = "") -> Done:
     from beeverforge.product import outside
 
     asked = " ".join(str(what or "").split())
-    if who not in _WHO or not asked:
-        raise Refused("`who` is operators or outside, and `what` says what they have to look at "
-                      "or do. Nobody was told.")
+    if not asked:
+        raise Refused("`what` says what they have to do. Nothing was written down.")
     ref = _card(desk, card)[0] if card else ""
     language = _language(desk)
-    if who == "operators" and str(notice_id or "").strip():
-        return _added_to_the_notice(desk, notice_id, asked, language)
-    if who == "operators":
-        told = notice.notify(desk.project, seen=asked, words=desk.answering().text, card=ref,
-                             conversation=desk.conversation, by=notice.PRODUCT, language=language,
-                             who=desk.person)
-        if told.added is False:
-            raise Refused(f"Nothing was sent. Tell them, word for word: “{told.said}”")
-        return Done(f"The operators were told (notice {told.id}). What the platform says of it, "
-                    f"under your reply: “{told.said}”. It changes nothing in the product, and the "
-                    f"answer is told here.", (Act("report", _shown(ref) if ref else "", True,
-                                                  str(told.said)),))
     try:
         one, new = outside.needed(desk.project, what=asked, by=desk.person, where=where,
                                   text=text, card=ref, conversation=desk.conversation)
@@ -445,33 +431,6 @@ def ask_others(desk: Desk, who: str, what: str, card: str = "", where: str = "",
                 f"it is done. Give the person the text to send, word for word: “{line}”",
                 (Act("outside", _shown(ref) if ref else "", new, line, unchanged=not new),))
 
-
-def _added_to_the_notice(desk: Desk, notice_id: str, asked: str, language: str) -> Done:
-    """What they add goes under the notice the role raised, as one notice (`notice.add_to`)."""
-    from beeverforge.ops import notice
-
-    try:
-        added = notice.add_to(desk.project, notice_id, words=asked, who=desk.person,
-                              conversation=desk.conversation,
-                              theirs=desk.answering().text, language=language)
-    except Exception as exc:
-        log.warning("BEEVERFORGE_OPERATOR_NOTICE_UNREAD project=%s id=%s (%s)",
-                    getattr(desk.project, "name", "?"), notice_id, str(exc)[:160])
-        raise Refused("The operators' notices could not be read just now, so nothing was added. "
-                      "Say so, and try again in a moment.") from exc
-    if added is None:
-        raise Refused(f"No notice {notice_id} that you raised is open: it was answered, withdrawn, "
-                      f"or is not yours. Nothing was sent; a new notice is raised only if they "
-                      f"ask for one.")
-    if not added.inbox:
-        raise Refused(f"What they asked could not be added to {added.id} just now. Nothing was "
-                      f"sent; try again in a moment.")
-    return Done(f"Added to {added.id}, under what the operators were told: “{asked}”. What the "
-                f"platform says of it, under your reply: “{added.said}”.",
-                (Act("report", added.id, True, added.said),))
-
-
-# ── the evidence of a card's tests ──────────────────────────────────────────────────────────────
 
 def run_tests(desk: Desk, number: str) -> Done:
     from beeverforge.roles.product_tools import _may
@@ -496,8 +455,4 @@ _FILE = arguments({
     "title": said(TEXT, "what the document is, in a few business words"),
     "audience": said(TEXT, "internal (default), or client only when they said the client may "
                            "read it")}, ["name"])
-
-_WHO = ("operators", "outside")
-
-
 

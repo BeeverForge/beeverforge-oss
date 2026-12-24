@@ -128,6 +128,48 @@ def test_the_hourly_round_starts_a_late_change_with_the_requirements_word(runnin
     assert [o["build"] for o in running.orders] == [True]
 
 
+def test_whoever_asked_hears_that_the_work_could_not_be_started_twice(running, monkeypatch):
+    """It was let go and said to the factory's operators alone: whoever asked heard nothing, and
+    only their word starts it again."""
+    from beeverforge.product import door
+    from beeverforge.roles import prepared
+
+    told, lead = [], []
+
+    async def announce(project, **k):
+        told.append(k)
+
+    monkeypatch.setattr(door, "announce", announce)
+    monkeypatch.setattr(prepared, "tell_the_tech_lead",
+                        lambda project, **k: lead.append(k["what"]) or True)
+    breakdown(running, build=True)
+    running.now["on"] = False
+    monkeypatch.setattr(outbox, "start", lambda project, row: "failed")
+    late = time.time() + outbox.OWED_AFTER + 1
+    assert outbox.pump(running.project, now=late) == []
+    [one] = told
+    assert one["conversation"] == ROOM and "REQ-0001" in one["text"]
+    assert "ask me to prepare it again" in one["text"] and "operators" not in one["text"]
+    assert len(lead) == 1
+    assert outbox.pump(running.project, now=late) == [] and len(told) == 1
+
+
+@pytest.mark.parametrize("how", [outbox.LET_GO, "waits"])
+def test_nobody_is_asked_to_start_again_what_asking_would_not_start(running, monkeypatch, how):
+    """Its requirement was taken back, or the product has no code yet: that is not a failure."""
+    from beeverforge.roles import prepared
+
+    told = []
+    monkeypatch.setattr(prepared, "never_began", lambda project, row: told.append(row["id"]))
+    breakdown(running, build=True)
+    running.now["on"] = False
+    monkeypatch.setattr(outbox, "start", lambda project, row: how)
+    assert outbox.pump(running.project, now=time.time() + outbox.OWED_AFTER + 1) == []
+    assert told == []
+    [row] = [r for r in outbox.rows(running.project) if r["kind"] == outbox.BREAKDOWN]
+    assert row["state"] == outbox.LET_GO and "engine" not in row["why"]
+
+
 def test_the_note_of_a_change_from_another_conversation_does_not_say_here(running):
     running.session.project.product.admins.append("bruno")
     breakdown(running, build=True)

@@ -316,31 +316,13 @@ def said_to_it(ex, kept: Kept, *, opens: bool, again: bool, arrival_ts: str, sen
 
 def _what_is_open(ex, desk: Desk, asked: open_questions.Found) -> str:
     """What stands between the platform and this person as their message arrives, read from the
-    records: the questions open for them, what was shown and their message did not agree to, the
-    notices of this conversation, and the language they are answered in."""
+    records: the questions open for them, what was shown and their message did not agree to, and
+    the language they are answered in."""
     language = "Answer in the language their message is written in."
     from beeverforge.roles import news
 
     return "\n\n".join(x for x in (news.untold(desk.home), open_questions.told(asked),
-                                   waiting.told(desk),
-                                   _the_notices_raised_here(ex), language) if x)
-
-
-def _the_notices_raised_here(ex) -> str:
-    """The notices to the operators raised from this conversation and not answered yet, by id: "the
-    existing notice" of a person's message has one, and what they add goes under it."""
-    from beeverforge.ops import notice
-
-    try:
-        rows = notice.raised_in(ex.project, ex.thread)
-    except Exception as exc:  # noqa: BLE001 — said, never "there is none"
-        log.warning("BEEVERFORGE_ROLE_NOTICES_UNREAD project=%s (%s)",
-                    getattr(ex.project, "name", "?"), str(exc)[:160])
-        return "Whether a notice of yours to the operators is open could not be read this turn."
-    return "" if not rows else (
-        "Your notices to the operators that are still open, from this conversation (what the "
-        "person adds goes under one with `ask_others` and its `notice_id`):\n"
-        + "\n".join(f"- {ident}: “{seen}”" for ident, seen in rows))
+                                   waiting.told(desk), language) if x)
 
 
 def _looking_at(ex) -> str:

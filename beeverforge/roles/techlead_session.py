@@ -308,7 +308,8 @@ def next_stop(project, *, now: datetime | None = None, jobs=None, cards=None, st
         _the_others_while_busy(project, at_home, found, kept, first, now)
         return None
     for stop in _a_persons_now(found, told, first, now):
-        _hand_over(project, at_home, stop, told.get(stop.key) or {})
+        if not _hand_over(project, at_home, stop, told.get(stop.key) or {}):
+            continue
         told[stop.key] = {**(told.get(stop.key) or {}), "given_up": now.isoformat()}
     _write(at_home, {"seen": seen, "told": told, "first": first})
     stop_waiting.clear(at_home)
@@ -322,7 +323,8 @@ def _the_others_while_busy(project, at_home: Path, found: list[Wake], kept: Mapp
     told = dict(kept.get("told") or {})
     over = _a_persons_now(found, told, first, now)
     for stop in over:
-        _hand_over(project, at_home, stop, told.get(stop.key) or {})
+        if not _hand_over(project, at_home, stop, told.get(stop.key) or {}):
+            continue
         _row(at_home, stop, lambda row: {**row, "given_up": now.isoformat()})
         told[stop.key] = {**(told.get(stop.key) or {}), "given_up": now.isoformat()}
     new = {stop.key: first[stop.key] for stop in found if stop.key not in (kept.get("first") or {})}
@@ -503,15 +505,17 @@ def _the_board(project):
     return rows or [], module._stages(rows or [])
 
 
-def _hand_over(project, at_home: Path, stop: Wake, row: Mapping) -> None:
+def _hand_over(project, at_home: Path, stop: Wake, row: Mapping) -> bool:
     """A person is told, once: of a stop the session was told of as often as it is told of one and
-    that is still there, or of one NOBODY COULD TELL it. With what it found and tried."""
+    that is still there, or of one NOBODY COULD TELL it. With what it found and tried. Whether
+    somebody was: False is tried again at the next look."""
     from beeverforge.roles import handed_over
 
     log.warning("BEEVERFORGE_TECHLEAD_WORN_OUT project=%s stop=%s told %d times, unanswered %d",
                 getattr(project, "name", "?"), stop.key, int(row.get("times") or 0),
                 int(row.get("missed") or 0))
-    handed_over.to_people(project, stop, handed_over.what_it_tried(project, stop, row, at_home))
+    return bool(handed_over.to_people(
+        project, stop, handed_over.what_it_tried(project, stop, row, at_home)))
 
 
 # ── what is kept of it ───────────────────────────────
