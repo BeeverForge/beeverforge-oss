@@ -9146,9 +9146,11 @@ class _LiveWorld:
         if found[ref] is not None:
             return found[ref]
         answer = ready.before_the_lane(self.proj, ref, by="the Tech Lead")
-        if answer.could_not_run:
+        if answer.could_not_run and not ready.starts_unchecked(self.proj, answer):
             # the door could not run either: in shadow it would start the card unjudged
-            # (`ok` with `could_not_run`), and the Tech Lead still does not call it ready
+            # (`ok` with `could_not_run`), and the Tech Lead still does not call it ready. AT A
+            # GATE, THE THIRD DOOR IN A ROW STARTS THE CARD, told on it (#965): it is queued then,
+            # or the note would say it starts while a broken check kept it out for ever
             log.warning("BEEVERFORGE_QUEUE_UNCHECKED [%s] the start check did not run for #%s "
                         "(%s) — the card is not queued", self.proj.name, ref,
                         answer.could_not_run[:160])

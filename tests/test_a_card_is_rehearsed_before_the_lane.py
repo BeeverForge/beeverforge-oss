@@ -1536,6 +1536,23 @@ def test_the_ask_to_queue_asks_the_same_door(world):
     assert live.verdict(_tracker(world).get_ticket(fine)) is None
 
 
+def test_the_ask_to_queue_takes_the_card_the_third_door_starts_unchecked(world):
+    from beeverforge.actions.catalog import _LiveWorld
+    from beeverforge.product import techlead_asks
+
+    ref = queued(world)
+    card = _tracker(world).get_ticket(ref)
+    live = _LiveWorld(world.project, _tracker(world), _board(world),
+                      SimpleNamespace(id="ana", via="panel"))
+    world.model.down = "the model is not answering"
+
+    held = [live.verdict(card) for _ in range(ready.TRIES - 1)]
+
+    assert all(v is not None and v.kinds == (techlead_asks.UNCHECKED,) for v in held)
+    assert live.verdict(card) is None, "the third door starts it, and the Tech Lead queues it"
+    assert [c for c in comments(world, ref) if "starts without its check" in c]
+
+
 def test_the_attended_run_asks_the_same_door_and_runs_a_refused_card_only_when_forced(
         world, monkeypatch):
     from typer.testing import CliRunner

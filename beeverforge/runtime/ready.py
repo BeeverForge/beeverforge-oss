@@ -740,6 +740,13 @@ def _check_failed(project, ref: str, why: str, *, by: str) -> Ready:
     return Ready(ok=True, card=card, kind=NOT_REHEARSED, could_not_run=why[:300])
 
 
+def starts_unchecked(project, answer: Ready) -> bool:
+    """Whether `answer` is the gate's start after `TRIES` failed checks (`_check_failed`): the one
+    unjudged start a card is told of, and one the Tech Lead may queue. In shadow an unjudged start
+    is the door holding nothing, which is no reason to call a card ready."""
+    return bool(answer.ok and answer.could_not_run and mode_of(project) != SHADOW)
+
+
 def _say_it_started_unchecked(project, ref: str, sentence: str, why: str, tries: int) -> None:
     """One note on the card: it starts without its check, and why. NEVER RAISES."""
     from beeverforge.runtime.boxed_job import redact
