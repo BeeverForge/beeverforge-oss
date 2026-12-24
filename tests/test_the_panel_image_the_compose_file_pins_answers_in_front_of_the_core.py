@@ -1,6 +1,6 @@
-"""The panel image the compose file pins answers, in front of the core (BeeverForge/beeverforge-panel#9).
+"""The panel image the compose file pins answers, in front of the core, and four rows go back.
 
-ADR-0059 D4: a core release is tested with the panel digest its compose file names, and a core
+BeeverForge/beeverforge-panel#9 and #20. ADR-0059 D4: a core release is tested with the panel digest its compose file names, and a core
 release cut when no panel release has passed the core's tests keeps the digest the previous release
 named. This module is that test. CI's integration job runs it on every pull request and every push
 to `main`, and the nightly release cuts only a `main` whose CI is green, so the digest a release's
@@ -14,21 +14,21 @@ TWO HALVES.
      it emulated, or not at all), and the tag must still name that digest, or the version a reader
      sees in the file is not the one that runs.
 
-  2. THE SERVICE, AS THE COMPOSE FILE WRITES IT. This file's own `panel` service, brought up by
-     `docker compose` twice: first as shipped, when no container of it may start, then with the
-     three rows that turn it on, when it runs beside a core still answering on a port of its own
-     (which of the two holds PANEL_PORT is read from the file, by
-     `test_the_new_panel_is_a_service_a_deployment_turns_on.py`, and Docker picks every port
-     here). Through it: the panel's page on the deployment's host, never framed;
-     every other path to the core as it was asked; a host under the preview domain to the core
-     whole. Those are the image's promises (ADR-0059 D4), and they hold only if this file wires it
-     to the core the way the image expects: by the core's service name, over the compose network's
-     DNS, with the core's preview domain.
+  2. THE SERVICE, AS THE COMPOSE FILE WRITES IT. ONE RUNNING STACK, brought up by `docker compose`
+     as shipped, taken by the way back (ADR-0059 D7) and returned from it, on the same two host
+     ports throughout, because what can go wrong is one service taking a port the other still
+     holds. On the way back the panel's image is given a name no registry answers for, so an `up`
+     that pulled it would fail. As shipped, through the panel: its page on the deployment's host at
+     every address the core's own page has, never framed; every other path to the core as it was
+     asked; a host under the preview domain to the core whole. Those are the image's promises
+     (ADR-0059 D4), and they hold only if this file wires it to the core the way the image expects:
+     by the core's service name, over the compose network's DNS, with the core's preview domain.
 
 A STAND-IN FOR THE CORE, under the core's own service name `core`. The core runs from the worker
 image, several gigabytes that a pull request does not build, and what is under test here is the
 panel's image and this file's wiring of it. The stand-in answers every request with what reached
-it: the path, the Host and the X-Forwarded-Proto. It runs on `python:3.12-slim`, which the suite's
+it: the path, the Host and the X-Forwarded-Proto, and with the front-end setting it was started
+with. It runs on `python:3.12-slim`, which the suite's
 other Docker tests already need. The core's own answers through the image are
 BeeverForge/beeverforge-panel's browser suite, run against a core in its CI.
 
@@ -70,7 +70,7 @@ PREVIEW_HOST = "web--acme--7.preview.localhost"
 #: The stand-in core: every request answered with what reached it, as JSON. No `$` in it, because
 #: Compose interpolates the override file this is written into.
 STAND_IN = """
-import http.server, json
+import http.server, json, os
 class Answer(http.server.BaseHTTPRequestHandler):
     def answer(self):
         body = json.dumps({"stand_in": "core", "path": self.path,
@@ -78,6 +78,7 @@ class Answer(http.server.BaseHTTPRequestHandler):
                            "proto": self.headers.get("X-Forwarded-Proto")}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
+        self.send_header("X-Core-Page", os.environ.get("BEEVERFORGE_DEFAULT_FRONT_END", "unset"))
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -216,15 +217,22 @@ def _ask(port: int, path: str, headers: dict[str, str] | None = None) -> Answer:
 
 
 @dataclass
+class Seen:
+    """One state of the stack: the panel's containers, and who answers on each of the two ports."""
+
+    containers: list[str]
+    on_the_panels_port: Answer
+    #: None when nothing listens there.
+    on_the_cores_port: Answer | None
+
+
+@dataclass
 class Stack:
-    #: The host ports Docker gave the new panel and the core, turned on.
+    #: The two host ports, the same in every state.
     panel_port: int = 0
     core_port: int = 0
-    #: Which containers of the new panel ran, as shipped and turned on.
-    off_containers: list[str] = field(default_factory=list)
-    on_containers: list[str] = field(default_factory=list)
-    #: What answered on the core's port as shipped.
-    off_core: Answer | None = None
+    #: As shipped, on the way back, and returned from it.
+    states: dict[str, Seen] = field(default_factory=dict)
 
 
 def _override(where: Path) -> Path:
@@ -249,30 +257,40 @@ def _override(where: Path) -> Path:
     return path
 
 
+def _no_such_panel(where: Path) -> Path:
+    """The panel's image under a name nothing serves (port 1 of this machine): any pull fails."""
+    path = where / "no-such-panel.yml"
+    path.write_text(f"services:\n  {NEW_PANEL}:\n    image: 127.0.0.1:1/no-such-panel:v0\n")
+    return path
+
+
 @pytest.fixture(scope="module")
 def stack(tmp_path_factory):
-    """The compose file's own `panel` and a stand-in core, up as shipped, then turned on."""
+    """The compose file's own `panel` and a stand-in core: as shipped, gone back, returned."""
     for image in (STAND_IN_IMAGE, SERVICES[NEW_PANEL]["image"]):
         _pulled(image)
     here = tmp_path_factory.mktemp("new-panel")
     project = f"bf-panel9-{uuid.uuid4().hex[:8]}"
     held = Stack()
-    # PORT 0: DOCKER PICKS A FREE ONE AND `docker compose port` SAYS WHICH. A port this process
-    # finds free and hands over can be taken before Docker binds it, and under Docker Desktop a
-    # port its proxy still holds looks free from here: the stack then failed to start, now and
-    # then, for a reason that was never the panel's. Which service takes PANEL_PORT is what
-    # `test_the_new_panel_is_a_service_a_deployment_turns_on.py` reads from the file.
+    # PORT 0 FIRST: DOCKER PICKS TWO FREE ONES AND `docker compose port` SAYS WHICH. A port this
+    # process finds free and hands over can be taken before Docker binds it, and under Docker Desktop
+    # a port its proxy still holds looks free from here: the stack then failed to start, now and
+    # then, for a reason that was never the panel's. The states are run on those two, by number.
     example = (ROOT / ".env.compose.example").read_text()
-    off = here / "off.env"
-    off.write_text(f"{example}\nPANEL_PORT=0\n")
-    on = here / "on.env"
-    on.write_text(f"{example}\nPANEL_PORT=0\nBEEVERFORGE_PANEL_REPLICAS=1\n"
-                  f"BEEVERFORGE_PANEL_PULL=missing\nBEEVERFORGE_CORE_PORT=0\n")
-    files = ["-f", str(COMPOSE), "-f", str(_override(here))]
 
-    def compose(env_file: Path, *argv: str, timeout: float = 180.0) -> str:
+    def env(name: str, **rows: object) -> Path:
+        path = here / f"{name}.env"
+        path.write_text(example + "\n" + "".join(f"{key}={value}\n" for key, value in rows.items()))
+        return path
+
+    files = ["-f", str(COMPOSE), "-f", str(_override(here))]
+    unpullable = ("-f", str(_no_such_panel(here)))
+    any_ports = env("any-ports", PANEL_PORT=0, BEEVERFORGE_CORE_PORT=0)
+
+    def compose(env_file: Path, *argv: str, more: tuple[str, ...] = (),
+                timeout: float = 180.0) -> str:
         done = _run("docker", "compose", "-p", project, "--project-directory", str(ROOT), *files,
-                    "--env-file", str(env_file), *argv, timeout=timeout)
+                    *more, "--env-file", str(env_file), *argv, timeout=timeout)
         assert done.returncode == 0, (
             f"docker compose {' '.join(argv)} failed:\n{done.stderr.strip()[-1500:]}")
         return done.stdout
@@ -284,23 +302,35 @@ def stack(tmp_path_factory):
         """The host port Docker gave `service`'s `port`, from `127.0.0.1:<port>`."""
         return int(compose(env_file, "port", service, str(port)).strip().rsplit(":", 1)[1])
 
+    def reach(state: str, env_file: Path, *, want_core: bool, more: tuple[str, ...] = ()) -> None:
+        # EVERY SERVICE THE STACK HAS HERE, by one `up -d` and nothing else: what a person runs.
+        compose(env_file, "up", "-d", NEW_PANEL, CORE, more=more)
+        answer = _ready(held.panel_port, want_core=want_core)
+        try:
+            beside = _ask(held.core_port, "/a/path")
+        except OSError:
+            beside = None
+        held.states[state] = Seen(containers(env_file), answer, beside)
+
     try:
-        compose(off, "up", "-d", NEW_PANEL, CORE)
-        held.off_containers = containers(off)
-        held.off_core = _ready(published(off, CORE, 8787), want_core=True)
-        compose(on, "up", "-d", NEW_PANEL, CORE)
-        held.on_containers = containers(on)
-        held.panel_port = published(on, NEW_PANEL, 8080)
-        held.core_port = published(on, CORE, 8787)
-        _ready(held.panel_port, want_core=False)
+        compose(any_ports, "up", "-d", NEW_PANEL, CORE)
+        held.panel_port = published(any_ports, NEW_PANEL, 8080)
+        held.core_port = published(any_ports, CORE, 8787)
+        shipped = env("shipped", PANEL_PORT=held.panel_port, BEEVERFORGE_CORE_PORT=held.core_port)
+        back = env("back", PANEL_PORT=held.panel_port, BEEVERFORGE_PANEL_REPLICAS=0,
+                   BEEVERFORGE_PANEL_PULL="never", BEEVERFORGE_CORE_PAGE="on",
+                   BEEVERFORGE_CORE_PORT=held.panel_port)
+        reach("shipped", shipped, want_core=False)
+        reach("back", back, want_core=True, more=unpullable)
+        reach("returned", shipped, want_core=False)
         yield held
     except AssertionError as failed:
-        logs = _run("docker", "compose", "-p", project, *files, "--env-file", str(on), "logs",
+        logs = _run("docker", "compose", "-p", project, *files, "--env-file", str(any_ports), "logs",
                     "--tail", "40", timeout=60)
         raise AssertionError(f"{failed}\n--- the stack's log ---\n{logs.stdout[-4000:]}") from None
     finally:
         _run("docker", "compose", "-p", project, "--project-directory", str(ROOT), *files,
-             "--env-file", str(off), "down", "-v", "--remove-orphans", "--timeout", "2",
+             "--env-file", str(any_ports), "down", "-v", "--remove-orphans", "--timeout", "2",
              timeout=120)
 
 
@@ -321,17 +351,48 @@ def _ready(port: int, *, want_core: bool) -> Answer:
                          f"within {READY_WITHIN_S:g}s: {said}")
 
 
-def test_as_shipped_no_container_of_the_new_panel_starts_and_the_core_answers(stack):
-    assert stack.off_containers == [], "the new panel started on a file that did not turn it on"
-    assert stack.off_core is not None and stack.off_core.stand_in() is not None
+@pytest.mark.parametrize("state", ["shipped", "returned"])
+def test_the_panel_answers_and_the_core_keeps_a_port_of_its_own_with_its_page_off(stack, state):
+    seen = stack.states[state]
+    assert len(seen.containers) == 1, seen.containers
+    assert b'<div id="root">' in seen.on_the_panels_port.body
+    assert seen.on_the_cores_port is not None
+    assert seen.on_the_cores_port.stand_in() == {
+        "stand_in": "core", "path": "/a/path", "host": f"127.0.0.1:{stack.core_port}", "proto": None}
+    assert seen.on_the_cores_port.headers["x-core-page"] == "off"
 
 
-def test_turned_on_the_new_panel_runs_and_the_core_keeps_a_port_of_its_own(stack):
-    assert len(stack.on_containers) == 1, stack.on_containers
-    assert stack.core_port != stack.panel_port
-    beside = _ask(stack.core_port, "/a/path")
-    assert beside.stand_in() == {"stand_in": "core", "path": "/a/path",
-                                 "host": f"127.0.0.1:{stack.core_port}", "proto": None}
+def test_on_the_way_back_the_core_alone_answers_with_its_page_on_and_no_panel_is_pulled(stack):
+    """A RUNNING STACK TOOK IT, in one `up -d`, with the panel's image under a name no registry
+    answers for: a file that asked Compose to pull it would have failed there."""
+    seen = stack.states["back"]
+    assert seen.containers == [], "a container of the panel is still there on the way back"
+    assert seen.on_the_panels_port.stand_in() is not None
+    assert seen.on_the_panels_port.headers["x-core-page"] == "on"
+    assert seen.on_the_cores_port is None, "the core still publishes the port it left"
+
+
+def _the_cores_pages() -> list[str]:
+    """An address for every route the core serves its own page at, read from the app."""
+    from fastapi.routing import APIRoute
+
+    from beeverforge.api import app
+
+    pages = [route.path for route in app.app.routes
+             if isinstance(route, APIRoute) and "_page" in route.endpoint.__code__.co_names]
+    return [path.replace("{project}", "acme").replace("{issue}", "12")
+            .replace("{ref:path}", "acme%2Fweb%2312").replace("{ref}", "12") for path in pages]
+
+
+def test_every_address_a_person_may_have_kept_lands_on_the_panels_page(stack):
+    """BeeverForge/beeverforge-panel#20: a bookmark, a link in a card's comment, a link in a chat."""
+    pages = _the_cores_pages()
+    assert {"/", "/p/acme/card/acme%2Fweb%2312", "/p/acme/pr/12", "/p/acme/preview/acme%2Fweb%2312",
+            "/logs/acme/12", "/product/acme"} <= set(pages), pages
+    for path in pages:
+        answer = _ask(stack.panel_port, path)
+        assert answer.status == 200 and b'<div id="root">' in answer.body, (
+            path, answer.status, answer.body[:200])
 
 
 def test_the_page_is_the_panels_and_it_is_never_framed(stack):

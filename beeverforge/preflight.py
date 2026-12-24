@@ -47,7 +47,8 @@ from dataclasses import dataclass, field
 # above. `_fail`'s signature is the enforcement — you cannot construct a failing finding without
 # saying what to do about it — so importing it is importing the rule, while re-declaring three
 # one-line constructors here would be re-declaring the rule and letting it drift.
-from beeverforge.listeners import LISTENERS
+from beeverforge import way_back
+from beeverforge.listeners import CORE, PANEL, PUBLISHED_BY_COMPOSE
 from beeverforge.onboarding.deployment import UnusableHome, UnusableWorkDir
 from beeverforge.onboarding.readiness import LOCAL, Finding, _fail, _ok, _unanswered
 
@@ -69,9 +70,10 @@ DISK_HEADROOM_BYTES = 12 * 1024 * 1024 * 1024
 #: The ports the stack publishes, and the variable each is overridden by — READ FROM THE ONE
 #: DEFINITION (`beeverforge/listeners.py`, #183), which grew out of this very table: it named the
 #: three listeners and the variable for each, and only preflight read it, while `up`, `init`, the
-#: doctor and every consumer kept a literal of their own.
+#: doctor and every consumer kept a literal of their own. The core's own port is the fourth, from
+#: the switch to the new panel (BeeverForge/beeverforge-panel#20).
 PUBLISHED_PORTS: tuple[tuple[str, str, int], ...] = tuple(
-    (listener.name, listener.port_var, listener.default_port) for listener in LISTENERS)
+    (listener.name, listener.port_var, listener.default_port) for listener in PUBLISHED_BY_COMPOSE)
 
 
 @dataclass
@@ -131,6 +133,9 @@ class Probes:
     #: deployment names, and how the panel reaches it. Empty = none named, previews off. A
     #: DEFAULT, so a probe set written before previews existed still builds.
     preview_rows: Callable[[], dict[str, str]] = lambda: {}
+    #: The deployment's settings, for the rows that say what answers on the panel's port
+    #: (`way_back.py`, BeeverForge/beeverforge-panel#20). Empty = the panel, as shipped.
+    panel_rows: Callable[[], dict[str, str]] = lambda: {}
 
 
 @dataclass
@@ -213,6 +218,7 @@ def check(probes: Probes) -> Report:
         _guarded("docker_compose", lambda: _compose(probes)),
         _guarded("architecture", lambda: _architecture(probes)),
         _guarded("ports", lambda: _ports(probes)),
+        _guarded("way_back", lambda: _way_back(probes)),
         _guarded("disk", lambda: _disk(probes)),
         _guarded("work_dir", lambda: _work_dir(probes)),
         _guarded("box_image", lambda: _box_image(probes)),
@@ -287,6 +293,20 @@ def _ports(p: Probes) -> Finding:
         "ports", f"already in use: {listed}",
         f"stop whatever holds them, or put {overrides} in .env.compose — every published port is "
         f"overridable precisely so running this does not mean stopping something else", on=LOCAL)
+
+
+def _way_back(p: Probes) -> Finding:
+    """What answers on the panel's port, or the row that keeps the file from saying it whole.
+
+    `docker compose up -d` exits 0 on a file with part of the way back, and nothing answers on the
+    port a person types (`way_back.py`), so it is named here, before the stack starts."""
+    rows = p.panel_rows()
+    why = way_back.refusal(rows)
+    if why:
+        return _fail("way_back", why,
+                     "the four rows are in .env.compose.example, under THE WAY BACK: write them "
+                     "all in .env.compose, or none of them", on=LOCAL)
+    return _ok("way_back", f"{PANEL.port_var} answers with {way_back.serves(rows)}", on=LOCAL)
 
 
 def _disk(p: Probes) -> Finding:
@@ -657,6 +677,10 @@ def _probe_ports() -> tuple[tuple[str, int], ...]:
     for what, variable, default in PUBLISHED_PORTS:
         raw = (settings.get(variable) or "").strip()
         out.append((what, int(raw) if raw.isdigit() else default))
+    # ON THE WAY BACK THE CORE HOLDS THE PANEL'S PORT AND NO PANEL IS STARTED: one port, not two.
+    held = dict(out)
+    if held[CORE.name] == held[PANEL.name]:
+        out.remove((CORE.name, held[CORE.name]))
     return tuple(out)
 
 
@@ -769,6 +793,7 @@ def probes_for_this_machine() -> Probes:
         ports=_probe_ports,
         preview_rows=lambda: {k: v for k, v in _settings().items()
                               if k.startswith("BEEVERFORGE_PREVIEW_")},
+        panel_rows=_settings,
     )
 
 

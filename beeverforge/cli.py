@@ -1291,6 +1291,17 @@ def init_deployment(
             raise typer.Exit(2)
         work_dir = written
 
+    if answers.runtime == "compose":
+        # PART OF THE WAY BACK IS REFUSED BEFORE IT REPLACES A FILE THAT RAN
+        # (BeeverForge/beeverforge-panel#20). The rows are only ever a person's, kept from the file
+        # above, and every upgrade through the installer comes by here before it starts the stack.
+        from beeverforge import envfile, way_back
+
+        why = way_back.refusal(envfile.parse(text))
+        if why:
+            typer.echo(f"✗ {_shown(dest)}: {why}, and re-run. Nothing was changed.")
+            raise typer.Exit(2)
+
     # CREATED HERE RATHER THAN LEFT TO DOCKER, and that is the whole point of moving it out of
     # /var/lib. An absent bind source is not an error to Docker: the daemon creates it, owned by
     # ROOT, and the stack comes up looking healthy — the ownership surprises the operator later,
@@ -4285,6 +4296,8 @@ def serve(
     port: int = typer.Option(_PANEL.default_port, help="Bind port"),
 ) -> None:
     """Serve the web panel (observability + management) at http://host:port."""
+    import os
+
     import uvicorn
 
     # The panel module no longer loads `.env` on import (a library must not mutate the process's
@@ -4302,6 +4315,18 @@ def serve(
     from beeverforge.observability import logs
 
     logs.configure()
+    # THE COMPOSE STACK'S CORE REFUSES PART OF THE WAY BACK (BeeverForge/beeverforge-panel#20): a
+    # person who only ran `docker compose up -d` met no other check, and Compose exits 0 on a file
+    # that leaves the panel's port with nobody on it. Asked there alone, by the role its file sets:
+    # the rows are that file's, and `beeverforge up` moves its panel with none of them.
+    if (os.environ.get("BEEVERFORGE_ROLE") or "").strip() == PANEL_ROLE:
+        from beeverforge import way_back
+
+        why = way_back.refusal(os.environ)
+        if why:
+            log.error("BEEVERFORGE_WAY_BACK_REFUSED .env.compose: %s, then run `docker compose "
+                      "--env-file .env.compose up -d` again", why)
+            raise typer.Exit(2)
     # SAY WHICH BUILD SERVES THIS PAGE, where the other halves can read it (#135). Symmetric with
     # the worker: whichever half was not rebuilt is the stale one, and the deployment can only name
     # it if both announce. Here rather than at import — a library that writes files when it is

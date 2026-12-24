@@ -259,21 +259,30 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
 
 ### The default front end, on or off
 
-**`BEEVERFORGE_DEFAULT_FRONT_END`** — `on` (the default) or `off`. The panel's page is BeeverForge's
-default front end, and it uses the same API any other front end would. With `off`, the panel's
-process serves the API (`/api/*`), its two streams (`/api/stream`, `/api/product/stream`), the
-sign-in (`/auth/*`) and the previews, and no page: `/`, `/p/…`, `/product/…` and `/logs/…` answer
-404, saying why. Turn it off when a deployment has screens of its own; a dashboard served from
-another origin is admitted by `BEEVERFORGE_PANEL_ORIGINS`. A value that is neither `on` nor `off`
-keeps the page on, and the log says so. `beeverforge init` writes the line into `.env.compose`.
+**`BEEVERFORGE_DEFAULT_FRONT_END`** — `on` (the default) or `off`: whether the core serves the page
+it carries, which uses the same API any other front end would. With `off`, the core serves the API
+(`/api/*`), its two streams (`/api/stream`, `/api/product/stream`), the sign-in (`/auth/*`) and the
+previews, and no page: `/`, `/p/…`, `/product/…` and `/logs/…` answer 404, saying why. A dashboard
+served from another origin is admitted by `BEEVERFORGE_PANEL_ORIGINS`. A value that is neither `on`
+nor `off` keeps the page on, and the log says so.
 
-The panel rebuilt in React ([BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel),
-[ADR-0059](adr/0059-the-react-panel-replaces-panel-html.md)) is such a front end, served by an
-image of its own in front of the core on the same address: in the compose stack it is the service
-`panel`, off until `.env.compose` turns it on ([ONBOARDING, the new panel](ONBOARDING.md#the-new-panel)).
-Turning it on does not change this setting: the core moves to the port `BEEVERFORGE_CORE_PORT`
-names and serves its page there as this setting says, until the switch
-([BeeverForge/beeverforge-panel#20](https://github.com/BeeverForge/beeverforge-panel/issues/20)).
+**On the compose stack this row is not read from `.env.compose`.** There the panel is an image of its
+own ([BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel),
+[ADR-0059](adr/0059-the-react-panel-replaces-panel-html.md)) in front of the core on the same
+address, and the compose file turns the core's page off. A `BEEVERFORGE_DEFAULT_FRONT_END` row that
+an earlier `beeverforge init` wrote changes nothing. Four rows, together, say otherwise
+([ONBOARDING, the new panel](ONBOARDING.md#the-new-panel)):
+
+| row | unset | the core's own page, for one release | no page: screens of your own |
+|---|---|---|---|
+| `BEEVERFORGE_PANEL_REPLICAS` | `1` | `0` | `0` |
+| `BEEVERFORGE_PANEL_PULL` | `missing` | `never` | `never` |
+| `BEEVERFORGE_CORE_PAGE` | `off` | `on` | `off`, written |
+| `BEEVERFORGE_CORE_PORT` | `8786` | the value of `PANEL_PORT` | the value of `PANEL_PORT` |
+
+`BEEVERFORGE_CORE_PORT` alone, set to any other free port, only moves the port the core answers on
+behind the panel. That port is on `PANEL_BIND` like the panel's: where that address is reached by
+other machines, keep it closed to them, because it is the same API without TLS.
 
 ## 4. Prod-release approvers (panel)
 

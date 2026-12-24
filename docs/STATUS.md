@@ -58,15 +58,17 @@ the box image on one machine, with no cloud account. Telemetry goes to a SQLite 
 (`BEEVERFORGE_METRICS_SINK=sqlite` in the compose file), and the cost dashboard reads the same
 file.
 
-**The new panel.** The panel rebuilt in React on the front-end API alone,
-[BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel)'s image, is the
-compose service `panel`, off until three rows of `.env.compose` turn it on
-([ONBOARDING, the new panel](ONBOARDING.md#the-new-panel)); the core's own page is the default
-until the switch ([BeeverForge/beeverforge-panel#20](https://github.com/BeeverForge/beeverforge-panel/issues/20)).
-Not settled: it does not yet do everything the core's page does (its
-[parity audit](https://github.com/BeeverForge/beeverforge-panel/blob/main/docs/PARITY.md) names each
-gap and its issue), and it has met the panel's simulator and a stand-in core, not a real deployment
-([BeeverForge/beeverforge-panel#19](https://github.com/BeeverForge/beeverforge-panel/issues/19)).
+**The panel.** The panel rebuilt in React on the front-end API alone,
+[BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel)'s image, is what
+the compose stack opens, in front of the core. For one release four rows of `.env.compose` go back
+to the page the core serves ([ONBOARDING, the new panel](ONBOARDING.md#the-new-panel)). Its
+[parity audit](https://github.com/BeeverForge/beeverforge-panel/blob/main/docs/PARITY.md) finds
+nothing of the old page missing, and it has been run against a real deployment
+([BeeverForge/beeverforge-panel#19](https://github.com/BeeverForge/beeverforge-panel/issues/19)). Not
+settled: two things were not driven there, "address comments" at the merge gate
+([BeeverForge/beeverforge-panel#471](https://github.com/BeeverForge/beeverforge-panel/issues/471))
+and a production approval
+([BeeverForge/beeverforge-panel#472](https://github.com/BeeverForge/beeverforge-panel/issues/472)).
 
 ---
 
