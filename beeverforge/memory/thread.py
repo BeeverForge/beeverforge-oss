@@ -326,7 +326,8 @@ def _cut_of(row: dict, scope: str) -> Cut | None:
 
 def read(project, thread: str) -> Cut | None:
     """The stored summary of one conversation, or None when it has none — or when the store cannot
-    be read, which is logged: the role then reads what fits, and the turn goes on."""
+    be read, which is logged: the role then reads what fits, and the turn goes on. RAISES
+    `sealed.NoInstallationKey`: a key that cannot be had is not a conversation with no summary."""
     if not thread:
         return None
     try:

@@ -266,6 +266,24 @@ def test_what_an_earlier_version_wrote_in_the_shape_of_a_sealed_text_is_still_re
     assert _texts(books, ANA) == [LOOKS_SEALED]
 
 
+@pytest.mark.parametrize("lost", ["the whole folder", "another folder in its place"])
+def test_a_lost_keys_folder_never_hands_the_cipher_to_a_reader(books, monkeypatch, tmp_path, lost):
+    """A backup does not carry the keys: restored without them, a line is no longer there."""
+    _said(books, ANA, PHRASE)
+    whole = sealed.seal(books, ANA, PHRASE, place="message")
+    monkeypatch.setenv(sealed.KEYS_ENV, str(tmp_path / "other-keys"))
+    if lost == "another folder in its place":
+        sealed.seal(books, "person:bruno", "somebody else's", place="message")
+
+    with pytest.raises(sealed.SealError):
+        sealed.unseal(books, ANA, whole, place="message")
+    try:
+        read = _texts(books, ANA)
+    except sealed.NoInstallationKey:
+        read = []
+    assert read == []
+
+
 def test_a_summary_whose_key_cannot_be_had_is_an_error_and_not_no_summary(books, monkeypatch):
     assert thread.write(books, ANA, thread.Cut(summary=PHRASE, notes="",
                                                through="2026-01-01T00:00:00+00:00", turns=2))

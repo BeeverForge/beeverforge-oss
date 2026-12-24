@@ -60,11 +60,12 @@ _SEALED = re.compile(r"bf1:[A-Za-z0-9+/]{38,}={0,2}")
 ESCAPE = "bf0:\x1f"
 ESCAPE_BYTES = b"bf0:\x00"
 
-#: WHAT WAS SEALED HERE SAYS SO, after its nonce: a stamp made from the keys folder's own id. A
-#: text written before there was sealing may have the shape of a sealed one, and its shape alone
-#: would make it a line whose key is gone, which is a line that is no longer there. The stamp is
-#: no secret and proves nothing to an enemy; it tells this installation's values from the rest
-#: without asking for a key, and stays true when the installation's key is moved to another source.
+#: WHAT WAS SEALED SAYS SO, after its nonce: a stamp made from the nonce itself. A text written
+#: before there was sealing may have the shape of a sealed one, and its shape alone would make it a
+#: line whose key is gone, which is a line that is no longer there. The stamp is no secret and
+#: proves nothing to an enemy; it tells a sealed value from a text without asking for a key. IT
+#: DOES NOT NAME THE KEYS FOLDER: a folder that is lost, or left out of a restored backup, would
+#: turn every sealed line into a text, and people and the model would be handed the cipher.
 _STAMP = 8
 
 #: A secret shorter than this is a placeholder somebody forgot, not a key.
@@ -145,7 +146,7 @@ def seal(project, conversation: str, text: str, *, place: str) -> str:
 
 
 def unseal(project, conversation: str, value, *, place: str):
-    """The text of a `value` sealed here; anything else as it is, so what was written before is
+    """The text of a sealed `value`; anything else as it is, so what was written before is
     read by the same code, whatever its shape. RAISES `Unopenable` when its key is gone."""
     return Opener(project, conversation).text(value, place=place)
 
@@ -166,10 +167,9 @@ class Opener:
     def __init__(self, project, conversation: str) -> None:
         self.scope, self.conversation = _scope(project), str(conversation)
         self._key: bytes | None = None
-        self._folder: str | None = None
 
     def text(self, value, *, place: str):
-        """What `value` says. A value that was not sealed here is returned as it is, the very
+        """What `value` says. A value that was not sealed is returned as it is, the very
         object: what was written before there was sealing, whatever its shape."""
         if not isinstance(value, str):
             return value
@@ -180,7 +180,7 @@ class Opener:
         try:
             raw = base64.b64decode(value[len(PREFIX):], validate=True)
         except ValueError:
-            return value    # nothing sealed here is written like this
+            return value    # nothing sealed is written like this
         opened = self._open(raw, place)
         return value if opened is None else opened.decode("utf-8", "surrogatepass")
 
@@ -193,11 +193,9 @@ class Opener:
         return data if opened is None else opened
 
     def _open(self, raw: bytes, place: str) -> bytes | None:
-        """What `raw` holds, or None when it was not sealed here."""
+        """What `raw` holds, or None when it was not sealed."""
         nonce, stamp, body = raw[:12], raw[12:12 + _STAMP], raw[12 + _STAMP:]
-        if self._folder is None:
-            self._folder = _folder_id()
-        if not self._folder or not hmac.compare_digest(stamp, _stamp(self._folder, nonce)):
+        if stamp != _stamp(nonce):
             return None
         if self._key is None:
             self._key = _conversation_key(self.scope, self.conversation, make=False)
@@ -215,14 +213,13 @@ def _encrypt(project, conversation: str, data: bytes, place: str) -> bytes:
         raise SealError("nothing is sealed without a conversation to seal it for")
     key = _conversation_key(scope, str(conversation), make=True)
     nonce = os.urandom(12)
-    return (nonce + _stamp(_folder_id(make=True), nonce)
+    return (nonce + _stamp(nonce)
             + AESGCM(key).encrypt(nonce, data, _aad(scope, str(conversation), place)))
 
 
-def _stamp(folder: str, nonce: bytes) -> bytes:
-    """What says a value was sealed by the installation that keeps its keys in `folder`."""
-    return hashlib.sha256(b"beeverforge bf1 sealed here\0" + folder.encode("ascii", "replace")
-                          + b"\0" + nonce).digest()[:_STAMP]
+def _stamp(nonce: bytes) -> bytes:
+    """What says a value was sealed, and is not a text of the same shape."""
+    return hashlib.sha256(b"beeverforge bf1 sealed\0" + nonce).digest()[:_STAMP]
 
 
 def _aad(scope: str, conversation: str, place: str) -> bytes:
