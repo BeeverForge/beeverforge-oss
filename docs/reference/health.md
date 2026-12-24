@@ -362,5 +362,6 @@ restore it by recreating the containers from the image:
 docker compose exec core pip uninstall -y tokenizers     # and the same for `worker`
 docker compose restart core worker                       # the container keeps the change
 # ask the product owner something: project.product_search warns, then fails at three searches
-docker compose up -d --force-recreate core worker        # back to the image, as it was
+# back to the image, as it was; the file holds the ports and rows this stack runs with
+docker compose --env-file .env.compose up -d --force-recreate core worker
 ```

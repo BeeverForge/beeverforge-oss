@@ -27,10 +27,12 @@ ENV_FILE="${INSTALL}/.env.compose"
 
 [ -f "$ENV_FILE" ] || { echo "no install at ${INSTALL} — nothing to verify" >&2; exit 1; }
 
+# `/healthz` IS THE CORE'S, PASSED ON BY THE PANEL, so it says that both answer. The panel's own page
+# at `/` is served by its image whether or not a core is behind it.
 panel=""
 n=0
 while [ "$n" -lt 60 ]; do
-    if curl -fsS "http://localhost:${PORT}/" >/dev/null 2>&1; then panel=up; break; fi
+    if curl -fsS "http://localhost:${PORT}/healthz" >/dev/null 2>&1; then panel=up; break; fi
     sleep 5
     n=$((n + 1))
 done
