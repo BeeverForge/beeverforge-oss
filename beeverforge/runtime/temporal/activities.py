@@ -8294,8 +8294,13 @@ async def tracker_budgets() -> list[dict]:
     poller failing OPEN: it scans anyway, as it always has, and the floor says the safety net is
     missing rather than pretending the budget is fine."""
     from beeverforge.floor.reading import budgets
+    from beeverforge.lifecycle import project as project_record
 
-    return await asyncio.to_thread(budgets)
+    rows = await asyncio.to_thread(budgets)
+    # A VENDOR QUOTA'S PAUSE AND ITS END ARE IN THE CARD RECORD (#510): once per episode per
+    # project, however many ticks it spans; the read itself is unchanged.
+    await asyncio.to_thread(project_record.for_budgets, rows)
+    return rows
 
 
 @activity.defn

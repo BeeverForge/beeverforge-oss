@@ -2496,7 +2496,8 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
         # depends on the requester read every card again, one at a time, to learn it.
         cards = [{"ref": s.ref, "column": placed.get(s.ref, ""), "title": s.title,
                   "labels": list(s.labels or []), "updated_at": s.updated_at or "",
-                  **requester_fields(s.body), **requirement_field(s.body)}
+                  **requester_fields(s.body), **requirement_field(s.body),
+                  **_relations_of(s)}
                  for s in summaries]
         # AND THE AREAS IT IS EXPECTED TO TOUCH (#1162), from the same body: no read of its own
         for card_, s in zip(cards, summaries, strict=True):
@@ -2545,6 +2546,31 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
                    f"`beeverforge project init {proj.name}` creates them"} if columnless
            else {"why": f"this is a part of {proj.name}'s board: {part}"} if part else {}),
     }
+
+
+def _relations_of(summary) -> dict:
+    """A card's `parent`, `children` and `depends_on` from the bulk read's summary (#510): refs
+    alone, empty when the card has none or the row does not know them. The dependencies the row
+    did not carry are read from the body the same read returned, never asked card by card."""
+    from beeverforge.adapters.tracker.parse import depends_on_fields
+    from beeverforge.contracts.refs import canonical_ref
+
+    def refs(values) -> list[str]:
+        out: list[str] = []
+        for value in values or ():
+            ref = canonical_ref(value)
+            if ref and ref not in out:
+                out.append(ref)
+        return out
+
+    deps = refs(getattr(summary, "depends_on", None))
+    if not deps:
+        deps = list(depends_on_fields(getattr(summary, "body", "") or "",
+                                      str(getattr(summary, "ref", "") or ""))["depends_on"])
+    parent = canonical_ref(getattr(summary, "parent", "") or "")
+    return {"parent": parent or None,
+            "children": refs(getattr(summary, "children", None)),
+            "depends_on": deps}
 
 
 def _pr_detail(project, ref: str) -> dict:
