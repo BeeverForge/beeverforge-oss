@@ -119,6 +119,28 @@ def test_a_home_left_open_is_packed_at_start_up(world, monkeypatch):
     assert PHRASE in _transcript(world)
 
 
+def test_a_pack_that_cannot_be_read_just_now_is_kept_and_the_turn_fails(world, monkeypatch):
+    """A turn that went on with nothing would end by writing an empty session over the pack."""
+    from beeverforge.roles import at_rest
+
+    world.plans({"say": f"Noted: {PHRASE}."})
+    world.asks(f"Remember that {PHRASE}.")
+    pack = world.home / "session.sealed"
+    before = pack.read_bytes()
+    read = Path.read_bytes
+
+    def unread(self):
+        if self == pack:
+            raise PermissionError(13, "Permission denied", str(self))
+        return read(self)
+
+    with monkeypatch.context() as only_here, pytest.raises(PermissionError):
+        only_here.setattr(Path, "read_bytes", unread)
+        at_rest._plain(world.project, ANA, pack)
+
+    assert pack.read_bytes() == before and PHRASE in _transcript(world)
+
+
 def test_a_deleted_conversation_leaves_no_pack_and_a_copy_of_it_opens_nowhere(world):
     world.plans({"say": "One."})
     world.asks(f"Remember that {PHRASE}.")

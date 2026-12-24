@@ -117,13 +117,17 @@ def _open(project, conversation: str, home: Path) -> tuple[Path, str]:
 def _plain(project, conversation: str, pack: Path) -> tarfile.TarFile | None:
     """What the pack holds, or None: there is none, or it will never open again (its key is gone,
     or it is damaged), and then the session starts over from the platform's record. RAISES when
-    the installation's key cannot be had: the pack is kept and the turn fails."""
+    the installation's key cannot be had, or the pack is there and could not be read just now:
+    the pack is kept and the turn fails, because a turn that went on would end by writing an
+    empty session over it."""
     try:
-        blob = sealed.unseal_bytes(project, conversation, pack.read_bytes(), place=PLACE)
-        return tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz")
+        held = pack.read_bytes()
     except FileNotFoundError:
         return None
-    except (sealed.Unopenable, tarfile.TarError, OSError) as exc:
+    try:
+        blob = sealed.unseal_bytes(project, conversation, held, place=PLACE)
+        return tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz")
+    except (sealed.Unopenable, tarfile.TarError, EOFError) as exc:
         log.warning("BEEVERFORGE_SESSION_PACK_UNOPENED %s (%s): the session starts over",
                     pack.parent.name, str(exc)[:160])
         return None
