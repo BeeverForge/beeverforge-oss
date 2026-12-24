@@ -3931,6 +3931,11 @@ async def stream(ws: WebSocket) -> None:
                 last = {}  # everything is new to this subscriber
                 watch.follow(project)
                 _broadcast.wants(project)
+                # what is already being read is published only when it changes, and this subscriber
+                # has seen none of it: it is told how the project stands
+                if queue.full():
+                    queue.get_nowait()
+                queue.put_nowait((_RECHECKED, None))
 
     # …AND IT IS ASKED AGAIN WHILE THE SOCKET IS OPEN (#208). The handshake above is this
     # socket's only gate, and a socket outlives a session by as long as the tab stays open: it
@@ -3995,7 +4000,7 @@ async def stream(ws: WebSocket) -> None:
                 event_feed.feed().publish("/api/stream", snap, only_reader=queue)
                 continue
             if for_project is _RECHECKED:
-                # the confinement changed: what was last read is cut again and sent as a change
+                # the confinement or the project changed: what was last read is cut again and sent
                 for_project, snap = project, _broadcast._seen.get(project)
                 if not snap:
                     continue
