@@ -5135,6 +5135,12 @@ _PARKED_SAID = {
         "pt-BR": ("O {ref} voltou ao trabalho: a próxima tentativa lê o que você escreveu no "
                   "cartão."),
         "en": "{ref} is back at work: the next attempt reads what you wrote on the card."},
+    "sent_unread": {
+        "pt-BR": ("Pedi ao {ref} para continuar. Neste ponto nenhum construtor roda, então ninguém "
+                  "vai ler a sua instrução: só se repete o passo que falhou. O texto ficou no "
+                  "cartão."),
+        "en": ("{ref} was told to go on. No builder runs at this stop, so nobody will read your "
+               "instruction: only the step that failed is tried again. The text is on the card.")},
 }
 #: The door's comment on a card NO JOB HOLDS, given an instruction to go back to the queue with
 #: (T1): the instruction is the card's, written in the person's name; the queue is the Tech Lead's.

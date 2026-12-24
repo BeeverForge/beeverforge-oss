@@ -12,7 +12,9 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from beeverforge.product import adjust, parked, release
+from beeverforge.product.authoring import WriteResult
 from beeverforge.product.module import ProductModule
+from beeverforge.product.voice import parked_said
 from beeverforge.runtime.temporal import view
 
 PROJECT = SimpleNamespace(name="p", language="en")
@@ -53,3 +55,22 @@ def test_such_a_park_is_a_gate_to_send_the_change_back_from_and_not_one_to_accep
 
     assert adjust.pass_gate_of(PROJECT, "12").open
     assert not adjust.gate_of(PROJECT, "12").open
+
+
+def test_at_a_stop_no_builder_runs_from_the_answer_promises_no_reader(monkeypatch):
+    rows = [{"project": "p", "issue": "12", "status": parked.LIVE, "state": "on_hold",
+             "action": {"kind": "impediment", "state": "on_hold", "builds_nothing": True}}]
+    monkeypatch.setattr(parked, "_jobs", lambda: rows)
+    module = ProductModule.__new__(ProductModule)
+    module.project = PROJECT
+    monkeypatch.setattr(module, "_resume_refused", lambda *a, **k: None)
+    monkeypatch.setattr(module, "_the_park_refused", lambda *a, **k: None)
+    monkeypatch.setattr(module, "_card_body", lambda *a: "")
+    monkeypatch.setattr(module, "_the_body_refused", lambda *a: None)
+    monkeypatch.setattr(module, "_resumed_through_the_door", lambda number, body, **k: WriteResult(
+        ok=True, ref=f"#{number}", detail="read by the next attempt"))
+
+    result = module.resume_parked("12", actor="ana", instruction="keep both columns")
+
+    assert result.ok
+    assert result.detail == parked_said("sent_unread", ref="12", language="en")
