@@ -124,9 +124,10 @@ def test_a_proposal_in_another_of_their_conversations_opens_that_one(product):
     assert (found["at"], found["session"], found["thread"]) == ("own", "k3f9a2", there)
 
 
-def test_a_kept_proposal_that_cannot_be_read_is_said_beside_the_ones_that_were(product):
+@pytest.mark.parametrize("held", ["{half", "null", "[]", '{"state": "waits"}'])
+def test_a_kept_proposal_that_cannot_be_read_is_said_beside_the_ones_that_were(product, held):
     kept, lost = _keep(product, MINE, ADMIN, "Mine"), _keep(product, MINE, ADMIN, "Lost")
-    (waiting._dir(product) / f"{lost}.json").write_text("{half", encoding="utf-8")
+    (waiting._dir(product) / f"{lost}.json").write_text(held, encoding="utf-8")
 
     data = _agenda()
 

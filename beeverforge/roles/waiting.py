@@ -79,11 +79,10 @@ def of_person(project, person: str) -> tuple[list[dict], bool]:
     for path in _dir(project).glob("S*.json") if _dir(project).is_dir() else ():
         try:
             row = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            if row["state"] == WAITS and row["person"] == person:
+                out.append({**row, "at": float(row["at"]), "draft": dict(row["draft"])})
+        except (OSError, ValueError, KeyError, TypeError):      # not a row of ours is unread too
             whole = False
-            continue
-        if row.get("state") == WAITS and row.get("person") == person:
-            out.append(row)
     return sorted(out, key=lambda r: r["at"]), whole
 
 
