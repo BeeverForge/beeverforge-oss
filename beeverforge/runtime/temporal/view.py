@@ -32,6 +32,7 @@ import logging
 import os
 import re
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC
 
@@ -1596,13 +1597,27 @@ async def _running_conversations(client: Client) -> list[str]:
     return [wf.id async for wf in client.list_workflows(_CONVERSING)]
 
 
+async def _pending(client: Client, wf_id: str) -> Iterable:
+    """What `wf_id` has pending. One gone since it was listed runs nothing; any other refusal of
+    the engine raises, and is never read as nothing."""
+    from temporalio.service import RPCError, RPCStatusCode
+
+    try:
+        described = await client.get_workflow_handle(wf_id).describe()
+    except RPCError as exc:
+        if exc.status == RPCStatusCode.NOT_FOUND:
+            return ()
+        raise
+    return described.raw_description.pending_activities
+
+
 async def _answering(client: Client, ids: list[str]) -> list[dict]:
     gate = asyncio.Semaphore(_DESCRIBED_TOGETHER)
 
     async def one(wf_id: str) -> dict | None:
         async with gate:
-            described = await client.get_workflow_handle(wf_id).describe()
-        for pending in described.raw_description.pending_activities:
+            activities = await _pending(client, wf_id)
+        for pending in activities:
             if pending.activity_type.name == _A_TURN:
                 # a Timestamp never set reads as second 0: the attempt has not started yet
                 since = next((t for t in (pending.last_started_time, pending.scheduled_time)
@@ -1647,20 +1662,13 @@ async def _running_elsewhere(client: Client) -> list[str]:
 
 
 async def _working(client: Client, ids: list[str]) -> list[dict]:
-    from temporalio.service import RPCError, RPCStatusCode
-
     gate = asyncio.Semaphore(_DESCRIBED_TOGETHER)
 
     async def one(wf_id: str) -> list[dict]:
         async with gate:
-            try:
-                described = await client.get_workflow_handle(wf_id).describe()
-            except RPCError as exc:
-                if exc.status == RPCStatusCode.NOT_FOUND:
-                    return []       # gone since it was listed: it runs nothing
-                raise
+            activities = await _pending(client, wf_id)
         found = []
-        for pending in described.raw_description.pending_activities:
+        for pending in activities:
             name = pending.activity_type.name
             # SCHEDULED AND NOT STARTED is waiting in the queue: no worker holds it
             if name == _A_TURN or pending.state == PENDING_ACTIVITY_STATE_SCHEDULED:

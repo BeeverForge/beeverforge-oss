@@ -69,17 +69,19 @@ async def test_each_running_activity_is_listed_with_what_a_restart_does_to_it():
     assert all(r["workflow_id"] == "other-1" for r in rows), rows
 
 
+@pytest.mark.parametrize("read", [view._working, view._answering])
 @pytest.mark.parametrize("status", [RPCStatusCode.NOT_FOUND, RPCStatusCode.UNAVAILABLE])
-async def test_a_workflow_gone_since_it_was_listed_runs_nothing_and_an_unread_one_is_said(status):
+async def test_a_workflow_gone_since_it_was_listed_runs_nothing_and_an_unread_one_is_said(
+        read, status):
     async def describe():
         raise RPCError("no", status, b"")
 
     client = SimpleNamespace(get_workflow_handle=lambda _id: SimpleNamespace(describe=describe))
     if status == RPCStatusCode.NOT_FOUND:
-        assert await view._working(client, ["w"]) == []
+        assert await read(client, ["w"]) == []
     else:
         with pytest.raises(RPCError):
-            await view._working(client, ["w"])
+            await read(client, ["w"])
 
 
 def test_a_round_on_its_only_try_is_safe_because_the_next_one_does_it():
