@@ -53,7 +53,7 @@ import logging
 import re
 import secrets
 import threading
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
@@ -123,6 +123,10 @@ class RepoOutcome:
     records_in_context: bool = False
     #: whether the manifest this run proposed names the context repository (`docs_repo`)
     names_the_context: bool = False
+    #: what a manifest already there says its `docs_repo` is, "" for none; None when it was not read
+    claim: str | None = None
+    #: the validations a manifest already there lacks of the floor, as said to a person
+    lacks: str = ""
     #: one sentence when not ok
     detail: str = ""
 
@@ -331,6 +335,7 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
             # client already obeyed (adversarial review, 2026-08-13).
             manifest = load_manifest(view, repo_root=checkout)
             out.manifest_already_there = True
+            out.claim = str(manifest.docs_repo or "").strip()
         except namespace.RetiredNamespace as exc:
             # A REPOSITORY STILL ON THE DIRECTORY'S RETIRED NAME IS REFUSED HERE, BY NAME — before
             # anything is inferred or written. The refusal is a `FileNotFoundError`, and the arm
@@ -422,9 +427,23 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
         if not out.manifest_already_there:
             wanted.append(manifest_rel)
         if not wanted:
+            from beeverforge.policy.conformance import deployment_fault, missing_floor_roles
+
             out.ok = True
+            missing = missing_floor_roles(manifest)
+            # a gate this deployment failed to hand down is not the repository's to declare
+            fault = deployment_fault(missing)
+            out.lacks = " and no ".join(f"`{r}`" for r in missing
+                                        if not (fault and r == "security"))
             out.detail = (f"{repo} already declares everything — nothing to propose "
-                          f"(proof: {out.proof})")
+                          f"(proof: {out.proof})") if not out.lacks else (
+                f"{repo}'s own `{manifest_rel}` declares no {out.lacks} validation, which the "
+                f"factory requires before it works on a card. Nothing was proposed, because a "
+                f"manifest a repository already has is its own: declare the gate under "
+                f"`validate:` in it, or remove the file and onboard again to have one proposed "
+                f"(proof: {out.proof})")
+            if fault:
+                out.detail += f". {fault}"
             return out
 
         _say(stream, "step", PULL_REQUEST)
@@ -607,6 +626,7 @@ class ContextOutcome:
 def onboard_product_context(project, *, sources: list[str], stream: StageFn | None = None,
                             records_folder: bool = False,
                             names_it: Iterable[str] = (),
+                            claims: Mapping[str, str] | None = None,
                             abandoned: threading.Event | None = None,
                             passes: PassFn | None = None) -> ContextOutcome:
     """The context box: use the repository, backfill it, propose it — one PR.
@@ -633,7 +653,8 @@ def onboard_product_context(project, *, sources: list[str], stream: StageFn | No
     records are still in its code repository would have its next record card split them.
 
     `names_it`: the sources whose proposed manifest already carries `docs_repo`, which are not
-    listed as still to be done by a person.
+    listed as still to be done by a person. `claims` is what each source's manifest already on its
+    default branch says `docs_repo` is, "" for none.
 
     `abandoned`, once set, stops the backfill before its next source or pass, and before anything
     is pushed (`Abandoned`, #586).
@@ -693,7 +714,8 @@ def onboard_product_context(project, *, sources: list[str], stream: StageFn | No
             # the remote does not have (adversarial review, 2026-08-13).
             base = named
 
-        result = plan(project, docs_clone, sources=sources, names_it=names_it)
+        result = plan(project, docs_clone, sources=sources, names_it=names_it,
+                      claims=claims)
         if result.refusal:
             out.detail = result.refusal
             return out
@@ -1616,8 +1638,10 @@ def steps_of(out) -> list[dict]:
     # proposed and nobody has merged is not there yet: said proposed, in the pull request found
     # open, and never as this run's change
     if declared:
+        lacks = str(getattr(out, "lacks", "") or "")
         steps.append(step(MANIFEST, STEP_ALREADY,
-                          "the repository already declares it — proven as-is"))
+                          "the repository already declares it — proven as-is"
+                          + (f"; it declares no {lacks} validation" if lacks else "")))
     elif pr and getattr(out, "existed", False):
         steps.append(step(MANIFEST, STEP_SKIPPED, f"proposed in {pr}, not merged yet — once it "
                                                   f"merges the next run proves it as declared",
@@ -1736,6 +1760,7 @@ def _repo_document(outcome, steps: list[dict]) -> dict:
             "proof": str(getattr(outcome, "proof", "") or ""),
             "proof_failures": [str(f) for f in (getattr(outcome, "proof_failures", None) or [])],
             "detail": str(getattr(outcome, "detail", "") or ""),
+            "lacks": str(getattr(outcome, "lacks", "") or ""),
             "questions": list(getattr(outcome, "questions", None) or []),
             # WHAT THIS RUN CHANGED: a pull request or a preview proposal it opened, or a proof
             # on record that now says something it did not
@@ -1943,6 +1968,7 @@ def _each_step(project, journal: _Journal, record: job.Job, documents: list[dict
         (getattr(getattr(project, "product", None), "docs_repo", "") or "").strip())
     records_in_context = False
     names_the_context: list[str] = []
+    claims: dict[str, str] = {}
 
     def heard(kind: str, text: str) -> None:
         if kind == "step":  # the record's alone: whoever watches reads the stage that follows
@@ -1986,6 +2012,8 @@ def _each_step(project, journal: _Journal, record: job.Job, documents: list[dict
                     getattr(outcome, "records_in_context", False))
                 if getattr(outcome, "names_the_context", False):
                     names_the_context.append(repo)
+                if (claim := getattr(outcome, "claim", None)) is not None:
+                    claims[repo] = claim
         except Exception as exc:
             # A PROVIDER THAT ANSWERED NO IS THIS REPOSITORY'S FAILED STEP, and the others still
             # run; anything else stops the run, with its last word in the journal
@@ -2042,7 +2070,8 @@ def _each_step(project, journal: _Journal, record: job.Job, documents: list[dict
                                 records_folder=records_in_context, abandoned=abandoned,
                                 passes=heard_pass,
                                 **({"names_it": names_the_context}
-                                   if names_the_context else {})))
+                                   if names_the_context else {}),
+                                **({"claims": claims} if claims else {})))
         except Exception as exc:
             # THE CONTEXT ASKS THE FORGE TOO — for its token, its clone, the review it opens: a
             # provider that answered no is the context's failed step, as it is a repository's
@@ -2129,11 +2158,15 @@ def sentence(document: dict) -> str:
         said += f" ({summed(spend)} in total)"
     if failed:
         said += f" — {', '.join(failed)} did not finish, and each step says why"
+    for r in repos:
+        if r.get("lacks"):
+            said += (f" — {r['repo']} declares no {r['lacks']} validation, so the factory will "
+                     f"not work on its cards until its manifest does")
     # NOTHING CHANGED IS TWO DIFFERENT RUNS: one that found everything there, and one whose
     # repositories failed. Only the first may say that all was already as an onboarding leaves it
     if not document.get("changed") and failed:
         return said + "; nothing else changed"
-    if not document.get("changed"):
+    if not document.get("changed") and not any(r.get("lacks") for r in repos):
         return (said + "; nothing changed — every repository and the context were already as "
                        "an onboarding leaves them")
     if document.get("proposed"):
