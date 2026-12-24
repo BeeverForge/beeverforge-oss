@@ -229,7 +229,8 @@ class Follower:
         engine = panel._EngineFrames()
         running: set[tuple[str, str]] = set()
         tick = 0
-        while True:
+        # not only until it is cancelled: a read that swallowed the cancel must not leave it running
+        while self._task is asyncio.current_task():
             joined = list(self._joining.items())
             try:
                 await self._floor_and_jobs(engine)

@@ -9,6 +9,7 @@ by the event stream's own follower."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import time
 from dataclasses import replace
@@ -157,7 +158,8 @@ async def test_one_follower_reads_for_every_reader_and_stops_with_the_last(floor
             assert follower._task is task and len(follower._readers) == 2
         assert follower._task is task and not task.done(), "one reader left: still followed"
 
-    for _ in range(20):
+    deadline = time.monotonic() + 8
+    while not task.done() and time.monotonic() < deadline:
         await asyncio.sleep(0.01)
     assert task.done() and follower._task is None and not follower._readers
     read = floor.reads["jobs"]
@@ -168,6 +170,26 @@ async def test_one_follower_reads_for_every_reader_and_stops_with_the_last(floor
     assert not product_chat.hub()._watches, "a conversation was still read with nobody listening"
     assert event_feed.feed().publish_temporal({"connected": False, "jobs": None}), (
         "with no follower, what a stream reads is kept again")
+
+
+async def test_a_follower_that_missed_its_cancel_stops_at_the_next_tick(floor, monkeypatch):
+    reading = asyncio.Event()
+
+    async def swallows():
+        if not reading.is_set():
+            reading.set()
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.sleep(60)
+        return []
+
+    monkeypatch.setattr(event_follow, "read_floor", swallows)
+    follower = event_follow.Follower()
+    follower.join("one", None, None)
+    task = follower._task
+    await reading.wait()
+    follower.leave("one")
+    await asyncio.wait_for(asyncio.wait([task]), 8)
+    assert task.done()
 
 
 async def test_what_happened_while_nobody_listened_is_told_on_the_reconnect_once(floor):
