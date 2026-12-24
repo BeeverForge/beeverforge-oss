@@ -140,6 +140,21 @@ def test_no_page_at_all_is_a_choice_once_it_is_written():
     assert "`BEEVERFORGE_CORE_PAGE=on`" in way_back.refusal(rows)
 
 
+@pytest.mark.parametrize("held", [["BEEVERFORGE_PANEL_REPLICAS"], ["BEEVERFORGE_CORE_PORT"],
+                                  ["BEEVERFORGE_PANEL_REPLICAS", "BEEVERFORGE_PANEL_PULL"]],
+                         ids="+".join)
+def test_part_of_a_stack_with_no_page_is_completed_with_no_page(held):
+    """Told to write `BEEVERFORGE_CORE_PAGE=on`, it would have got the old page (review of #1504)."""
+    rows = {**{name: WAY_BACK[name] for name in held}, "BEEVERFORGE_CORE_PAGE": "off"}
+    why = way_back.refusal(rows)
+    lacks = dict(re.findall(r"`(BEEVERFORGE_\w+)=(\w+)`", why.split(" and not ")[1]))
+
+    assert "a stack that serves no page" in why and "BEEVERFORGE_CORE_PAGE=on" not in why
+    assert set(lacks) == set(WAY_BACK) - set(rows)
+    assert way_back.refusal({**rows, **lacks}) == ""
+    assert way_back.serves({**rows, **lacks}) == "the core alone, with no page"
+
+
 def test_a_file_that_had_turned_the_page_off_is_told_what_serves_none_now():
     """And what it is told to write is accepted, serves no page, and ends the telling."""
     rows = {"BEEVERFORGE_DEFAULT_FRONT_END": "off", "PANEL_PORT": "9000"}
@@ -160,6 +175,11 @@ def test_a_panel_moved_onto_the_cores_default_port_is_told_which_row_to_write():
     why = way_back.refusal({"PANEL_PORT": str(CORE.default_port)})
     assert "set `BEEVERFORGE_CORE_PORT` to a free port" in why and "way back" not in why
     assert way_back.refusal({"PANEL_PORT": "8786", "BEEVERFORGE_CORE_PORT": "8790"}) == ""
+    # and never onto a port the same file gives to something else
+    assert way_back.core_port_to_write({"PANEL_PORT": "8786"}) == "8785"
+    assert way_back.core_port_to_write({"PANEL_PORT": "8786", "TEMPORAL_UI_PORT": "8785"}) == "8784"
+    for not_moved in ({}, WAY_BACK, {"PANEL_PORT": "9000"}, {**WAY_BACK, "PANEL_PORT": "8786"}):
+        assert way_back.core_port_to_write(not_moved) == ""
 
 
 def test_a_page_that_is_neither_on_nor_off_is_refused_by_name():
@@ -167,10 +187,10 @@ def test_a_page_that_is_neither_on_nor_off_is_refused_by_name():
 
 
 def test_on_and_off_are_read_as_the_core_reads_them():
-    from beeverforge.api import app
+    from beeverforge import frontend
 
-    assert set(app._ON) - {""} == way_back.ON
-    assert set(app._OFF) == way_back.OFF
+    assert set(frontend._ON) - {""} == way_back.ON
+    assert set(frontend._OFF) == way_back.OFF
 
 
 # ── the three places that refuse it ──────────────────────────────────────────────────────────────
@@ -195,6 +215,8 @@ def test_preflight_refuses_part_of_it_and_says_what_answers_otherwise(monkeypatc
 
     assert "the panel, in front of the core" in _finding(monkeypatch, tmp_path, {}, "way_back").message
     assert "by the way back" in _finding(monkeypatch, tmp_path, WAY_BACK, "way_back").message
+    collides = _finding(monkeypatch, tmp_path, {"PANEL_PORT": "8786"}, "way_back")
+    assert not collides.ok and "BEEVERFORGE_CORE_PORT=8785" in collides.remedy
     no_page = _finding(monkeypatch, tmp_path, {"BEEVERFORGE_DEFAULT_FRONT_END": "off"}, "way_back")
     assert no_page.ok and "`BEEVERFORGE_CORE_PAGE=off`" in no_page.message
 
@@ -259,6 +281,22 @@ def test_init_keeps_a_whole_answer(monkeypatch, tmp_path, rows):
     assert {name: written.get(name) for name in rows} == rows
     # the row that decides nothing on this stack is not offered any more
     assert "BEEVERFORGE_DEFAULT_FRONT_END" not in written
+
+
+def test_a_panel_already_on_the_cores_port_upgrades_with_nothing_written_by_hand(monkeypatch, tmp_path):
+    """#1500: a file written before the switch works unchanged. 8786 was any free port then."""
+    done, _, after = _init_over(monkeypatch, tmp_path, {"PANEL_PORT": "8786"})
+    written = envfile.parse(after)
+
+    assert done.exit_code == 0, done.output
+    assert "`BEEVERFORGE_CORE_PORT=8785`" in " ".join(done.output.split())
+    assert way_back.refusal(written) == ""
+    assert _runs(written) == {"replicas": 1, "pull": "missing", "page": "off",
+                              "panel": 8786, "core": 8785}
+
+    again, _, twice = _init_over(monkeypatch, tmp_path, written)
+    assert again.exit_code == 0 and "8785" not in again.output, again.output
+    assert twice.count("BEEVERFORGE_CORE_PORT=8785") == 1
 
 
 def test_init_tells_a_deployment_that_had_no_page_and_keeps_its_row(monkeypatch, tmp_path):

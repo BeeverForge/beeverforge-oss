@@ -302,6 +302,12 @@ def _way_back(p: Probes) -> Finding:
     port a person types (`way_back.py`), so it is named here, before the stack starts."""
     rows = p.panel_rows()
     why = way_back.refusal(rows)
+    port = way_back.core_port_to_write(rows)
+    if port:
+        return _fail("way_back", why,
+                     f"put {CORE.port_var}={port}, or another free port, in .env.compose: "
+                     f"`beeverforge init --force`, which an upgrade through the installer runs, "
+                     f"writes it", on=LOCAL)
     if why:
         return _fail("way_back", why,
                      "the four rows are in .env.compose.example, under THE WAY BACK: write them "

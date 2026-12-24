@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from beeverforge.listeners import CORE, PANEL, Listener
+from beeverforge.listeners import CORE, LISTENERS, PANEL, Listener
 
 REPLICAS = "BEEVERFORGE_PANEL_REPLICAS"
 PULL = "BEEVERFORGE_PANEL_PULL"
@@ -37,7 +37,7 @@ PORT = CORE.port_var
 #: How a deployment with screens of its own turned the page off before the switch (#561).
 FRONT_END = "BEEVERFORGE_DEFAULT_FRONT_END"
 
-#: How the core reads `on` and `off` (`api/app.py::default_front_end_on`, whose setting PAGE feeds).
+#: How the core reads `on` and `off` (`frontend.py::default_front_end_on`, fed by PAGE).
 #: Written here because this is read where the API is not installed; a test holds the two equal.
 ON, OFF = frozenset({"on", "true", "yes", "1"}), frozenset({"off", "false", "no", "0"})
 
@@ -63,6 +63,19 @@ def _asks(rows: Mapping[str, str]) -> dict[str, bool]:
             PULL: _said(rows, PULL).lower() == "never",
             PAGE: _said(rows, PAGE).lower() in ON,
             PORT: _port(rows, CORE) == _port(rows, PANEL)}
+
+
+def core_port_to_write(rows: Mapping[str, str]) -> str:
+    """The port the core needs in a file whose panel sits on the one it takes by default, or `""`.
+
+    NOBODY ASKED TO GO BACK THERE. The panel was moved to 8786 before that number was the core's,
+    and such a file has to keep running (#1500), so `init` writes this row for it. Off the ports the
+    file gives to something else; whether the machine has it free is `preflight`'s question."""
+    asked = [name for name, one in _asks(rows).items() if one]
+    if asked != [PORT] or _said(rows, PORT):
+        return ""
+    held = {_port(rows, listener) for listener in LISTENERS}
+    return next(str(port) for port in range(CORE.default_port - 1, 0, -1) if str(port) not in held)
 
 
 def serves(rows: Mapping[str, str]) -> str:
@@ -99,13 +112,18 @@ def refusal(rows: Mapping[str, str]) -> str:
         return ""
 
     whole = _whole(rows)
-    if [name for name in asks if asks[name]] == [PORT] and not _said(rows, PORT):
-        # NOBODY ASKED TO GO BACK: the panel was moved onto the port the core takes by default.
+    if core_port_to_write(rows):
         return (f"`{PANEL.port_var}={whole[PORT]}` is the port the core answers on while `{PORT}` "
                 f"is not set, and the panel and the core cannot publish the same one: set `{PORT}` "
                 f"to a free port")
+    # NO PAGE, WRITTEN, IS AN ANSWER AND NOT A ROW THAT IS MISSING: told to write `on`, a deployment
+    # with screens of its own would complete the four rows and get the old page (review of #1504).
+    goal, finish = "the way back to the core's own page", "to go back"
+    if page in OFF:
+        whole[PAGE], asks[PAGE] = "off", True
+        goal, finish = "a stack that serves no page", "to serve none"
     has = ", ".join(f"`{name}={_said(rows, name)}`" for name in asks if asks[name])
     lacks = ", ".join(f"`{name}={whole[name]}`" for name in asks if not asks[name])
-    return (f"the file asks for part of the way back to the core's own page: it has {has} and not "
-            f"{lacks}. The four rows go together: write what is missing to go back, or delete "
+    return (f"the file asks for part of {goal}: it has {has} and not {lacks}. The four rows go "
+            f"together: write what is missing {finish}, or delete "
             f"{', '.join(f'`{name}`' for name in asks if asks[name])} to run the panel")

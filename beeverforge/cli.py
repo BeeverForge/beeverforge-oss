@@ -1296,11 +1296,17 @@ def init_deployment(
         # above, and every upgrade through the installer comes by here before it starts the stack.
         from beeverforge import envfile, way_back
 
+        port = way_back.core_port_to_write(envfile.parse(text))
+        if port:
+            text = (f"{text.rstrip()}\n\n# The core behind the panel: off its default port, which "
+                    f"this file gives to the panel.\n{way_back.PORT}={port}\n")
+            told = (f"the panel is on the port the core takes by default, so the core was given "
+                    f"another: `{way_back.PORT}={port}`. If it is taken here, write a free one")
         why = way_back.refusal(envfile.parse(text))
         if why:
             typer.echo(f"✗ {_shown(dest)}: {why}, and re-run. Nothing was changed.")
             raise typer.Exit(2)
-        told = way_back.a_page_comes_back(envfile.parse(text))
+        told = ". ".join(filter(None, (told, way_back.a_page_comes_back(envfile.parse(text)))))
 
     # CREATED HERE RATHER THAN LEFT TO DOCKER, and that is the whole point of moving it out of
     # /var/lib. An absent bind source is not an error to Docker: the daemon creates it, owned by
