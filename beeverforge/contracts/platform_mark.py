@@ -17,9 +17,10 @@ from datetime import UTC, datetime
 #: Invisible where markdown is rendered; a line of text where it is not.
 MARK = "<!-- beeverforge:platform -->"
 
-#: From when the platform's comments carry the mark: the day this was written, never a deployment's
-#: upgrade. Anything the platform posted unsigned after it reads as the login's person's.
-MARKED_SINCE = datetime(2026, 12, 24, tzinfo=UTC)
+#: From when the platform's comments carry the mark: the first release that writes it, never a
+#: deployment's upgrade. Anything the platform posted unsigned after it reads as the login's
+#: person's.
+MARKED_SINCE = datetime(2026, 12, 25, tzinfo=UTC)
 
 
 def signed(text: str) -> str:

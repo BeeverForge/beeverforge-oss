@@ -2324,6 +2324,20 @@ class AzureReposForge(ForgeAdapter):
             return None
         return [c for _date, c in sorted(rows, key=lambda r: r[0])]
 
+    def user_account(self) -> str:
+        """The sign-in address of the person this credential is (`doctor`, #1471): a personal
+        access token is always one's. `""` for an app's identity, whose account is an id, and when
+        Azure DevOps did not say."""
+        try:
+            data = self._client().call("GET", "connectionData", project_scoped=False,
+                                       api_version=POLICY_API_VERSION)
+        except AzureDevOpsError as exc:
+            log.info("could not read whose credential this is (%s)", str(exc)[:160])
+            return ""
+        properties = (data.get("authenticatedUser") or {}).get("properties") or {}
+        account = str((properties.get("Account") or {}).get("$value") or "")
+        return account if "@" in account else ""
+
     def whoami(self) -> str | None:
         """`base.whoami_of` (#1303, F2): the identity id this credential pushes as — the one
         Azure Repos' pushes attribute a commit to (`commits`, `pushedBy.id`) — read once (`_me`),

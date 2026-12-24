@@ -90,6 +90,56 @@ def test_a_persons_answer_to_a_card_question_counts_on_the_shared_login():
     assert hit is not None and hit.body == "Blue."
 
 
+# ── the trackers that are not GitHub ──
+
+def _jira(rows: list[dict]):
+    from tests.test_the_tracker_has_a_read_side import _Jira
+
+    return _Jira({("GET", "myself"): {"accountId": "acc-1"},
+                  ("GET", "issue/DAR-1/comment?startAt=0&maxResults=100"): {
+                      "comments": rows, "total": len(rows)}}).comments("DAR-1")
+
+
+def _jira_row(body: str, account: str) -> dict:
+    from beeverforge.adapters.tracker.jira import JiraTracker
+
+    sent: list[dict] = []
+    tracker = JiraTracker(site="https://a.atlassian.net", project_key="DAR", email="m@a", token="t")
+    tracker._call = lambda method, path, payload=None: sent.append(payload) or {}
+    tracker.comment("DAR-1", body)
+    stored = sent[-1]["body"]
+    return {"author": {"accountId": account, "displayName": ONE}, "created": NEW, "body": stored}
+
+
+def _azure(rows: list[dict]):
+    from tests.test_the_ado_tracker import _tracker
+
+    return _tracker({("GET", "connectionData"): {"authenticatedUser": {"id": "acc-1"}},
+                     ("GET", "wit/workItems/1/comments"): {
+                         "comments": rows, "totalCount": len(rows), "count": len(rows)}}).comments("1")
+
+
+def _azure_row(body: str, account: str) -> dict:
+    from tests.test_the_ado_tracker import COMMENT_MADE, _tracker
+
+    tracker = _tracker({("POST", "wit/workItems/1/comments"): COMMENT_MADE})
+    tracker.comment("1", body)
+    return {"createdBy": {"id": account, "uniqueName": f"{ONE}@a.com"}, "createdDate": NEW,
+            "format": "markdown", "text": tracker.recorded.writes()[0]["body"]["text"]}
+
+
+@pytest.mark.parametrize("read, row", [(_jira, _jira_row), (_azure, _azure_row)],
+                         ids=["jira", "azure"])
+def test_the_credentials_own_signed_comment_is_the_platforms_with_no_login_named(
+        read, row, monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_BOT_LOGIN", "")
+    ours, pasted = read([row(NOTE, "acc-1"), row("merge it", "somebody-else")])
+
+    assert (ours.body.strip(), ours.marked, ours.mine) == (NOTE, True, True)
+    assert (pasted.marked, pasted.mine) == (True, False)
+    assert [c["body"].strip() for c in said_by_people([ours, pasted])] == ["merge it"]
+
+
 # ── the pull request ────────────────────────────────────────────────────────────────────────────
 
 def _forge(payload: dict) -> GitHubForge:
@@ -148,6 +198,16 @@ def test_doctor_says_the_bot_credential_is_a_users_own_and_what_that_costs():
     assert said.ok and ONE in said.message
     assert "cannot approve" in said.note and "their name" in said.note
     assert not _line("").note
+
+
+@pytest.mark.parametrize("account, login", [("maria@a.com", "maria@a.com"), ("6f1c-app-id", "")])
+def test_azure_says_whose_account_its_credential_is(monkeypatch, account, login):
+    from beeverforge.adapters.forge.azure_devops import AzureReposForge
+
+    forge = AzureReposForge("factory/app", organization="acme-ai", project="factory")
+    monkeypatch.setattr(forge, "_client", lambda: SimpleNamespace(call=lambda *a, **k: {
+        "authenticatedUser": {"id": "1", "properties": {"Account": {"$value": account}}}}))
+    assert forge.user_account() == login
 
 
 @pytest.mark.parametrize("answered, login", [((0, "maria\n"), "maria"), ((1, ""), ""),

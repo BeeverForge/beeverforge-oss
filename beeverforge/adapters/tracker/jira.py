@@ -470,6 +470,7 @@ class JiraTracker:
                  scope_jql: str = "", scope_labels: list[str] | str | None = None,
                  scope_component: str = "", refused: str = "", api_base: str = "") -> None:
         self.site = site.rstrip("/")
+        self._me = ""  # `_my_id`
         #: WHERE THE REST CALLS GO, when it is not the site (#1010). A scoped API token of an
         #: Atlassian service account is honoured only through Atlassian's gateway,
         #: `https://api.atlassian.com/ex/jira/<cloudId>`, and refused at the site's own URL. Every
@@ -926,6 +927,7 @@ class JiraTracker:
                         "UNREADABLE, not empty", ref, str(exc)[:200])
             return None
         texts = [(c, self._text(c.get("body"))) for c in rows]
+        me = self._my_id() if any(platform_mark.carries(text) for _c, text in texts) else ""
         return [
             TicketComment(
                 # `displayName`, deliberately — see `TicketComment.author`. Jira's writable
@@ -935,9 +937,21 @@ class JiraTracker:
                 body=platform_mark.unsigned(text),
                 created_at=str(c.get("created") or ""),
                 marked=platform_mark.carries(text),
+                mine=bool(me) and (c.get("author") or {}).get("accountId") == me,
             )
             for c, text in texts
         ]
+
+    def _my_id(self) -> str:
+        """The account this credential is, read once; "" when Jira did not say. Asked only of a
+        thread that carries the platform's mark: it says whether the credential wrote it (#1471)."""
+        if not self._me:
+            try:
+                self._me = str(self._call("GET", "myself").get("accountId") or "")
+            except Exception as exc:  # noqa: BLE001 — the thread stands, its marks unproven
+                log.warning("could not read which Jira account this credential is (%s): its own "
+                            "comments are known by BEEVERFORGE_BOT_LOGIN alone", str(exc)[:200])
+        return self._me
 
     def _all_comments(self, ref: str) -> list[dict]:
         """Every comment, paged. `total` is authoritative on this endpoint; the page-count cap is
