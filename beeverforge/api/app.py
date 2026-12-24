@@ -34,6 +34,8 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -43,7 +45,7 @@ from fastapi.responses import (
     Response,
     StreamingResponse,
 )
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.routing import compile_path
 
 from beeverforge import __version__, actions, doors, former_names
@@ -121,6 +123,21 @@ async def _the_panel_publishes(_app: FastAPI):
 
 app = FastAPI(title=os.environ.get("BEEVERFORGE_PLATFORM_NAME", "BeeverForge"),
               version=__version__, lifespan=_the_panel_publishes)
+
+
+@app.exception_handler(RequestValidationError)
+async def _a_malformed_audit_filter(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """A malformed audit filter is a 400 in one sentence, as its contract says (#203) — including
+    a `limit` that is not a whole number, which FastAPI would otherwise answer with its 422 list."""
+    if request.url.path in ("/api/audit", "/api/v1/audit"):
+        names = sorted({str(error["loc"][-1]) for error in exc.errors() if error.get("loc")})
+        name = names[0] if names else "filter"
+        from beeverforge.observability import audit
+
+        detail = (f"limit must be a whole number between 1 and {audit.MAX_LIMIT}."
+                  if name == "limit" else f"{name} is not a valid value.")
+        return JSONResponse({"detail": detail}, status_code=400)
+    return await request_validation_exception_handler(request, exc)
 
 
 @app.exception_handler(EngineUnreachable)
@@ -1267,6 +1284,20 @@ def _subject(request: Request):
 _LABEL_MAX = 80
 
 
+def _correlation_of(connection) -> str:
+    """The correlation id a request may pass in `X-Correlation-Id`, or `""`.
+
+    A HEADER IS UNTRUSTED INPUT: only the documented shape (at most `CORRELATION_MAX` safe
+    characters) is taken; anything else is ignored and `perform` generates a fresh id. It is a
+    label for the audit record and the job's events, never an authority or a credential."""
+    from beeverforge.observability.audit import CORRELATION_HEADER, sanitize_correlation_id
+
+    try:
+        return sanitize_correlation_id(connection.headers.get(CORRELATION_HEADER) or "")
+    except (AttributeError, TypeError):  # a connection without headers names no correlation id
+        return ""
+
+
 def _label_of(request) -> str:
     """What an anonymous caller SAYS it is — `X-BeeverForge-Actor` — and nothing more.
 
@@ -1355,7 +1386,9 @@ def _actor_of(connection, subject, *, label: str = "", credential: str = "") -> 
                          conversation=_conversation_of(connection, subject),
                          label="" if known else label,
                          subject=subject,
-                         credential=str(credential or "") if known else "")
+                         credential=str(credential or "") if known else "",
+                         identity_provider=str(getattr(subject, "via", "") or ""),
+                         correlation_id=_correlation_of(connection))
 
 
 def _with_the_open_deployments_role(subject):
@@ -4184,6 +4217,52 @@ async def scan_now(project: str, request: Request) -> dict:
             "message": outcome.message}
 
 
+class ProjectChanged(BaseModel):
+    """The HTTP receiver's body: the platform's own "project P changed", never a vendor's event
+    shape."""
+
+    project: str
+
+
+@app.post("/hooks/project-changed", include_in_schema=False)
+async def project_changed_receiver(request: Request) -> dict:
+    """The `http` trigger row's authenticated receiver: `{"project": "P"}` with the deployment's
+    trigger credential as `Authorization: Bearer <secret>` starts the same `scan` action the
+    poller starts work through. A caller without the credential is refused before its body is
+    read, and the polling schedule stays in place as the fallback."""
+    from beeverforge.adapters.trigger.registry import build_trigger
+
+    trigger = build_trigger()
+    if not getattr(trigger, "receiver", False):
+        raise HTTPException(status_code=404,
+                            detail="no HTTP trigger receiver is configured — set "
+                                   "BEEVERFORGE_TRIGGER=http and BEEVERFORGE_TRIGGER_TOKEN")
+    authorization = request.headers.get("authorization", "")
+    given = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+    if not trigger.authorised(given):
+        log.warning("BEEVERFORGE_TRIGGER_REFUSED a caller without the receiver's credential was "
+                    "refused on POST /hooks/project-changed")
+        raise HTTPException(status_code=401, detail="unauthorized")
+    raw = await request.body()
+    try:
+        loaded = json.loads(raw) if raw else None
+    except ValueError:
+        raise RequestValidationError([{"type": "json_invalid", "loc": ("body",),
+                                       "msg": "JSON decode error", "input": {}}]) from None
+    try:
+        body = ProjectChanged.model_validate(loaded)
+    except ValidationError as exc:
+        raise RequestValidationError(exc.errors()) from None
+    project = str(body.project or "").strip()
+    if not project:
+        raise HTTPException(status_code=400, detail="project is empty — name the project that "
+                                                    "changed")
+    outcome = await trigger.project_changed(project)
+    _raise_unless_ok(outcome)
+    return {"ok": True, "trigger": trigger.kind, "project": project, "message": outcome.message,
+            **dict(outcome.data)}
+
+
 @app.post("/api/temporal/approve/{project}/{issue}", dependencies=_AUTH,
           response_model=ProdApprovalResult, responses=_detail_refusals())
 async def temporal_approve(project: str, issue: str, body: PromoteBody, request: Request) -> dict:
@@ -4507,7 +4586,15 @@ async def product_attachment_upload(project: str, request: Request) -> JSONRespo
 
     proj = _project_or_404(project)
     actor = _actor(request)
-    key, why = _attachment_conversation(request, proj)
+    try:
+        key, why = _attachment_conversation(request, proj)
+    except HTTPException as exc:
+        code = next((c for c, status in _STATUS.items() if status == exc.status_code),
+                    actions.FAILED)
+        await asyncio.to_thread(
+            actions.audit, "product_say", by=actor, project=proj.name,
+            outcome=actions.refused(code, str(exc.detail)))
+        raise
     # ADMITTED AS `product_say` ON THE CONVERSATION IT RESOLVES TO (#1173), BEFORE THE BODY IS
     # READ: a refused upload stores no file. One audit line leaves for either outcome, and it
     # never carries the file's name.
@@ -4516,11 +4603,13 @@ async def product_attachment_upload(project: str, request: Request) -> JSONRespo
     if not got.allowed:
         out = actions.refused(got.code, got.why, reason=got.reason,
                               **({"role": got.role} if got.reason == actions.NOT_ROLE else {}))
-        actions.audit("product_say", by=actor, project=proj.name, outcome=out)
+        await asyncio.to_thread(
+            actions.audit, "product_say", by=actor, project=proj.name, outcome=out)
         return _catalog_refusal(out)
     if not key:
         out = actions.refused(actions.DENIED, why)
-        actions.audit("product_say", by=actor, project=proj.name, outcome=out)
+        await asyncio.to_thread(
+            actions.audit, "product_say", by=actor, project=proj.name, outcome=out)
         return JSONResponse({"ok": False, "message": why}, status_code=403)
     name = unquote(request.headers.get("x-attachment-name", "") or "")[:1024]
     limit = files.max_bytes()
@@ -4530,17 +4619,20 @@ async def product_attachment_upload(project: str, request: Request) -> JSONRespo
         if len(body) > limit:
             said = (f"{files.clean_name(name)} is larger than the "
                     f"{limit // (1024 * 1024) or 1} MB a file may be here")
-            actions.audit("product_say", by=actor, project=proj.name,
+            await asyncio.to_thread(
+            actions.audit, "product_say", by=actor, project=proj.name,
                           outcome=actions.refused(actions.INVALID, said))
             return JSONResponse({"ok": False, "message": said}, status_code=413)
     try:
         kept = await asyncio.to_thread(files.store, product_key(proj), conversation=key,
                                        name=name, data=bytes(body))
     except files.Refused as refused:
-        actions.audit("product_say", by=actor, project=proj.name,
+        await asyncio.to_thread(
+            actions.audit, "product_say", by=actor, project=proj.name,
                       outcome=actions.refused(actions.INVALID, str(refused)))
         return JSONResponse({"ok": False, "message": str(refused)}, status_code=400)
-    actions.audit("product_say", by=actor, project=proj.name, outcome=actions.done(""))
+    await asyncio.to_thread(
+            actions.audit, "product_say", by=actor, project=proj.name, outcome=actions.done(""))
     return JSONResponse({"ok": True, **kept.as_dict()})
 
 
@@ -4991,6 +5083,34 @@ def _has_form_login() -> bool:
         return _form_login() is not None
     except StoreUnreadable:
         return False
+
+
+@_read("/api/audit", read_models.AuditRead, refusals={
+    400: "a filter was not a valid value — `since` or `until` not ISO-8601, an unknown `outcome`, "
+         "or `limit` outside 1 to 1000",
+    503: "the deployment's metrics store could not be read"})
+def audit_read(actor: str | None = None, action: str | None = None,
+               project: str | None = None, outcome: str | None = None,
+               since: str | None = None, until: str | None = None, limit: int = 100) -> list[dict]:
+    """The durable audit records: who asked the factory to do what, allowed or refused.
+
+    The same filters and bound as `beeverforge audit` (`observability/audit.py::records`): `actor`
+    matches an actor id or display, `action` one action, `project` one project, `outcome` is `ok`,
+    `refused` or a refusal code or reason, `since` and `until` are inclusive ISO-8601 bounds, and
+    `limit` is 1 to 1000 (default 100), the newest matching records in chronological order. A
+    malformed filter is a 400 in one sentence; a store that was named and cannot be read is a 503.
+    The route is a read of the floor: a credential scoped to another area is refused by the gate."""
+    from beeverforge.observability import audit
+    from beeverforge.observability.query import StoreUnreadable
+
+    try:
+        found = audit.records(actor=actor, action=action, project=project, outcome=outcome,
+                              since=since, until=until, limit=limit)
+    except audit.FilterError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except StoreUnreadable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+    return [record.as_dict() for record in found]
 
 
 @_read("/api/actions", read_models.ActionsRead)

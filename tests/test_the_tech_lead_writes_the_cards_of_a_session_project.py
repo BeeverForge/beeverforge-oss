@@ -431,6 +431,26 @@ def test_when_it_is_ready_the_product_role_says_it_in_business_words_with_readin
     assert "#" not in said
 
 
+@pytest.mark.parametrize("after,read", [(["1"], True), ([], False)])
+def test_a_card_queued_between_the_two_reads_of_an_empty_column_is_not_an_unread_queue(
+        monkeypatch, after, read):
+    """Cards of one breakdown are queued side by side: one can land in the column between the read
+    that found it empty and the one that says which column each card is in."""
+    from beeverforge.techlead import sight
+
+    answers = iter([[], after])
+    board = SimpleNamespace(pickup_column=lambda: "TO-DO", columns=lambda: {"1": "TO-DO"},
+                            items_in_status=lambda status: next(answers))
+    monkeypatch.setattr("beeverforge.adapters.board.build_board", lambda project, **kw: board)
+    project = SimpleNamespace(name="acme", tracker=SimpleNamespace(options={}))
+
+    if read:
+        assert sight._pickup_column(project, None) == ([("1", [])], "")
+    else:
+        with pytest.raises(RuntimeError, match="could not say"):
+            sight._pickup_column(project, None)
+
+
 def test_when_the_role_cannot_say_it_nothing_is_said(world):
     world.product.plans.append(AgentRunResult(ok=False, summary="limit", raw_output=""))
     world.run(writes(card(), card(TITLES[1], builds_on=[1])), build=False)

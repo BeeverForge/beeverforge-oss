@@ -1422,6 +1422,7 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
                               impediment_deadline_days=stopped_days(proj),
                               branch_id=await asyncio.to_thread(branch_id_of_a_job, proj,
                                                                 issue),
+                              correlation_id=getattr(by, "correlation_id", ""),
                               **kept_work.for_the_next_job(proj.name, issue)),
                     id=wf_id, task_queue=TASK_QUEUE, execution_timeout=job_ends_by(),
                 )
@@ -1595,7 +1596,8 @@ async def _start(*, project: str, issue: str, by: Actor, sandbox: str = "",
     log_dir.mkdir(parents=True, exist_ok=True)
     out = (log_dir / f"{issue}-run.log").open("w")
     subprocess.Popen(  # noqa: S603 — fixed argv, no shell, every element is ours or validated
-        [sys.executable, "-m", "beeverforge.cli", "run", found.name, issue, "--sandbox", sandbox],
+        [sys.executable, "-m", "beeverforge.cli", "run", found.name, issue, "--sandbox", sandbox,
+         "--correlation-id", getattr(by, "correlation_id", "")],
         stdout=out, stderr=out,
     )
     return done(f"#{issue}: started ({sandbox}) — {by} asked. Follow it at {log_dir}.{unchecked}"
@@ -1821,6 +1823,7 @@ async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote:
                            stops_have_codes=True,
                            impediment_deadline_days=stopped_days(found),
                            branch_id=branch,
+                           correlation_id=getattr(by, "correlation_id", ""),
                            **kept.for_the_next_job(found.name, str(issue)))
     except ValueError as exc:
         return refused(INVALID, str(exc))
@@ -3284,7 +3287,8 @@ async def _recheck(*, project: str, issue: str, by: Actor) -> Outcome:
                              timeout_minutes=watch.timeout_minutes,
                              url=getattr(watch, "url", "") or "",
                              delivers=not getattr(manifest, "environments", None),
-                             expects=expects, lead_first=is_a_session(proj)),
+                             expects=expects, lead_first=is_a_session(proj),
+                             correlation_id=getattr(by, "correlation_id", "")),
             # ONE ID PER MERGE: two looks at once (two rounds, a round and a person) cannot both
             # start a watch on it, whatever each read of the engine said a moment before
             id=f"beeverforge-deploy-{proj.name}-{issue}-recheck-{_one_per(str(pr))}",
@@ -4953,6 +4957,7 @@ async def _product_ingest(*, project: str, by: Actor, path: str = "") -> Outcome
     import asyncio
 
     from beeverforge.product.documents.ingest import ingest
+    from beeverforge.product.documents.sources import ingest_sources
 
     module, proj, bad = _product_module(project, by=by)
     if bad:
@@ -4966,8 +4971,9 @@ async def _product_ingest(*, project: str, by: Actor, path: str = "") -> Outcome
     # BROUGHT BY THIS PERSON: "a document was ingested" is said in their own conversation, the
     # panel's for a panel actor; one with none (the CLI) is heard in the room — for a client's
     # document only (`ingest._told_where`)
+    read = ingest if wanted else ingest_sources
     report = await asyncio.to_thread(
-        ingest, proj, root=Path(ctx.docs_path), commit=ctx.docs_commit,
+        read, proj, root=Path(ctx.docs_path), commit=ctx.docs_commit,
         paths=wanted or None, terms=[fact.term for fact in ctx.domain.live()],
         conversation=str(getattr(by, "conversation", "") or ""),
         budget_seconds=PRODUCT_INGEST_SECONDS)

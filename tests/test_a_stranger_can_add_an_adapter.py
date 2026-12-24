@@ -377,6 +377,13 @@ PROBES = {
     "knowledge_source": lambda p: __import__("beeverforge.adapters.knowledge_source.registry",
                                              fromlist=["x"]).build_knowledge_source("acme",
                                                                                     project=p),
+    # #273: a stranger's way of being told "project P changed".
+    "trigger": lambda p: __import__("beeverforge.adapters.trigger.registry", fromlist=["x"])
+    .build_trigger("acme", project=p),
+    # #274: a stranger's document source beside the file source.
+    "document_source": lambda p: __import__("beeverforge.adapters.document_source.registry",
+                                            fromlist=["x"]).build_document_source("acme",
+                                                                                   project=p),
     # the lock port: a stranger's lock kind — a store of its own, named `lock.<kind>`.
     "lock": lambda p: __import__("beeverforge.adapters.lock.registry", fromlist=["x"])
     .build_lock("probe.lock", key="probe", kind="acme"),

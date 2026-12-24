@@ -298,20 +298,28 @@ def _pickup_column(project, token) -> tuple[list[tuple[str, list[str]]] | None, 
     status = _polled_column(project, board)
     if not status:
         return None, "the board would not say which column work is picked up from"
-    if (list(getattr(project, "pickup_priority", None) or [])
-            or list(getattr(project, "pickup_requires_any", None) or [])):
-        column = [(str(r), list(labels)) for r, labels in items_with_labels(board, status)]
-    else:
-        column = [(str(r), []) for r in board.items_in_status(status)]
+    def read() -> list[tuple[str, list[str]]]:
+        if (list(getattr(project, "pickup_priority", None) or [])
+                or list(getattr(project, "pickup_requires_any", None) or [])):
+            return [(str(r), list(labels)) for r, labels in items_with_labels(board, status)]
+        return [(str(r), []) for r in board.items_in_status(status)]
+
+    column = read()
     if not column:
         # AN EMPTY ANSWER IS ASKED ABOUT: that read answers `[]` for a board it could not read (it
-        # is
-        # the poller's hottest, and one bad read must not stop a tick), and a queue said empty over
-        # a failed read is a person told that nothing is authorised
+        # is the poller's hottest, and one bad read must not stop a tick), and a queue said empty
+        # over a failed read is a person told that nothing is authorised
         placed = board.columns()
-        if placed is None or status in placed.values():
+        if placed is None:
             raise RuntimeError(f"the board answered no card for {status!r} and could not say that "
                                "there is none")
+        if status in placed.values():
+            # READ AGAIN BEFORE IT IS CALLED A FAILURE: a card can be queued between the two reads
+            # (cards of one breakdown are queued side by side), and that refused the second one
+            column = read()
+            if not column:
+                raise RuntimeError(f"the board answered no card for {status!r} and could not say "
+                                   "that there is none")
     return column, ""
 
 

@@ -42,6 +42,8 @@ implemented by none of them.**
 from __future__ import annotations
 
 import asyncio
+import dataclasses
+import functools
 import hashlib
 import inspect
 import logging
@@ -427,7 +429,8 @@ def admit(found: ActionSpec, *, by: Actor, project: str = "", project_grants=Non
 
 
 def audit(row: str, *, by: Actor, project: str, outcome: Outcome) -> None:
-    """One audit line in `perform`'s format, for a write route outside it (#1173).
+    """One audit line and one durable record, in `perform`'s shape, for a write route outside it
+    (#1173, #43). It writes the store, so an `async` caller runs it off the event loop.
 
     Never carries a person's words, a file's name or a credential: only the actor, the row, the
     project and the outcome."""
@@ -435,6 +438,21 @@ def audit(row: str, *, by: Actor, project: str, outcome: Outcome) -> None:
     log.info("action=%s by=%s%s ok=%s code=%s params=%s", row, by,
              f" label={label!r}" if label else "", outcome.ok, outcome.code or "-",
              _loggable(row, {"project": project}, outcome))
+    _record(row, by=by, params={"project": project}, outcome=outcome)
+
+
+def _record(key: str, *, by: Actor, params: dict[str, object], outcome: Outcome) -> None:
+    """The durable audit record of one call (#43). A record that cannot be built or written is
+    logged and never fails the action."""
+    from beeverforge.observability import audit as _audit
+
+    try:
+        _audit.emit(_audit.make_record(
+            action=key, by=by, params=_loggable(key, params, outcome),
+            ok=outcome.ok, code=outcome.code,
+            reason="" if outcome.ok else str(outcome.data.get("reason") or "")))
+    except Exception as exc:  # noqa: BLE001 — the action's answer stands whatever it did
+        log.warning("could not build the audit record for %s (%s)", key, str(exc)[:160])
 
 
 async def _call_context(found: ActionSpec, params: dict[str, object], by: Actor):
@@ -481,6 +499,31 @@ def row_for_staged(entry: dict | None) -> str:
     return _STAGED_ROWS.get(kind, "product_say")
 
 
+def _with_audit_record(call):
+    """Wrap `perform` so every return path leaves one durable audit record (#43).
+
+    The record is built after the row's own Outcome comes back — allowed or refused, early or
+    after the runner — with the transport's correlation id (taken from the request header, the
+    CLI's generated id, or one generated here), inside a context the job's events read. A sink
+    that cannot write is logged and never fails the action."""
+    @functools.wraps(call)
+    async def audited(name: str, /, *, by: Actor, **params: object) -> Outcome:
+        from beeverforge.observability import audit as _audit
+
+        key = (name or "").strip().lower()
+        correlation_id = (_audit.sanitize_correlation_id(getattr(by, "correlation_id", ""))
+                          or _audit.new_correlation_id())
+        actor = dataclasses.replace(by, correlation_id=correlation_id)
+        with _audit.correlation_scope(correlation_id):
+            outcome = await call(name, by=actor, **params)
+        # OFF THE LOOP: it reads the registry and writes the store, and a locked store waits
+        await asyncio.to_thread(_record, key, by=actor, params=params, outcome=outcome)
+        return outcome
+
+    return audited
+
+
+@_with_audit_record
 async def perform(name: str, /, *, by: Actor, **params: object) -> Outcome:
     """Run one action. Always returns an `Outcome`; only what is not an `Exception` passes through.
 
