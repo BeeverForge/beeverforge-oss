@@ -656,6 +656,18 @@ NARRATION: dict[str, dict[str, str]] = {
                  "min e depois em intervalos maiores, por até {hours} horas. Ninguém precisa "
                  "fazer nada."},
     # a try that pays for a run again keeps its own, shorter bound (`classify.remedy_for`)
+    "park.passed": {
+        "en": "▶️ What stopped this has passed: the factory tried again by itself and it went "
+              "through. It had stopped on: {why}. Nothing is asked of anybody.",
+        "pt-BR": "▶️ O que parou isto já passou: a fábrica tentou de novo sozinha e funcionou. "
+                 "Tinha parado em: {why}. Nada é pedido a ninguém."},
+    "park.passed.pr": {
+        "en": "▶️ What stopped this has passed: the factory tried again by itself and it went "
+              "through. It had stopped on: {why}. Left: its pull request has to pass its checks "
+              "and be merged.",
+        "pt-BR": "▶️ O que parou isto já passou: a fábrica tentou de novo sozinha e funcionou. "
+                 "Tinha parado em: {why}. Falta o pull request passar nas verificações e receber "
+                 "o merge."},
     "service.paid": {
         "en": "⏳ This stopped on {detail}. The factory runs it again by itself in {minutes} min, "
               "and only a few times, because each run starts the work over. Nobody needs to do "
