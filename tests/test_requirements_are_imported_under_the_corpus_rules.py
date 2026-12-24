@@ -77,6 +77,7 @@ def _file(number: int, title: str) -> str:
 
 
 def _tree(root: Path, files: dict[str, str | bytes]) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
     for rel, data in files.items():
         target = root / rel
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -748,7 +749,7 @@ def _left_out_cases() -> list[tuple[str, str]]:
 def test_every_reason_a_file_is_left_out_is_one_the_plan_can_say():
     cases = {why for _path, why in _left_out_cases()}
     assert cases | {"a_link", "not_a_file", "too_large_a_file", "outside_the_folder",
-                    "a_retired_fact", "unreadable_manifest", "no_register",
+                    "a_retired_fact", "unreadable_manifest", "unreadable_answers", "no_register",
                     "under_a_link"} == importing._REASONS
 
 

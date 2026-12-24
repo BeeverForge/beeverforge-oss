@@ -496,13 +496,13 @@ def test_the_manifest_and_answers_limits_take_the_limit_and_refuse_one_past(make
         make(limit + 1)
 
 
-def test_the_import_does_not_read_the_contract_yet_and_the_page_says_so(tmp_path):
+def test_the_import_reads_the_contracts_manifest_and_the_page_says_so(tmp_path):
     from beeverforge.product import importing
 
     brought = importing.read(_folder(tmp_path / "h"))
 
-    assert (".beeverforge/", "hidden") in brought.left_out, brought.left_out
-    assert "`product_import` does not read this contract yet" in PAGE.read_text(encoding="utf-8")
+    assert brought.manifest_source == ".beeverforge/handoff.yaml", brought.left_out
+    assert "does not read this contract yet" not in PAGE.read_text(encoding="utf-8")
 
 
 def test_the_former_folder_is_registered_with_the_release_that_stops_reading_it():
