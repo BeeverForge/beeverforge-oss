@@ -325,9 +325,30 @@ def forget_all(project) -> int:
 
 # ── the installation's key ──────────────────────────────────────────────────────────────────────
 
-def derived(use: bytes) -> bytes:
-    """A key of 32 bytes for another use, from the installation's."""
-    installation = _installation(make=True)
+def derived(use: bytes, *, make: bool = True) -> bytes:
+    """A key of 32 bytes for another use, from the installation's. With `make` False, a process
+    that only reads never makes a key of its own to read with."""
+    installation = _installation(make=make)
+    if installation is None:
+        raise NoInstallationKey(f"there is no installation key in {keys_dir()}: this process "
+                                f"does not read what another one sealed")
+    return _derive(installation, use)
+
+
+def derived_before(use: bytes) -> list[bytes]:
+    """The same use's keys under the installation keys this one replaced (`_move`): what was
+    sealed with a derived key before the move still opens."""
+    installation = _installation(make=False)
+    out = []
+    for path in sorted((keys_dir() / "former").glob("*.key")):
+        try:
+            out.append(_derive(_unwrap(installation, path.read_bytes(), path), use))
+        except (InvalidTag, ValueError, TypeError):
+            log.warning("BEEVERFORGE_SEAL_KEY_DAMAGED %s does not open", path)
+    return out
+
+
+def _derive(installation: bytes, use: bytes) -> bytes:
     return _hkdf(installation, b"beeverforge bf1 derived\0" + use)
 
 
@@ -443,6 +464,9 @@ def _move(old: bytes, new: bytes) -> None:
     """Every conversation key wrapped again, from the factory's own key to the one now named.
     Interrupted, it is taken up again: a key already moved is left as it is."""
     moved = 0
+    # kept, wrapped by the new one, for what was sealed with a key derived from it
+    former = keys_dir() / "former" / f"{_print(old)[:16]}.key"
+    _write(former, _wrap(new, old, former))
     for path in sorted((keys_dir() / "conversations").glob("*/*.key")):
         wrapped = path.read_bytes()
         try:

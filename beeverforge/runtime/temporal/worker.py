@@ -540,8 +540,13 @@ async def main() -> None:
     seed_registry()
     # WHERE THE KEY OF THE CONVERSATIONS COMES FROM (ADR-0070), said at every start
     from beeverforge.memory import sealed
+    from beeverforge.runtime.temporal import sealing
 
     sealed.say_at_start(log)
+    # A WORKER WITHOUT THE KEY TAKES NO WORK: it could not read what waits for it, and each task it
+    # took and failed would be an attempt spent
+    if sealed.sealing_on():
+        sealing.key()
     # ADR-0037 D2: the harness toolbox, copied out of the image into the volume the BOXES mount.
     # Same shape as the registry seed above and for the same reason — the image carries it, the
     # volume outlives the image — and idempotent, so a restart is not an 800 MB re-copy.
@@ -718,6 +723,7 @@ async def born() -> None:
     name, and the platform's INFO kept, whichever way the worker was started. With JSON lines,
     any other failure that ends the start is one JSON line too, its traceback inside it:
     `configure` hands the exception nobody catches to the log (fourth review of #818)."""
+    from beeverforge.memory.sealed import NoInstallationKey
     from beeverforge.observability import logs
 
     # AN OPENFACTORY 0.7 ENVIRONMENT IS READ UNDER ITS NEW NAMES (#264) — carried BEFORE the log
@@ -730,7 +736,7 @@ async def born() -> None:
         await main()
     # AN ENGINE NOBODY DECLARED is the other refusal at birth (#163), said the same way (#73):
     # `connect_at_birth` asks `address()` before it waits, and its message is the sentence.
-    except (EngineNotListening, EngineNotDeclared) as exc:
+    except (EngineNotListening, EngineNotDeclared, NoInstallationKey) as exc:
         raise logs.exiting(log, f"worker: {exc}") from None
 
 

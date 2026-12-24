@@ -36,7 +36,6 @@ from typing import NamedTuple
 from urllib.parse import urlsplit
 
 from temporalio.client import Client
-from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.runtime import LogForwardingConfig, LoggingConfig, Runtime, TelemetryConfig
 from temporalio.service import TLSConfig
 
@@ -475,8 +474,11 @@ async def _connect_for(key: tuple[str, str, str], flight: concurrent.futures.Fut
             # limit): outside, the attempt stayed in flight unsettled and every later connect
             # waited on it.
             runtime = core_runtime()
+            # imported here: a workflow's sandbox that reads this module must not load ciphers
+            from beeverforge.runtime.temporal.sealing import data_converter
+
             client = await Client.connect(
-                where, namespace=space, data_converter=pydantic_data_converter,
+                where, namespace=space, data_converter=data_converter(),
                 **({"runtime": runtime} if runtime is not None else {}), **_auth())
     except BaseException as exc:
         failure: BaseException = exc
