@@ -137,6 +137,6 @@ def test_the_page_reads_the_table_from_the_vocabulary_and_keeps_none():
 
 
 def test_the_page_is_handed_the_table_when_it_renders():
-    from beeverforge.api.app import _panel_vocabulary
+    from beeverforge.frontend import _panel_vocabulary
 
     assert _panel_vocabulary()["requirement_statuses"] == corpus.status_words()
