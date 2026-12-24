@@ -5124,7 +5124,15 @@ async def _product_correct(*, project: str, by: Actor, concept: str, statement: 
     if row is None:
         return refused(NOT_FOUND, why + " Nothing was recorded.", project=proj.name)
     what = "Recorded as wrong" if wrong else "Recorded as confirmed"
-    return done(f"{what}: {row['title']}. The next knowledge refresh applies it.",
+    # THE REFRESH RENEWS THE PROJECT'S OWN REPOSITORY; another one's concepts are written by its
+    # onboarding, and by a card of it for code nothing describes
+    from beeverforge.adapters.forge.registry import repo_of
+    from beeverforge.product.config import repo_match
+
+    when = ("The next knowledge refresh applies it." if repo_match(row["repo"], repo_of(proj))
+            else f"The knowledge refresh renews {repo_of(proj)} only: this is applied when the "
+                 f"concepts of {row['repo']} are next written (`beeverforge onboard`).")
+    return done(f"{what}: {row['title']}. {when}",
                 project=proj.name, id=row["id"], concept=row["concept"], repo=row["repo"])
 
 

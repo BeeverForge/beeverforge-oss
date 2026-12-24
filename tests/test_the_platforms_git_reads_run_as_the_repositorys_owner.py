@@ -78,7 +78,7 @@ def _author_first(s, mp):
 
     seen: dict = {}
 
-    def covered(project, bundle, source, dark, *, commit, generated_at):
+    def covered(project, bundle, source, dark, *, commit, generated_at, repo=""):
         seen["commit"] = commit
         return SimpleNamespace(authored=0, summary=lambda: "nothing was dark")
 

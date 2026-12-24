@@ -209,3 +209,146 @@ def test_the_two_commands_hand_the_action_what_was_typed(monkeypatch):
          "corrected": RIGHT, "repo": ""},
         {"name": "product_correct", "project": "p", "concept": "The queue", "confirm": True,
          "repo": ""}]
+
+
+def _written_by_a_person(bundle: Path) -> Path:
+    path = bundle / read_concepts(bundle)[0]._file
+    path.write_text(path.read_text(encoding="utf-8").replace("machine:backfill", "human:ana"),
+                    encoding="utf-8")
+    return path
+
+
+def test_a_concept_no_pass_may_rewrite_is_a_draft_until_a_person_confirms_it(
+        tmp_path, monkeypatch):
+    code, bundle = _world(tmp_path, monkeypatch, [])
+    path = _written_by_a_person(bundle)
+    _said(bundle, WRONG, RIGHT)
+
+    _renew(code, bundle)
+
+    [concept] = read_concepts(bundle)
+    assert concept.status == "draft" and not concept.corrections
+    assert WRONG in path.read_text(encoding="utf-8") and RIGHT in path.read_text(encoding="utf-8")
+
+    corrections.record(corrections.inbox_for(_project()), repo="owner/repo", concept=concept,
+                       statement="", corrected="", who="ana", at="2026-11-22T09:00:00+00:00")
+    for _ in range(2):                                    # and it stays so, round after round
+        _renew(code, bundle)
+        assert read_concepts(bundle)[0].status == "stable"
+
+
+def test_a_concept_whose_code_changed_no_longer_carries_the_record(tmp_path, monkeypatch):
+    from beeverforge.onboarding import onboard
+
+    code, bundle = _world(tmp_path, monkeypatch, [])
+    _said(bundle, "")
+    _renew(code, bundle)
+    assert read_concepts(bundle)[0].corrections
+    monkeypatch.setattr(onboard, "semantic_pass_for", lambda p, s: (None, "no agent here"))
+    (code / "queue" / "worker.py").write_text("def handle(m):\n    retry(m)\n", encoding="utf-8")
+
+    _renew(code, bundle)
+
+    [concept] = read_concepts(bundle)
+    assert concept.status == "draft" and not concept.corrections
+
+
+def test_a_pass_over_another_repository_reads_that_repositorys_records(tmp_path, monkeypatch):
+    from beeverforge.onboarding.cover import cover_paths
+
+    prompts: list[str] = []
+    code, bundle = _world(tmp_path, monkeypatch, prompts)
+    _said(bundle, WRONG, RIGHT)
+    web = tmp_path / "web"
+    (web / "page").mkdir(parents=True)
+    (web / "page" / "home.py").write_text("def home():\n    pass\n", encoding="utf-8")
+    store = corrections.inbox_for(_project())
+    corrections.record(store, repo="owner/web", concept=Concept(
+        type="service", title="The page", module="page"), statement="It is cached.",
+        corrected="", who="ana", at=AT)
+
+    cover_paths(_project(), tmp_path / "web-bundle", web, ["page/home.py"], commit="",
+                generated_at=AT, repo="owner/web")
+
+    assert "It is cached." in prompts[0] and WRONG not in prompts[0]
+    [own] = corrections.records(store, "owner/repo")
+    assert not own["changed"], "the record of one repository was judged against another's code"
+
+
+def test_records_that_cannot_be_read_stop_the_round_before_it_writes(tmp_path, monkeypatch):
+    code, bundle = _world(tmp_path, monkeypatch, [])
+    _said(bundle, WRONG, RIGHT)
+    store = corrections.inbox_for(_project())
+    store.write_text("{half", encoding="utf-8")
+    before = {p: p.read_bytes() for p in bundle.rglob("*") if p.is_file()}
+
+    renewal = _renew(code, bundle)
+
+    assert not renewal.wrote and str(store) in renewal.summary()
+    assert {p: p.read_bytes() for p in bundle.rglob("*") if p.is_file()} == before
+
+
+def test_the_check_lists_a_projects_corrections_and_names_what_it_cannot_read(
+        tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    from beeverforge import cli
+    from beeverforge import registry as the_registry
+
+    code, bundle = _world(tmp_path, monkeypatch, [])
+    _said(bundle, WRONG, RIGHT)
+
+    class Registry:
+        def list(self):
+            return []
+
+        def get(self, name):
+            if name != "p":
+                raise KeyError(name)
+            return _project()
+
+    monkeypatch.setattr(the_registry, "ProjectRegistry", Registry)
+
+    def check(project: str):
+        return CliRunner().invoke(cli.app, ["knowledge", "check-concepts", str(bundle), str(code),
+                                            "--project", project])
+
+    said = check("p")
+    assert said.exit_code == 0 and f"«{WRONG}»" in said.output
+    assert "1 correction(s) waiting" in said.output
+    unknown = check("nobody")
+    assert unknown.exit_code == 2 and "not registered" in unknown.output
+    corrections.inbox_for(_project()).write_text("{half", encoding="utf-8")
+    unread = check("p")
+    assert unread.exit_code == 2 and "cannot be read" in unread.output
+
+
+def _corrects(monkeypatch, **given):
+    from beeverforge.actions import catalog
+
+    project = _project()
+    monkeypatch.setattr(catalog, "_product_module", lambda name, by=None: (None, project, None))
+    monkeypatch.setattr(catalog, "_needs_product_owner", lambda by, proj, doing: None)
+    return asyncio.run(catalog._product_correct(project="p", by=SimpleNamespace(id="ana"),
+                                                concept="The queue", statement=WRONG, **given))
+
+
+def test_a_context_repository_that_cannot_be_read_is_not_a_concept_that_is_not_there(monkeypatch):
+    from beeverforge.actions.base import UNAVAILABLE
+    from beeverforge.knowledge import pipeline
+
+    monkeypatch.setattr(pipeline, "fetch_bundle",
+                        lambda *_a, **_k: SimpleNamespace(path=None, unreadable="timed out"))
+    monkeypatch.setattr(corrections, "_docs_of", lambda _project: "owner/docs")
+
+    assert _corrects(monkeypatch).code == UNAVAILABLE
+
+
+def test_a_correction_of_another_repository_says_when_it_is_applied(monkeypatch):
+    def said(repo: str) -> str:
+        monkeypatch.setattr(corrections, "say", lambda *_a, **_k: (
+            {"id": "x", "title": "The queue", "concept": "c.md", "repo": repo}, ""))
+        return _corrects(monkeypatch, repo=repo).message
+
+    assert "next knowledge refresh" in said("owner/repo")
+    assert "next knowledge refresh" not in said("owner/web") and "owner/web" in said("owner/web")

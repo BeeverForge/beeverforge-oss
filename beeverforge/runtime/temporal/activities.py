@@ -4604,7 +4604,8 @@ def _do_gather(inp: GatherInput) -> GatherVerdict:  # noqa: C901 — one activit
             return proceed(f"the bundle covers what the change touches ({len(files)} file(s))")
         commit = _head_of(repo_path)
         now = _now_iso()
-        covered = cover_paths(project, bundle, repo_path, dark, commit=commit, generated_at=now)
+        covered = cover_paths(project, bundle, repo_path, dark, commit=commit, generated_at=now,
+                              repo=repo)
         authored = covered.authored
         if authored:
             from beeverforge.credentials import bot_identity
@@ -11678,7 +11679,7 @@ def _no_concepts_said(word: str, project, repo: str, dest: Path, renewal) -> str
     from beeverforge.onboarding import renew
     from beeverforge.product import readable
 
-    if renewal.mode in ("failed", renew.MANIFEST_UNREADABLE):
+    if renewal.mode in ("failed", renew.MANIFEST_UNREADABLE, renew.CORRECTIONS_UNREADABLE):
         return word
     product = getattr(project, "product", None)
     if product is None or not getattr(product, "enabled", True):

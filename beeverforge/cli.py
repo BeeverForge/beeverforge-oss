@@ -2199,10 +2199,13 @@ def _corrections_of(bundle: Path, checkout: Path, project: str, source: str) -> 
                 for gap in (manifest.gaps if manifest else [])
                 if gap.kind == corrections.LOOK_AGAIN]
     from beeverforge.adapters.forge.registry import repo_of
-    from beeverforge.registry import ProjectRegistry
 
-    found = ProjectRegistry().get(project)
-    rows = corrections.records(corrections.inbox_for(found), source or repo_of(found))
+    found = _get_project(project)
+    try:
+        rows = corrections.records(corrections.inbox_for(found), source or repo_of(found))
+    except corrections.CorrectionsUnreadable as exc:
+        typer.echo(f"✗ {exc}")
+        raise typer.Exit(2) from None
     return corrections.report(rows, read_concepts(bundle), checkout)
 
 
