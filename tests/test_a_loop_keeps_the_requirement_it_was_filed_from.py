@@ -113,25 +113,6 @@ def test_did_not_work_on_the_old_requirements_delivery_does_not_cite_the_new_req
     assert _violated_promise(kept, module) == 1
 
 
-def test_the_acceptance_judge_is_not_asked_about_the_new_requirement(tmp_path, monkeypatch):
-    """The judge reads what the person was told was delivered: the cards of the requirement as it
-    was filed — never "requirement 1", now another text, nor that text's title."""
-    from beeverforge.product import module as product_module
-
-    module = a_module(tmp_path, monkeypatch, corpus=the_new_corpus())
-    asked = followup.acceptance_of(_old_delivery(), ts="2026-11-02T10:00:00+00:00")
-    heard: list[str] = []
-    monkeypatch.setattr(product_module, "_acceptances_here", lambda *_a, **_k: [asked])
-    monkeypatch.setattr(module, "_workspace", lambda: (None, None))
-    monkeypatch.setattr(module, "_role", lambda **_k: SimpleNamespace(
-        judge_acceptance=lambda **kw: heard.append(kw["delivered"]) or "worked"))
-
-    assert module._judge_acceptance("it is fine now", conversation=ROOM) == "worked"
-    [delivered] = heard
-    assert "requirement 1" not in delivered and NEW_TITLE not in delivered, delivered
-    assert FILED_AS in delivered and "#5" in delivered, delivered
-
-
 def test_a_card_filed_from_the_old_requirement_is_not_one_of_the_new_requirements_cards(
         tmp_path, monkeypatch):
     from beeverforge.product.module import _cited_identity, _executing

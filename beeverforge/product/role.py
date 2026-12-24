@@ -33,7 +33,7 @@ from beeverforge.adapters.agent.roles import role_prompt
 from beeverforge.adapters.reviewer.harness import extract_json
 from beeverforge.contracts.refs import REF_AS_WRITTEN, canonical_ref
 from beeverforge.product.corpus import Corpus
-from beeverforge.product.documents.given import Given, LeftOut, given
+from beeverforge.product.documents.given import Given, given
 
 if TYPE_CHECKING:
     from beeverforge.product.parked import Parked
@@ -489,99 +489,12 @@ class ProductAnswer(BaseModel):
     ok: bool = True
     text: str = ""
     error: str = ""
-    #: THE HARNESS CALL ITSELF FAILED (#437): it crashed, refused the model, or is not logged in,
-    #: so the model said nothing. Distinct from a reply that came back and was refused (an
-    #: unreadable shape, a draft with no testable outcome), which is `ok=False` with this False.
-    harness_failed: bool = False
     draft: RequirementDraft | None = None
-    issues: list[IssueDraft] = Field(default_factory=list)
-    baseline: object | None = None  # a brownfield.Baseline; typed loosely to avoid a cycle
-    #: the person was ASKING FOR SOMETHING rather than asking a question — the signal that turns a
-    #: conversation into a draft. Without it the write path is unreachable from a chat: every
-    #: message would be answered and nothing would ever be written down.
-    is_request: bool = False
-    #: Decisions she asked a human for in this reply (see DECISION_MARKER). Each becomes a tracked
-    #: loop — otherwise the request exists only in a chat message that scrolls away.
-    decisions: list[str] = Field(default_factory=list)
-    #: The acceptances she reopens in this reply (`REOPEN_MARKER`, K2): each a requirement as she
-    #: wrote it, performed at once by the engine (`engine._reopen_what_was_settled`).
-    reopen: list[str] = Field(default_factory=list)
-    #: the message reports that an EXISTING promise is broken (see DEFECT_MARKER)
-    is_defect: bool = False
-    #: the person asked for a CARD to be opened as described (see TICKET_MARKER), and the
-    #: title they gave it — "" when the model named none, in which case the text is the title
-    is_ticket: bool = False
-    ticket_title: str = ""
-    #: the person gave the backlog an order (see ORDER_MARKER) — the cards, top first, as they
-    #: said them and as the tracker spells them (#515); empty when they did not
-    is_reorder: bool = False
-    order: list[str] = Field(default_factory=list)
-    #: the message reports the system WORKING AS DESIGNED (see TEACH_MARKER) — the reply teaches
-    is_misuse: bool = False
     #: the reading, with its evidence; None when the reply classified nothing
     reading: Reading | None = None
-    #: A CONVERSATIONAL GESTURE the model recognised (see QUEUE_MARKER) — "" for none.
-    #:
-    #: A string and not a bool, deliberately. The three markers above each grew their own field,
-    #: and a fourth flag would make five booleans describe one question ("what was this person
-    #: doing?") that only ever has one answer. The next gesture is a value here, not a column.
-    gesture: str = ""
-    #: THE CARD A GESTURE IS ABOUT, when it names one — the `#N` of `[[AJUSTE: #N]]` and of
-    #: `[[ACEITE: #N]]` (#448); "" for a gesture about no card, which is every other one today
-    gesture_card: str = ""
-    #: WHAT AN ACT CARRIES (`ACTS`, #565): its `number` — a requirement's, or a card as the tracker
-    #: spells it — and the `reason`, `decision`, `fact`, `text`, `title`, `in_favour_of` or
-    #: `requirement` it names, in the person's words: the captures `engine._run_intent` stages it
-    #: with. Empty for every other gesture.
-    gesture_args: dict[str, str] = Field(default_factory=dict)
-    #: EVERY ACT OF THE SAME KIND IN THE REPLY, the first included and in order, when there is more
-    #: than one and the kind is one a proposal may carry on several cards (`BATCHED_ACTS`) — each
-    #: as `gesture_args` reads one. Empty for a reply of one act. The engine stages them as ONE
-    #: proposal (`engine._stage_batch`).
-    gesture_batch: list[dict[str, str]] = Field(default_factory=list)
-    #: EVERY ACT OF THE REPLY THAT PUTS CARDS IN THE QUEUE (`_queue_named`), in the order written:
-    #: the cards named or selected and where. One is `gesture_args` too; several are one proposal,
-    #: and beside what cards wait for they are staged with it.
-    queue_acts: list[dict[str, str]] = Field(default_factory=list)
-    #: THE ACTS THE REPLY CARRIED THAT NO READER COULD TAKE (`_sweep`, by `LOST_ACT_OF`): each
-    #: act's name. The engine says in the reply that they were not done
-    #: (`engine._say_what_was_not_done`), since the sentence beside a marker claims its act.
-    lost_acts: list[str] = Field(default_factory=list)
-    #: THE DOCUMENTS A PERSON GAVE THAT THIS WAS NOT WRITTEN FROM WHOLE, each with how much of it is
-    #: missing (`documents/given.py`): the person is told by name
-    documents_left_out: list[LeftOut] = Field(default_factory=list)
-    #: HOW MANY MORE ACTS the reply carried, which were not staged (#565): one entry is staged per
-    #: conversation, and the person who asked for two is told the rest waits for this one. A batch's
-    #: own acts are not counted here — they are staged, together.
-    acts_not_staged: int = 0
-    #: WHICH ACTS those are, by gesture, in the order written — `queue` for cards named for the
-    #: queue beside an act one proposal cannot hold them with, `start` for the bare start of the
-    #: agreed work — so the person reads what is not in the proposal, and why (`engine._later`)
-    acts_left: list[str] = Field(default_factory=list)
-    #: …and the cards those queue markers named, each `{numbers, place, anchor}`
-    queue_left: list[dict[str, str]] = Field(default_factory=list)
-    #: the cards the PERSON'S message asked to put in the queue that the reply did not prepare,
-    #: read by the platform (`engine._asked_and_not_staged`) — never by the model
-    asked_not_staged: list[str] = Field(default_factory=list)
-    #: WHAT ONLY THE FACTORY'S OPERATORS CAN FIX, as the reply told it (`NOTICE_MARKER`): each
-    #: `{seen, card}`, performed at once by the engine — never staged
-    notices: list[dict[str, str]] = Field(default_factory=list)
-    #: what somebody outside has to do, as the reply writes it down (`OUTSIDE_MARKER`)
-    outside: list[dict[str, str]] = Field(default_factory=list)
-    #: the cards whose tests' evidence the platform writes under the reply (`TESTS_MARKER`)
-    tests_of: list[str] = Field(default_factory=list)
-    #: …and the ones of them whose evidence the person asked to file as a document
-    tests_filed: list[str] = Field(default_factory=list)
-    #: the brownfield reading, when this answer came from `survey`
+    #: the brownfield reading, when this answer came from `survey`: a `brownfield.Baseline`, typed
+    #: loosely to avoid a cycle
     baseline: object | None = None
-    #: the requirement the role believes is violated — None when it could not name one
-    violates: int | None = None
-    #: THE PLAN IT LAID OUT in this reply (see PLAN_MARKER, #485) — its items in order; empty when
-    #: the reply laid out none
-    plan: list[str] = Field(default_factory=list)
-    #: which item of the recorded plan the reply's request writes (see PLAN_ITEM_MARKER) — None
-    #: when it named none
-    plan_item: int | None = None
     raw: str = ""
     #: the harness that produced `raw` (`AgentRunResult.harness`) — what its stream is read as
     #: when the module asks which files the turn opened (#268 slice 3, the gap signal)
@@ -899,58 +812,6 @@ class ProductRole:
 
     # ---- the three things it does ------------------------------------------------------------
 
-    def judge_acceptance(self, *, sandbox, workspace, reply: str, delivered: str) -> str:
-        """`worked` | `did-not-work` | `other` | `neither` — did the client say the delivery solved
-        it? `other` is a message about something else than what was `delivered`, and like `neither`
-        it settles nothing: an order about another requirement was once read as a delivery that did
-        not work.
-
-        The lexical gate keeps only what ASSERTS the thing works ("resolveu", "funcionou"). It used
-        to also take "ok", "beleza", "conferi" and "testei", so "ok, entendi" closed a delivery as
-        ACCEPTED and "testei" — a sentence that says somebody tested and nothing about the result —
-        did the same. Both are false accepts, and a false accept is the expensive direction: the
-        record then says the client signed off on something they never confirmed, which is precisely
-        the claim this platform sells and must never fabricate (ADR-0021).
-
-        BIASED TOWARDS `neither`, asymmetrically: an unanswered acceptance stays visibly open and
-        costs one reminder, while a wrong `worked` closes it with a sign-off nobody gave.
-        """
-        prompt = self._prompt(
-            "Decide ONE thing and answer with ONE word, nothing else.\n\n"
-            "This person was told a delivery was ready and asked whether it solved their problem. "
-            "Did their reply say it WORKS?\n\n"
-            "`worked` — they said it is solved, in whatever words.\n"
-            "`did-not-work` — they said it is not solved, or described something still wrong. Any "
-            "remaining complaint means not solved, even alongside praise.\n"
-            "`other` — their message is ABOUT SOMETHING ELSE than what was delivered, named below: "
-            "another requirement, another card, an order for work to be done. \"It is not to be "
-            "built yet\" says nothing of a delivery. Read this one first: a message "
-            "that does not speak of what was delivered is never `did-not-work`.\n"
-            "`neither` — they acknowledged you without answering (\"ok\", \"entendi\"), said they "
-            "will look later, said only that they TESTED without saying the outcome, "
-            "asked something, or you are not sure. WHEN IN DOUBT ANSWER `neither`: an open "
-            "acceptance costs one reminder, while a wrong `worked` records a sign-off they never "
-            "gave.\n\n"
-            "Answer with exactly one of these words — worked, did-not-work, other or neither — "
-            "as your whole reply, or alone on its final line. No punctuation, no explanation: "
-            "anything else cannot be read and is treated as `neither`.",
-            f"## What they were told was delivered\n{delivered[:900]}\n\n"
-            f"## Their reply\n{reply[:1200]}",
-            audience="team",
-        )
-        res = self._ask(sandbox, workspace, prompt, "product_accept")
-        if not res.ok:
-            log.warning("could not judge an acceptance (%s)", _failure_reason(res))
-            return "neither"
-        raw = _full_answer(res) or ""
-        # did-not-work stays FIRST: it contains "work", so denial must precede affirmation for
-        # any parse of this tuple — the exact-token parse never scans a sentence at all
-        verdict = _verdict_token(raw, ("did-not-work", "worked", "other", "neither"))
-        if verdict:
-            return verdict
-        log.warning("unparseable acceptance verdict of %d characters — leaving it open", len(raw))
-        return "neither"
-
     def judge_same(self, *, sandbox, workspace, request: str, candidates: list[str]) -> str:
         """`none`, or the 1-based position of the candidate that IS what `request` asks for — ""
         when no verdict could be read.
@@ -1014,8 +875,7 @@ class ProductRole:
         )
         res = self._ask(sandbox, workspace, prompt, "product_survey")
         if not res.ok:
-            return ProductAnswer(ok=False, raw=res.raw_output or "", error=_failure_reason(res),
-                                 harness_failed=True)
+            return ProductAnswer(ok=False, raw=res.raw_output or "", error=_failure_reason(res))
         raw = _full_answer(res)
         try:
             baseline = Baseline.model_validate_json(extract_json(raw))
@@ -1027,7 +887,6 @@ class ProductRole:
             return ProductAnswer(ok=False, raw=raw,
                                  error="the survey found nothing to record")
         return ProductAnswer(ok=True, raw=raw, baseline=baseline)
-        return ProductAnswer(ok=True, baseline=baseline, raw=raw)
 
     def ask_json(self, *, sandbox, workspace, prompt: str, phase: str) -> dict | None:
         """A read-only prompt whose answer is a JSON object, or None when it could not be read.

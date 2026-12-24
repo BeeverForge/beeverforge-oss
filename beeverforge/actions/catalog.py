@@ -7142,9 +7142,8 @@ async def _product_say(*, project: str, message: str = "", by: Actor, thread: st
     the message is enqueued, and its answer lands in the conversation.
 
     ANYONE MAY SPEAK; EVERY WRITE IS GATED WHERE IT HAPPENS. By the action layer's measure the row
-    writes nothing (`needs_admin=False`): whatever a message can lead to is staged for a yes that
-    `may_act` gates, or — the two declared exceptions of `product/intents.py`, a typed breakdown
-    and a typed refine — refused by `may_act` in the engine before anything runs. That list is the
+    writes nothing (`needs_admin=False`): whatever a message can lead to is a tool of the
+    role's session, which asks `may_act` where it writes. That list is the
     deployment's own (`product.admins`), so a sentence reaches nothing the product's admins do not
     allow, whatever credential carried it.
 
