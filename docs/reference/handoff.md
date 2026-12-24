@@ -165,6 +165,9 @@ until then, `landed` with the import's id after it, and `refused` with a sentenc
 was not taken, or when the person's yes found that the product already holds all of it. The same
 archive sent again to the same project answers the same reference.
 
+At most 20 submissions of one product wait for a person at once. Past that a submission is refused
+and not kept, until one of them is imported or its folder is removed from the inbox on the host.
+
 The door takes a `.zip` and holds it to the contract's check, and to more: it refuses a link or a
 device, two names that differ only in case or in Unicode form, a name that is both a file and a
 folder, and a folder the import itself would refuse (requirements that contradict one another). The

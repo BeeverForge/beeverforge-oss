@@ -51,6 +51,9 @@ ARCHIVES = (".zip",)
 #: How large a `.zip`'s own directory may be. It is read whole before one entry can be counted, so
 #: it is bounded by its size: room for every file and folder of a handoff at the longest path.
 MAX_DIRECTORY_BYTES = 8 * 1024 * 1024
+#: How many submissions of one product may wait for a person at once: a credential that only
+#: produces must not be able to fill the disk of the deployment.
+MAX_WAITING = 20
 #: Beside the submissions in the inbox, hidden: their records, and where one is unpacked.
 _RECORDS, _STAGING = ".submissions", ".staging"
 _REFERENCE = re.compile(r"sub-[0-9a-f]{32}")
@@ -249,6 +252,12 @@ def _write_record(path: Path, record: dict) -> dict:
     return record
 
 
+def _waiting(box: Path) -> int:
+    held = (_read_record(path) for path in (box / _RECORDS).glob("sub-*.json"))
+    return sum(1 for one in held if one and one.get("state") == WAITING
+               and (box / str(one.get("reference"))).is_dir())
+
+
 def submit(project, archive: Path) -> dict:
     """`archive` submitted to `project`: its record, waiting for a person or refused with the
     sentence. Writes nothing outside the product's import inbox."""
@@ -261,6 +270,11 @@ def submit(project, archive: Path) -> dict:
         return held
     record = {"project": project.name, "reference": ref, "import_id": "", "digest": "",
               "submitted_at": datetime.now(UTC).isoformat(timespec="seconds")}
+    if _waiting(box) >= MAX_WAITING:
+        # not kept: the same archive is taken once a person has imported one of those that wait
+        return {**record, "state": REFUSED,
+                "sentence": f"{MAX_WAITING} submissions already wait for a person in this "
+                            f"product; send it again once one of them has been imported"}
     (box / _STAGING).mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(dir=box / _STAGING))
     try:

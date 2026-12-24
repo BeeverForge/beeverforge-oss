@@ -196,6 +196,21 @@ def test_the_same_archive_finds_the_same_submission(door):
         {first["reference"], other["reference"]})
 
 
+def test_only_so_many_submissions_wait_at_once_and_one_that_waits_is_still_found(
+        door, monkeypatch):
+    monkeypatch.setattr(handoff_door, "MAX_WAITING", 1)
+    first = _submit(door, _zip()).json()["data"]["reference"]
+    other = _zip(_files() | {"design/more.md": "more\n"})
+    refused = _submit(door, other)
+
+    assert refused.status_code == 400 and "already wait for a person" in refused.json()["message"]
+    assert _submit(door, _zip()).json()["data"]["reference"] == first
+    assert [p.name for p in door.inbox.iterdir() if p.name.startswith("sub-")] == [first]
+    shown = _import(door, first).json()["data"]
+    assert _import(door, first, yes=True, token=shown["token"]).status_code == 200
+    assert _submit(door, other).json()["data"]["state"] == "waiting"
+
+
 def test_two_submissions_at_once_are_one(door, tmp_path, monkeypatch):
     import threading
 
