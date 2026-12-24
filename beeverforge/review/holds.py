@@ -30,9 +30,9 @@ THE_PEOPLES = frozenset({"policy", "by-hand", "risk", "protected", "class", "kno
 _WHATEVER_IS_PUSHED = frozenset({"policy", "by-hand", "look"})
 
 #: What releases each hold, by the voice line that says it; a hold not named here is released by a
-#: person who reads the change and merges it.
+#: person who reads the change and merges it. The policy's own says already that a person merges.
 _RELEASED_BY = {
-    "policy": "person", "checks": "checks", "checks-none": "checks", "rejected": "change",
+    "checks": "checks", "checks-none": "checks", "rejected": "change",
     "not-met": "change", "by-hand": "by-hand", "not-proven": "proof", "not-verified": "proof",
     "review-unread": "review", "suppression": "give-back", "suppression-unread": "give-back",
     "loosened": "give-back", "tests": "give-back", "look": "look",
@@ -75,6 +75,8 @@ def said(hold, language: str | None = None) -> str:
 
 
 def _released(clause: str, kind: str, language: str | None) -> str:
+    if kind == "policy":
+        return clause
     how = say(NARRATION, f"merge.released.{_RELEASED_BY.get(kind, 'read')}", language)
     return say(NARRATION, "merge.released", language, held=clause, how=how)
 

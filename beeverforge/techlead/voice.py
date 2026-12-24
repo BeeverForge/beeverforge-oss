@@ -1301,9 +1301,6 @@ NARRATION: dict[str, dict[str, str]] = {
     "merge.released": {
         "en": "{held}; to release it: {how}",
         "pt-BR": "{held}; para liberar: {how}"},
-    "merge.released.person": {
-        "en": "a person merges it",
-        "pt-BR": "uma pessoa faz o merge"},
     "merge.released.read": {
         "en": "a person reads the change and merges it",
         "pt-BR": "uma pessoa lê a mudança e faz o merge"},

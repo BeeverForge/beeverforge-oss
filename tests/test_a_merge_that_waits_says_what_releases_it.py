@@ -29,7 +29,8 @@ def test_the_criterion_nothing_verified_is_named_with_what_releases_it():
     assert "(2); para liberar:" in holds.said(hold, "pt-BR")
 
 
-@pytest.mark.parametrize("kind", [*holds.KINDS, *holds.OF_A_SESSION, holds.NOT_DECIDED_AGAIN])
+@pytest.mark.parametrize("kind", [k for k in (*holds.KINDS, *holds.OF_A_SESSION,
+                                              holds.NOT_DECIDED_AGAIN) if k != "policy"])
 def test_every_hold_says_what_releases_it_in_both_languages(kind):
     hold = MergeHold(kind=kind, what=["x"], n=1, total=2)
     for language, words in (("en", "; to release it: "), ("pt-BR", "; para liberar: ")):
