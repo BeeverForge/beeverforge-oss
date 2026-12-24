@@ -1082,6 +1082,57 @@ task queue is `beeverforge-jobs` and its schedules are named `beeverforge-*`; 0.
 - **Up to twice the concurrent activities while 0.7's work drains**: each queue's worker runs up
   to 8. One job at a time is still held by `max_concurrent_jobs`.
 
+### One namespace is one deployment: what it owns in the engine
+
+One Temporal namespace is one deployment. Everything a deployment owns in the engine lives inside
+that namespace and nowhere else: its task queue, its schedules and its floor. Never register two
+deployments in one namespace; two deployments each get their own namespace, and then nothing below
+can collide.
+
+- **The namespace** is `TEMPORAL_NAMESPACE` (unset: `default`). All the resources below are scoped
+  to it by Temporal.
+- **The task queue** is `beeverforge-jobs`. A 0.7 deployment upgraded in place also polls
+  `openfactory-jobs` until 1.0, as above; nothing new starts there.
+- **The schedules** are fixed ids inside the namespace, not prefixed with the namespace's name, for
+  the same reason: the namespace is the boundary. The deployment-wide ones are `beeverforge-poller`,
+  `beeverforge-preview-reaper`, `beeverforge-metrics-purge`, `beeverforge-metrics-backup`,
+  `beeverforge-work-history`, `beeverforge-card-comments` and `beeverforge-techlead-wake`. The per-project ones are
+  `<prefix>-<project>` for `beeverforge-product-sweep`, `beeverforge-techlead-watch`,
+  `beeverforge-card-questions` and `beeverforge-okf-refresh`.
+- **The floor's capacity** is `BEEVERFORGE_MAX_CONCURRENT_JOBS`, counted in that namespace: the
+  running `JobWorkflow` and `BoxProveWorkflow` executions of this namespace and no other. Each
+  deployment has its own capacity; one deployment's running jobs take no slot of another's.
+
+`beeverforge/runtime/temporal/scope.py::deployment_scope` is the code's one statement of this, and
+`tests/test_the_engine_is_one_deployment_per_namespace.py` runs two namespaces against a real
+self-hosted engine to hold it.
+
+### Locks: one host or every host
+
+Every lock the deployed processes take — the product's semaphore, the registry's write lock, the
+product stores, the box proof, the repository cache, the deferred queue, the telemetry publications
+and the base-red hold — is taken through one port (`beeverforge.locks`). One standalone lock stays
+outside the port by design: `beeverforge/orchestrator/session_guard.py`, a pytest plugin copied into
+a client's box where only that box's interpreter and pytest are guaranteed; the guard test names it
+as the one declared exception. `BEEVERFORGE_LOCK` names the kind:
+
+- **`file`** (unset, the default) is today's `flock`: every thread, process and container on one
+  host.
+- **`shared`** is a lease in `BEEVERFORGE_LOCK_STORE`, a directory every host of the deployment
+  sees (a shared volume; `mkdir` is the exclusion, and the lease lets go of a holder that died).
+  Select it on every host of a deployment whose workers span machines; without the directory it
+  refuses by name. The product's semaphore is keyed by the product, so two hosts with separate
+  journals still take one lock per product.
+
+What `shared` does not do yet: the product's write log (`work.json`) stays under each host's own
+journal root, so a write on one host does not see the items another host saved, unless the hosts
+share that directory. An onboarding or a box proof whose process died reads as running until its
+lease ends (two minutes). A holder whose lease cannot be renewed past that time is not stopped:
+another host may take the lock, and `BEEVERFORGE_LOCK_LEASE_LOST` is logged.
+
+The project registry stays a YAML file written only through its actions; there is no registry lock
+provider.
+
 ---
 
 ## 7. Temporal Cloud connection
@@ -1094,6 +1145,14 @@ TEMPORAL_API_KEY=<from $SSM_PREFIX/temporal-api-key>
 ```
 The panel's **Engine ↗** deep-links resolve automatically: a `*.tmprl.cloud` endpoint →
 the Cloud console; anything else → the local dev-server UI.
+
+**Temporal Cloud is a tested engine target.** The core's CI passes the repository secrets
+`TEMPORAL_CLOUD_ENDPOINT`, `TEMPORAL_CLOUD_NAMESPACE` and `TEMPORAL_CLOUD_API_KEY` to the
+integration job as `TEST_TEMPORAL_CLOUD_ENDPOINT`, `TEST_TEMPORAL_CLOUD_NAMESPACE` and
+`TEST_TEMPORAL_CLOUD_API_KEY`; `tests/test_the_engine_is_one_deployment_per_namespace.py` then
+connects with API-key TLS, runs a workflow through a worker and checks the connection presented
+its key. Without those secrets the test skips naming what is missing; self-hosted Temporal is
+the same file's other fixture and stays tested on every run.
 
 **The gate key.** The panel seals every answer to a human gate (the production approval, the
 merge gate) and the worker acts only on a sealed one, so a signal sent to the engine by anybody
